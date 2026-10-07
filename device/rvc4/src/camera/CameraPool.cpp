@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <optional>
@@ -200,12 +201,12 @@ CameraPool::CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<in
     }
 }
 
-void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize) {
+void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize, bool scratch) {
     curFrames = 0;
     curSize = 0;
     oneSize = 0;
     for(auto& buf : bufferPool) {
-        if(buf.buffer.stream == stream && buf.inHal) {
+        if(buf.buffer.stream == stream && buf.inHal && buf.scratch == scratch) {
             if(oneSize == 0) {
                 oneSize = getSize(buf.bo);
             }
@@ -215,48 +216,76 @@ void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size
     }
 }
 
-camera3_stream_buffer_t CameraPool::getFreeBuffer(camera3_stream_t* stream) {
-    while(true) {
-        std::unique_lock lock(bufferPoolLock);
-        for(auto& buf : bufferPool) {
-            if(buf.buffer.stream == stream && !buf.inHal) {
-                buf.inHal = true;
-                buf.lastUsed = std::chrono::steady_clock::now();
-                DEBUG("BUF: %p -> true\n", buf.buffer.buffer);
-                return buf.buffer;
-            }
-        }
-        int usedBufs{0};
-        size_t usedSize{0};
-        size_t oneSize{0};
-        getUsedResources(stream, usedBufs, usedSize, oneSize);
-        if(usedBufs < maxFrames && (usedSize + oneSize) <= maxSize) {
-            BufferWrap buf{};
+std::optional<camera3_stream_buffer_t> CameraPool::takeFreeBuffer(camera3_stream_t* stream, bool scratch) {
+    for(auto& buf : bufferPool) {
+        if(buf.buffer.stream == stream && !buf.inHal && buf.scratch == scratch) {
             buf.inHal = true;
             buf.lastUsed = std::chrono::steady_clock::now();
-            auto buffer = camera3_stream_buffer_t();
-            buffer.stream = stream;
-            buffer.buffer = allocateBuffer(stream->width, stream->height, stream->format, buf);
-            if(!buffer.buffer) {
-                DAI_CHECK_V(false,
-                            "Failed to allocate GBM buffer for {}x{} format {} - stream resolution may be unsupported by the DRM driver",
-                            stream->width,
-                            stream->height,
-                            stream->format);
-            }
-            getSize(buf.bo);
-            buffer.status = CAMERA3_BUFFER_STATUS_OK;
-            buffer.acquire_fence = -1;
-            buffer.release_fence = -1;
-            buffer.priv = NULL;
-            buf.buffer = buffer;
-            bufferPool.push_back(buf);
-            DEBUG("New buffer allocated: oneSize was: %lu, num_buffers: %lu\n", oneSize, bufferPool.size());
-            DEBUG("BUF: NEW %p -> true\n", buf.buffer.buffer);
-            return buffer;
-        } else {
-            freeBufferWait.wait(lock);
+            DEBUG("BUF: %p -> true\n", buf.buffer.buffer);
+            return buf.buffer;
         }
+    }
+    int usedBufs{0};
+    size_t usedSize{0};
+    size_t oneSize{0};
+    getUsedResources(stream, usedBufs, usedSize, oneSize, scratch);
+    if(scratch ? usedBufs < static_cast<int>(stream->max_buffers) : (usedBufs < maxFrames && (usedSize + oneSize) <= maxSize)) {
+        BufferWrap buf{};
+        buf.scratch = scratch;
+        buf.inHal = true;
+        buf.lastUsed = std::chrono::steady_clock::now();
+        auto buffer = camera3_stream_buffer_t();
+        buffer.stream = stream;
+        buffer.buffer = allocateBuffer(stream->width, stream->height, stream->format, buf);
+        if(!buffer.buffer) {
+            DAI_CHECK_V(false,
+                        "Failed to allocate GBM buffer for {}x{} format {} - stream resolution may be unsupported by the DRM driver",
+                        stream->width,
+                        stream->height,
+                        stream->format);
+        }
+        getSize(buf.bo);
+        buffer.status = CAMERA3_BUFFER_STATUS_OK;
+        buffer.acquire_fence = -1;
+        buffer.release_fence = -1;
+        buffer.priv = NULL;
+        buf.buffer = buffer;
+        bufferPool.push_back(buf);
+        DEBUG("New buffer allocated: oneSize was: %lu, num_buffers: %lu\n", oneSize, bufferPool.size());
+        DEBUG("BUF: NEW %p -> true\n", buf.buffer.buffer);
+        return buffer;
+    }
+    return std::nullopt;
+}
+
+camera3_stream_buffer_t CameraPool::getFreeBuffer(camera3_stream_t* stream) {
+    std::unique_lock lock(bufferPoolLock);
+    while(true) {
+        if(auto buffer = takeFreeBuffer(stream)) {
+            return *buffer;
+        }
+        freeBufferWait.wait(lock);
+    }
+}
+
+std::vector<camera3_stream_buffer_t> CameraPool::getFreeBuffersAny(std::vector<camera3_stream_t>& streams) {
+    std::unique_lock lock(bufferPoolLock);
+    while(true) {
+        std::vector<camera3_stream_buffer_t> buffers;
+        for(auto& stream : streams) {
+            if(auto buffer = takeFreeBuffer(&stream)) {
+                buffers.push_back(*buffer);
+            }
+        }
+        if(!buffers.empty()) {
+            return buffers;
+        }
+        auto& smallest =
+            *std::min_element(streams.begin(), streams.end(), [](const auto& a, const auto& b) { return a.width * a.height < b.width * b.height; });
+        if(auto buffer = takeFreeBuffer(&smallest, true)) {  // All outputs held downstream: a scratch buffer keeps requests and 3A going
+            return {*buffer};
+        }
+        freeBufferWait.wait(lock);
     }
 }
 
@@ -281,6 +310,16 @@ void CameraPool::returnBuffer(const camera3_stream_buffer_t* buffer) {
         }
     }
     DAI_CHECK_IN(false);
+}
+
+bool CameraPool::isScratch(const camera3_stream_buffer_t* buffer) {
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buffer->stream == buf.buffer.stream && buf.buffer.buffer == buffer->buffer) {
+            return buf.scratch;
+        }
+    }
+    return false;
 }
 
 struct gbm_bo* CameraPool::getBo(const camera3_stream_buffer_t* buffer) {

@@ -95,6 +95,7 @@ class CameraSensor : public camera3_callback_ops_t {
         int32_t correlatedColorTemperature;
         std::optional<float> sensorTemperatureC{std::nullopt};
         int triggeredCount{0};
+        int expectedCount{0};  // output buffers the frame's request carried
         int32_t iso;
         bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
     };
@@ -125,7 +126,8 @@ class CameraSensor : public camera3_callback_ops_t {
     std::mutex metaCacheMutex;
     std::deque<MetaCacheItem> metaCache;
     std::map<std::string, uint64_t> metaCacheLast;
-    uint32_t hfrBatchSize{1};  // Frames per HAL batch in a high-frame-rate session, 1 otherwise; only the last frame has the settings
+    std::map<uint32_t, int> requestBufferCounts;  // frame number -> output buffers in its request, guarded by metaCacheMutex
+    uint32_t hfrBatchSize{1};                     // Frames per HAL batch in a high-frame-rate session, 1 otherwise; only the last frame has the settings
     uint32_t readHfrBatchSize(uint32_t width, uint32_t height) const;
     std::vector<std::unique_ptr<CallbackArgs>> callbackArgs;
     dai::CameraControl initialControl;

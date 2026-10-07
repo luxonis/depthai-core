@@ -252,13 +252,14 @@ std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t s
         return std::nullopt;
     }
     auto result = *resultMaybe;
-    if(!firstRuns) {
-        ++resultMaybe->triggeredCount;
-        if(resultMaybe->triggeredCount == curStreams.size()) {
-            metaCache.erase(
-                std::remove_if(metaCache.begin(), metaCache.end(), [smallestSeqNum](const auto iter) { return iter.sequenceNumber <= smallestSeqNum; }),
-                metaCache.end());
-        }
+    ++resultMaybe->triggeredCount;
+    if(resultMaybe->triggeredCount >= resultMaybe->expectedCount) {  // Every output of its request popped it; entries no output can pop anymore go too
+        metaCache.erase(std::remove_if(metaCache.begin(),
+                                       metaCache.end(),
+                                       [sequenceNumber, smallestSeqNum, firstRuns](const auto& iter) {
+                                           return iter.sequenceNumber == sequenceNumber || (!firstRuns && iter.sequenceNumber <= smallestSeqNum);
+                                       }),
+                        metaCache.end());
     }
     return result;
 }
@@ -596,9 +597,11 @@ void CameraSensor::cameraLoop() {
                 applyCameraControl(control);
             }
         }
-        std::vector<camera3_stream_buffer_t> outputBuffers;
-        for(auto& stream : curStreams) {
-            outputBuffers.push_back(cameraPool->getFreeBuffer(&stream));
+        std::vector<camera3_stream_buffer_t> outputBuffers = cameraPool->getFreeBuffersAny(curStreams);  // A slow consumer gets fewer frames, 3A keeps its rate
+        const int outputs = cameraPool->isScratch(&outputBuffers[0]) ? 0 : static_cast<int>(outputBuffers.size());  // No output pops a scratch frame
+        {
+            std::lock_guard lock(metaCacheMutex);
+            requestBufferCounts[frameNumber] = outputs;
         }
         curRequest.frame_number = frameNumber;
         {
@@ -1554,6 +1557,13 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                                          static_cast<double>(std::round(lensPosition * 255.0f)));
             {
                 std::lock_guard lock(metaCacheMutex);
+                const auto count = requestBufferCounts.find(result->frame_number);
+                if(count != requestBufferCounts.end()) {
+                    item.expectedCount = count->second;
+                    requestBufferCounts.erase(requestBufferCounts.begin(), std::next(count));  // Older entries: requests whose metadata never arrived
+                } else {
+                    item.expectedCount = static_cast<int>(curStreams.size());
+                }
                 if(item.hasSettings) {  // HFR: the HAL sends a batch's settings only with its last frame; earlier frames take them
                     for(uint64_t back = 1; back < hfrBatchSize && back <= item.sequenceNumber; ++back) {
                         const auto earlier =
@@ -1571,7 +1581,9 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                         earlier->hasSettings = true;
                     }
                 }
-                metaCache.emplace_back(item);
+                if(item.expectedCount > 0) {
+                    metaCache.emplace_back(item);
+                }
             }
 #endif
         }
@@ -1603,6 +1615,10 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
             logger->trace("Fence was: acquire: {}, release: {}", outBuf->acquire_fence, outBuf->release_fence);
             if(outBuf->status != CAMERA3_BUFFER_STATUS_OK) {
                 logger->warn("Buffer for frame {} returned with error status {}, dropping", result->frame_number, static_cast<int>(outBuf->status));
+                cameraPool->returnBuffer(outBuf);
+                continue;
+            }
+            if(cameraPool->isScratch(outBuf)) {
                 cameraPool->returnBuffer(outBuf);
                 continue;
             }
