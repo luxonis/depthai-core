@@ -980,7 +980,7 @@ void CameraSensor::run() {
     res = sessionParameters.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
     DAI_CHECK_IN(res == 0);
     if(const auto extraHalBuffersTag = HalUtil::tryGetVendorTag("org.quic.camera.cvpMetaData.ExtraHALBuffers")) {
-        int32_t extraHalBuffers{kExtraHalBuffers};  // Below 60 fps the HAL takes fewer requests than the 7 pool buffers, and a 3 fps start then times out
+        int32_t extraHalBuffers{kExtraHalBuffers};  // Below 60 fps the HAL takes fewer requests than the pool buffers, and a 3 fps start then times out
         res = sessionParameters.update(*extraHalBuffersTag, &extraHalBuffers, 1);
         DAI_CHECK_IN(res == 0);
     }

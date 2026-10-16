@@ -78,7 +78,7 @@ class CameraPool {
     std::mutex bufferPoolLock;
     std::vector<BufferWrap> bufferPool;
     size_t maxSize{10ul * 1024 * 1024 * 1024};  // Default to 10GB per stream max
-    int maxFrames{7};                           // Default to lucky 7 frames max
+    int maxFrames{32};                          // Default to 32 frames max
     std::condition_variable freeBufferWait;
 
     static buffer_handle_t* allocateBuffer(int32_t buf_width, int32_t buf_height, int format, BufferWrap& buf);
