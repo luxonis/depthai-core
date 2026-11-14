@@ -207,7 +207,7 @@ TEST_CASE("Camera fps build: resize mode is the argument, else the archive resiz
     const auto& model = deviceModel(pipeline);
     const auto archiveUnset = quasiArchive(model, std::nullopt);
     const auto archiveLetterbox = quasiArchive(model, "LETTERBOX");
-    auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
 
     struct Row {
         const char* label;
@@ -242,7 +242,7 @@ TEST_CASE("Camera capability build: resize mode is the capability value and the 
     const auto& model = deviceModel(pipeline);
     const auto archiveUnset = quasiArchive(model, std::nullopt);
     const auto archiveLetterbox = quasiArchive(model, "LETTERBOX");
-    auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
 
     dai::ImgFrameCapability defaultCapability;
     dai::ImgFrameCapability stretchCapability;
@@ -280,7 +280,7 @@ TEST_CASE("Camera fps build: fps comes from the argument, undistortion is set on
     dai::Pipeline pipeline;
     const auto& model = deviceModel(pipeline);
     const auto archive = quasiArchive(model, std::nullopt);
-    auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
 
     for(auto node : nodesFor(model.platform)) {
         INFO(nodeName(node));
@@ -310,7 +310,7 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
     dai::Pipeline pipeline;
     const auto& model = deviceModel(pipeline);
     const auto archive = quasiArchive(model, std::nullopt);
-    auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
 
     for(auto node : nodesFor(model.platform)) {
         for(const std::optional<bool> undistortion : {std::optional<bool>(), std::optional<bool>(false), std::optional<bool>(true)}) {
@@ -368,7 +368,7 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
     dai::Pipeline pipeline;
     auto device = pipeline.getDefaultDevice();
     REQUIRE(device != nullptr);
-    auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
 
     // OTHER model types (for example ONNX) are not supported on any device platform, and each quasi model only on its own
     std::vector<std::pair<std::string, dai::NNArchive>> archives;

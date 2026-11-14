@@ -1333,7 +1333,11 @@ set(rvc2ng_tests
     stereo_depth_alignment_test
     stereo_depth_host_frames_test
     image_align_node_test
+    neural_network_nnarchive_behavior_test
 )
+if(DEPTHAI_XTENSOR_SUPPORT)
+    list(APPEND rvc2ng_tests detection_parser_runtime_device_test)
+endif()
 foreach(name IN LISTS rvc2ng_tests)
     set_property(TEST ${name} APPEND PROPERTY LABELS rvc2ng)
 endforeach()
