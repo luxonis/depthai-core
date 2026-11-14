@@ -114,7 +114,7 @@ ImgFrameCapability NeuralNetwork::getFrameCapability(const NNArchive& nnArchive,
         DAI_CHECK_V(convertedInputType.has_value(), "Unsupported input type: {}", inputType.value());
         type = convertedInputType.value();
     } else {
-        if(platform == Platform::RVC2 || platform == Platform::RVC3) {
+        if(platform == Platform::RVC2 || platform == Platform::RVC3 || platform == Platform::RVC2NG) {
             type = ImgFrame::Type::BGR888p;
         } else if(platform == Platform::RVC4) {
             type = ImgFrame::Type::BGR888i;
