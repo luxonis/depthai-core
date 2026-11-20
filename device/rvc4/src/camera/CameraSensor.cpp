@@ -1713,11 +1713,10 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
         for(int idx = 0; idx < result->num_output_buffers; ++idx) {
             auto* outBuf = &result->output_buffers[idx];
             logger->trace("Fence was: acquire: {}, release: {}", outBuf->acquire_fence, outBuf->release_fence);
-            if(outBuf->status != CAMERA3_BUFFER_STATUS_OK) {
-                logger->log(closingDevice ? spdlog::level::debug : spdlog::level::warn,
-                            "Buffer for frame {} returned with error status {}, dropping",
-                            result->frame_number,
-                            static_cast<int>(outBuf->status));
+            if(closingDevice || outBuf->status != CAMERA3_BUFFER_STATUS_OK) {  // Closing: dispatch nothing, so the flush never waits on a consumer
+                if(!closingDevice) {
+                    logger->warn("Buffer for frame {} returned with error status {}, dropping", result->frame_number, static_cast<int>(outBuf->status));
+                }
                 cameraPool->returnBuffer(outBuf);
                 continue;
             }

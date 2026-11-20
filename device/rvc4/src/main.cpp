@@ -753,6 +753,7 @@ static std::string appParentFolderFullPath = "";
 void onLinkDownCallback(linkId_t linkId) {
     printf("onLinkDownCallback!\n");
 
+    dai::gate::CameraSensor::closeAllDevices();  // First: the AF saves what it learned; without the host, frames back up until the HAL aborts (~1 s)
     dai::gate::enableCrashDump(false);  // Host is gone: avoid large core files filling the RAM tmpfs
 
     isRunning = false;
