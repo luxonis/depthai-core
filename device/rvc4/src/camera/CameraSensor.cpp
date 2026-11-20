@@ -216,6 +216,8 @@ std::string telemetryFsyncModeName(lux_sc_camera_fsync_t fsyncMode) {
 constexpr float NEUTRAL_KELVINS = 6500.0f;  // D65
 
 std::mutex CameraSensor::buildMtx;
+std::mutex CameraSensor::openSensorsMtx;
+std::vector<CameraSensor*> CameraSensor::openSensors;
 std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t sequenceNumber, const std::string& output) {
     std::lock_guard lock(metaCacheMutex);
     metaCacheLast[output] = sequenceNumber;
@@ -338,6 +340,11 @@ CameraSensor::CameraSensor(const CameraDescription cam,
 }
 
 CameraSensor::~CameraSensor() {
+    {
+        std::lock_guard lock(openSensorsMtx);
+        openSensors.erase(std::remove(openSensors.begin(), openSensors.end(), this), openSensors.end());
+    }
+    closeDevice();
     IspRouteAllocator::getInstance().unregisterSensor(static_cast<int>(cameraDescription.camera.socket));
     logger->trace("CameraSensor DESTRUCTOR called");
     unregisterSensorErrorCallback();
@@ -582,7 +589,7 @@ void CameraSensor::build(dai::CameraSensorType type) {
 
 void CameraSensor::cameraLoop() {
     int frameNumber{0};
-    while(true) {
+    while(!closingDevice) {
         if(frameNumber == 1) {  // On RVC4 the move lens command must also be applied after stream start
             const bool hasMoveLens = initialControl.getCommand(dai::CameraControl::Command::MOVE_LENS);
             const bool hasMoveLensRaw = initialControl.getCommand(dai::CameraControl::Command::MOVE_LENS_RAW);
@@ -598,6 +605,9 @@ void CameraSensor::cameraLoop() {
             }
         }
         std::vector<camera3_stream_buffer_t> outputBuffers = cameraPool->getFreeBuffersAny(curStreams);  // A slow consumer gets fewer frames, 3A keeps its rate
+        if(outputBuffers.empty()) {
+            break;  // closeDevice() stopped the pool
+        }
         const int outputs = cameraPool->isScratch(&outputBuffers[0]) ? 0 : static_cast<int>(outputBuffers.size());  // No output pops a scratch frame
         {
             std::lock_guard lock(metaCacheMutex);
@@ -910,6 +920,10 @@ void CameraSensor::run() {
     loadCorrectTuning();
     auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
     DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
+    {
+        std::lock_guard lock(openSensorsMtx);
+        openSensors.push_back(this);
+    }
     res = mDevice->ops->initialize(mDevice, this);
     int specIndex{0};
     float fps{0.0f};
@@ -1034,6 +1048,35 @@ void CameraSensor::stop() {
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
     if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
+    closeDevice();
+}
+
+void CameraSensor::closeDevice() {
+    std::lock_guard lock(closeDeviceMtx);
+    if(mDevice == nullptr) {
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    closingDevice = true;
+    if(cameraPool) {
+        cameraPool->stop();
+    }
+    if(camThread.joinable()) {
+        camThread.join();
+    }
+    mDevice->ops->flush(mDevice);
+    mDevice->common.close(&mDevice->common);
+    mDevice = nullptr;
+    logger->info("Camera[{}] closed in {} ms",
+                 cameraId,
+                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
+void CameraSensor::closeAllDevices() {
+    std::lock_guard lock(openSensorsMtx);
+    for(auto* sensor : openSensors) {
+        sensor->closeDevice();
+    }
 }
 
 enum sensor_register_control_command {
@@ -1098,6 +1141,9 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
 
 void CameraSensor::applyCameraControl(dai::CameraControl control) {
     logger->trace("applyCameraControl() called");
+    if(closingDevice) {
+        return;  // Nothing may reach the HAL for a closed camera
+    }
     std::lock_guard lock(curSettingsNextLock);
     if(!curSettingsNextChanged) {
         curSettingsNextChanged = true;
@@ -1668,7 +1714,10 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
             auto* outBuf = &result->output_buffers[idx];
             logger->trace("Fence was: acquire: {}, release: {}", outBuf->acquire_fence, outBuf->release_fence);
             if(outBuf->status != CAMERA3_BUFFER_STATUS_OK) {
-                logger->warn("Buffer for frame {} returned with error status {}, dropping", result->frame_number, static_cast<int>(outBuf->status));
+                logger->log(closingDevice ? spdlog::level::debug : spdlog::level::warn,
+                            "Buffer for frame {} returned with error status {}, dropping",
+                            result->frame_number,
+                            static_cast<int>(outBuf->status));
                 cameraPool->returnBuffer(outBuf);
                 continue;
             }
@@ -1705,7 +1754,8 @@ void CameraSensor::handleNotify(const camera3_notify_msg_t* msg) {
         logger->trace("Notify SHUTTER: frame_number: {}, timestamp: {}, readoutTimestamp: {}", shut.frame_number, shut.timestamp, shut.readoutTimestamp);
     } else if(msg->type == CAMERA3_MSG_ERROR) {
         const auto err = msg->message.error;
-        logger->warn("Notify ERROR: code={} ({}), stream={:p}, frame_number={}",
+        logger->log(closingDevice ? spdlog::level::debug : spdlog::level::warn,  // flush errors out every pending request
+                    "Notify ERROR: code={} ({}), stream={:p}, frame_number={}",
                      err.error_code,
                      err.error_code == CAMERA3_MSG_ERROR_DEVICE    ? "DEVICE"
                      : err.error_code == CAMERA3_MSG_ERROR_REQUEST ? "REQUEST"

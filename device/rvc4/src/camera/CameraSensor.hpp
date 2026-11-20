@@ -76,6 +76,9 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void stop();  // Can only be called once; makes run() return
 
+    void closeDevice();             // Ends the request loop, flushes and closes the HAL3 device: the AF saves what it learned; idempotent
+    static void closeAllDevices();  // closeDevice() of every open camera, for a session that is about to end
+
     void applyCameraControl(dai::CameraControl control);
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
@@ -100,6 +103,8 @@ class CameraSensor : public camera3_callback_ops_t {
         bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
     };
 
+    static std::mutex openSensorsMtx;
+    static std::vector<CameraSensor*> openSensors;
     static void processCaptureResultCb(const struct camera3_callback_ops* ops, const camera3_capture_result_t* result);
     static void notifyCb(const struct camera3_callback_ops* ops, const camera3_notify_msg_t* msg);
     static camera3_buffer_request_status_t requestStreamBuffersCb(const struct camera3_callback_ops* ops,
@@ -174,6 +179,8 @@ class CameraSensor : public camera3_callback_ops_t {
     bool hfrModeEnabled{false};
     bool highFpsMode{false};
     std::thread camThread;
+    std::mutex closeDeviceMtx;
+    std::atomic<bool> closingDevice{false};
     std::thread sensorErrorMonitorThread;
     float curFps{0.0f};
     lux_sc_camera_fsync_t fsyncMode{LUX_SC_CAMERA_FSYNC_NONE};

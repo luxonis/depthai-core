@@ -271,6 +271,9 @@ camera3_stream_buffer_t CameraPool::getFreeBuffer(camera3_stream_t* stream) {
 std::vector<camera3_stream_buffer_t> CameraPool::getFreeBuffersAny(std::vector<camera3_stream_t>& streams) {
     std::unique_lock lock(bufferPoolLock);
     while(true) {
+        if(stopped) {
+            return {};
+        }
         std::vector<camera3_stream_buffer_t> buffers;
         for(auto& stream : streams) {
             if(auto buffer = takeFreeBuffer(&stream)) {
@@ -287,6 +290,12 @@ std::vector<camera3_stream_buffer_t> CameraPool::getFreeBuffersAny(std::vector<c
         }
         freeBufferWait.wait(lock);
     }
+}
+
+void CameraPool::stop() {
+    std::lock_guard lock(bufferPoolLock);
+    stopped = true;
+    freeBufferWait.notify_all();
 }
 
 void CameraPool::returnBuffer(const camera3_stream_buffer_t* buffer) {

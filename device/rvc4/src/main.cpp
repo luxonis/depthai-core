@@ -71,6 +71,7 @@
 
 #include "pipeline/Pool.hpp"
 #include "utilities/FsyncController.hpp"
+#include "camera/CameraSensor.hpp"
 #include "camera/LuxonisSidechannel.hpp"
 #include "camera/SeekEagle.hpp"
 #include "luxonis_sidechannel_data.h"
@@ -1142,6 +1143,7 @@ int main(int argc, char** args) {
             dai::replay::releaseCacheEntries(keys, dai::replay::kRpcHolder, 0);
         });
         rpcHandle(*mainRpc, "replayCacheSourceSize", [](std::string absolutePath) { return dai::gate::replayCacheSourceSize(absolutePath); });
+        rpcHandle(*mainRpc, "closeCameras", []() { dai::gate::CameraSensor::closeAllDevices(); });  // Before a session ends, so the AF saves what it learned
         rpcHandle(*mainRpc, "hasCrashDump", []() { return false; });
 
         rpcHandle(*mainRpc, "crashDevice", crashDevice);
@@ -1808,6 +1810,7 @@ int main(int argc, char** args) {
         std::cout << "Still alive." << std::endl;
     }
 
+    dai::gate::CameraSensor::closeAllDevices();  // First: the AF saves what it learned when a camera closes, and the rest can hang until the gate kills us
     isSystemLogRunning = false;
     isLowMemoryCheckRunning = false;
     {
