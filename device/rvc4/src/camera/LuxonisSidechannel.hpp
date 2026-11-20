@@ -17,6 +17,7 @@ typedef struct lux_sc_camera_af_config_t {
     float responsive_refocus;
     int32_t imu;
     int32_t pdaf_offset_learning;
+    float contrast_refocus;
 } lux_sc_camera_af_config_t;
 typedef void (*lux_sc_camera_af_config_set_cb_t)(const lux_sc_camera_af_config_t& msg);
 #endif

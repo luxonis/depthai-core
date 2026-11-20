@@ -1339,6 +1339,11 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         autoFocusKnobsChanged = true;
                     } break;
 
+                    case dai::CameraControl::Command::AF_CONTRAST_REFOCUS: {
+                        autoFocusKnobs.autoFocusContrastRefocus = control.autoFocusContrastRefocus;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
                     case dai::CameraControl::Command::AF_IMU: {
                         autoFocusKnobs.autoFocusImu = control.autoFocusImu;
                         autoFocusKnobsChanged = true;
@@ -1432,14 +1437,16 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
             msg.responsive_refocus = autoFocusKnobs.autoFocusResponsiveRefocus;
             msg.imu = autoFocusKnobs.autoFocusImu;
             msg.pdaf_offset_learning = autoFocusKnobs.autoFocusPdafOffsetLearning;
+            msg.contrast_refocus = autoFocusKnobs.autoFocusContrastRefocus;
             setAutoFocusConfig(msg);
-            logger->debug("Autofocus method {}, responsive refocus {}, IMU {}, PDAF offset learning {}",
+            logger->debug("Autofocus method {}, responsive refocus {}, contrast refocus {}, IMU {}, PDAF offset learning {}",
                           msg.method,
                           msg.responsive_refocus,
+                          msg.contrast_refocus,
                           msg.imu,
                           msg.pdaf_offset_learning);
         } else if(autoFocusKnobsChanged) {
-            logger->warn("Autofocus method, responsive refocus, IMU and PDAF offset learning need a newer Luxonis OS, ignoring them");
+            logger->warn("Autofocus method, refocus, IMU and PDAF offset learning controls need a newer Luxonis OS, ignoring them");
         }
     }
 
