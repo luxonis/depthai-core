@@ -14,7 +14,7 @@ typedef enum lux_sc_af_method_t { LUX_SC_AF_METHOD_HYBRID = 0, LUX_SC_AF_METHOD_
 typedef struct lux_sc_camera_af_config_t {
     uint32_t camera_id;
     int32_t method;
-    int32_t responsive_refocus;
+    float responsive_refocus;
     int32_t imu;
     int32_t pdaf_offset_learning;
 } lux_sc_camera_af_config_t;
