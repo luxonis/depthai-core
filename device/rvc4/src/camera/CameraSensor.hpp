@@ -131,6 +131,7 @@ class CameraSensor : public camera3_callback_ops_t {
     uint32_t readHfrBatchSize(uint32_t width, uint32_t height) const;
     std::vector<std::unique_ptr<CallbackArgs>> callbackArgs;
     dai::CameraControl initialControl;
+    dai::CameraControl autoFocusKnobs;  // AF method, responsive refocus, IMU and PDAF offset learning as last set, from the CameraControl defaults
     std::vector<std::string> queues;
     FrameCallback handleBuffer;
     bool isEagleSensor{false};

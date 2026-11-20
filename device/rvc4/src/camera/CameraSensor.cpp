@@ -1103,6 +1103,7 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
         curSettingsNextChanged = true;
         curSettingsNext = curSettings;
     }
+    bool autoFocusKnobsChanged = false;
     if(control.getCommand(dai::CameraControl::Command::AF_TRIGGER) && !control.getCommand(dai::CameraControl::Command::AF_MODE)) {  // HAL3 ignores it in AF OFF
         const auto afMode = curSettingsNext.find(ANDROID_CONTROL_AF_MODE);
         if(afMode.count == 1 && afMode.data.u8[0] != ANDROID_CONTROL_AF_MODE_AUTO && afMode.data.u8[0] != ANDROID_CONTROL_AF_MODE_MACRO) {
@@ -1328,6 +1329,30 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         DAI_CHECK_IN(res == 0);
                     } break;
 
+                    case dai::CameraControl::Command::AF_METHOD: {
+                        autoFocusKnobs.autoFocusMethod = control.autoFocusMethod;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_RESPONSIVE_REFOCUS: {
+                        autoFocusKnobs.autoFocusResponsiveRefocus = control.autoFocusResponsiveRefocus;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_IMU: {
+                        autoFocusKnobs.autoFocusImu = control.autoFocusImu;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_PDAF_OFFSET_LEARNING: {
+                        if(firstControlApply) {  // The AF sets up PD offset learning when it starts: switched on later it never learns
+                            autoFocusKnobs.autoFocusPdafOffsetLearning = control.autoFocusPdafOffsetLearning;
+                            autoFocusKnobsChanged = true;
+                        } else {
+                            logger->warn("Runtime PDAF offset learning switching is not supported, please use Camera::initialControl");
+                        }
+                    } break;
+
                     case dai::CameraControl::Command::HDR: {
                         if(!firstControlApply) {  // Reconfigure with HDR on/off randomly crashes ov9282 (fsync during reconfigure)
                             logger->warn("Runtime HDR switching is not supported, please use Camera::initialControl to enable HDR");
@@ -1393,6 +1418,28 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
             } catch(...) {
                 logger->error("Exception in applyCameraControl(): Unknown type of exception");
             }
+        }
+    }
+
+    if(autoFocusKnobsChanged || firstControlApply) {  // Sent together; the first control sends them even unset, so a session starts from the defaults
+        const auto setAutoFocusConfig = LuxonisSidechannel::getInstance().ops.camera_af_config_set;
+        if(setAutoFocusConfig != nullptr) {
+            lux_sc_camera_af_config_t msg{};
+            msg.camera_id = cameraId;
+            msg.method = autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::CONTRAST ? LUX_SC_AF_METHOD_CONTRAST
+                         : autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::PDAF   ? LUX_SC_AF_METHOD_PDAF
+                                                                                                         : LUX_SC_AF_METHOD_HYBRID;
+            msg.responsive_refocus = autoFocusKnobs.autoFocusResponsiveRefocus;
+            msg.imu = autoFocusKnobs.autoFocusImu;
+            msg.pdaf_offset_learning = autoFocusKnobs.autoFocusPdafOffsetLearning;
+            setAutoFocusConfig(msg);
+            logger->debug("Autofocus method {}, responsive refocus {}, IMU {}, PDAF offset learning {}",
+                          msg.method,
+                          msg.responsive_refocus,
+                          msg.imu,
+                          msg.pdaf_offset_learning);
+        } else if(autoFocusKnobsChanged) {
+            logger->warn("Autofocus method, responsive refocus, IMU and PDAF offset learning need a newer Luxonis OS, ignoring them");
         }
     }
 

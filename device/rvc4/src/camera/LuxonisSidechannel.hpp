@@ -9,6 +9,18 @@
 #include "utilities/ErrorMacros.hpp"
 #include "camera/CameraSingleton.hpp"
 
+#ifndef LUX_SC_HAS_CAMERA_AF_CONFIG  // Same layout as in luxonis_sidechannel_data.h, for SDKs whose header predates it
+typedef enum lux_sc_af_method_t { LUX_SC_AF_METHOD_HYBRID = 0, LUX_SC_AF_METHOD_CONTRAST = 1, LUX_SC_AF_METHOD_PDAF = 2 } lux_sc_af_method_t;
+typedef struct lux_sc_camera_af_config_t {
+    uint32_t camera_id;
+    int32_t method;
+    int32_t responsive_refocus;
+    int32_t imu;
+    int32_t pdaf_offset_learning;
+} lux_sc_camera_af_config_t;
+typedef void (*lux_sc_camera_af_config_set_cb_t)(const lux_sc_camera_af_config_t& msg);
+#endif
+
 class LuxonisSidechannel {
    public:
     struct operations {  // Members can be NULL on old sidechannel versions: check before calling
@@ -22,6 +34,7 @@ class LuxonisSidechannel {
         lux_sc_sensor_get_error_gpio_cb_t sensor_get_error_gpio;
         lux_sc_sensor_err_cb_add_t sensor_err_cb_add;
         lux_sc_sensor_err_cb_rm_t sensor_err_cb_rm;
+        lux_sc_camera_af_config_set_cb_t camera_af_config_set;
     };
 
     operations ops{};
