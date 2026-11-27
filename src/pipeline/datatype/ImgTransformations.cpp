@@ -233,7 +233,8 @@ float ImgTransformation::getDFov(bool source) const {
     return diagonalFovDegrees;
 }
 float ImgTransformation::getHFov(bool source) const {
-    float fx = source ? getSourceIntrinsicMatrix()[0][0] : getIntrinsicMatrix()[0][0];
+    // A mirrored frame has a negative fx
+    float fx = std::abs(source ? getSourceIntrinsicMatrix()[0][0] : getIntrinsicMatrix()[0][0]);
     float fovWidth = source ? srcWidth : width;
 
     float horizontalFoV = 2 * atan(fovWidth / (2.0f * fx));
@@ -241,7 +242,8 @@ float ImgTransformation::getHFov(bool source) const {
     return horizontalFoV * 180.0f / (float)M_PI;
 }
 float ImgTransformation::getVFov(bool source) const {
-    float fy = source ? getSourceIntrinsicMatrix()[1][1] : getIntrinsicMatrix()[1][1];
+    // A flipped frame has a negative fy
+    float fy = std::abs(source ? getSourceIntrinsicMatrix()[1][1] : getIntrinsicMatrix()[1][1]);
     float fovHeight = source ? srcHeight : height;
 
     float verticalFoV = 2 * atan(fovHeight / (2.0f * fy));
