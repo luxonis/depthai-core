@@ -6,8 +6,8 @@
 
 #include "depthai/depthai.hpp"
 
-template <typename Node>
-class GetPropertiesProbe : public Node {
+template <typename NodeType>
+class GetPropertiesProbe : public NodeType {
    public:
     static std::shared_ptr<GetPropertiesProbe> create() {
         auto node = std::shared_ptr<GetPropertiesProbe>(new GetPropertiesProbe());
@@ -15,12 +15,12 @@ class GetPropertiesProbe : public Node {
         return node;
     }
 
-    typename Node::Properties& getProperties() override {
+    typename NodeType::Properties& getProperties() override {
         {
             std::lock_guard<std::mutex> lock(callersMutex);
             callers.push_back(std::this_thread::get_id());
         }
-        return Node::getProperties();
+        return NodeType::getProperties();
     }
 
     std::vector<std::thread::id> getCallers() {
@@ -33,10 +33,10 @@ class GetPropertiesProbe : public Node {
     std::vector<std::thread::id> callers;
 };
 
-template <typename Node>
+template <typename NodeType>
 void checkPropertiesOnlyFromCallerThread() {
     dai::Pipeline pipeline(false);
-    auto node = GetPropertiesProbe<Node>::create();
+    auto node = GetPropertiesProbe<NodeType>::create();
     pipeline.add(node);
     node->setRunOnHost(true);
     REQUIRE(node->runOnHost());
@@ -47,7 +47,7 @@ void checkPropertiesOnlyFromCallerThread() {
     pipeline.wait();
 
     const auto callers = node->getCallers();
-    CAPTURE(Node::NAME);
+    CAPTURE(NodeType::NAME);
     REQUIRE_FALSE(callers.empty());
     for(const auto& caller : callers) {
         CHECK(caller == std::this_thread::get_id());
