@@ -261,8 +261,6 @@ void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> de
         auto minTimestamp = std::min({leftTimestamp, rightTimestamp, rgbTimestamp});
         auto diffAll = maxTimestamp - minTimestamp;
 
-        // On some RVC2 devices the skew of the color camera has peaks of 4-6 ms at 13 fps.
-        // Log each skew above 1 ms with its group, to show when the peaks occur.
         if(diffAll > std::chrono::milliseconds(1)) {
             std::cout << "[fsync] fps " << fps << " group " << i << ": skew of all cameras "
                       << std::chrono::duration_cast<std::chrono::microseconds>(diffAll).count() << " us" << std::endl;

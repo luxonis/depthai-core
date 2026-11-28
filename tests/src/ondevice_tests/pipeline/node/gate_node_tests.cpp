@@ -8,7 +8,6 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/Gate.hpp"
 
-// Sanitizer builds make the host slower. Timing checks that depend on the host speed use more margin there.
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 constexpr bool SANITIZER_BUILD = true;
 #elif defined(__has_feature)
@@ -132,14 +131,10 @@ TEST_CASE("Test Gate Timing and Data Flow") {
     // Test Parameters
     const int numCycles = 4;            // Number of times to toggle
     const double periodDuration = 2.0;  // 2 seconds per state
-    const double openDelay = 0.05;      // Time for the open command to reach the gate
-    // Time for the close command to reach the gate, and for the frames that the gate sent before it to reach the host.
-    // When the host takes frames slower than the camera makes them, frames wait on the device and arrive after the close.
-    // A sanitizer build on a busy host received only ~19 of the 30 fps, and 2-3 frames arrived more than 50 ms after the close.
-    const double closeDelay = SANITIZER_BUILD ? 0.5 : 0.05;
-    // The same slow host gets fewer frames in the open period. The check only has to show that the gate is open.
+    const double waitDelay = 0.05;      // 0.05s stabilization wait
+    bool currentGateState = true;       // Start with Gate ON as requested
+    const double closeDelay = SANITIZER_BUILD ? 0.5 : waitDelay;
     const int minOpenFrames = SANITIZER_BUILD ? 15 : 30;
-    bool currentGateState = true;  // Start with Gate ON as requested
 
     auto startTime = std::chrono::steady_clock::now();
     int cycleCount = 0;
@@ -165,7 +160,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
                 std::cout << "[VERIFY] Gate OFF period finished. Frames received: " << framesInPeriod << std::endl;
             }
 
-            // Toggle State. Send a new message: do not change a message that was already sent.
+            // Toggle State
             currentGateState = !currentGateState;
             gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
@@ -178,7 +173,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
         }
         auto frame = cameraQueue->tryGet<dai::ImgFrame>();
 
-        if(elapsed.count() >= (currentGateState ? openDelay : closeDelay)) {
+        if(elapsed.count() >= (currentGateState ? waitDelay : closeDelay)) {
             isMeasuring = true;
         }
 
