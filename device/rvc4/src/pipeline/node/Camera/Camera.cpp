@@ -143,10 +143,8 @@ dai::ImgTransformation adjustTransformationSize(dai::ImgTransformation transform
 }
 
 // The calibration is for the socket's orientation from the OS camera config, so it stays and the sensor's flip goes into
-// the transformation, after the mode's crop. A flipping sensor reads the same pixels in reverse, so pixel x of the
-// upright frame is pixel width - 1 - x of the mirrored one. addFlipHorizontal()/addFlipVertical() mirror around
-// width / 2, so each flip is shifted back by one pixel. Not included: the shift of a sensor whose output window isn't
-// centred in its readout (measured on the OAK4-FFC sensors: up to 3 px).
+// the transformation, after the mode's crop. Not included: the shift of a sensor whose output window isn't centred in
+// its readout (measured on the OAK4-FFC sensors: up to 3 px).
 void addImageOrientation(dai::ImgTransformation& transformation, dai::CameraImageOrientation orientation) {
     const auto flipMirror = CameraSensor::appliedFlipMirror(orientation);
     if(!flipMirror.has_value()) {
@@ -154,12 +152,23 @@ void addImageOrientation(dai::ImgTransformation& transformation, dai::CameraImag
     }
     if(flipMirror->first) {
         transformation.addFlipVertical();
-        transformation.addTransformation({{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, -1.0f}, {0.0f, 0.0f, 1.0f}}});
     }
     if(flipMirror->second) {
         transformation.addFlipHorizontal();
-        transformation.addTransformation({{{1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}});
     }
+}
+
+// A flipping sensor reads the same pixels in reverse, and scaling keeps that, so pixel x of an upright frame is pixel
+// width - 1 - x of the mirrored one. addFlipHorizontal()/addFlipVertical() mirror around width / 2, so the frame's
+// transformation is shifted back by one of its own pixels. Call it after the frame's last scale.
+void addImageOrientationShift(dai::ImgTransformation& transformation, dai::CameraImageOrientation orientation) {
+    const auto flipMirror = CameraSensor::appliedFlipMirror(orientation);
+    if(!flipMirror.has_value() || (!flipMirror->first && !flipMirror->second)) {
+        return;
+    }
+    const float shiftX = flipMirror->second ? -1.0f : 0.0f;
+    const float shiftY = flipMirror->first ? -1.0f : 0.0f;
+    transformation.addTransformation({{{1.0f, 0.0f, shiftX}, {0.0f, 1.0f, shiftY}, {0.0f, 0.0f, 1.0f}}});
 }
 
 bool trySendSyncedOutput(Node::Output& output, const std::shared_ptr<ADatatype>& msg) {
@@ -707,6 +716,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                                                                                    logger);
                 if(!mockIspEnabled) {
                     addImageOrientation(currentOutputs[outIndex].transformation, properties.imageOrientation);
+                    addImageOrientationShift(currentOutputs[outIndex].transformation, properties.imageOrientation);
                 }
             } else if(!warnedForMissingCalibration) {
                 logMissingCameraIntrinsics(calibHandler.getEepromData().productName, properties.boardSocket, logger);
@@ -797,10 +807,14 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
     } else if(args.output == "raw") {
         dai::ImgFrame::Type type = dai::ImgFrame::Type::RAW10;  // TODO(Morato) make this configurable
         ImgTransformation rawTransformation = baseTransformation;
+        const bool rawFromBase = rawTransformation.isValid();
         if(rawTransformation.isValid() && (args.width != calibrationWidth || args.height != calibrationHeight)) {
             rawTransformation.addScale((float)args.width / (float)calibrationWidth, (float)args.height / (float)calibrationHeight);
         } else if(!rawTransformation.isValid()) {
             rawTransformation = ImgTransformation(args.width, args.height);
+        }
+        if(rawFromBase && !mockIspEnabled) {
+            addImageOrientationShift(rawTransformation, properties.imageOrientation);
         }
         std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, tsSystem, type, false, socket, rawTransformation);
         {
@@ -1119,6 +1133,9 @@ void Camera::setupResizers(const SensorConfig& config) {
             cameraOutput.resolutionWidth = resolutionWidth;
             cameraOutput.resolutionHeight = resolutionHeight;
             cameraOutput.transformation = adjustTransformationSize(baseTransformation, resolutionWidth, resolutionHeight, warnedForMissingCalibration, logger);
+            if(!mockIspEnabled) {
+                addImageOrientationShift(cameraOutput.transformation, properties.imageOrientation);
+            }
             if((cameraOutput.transformation.getSize().first != resolutionWidth || cameraOutput.transformation.getSize().second != resolutionHeight)
                && !warnedForMissingCalibration) {
                 warnedForMissingCalibration = true;
