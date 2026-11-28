@@ -689,6 +689,9 @@ if(DEPTHAI_HAS_APRIL_TAG)
     dai_set_test_labels(apriltag_node_test onhost ci)
 endif()
 
+dai_add_test(initial_config_thread_test src/onhost_tests/pipeline/node/initial_config_thread_test.cpp)
+dai_set_test_labels(initial_config_thread_test onhost ci)
+
 # PointCloudData / PointCloudConfig / PointCloudProperties datatype tests
 dai_add_test(pointclouddata_test src/onhost_tests/pipeline/datatype/pointclouddata_test.cpp)
 dai_set_test_labels(pointclouddata_test onhost ci)

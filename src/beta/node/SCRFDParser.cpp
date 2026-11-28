@@ -260,7 +260,7 @@ void SCRFDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    SCRFDParserConfig activeConfig = getProperties().initialConfig;
+    SCRFDParserConfig activeConfig = *initialConfig;
     DAI_CHECK(activeConfig.validate(), "SCRFDParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 

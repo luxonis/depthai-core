@@ -188,9 +188,7 @@ void setDetectorProperties(apriltag_detector_t* td, const dai::AprilTagPropertie
 void AprilTag::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    // Retrieve properties and initial config
-    const dai::AprilTagProperties& properties = getProperties();
-    dai::AprilTagConfig config = properties.initialConfig;
+    dai::AprilTagConfig config = *initialConfig;
 
     // Prepare other variables
     std::shared_ptr<ImgFrame> inFrame = nullptr;
