@@ -30,7 +30,7 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
     ///////////////////////////////////////////////////////////////////////
 
     py::enum_<StereoDepth::RectificationModel>(stereoDepth, "RectificationModel")
-        .value("LEGACY", StereoDepth::RectificationModel::LEGACY)
+        .value("OPENCV", StereoDepth::RectificationModel::OPENCV)
         .value("BSPLINE", StereoDepth::RectificationModel::BSPLINE);
     // Properties
     rectificationMesh

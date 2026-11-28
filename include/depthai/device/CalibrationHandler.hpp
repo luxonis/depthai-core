@@ -482,10 +482,52 @@ class CalibrationHandler {
     void setBsplineCameraCalibration(CameraBoardSocket cameraId, const BsplineCameraCalibration& calibration);
 
     /**
+     * Set the B-spline lens model of a camera from its parameters (see BsplineCameraCalibration).
+     *
+     * @param cameraId Camera the lens model belongs to
+     * @param intrinsics fx, fy, cx, cy of the stereographic core, in pixels
+     * @param controlPoints (x, y) correction of each of the nx * ny control points, x varying fastest
+     * @param nx Control point grid width
+     * @param ny Control point grid height
+     * @param fovXDegrees Horizontal field of view the control point grid spans
+     * @param width Width of the image the model was fitted at
+     * @param height Height of the image the model was fitted at
+     */
+    void setBsplineCameraCalibration(CameraBoardSocket cameraId,
+                                     const std::array<double, 4>& intrinsics,
+                                     const std::vector<double>& controlPoints,
+                                     int nx,
+                                     int ny,
+                                     double fovXDegrees,
+                                     int width,
+                                     int height);
+
+    /**
+     * Get the B-spline lens model of a camera at the resolution it was fitted at.
+     *
      * @param cameraId Camera to look up
      * @return The B-spline lens model of the camera, if one is set
      */
     std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId) const;
+
+    /**
+     * Get the B-spline lens model of a camera for a resized and cropped image, as getCameraIntrinsics does for the intrinsic
+     * matrix: only fx, fy, cx, cy and the resolution change. Needs the camera's intrinsic matrix; throws if it is missing.
+     *
+     * @param cameraId Camera to look up
+     * @param resizeWidth Width of the resized image
+     * @param resizeHeight Height of the resized image
+     * @param topLeftPixelId (x, y) top left corner of the crop in the resized image
+     * @param bottomRightPixelId (x, y) bottom right corner of the crop in the resized image; a coordinate of 0 means the edge of the resized image
+     * @param keepAspectRatio As in getCameraIntrinsics
+     * @return The B-spline lens model of the camera in the resized and cropped image, if one is set
+     */
+    std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId,
+                                                                        int resizeWidth,
+                                                                        int resizeHeight,
+                                                                        Point2f topLeftPixelId = Point2f(),
+                                                                        Point2f bottomRightPixelId = Point2f(),
+                                                                        bool keepAspectRatio = true) const;
 
     /**
      * Remove the B-spline lens model of a camera. The other calibration data is unchanged.

@@ -2,8 +2,9 @@
  * RVC4 B-spline rectification on device.
  *
  * The synthetic cameras are pinhole (f = 800 px, 1280x800, 7.5 cm baseline). Each gets a 20x12 B-spline lens model fitted
- * to the same pinhole projection, so rectifying with BSPLINE must give the same depth as LEGACY. Both runs render textured
- * squares at known disparities and check depth, position and size of each square. The calibration exists only
+ * to the same pinhole projection, so rectifying with BSPLINE must give the same depth as OPENCV. Both runs render textured
+ * squares at known disparities and check depth, position and size of each square. With a native scale of 2 the
+ * calibration and lens models are 2560x1600 and the 1280x800 frames are a downscaled input. The calibration exists only
  * in the pipeline: nothing is written to the device. Run with the Catch2 filter [bspline] on an RVC4 device.
  */
 #include <algorithm>
@@ -17,11 +18,11 @@
 #include <opencv2/core.hpp>
 #include <vector>
 
-#include "depthai/common/BsplineCalibration.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
+#include "utility/BsplineUtils.hpp"
 
 namespace {
 constexpr int WIDTH = 1280;
@@ -38,13 +39,15 @@ struct Square {
 };
 constexpr std::array<Square, 2> SQUARES = {{{256, 128, 128, 32}, {896, 448, 128, 16}}};
 
-const std::vector<std::vector<float>> K = {{float(FOCAL), 0, WIDTH / 2.0f}, {0, float(FOCAL), HEIGHT / 2.0f}, {0, 0, 1}};
+std::vector<std::vector<float>> pinholeK(int scale = 1) {
+    return {{float(FOCAL * scale), 0, WIDTH * scale / 2.0f}, {0, float(FOCAL * scale), HEIGHT * scale / 2.0f}, {0, 0, 1}};
+}
 const std::vector<std::vector<float>> IDENTITY = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
-dai::CalibrationHandler pinholeCalibration() {
+dai::CalibrationHandler pinholeCalibration(int scale) {
     dai::CalibrationHandler result;
     for(const auto socket : {dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}) {
-        result.setCameraIntrinsics(socket, K, WIDTH, HEIGHT);
+        result.setCameraIntrinsics(socket, pinholeK(scale), WIDTH * scale, HEIGHT * scale);
         result.setDistortionCoefficients(socket, std::vector<float>(14, 0.0f));
         result.setCameraType(socket, dai::CameraModel::Perspective);
     }
@@ -55,7 +58,7 @@ dai::CalibrationHandler pinholeCalibration() {
 }
 
 /** Least-squares spline whose projection equals the pinhole camera: linear in the control points for a fixed core. */
-dai::BsplineCameraCalibration pinholeSpline() {
+dai::BsplineCameraCalibration pinholeSpline(int scale = 1) {
     const double density = (NX - 3) / (4 * std::tan(FOV_X_DEG * PI / 720));
     cv::Mat normal = cv::Mat::eye(NX * NY, NX * NY, CV_64F) * 1e-6, rhsX = cv::Mat::zeros(NX * NY, 1, CV_64F), rhsY = rhsX.clone();
     for(int py = 0; py < HEIGHT; py += 10) {
@@ -83,15 +86,15 @@ dai::BsplineCameraCalibration pinholeSpline() {
     cv::solve(normal, rhsX, dx, cv::DECOMP_CHOLESKY);
     cv::solve(normal, rhsY, dy, cv::DECOMP_CHOLESKY);
     dai::BsplineCameraCalibration spline;
-    spline.width = WIDTH;
-    spline.height = HEIGHT;
+    spline.width = WIDTH * scale;
+    spline.height = HEIGHT * scale;
     spline.nx = NX;
     spline.ny = NY;
     spline.fovXDegrees = FOV_X_DEG;
-    spline.intrinsics = {FOCAL, FOCAL, WIDTH / 2.0, HEIGHT / 2.0};
+    spline.intrinsics = {FOCAL * scale, FOCAL * scale, WIDTH * scale / 2.0, HEIGHT * scale / 2.0};
     for(int i = 0; i < NX * NY; ++i) {
-        spline.intrinsics.push_back(dx.at<double>(i));
-        spline.intrinsics.push_back(dy.at<double>(i));
+        spline.controlPoints.push_back(dx.at<double>(i));
+        spline.controlPoints.push_back(dy.at<double>(i));
     }
     return spline;
 }
@@ -125,6 +128,7 @@ std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::v
     result->setHeight(HEIGHT);
     result->setStride(WIDTH);
     result->setInstanceNum(static_cast<unsigned>(socket));
+    const auto K = pinholeK();
     std::array<std::array<float, 3>, 3> k{};
     for(int i = 0; i < 3; ++i)
         for(int j = 0; j < 3; ++j) k[i][j] = K[i][j];
@@ -160,14 +164,14 @@ void checkSquares(const dai::ImgFrame& depth) {
 }
 
 /** Depth of the synthetic pair, or nullptr if the device gives none. */
-std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::RectificationModel model, bool withLensModels = true) {
+std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::RectificationModel model, bool withLensModels = true, int nativeScale = 1) {
     dai::Pipeline pipeline;
     // shortcut: the pinned RVC2 firmware predates rectificationModel; drop this once its pin is bumped
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Needs RVC2 firmware with B-spline rectification");
-    auto calibration = pinholeCalibration();
+    auto calibration = pinholeCalibration(nativeScale);
     if(withLensModels) {
         for(const auto socket : {dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C})
-            calibration.setBsplineCameraCalibration(socket, pinholeSpline());
+            calibration.setBsplineCameraCalibration(socket, pinholeSpline(nativeScale));
     }
     pipeline.setCalibrationData(calibration);  // pipeline-local only, never the device's storage
 
@@ -199,11 +203,11 @@ std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::Rectificati
 
 TEST_CASE("The pinhole-equivalent spline reproduces the pinhole projection", "[bspline]") {
     const auto spline = pinholeSpline();
-    spline.validate();
+    dai::utility::validateBspline(spline);
     double worst = 0;
     for(int py = 0; py < HEIGHT; py += 7) {
         for(int px = 0; px < WIDTH; px += 7) {
-            const auto p = spline.project({(px - WIDTH / 2.0) / FOCAL, (py - HEIGHT / 2.0) / FOCAL, 1.0});
+            const auto p = dai::utility::projectBspline(spline, {(px - WIDTH / 2.0) / FOCAL, (py - HEIGHT / 2.0) / FOCAL, 1.0});
             worst = std::max(worst, std::hypot(p[0] - px, p[1] - py));
         }
     }
@@ -211,15 +215,16 @@ TEST_CASE("The pinhole-equivalent spline reproduces the pinhole projection", "[b
     REQUIRE(worst < 0.15);  // ~0.09 px at the image corners; a wrong basis or knot index is off by whole pixels
 }
 
-TEST_CASE("StereoDepth gives the same synthetic depth with LEGACY and BSPLINE rectification", "[bspline]") {
+TEST_CASE("StereoDepth gives the same synthetic depth with OPENCV and BSPLINE rectification, also for a scaled input", "[bspline]") {
     using Model = dai::StereoDepthProperties::RectificationModel;
-    const auto model = GENERATE(Model::LEGACY, Model::BSPLINE);
-    CAPTURE(static_cast<int>(model));
-    const auto depth = runStereo(model);
+    const auto model = GENERATE(Model::OPENCV, Model::BSPLINE);
+    const int nativeScale = GENERATE(1, 2);
+    CAPTURE(static_cast<int>(model), nativeScale);
+    const auto depth = runStereo(model, true, nativeScale);
     REQUIRE(depth != nullptr);
     checkSquares(*depth);
 }
 
-TEST_CASE("BSPLINE without lens models gives no depth instead of falling back to LEGACY", "[bspline]") {
+TEST_CASE("BSPLINE without lens models gives no depth instead of falling back to OPENCV", "[bspline]") {
     REQUIRE(runStereo(dai::StereoDepthProperties::RectificationModel::BSPLINE, false) == nullptr);
 }

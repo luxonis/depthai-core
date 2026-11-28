@@ -322,7 +322,6 @@ set(TARGET_CORE_SOURCES
     # sources shared with depthai::device-manager
     "${DEPTHAI_DEVICE_MANAGER_SOURCES}"
     # sources
-    src/common/BsplineCalibration.cpp
     src/common/ModelType.cpp
     src/common/WorldConstraints.cpp
     src/device/CrashDump.cpp
@@ -463,6 +462,7 @@ set(TARGET_CORE_SOURCES
     src/utility/Compression.cpp
     src/utility/Telemetry.cpp
     src/utility/Uuid.cpp
+    src/utility/BsplineUtils.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp

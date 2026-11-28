@@ -1,7 +1,5 @@
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 
-#include <cstring>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -109,28 +107,20 @@ void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputInd
     SetWarpMesh(rawGridX, rawGridY, inputIndex);
 }
 
-void WarpDispatcher::ParseMeshResourceData(
-    std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY, bool alignedRows) {
-    if(width <= 0 || height <= 0) {
-        throw std::runtime_error("Mesh dimensions must be positive");
-    }
-    constexpr size_t ALIGNMENT = 16;
-    const size_t packedStride = static_cast<size_t>(width) * sizeof(float) * 2;
-    const size_t meshStride = alignedRows ? (packedStride + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1) : packedStride;
-    if(static_cast<size_t>(height) > std::numeric_limits<size_t>::max() / meshStride) {
-        throw std::runtime_error("Mesh dimensions overflow the resource size");
-    }
-    if(data.size() < meshStride * static_cast<size_t>(height)) {  // assets may be padded at the end
-        throw std::runtime_error("Mesh resource is smaller than its dimensions");
-    }
+void WarpDispatcher::ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY) {
+    // Align stride to 16B
+    constexpr auto ALIGNMENT = 16;
+    size_t meshStride = ((size_t)((sizeof(float) * 2 * width)) + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1);
 
     for(int i = 0; i < height; i++) {
         for(int j = 0; j < width; j++) {
-            float point[2];
-            std::memcpy(point, data.data() + meshStride * i + j * sizeof(point), sizeof(point));
+            // get output offset
+            size_t outputMeshOffset = (meshStride * i) + (j * sizeof(float) * 2);
+            auto& point = reinterpret_cast<std::pair<float, float>&>(data.data()[outputMeshOffset]);
+
             // these are reversed
-            rawGridX.push_back(point[1]);
-            rawGridY.push_back(point[0]);
+            rawGridX.push_back(point.second);
+            rawGridY.push_back(point.first);
         }
     }
 }

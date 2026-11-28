@@ -21,6 +21,7 @@
 #include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
+#include "utility/BsplineUtils.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
@@ -879,14 +880,38 @@ dai::ImuCalibrationParams CalibrationHandler::getImuParameters() const {
 }
 
 void CalibrationHandler::setBsplineCameraCalibration(CameraBoardSocket cameraId, const BsplineCameraCalibration& calibration) {
-    calibration.validate();
+    utility::validateBspline(calibration);
     eepromData.bsplineCameraData[cameraId] = calibration;
+}
+
+void CalibrationHandler::setBsplineCameraCalibration(CameraBoardSocket cameraId,
+                                                     const std::array<double, 4>& intrinsics,
+                                                     const std::vector<double>& controlPoints,
+                                                     int nx,
+                                                     int ny,
+                                                     double fovXDegrees,
+                                                     int width,
+                                                     int height) {
+    setBsplineCameraCalibration(cameraId, BsplineCameraCalibration{width, height, nx, ny, fovXDegrees, intrinsics, controlPoints});
 }
 
 std::optional<BsplineCameraCalibration> CalibrationHandler::getBsplineCameraCalibration(CameraBoardSocket cameraId) const {
     const auto it = eepromData.bsplineCameraData.find(cameraId);
     if(it == eepromData.bsplineCameraData.end()) return std::nullopt;
     return it->second;
+}
+
+std::optional<BsplineCameraCalibration> CalibrationHandler::getBsplineCameraCalibration(
+    CameraBoardSocket cameraId, int resizeWidth, int resizeHeight, Point2f topLeftPixelId, Point2f bottomRightPixelId, bool keepAspectRatio) const {
+    if(resizeWidth <= 0 || resizeHeight <= 0) throw std::invalid_argument("resizeWidth and resizeHeight must be positive");
+    const auto lens = getBsplineCameraCalibration(cameraId);
+    if(!lens) return std::nullopt;
+    const auto nativeK = getCameraIntrinsics(cameraId, lens->width, lens->height, Point2f(), Point2f(), false);
+    const auto k = getCameraIntrinsics(cameraId, resizeWidth, resizeHeight, topLeftPixelId, bottomRightPixelId, keepAspectRatio);
+    const std::array<double, 2> scale{{k[0][0] / nativeK[0][0], k[1][1] / nativeK[1][1]}};
+    const int width = static_cast<int>(bottomRightPixelId.x > 0 ? bottomRightPixelId.x : resizeWidth) - static_cast<int>(topLeftPixelId.x);
+    const int height = static_cast<int>(bottomRightPixelId.y > 0 ? bottomRightPixelId.y : resizeHeight) - static_cast<int>(topLeftPixelId.y);
+    return utility::scaleBspline(*lens, width, height, scale, {{k[0][2] - scale[0] * nativeK[0][2], k[1][2] - scale[1] * nativeK[1][2]}});
 }
 
 void CalibrationHandler::clearBsplineCameraCalibration(CameraBoardSocket cameraId) {

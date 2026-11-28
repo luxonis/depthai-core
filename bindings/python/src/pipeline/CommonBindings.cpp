@@ -54,6 +54,7 @@
 #include "depthai/common/CameraExposureOffset.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/StereoPair.hpp"
+#include "depthai/utility/BsplineProjection.hpp"
 #include "depthai/utility/ProfilingData.hpp"
 
 void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
@@ -754,15 +755,32 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::class_<BsplineCameraCalibration>(m, "BsplineCameraCalibration", DOC(dai, BsplineCameraCalibration))
         .def(py::init<>())
-        .def("validate", &BsplineCameraCalibration::validate, DOC(dai, BsplineCameraCalibration, validate))
-        .def("project", &BsplineCameraCalibration::project, py::arg("ray"), DOC(dai, BsplineCameraCalibration, project))
-        .def("unproject", &BsplineCameraCalibration::unproject, py::arg("pixel"), DOC(dai, BsplineCameraCalibration, unproject))
         .def_readwrite("width", &BsplineCameraCalibration::width)
         .def_readwrite("height", &BsplineCameraCalibration::height)
-        .def_readwrite("nx", &BsplineCameraCalibration::nx)
-        .def_readwrite("ny", &BsplineCameraCalibration::ny)
-        .def_readwrite("fovXDegrees", &BsplineCameraCalibration::fovXDegrees)
-        .def_readwrite("intrinsics", &BsplineCameraCalibration::intrinsics);
+        .def_readwrite("nx", &BsplineCameraCalibration::nx, DOC(dai, BsplineCameraCalibration, nx))
+        .def_readwrite("ny", &BsplineCameraCalibration::ny, DOC(dai, BsplineCameraCalibration, ny))
+        .def_readwrite("fovXDegrees", &BsplineCameraCalibration::fovXDegrees, DOC(dai, BsplineCameraCalibration, fovXDegrees))
+        .def_readwrite("intrinsics", &BsplineCameraCalibration::intrinsics, DOC(dai, BsplineCameraCalibration, intrinsics))
+        .def_readwrite("controlPoints", &BsplineCameraCalibration::controlPoints, DOC(dai, BsplineCameraCalibration, controlPoints));
+    auto utility = m.def_submodule("utility", "Utility functions");
+    utility.def("projectPointsBspline",
+                &dai::utility::projectPointsBspline,
+                py::arg("points"),
+                py::arg("intrinsics"),
+                py::arg("controlPoints"),
+                py::arg("nx"),
+                py::arg("ny"),
+                py::arg("fovXDegrees"),
+                DOC(dai, utility, projectPointsBspline));
+    utility.def("unprojectPointsBspline",
+                &dai::utility::unprojectPointsBspline,
+                py::arg("pixels"),
+                py::arg("intrinsics"),
+                py::arg("controlPoints"),
+                py::arg("nx"),
+                py::arg("ny"),
+                py::arg("fovXDegrees"),
+                DOC(dai, utility, unprojectPointsBspline));
     // EepromData
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)

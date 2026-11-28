@@ -24,6 +24,7 @@
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraModel.hpp"
 #include "utilities/OSUtils.hpp"
+#include "utility/BsplineUtils.hpp"
 
 // EVM boards have 35 bytes written at beginning, don't want to overwrite it
 #define EEPROM_DATA_OFFSET (128)
@@ -69,6 +70,8 @@ const char* eeprom_status_to_str(eeprom_status status) {
             return "EEPROM_FIELD_TOO_LONG";
         case EEPROM_NO_BOARD_CONFIG:
             return "EEPROM_NO_BOARD_CONFIG";
+        case EEPROM_BSPLINE_ERROR:
+            return "EEPROM_BSPLINE_ERROR";
     }
     return "EEPROM_UNKNOWN_STATUS";
 }
@@ -310,11 +313,21 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
-// Store (or with an empty map remove) the main board's B-spline lens models, bound to the legacy bytes now in the area
-void storeBsplineCalibration(eeprom_area area, const dai::device::BsplineCalibrationStore::Lenses& lenses) {
-    auto [ok, message, legacy] = eeprom_read_raw(area, dai::CameraBoardSocket::AUTO);
-    if(!ok) throw std::runtime_error(message);
-    dai::device::BsplineCalibrationStore{}.store(area == EEPROM_AREA_FACTORY, legacy, lenses, dai::gate::getSerialNumber());
+// B-spline lens models do not fit in the EEPROM, so the main board's are stored in a file next to it
+std::filesystem::path eeprom_bspline_file(eeprom_area area) {
+    return area == EEPROM_AREA_FACTORY ? "/persist/calibration/bspline-factory.cbor" : "/persist/calibration/bspline-user.cbor";
+}
+
+eeprom_status eeprom_store_bspline(eeprom_area area, const dai::BsplineLenses& lenses) {
+    auto [ok, message, eeprom] = eeprom_read_raw(area);
+    if(!ok) return EEPROM_BSPLINE_ERROR;
+    try {
+        dai::storeBsplineCalibration(eeprom_bspline_file(area), eeprom, lenses, dai::gate::getSerialNumber());
+    } catch(const std::exception& ex) {
+        printf("Couldn't store B-spline calibration: %s\n", ex.what());
+        return EEPROM_BSPLINE_ERROR;
+    }
+    return EEPROM_OK;
 }
 
 // A write must stay within one page, otherwise it wraps to the start of that page
@@ -484,41 +497,26 @@ std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSoc
         return {false, "Couldn't flash factory defaults to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
-    if(camSocket == dai::CameraBoardSocket::AUTO) {
-        try {
-            storeBsplineCalibration(EEPROM_AREA_USER, board_data_config.bsplineCameraData);
-        } catch(const std::exception& ex) {
-            return {false, std::string("Factory reset spline extension failed: ") + ex.what()};
-        }
+    if(camSocket == dai::CameraBoardSocket::AUTO && (status = eeprom_store_bspline(EEPROM_AREA_USER, board_data_config.bsplineCameraData)) != EEPROM_OK) {
+        return {false, "Couldn't restore factory B-spline calibration to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
     return {true, ""};
 }
 
-eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
-                                  eeprom_area area,
-                                  bool factory_permissions,
-                                  bool protected_permissions,
-                                  dai::CameraBoardSocket camSocket,
-                                  std::string* errorDetail) {
+eeprom_status eeprom_store_config(
+    dai::EepromData& board_data_config, eeprom_area area, bool factory_permissions, bool protected_permissions, dai::CameraBoardSocket camSocket) {
     // Check if eeprom is available
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
 
-    if(!board_data_config.bsplineCameraData.empty()) {
-        if(board_data_config.version != 6 && board_data_config.version != 7) return EEPROM_INVALID_DATA;
-        // CBA EEPROM cannot hold this payload. Validate before any legacy write.
-        if(camSocket != dai::CameraBoardSocket::AUTO) return EEPROM_INVALID_DATA;
-        try {
-            for(const auto& [socket, lens] : board_data_config.bsplineCameraData) {
-                if(board_data_config.cameraData.count(socket) == 0) return EEPROM_INVALID_DATA;  // a lens needs its camera's calibration
-                lens.validate();
-            }
-        } catch(const std::exception& ex) {
-            printf("Invalid spline calibration: %s\n", ex.what());
-            return EEPROM_INVALID_DATA;
-        }
+    // Reject invalid B-spline lens models before the EEPROM is written
+    try {
+        for(const auto& [socket, lens] : board_data_config.bsplineCameraData) dai::utility::validateBspline(lens);
+    } catch(const std::invalid_argument& ex) {
+        printf("Invalid B-spline calibration: %s\n", ex.what());
+        return EEPROM_INVALID_DATA;
     }
     eeprom_status ret = EEPROM_OK;
 
@@ -743,13 +741,7 @@ eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
         }
 
         if(camSocket == dai::CameraBoardSocket::AUTO) {
-            try {
-                storeBsplineCalibration(area, board_data_config.bsplineCameraData);
-            } catch(const std::exception& ex) {
-                printf("Failed to persist spline calibration extension: %s\n", ex.what());
-                if(errorDetail) *errorDetail = ex.what();
-                return EEPROM_ERROR;
-            }
+            return eeprom_store_bspline(area, board_data_config.bsplineCameraData);
         }
         return EEPROM_OK;
     } else {
@@ -1169,15 +1161,12 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
 
     board_data_config.bsplineCameraData.clear();
     if(camSocket == dai::CameraBoardSocket::AUTO) {
+        // Without B-spline lens models the OpenCV calibration still loads; BSPLINE rectification then fails
+        auto [ok, message, eeprom] = eeprom_read_raw(area);
         try {
-            auto [ok, message, legacy] = eeprom_read_raw(area, camSocket);
-            if(!ok) throw std::runtime_error(message);
-            board_data_config.bsplineCameraData =
-                dai::device::BsplineCalibrationStore{}.load(area == EEPROM_AREA_FACTORY, legacy, dai::gate::getSerialNumber());
+            if(ok) board_data_config.bsplineCameraData = dai::loadBsplineCalibration(eeprom_bspline_file(area), eeprom, dai::gate::getSerialNumber());
         } catch(const std::exception& ex) {
-            // Legacy rectification remains available. Explicit BSPLINE selection
-            // fails if extension is missing, stale or corrupt; never falls back.
-            printf("Spline calibration unavailable: %s\n", ex.what());
+            printf("B-spline calibration unavailable: %s\n", ex.what());
         }
     }
 
@@ -1200,12 +1189,8 @@ std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermi
 
     switch(status) {
         case EEPROM_OK:
-            if(camSocket == dai::CameraBoardSocket::AUTO) {
-                try {
-                    storeBsplineCalibration(area, {});
-                } catch(const std::exception& ex) {
-                    return {false, std::string("Cleared EEPROM but failed to clear spline extension: ") + ex.what()};
-                }
+            if(camSocket == dai::CameraBoardSocket::AUTO && eeprom_store_bspline(area, {}) != EEPROM_OK) {
+                return {false, "Cleared EEPROM but couldn't clear the B-spline calibration"};
             }
             return {true, ""};
         case EEPROM_NOT_AVAILABLE:

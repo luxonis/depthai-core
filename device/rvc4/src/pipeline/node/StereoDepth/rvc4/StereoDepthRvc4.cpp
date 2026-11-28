@@ -13,6 +13,7 @@
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "pipeline/PipelineBuilder.hpp"
+#include "utility/BsplineUtils.hpp"
 // std
 
 #include <chrono>
@@ -193,8 +194,6 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     return rectification;
 }
 
-/** Raw-image position of every mesh point: the ray of rectified pixel (x * stepWidth, y * stepHeight) through
- * targetK and rotation R (raw to rectified, 3x3 float), projected by the camera's B-spline lens model. */
 void splineMeshGrid(const dai::BsplineCameraCalibration& lens,
                     const cv::Mat& R,
                     const cv::Mat& targetK,
@@ -214,30 +213,26 @@ void splineMeshGrid(const dai::BsplineCameraCalibration& lens,
             for(int i = 0; i < 3; ++i)
                 for(int j = 0; j < 3; ++j) raw[i] += R.at<float>(j, i) * rectified[j];
             if(raw[2] <= 0) throw std::runtime_error("B-spline mesh contains a ray behind the raw camera");
-            const auto pixel = lens.project(raw);
+            const auto pixel = dai::utility::projectBspline(lens, raw);
             gridX.push_back(pixel[0]);
             gridY.push_back(pixel[1]);
         }
     }
 }
 
-/** The camera's B-spline lens model, checked to match the input: same resolution, no upstream crop or scale. */
-dai::BsplineCameraCalibration nativeBsplineLens(const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, const dai::ImgFrame& input, int width, int height) {
+/** The camera's B-spline lens model for an input with intrinsics inputK: scaled and cropped like inputK is from the native intrinsics. */
+dai::BsplineCameraCalibration inputBsplineLens(
+    const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, const std::array<std::array<float, 3>, 3>& inputK, int width, int height) {
     const auto lens = calib.getBsplineCameraCalibration(socket);
-    if(!lens) throw std::runtime_error(fmt::format("BSPLINE rectification selected but camera {} has no B-spline lens model", static_cast<int>(socket)));
-    lens->validate();
-    if(lens->width != width || lens->height != height) {
+    if(!lens) {
         throw std::runtime_error(
-            fmt::format("B-spline lens model of camera {} is {}x{}, the input is {}x{}", static_cast<int>(socket), lens->width, lens->height, width, height));
+            fmt::format("BSPLINE rectification selected but camera {} has no B-spline lens model (missing, or rejected when loading; see the device log)",
+                        static_cast<int>(socket)));
     }
-    if(input.transformation.isValid()) {
-        const auto nativeK = calib.getCameraIntrinsics(socket, width, height);
-        const auto inputK = input.transformation.getIntrinsicMatrix();
-        for(int i = 0; i < 3; ++i)
-            for(int j = 0; j < 3; ++j)
-                if(std::abs(inputK[i][j] - nativeK[i][j]) > 0.01) throw std::runtime_error("B-spline rectification does not support cropped or scaled inputs yet");
-    }
-    return *lens;
+    dai::utility::validateBspline(*lens);
+    const auto nativeK = calib.getCameraIntrinsics(socket, lens->width, lens->height, dai::Point2f(), dai::Point2f(), false);
+    const std::array<double, 2> scale{{inputK[0][0] / nativeK[0][0], inputK[1][1] / nativeK[1][1]}};
+    return dai::utility::scaleBspline(*lens, width, height, scale, {{inputK[0][2] - scale[0] * nativeK[0][2], inputK[1][2] - scale[1] * nativeK[1][2]}});
 }
 
 template <typename T>
@@ -246,26 +241,6 @@ float translationMagnitudeMeters(const T& translationVec) {
     const auto y = static_cast<float>(translationVec[1]);
     const auto z = static_cast<float>(translationVec[2]);
     return std::sqrt(x * x + y * y + z * z) / 100.f;
-}
-
-float computeDepthNumeratorWithOverrides(float baselineMeters,
-                                         float focalPixels,
-                                         float unitsPerMeter,
-                                         const std::optional<float>& baselineOverrideCm,
-                                         const std::optional<float>& focalOverridePixels) {
-    if(baselineOverrideCm.has_value()) {
-        if(!std::isfinite(*baselineOverrideCm) || *baselineOverrideCm <= 0) {
-            throw std::runtime_error("StereoDepth baseline override must be finite and positive");
-        }
-        baselineMeters = *baselineOverrideCm / 100.f;
-    }
-    if(focalOverridePixels.has_value()) {
-        if(!std::isfinite(*focalOverridePixels) || *focalOverridePixels <= 0) {
-            throw std::runtime_error("StereoDepth focal length override must be finite and positive");
-        }
-        focalPixels = *focalOverridePixels;
-    }
-    return baselineMeters * unitsPerMeter * focalPixels;
 }
 
 bool usesRightPrimaryAlignment(const dai::StereoDepthConfig::AlgorithmControl::DepthAlign align) {
@@ -1622,7 +1597,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     if(splineRectification && (!isCalib || !enableRectification || isVertical || properties.mesh.meshSize)) {
         throw std::runtime_error("B-spline rectification requires a calibration, enabled horizontal stereo and no custom mesh");
     }
-    if(properties.mesh.stepWidth <= 0 || properties.mesh.stepHeight <= 0) throw std::runtime_error("Mesh steps must be positive");
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
@@ -1662,11 +1636,10 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     float baseline = 0.075;
     float fov = 71.86;
     float focal = 0;
-    const float customMultiplier = initialConfig->algorithmControl.depthUnit == dai::DepthUnit::CUSTOM
-                                       ? initialConfig->algorithmControl.customDepthUnitMultiplier
-                                       : dai::getLengthUnitMultiplier(initialConfig->algorithmControl.depthUnit);
+    float customMultiplier = 1000.f;
     int baselineIndex = isVertical ? 1 : 0;
     fixedNumerator = 0;
+
     if(depthConnected) {
         if(isCalib) {
             try {
@@ -1689,6 +1662,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
                 baselineIndex = std::abs(T[0]) > std::abs(T[1]) ? 0 : 1;
                 focal = intrinsicsMatrix[baselineIndex][baselineIndex];
+                if(initialConfig->algorithmControl.depthUnit == dai::DepthUnit::CUSTOM) {
+                    customMultiplier = initialConfig->algorithmControl.customDepthUnitMultiplier;
+                } else {
+                    customMultiplier = dai::getLengthUnitMultiplier(initialConfig->algorithmControl.depthUnit);
+                }
                 fixedNumerator = baseline * customMultiplier * focal;  // mm
 
             } catch(const std::exception& ex) {
@@ -1741,11 +1719,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
 
         } else if(isCalib) {
             if(!leftIn || !rightIn) {  // should never trigger
@@ -1823,10 +1801,26 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             }
 
             if(splineRectification) {
-                // Same rectification as legacy; only the lens model maps each rectified ray to a raw pixel
+                // Same rectification as OPENCV; only the lens model maps each rectified ray to a raw pixel
                 const auto started = steady_clock::now();
-                splineMeshGrid(nativeBsplineLens(calib, leftSocket, *leftIn, inWarpWidth, inWarpHeight), cv_R1, cv_targetCamMatrix, stepWidth, stepHeight, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
-                splineMeshGrid(nativeBsplineLens(calib, rightSocket, *rightIn, inWarpWidth, inWarpHeight), cv_R2, cv_targetCamMatrix, stepWidth, stepHeight, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
+                splineMeshGrid(inputBsplineLens(calib, leftSocket, M1, inWarpWidth, inWarpHeight),
+                               cv_R1,
+                               cv_targetCamMatrix,
+                               stepWidth,
+                               stepHeight,
+                               meshWidth,
+                               meshHeight,
+                               leftRawGridX,
+                               leftRawGridY);
+                splineMeshGrid(inputBsplineLens(calib, rightSocket, M2, inWarpWidth, inWarpHeight),
+                               cv_R2,
+                               cv_targetCamMatrix,
+                               stepWidth,
+                               stepHeight,
+                               meshWidth,
+                               meshHeight,
+                               rightRawGridX,
+                               rightRawGridY);
                 logger->info("B-spline rectification mesh {}x{} built in {} ms",
                              meshWidth,
                              meshHeight,
@@ -1909,14 +1903,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv_R_left = identity_R.clone();
             cv_R_right = identity_R.clone();
         }
-    }
-
-    // Custom meshes define a virtual camera independently of EEPROM calibration.
-    // Apply explicit depth-geometry overrides after generated rectification has
-    // selected its focal length, so both paths honor the public SDK API.
-    if(depthConnected && (properties.baseline.has_value() || properties.focalLength.has_value())) {
-        fixedNumerator = computeDepthNumeratorWithOverrides(baseline, focal, customMultiplier, properties.baseline, properties.focalLength);
-        logger->debug("FixedNumerator after depth geometry overrides: {}", fixedNumerator);
     }
 
     dai::WarpProperties warpConfig;

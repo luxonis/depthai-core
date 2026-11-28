@@ -236,11 +236,11 @@ the version and the host library is compiled again, so use the environment varia
 ## Experimental B-spline stereo rectification
 
 `StereoDepth.setRectificationModel(BSPLINE)` rectifies with a cubic B-spline lens model instead of the OpenCV model.
-The factory fits the model on the host (production-tools, mrcal) and the firmware stores it in
+The factory fits the model on the host and the firmware stores it in
 `/persist/calibration/bspline-{user,factory}.cbor`, separately from the EEPROM calibration. `/persist` survives OS updates and factory resets; `/data` does not. `StereoDepth::initCalib()`
 builds the rectification mesh from it once, at startup and on calibration updates, and reuses it for every frame.
-`LEGACY` (the default) keeps the OpenCV calibration, even when a B-spline calibration is stored.
-Initial support: horizontal stereo at the native resolution of the lens models, rectified-left/right alignment. Missing or invalid B-spline data
+`OPENCV` (the default) keeps the OpenCV calibration, even when a B-spline calibration is stored.
+Initial support: horizontal stereo, at the resolution of the lens models or a scaled or cropped image, rectified-left/right alignment. Missing or invalid B-spline data
 fails with an error.
 
 ## Testing

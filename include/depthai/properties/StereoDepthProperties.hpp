@@ -195,11 +195,11 @@ struct StereoDepthProperties : PropertiesSerializable<Properties, StereoDepthPro
      */
     std::optional<float> alphaScaling;
 
-    enum class RectificationModel { LEGACY = 0, BSPLINE = 1 };
+    enum class RectificationModel { OPENCV = 0, BSPLINE = 1 };
     /**
-     * Lens model used for rectification. LEGACY keeps legacy rectification, even when a B-spline calibration is stored.
+     * Lens model used for rectification. OPENCV rectifies with the OpenCV distortion model of the calibration, even when a B-spline calibration is stored.
      */
-    RectificationModel rectificationModel = RectificationModel::LEGACY;
+    RectificationModel rectificationModel = RectificationModel::OPENCV;
 
     ~StereoDepthProperties() override;
 };

@@ -24,6 +24,7 @@ enum eeprom_status {
     EEPROM_OUT_OF_BOUNDS = -7,
     EEPROM_FIELD_TOO_LONG = -8,
     EEPROM_NO_BOARD_CONFIG = -9,
+    EEPROM_BSPLINE_ERROR = -10,
 };
 
 enum eeprom_version {
@@ -207,8 +208,7 @@ eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
                                   eeprom_area area,
                                   bool factory_permissions,
                                   bool protected_permissions,
-                                  dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO,
-                                  std::string* errorDetail = nullptr);
+                                  dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area area, dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 const char* eeprom_status_to_str(eeprom_status status);
