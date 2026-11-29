@@ -72,6 +72,18 @@ bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::stri
     return entry.is_directory(ec) && entry.path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(entry.path() / eventFile, ec);
 }
 
+std::string cacheDirKey(const std::filesystem::path& directory) {
+    std::error_code ec;
+    auto key = std::filesystem::weakly_canonical(directory, ec);
+    if(ec) {
+        key = directory.lexically_normal();
+    }
+    if(!key.has_filename() && key.has_relative_path()) {
+        key = key.parent_path();
+    }
+    return key.string();
+}
+
 void removeCacheEntry(const std::filesystem::path& entry) {
     std::error_code ec;
     std::filesystem::remove_all(entry, ec);
@@ -280,7 +292,6 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
       cacheDir("/internal/private"),
       cacheIfCannotSend(false),
       uploadCachedOnStart(uploadCachedOnStart),
-      clearCacheOnFirstUse(!uploadCachedOnStart),
       stopUploadThread(false),
       configurationLimitsFetched(false),
       connectionEstablished(false),
@@ -1087,8 +1098,7 @@ void EventsManager::clearCachedData(const std::filesystem::path& directory) {
 
 std::filesystem::path EventsManager::getCacheDir() {
     std::lock_guard<std::mutex> lock(cacheDirMutex);
-    if(clearCacheOnFirstUse) {
-        clearCacheOnFirstUse = false;
+    if(!uploadCachedOnStart && clearedCacheDirs.insert(cacheDirKey(cacheDir)).second) {
         clearCachedData(cacheDir);
     }
     return cacheDir;
@@ -1096,10 +1106,7 @@ std::filesystem::path EventsManager::getCacheDir() {
 
 void EventsManager::setCacheDir(const std::string& cacheDir) {
     std::lock_guard<std::mutex> lock(cacheDirMutex);
-    if(this->cacheDir != cacheDir) {
-        this->cacheDir = cacheDir;
-        clearCacheOnFirstUse = !uploadCachedOnStart;
-    }
+    this->cacheDir = cacheDir;
 }
 
 void EventsManager::setLogResponse(bool logResponse) {
