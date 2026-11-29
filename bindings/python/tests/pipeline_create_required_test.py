@@ -84,6 +84,16 @@ def test_display_window_name_is_set_after_pipeline_create():
         assert len(pipeline.getAllNodes()) == 1
 
 
+@pytest.mark.skipif(not hasattr(dai.node, "Display"), reason="OpenCV support is disabled")
+def test_display_window_name_can_not_change_while_running():
+    with dai.Pipeline(False) as pipeline:
+        display = pipeline.create(dai.node.Display)
+        pipeline.start()
+        with pytest.raises(RuntimeError, match="before the pipeline starts"):
+            display.setWindowName("window")
+        assert display.getWindowName() == "Display"
+
+
 def test_pipeline_create_host_node_in_context_manager():
     with dai.Pipeline(False) as pipeline:
         node = pipeline.create(DummyThreadedHostNode)
