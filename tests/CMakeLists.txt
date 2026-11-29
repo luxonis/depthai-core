@@ -720,6 +720,12 @@ dai_set_test_labels(model_slug_test onhost ci)
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
 
+# ImageManip colormap on the host node
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
+    dai_set_test_labels(image_manip_colormap_test onhost ci)
+endif()
+
 # Stitching device-node configuration tests (must not require host OpenCV support)
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)
 dai_set_test_labels(stitching_device_node_test onhost ci)
