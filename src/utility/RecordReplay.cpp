@@ -189,10 +189,39 @@ std::optional<std::tuple<uint32_t, uint32_t>> BytePlayer::getVideoSize(const std
 #endif
 }
 
+bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure) {
+    if(directory.empty()) {
+        failure = "is empty";
+        return false;
+    }
+    std::error_code error;
+    const auto status = std::filesystem::status(directory, error);
+    if(!error && std::filesystem::is_directory(status)) {
+        failure.clear();
+        return true;
+    }
+    if(!error && std::filesystem::exists(status)) {
+        failure = "is not a directory";
+        return false;
+    }
+    error.clear();
+    std::filesystem::create_directories(directory, error);
+    if(error || !std::filesystem::is_directory(directory)) {
+        failure = error ? error.message() : "could not be created";
+        return false;
+    }
+    failure.clear();
+    return true;
+}
+
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) {
     if(!platform::checkPathExists(recordPath)) {
         if(recordPath.extension() != ".json") {
-            std::filesystem::create_directories(recordPath);
+            std::string failure;
+            if(!ensureRecordDirectory(recordPath, failure)) {
+                spdlog::warn("DEPTHAI_RECORD path could not be created: {}. Record disabled.", failure);
+                return false;
+            }
         } else {
             spdlog::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
             return false;
@@ -212,13 +241,12 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
             json j = json::parse(file);
             config = j.get<RecordConfig>();
 
-            if(platform::checkPathExists(config.outputDir, true)) {
-                // Is a directory
-                recordPath = config.outputDir;
-            } else {
-                spdlog::warn("DEPTHAI_RECORD outputDir is not a directory. Record disabled.");
+            std::string failure;
+            if(!ensureRecordDirectory(config.outputDir, failure)) {
+                spdlog::warn("DEPTHAI_RECORD outputDir {}: {}. Record disabled.", config.outputDir.string(), failure);
                 return false;
             }
+            recordPath = config.outputDir;
         } catch(const std::invalid_argument&) {
             throw;
         } catch(const std::exception& e) {

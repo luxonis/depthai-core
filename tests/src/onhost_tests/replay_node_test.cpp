@@ -812,6 +812,87 @@ TEST_CASE("LP-3 loop off stops the pipeline") {
     REQUIRE_FALSE(pipeline.isRunning());
 }
 
+TEST_CASE("stop at end waits until every replay node finishes") {
+    resetCache();
+    const auto briefSource = writeStream("stop-short", 32, 24, {{0, 0, 0, 10}});
+    const auto longerSource = writeStream("stop-long", 32, 24, {{0, 0, 0, 20}, {1, 1, 400, 30}, {2, 2, 800, 40}});
+    dai::Pipeline pipeline(false);
+    auto brief = pipeline.create<dai::node::ReplayVideo>();
+    auto longer = pipeline.create<dai::node::ReplayVideo>();
+    for(auto* node : {brief.get(), longer.get()}) {
+        node->setRunOnHost(true);
+        node->setFps(0.f);
+        node->setLoop(false);
+        node->setStopPipelineAtEnd(true);
+        node->setPersistentUpload(false);
+    }
+    brief->setReplayVideoFile(briefSource);
+    longer->setReplayVideoFile(longerSource);
+    auto shortQueue = brief->out.createOutputQueue();
+    auto longQueue = longer->out.createOutputQueue();
+    pipeline.start();
+    REQUIRE(shortQueue->get<dai::ImgFrame>() != nullptr);
+    REQUIRE(longQueue->get<dai::ImgFrame>() != nullptr);
+    // The short recording has ended. The next long frame is not due yet, so a premature stop would already be visible.
+    std::this_thread::sleep_for(250ms);
+    REQUIRE(pipeline.isRunning());
+    REQUIRE(longQueue->get<dai::ImgFrame>() != nullptr);
+    REQUIRE(longQueue->get<dai::ImgFrame>() != nullptr);
+    pipeline.wait();
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while(pipeline.isRunning() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(10ms);
+    REQUIRE_FALSE(pipeline.isRunning());
+}
+
+TEST_CASE("loop off without stop leaves the pipeline running after every node finishes") {
+    resetCache();
+    const auto source = writeStream("stop-nothing", 32, 24, {{0, 0, 0, 10}});
+    dai::Pipeline pipeline(false);
+    auto replay = pipeline.create<dai::node::ReplayVideo>();
+    replay->setReplayVideoFile(source);
+    replay->setRunOnHost(true);
+    replay->setFps(0.f);
+    replay->setLoop(false);
+    replay->setStopPipelineAtEnd(false);
+    replay->setPersistentUpload(false);
+    auto queue = replay->out.createOutputQueue();
+    pipeline.start();
+    REQUIRE(queue->get<dai::ImgFrame>() != nullptr);
+    std::this_thread::sleep_for(200ms);
+    REQUIRE(pipeline.isRunning());
+    pipeline.stop();
+}
+
+TEST_CASE("record config replayOnEnd roundtrips") {
+    dai::RecordConfig config;
+    config.outputDir = ".";
+    nlohmann::json written = config;
+    REQUIRE_FALSE(written.contains("replayOnEnd"));
+    auto missing = written.get<dai::RecordConfig>();
+    REQUIRE_FALSE(missing.replayOnEnd.has_value());
+
+    config.replayOnEnd = dai::HolisticReplayOnEnd::STOP;
+    written = config;
+    REQUIRE(written.at("replayOnEnd") == "stop");
+    auto parsed = written.get<dai::RecordConfig>();
+    REQUIRE(parsed.replayOnEnd == dai::HolisticReplayOnEnd::STOP);
+
+    written["replayOnEnd"] = "nothing";
+    REQUIRE(written.get<dai::RecordConfig>().replayOnEnd == dai::HolisticReplayOnEnd::NOTHING);
+    written["replayOnEnd"] = "sideways";
+    REQUIRE_THROWS_WITH(written.get<dai::RecordConfig>(), ContainsSubstring("loop, stop, or nothing"));
+    REQUIRE(dai::holisticReplayOnEndFromString(" STOP ") == dai::HolisticReplayOnEnd::STOP);
+}
+
+TEST_CASE("enableHolisticReplay accepts an optional onEnd") {
+    const auto root = makeRoot("holistic-on-end");
+    dai::Pipeline pipeline(false);
+    pipeline.enableHolisticReplay(root.string(), dai::HolisticReplayOnEnd::NOTHING);
+    REQUIRE(pipeline.isHolisticReplayEnabled());
+    pipeline.enableHolisticReplay(root.string());
+    REQUIRE(pipeline.isHolisticReplayEnabled());
+}
+
 TEST_CASE("ReplayVideo odd source size and unknown extension") {
     resetCache();
     const auto odd = makeRoot("odd-jpg");

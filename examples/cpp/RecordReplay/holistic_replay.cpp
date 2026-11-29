@@ -22,6 +22,8 @@ int main(int argc, char** argv) {
     try {
         dai::Pipeline pipeline(true);
         auto device = pipeline.getDefaultDevice();
+        // Optional second argument: HolisticReplayOnEnd::LOOP, STOP, or NOTHING.
+        // Omitted uses replayOnEnd in record_config.json, or loop when that field is absent.
         pipeline.enableHolisticReplay(source);
 
         // Define source and output.

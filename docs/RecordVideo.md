@@ -59,7 +59,9 @@ On RVC4, a legacy node whose input is only `ImgFrame` stays on the host. `setRun
 
 ## Holistic record
 
-`RecordConfig.format` is `VIDEO` or `RAW_FRAMES`. `keepOnDevice` is false by default. Both keys are optional in `record_config.json`. An unknown `format` string throws `std::invalid_argument` when the pipeline starts. `streams` stores the fps of each camera stream.
+`RecordConfig.format` is `VIDEO` or `RAW_FRAMES`. `keepOnDevice` is false by default. In a `DEPTHAI_RECORD` json file, `outputDir` is required and every other key is optional. Missing keys keep the `RecordConfig` defaults: `videoEncoding.enabled` is true, `bitrate` is 0, `profile` is `H264_MAIN`, `lossless` is false, `quality` is 80, `compressionLevel` is `DEFAULT` (3), `syncCameraOutputs` is true, `format` is `VIDEO`, and `keepOnDevice` is false. Encoding fields other than `enabled` are read only when encoding is enabled. An unknown `format` string throws `std::invalid_argument` when the pipeline starts. `streams` stores the fps of each camera stream.
+
+If `outputDir` does not exist, the library creates it and any missing parent directories. A directory path passed as `DEPTHAI_RECORD` is created the same way, and so is `RecordConfig.outputDir` in `enableHolisticRecord`. A path that already exists and is not a directory disables record.
 
 On RVC2, holistic record still uses one host file per stream, sets that stream's fps, and makes the record input blocking. The archive written at stop is `recording_<local time>.tar.gz`.
 

@@ -146,6 +146,36 @@ TEST_CASE("RecordConfig format JSON") {
     REQUIRE_THROWS_WITH(unknown.get<dai::RecordConfig>(), Catch::Matchers::ContainsSubstring("Unknown record format: NOPE"));
 }
 
+TEST_CASE("RecordConfig optional JSON keys") {
+    const auto minimal = nlohmann::json::parse(R"({"outputDir":"output-minimal","videoEncoding":{"enabled":false}})");
+    const auto parsed = minimal.get<dai::RecordConfig>();
+    REQUIRE(parsed.outputDir.string() == "output-minimal");
+    REQUIRE_FALSE(parsed.videoEncoding.enabled);
+    REQUIRE(parsed.videoEncoding.bitrate == 0);
+    REQUIRE(parsed.videoEncoding.profile == dai::RecordConfig::Profile::H264_MAIN);
+    REQUIRE_FALSE(parsed.videoEncoding.lossless);
+    REQUIRE(parsed.videoEncoding.quality == 80);
+    REQUIRE(parsed.compressionLevel == dai::RecordConfig::CompressionLevel::DEFAULT);
+    REQUIRE(parsed.syncCameraOutputs);
+    REQUIRE(parsed.format == dai::RecordFormat::VIDEO);
+    REQUIRE_FALSE(parsed.keepOnDevice);
+
+    const auto outputOnly = nlohmann::json::parse(R"({"outputDir":"out"})");
+    const auto defaults = outputOnly.get<dai::RecordConfig>();
+    REQUIRE(defaults.videoEncoding.enabled);
+    REQUIRE(defaults.compressionLevel == dai::RecordConfig::CompressionLevel::DEFAULT);
+    REQUIRE(defaults.videoEncoding.profile == dai::RecordConfig::Profile::H264_MAIN);
+
+    const auto encodingOn = nlohmann::json::parse(R"({"outputDir":"out","videoEncoding":{"enabled":true}})");
+    const auto encoded = encodingOn.get<dai::RecordConfig>();
+    REQUIRE(encoded.videoEncoding.enabled);
+    REQUIRE(encoded.videoEncoding.bitrate == 0);
+    REQUIRE(encoded.videoEncoding.profile == dai::RecordConfig::Profile::H264_MAIN);
+
+    REQUIRE_THROWS_WITH(nlohmann::json::parse(R"({"videoEncoding":{"enabled":false}})").get<dai::RecordConfig>(),
+                        Catch::Matchers::ContainsSubstring("outputDir"));
+}
+
 TEST_CASE("RecordVideo rejects invalid configuration at start") {
     TempDir dir;
     dai::Pipeline pipeline(false);

@@ -16,6 +16,8 @@ source = sys.argv[1]
 # Video and metadata counts must match. recording.tar from CI does not (119 vs 140).
 with dai.Pipeline(True) as pipeline:
     device = pipeline.getDefaultDevice()
+    # Optional onEnd: dai.HolisticReplayOnEnd.LOOP, STOP, or NOTHING.
+    # Omitted uses replayOnEnd in record_config.json, or loop when that field is absent.
     pipeline.enableHolisticReplay(source)
 
     # Define source and output

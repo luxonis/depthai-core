@@ -72,6 +72,7 @@ struct PipelineLease {
     std::int64_t maxSeqStride = 0;
     bool started = false;
     SteadyTime startedAt{};
+    int stopPending = 0;
 };
 
 std::mutex gLeaseMutex;
@@ -96,6 +97,24 @@ void releaseToken(const void* key) {
     const auto found = gLeases.find(key);
     if(found != gLeases.end() && --found->second.holders == 0) gLeases.erase(found);
 }
+
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+// Nodes that play once and stop the pipeline share this count. The last one to finish stops it.
+void joinPipelineStop(const void* key) {
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    const auto found = gLeases.find(key);
+    if(found == gLeases.end()) return;
+    ++found->second.stopPending;
+}
+
+bool leavePipelineStop(const void* key) {
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    const auto found = gLeases.find(key);
+    if(found == gLeases.end()) return true;
+    if(found->second.stopPending > 0) --found->second.stopPending;
+    return found->second.stopPending == 0;
+}
+#endif
 
 void registerLoopSpan(const void* key, Steady::duration span, std::int64_t seqStride) {
     if(seqStride < 1) seqStride = 1;
@@ -256,6 +275,7 @@ struct ReplayRuntime {
     bool onHost = true;
     bool loop = true;
     bool stopAtEnd = true;
+    bool stopJoined = false;
     bool fpsSet = false;
     float fps = 0.f;
     bool released = false;
@@ -288,6 +308,24 @@ struct ReplayRuntime {
 namespace {
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
+void armPipelineStop(ReplayRuntime& runtime) {
+    if(runtime.stopJoined || !runtime.onHost || runtime.loop || !runtime.stopAtEnd) return;
+    joinPipelineStop(runtime.pipelineKey);
+    runtime.stopJoined = true;
+}
+
+void abandonPipelineStop(ReplayRuntime& runtime) {
+    if(!runtime.stopJoined) return;
+    runtime.stopJoined = false;
+    leavePipelineStop(runtime.pipelineKey);
+}
+
+bool finishPipelineStop(ReplayRuntime& runtime, bool natural) {
+    if(!runtime.stopJoined) return natural && runtime.stopAtEnd && !runtime.loop;
+    runtime.stopJoined = false;
+    return natural && leavePipelineStop(runtime.pipelineKey);
+}
+
 std::shared_ptr<Buffer> getMessage(const std::shared_ptr<google::protobuf::Message> metadata, DatatypeEnum datatype) {
     switch(datatype) {
         case DatatypeEnum::ImgFrame: {
@@ -1191,6 +1229,7 @@ ReplayVideo::~ReplayVideo() {
 
 void ReplayVideo::releaseAfterStop() {
     if(runtime == nullptr || runtime->released) return;
+    abandonPipelineStop(*runtime);
     runtime->released = true;
     if(runtime->onHost) {
         try {
@@ -1614,6 +1653,7 @@ void ReplayVideo::buildStage1() {
         properties.resolvedType = static_cast<std::int32_t>(runtime->outType);
         properties.resolvedFps = runtime->fpsSet ? runtime->fps : static_cast<float>(runtime->listed.fps);
         properties.resolvedOnHost = true;
+        armPipelineStop(*runtime);
         prepared = true;
     } catch(...) {
         releaseAfterStop();
@@ -1702,10 +1742,11 @@ void ReplayVideo::run() {
             break;
         }
     }
+    const bool stopNow = finishPipelineStop(*runtime, naturalEnd && mainLoop());
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
-        if(runtime->stopAtEnd && !runtime->loop) stopPipeline();
     }
+    if(stopNow) stopPipeline();
 #endif
 }
 
@@ -1723,6 +1764,7 @@ ReplayMetadataOnly::~ReplayMetadataOnly() {
 
 void ReplayMetadataOnly::releaseAfterStop() {
     if(runtime == nullptr || runtime->released) return;
+    abandonPipelineStop(*runtime);
     runtime->released = true;
     if(runtime->onHost) {
         try {
@@ -1948,6 +1990,7 @@ void ReplayMetadataOnly::buildStage1() {
         properties.resolvedPath = local.string();
         properties.sourceHash = replay::sha256OfFile(std::filesystem::is_directory(sourcePath) ? local : sourcePath);
         properties.resolvedOnHost = true;
+        armPipelineStop(*runtime);
         prepared = true;
     } catch(...) {
         releaseAfterStop();
@@ -2027,10 +2070,11 @@ void ReplayMetadataOnly::run() {
             break;
         }
     }
+    const bool stopNow = finishPipelineStop(*runtime, naturalEnd && mainLoop());
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
-        if(runtime->stopAtEnd && !runtime->loop) stopPipeline();
     }
+    if(stopNow) stopPipeline();
 #endif
 }
 

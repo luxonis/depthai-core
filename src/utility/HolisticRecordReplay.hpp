@@ -25,7 +25,8 @@ bool setupHolisticReplay(Pipeline pipeline,
                          const std::string& deviceId,
                          RecordConfig& recordConfig,
                          std::unordered_map<std::string, std::filesystem::path>& outFilenames,
-                         bool legacy = false);
+                         bool legacy = false,
+                         std::optional<HolisticReplayOnEnd> onEnd = std::nullopt);
 #endif
 
 }  // namespace utility

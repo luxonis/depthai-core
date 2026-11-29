@@ -91,7 +91,10 @@ class ReplayVideo : public DeviceNodeCRTP<DeviceNode, ReplayVideo, ReplayVideoPr
      * The entry is a record name such as CameraCAM_A.
      */
     ReplayVideo& setArchiveEntry(const std::string& entry);
-    /** With loop off, stop the pipeline after the last frame. Ignored when loop is on. */
+    /**
+     * With loop off, stop the pipeline after the last frame. Ignored when loop is on.
+     * When several replay nodes in one pipeline are set to stop, the pipeline stops after every one of them has finished.
+     */
     ReplayVideo& setStopPipelineAtEnd(bool stopPipeline);
 
     /** True for NV12, YUV420p, GRAY8, RGB888i, BGR888i, RGB888p, BGR888p, and RAW8. */
@@ -164,7 +167,10 @@ class ReplayMetadataOnly : public DeviceNodeCRTP<DeviceNode, ReplayMetadataOnly,
     ReplayMetadataOnly& setPersistentUpload(bool persistent);
     /** Inside an archive or a holistic directory, select `<entry>.mcap`. */
     ReplayMetadataOnly& setArchiveEntry(const std::string& entry);
-    /** With loop off, stop the pipeline after the last message. Ignored when loop is on. */
+    /**
+     * With loop off, stop the pipeline after the last message. Ignored when loop is on.
+     * When several replay nodes in one pipeline are set to stop, the pipeline stops after every one of them has finished.
+     */
     ReplayMetadataOnly& setStopPipelineAtEnd(bool stopPipeline);
 
    private:

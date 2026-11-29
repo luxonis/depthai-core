@@ -75,6 +75,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
    protected:
     // Record and Replay
     RecordConfig recordConfig;
+    /// Set when enableHolisticReplay is given an onEnd. Empty leaves the choice to record_config.json, then loop.
+    std::optional<HolisticReplayOnEnd> holisticReplayOnEnd;
     bool enableHolisticRecordReplay = false;
     std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
     bool removeRecordReplayFiles = true;
@@ -1000,7 +1002,15 @@ class Pipeline {
 
     /// Record and Replay
     void enableHolisticRecord(const RecordConfig& config);
-    void enableHolisticReplay(const std::string& pathToRecording);
+    /**
+     * Replay a holistic recording.
+     * @param pathToRecording Archive or directory produced by holistic record.
+     * @param onEnd How playback ends. Omitted uses replayOnEnd in the recording's record_config.json, or loop when that field is absent.
+     * LOOP plays again. STOP plays once and stops the pipeline after every stream has finished. NOTHING plays once and leaves the pipeline running.
+     * This argument overrides the JSON field. DEPTHAI_REPLAY_ON_END=loop, stop, or nothing overrides that field only when replay is enabled with
+     * DEPTHAI_REPLAY.
+     */
+    void enableHolisticReplay(const std::string& pathToRecording, std::optional<HolisticReplayOnEnd> onEnd = std::nullopt);
     bool isHolisticRecordEnabled() const;
     bool isHolisticReplayEnabled() const;
 

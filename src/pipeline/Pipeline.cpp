@@ -2638,15 +2638,16 @@ void Pipeline::enableHolisticRecord(const RecordConfig& config) {
     if(impl()->enableHolisticRecordReplay && impl()->recordConfig.state == RecordConfig::RecordReplayState::REPLAY) {
         throw std::runtime_error("Cannot enable record while replay is enabled");
     }
-    if(!platform::checkPathExists(config.outputDir, true)) {
-        throw std::runtime_error("Record output directory does not exist or is invalid");
+    std::string directoryFailure;
+    if(!utility::ensureRecordDirectory(config.outputDir, directoryFailure)) {
+        throw std::runtime_error("Record output directory does not exist or is invalid: " + directoryFailure);
     }
     impl()->recordConfig = config;
     impl()->recordConfig.state = RecordConfig::RecordReplayState::RECORD;
     impl()->enableHolisticRecordReplay = true;
 }
 
-void Pipeline::enableHolisticReplay(const std::string& pathToRecording) {
+void Pipeline::enableHolisticReplay(const std::string& pathToRecording, std::optional<HolisticReplayOnEnd> onEnd) {
     if(this->isRunning()) {
         throw std::runtime_error("Cannot enable replay while pipeline is running");
     }
@@ -2658,6 +2659,7 @@ void Pipeline::enableHolisticReplay(const std::string& pathToRecording) {
     }
     impl()->recordConfig.outputDir = pathToRecording;
     impl()->recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
+    impl()->holisticReplayOnEnd = onEnd;
     impl()->enableHolisticRecordReplay = true;
     if(getDefaultDevice() != nullptr) {
         getDefaultDevice()->mockCameraFeatures(pathToRecording);

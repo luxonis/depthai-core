@@ -560,6 +560,34 @@ MediaProbe probeFrameMedia(const std::vector<std::filesystem::path>& local,
     return probe;
 }
 
+HolisticReplayOnEnd resolveHolisticOnEnd(const std::optional<nlohmann::json>& config, const std::optional<HolisticReplayOnEnd>& requested) {
+    if(requested.has_value()) return *requested;
+    if(!config.has_value() || !config->contains("replayOnEnd") || (*config)["replayOnEnd"].is_null()) return HolisticReplayOnEnd::LOOP;
+    try {
+        return holisticReplayOnEndFromString((*config)["replayOnEnd"].get<std::string>());
+    } catch(const std::invalid_argument& error) {
+        throw std::runtime_error(error.what());
+    }
+}
+
+template <typename ReplayNode>
+void applyHolisticOnEnd(const std::shared_ptr<ReplayNode>& replay, HolisticReplayOnEnd onEnd) {
+    switch(onEnd) {
+        case HolisticReplayOnEnd::LOOP:
+            replay->setLoop(true);
+            return;
+        case HolisticReplayOnEnd::STOP:
+            replay->setLoop(false);
+            replay->setStopPipelineAtEnd(true);
+            return;
+        case HolisticReplayOnEnd::NOTHING:
+            replay->setLoop(false);
+            replay->setStopPipelineAtEnd(false);
+            return;
+    }
+    throw std::runtime_error("Holistic replay on end is not supported");
+}
+
 std::filesystem::path packDirectory(const std::filesystem::path& directory, const std::filesystem::path& scratch) {
     std::vector<std::filesystem::path> onDisk;
     std::vector<std::string> inArchive;
@@ -594,10 +622,11 @@ void applyMockIspSize(const std::shared_ptr<Node>& node, int width, int height, 
     DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
-bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& replayPath, bool legacy) {
+bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& replayPath, bool legacy, const std::optional<HolisticReplayOnEnd>& requested) {
     const bool archive = !platform::checkPathExists(replayPath, true);
     const auto index = indexRecording(replayPath, archive);
     const auto recordConfig = readRecordConfig(replayPath, index);
+    const auto onEnd = resolveHolisticOnEnd(recordConfig, requested);
     const auto scratch = replay::uniqueReplayTempDirectory();
     const auto probeDir = scratch / "probe";
     std::filesystem::create_directories(probeDir);
@@ -682,7 +711,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
             auto replay = pipeline.create<dai::node::ReplayVideo>();
             replay->setSource(sourcePath);
             replay->setArchiveEntry(archiveEntry);
-            replay->setLoop(true);
+            applyHolisticOnEnd(replay, onEnd);
             replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
             const auto& probe = probes[name];
             applyMockIspSize(node, probe.width, probe.height, probe.fps);
@@ -691,7 +720,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
             auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
             replay->setSource(sourcePath);
             replay->setArchiveEntry(archiveEntry);
-            replay->setLoop(true);
+            applyHolisticOnEnd(replay, onEnd);
             if(probes.count(name) != 0) {
                 const auto& probe = probes[name];
                 applyMockIspSize(node, probe.width, probe.height, probe.fps);
@@ -709,7 +738,8 @@ bool setupHolisticReplay(Pipeline pipeline,
                          const std::string& deviceId,
                          RecordConfig& recordConfig,
                          std::unordered_map<std::string, std::filesystem::path>& outFilenames,
-                         bool legacy) {
+                         bool legacy,
+                         std::optional<HolisticReplayOnEnd> onEnd) {
     UNUSED(deviceId);
     if(!platform::checkPathExists(replayPath)) {
         spdlog::warn("Replay path does not exist: {}", replayPath.string());
@@ -719,13 +749,14 @@ bool setupHolisticReplay(Pipeline pipeline,
     pipeline.getDefaultDevice()->mockCameraFeatures(replayPath);
 
     const bool onRvc4 = pipeline.getDefaultDevice()->getPlatform() == Platform::RVC4;
-    if(onRvc4) return setupHolisticReplayDevice(pipeline, replayPath, legacy);
+    if(onRvc4) return setupHolisticReplayDevice(pipeline, replayPath, legacy, onEnd);
 
     auto sources = pipeline.getSourceNodes();
     try {
         const bool useTar = !platform::checkPathExists(replayPath, true);
         const auto index = indexRecording(replayPath, useTar);
         const auto savedConfig = readRecordConfig(replayPath, index);
+        const auto replayOnEnd = resolveHolisticOnEnd(savedConfig, onEnd);
         const auto scratch = useTar ? replay::uniqueReplayTempDirectory() : replayPath;
         auto place = [&](const std::vector<std::string>& relatives) {
             std::vector<std::filesystem::path> placed;
@@ -788,6 +819,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                 const auto metadata = place({selected.path}).front();
                 auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
                 replay->setReplayFile(metadata);
+                applyHolisticOnEnd(replay, replayOnEnd);
                 if(item.camera) {
                     const auto metadataSize = BytePlayer::getVideoSize(metadata.string());
                     if(!metadataSize.has_value()) throw std::runtime_error("ReplayVideo source size is not set");
@@ -808,6 +840,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                 replay->setReplayVideoFile(video);
                 if(selected.hasMetadata) replay->setReplayMetadataFile(placed[1]);
                 replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
+                applyHolisticOnEnd(replay, replayOnEnd);
                 const auto [vidWidth, vidHeight, vidFps] = utility::getVideoSize(video.string());
                 if(selected.hasMetadata) {
                     const auto videoSize = BytePlayer::getVideoSize(placed[1].string());
@@ -831,6 +864,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             auto replay = pipeline.create<dai::node::ReplayVideo>();
             replay->setReplayVideoFile(placed.front().parent_path());
             replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
+            applyHolisticOnEnd(replay, replayOnEnd);
             applyMockIspSize(item.node, probed.width, probed.height, probed.fps);
             published.emplace(nodeName, placed.front().parent_path());
             replay->out.link(nodeS->getReplayInput());

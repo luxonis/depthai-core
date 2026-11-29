@@ -19,6 +19,22 @@
 namespace dai {
 namespace utility {
 
+namespace {
+
+// Env applies only when replay was not started with enableHolisticReplay. An omitted API argument stays empty so JSON can decide.
+std::optional<HolisticReplayOnEnd> requestedHolisticOnEnd(bool fromApi, const std::optional<HolisticReplayOnEnd>& apiOnEnd) {
+    if(fromApi) return apiOnEnd;
+    const auto text = getEnvAs<std::string>("DEPTHAI_REPLAY_ON_END", "", false);
+    if(text.empty()) return std::nullopt;
+    try {
+        return holisticReplayOnEndFromString(text);
+    } catch(const std::invalid_argument& error) {
+        throw std::runtime_error(std::string("DEPTHAI_REPLAY_ON_END ") + error.what());
+    }
+}
+
+}  // namespace
+
 void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<PipelineImpl>& pipelineWeak) {
     auto pipeline = pipelineWeak.lock();
     if(!pipeline) throw std::runtime_error("PipelineImplHelper: Pipeline is no longer available.");
@@ -86,13 +102,15 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
                         }
                     } else if(!replayPath.empty()) {
                         if(platform::checkPathExists(replayPath)) {
+                            const auto onEnd = requestedHolisticOnEnd(pipeline->enableHolisticRecordReplay, pipeline->holisticReplayOnEnd);
                             if(utility::setupHolisticReplay(dai::Pipeline(pipeline),
                                                             replayPath,
                                                             pipeline->defaultDeviceId,
                                                             pipeline->recordConfig,
                                                             pipeline->recordReplayFilenames,
                                                             pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_2
-                                                                || pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_X)) {
+                                                                || pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_X,
+                                                            onEnd)) {
                                 pipeline->recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
                                 if(platform::checkPathExists(replayPath, true)) {
                                     pipeline->removeRecordReplayFiles = false;

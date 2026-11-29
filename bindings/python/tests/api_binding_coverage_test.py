@@ -389,10 +389,13 @@ def test_record_configuration_enums():
     config = dai.RecordConfig()
     assert config.state == dai.RecordConfig.RecordReplayState.NONE
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.DEFAULT
+    assert config.replayOnEnd is None
     config.state = dai.RecordConfig.RecordReplayState.RECORD
     config.compressionLevel = dai.RecordConfig.CompressionLevel.FASTEST
+    config.replayOnEnd = dai.HolisticReplayOnEnd.STOP
     assert config.state == dai.RecordConfig.RecordReplayState.RECORD
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.FASTEST
+    assert config.replayOnEnd == dai.HolisticReplayOnEnd.STOP
 
 
 def test_binary_asset_overloads():

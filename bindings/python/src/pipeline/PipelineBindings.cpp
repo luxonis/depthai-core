@@ -122,6 +122,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<DeviceProperties> deviceProperties(m, "DeviceProperties", DOC(dai, DeviceProperties));
     py::class_<RecordConfig> recordConfig(m, "RecordConfig", DOC(dai, RecordConfig));
     py::enum_<RecordFormat> recordFormat(m, "RecordFormat", DOC(dai, RecordFormat));
+    py::enum_<HolisticReplayOnEnd> holisticReplayOnEnd(m, "HolisticReplayOnEnd", DOC(dai, HolisticReplayOnEnd));
     py::enum_<RecordConfig::RecordReplayState> recordState(recordConfig, "RecordReplayState", DOC(dai, RecordConfig, RecordReplayState));
     py::enum_<RecordConfig::CompressionLevel> recordCompression(recordConfig, "CompressionLevel", DOC(dai, RecordConfig, CompressionLevel));
     py::class_<RecordConfig::VideoEncoding> recordVideoConfig(recordConfig, "VideoEncoding", DOC(dai, RecordConfig, VideoEncoding));
@@ -192,6 +193,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("SLOWEST", RecordConfig::CompressionLevel::SLOWEST);
 
     recordFormat.value("VIDEO", RecordFormat::VIDEO).value("RAW_FRAMES", RecordFormat::RAW_FRAMES);
+    holisticReplayOnEnd.value("LOOP", HolisticReplayOnEnd::LOOP).value("STOP", HolisticReplayOnEnd::STOP).value("NOTHING", HolisticReplayOnEnd::NOTHING);
     recordStreamConfig.def(py::init<>()).def_readwrite("fps", &RecordConfig::StreamConfig::fps, DOC(dai, RecordConfig, StreamConfig, fps));
 
     recordConfig.def(py::init<>())
@@ -202,7 +204,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("syncCameraOutputs", &RecordConfig::syncCameraOutputs, DOC(dai, RecordConfig, syncCameraOutputs))
         .def_readwrite("format", &RecordConfig::format, DOC(dai, RecordConfig, format))
         .def_readwrite("keepOnDevice", &RecordConfig::keepOnDevice, DOC(dai, RecordConfig, keepOnDevice))
-        .def_readwrite("streams", &RecordConfig::streams, DOC(dai, RecordConfig, streams));
+        .def_readwrite("streams", &RecordConfig::streams, DOC(dai, RecordConfig, streams))
+        .def_readwrite("replayOnEnd", &RecordConfig::replayOnEnd, DOC(dai, RecordConfig, replayOnEnd));
 
     pipelineStateApi.def("nodes", static_cast<NodesStateApi (PipelineStateApi::*)()>(&PipelineStateApi::nodes), DOC(dai, PipelineStateApi, nodes))
         .def("stateAsync",
@@ -605,7 +608,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("isRunning", &Pipeline::isRunning)
         .def("processTasks", &Pipeline::processTasks, py::arg("waitForTasks") = false, py::arg("timeoutSeconds") = -1.0)
         .def("enableHolisticRecord", &Pipeline::enableHolisticRecord, py::arg("recordConfig"), DOC(dai, Pipeline, enableHolisticRecord))
-        .def("enableHolisticReplay", &Pipeline::enableHolisticReplay, py::arg("recordingPath"), DOC(dai, Pipeline, enableHolisticReplay))
+        .def("enableHolisticReplay",
+             &Pipeline::enableHolisticReplay,
+             py::arg("recordingPath"),
+             py::arg("onEnd") = std::nullopt,
+             DOC(dai, Pipeline, enableHolisticReplay))
         .def("enablePipelineDebugging", &Pipeline::enablePipelineDebugging, py::arg("enable") = true, DOC(dai, Pipeline, enablePipelineDebugging))
         .def("getPipelineState", &Pipeline::getPipelineState, DOC(dai, Pipeline, getPipelineState));
     ;

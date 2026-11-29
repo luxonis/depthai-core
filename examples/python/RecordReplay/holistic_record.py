@@ -67,6 +67,7 @@ def main():
 
         config = dai.RecordConfig()
         config.outputDir = output
+        # Optional: config.replayOnEnd = dai.HolisticReplayOnEnd.STOP writes "stop" into record_config.json.
         pipeline.enableHolisticRecord(config)
         print(f"Recording to {output}")
         pipeline.start()

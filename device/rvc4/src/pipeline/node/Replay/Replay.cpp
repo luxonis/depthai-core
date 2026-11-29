@@ -170,6 +170,7 @@ struct ReplayLoopSlot {
     int runners = 0;
     bool started = false;
     SteadyTime startedAt{};
+    int stopPending = 0;
 };
 
 std::shared_ptr<ReplayLoopSlot> replayLoopSlot(dai::Node& node) {
@@ -277,6 +278,39 @@ std::optional<SteadyTime> loopNotBefore(ReplayLoopSlot& slot, std::int64_t playe
         if(elapsedIndex >= playedPass) return std::nullopt;
     }
     return slot.startedAt + slot.maxSpan * playedPass;
+}
+
+void joinReplayStop(ReplayLoopSlot& slot) {
+    std::lock_guard<std::mutex> lock(slot.mutex);
+    ++slot.stopPending;
+}
+
+bool leaveReplayStop(ReplayLoopSlot& slot) {
+    std::lock_guard<std::mutex> lock(slot.mutex);
+    if(slot.stopPending > 0) --slot.stopPending;
+    return slot.stopPending == 0;
+}
+
+template <typename State>
+void armReplayStop(State& state) {
+    if(state.stopJoined || state.loop || !state.stopAtEnd || !state.loopSlot) return;
+    joinReplayStop(*state.loopSlot);
+    state.stopJoined = true;
+}
+
+template <typename State>
+void abandonReplayStop(State& state) {
+    if(!state.stopJoined) return;
+    state.stopJoined = false;
+    if(state.loopSlot) leaveReplayStop(*state.loopSlot);
+}
+
+template <typename State>
+bool takeReplayStop(State& state, bool natural) {
+    if(!state.stopJoined) return natural && state.stopAtEnd && !state.loop;
+    state.stopJoined = false;
+    if(!state.loopSlot) return natural;
+    return natural && leaveReplayStop(*state.loopSlot);
 }
 
 SteadyTime::duration pacedDelta(SteadyTime::duration raw, SteadyTime::duration nominal) {
@@ -1164,6 +1198,7 @@ struct ReplayVideo::State {
     bool fullRange = false;
     bool loop = true;
     bool stopAtEnd = true;
+    bool stopJoined = false;
     bool fpsSet = false;
     float fps = 0.f;
     bool recorded = false;
@@ -1186,7 +1221,9 @@ ReplayVideo::ReplayVideo() : ReplayVideo(std::make_unique<Properties>()) {}
 
 ReplayVideo::ReplayVideo(std::unique_ptr<Properties> props) : ::dai::node::ReplayVideo(std::move(props)) {}
 
-ReplayVideo::~ReplayVideo() = default;
+ReplayVideo::~ReplayVideo() {
+    if(state) abandonReplayStop(*state);
+}
 
 struct ReplayMetadataOnly::State {
     std::unique_ptr<RecordingReadLease> recording;
@@ -1196,6 +1233,7 @@ struct ReplayMetadataOnly::State {
     std::int32_t datatype = 0;
     bool loop = true;
     bool stopAtEnd = true;
+    bool stopJoined = false;
     bool fpsSet = false;
     float fps = 0.f;
     std::int64_t seqFirst = 0;
@@ -1211,7 +1249,9 @@ ReplayMetadataOnly::ReplayMetadataOnly() : ReplayMetadataOnly(std::make_unique<P
 
 ReplayMetadataOnly::ReplayMetadataOnly(std::unique_ptr<Properties> props) : ::dai::node::ReplayMetadataOnly(std::move(props)) {}
 
-ReplayMetadataOnly::~ReplayMetadataOnly() = default;
+ReplayMetadataOnly::~ReplayMetadataOnly() {
+    if(state) abandonReplayStop(*state);
+}
 
 namespace {
 
@@ -1326,7 +1366,10 @@ void requireFrameCount(const ReplayVideo::State& state, int frameCount) {
 }
 
 void ReplayVideo::buildStage1() {
-    if(state != nullptr) return;
+    if(state != nullptr) {
+        armReplayStop(*state);
+        return;
+    }
     if(properties.fpsSet && !std::isfinite(properties.fps)) throw std::runtime_error("ReplayVideo fps is not a finite number");
     if(properties.fpsSet && properties.fps < 0.f) throw std::runtime_error("ReplayVideo fps must be 0 or more");
     if(properties.sizeSet && (properties.width <= 0 || properties.height <= 0 || (properties.width % 2) != 0 || (properties.height % 2) != 0)) {
@@ -1531,6 +1574,7 @@ void ReplayVideo::buildStage1() {
         state.reset();
         throw;
     }
+    if(state) armReplayStop(*state);
 }
 
 void ReplayVideo::stop() {
@@ -1681,14 +1725,18 @@ void ReplayVideo::run() {
             break;
         }
     }
+    const bool stopNow = takeReplayStop(*state, naturalEnd && mainLoop());
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
-        if(state->stopAtEnd && !state->loop) stopPipeline();
     }
+    if(stopNow) stopPipeline();
 }
 
 void ReplayMetadataOnly::buildStage1() {
-    if(state != nullptr) return;
+    if(state != nullptr) {
+        armReplayStop(*state);
+        return;
+    }
     if(properties.fpsSet && !std::isfinite(properties.fps)) throw std::runtime_error("ReplayMetadataOnly fps is not a finite number");
     if(properties.fpsSet && properties.fps < 0.f) throw std::runtime_error("ReplayMetadataOnly fps must be 0 or more");
     if(properties.resolvedPath.empty()) throw std::runtime_error("ReplayMetadataOnly source is not prepared");
@@ -1750,6 +1798,7 @@ void ReplayMetadataOnly::buildStage1() {
         state.reset();
         throw;
     }
+    if(state) armReplayStop(*state);
 }
 
 void ReplayMetadataOnly::run() {
@@ -1817,10 +1866,11 @@ void ReplayMetadataOnly::run() {
             break;
         }
     }
+    const bool stopNow = takeReplayStop(*state, naturalEnd && mainLoop());
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
-        if(state->stopAtEnd && !state->loop) stopPipeline();
     }
+    if(stopNow) stopPipeline();
 }
 
 std::tuple<int, int, double> replayCacheSourceSize(const std::string& absolutePath) {
