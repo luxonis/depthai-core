@@ -65,6 +65,23 @@ namespace dai {
 
 namespace utility {
 
+namespace {
+
+bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::string& prefix, const std::string& eventFile) {
+    std::error_code ec;
+    return entry.is_directory(ec) && entry.path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(entry.path() / eventFile, ec);
+}
+
+void removeCacheEntry(const std::filesystem::path& entry) {
+    std::error_code ec;
+    std::filesystem::remove_all(entry, ec);
+    if(ec) {
+        logger::error("Failed to remove cached data {}: {}", entry.string(), ec.message());
+    }
+}
+
+}  // namespace
+
 template <typename T, typename... Args>
 void addToFileData(std::vector<std::shared_ptr<FileData>>& container, Args&&... args) {
     try {
@@ -262,6 +279,8 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
       verifySsl(true),
       cacheDir("/internal/private"),
       cacheIfCannotSend(false),
+      uploadCachedOnStart(uploadCachedOnStart),
+      clearCacheOnFirstUse(!uploadCachedOnStart),
       stopUploadThread(false),
       configurationLimitsFetched(false),
       connectionEstablished(false),
@@ -276,7 +295,9 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
     url = utility::getEnvAs<std::string>("DEPTHAI_HUB_EVENTS_BASE_URL", "https://events.cloud.luxonis.com");
     token = !apiKey.empty() ? apiKey : utility::getEnvAs<std::string>("DEPTHAI_HUB_API_KEY", "");
     uploadThread = std::make_unique<std::thread>([this]() {
-        configurationLimitsFetched.store(fetchConfigurationLimits(true));
+        const bool limitsFetched = fetchConfigurationLimits(true);
+        configurationLimitsFetched.store(limitsFetched);
+        connectionEstablished.store(limitsFetched);
         while(!stopUploadThread.load() && configurationLimitsFetched.load()) {
             connectionEstablished.store(fetchConfigurationLimits(false));
             if(remainingStorageBytes <= warningStorageBytes) {
@@ -302,7 +323,11 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
                 std::lock_guard<std::mutex> lock(uploadFileBatchFuturesMutex);
                 for(auto iterator = uploadFileBatchFutures.begin(); iterator != uploadFileBatchFutures.end();) {
                     if(iterator->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                        iterator->get();
+                        try {
+                            iterator->get();
+                        } catch(const std::exception& e) {
+                            logger::error("Failed to upload a batch of snaps: {}", e.what());
+                        }
                         iterator = uploadFileBatchFutures.erase(iterator);
                     } else {
                         ++iterator;
@@ -326,9 +351,6 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
             eventBufferCondition.wait_for(lock, std::chrono::seconds(static_cast<int>(this->publishInterval)), [this]() { return stopUploadThread.load(); });
         }
     });
-    if(!uploadCachedOnStart) {
-        clearCachedData(cacheDir);
-    }
 }
 
 EventsManager::~EventsManager() {
@@ -932,19 +954,19 @@ bool EventsManager::checkPendingUploadsFinished() {
 
 void EventsManager::cacheEvents() {
     logger::info("Caching events");
-    std::lock_guard<std::mutex> lock(eventBufferMutex);
+    const auto inputPath = getCacheDir();
     for(const auto& eventData : eventBuffer) {
-        std::filesystem::path inputPath(cacheDir);
         std::filesystem::path path = inputPath / (fmt::format("event_{}_{}", eventData->event->name(), eventData->event->created_at()));
-        for(int i = 1; std::filesystem::exists(path); ++i) {
+        std::error_code ec;
+        for(int i = 1; std::filesystem::exists(path, ec); ++i) {
             path = inputPath / (fmt::format("event_{}_{}_{}", eventData->event->name(), eventData->event->created_at(), i));
         }
-        std::string eventDir = path.string();
-        logger::info("Caching event to {}", eventDir);
-        if(!std::filesystem::exists(cacheDir)) {
-            std::filesystem::create_directories(cacheDir);
+        logger::info("Caching event to {}", path.string());
+        std::filesystem::create_directories(path, ec);
+        if(ec) {
+            logger::error("Failed to create cache directory {}: {}. Dropping the events that are not cached", path.string(), ec.message());
+            break;
         }
-        std::filesystem::create_directory(eventDir);
         std::ofstream eventFile(path / "event.pb", std::ios::binary);
         eventData->event->SerializeToOstream(&eventFile);
     }
@@ -953,19 +975,20 @@ void EventsManager::cacheEvents() {
 
 void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch) {
     logger::info("Caching snapData");
+    const auto inputPath = getCacheDir();
     for(const auto& snap : inputSnapBatch) {
-        std::filesystem::path inputPath(cacheDir);
         std::filesystem::path path = inputPath / ("snap_" + snap->eventData->event->name() + "_" + std::to_string(snap->eventData->event->created_at()));
-        for(int i = 1; std::filesystem::exists(path); ++i) {
+        std::error_code ec;
+        for(int i = 1; std::filesystem::exists(path, ec); ++i) {
             path =
                 inputPath / ("snap_" + snap->eventData->event->name() + "_" + std::to_string(snap->eventData->event->created_at()) + "_" + std::to_string(i));
         }
-        std::string snapDir = path.string();
-        logger::info("Caching snap to {}", snapDir);
-        if(!std::filesystem::exists(cacheDir)) {
-            std::filesystem::create_directories(cacheDir);
+        logger::info("Caching snap to {}", path.string());
+        std::filesystem::create_directories(path, ec);
+        if(ec) {
+            logger::error("Failed to create cache directory {}: {}. Dropping the snaps that are not cached", path.string(), ec.message());
+            break;
         }
-        std::filesystem::create_directory(snapDir);
         std::ofstream eventFile(path / "snap.pb", std::ios::binary);
         snap->eventData->event->SerializeToOstream(&eventFile);
         for(auto& file : snap->fileGroup->fileData) {
@@ -975,17 +998,14 @@ void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSn
 }
 
 void EventsManager::uploadCachedEvents() {
-    if(!checkForCachedData()) {
+    const auto cachePath = getCacheDir();
+    if(!checkForCachedData(cachePath)) {
         return;
     }
     logger::info("Uploading cached events");
 
-    for(const auto& entry : std::filesystem::directory_iterator(cacheDir)) {
-        if(!entry.is_directory()) {
-            continue;
-        }
-
-        if(entry.path().filename().string().rfind("event", 0) == 0) {
+    for(const auto& entry : std::filesystem::directory_iterator(cachePath)) {
+        if(isCacheEntry(entry, "event_", "event.pb")) {
             std::ifstream eventFile(entry.path() / "event.pb", std::ios::binary);
             auto eventData = std::make_unique<EventData>();
             auto event = std::make_shared<proto::event::Event>();
@@ -998,23 +1018,20 @@ void EventsManager::uploadCachedEvents() {
 
             eventData->event = event;
             eventBuffer.push_back(std::move(eventData));
-            clearCachedData(entry.path());
+            removeCacheEntry(entry.path());
         }
     }
 }
 
 void EventsManager::uploadCachedSnaps() {
-    if(!checkForCachedData()) {
+    const auto cachePath = getCacheDir();
+    if(!checkForCachedData(cachePath)) {
         return;
     }
     logger::info("Uploading cached snaps");
 
-    for(const auto& entry : std::filesystem::directory_iterator(cacheDir)) {
-        if(!entry.is_directory()) {
-            continue;
-        }
-
-        if(entry.path().filename().string().rfind("snap", 0) == 0) {
+    for(const auto& entry : std::filesystem::directory_iterator(cachePath)) {
+        if(isCacheEntry(entry, "snap_", "snap.pb")) {
             std::ifstream snapFile(entry.path() / "snap.pb", std::ios::binary);
             auto snapData = std::make_unique<SnapData>();
             auto eventData = std::make_shared<EventData>();
@@ -1037,34 +1054,52 @@ void EventsManager::uploadCachedSnaps() {
             }
 
             snapBuffer.push_back(std::move(snapData));
-            clearCachedData(entry.path());
+            removeCacheEntry(entry.path());
         }
     }
 }
 
-bool EventsManager::checkForCachedData() {
-    if(!std::filesystem::exists(cacheDir)) {
-        return false;
+bool EventsManager::checkForCachedData(const std::filesystem::path& directory) {
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        if(isCacheEntry(*it, "snap_", "snap.pb") || isCacheEntry(*it, "event_", "event.pb")) {
+            return true;
+        }
     }
-    return std::any_of(
-        std::filesystem::directory_iterator(cacheDir), std::filesystem::directory_iterator(), [](const auto& entry) { return entry.is_directory(); });
+    return false;
 }
 
 void EventsManager::clearCachedData(const std::filesystem::path& directory) {
-    if(!checkForCachedData()) {
-        return;
-    }
+    std::vector<std::filesystem::path> entries;
     std::error_code ec;
-    std::filesystem::remove_all(directory, ec);
-    if(ec) {
-        logger::error("Failed to remove cache directory {}: {}", directory.string(), ec.message());
-    } else {
-        logger::info("Cleared cache directory {}", directory.string());
+    for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        if(isCacheEntry(*it, "snap_", "snap.pb") || isCacheEntry(*it, "event_", "event.pb")) {
+            entries.push_back(it->path());
+        }
+    }
+    for(const auto& entry : entries) {
+        removeCacheEntry(entry);
+    }
+    if(!entries.empty()) {
+        logger::info("Removed {} cached snaps and events from {}", entries.size(), directory.string());
     }
 }
 
+std::filesystem::path EventsManager::getCacheDir() {
+    std::lock_guard<std::mutex> lock(cacheDirMutex);
+    if(clearCacheOnFirstUse) {
+        clearCacheOnFirstUse = false;
+        clearCachedData(cacheDir);
+    }
+    return cacheDir;
+}
+
 void EventsManager::setCacheDir(const std::string& cacheDir) {
-    this->cacheDir = cacheDir;
+    std::lock_guard<std::mutex> lock(cacheDirMutex);
+    if(this->cacheDir != cacheDir) {
+        this->cacheDir = cacheDir;
+        clearCacheOnFirstUse = !uploadCachedOnStart;
+    }
 }
 
 void EventsManager::setLogResponse(bool logResponse) {

@@ -158,7 +158,9 @@ class EventsManager {
      */
     void setVerifySsl(bool verifySsl);
     /**
-     * Set the cache directory for storing cached data. By default, the cache directory is set to /internal/private
+     * Set the cache directory for storing cached data. By default, the cache directory is set to /internal/private.
+     * When uploadCachedOnStart is false, the snaps and events that an earlier run cached in this directory are deleted the first time
+     * the directory is used. Other files in the directory are not changed.
      * @param cacheDir Cache directory
      * @return void
      */
@@ -200,8 +202,9 @@ class EventsManager {
     void cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
     void uploadCachedEvents();
     void uploadCachedSnaps();
-    bool checkForCachedData();
+    bool checkForCachedData(const std::filesystem::path& directory);
     void clearCachedData(const std::filesystem::path& directory);
+    std::filesystem::path getCacheDir();
 
     std::string token;
     std::string url;
@@ -213,12 +216,15 @@ class EventsManager {
     bool verifySsl;
     std::string cacheDir;
     bool cacheIfCannotSend;
+    bool uploadCachedOnStart;
+    bool clearCacheOnFirstUse;
     std::unique_ptr<std::thread> uploadThread;
     std::mutex eventBufferMutex;
     std::mutex snapBufferMutex;
     std::mutex uploadFileBatchFuturesMutex;
     std::mutex stopThreadConditionMutex;
     std::mutex pendingUploadsMutex;
+    std::mutex cacheDirMutex;
     std::atomic<bool> stopUploadThread;
     std::atomic<bool> configurationLimitsFetched;
     std::atomic<bool> connectionEstablished;
