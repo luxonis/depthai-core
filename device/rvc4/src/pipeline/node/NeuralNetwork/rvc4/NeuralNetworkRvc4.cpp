@@ -595,16 +595,28 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
     const size_t stride = input->getStride();
     const size_t offset = input->fb.p1Offset;
     if(stride != rowBytes || offset != 0) {
-        if(stride < rowBytes || offset + stride * (height - 1) + rowBytes > dataSpan.size()) {
-            logger->error("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes.", stride, offset, dataSpan.size());
+        const bool stridedLayoutFits = stride >= rowBytes && offset + stride * (height - 1) + rowBytes <= dataSpan.size();
+        if(stridedLayoutFits) {
+            auto& packed = elementType == ElementType::TF8 ? conversionBuffer : packedData;
+            packed.resize(rowBytes * height);
+            for(size_t row = 0; row < height; row++) {
+                std::memcpy(packed.data() + row * rowBytes, dataSpan.data() + offset + row * stride, rowBytes);
+            }
+            dataSpan = packed;
+        } else if(dataSpan.size() >= rowBytes * height) {
+            if(!ignoredStrideWarned.exchange(true)) {
+                logger->warn(
+                    "Input image stride {} or plane offset {} doesn't fit the image data of {} bytes. Ignoring them and reading packed rows of {} bytes.",
+                    stride,
+                    offset,
+                    dataSpan.size(),
+                    rowBytes);
+            }
+        } else {
+            logger->error(
+                "Input image stride {} or plane offset {} doesn't fit the image data of {} bytes (row {} bytes).", stride, offset, dataSpan.size(), rowBytes);
             return std::nullopt;
         }
-        auto& packed = elementType == ElementType::TF8 ? conversionBuffer : packedData;
-        packed.resize(rowBytes * height);
-        for(size_t row = 0; row < height; row++) {
-            std::memcpy(packed.data() + row * rowBytes, dataSpan.data() + offset + row * stride, rowBytes);
-        }
-        dataSpan = packed;
     }
 
     switch(elementType) {
