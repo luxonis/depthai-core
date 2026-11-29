@@ -408,6 +408,7 @@ jobs:
 
     - name: Build and test without CMake (installed)
       if: runner.os == 'Linux'
+      shell: bash
       run: |
         prefix="${{ github.workspace }}/depthai_install"
         g++ -std=c++17 tests/integration/src/main.cpp -o integration-test-no-cmake -I"$prefix/include" $(pkg-config --cflags opencv4) -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -ldepthai-core $(pkg-config --libs opencv4)
