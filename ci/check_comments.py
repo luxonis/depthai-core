@@ -29,7 +29,7 @@ UNCHECKED_KINDS = {"todo", "trailing"}
 ALLOWED_KINDS = {"api doc", "directive", "legal", "namespace end"} | UNCHECKED_KINDS
 MESSAGES = {
     "comment": "comment not allowed",
-    "doc": "doc comment not allowed here: only public declarations in include/**/*.hpp can have one",
+    "doc": "doc comment not allowed here: only public and protected declarations in include/**/*.hpp can have one",
     "todo": "TODO comment not allowed",
     "trailing": "trailing comment not allowed",
 }
@@ -90,6 +90,8 @@ UNPARSABLE = re.compile(
     rb'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*[\s\S]*?\*/'
     rb"|\[\[[\s\S]*?\]\]|\bextern\s+template\b[^;]*;|\bDEPTHAI_(?:BEGIN|END)_SUPPRESS_DEPRECATION_WARNING\b"
 )
+INNER = re.compile(rb'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*[\s\S]*?\*/')
+GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
 @dataclass(frozen=True)
@@ -210,11 +212,21 @@ def cpp_kind(block, lines, reference):
     return "doc" if DOC.match(first.text) else "comment"
 
 
+def blank(text):
+    return re.sub(rb"[^\n]", b" ", text)
+
+
 def blank_unparsable(match):
     text = match[0]
     if text[:1] in (b'"', b"'", b"/"):
         return text
-    return re.sub(rb"[^\n]", b" ", text)
+    parts, position = [], 0
+    for inner in INNER.finditer(text):
+        parts.append(blank(text[position:inner.start()]))
+        parts.append(inner[0] if inner[0][:1] == b"/" else blank(inner[0]))
+        position = inner.end()
+    parts.append(blank(text[position:]))
+    return b"".join(parts)
 
 
 def cpp_comments(data, reference):
@@ -313,6 +325,33 @@ def git(root, *args):
     return result.stdout.decode("utf-8", "replace")
 
 
+def unquote_path(text):
+    raw, out, index = text.encode("utf-8", "surrogateescape"), bytearray(), 0
+    while index < len(raw):
+        if raw[index] == 0x5C and index + 1 < len(raw):
+            following = chr(raw[index + 1])
+            if following in "01234567" and index + 3 < len(raw):
+                out.append(int(raw[index + 1:index + 4], 8))
+                index += 4
+                continue
+            if following in GIT_ESCAPES:
+                out.append(GIT_ESCAPES[following])
+                index += 2
+                continue
+        out.append(raw[index])
+        index += 1
+    return out.decode("utf-8", "replace")
+
+
+def diff_path(header):
+    name = header[len("+++ "):]
+    if len(name) > 1 and name.startswith('"') and name.endswith('"'):
+        name = unquote_path(name[1:-1])
+    elif name.endswith("\t"):
+        name = name[:-1]
+    return name[len("b/"):] if name.startswith("b/") else None
+
+
 def changed_lines(root, base):
     merge_base = git(root, "merge-base", base, "HEAD").strip()
     diff = git(
@@ -332,11 +371,11 @@ def changed_lines(root, base):
     targets = {}
     path = None
     header = False
-    for line in diff.splitlines():
+    for line in diff.split("\n"):
         if line.startswith("diff --git "):
             header, path = True, None
         elif header and line.startswith("+++ "):
-            path = line[len("+++ b/"):] if line.startswith("+++ b/") else None
+            path = diff_path(line)
             if path is not None:
                 targets.setdefault(path, set())
         elif line.startswith("@@ "):
@@ -360,7 +399,7 @@ def listed_files(root, paths):
 
 def hint():
     allowed = [
-        "Doxygen comments (///, //!, /** */, /*! */, ///<) on public declarations in include/**/*.hpp",
+        "Doxygen comments (///, //!, /** */, /*! */, ///<) on public and protected declarations in include/**/*.hpp",
         "the '} // namespace' comments of clang-format",
         "tool directives (NOLINT, clang-format off/on, noqa, type: ignore), license text",
     ]

@@ -153,6 +153,33 @@ class CppCommentTests(unittest.TestCase):
         expected = [(3, "api doc"), (5, "api doc"), (7, "api doc"), (10, "namespace end")]
         self.assertEqual(kinds(source, "include/depthai/Sensor.hpp"), expected)
 
+    def test_comments_inside_attributes_and_extern_templates_are_checked(self):
+        source = """\
+            [[
+                // explains the return value
+                nodiscard
+            ]]
+            int f();
+            [[deprecated("use // g")]] int h();
+            extern template struct S<int /* x */>;
+            """
+        self.assertEqual(kinds(source), [(2, "comment"), (7, "comment")])
+
+    def test_protected_members_are_api_and_private_members_are_not(self):
+        source = """\
+            class C {
+               public:
+                void f();
+               protected:
+                /// For subclasses.
+                virtual void hook();
+               private:
+                /// Hidden.
+                void helper();
+            };
+            """
+        self.assertEqual(kinds(source, "include/depthai/C.hpp"), [(5, "api doc"), (8, "doc")])
+
     def test_directives_license_text_and_todo(self):
         source = """\
             // Copyright 2024 Example
@@ -288,6 +315,18 @@ class CommandLineTests(unittest.TestCase):
         self.commit("change")
         code, out, _ = self.run_checker("--base", "base")
         self.assertEqual((code, out), (0, ["No comments to remove (1 files checked)."]))
+
+    def test_file_names_that_git_quotes_or_ends_with_a_tab(self):
+        names = ["src/a b.cpp", 'src/q"uote.cpp', "src/tab\tname.cpp", "src/ü.cpp"]
+        for name in names:
+            self.write(name, "// new comment\nint x;\n")
+        self.commit("names")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [f"{name}:1:1: comment not allowed" for name in sorted(names)])
+
+    def test_unquote_path_decodes_git_escapes(self):
+        self.assertEqual(checker.unquote_path(r"b/a\tb\"c\\d\303\274.cpp"), 'b/a\tb"c\\dü.cpp')
 
     def test_paths_check_all_lines(self):
         code, out, _ = self.run_checker(str(self.root / "src/a.cpp"))
