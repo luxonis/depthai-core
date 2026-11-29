@@ -1,6 +1,7 @@
 #include "depthai/pipeline/node/host/HostNode.hpp"
 
 #include <memory>
+#include <stdexcept>
 
 #include "depthai/pipeline/Pipeline.hpp"
 
@@ -38,8 +39,12 @@ void HostNode::run() {
         };
 
         if(sendProcessToPipeline) {
-            auto blockEvent = this->outputBlockEvent();  // A limited task queue can make this wait
-            getParentPipeline().addTask(processAndSendGroup);
+            auto* pipeline = parent.lock().get();  // No reference while addTask() waits: ~PipelineImpl closes the queue and joins this thread
+            if(pipeline == nullptr) {
+                throw std::runtime_error("Pipeline is null");
+            }
+            auto blockEvent = this->outputBlockEvent();
+            pipeline->addTask(processAndSendGroup);
         } else {
             processAndSendGroup();
         }

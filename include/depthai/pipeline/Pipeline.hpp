@@ -45,6 +45,10 @@ namespace utility {
 class Telemetry;
 }  // namespace utility
 
+namespace node {
+class HostNode;
+}  // namespace node
+
 class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class Pipeline;
     friend class Node;
@@ -52,6 +56,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class DeviceBase;
     friend class utility::PipelineImplHelper;
     friend class utility::Telemetry;  // reads telemetryPipelineId and defaultDevice
+    friend class node::HostNode;      // adds tasks without a pipeline reference
 
    public:
     PipelineImpl(bool createImplicitDevice = true) : assetManager("/pipeline/") {

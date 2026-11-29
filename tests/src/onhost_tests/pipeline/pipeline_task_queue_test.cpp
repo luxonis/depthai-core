@@ -3,6 +3,7 @@
 #include <chrono>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -126,6 +127,48 @@ TEST_CASE("Pipeline task queue: a blocking limit holds back a host node, and sto
         return sent;
     };
     REQUIRE(sentWithLimit(20) - sentWithLimit(4) == 16);
+}
+
+TEST_CASE("Pipeline task queue: dropping the pipeline without stop() while a host node waits for space destroys it") {
+    std::optional<dai::Pipeline> p(std::in_place, false);
+    auto node = p->create<CountingNode>();
+    std::weak_ptr<CountingNode> weakNode = node;
+    node->in.setBlocking(true);
+    node->in.setMaxSize(1);
+    auto queue = node->in.createInputQueue(1, true);
+    node->sendProcessingToPipeline(true);
+    p->setTaskQueueMaxSize(1);
+    p->start();
+    node.reset();
+
+    std::atomic<int> sent{0};
+    std::atomic<bool> senderDone{false};
+    std::thread sender([queue, &sent, &senderDone]() {
+        try {
+            for(int i = 0; i < MESSAGE_COUNT; ++i) {
+                queue->send(std::make_shared<dai::Buffer>());
+                ++sent;
+            }
+        } catch(const dai::MessageQueue::QueueException&) {  // The pipeline stopped while the send waited
+        }
+        senderDone = true;
+    });
+    REQUIRE(waitUntilSettled(sent, MESSAGE_COUNT) < MESSAGE_COUNT);
+
+    const auto dropStart = std::chrono::steady_clock::now();
+    p.reset();
+    const bool destroyed = weakNode.expired();
+    while(!senderDone && std::chrono::steady_clock::now() - dropStart < 2s) {
+        std::this_thread::sleep_for(10ms);
+    }
+    if(senderDone) {
+        sender.join();
+    } else {
+        sender.detach();  // Still blocked: a join would hang the test binary
+    }
+    REQUIRE(destroyed);
+    REQUIRE(senderDone);
+    REQUIRE(std::chrono::steady_clock::now() - dropStart < 1s);
 }
 
 TEST_CASE("Pipeline task queue: a blocking limit stops addTask() at the limit, stop() releases it") {
