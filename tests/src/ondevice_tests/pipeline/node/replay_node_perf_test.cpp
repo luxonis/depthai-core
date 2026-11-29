@@ -67,7 +67,7 @@ TEST_CASE("VD1 predecode loop stays at 60 fps", "[replay][perf]") {
     record_test::watchNode(*replay);
     setSource(*replay, devicePath, Location::DEVICE);
     setDecodeMode(*replay, DecodeMode::PRE_DECODE);
-    setFps(*replay, 1000.f);
+    setFps(*replay, 10000.f);
     setLoop(*replay, true);
     setStopPipelineAtEnd(*replay, false);
     auto manip = pipeline.create<dai::node::ImageManip>();

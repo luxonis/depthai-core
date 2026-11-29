@@ -116,7 +116,7 @@ bool isArchiveName(const std::string& name) {
 }
 
 bool fpsIsSentinel(bool fpsSet, float fps) {
-    return !fpsSet || fps <= 0.f || fps == 1000.f;
+    return !fpsSet || fps <= 0.f;
 }
 
 SteadyTime::duration nominalOf(bool fpsSet, float fps, SteadyTime first, SteadyTime last, int count) {
@@ -232,6 +232,7 @@ class ReplayLoopSession {
 };
 
 // loopIndex, shared span, sequence stride.
+// The sender waits until that pass has started, so a shorter stream does not emit the next copy early.
 std::int64_t playedPass(int sent, int count) {
     if(count <= 0 || sent <= 0) return 0;
     return static_cast<std::int64_t>(sent) / count;
@@ -263,6 +264,19 @@ std::tuple<std::int64_t, SteadyTime::duration, std::int64_t> updateReplayLoop(Re
     const auto elapsedIndex = static_cast<std::int64_t>(elapsed / slot.maxSpan);
     if(playedPass < 0) playedPass = 0;
     return {std::min(elapsedIndex, playedPass), slot.maxSpan, seqStride};
+}
+
+// Steady time when playedPass may be sent. Empty once that time has passed, or when this pipeline has no span.
+std::optional<SteadyTime> loopNotBefore(ReplayLoopSlot& slot, std::int64_t playedPass) {
+    if(playedPass <= 0) return std::nullopt;
+    std::lock_guard<std::mutex> lock(slot.mutex);
+    if(!slot.started || slot.maxSpan <= SteadyTime::duration::zero()) return std::nullopt;
+    const auto elapsed = SteadyTime::clock::now() - slot.startedAt;
+    if(elapsed > SteadyTime::duration::zero()) {
+        const auto elapsedIndex = static_cast<std::int64_t>(elapsed / slot.maxSpan);
+        if(elapsedIndex >= playedPass) return std::nullopt;
+    }
+    return slot.startedAt + slot.maxSpan * playedPass;
 }
 
 SteadyTime::duration pacedDelta(SteadyTime::duration raw, SteadyTime::duration nominal) {
@@ -1605,10 +1619,7 @@ void ReplayVideo::run() {
             frame->category = metadata->category;
             if(metadata->transformation.getSize().first != 0) frame->transformation = metadata->transformation;
         }
-        if(state->recorded && timing.present) {
-            const auto [loopIndex, maxSpan, maxSeqStride] = syncLoop();
-            applyRecorded(frame, state->seqFirst, state->deviceFirst, timing, loopIndex, maxSpan, maxSeqStride);
-        } else {
+        if(!state->recorded || !timing.present) {
             frame->setSequenceNum(sent);
             frame->setTimestampSystem(std::nullopt);
         }
@@ -1626,9 +1637,14 @@ void ReplayVideo::run() {
                 recordedInterval = pacedDelta(timing.timestampDevice - *previousDevice, state->nominal);
             previousDevice = timing.timestampDevice;
         }
-        const auto sendTime = pacing.waitToSend(recordedInterval, [this] { return mainLoop() && !state->stopping.load(); });
+        std::optional<SteadyTime> notBefore;
+        if(state->recorded && timing.present && state->loop && state->loopSlot) notBefore = loopNotBefore(*state->loopSlot, playedPass(sent, state->count));
+        const auto sendTime = pacing.waitToSend(recordedInterval, [this] { return mainLoop() && !state->stopping.load(); }, notBefore);
         if(!sendTime) break;
-        if(!state->recorded || !timing.present) {
+        if(state->recorded && timing.present) {
+            const auto [loopIndex, maxSpan, maxSeqStride] = syncLoop();
+            applyRecorded(frame, state->seqFirst, state->deviceFirst, timing, loopIndex, maxSpan, maxSeqStride);
+        } else {
             frame->setTimestamp(*sendTime);
             frame->setTimestampDevice(*sendTime);
         }
@@ -1759,19 +1775,15 @@ void ReplayMetadataOnly::run() {
             else if(havePrevious)
                 recordedInterval = pacedDelta(timing.timestampDevice - previousDevice, state->nominal);
         }
-        const auto [loopIndex, maxSpan, maxSeqStride] = updateReplayLoop(*state->loopSlot,
-                                                                         true,
-                                                                         state->count,
-                                                                         state->seqFirst,
-                                                                         state->seqLast,
-                                                                         state->deviceFirst,
-                                                                         state->deviceLast,
-                                                                         state->nominal,
-                                                                         playedPass(sent, state->count));
-        applyRecorded(buffer, state->seqFirst, state->deviceFirst, timing, loopIndex, maxSpan, maxSeqStride);
         previousDevice = timing.timestampDevice;
         havePrevious = true;
-        if(!pacing.waitToSend(recordedInterval, [this] { return mainLoop(); })) break;
+        const auto pass = playedPass(sent, state->count);
+        std::optional<SteadyTime> notBefore;
+        if(state->loop && state->loopSlot) notBefore = loopNotBefore(*state->loopSlot, pass);
+        if(!pacing.waitToSend(recordedInterval, [this] { return mainLoop(); }, notBefore)) break;
+        const auto [loopIndex, maxSpan, maxSeqStride] = updateReplayLoop(
+            *state->loopSlot, true, state->count, state->seqFirst, state->seqLast, state->deviceFirst, state->deviceLast, state->nominal, pass);
+        applyRecorded(buffer, state->seqFirst, state->deviceFirst, timing, loopIndex, maxSpan, maxSeqStride);
         {
             auto blockEvent = this->outputBlockEvent();
             out.send(buffer);

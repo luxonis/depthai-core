@@ -117,6 +117,7 @@ void noteLoopStart(const void* key) {
 
 // loopIndex, shared span, sequence stride. The span is the longest one registered for this pipeline.
 // The index follows the steady clock, and it does not move past the pass this node is sending.
+// The sender waits until that pass has started, so a shorter stream does not emit the next copy early.
 std::tuple<std::int64_t, Steady::duration, std::int64_t> loopShiftFor(const void* key, std::int64_t playedPass) {
     std::lock_guard<std::mutex> lock(gLeaseMutex);
     const auto found = gLeases.find(key);
@@ -129,6 +130,22 @@ std::tuple<std::int64_t, Steady::duration, std::int64_t> loopShiftFor(const void
     const auto elapsedIndex = static_cast<std::int64_t>(elapsed / lease.maxSpan);
     if(playedPass < 0) playedPass = 0;
     return {std::min(elapsedIndex, playedPass), lease.maxSpan, seqStride};
+}
+
+// Steady time when playedPass may be sent. Empty once that time has passed, or when this pipeline has no span.
+std::optional<SteadyTime> loopNotBefore(const void* key, std::int64_t playedPass) {
+    if(playedPass <= 0) return std::nullopt;
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    const auto found = gLeases.find(key);
+    if(found == gLeases.end()) return std::nullopt;
+    const auto& lease = found->second;
+    if(!lease.started || lease.maxSpan <= Steady::duration::zero()) return std::nullopt;
+    const auto elapsed = Steady::now() - lease.startedAt;
+    if(elapsed > Steady::duration::zero()) {
+        const auto elapsedIndex = static_cast<std::int64_t>(elapsed / lease.maxSpan);
+        if(elapsedIndex >= playedPass) return std::nullopt;
+    }
+    return lease.startedAt + lease.maxSpan * playedPass;
 }
 
 std::int64_t playedPass(int sent, int count) {
@@ -157,7 +174,7 @@ std::uint64_t outputBytes(ImgFrame::Type type, int width, int height) {
 
 bool fpsIsSentinel(bool fpsSet, float fps) {
     // 1000 paces at 1 ms, but pass-boundary timestamps keep the recorded mean. Only exactly 1000 is that sentinel.
-    return !fpsSet || !(fps > 0.f) || fps == 1000.f;
+    return !fpsSet || !(fps > 0.f);
 }
 
 std::uint64_t archiveContentBytes(const std::filesystem::path& archive) {
@@ -1633,7 +1650,9 @@ void ReplayVideo::run() {
             previousDevice = timing.timestampDevice;
         }
         recordedInterval = paceInterval(recordedInterval, runtime->nominal);
-        const auto sendTime = pacing.waitToSend(recordedInterval, [this] { return mainLoop(); });
+        std::optional<SteadyTime> notBefore;
+        if(runtime->recorded && timing.present && runtime->loop) notBefore = loopNotBefore(runtime->pipelineKey, playedPass(sent, runtime->count));
+        const auto sendTime = pacing.waitToSend(recordedInterval, [this] { return mainLoop(); }, notBefore);
         if(!sendTime) break;
         if(runtime->recorded && timing.present)
             applyRecorded(frame, *runtime, timing, playedPass(sent, runtime->count));
@@ -1960,7 +1979,9 @@ void ReplayMetadataOnly::run() {
         checkCurrentSnap(runtime->snaps, index);
         previousDevice = timing.timestampDevice;
         havePrevious = true;
-        if(!pacing.waitToSend(recordedInterval, [this] { return mainLoop(); })) break;
+        std::optional<SteadyTime> notBefore;
+        if(runtime->loop) notBefore = loopNotBefore(runtime->pipelineKey, playedPass(sent, runtime->count));
+        if(!pacing.waitToSend(recordedInterval, [this] { return mainLoop(); }, notBefore)) break;
         applyRecorded(buffer, *runtime, timing, playedPass(sent, runtime->count));
         {
             auto blockEvent = this->outputBlockEvent();

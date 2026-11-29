@@ -627,7 +627,7 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     setArchiveEntry(*node, "CameraCAM_A");
     setLoop(*node, false);
     setStopPipelineAtEnd(*node, false);
-    setFps(*node, 1000.f);
+    setFps(*node, 0.f);
     auto out = node->out.createOutputQueue(64, true);
     pipeline.start();
     checkMeta60(takeFor(*out, 60, std::chrono::seconds(60)));
@@ -640,7 +640,7 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     setArchiveEntry(*missing, "CameraCAM_X");
     setLoop(*missing, false);
     setStopPipelineAtEnd(*missing, false);
-    setFps(*missing, 1000.f);
+    setFps(*missing, 0.f);
     missing->out.createOutputQueue(4, true);
     requireStart(again, "CameraCAM_X");
 }
@@ -656,7 +656,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
         setSource(*node, tar);
         setArchiveEntry(*node, "IMU");
         setLoop(*node, false);
-        setFps(*node, 1000.f);
+        setFps(*node, 0.f);
         auto out = node->out.createOutputQueue(16, true);
         pipeline.start();
         checkImu(*out);
@@ -670,7 +670,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
         setSource(*node, tar);
         setArchiveEntry(*node, "CameraCAM_B");
         setLoop(*node, false);
-        setFps(*node, 1000.f);
+        setFps(*node, 0.f);
         auto out = node->out.createOutputQueue(64, true);
         pipeline.start();
         checkExactB(takeFor(*out, 60, std::chrono::seconds(60)));
@@ -683,7 +683,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
     record_test::watchNode(*node);
     setReplayFile(*node, fx.dir.path / "empty.mcap");
     setLoop(*node, false);
-    setFps(*node, 1000.f);
+    setFps(*node, 0.f);
     node->out.createOutputQueue(4, true);
     requireStart(pipeline);
 }

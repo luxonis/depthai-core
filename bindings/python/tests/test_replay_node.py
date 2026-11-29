@@ -112,7 +112,7 @@ def take_frame(queue, timeout_s=10):
     return frame
 
 
-def host_replay(source, *, fps=1000, loop=False, stop_at_end=False, out_type=None, size=None, decode=None, persistent=None):
+def host_replay(source, *, fps=0, loop=False, stop_at_end=False, out_type=None, size=None, decode=None, persistent=None):
     pipeline = dai.Pipeline(False)
     replay = pipeline.create(dai.node.ReplayVideo)
     replay.setSource(str(source))
@@ -193,7 +193,7 @@ def test_p2_odd_size():
 
 
 def test_p3_loop_metadata():
-    """P3: fps 1000 repeats the recording before the shared span elapses, so sequence and time stay on the first pass."""
+    """P3: fps 0 waits out the shared span before the next pass, so sequence and time follow C15."""
     directory = tempfile.TemporaryDirectory(prefix="dai-p3-")
     pipeline = None
     try:
@@ -213,10 +213,10 @@ def test_p3_loop_metadata():
             (10, 1000),
             (11, 1100),
             (12, 1300),
-            (10, 1000),
-            (11, 1100),
-            (12, 1300),
-            (10, 1000),
+            (13, 1450),
+            (14, 1550),
+            (15, 1750),
+            (16, 1900),
         )
         for sequence, ts_ms in expected:
             frame = take_frame(queue)
@@ -326,7 +326,7 @@ def test_p8_device_source_cache():
         replay.setSource(str(directory.name))
         replay.setLoop(False)
         replay.setStopPipelineAtEnd(False)
-        replay.setFps(1000)
+        replay.setFps(0)
         replay.setPersistentUpload(True)
         queue = replay.out.createOutputQueue(16, True)
         pipeline.start()
@@ -376,7 +376,7 @@ def test_p9_camera_replay():
         replay.setSource(str(directory.name))
         replay.setLoop(False)
         replay.setStopPipelineAtEnd(False)
-        replay.setFps(1000)
+        replay.setFps(0)
         camera = pipeline.create(dai.node.Camera)
         camera = camera.build(dai.CameraBoardSocket.CAM_A, replay)
         assert replay.getOutFrameType() == dai.ImgFrame.Type.NV12

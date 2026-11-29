@@ -334,7 +334,7 @@ TEST_CASE("A14 fluent setters give three frames", "[replay][host]") {
     const auto source = fx.dir.path / "src";
     makeDaiDir(source, 64, 48, rangeSeq(3), rangeTs(3));
     fx.source = source;
-    fx.node->setSource(source).setFps(1000).setLoop(false).setStopPipelineAtEnd(false);
+    fx.node->setSource(source).setFps(0).setLoop(false).setStopPipelineAtEnd(false);
     playDefault(fx);
 }
 
@@ -393,7 +393,7 @@ TEST_CASE("A24 legacy video setters match C3", "[replay][host]") {
     setReplayMetadataFile(*fx.node, meta);
     setLoop(*fx.node, false);
     setStopPipelineAtEnd(*fx.node, false);
-    setFps(*fx.node, 1000.f);
+    setFps(*fx.node, 0.f);
     fx.start();
     auto frames = takeFrames(fx.out, 30);
     REQUIRE(frames.size() == 30);
@@ -1087,7 +1087,7 @@ TEST_CASE("C13 loop continues sequence numbers", "[replay][host]") {
     setSource(*fx.node, videoOf(fx, "plain_h264.mp4"));
     setLoop(*fx.node, true);
     setStopPipelineAtEnd(*fx.node, false);
-    setFps(*fx.node, 1000.f);
+    setFps(*fx.node, 0.f);
     fx.start();
     auto frames = takeFrames(fx.out, 60);
     for(int index = 30; index < 60; ++index) CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index);
@@ -1113,15 +1113,15 @@ TEST_CASE("C15 loop extrapolates recorded intervals", "[replay][host]") {
     for(int index = 0; index < 7; ++index) checkTs(*frames[static_cast<std::size_t>(index)], expected[index].first, expected[index].second);
 }
 
-TEST_CASE("C16 set fps keeps recorded timestamps inside the shared span", "[replay][host]") {
-    // 20 fps shortens the 200 ms gap to 50 ms. The shared span is 350 ms, so the repeat is still the first frame.
+TEST_CASE("C16 set fps waits for the shared span before the next pass", "[replay][host]") {
+    // 20 fps shortens the 200 ms gap to 50 ms. The shared span is 350 ms, so the fourth frame waits and then shifts.
     HostReplay fx;
     customDir(fx, 64, 48, {10, 11, 12}, {1000, 1100, 1300});
     setLoop(*fx.node, true);
     setFps(*fx.node, 20.f);
     fx.start();
     auto frames = takeFrames(fx.out, 4);
-    const std::pair<std::int64_t, std::int64_t> expected[] = {{10, 1000}, {11, 1100}, {12, 1300}, {10, 1000}};
+    const std::pair<std::int64_t, std::int64_t> expected[] = {{10, 1000}, {11, 1100}, {12, 1300}, {13, 1350}};
     for(int index = 0; index < 4; ++index) checkTs(*frames[static_cast<std::size_t>(index)], expected[index].first, expected[index].second);
 }
 
@@ -1542,7 +1542,7 @@ TEST_CASE("E5 container duration without metadata", "[replay][host]") {
 TEST_CASE("E6 fast fps does not drop for a slow consumer", "[replay][host]") {
     HostReplay fx;
     fx.frames(64, 48, 20);
-    setFps(*fx.node, 1000.f);
+    setFps(*fx.node, 10000.f);
     fx.queueOf(1, true);
     fx.start();
     const auto start = std::chrono::steady_clock::now();
@@ -1563,7 +1563,7 @@ TEST_CASE("E7 metadata at max rate finishes inside one second", "[replay][host]"
     const auto video = videoOf(fx, "plain_h264_small.mp4");
     setSource(*fx.node, video);
     setMetadataFile(*fx.node, metaFile(fx.dir.path, "small.mcap", 20, 0, 0, 64, 48, 100));
-    setFps(*fx.node, 1000.f);
+    setFps(*fx.node, 10000.f);
     setLoop(*fx.node, false);
     setStopPipelineAtEnd(*fx.node, false);
     fx.start();

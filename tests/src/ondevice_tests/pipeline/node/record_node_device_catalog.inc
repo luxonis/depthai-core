@@ -259,7 +259,7 @@ TEST_CASE("VR15 a device recording replays its raw frames", "[record][device]") 
     replay_test::setSource(*replay, std::filesystem::path(path.string() + "/cam"), replay_test::Location::DEVICE);
     replay_test::setLoop(*replay, false);
     replay_test::setStopPipelineAtEnd(*replay, false);
-    replay_test::setFps(*replay, 1000.f);
+    replay_test::setFps(*replay, 0.f);
     auto out = replay->out.createOutputQueue(16, true);
     pipeline.start();
     for(int index = 0; index < 5; ++index) {
@@ -346,7 +346,7 @@ TEST_CASE("VR16 a device video replays the recorded sequence numbers", "[record]
     replay_test::setMetadataFile(*replay, done.directory / "enc.mcap");
     replay_test::setLoop(*replay, false);
     replay_test::setStopPipelineAtEnd(*replay, false);
-    replay_test::setFps(*replay, 1000.f);
+    replay_test::setFps(*replay, 0.f);
     auto out = replay->out.createOutputQueue(16, true);
     pipeline.start();
     for(int index = 0; index < 50; ++index) {

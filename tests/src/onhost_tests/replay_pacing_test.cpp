@@ -18,7 +18,7 @@ struct SimulatedClock {
     bool stopAfterSleep = false;
     std::vector<Pacer::Duration> sleeps;
 
-    std::optional<Pacer::Time> send(Pacer& pacer, std::optional<Pacer::Duration> recorded = std::nullopt) {
+    std::optional<Pacer::Time> send(Pacer& pacer, std::optional<Pacer::Duration> recorded = std::nullopt, std::optional<Pacer::Time> notBefore = std::nullopt) {
         return pacer.waitToSend(
             recorded,
             [this] { return running; },
@@ -28,7 +28,8 @@ struct SimulatedClock {
                 current += delay + oversleep;
                 oversleep = Pacer::Duration::zero();
                 if(stopAfterSleep) running = false;
-            });
+            },
+            notBefore);
     }
 };
 
@@ -141,6 +142,18 @@ TEST_CASE("PC-2 preserves long gaps, equal timestamp fallback, and pass interval
     REQUIRE(*afterGap - *equalTimestamp == 2s);
     pacer.sent(clock.current);
     REQUIRE(*clock.send(pacer, 150ms) - *afterGap == 150ms);
+}
+
+TEST_CASE("A not-before deadline holds this frame and the next interval follows it", "[pacing]") {
+    Pacer pacer(1000.f);
+    SimulatedClock clock;
+    REQUIRE(millis(*clock.send(pacer)) == 0);
+    pacer.sent(clock.current);
+    REQUIRE(millis(*clock.send(pacer, std::nullopt, Pacer::Time(100ms))) == 100);
+    pacer.sent(clock.current);
+    REQUIRE(millis(*clock.send(pacer)) == 101);
+    // A deadline that is already behind this frame does not pull the grid back.
+    REQUIRE(millis(*clock.send(pacer, std::nullopt, Pacer::Time(50ms))) == 102);
 }
 
 TEST_CASE("A positive fps including 1000 takes priority over metadata", "[pacing]") {

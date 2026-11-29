@@ -12,7 +12,7 @@ args = parser.parse_args()
 
 # Check if the input video file exists
 if not Path(args.inputVideo).exists():
-    print("First record a video using the record_video.py script")
+    print("First record a video using the record_basic.py script")
     raise FileNotFoundError(f'Input video file not found: {args.inputVideo}')
 
 with dai.Pipeline() as pipeline:

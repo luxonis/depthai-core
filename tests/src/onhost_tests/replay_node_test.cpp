@@ -222,7 +222,7 @@ TEST_CASE("S1 dai stream with gaps") {
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(source);
     replay->setRunOnHost(true);
-    replay->setFps(1000.f);
+    replay->setFps(0.f);
     replay->setLoop(false);
     replay->setStopPipelineAtEnd(false);
     REQUIRE(replay->getOutFrameType() == dai::ImgFrame::Type::YUV420p);
@@ -249,10 +249,10 @@ TEST_CASE("S1 dai stream with gaps") {
 TEST_CASE("S2 loop metadata") {
     resetCache();
     const auto source = writeStream("s2", 64, 48, {{10, 10, 1000, 10}, {11, 11, 1100, 20}, {12, 12, 1300, 30}});
-    // fps 1000 sends the repeat before the shared span elapses, so the first pass is played again.
-    auto frames = collect(source, 7, 1000.f, true, true);
-    const std::vector<std::int64_t> sequences{10, 11, 12, 10, 11, 12, 10};
-    const std::vector<int> times{1000, 1100, 1300, 1000, 1100, 1300, 1000};
+    // fps 0 waits out the 450 ms span before the next pass, then continues the recorded numbers.
+    auto frames = collect(source, 7, 0.f, true, true);
+    const std::vector<std::int64_t> sequences{10, 11, 12, 13, 14, 15, 16};
+    const std::vector<int> times{1000, 1100, 1300, 1450, 1550, 1750, 1900};
     for(int index = 0; index < 7; index++) {
         REQUIRE(frames[static_cast<std::size_t>(index)]->getSequenceNum() == sequences[static_cast<std::size_t>(index)]);
         const auto millis =
@@ -261,10 +261,10 @@ TEST_CASE("S2 loop metadata") {
         REQUIRE(frames[static_cast<std::size_t>(index)]->getTimestampDevice() == frames[static_cast<std::size_t>(index)]->getTimestamp());
     }
 
-    // 20 fps paces the 200 ms gap down to 50 ms. Four frames finish inside the 350 ms span, so the repeat is unshifted.
+    // 20 fps would finish four frames inside the 350 ms span. The fourth frame waits for that span.
     auto paced = collect(source, 4, 20.f, true, true);
-    const std::vector<std::int64_t> pacedSeq{10, 11, 12, 10};
-    const std::vector<int> pacedTimes{1000, 1100, 1300, 1000};
+    const std::vector<std::int64_t> pacedSeq{10, 11, 12, 13};
+    const std::vector<int> pacedTimes{1000, 1100, 1300, 1350};
     for(int index = 0; index < 4; index++) {
         REQUIRE(paced[static_cast<std::size_t>(index)]->getSequenceNum() == pacedSeq[static_cast<std::size_t>(index)]);
         const auto pacedMs =
@@ -273,12 +273,12 @@ TEST_CASE("S2 loop metadata") {
     }
 }
 
-TEST_CASE("S2b S1 data looped at fps 1000") {
+TEST_CASE("S2b S1 data looped at fps 0") {
     resetCache();
     const auto source = writeStream("s2b", 64, 48, {{0, 0, 0, 10}, {1, 1, 100, 20}, {2, 2, 200, 30}, {5, 5, 500, 40}, {7, 7, 700, 50}});
-    auto frames = collect(source, 10, 1000.f, true, true);
-    const std::vector<std::int64_t> pass1{0, 1, 2, 5, 7};
-    const std::vector<int> times{0, 100, 200, 500, 700};
+    auto frames = collect(source, 10, 0.f, true, true);
+    const std::vector<std::int64_t> pass1{8, 9, 10, 13, 15};
+    const std::vector<int> times{875, 975, 1075, 1375, 1575};
     for(int index = 0; index < 5; index++) {
         REQUIRE(frames[static_cast<std::size_t>(index + 5)]->getSequenceNum() == pass1[static_cast<std::size_t>(index)]);
         const auto millis =
@@ -287,13 +287,75 @@ TEST_CASE("S2b S1 data looped at fps 1000") {
     }
 }
 
+TEST_CASE("A shorter stream waits for the shared span") {
+    resetCache();
+    const auto longer = writeStream("span-long", 64, 48, {{0, 0, 0, 10}, {1, 1, 100, 20}, {2, 2, 200, 30}, {3, 3, 300, 40}});
+    const auto shorter = writeStream("span-short", 64, 48, {{0, 0, 2, 10}, {1, 1, 102, 20}, {2, 2, 202, 30}});
+    dai::Pipeline pipeline(false);
+    auto replayA = pipeline.create<dai::node::ReplayVideo>();
+    auto replayB = pipeline.create<dai::node::ReplayVideo>();
+    replayA->setReplayVideoFile(longer);
+    replayB->setReplayVideoFile(shorter);
+    for(auto* replay : {replayA.get(), replayB.get()}) {
+        replay->setRunOnHost(true);
+        replay->setLoop(true);
+        replay->setStopPipelineAtEnd(false);
+        replay->setPersistentUpload(false);
+    }
+    auto queueA = replayA->out.createOutputQueue(16, true);
+    auto queueB = replayB->out.createOutputQueue(16, true);
+    const auto started = std::chrono::steady_clock::now();
+    pipeline.start();
+    struct Sample {
+        std::int64_t sequence = 0;
+        long long timestampMs = 0;
+        std::chrono::steady_clock::time_point arrived{};
+    };
+    std::vector<Sample> framesA;
+    std::vector<Sample> framesB;
+    const auto take = [](dai::MessageQueue& queue, std::vector<Sample>& frames) {
+        auto frame = queue.tryGet<dai::ImgFrame>();
+        if(frame == nullptr) return;
+        frames.push_back(Sample{frame->getSequenceNum(),
+                                std::chrono::duration_cast<std::chrono::milliseconds>(frame->getTimestampDevice().time_since_epoch()).count(),
+                                std::chrono::steady_clock::now()});
+    };
+    const auto deadline = started + 5s;
+    while((framesA.size() < 8 || framesB.size() < 6) && std::chrono::steady_clock::now() < deadline) {
+        take(*queueA, framesA);
+        take(*queueB, framesB);
+        if(framesA.size() >= 8 && framesB.size() >= 6) break;
+        std::this_thread::sleep_for(1ms);
+    }
+    pipeline.stop();
+    REQUIRE(framesA.size() >= 8);
+    REQUIRE(framesB.size() >= 6);
+    const std::vector<std::int64_t> seqA{0, 1, 2, 3, 4, 5, 6, 7};
+    const std::vector<long long> tsA{0, 100, 200, 300, 400, 500, 600, 700};
+    const std::vector<std::int64_t> seqB{0, 1, 2, 4, 5, 6};
+    const std::vector<long long> tsB{2, 102, 202, 402, 502, 602};
+    for(int index = 0; index < 8; index++) {
+        REQUIRE(framesA[static_cast<std::size_t>(index)].sequence == seqA[static_cast<std::size_t>(index)]);
+        REQUIRE(framesA[static_cast<std::size_t>(index)].timestampMs == tsA[static_cast<std::size_t>(index)]);
+    }
+    for(int index = 0; index < 6; index++) {
+        REQUIRE(framesB[static_cast<std::size_t>(index)].sequence == seqB[static_cast<std::size_t>(index)]);
+        REQUIRE(framesB[static_cast<std::size_t>(index)].timestampMs == tsB[static_cast<std::size_t>(index)]);
+    }
+    // The recorded +2 ms offset is the same on the next pass. Sync can still pair the streams.
+    REQUIRE(framesB[0].timestampMs - framesA[0].timestampMs == 2);
+    REQUIRE(framesB[3].timestampMs - framesA[4].timestampMs == 2);
+    // When pass 0 finished before the long span, the short stream did not emit the repeat early.
+    if(framesB[2].arrived < started + 350ms) REQUIRE(framesB[3].arrived >= started + 350ms);
+}
+
 TEST_CASE("S2c sequence numbers do not increase") {
     resetCache();
     const auto source = writeStream("s2c", 64, 48, {{0, 5, 0, 10}, {1, 4, 100, 20}});
     dai::Pipeline pipeline(false);
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(source);
-    replay->setFps(1000.f);
+    replay->setFps(0.f);
     REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("sequence numbers do not increase"));
 }
 
@@ -305,7 +367,7 @@ TEST_CASE("S4 resize scales the transformation") {
     replay->setReplayVideoFile(source);
     replay->setRunOnHost(true);
     replay->setSize(320, 240);
-    replay->setFps(1000.f);
+    replay->setFps(0.f);
     replay->setLoop(false);
     replay->setStopPipelineAtEnd(false);
     auto queue = replay->out.createOutputQueue();
@@ -333,7 +395,7 @@ TEST_CASE("S4 resize scales the transformation") {
 TEST_CASE("S6 output type") {
     resetCache();
     const auto source = writeStream("s6", 64, 48, {{0, 0, 0, 100}});
-    auto unchanged = collect(source, 1, 1000.f, false, false);
+    auto unchanged = collect(source, 1, 0.f, false, false);
     REQUIRE(unchanged[0]->getType() == dai::ImgFrame::Type::NV12);
     REQUIRE(meanY(*unchanged[0]) == Catch::Approx(100.0).margin(0.01));
 
@@ -342,7 +404,7 @@ TEST_CASE("S6 output type") {
         auto replay = pipeline.create<dai::node::ReplayVideo>();
         replay->setReplayVideoFile(source);
         replay->setOutFrameType(dai::ImgFrame::Type::GRAY8);
-        replay->setFps(1000.f);
+        replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
         auto queue = replay->out.createOutputQueue();
@@ -358,7 +420,7 @@ TEST_CASE("S6 output type") {
         auto replay = pipeline.create<dai::node::ReplayVideo>();
         replay->setReplayVideoFile(source);
         replay->setOutFrameType(dai::ImgFrame::Type::RGB888i);
-        replay->setFps(1000.f);
+        replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
         auto queue = replay->out.createOutputQueue();
@@ -379,7 +441,7 @@ TEST_CASE("S6 output type") {
     const auto rawDir = makeRoot("raw16");
     std::vector<std::uint8_t> raw(64u * 48u * 2, 7);
     writeTyped(rawDir / "cam_0.dai", dai::ImgFrame::Type::RAW16, 64, 48, raw, 0);
-    auto rawFrames = collect(rawDir, 1, 1000.f, false, false);
+    auto rawFrames = collect(rawDir, 1, 0.f, false, false);
     REQUIRE(rawFrames[0]->getType() == dai::ImgFrame::Type::RAW16);
     REQUIRE(std::vector<std::uint8_t>(rawFrames[0]->getData().begin(), rawFrames[0]->getData().end()) == raw);
 
@@ -391,7 +453,7 @@ TEST_CASE("S6 output type") {
         auto replay = pipeline.create<dai::node::ReplayVideo>();
         replay->setReplayVideoFile(grayDir);
         replay->setOutFrameType(dai::ImgFrame::Type::NV12);
-        replay->setFps(1000.f);
+        replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
         auto queue = replay->out.createOutputQueue();
@@ -418,7 +480,7 @@ TEST_CASE("S7 cache hit keeps a predecoded source") {
         replay->setRunOnHost(true);
         replay->setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
         replay->setPersistentUpload(true);
-        replay->setFps(1000.f);
+        replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
         auto queue = replay->out.createOutputQueue();
@@ -459,7 +521,7 @@ TEST_CASE("S7 cache hit keeps a predecoded source") {
 TEST_CASE("TR-18 a non-persistent entry is removed at stop") {
     resetCache();
     const auto source = writeStream("drop", 64, 48, {{0, 0, 0, 10}});
-    auto frames = collect(source, 1, 1000.f, false, false);
+    auto frames = collect(source, 1, 0.f, false, false);
     REQUIRE(frames[0] != nullptr);
     REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
 }
@@ -489,7 +551,7 @@ TEST_CASE("S8 eviction") {
         replay->setReplayVideoFile(source);
         replay->setRunOnHost(true);
         replay->setPersistentUpload(true);
-        replay->setFps(1000.f);
+        replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
         auto queue = replay->out.createOutputQueue();
@@ -551,7 +613,7 @@ TEST_CASE("S8 eviction") {
     for(auto* node : {nodeA.get(), nodeC.get()}) {
         node->setRunOnHost(true);
         node->setPersistentUpload(true);
-        node->setFps(1000.f);
+        node->setFps(0.f);
         node->setLoop(false);
         node->setStopPipelineAtEnd(false);
     }
@@ -577,7 +639,7 @@ TEST_CASE("S9 unpaced replay does not drop", "[pacing]") {
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(source);
     replay->setRunOnHost(true);
-    replay->setFps(1000.f);
+    replay->setFps(0.f);
     replay->setLoop(false);
     replay->setStopPipelineAtEnd(false);
     auto queue = replay->out.createOutputQueue(1, true);
@@ -675,7 +737,7 @@ TEST_CASE("S12 one archive is one cache entry") {
         node->setSource(archive);
         node->setRunOnHost(true);
         node->setPersistentUpload(true);
-        node->setFps(1000.f);
+        node->setFps(0.f);
         node->setLoop(false);
         node->setStopPipelineAtEnd(false);
     }
@@ -701,7 +763,7 @@ TEST_CASE("LP-3 loop off stops the pipeline") {
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(source);
     replay->setRunOnHost(true);
-    replay->setFps(1000.f);
+    replay->setFps(0.f);
     replay->setLoop(false);
     replay->setStopPipelineAtEnd(true);
     auto queue = replay->out.createOutputQueue();
@@ -745,7 +807,7 @@ TEST_CASE("Replay JPEG and PNG archives decode every image in numeric order", "[
     replaytest::ImageArchive source(imageExtension, archiveExtension, true);
     dai::Pipeline pipeline(false);
     auto replay = pipeline.create<dai::node::ReplayVideo>();
-    replay->setSource(source.archive).setRunOnHost(true).setLoop(true).setStopPipelineAtEnd(false).setFps(1000.f).setDecodeMode(mode);
+    replay->setSource(source.archive).setRunOnHost(true).setLoop(true).setStopPipelineAtEnd(false).setFps(0.f).setDecodeMode(mode);
     auto queue = replay->out.createOutputQueue(8, true);
     pipeline.start();
     std::vector<int> luma;
@@ -982,20 +1044,20 @@ TEST_CASE("A later false persistence setter removes this start's cache entries",
     REQUIRE_FALSE(metadata->getPersistentUpload());
 }
 
-TEST_CASE("A fast fps repeats recorded timestamps inside the shared span", "[spec-quick]") {
+TEST_CASE("A fast fps waits for the shared span before the next pass", "[spec-quick]") {
     resetCache();
     const auto source = writeStream("sentinel-neighbor", 64, 48, {{0, 0, 0, 50}, {1, 1, 100, 90}});
     const auto stamp = [](const std::shared_ptr<dai::ImgFrame>& frame) {
         return std::chrono::duration_cast<std::chrono::milliseconds>(frame->getTimestampDevice().time_since_epoch()).count();
     };
-    // 999.95 sends the repeat before the shared span elapses, so the third frame is the first frame again.
+    // 999.95 would send the repeat before the shared span elapses. The third frame waits, then takes the next index.
     const auto frames = collect(source, 3, 999.95f, true, false);
     REQUIRE(frames[0]->getSequenceNum() == 0);
     REQUIRE(frames[1]->getSequenceNum() == 1);
-    REQUIRE(frames[2]->getSequenceNum() == 0);
+    REQUIRE(frames[2]->getSequenceNum() == 2);
     REQUIRE(stamp(frames[0]) == 0);
     REQUIRE(stamp(frames[1]) == 100);
-    REQUIRE(stamp(frames[2]) == 0);
+    REQUIRE(stamp(frames[2]) == 101);
 }
 
 TEST_CASE("A failed host cache begin can be retried", "[spec-quick]") {

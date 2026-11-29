@@ -93,7 +93,7 @@ Play addPlay(dai::Pipeline& pipeline, const std::filesystem::path& source, bool 
     setSource(*play.node, source, location);
     setLoop(*play.node, false);
     setStopPipelineAtEnd(*play.node, false);
-    setFps(*play.node, 1000.f);
+    setFps(*play.node, 0.f);
     setPersistentUpload(*play.node, persistent);
     play.out = play.node->out.createOutputQueue(16, true);
     return play;
@@ -751,7 +751,7 @@ TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]")
     setSource(*play.node, dir, Location::HOST);
     setLoop(*play.node, false);
     setStopPipelineAtEnd(*play.node, false);
-    setFps(*play.node, 1000.f);
+    setFps(*play.node, 0.f);
     play.out = play.node->out.createOutputQueue(16, true);
     pipeline.start();
     REQUIRE(takeFrames(play.out, 1).size() == 1);

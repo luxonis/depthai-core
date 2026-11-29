@@ -58,7 +58,7 @@ inline dai::node::ReplayVideo& setReplayMetadataFile(dai::node::ReplayVideo& rep
 inline void setFast(dai::node::ReplayVideo& replay) {
     setLoop(replay, false);
     setStopPipelineAtEnd(replay, false);
-    setFps(replay, 1000.f);
+    setFps(replay, 0.f);
 }
 
 inline dai::node::ReplayMetadataOnly& setReplayFile(dai::node::ReplayMetadataOnly& node, const std::filesystem::path& path) {
