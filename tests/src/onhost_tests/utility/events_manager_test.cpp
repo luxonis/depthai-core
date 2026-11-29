@@ -301,6 +301,37 @@ TEST_CASE("EventsManager start-up clear applies to a directory set with setCache
     CHECK(server.eventRequests.load() == 0);
 }
 
+TEST_CASE("EventsManager keeps the data that it cached when setCacheDir names the same directory again", "[EventsManager]") {
+    auto& server = fakeServer();
+    server.eventsStatus = 500;
+    server.holdPrepareBatch = true;
+    TempDir dir("events_manager_same_dir");
+    TempDir otherDir("events_manager_other_dir");
+    EventsManager eventsManager("test-api-key", false);
+    eventsManager.setCacheDir(dir.path.string());
+    eventsManager.setCacheIfCannotSend(true);
+    waitForUploadLoop(server);
+
+    REQUIRE(eventsManager.sendSnap("test_snap", noteFileGroup(), {}, {}, nullptr, nullptr).has_value());
+    for(int i = 0; i < 300; ++i) {
+        REQUIRE(eventsManager.sendEvent("test_event").has_value());
+    }
+    REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "event_", "event.pb") == 300; }, std::chrono::seconds(10)));
+
+    SECTION("Another spelling of the same directory") {
+        eventsManager.setCacheDir(dir.path.string() + "/");
+    }
+    SECTION("Another directory, then the same directory") {
+        eventsManager.setCacheDir(otherDir.path.string());
+        eventsManager.setCacheDir(dir.path.string());
+    }
+
+    // The rejected snap is cached after the setCacheDir calls, so this is the next use of the cache directory.
+    server.holdPrepareBatch = false;
+    REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
+    CHECK(countCacheEntries(dir.path, "event_", "event.pb") == 300);
+}
+
 TEST_CASE("EventsManager waitForPendingUploads waits before the first connection check is done", "[EventsManager]") {
     auto& server = fakeServer();
     TempDir dir("events_manager_wait");
