@@ -176,6 +176,11 @@ TEST_CASE("VR9 creation times increase and stay stable", "[record][device]") {
     CHECK(gap <= 60000);
     CHECK(firstAgain->creationTimeMs == first->creationTimeMs);
     CHECK(secondAgain->creationTimeMs == second->creationTimeMs);
+    CHECK(std::filesystem::path(first->absolutePath).is_absolute());
+    CHECK(std::filesystem::path(first->absolutePath).filename() == firstName);
+    CHECK(std::filesystem::path(second->absolutePath).filename() == secondName);
+    CHECK(firstAgain->absolutePath == first->absolutePath);
+    CHECK(secondAgain->absolutePath == second->absolutePath);
 }
 
 TEST_CASE("VR10 the default transfer copies five files and removes the device copy", "[record][device]") {

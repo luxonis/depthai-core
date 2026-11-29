@@ -86,12 +86,13 @@ struct RecordingView {
     std::uint64_t sizeBytes = 0;
     std::int64_t creationTimeMs = 0;
     bool complete = false;
+    std::string absolutePath;
 };
 
 inline std::vector<RecordingView> listRecordings(dai::Device& device) {
     std::vector<RecordingView> out;
     for(const auto& info : device.listRecordings()) {
-        out.push_back(RecordingView{info.name, info.sizeBytes, info.createdMs, info.complete});
+        out.push_back(RecordingView{info.name, info.sizeBytes, info.createdMs, info.complete, info.absolutePath});
     }
     return out;
 }

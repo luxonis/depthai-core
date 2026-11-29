@@ -369,8 +369,12 @@ def test_py7_device_recordings():
         pipeline.wait()
         stopped = status_after_stop(record)
         assert_stopped(stopped, 0, 5, 0, 4, 0)
-        names = [recording.name for recording in device.listRecordings()]
+        recordings = device.listRecordings()
+        names = [recording.name for recording in recordings]
         assert name in names
+        matched = next(recording for recording in recordings if recording.name == name)
+        assert matched.absolutePath.startswith("/")
+        assert matched.absolutePath.endswith(f"/{name}")
         device.downloadRecording(name, download.name)
         assert_dai_names(Path(download.name) / name / STREAM, range(5))
         device.deleteRecording(name)

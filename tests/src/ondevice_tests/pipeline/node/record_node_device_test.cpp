@@ -308,6 +308,8 @@ TEST_CASE("VR1 five raw frames stay on the device", "[record][device]") {
     CHECK(info->complete);
     CHECK(info->sizeBytes == streamFileBytes(stream));
     CHECK(path.filename() == "test");
+    CHECK(info->absolutePath == std::filesystem::path(path).lexically_normal().generic_string());
+    CHECK(std::filesystem::path(info->absolutePath).is_absolute());
 }
 
 TEST_CASE("VR2 downloaded frames match the sent rows", "[record][device]") {

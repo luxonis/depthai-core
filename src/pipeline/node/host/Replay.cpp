@@ -1,8 +1,5 @@
 #include "depthai/pipeline/node/host/Replay.hpp"
 
-#include <archive.h>
-#include <archive_entry.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -36,6 +33,7 @@
 #include "nanorpc/core/exception.h"
 #include "opencv/ReplayInternal.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/ArchiveSession.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
@@ -178,24 +176,11 @@ bool fpsIsSentinel(bool fpsSet, float fps) {
 }
 
 std::uint64_t archiveContentBytes(const std::filesystem::path& archive) {
-    struct archive* reader = archive_read_new();
-    if(reader == nullptr) throw std::runtime_error("ReplayVideo archive cannot be opened: " + archive.string());
-    archive_read_support_filter_all(reader);
-    archive_read_support_format_all(reader);
-    if(archive_read_open_filename(reader, archive.string().c_str(), 10240) != ARCHIVE_OK) {
-        const std::string message = archive_error_string(reader) == nullptr ? archive.string() : archive_error_string(reader);
-        archive_read_free(reader);
-        throw std::runtime_error("ReplayVideo archive cannot be opened: " + message);
-    }
+    utility::ArchiveSession session(archive, "ReplayVideo archive");
     std::uint64_t sum = 0;
-    struct archive_entry* entry = nullptr;
-    while(archive_read_next_header(reader, &entry) == ARCHIVE_OK) {
-        if(archive_entry_filetype(entry) == AE_IFREG && archive_entry_size(entry) > 0) {
-            sum += static_cast<std::uint64_t>(archive_entry_size(entry));
-        }
-        archive_read_data_skip(reader);
-    }
-    archive_read_free(reader);
+    session.forEachEntry([&](struct archive_entry* entry) {
+        if(archive_entry_filetype(entry) == AE_IFREG && archive_entry_size(entry) > 0) sum += static_cast<std::uint64_t>(archive_entry_size(entry));
+    });
     return sum;
 }
 
@@ -247,27 +232,16 @@ bool archiveNameEscapes(const char* name) {
 }
 
 void rejectEscapingArchiveLinks(const std::filesystem::path& archive) {
-    struct archive* reader = archive_read_new();
-    if(reader == nullptr) return;
-    archive_read_support_filter_all(reader);
-    archive_read_support_format_all(reader);
-    if(archive_read_open_filename(reader, archive.string().c_str(), 10240) != ARCHIVE_OK) {
-        archive_read_free(reader);
-        return;
-    }
-    struct archive_entry* entry = nullptr;
-    while(archive_read_next_header(reader, &entry) == ARCHIVE_OK) {
+    utility::ArchiveSession session(archive, "ReplayVideo archive");
+    session.forEachEntry([&](struct archive_entry* entry) {
         const char* link = archive_entry_symlink(entry);
         if(link == nullptr) link = archive_entry_hardlink(entry);
         if(link != nullptr && archiveNameEscapes(link)) {
             const char* name = archive_entry_pathname(entry);
             const std::string member = name == nullptr ? std::string(link) : std::string(name);
-            archive_read_free(reader);
             throw std::runtime_error("ReplayVideo archive entry escapes: " + member);
         }
-        archive_read_data_skip(reader);
-    }
-    archive_read_free(reader);
+    });
 }
 
 struct RecordedTiming {

@@ -14,9 +14,10 @@ namespace dai {
 namespace gate {
 
 // RPC tuple layouts match DeviceBase's recordStore* calls.
+// Row is name, sizeBytes, createdMs, complete, absolutePath.
 class RecordingStoreDevice {
    public:
-    using Row = std::tuple<std::string, std::uint64_t, std::int64_t, bool>;
+    using Row = std::tuple<std::string, std::uint64_t, std::int64_t, bool, std::string>;
     using File = std::tuple<std::string, std::uint64_t>;
 
     explicit RecordingStoreDevice(std::filesystem::path root);

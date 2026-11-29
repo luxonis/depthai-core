@@ -207,7 +207,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("name", &RecordingInfo::name, DOC(dai, RecordingInfo, name))
         .def_readwrite("sizeBytes", &RecordingInfo::sizeBytes, DOC(dai, RecordingInfo, sizeBytes))
         .def_readwrite("createdMs", &RecordingInfo::createdMs, DOC(dai, RecordingInfo, createdMs))
-        .def_readwrite("complete", &RecordingInfo::complete, DOC(dai, RecordingInfo, complete));
+        .def_readwrite("complete", &RecordingInfo::complete, DOC(dai, RecordingInfo, complete))
+        .def_readwrite("absolutePath", &RecordingInfo::absolutePath, DOC(dai, RecordingInfo, absolutePath));
     deviceBase
         .def("isCalibrationAvailable",
              &dai::DeviceBase::isCalibrationAvailable,

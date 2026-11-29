@@ -465,6 +465,7 @@ set(TARGET_CORE_SOURCES
     src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
+    src/utility/ArchiveSession.cpp
     src/utility/Telemetry.cpp
     src/utility/Uuid.cpp
     src/utility/matrixOps.cpp

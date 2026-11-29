@@ -111,7 +111,7 @@ int main() {
                 try {
                     for(const auto& info : device->listRecordings()) {
                         if(containsName(deviceBefore, info.name)) continue;
-                        std::cout << "/data/depthai/recordings/" << info.name << "\n";
+                        std::cout << info.absolutePath << "\n";
                         printed = true;
                     }
                 } catch(const std::exception& ex) {

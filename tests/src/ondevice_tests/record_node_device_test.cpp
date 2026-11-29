@@ -130,6 +130,9 @@ TEST_CASE("Device recording store protects writers and transfers retained record
     REQUIRE(found != recordings.end());
     REQUIRE(found->complete);
     REQUIRE(found->sizeBytes > 0);
+    const auto listedPath = std::filesystem::path(found->absolutePath);
+    REQUIRE(listedPath.is_absolute());
+    REQUIRE(listedPath.filename() == name);
     const auto nested = output.path / "created" / "by" / "download";
     device->downloadRecording(name, nested);
     REQUIRE(std::filesystem::is_regular_file(nested / name / "frames" / "frames_00000010.dai"));

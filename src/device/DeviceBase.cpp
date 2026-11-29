@@ -2858,7 +2858,9 @@ bool rejectedStorePath(const std::string& relative) {
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
     requireRecordingStore(*this);
-    const auto rows = pimpl->rpcCallChecked<std::vector<std::tuple<std::string, std::uint64_t, std::int64_t, bool>>>("recordStoreList");
+    // name, sizeBytes, createdMs, complete, absolutePath. RecordingStoreDevice::Row uses the same order.
+    using Row = std::tuple<std::string, std::uint64_t, std::int64_t, bool, std::string>;
+    const auto rows = pimpl->rpcCallChecked<std::vector<Row>>("recordStoreList");
     std::vector<RecordingInfo> recordings;
     recordings.reserve(rows.size());
     for(const auto& row : rows) {
@@ -2867,6 +2869,7 @@ std::vector<RecordingInfo> DeviceBase::listRecordings() {
         info.sizeBytes = std::get<1>(row);
         info.createdMs = std::get<2>(row);
         info.complete = std::get<3>(row);
+        info.absolutePath = std::get<4>(row);
         recordings.push_back(std::move(info));
     }
     return recordings;

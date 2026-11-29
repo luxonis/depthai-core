@@ -175,7 +175,8 @@ std::vector<RecordingStoreDevice::Row> RecordingStoreDevice::list() {
         } catch(const std::exception&) {
             // A damaged manifest or interrupted initial creation is an incomplete recording.
         }
-        result.emplace_back(entry.path().filename().string(), bytes, created, closed);
+        const auto directory = std::filesystem::absolute(entry.path()).lexically_normal();
+        result.emplace_back(directory.filename().string(), bytes, created, closed, directory.generic_string());
     }
     std::sort(result.begin(), result.end());
     return result;

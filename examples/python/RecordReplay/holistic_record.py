@@ -78,7 +78,7 @@ def main():
                     for info in device.listRecordings():
                         if info.name in device_before:
                             continue
-                        print(f"/data/depthai/recordings/{info.name}")
+                        print(info.absolutePath)
                         printed = True
                 except Exception as ex:
                     print(f"listRecordings: {ex}", file=sys.stderr)

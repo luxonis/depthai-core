@@ -595,7 +595,8 @@ class DeviceBase {
 
     /**
      * Lists recordings in the RVC4 device store.
-     * Names, sizes, creation time in milliseconds since the epoch, and whether every node closed its files.
+     * Names, sizes, creation time in milliseconds since the epoch, whether every node closed its files,
+     * and the absolute path of each recording directory on the device.
      * @throws std::runtime_error when the device is not RVC4.
      */
     std::vector<RecordingInfo> listRecordings();
