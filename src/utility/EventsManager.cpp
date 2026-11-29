@@ -2,6 +2,8 @@
 
 #include <openssl/sha.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -70,6 +72,38 @@ namespace {
 bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::string& prefix, const std::string& eventFile) {
     std::error_code ec;
     return entry.is_directory(ec) && entry.path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(entry.path() / eventFile, ec);
+}
+
+const std::array<std::pair<char, const char*>, 5> pathComponentEscapes = {{{'%', "%25"}, {'/', "%2F"}, {'\\', "%5C"}, {':', "%3A"}, {'.', "%2E"}}};
+
+std::string toPathComponent(const std::string& text) {
+    const bool dotName = text == "." || text == "..";
+    std::string component;
+    for(const char c : text) {
+        const auto escape =
+            std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return item.first == c && (c != '.' || dotName); });
+        if(escape != pathComponentEscapes.end()) {
+            component += escape->second;
+        } else {
+            component += c;
+        }
+    }
+    return component;
+}
+
+std::string fromPathComponent(const std::string& component) {
+    std::string text;
+    for(std::size_t i = 0; i < component.size(); ++i) {
+        const auto escape =
+            std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return component.compare(i, 3, item.second) == 0; });
+        if(escape != pathComponentEscapes.end()) {
+            text += escape->first;
+            i += 2;
+        } else {
+            text += component[i];
+        }
+    }
+    return text;
 }
 
 std::string cacheDirKey(const std::filesystem::path& directory) {
@@ -267,10 +301,11 @@ bool FileData::toFile(const std::filesystem::path& inputPath) {
     if(mimeIt != mimeTypeToExtensionMap.end()) {
         extension = mimeIt->second;
     }
-    std::filesystem::path target = inputPath / (fileTag + extension);
+    const auto fileName = toPathComponent(fileTag);
+    std::filesystem::path target = inputPath / (fileName + extension);
     for(int i = 1; std::filesystem::exists(target); ++i) {
         logger::warn("File {} exists, trying a new name", target.string());
-        target = inputPath / (fileTag + "_" + std::to_string(i) + extension);
+        target = inputPath / (fileName + "_" + std::to_string(i) + extension);
     }
     std::ofstream fileStream(target, std::ios::binary);
     if(!fileStream) {
@@ -967,10 +1002,10 @@ void EventsManager::cacheEvents() {
     logger::info("Caching events");
     const auto inputPath = getCacheDir();
     for(const auto& eventData : eventBuffer) {
-        std::filesystem::path path = inputPath / (fmt::format("event_{}_{}", eventData->event->name(), eventData->event->created_at()));
+        std::filesystem::path path = inputPath / (fmt::format("event_{}_{}", toPathComponent(eventData->event->name()), eventData->event->created_at()));
         std::error_code ec;
         for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path = inputPath / (fmt::format("event_{}_{}_{}", eventData->event->name(), eventData->event->created_at(), i));
+            path = inputPath / (fmt::format("event_{}_{}_{}", toPathComponent(eventData->event->name()), eventData->event->created_at(), i));
         }
         logger::info("Caching event to {}", path.string());
         std::filesystem::create_directories(path, ec);
@@ -988,11 +1023,13 @@ void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSn
     logger::info("Caching snapData");
     const auto inputPath = getCacheDir();
     for(const auto& snap : inputSnapBatch) {
-        std::filesystem::path path = inputPath / ("snap_" + snap->eventData->event->name() + "_" + std::to_string(snap->eventData->event->created_at()));
+        std::filesystem::path path =
+            inputPath / ("snap_" + toPathComponent(snap->eventData->event->name()) + "_" + std::to_string(snap->eventData->event->created_at()));
         std::error_code ec;
         for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path =
-                inputPath / ("snap_" + snap->eventData->event->name() + "_" + std::to_string(snap->eventData->event->created_at()) + "_" + std::to_string(i));
+            path = inputPath
+                   / ("snap_" + toPathComponent(snap->eventData->event->name()) + "_" + std::to_string(snap->eventData->event->created_at()) + "_"
+                      + std::to_string(i));
         }
         logger::info("Caching snap to {}", path.string());
         std::filesystem::create_directories(path, ec);
@@ -1051,7 +1088,7 @@ void EventsManager::uploadCachedSnaps() {
             event->ParseFromIstream(&snapFile);
             for(const auto& fileEntry : std::filesystem::directory_iterator(entry.path())) {
                 if(fileEntry.is_regular_file() && fileEntry.path() != entry.path() / "snap.pb") {
-                    auto fileData = std::make_shared<FileData>(fileEntry.path(), fileEntry.path().stem().string());
+                    auto fileData = std::make_shared<FileData>(fileEntry.path(), fromPathComponent(fileEntry.path().stem().string()));
                     fileGroup->fileData.push_back(fileData);
                 }
             }
