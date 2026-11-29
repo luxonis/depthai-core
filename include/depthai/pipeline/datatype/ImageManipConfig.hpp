@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "depthai/common/Colormap.hpp"
@@ -558,6 +559,43 @@ class ImageManipConfig : public Buffer {
      * @param frameType Frame type of the output image
      */
     ImageManipConfig& setFrameType(ImgFrame::Type frameType);
+
+    /**
+     * Gets the output size of the image
+     * @returns Width and height of the output image. (0, 0) if the output size is not set
+     * @note setOutputCenter() sets the output size to (0, 0)
+     */
+    std::pair<uint32_t, uint32_t> getOutputSize() const;
+
+    /**
+     * Gets the resize mode that setOutputSize set
+     * @returns Resize mode
+     */
+    ResizeMode getResizeMode() const;
+
+    /**
+     * Gets the output center flag
+     * @returns True if the content is centered in the output image, false otherwise
+     */
+    bool getOutputCenter() const;
+
+    /**
+     * Gets the colormap that is applied to a grayscale image
+     * @returns Colormap type
+     */
+    Colormap getColormap() const;
+
+    /**
+     * Gets the background color of the output image
+     * @returns Red, green and blue components of the background color
+     */
+    std::array<uint32_t, 3> getBackgroundColor() const;
+
+    /**
+     * Gets the frame type of the output image
+     * @returns Frame type of the output image. NONE keeps the type of the input image
+     */
+    ImgFrame::Type getFrameType() const;
 
     /**
      * Sets the undistort flag
