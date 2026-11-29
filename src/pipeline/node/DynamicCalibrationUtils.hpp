@@ -9,6 +9,7 @@
 #include <depthai/properties/DynamicCalibrationProperties.hpp>
 #include <deque>
 #include <functional>
+#include <optional>
 
 #include "utility/WorldConstraintsUtils.hpp"
 
@@ -28,7 +29,8 @@ struct DclUtils {
                                                                                     CameraBoardSocket boardSocket,
                                                                                     const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                     const std::vector<float>& distortionOverride,
-                                                                                    const CameraModel distortionModelOverride);
+                                                                                    const CameraModel distortionModelOverride,
+                                                                                    std::pair<int, int> resolution);
 
     static void setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin);
 
@@ -43,7 +45,8 @@ struct DclUtils {
                                                                               const std::vector<float>& distortionCoefficients,
                                                                               const std::vector<std::vector<float>>& rotationMatrix,
                                                                               const std::vector<float>& translationVector,
-                                                                              const CameraModel distortionModel);
+                                                                              const CameraModel distortionModel,
+                                                                              const std::optional<BsplineCameraCalibration>& lens = std::nullopt);
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     static dcl::ImageData cvMatToImageData(const cv::Mat& mat);

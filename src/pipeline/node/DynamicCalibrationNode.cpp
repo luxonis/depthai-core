@@ -449,14 +449,21 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    CameraBoardSocket boardSocket,
                                                                                    const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                    const std::vector<float>& distortionOverride,
-                                                                                   const CameraModel distortionModelOverride) {
+                                                                                   const CameraModel distortionModelOverride,
+                                                                                   std::pair<int, int> resolution) {
     const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
+    const auto intrinsics = matrix::vectorMatrixToMatrix3x3(intrinsicsOverride);
+    std::optional<BsplineCameraCalibration> lens;
+    if(std::any_of(distortionOverride.begin(), distortionOverride.end(), [](float value) { return value != 0.0f; })) {
+        lens = currentCalibration.getBsplineCameraCalibration(boardSocket, intrinsics, resolution.first, resolution.second);
+    }
 
-    return DclUtils::createDclCalibration(matrix::vectorMatrixToMatrix3x3(intrinsicsOverride),
+    return DclUtils::createDclCalibration(intrinsics,
                                           distortionOverride,
                                           matrix::extractRotationMatrix(baseToSocketTransform),
                                           matrix::extractTranslationVector(baseToSocketTransform),
-                                          distortionModelOverride);
+                                          distortionModelOverride,
+                                          lens);
 }
 
 void DclUtils::setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin) {
@@ -740,7 +747,8 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
                                                                              const std::vector<float>& distortionCoefficients,
                                                                              const std::vector<std::vector<float>>& rotationMatrix,
                                                                              const std::vector<float>& translationVector,
-                                                                             const CameraModel distortionModel) {
+                                                                             const CameraModel distortionModel,
+                                                                             const std::optional<BsplineCameraCalibration>& lens) {
     dcl::scalar_t cameraMatrixArr[9];
     dcl::scalar_t rvec[3];
     dcl::scalar_t tvec[3];
@@ -761,7 +769,17 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
     }
 
     dcl::distortion_t dclDistortion;
-    if(distortionModel == dai::CameraModel::Perspective) {
+    if(lens) {
+        dcl::BsplineDistortion bspline;
+        bspline.width = lens->width;
+        bspline.height = lens->height;
+        bspline.nx = lens->nx;
+        bspline.ny = lens->ny;
+        bspline.fovXDegrees = lens->fovXDegrees;
+        std::copy(lens->intrinsics.begin(), lens->intrinsics.end(), bspline.intrinsics.begin());
+        bspline.controlPoints.assign(lens->controlPoints.begin(), lens->controlPoints.end());
+        dclDistortion = bspline;
+    } else if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};
         for(size_t i = 0; i < DCL_PERSPECTIVE_DISTORTION_SIZE; ++i) {
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
@@ -777,19 +795,6 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         throw std::runtime_error("Unsupported distortion model");
     }
     return std::make_shared<dcl::CameraCalibrationHandle>(rvec, tvec, cameraMatrixArr, dclDistortion);
-}
-
-std::vector<float> distortionToVector(const dcl::distortion_t& dist) {
-    return std::visit(
-        [](auto&& d) -> std::vector<float> {
-            using T = std::decay_t<decltype(d)>;
-            if constexpr(std::is_same_v<T, dcl::FisheyeDistortion>) {
-                return std::vector<float>(std::begin(d.data), std::end(d.data));
-            } else if constexpr(std::is_same_v<T, dcl::PerspectiveDistortion>) {
-                return std::vector<float>(std::begin(d.data), std::end(d.data));
-            }
-        },
-        dist);
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -839,8 +844,8 @@ void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash)
 
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
         for(const auto& sensor : *sensors) {
-            auto calibration =
-                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
+            auto calibration = DclUtils::convertDaiCalibrationToDcl(
+                handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
             pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, calibration);
         }
     }
@@ -861,8 +866,8 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
     for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(
-            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
+        calibrations.push_back(DclUtils::convertDaiCalibrationToDcl(
+            handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution));
     }
 
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
@@ -1404,7 +1409,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     for(auto& sensor : connectedSensors) {
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(sensor.resolution.first), static_cast<unsigned>(sensor.resolution.second)};
         auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
+            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
     }
 
@@ -1454,7 +1459,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(con
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(std::max(1, sensor.resolution.first)),
                                         static_cast<unsigned>(std::max(1, sensor.resolution.second))};
         auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
+            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
         auxiliarySensors.push_back(std::move(sensor));
         logger->debug("Marker constraints: socket {} is not an image input, using its current pose", toString(socket));
