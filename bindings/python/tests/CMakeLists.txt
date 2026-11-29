@@ -28,6 +28,7 @@ set(PYBIND11_TEST_FILES
     "pcldata_set_points_test.py"
     "backend_compatibility_test.py"
     "remote_connection_service_test.py"
+    "remote_connection_gil_test.py"
     "messsage_queue_test.py"
     "imgframe_test.py"
     "inherited_messages_test.py"
