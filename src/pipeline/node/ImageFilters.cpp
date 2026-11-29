@@ -809,10 +809,8 @@ void ImageFilters::run() {
     };
 
     // Create new filter pipeline
-    auto& properties = getProperties();
-    auto& initialConfig = properties.initialConfig;
-    DAI_CHECK_V(initialConfig.filterIndices.size() == 0, "Initial config must describe a new filter pipeline, not an update to it.");
-    createNewFilterPipeline(initialConfig);
+    DAI_CHECK_V(initialConfig->filterIndices.size() == 0, "Initial config must describe a new filter pipeline, not an update to it.");
+    createNewFilterPipeline(*initialConfig);
 
     logger->debug("ImageFilters: Created a new filter pipeline with {} filters. Is passthrough: {}. Current filter pipeline: {}",
                   filters.size(),
@@ -959,7 +957,7 @@ void ToFDepthConfidenceFilter::applyDepthConfidenceFilter(std::shared_ptr<ImgFra
 void ToFDepthConfidenceFilter::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    auto confidenceThreshold = getProperties().initialConfig.confidenceThreshold;
+    auto confidenceThreshold = initialConfig->confidenceThreshold;
 
     std::shared_ptr<dai::ImgFrame> depthFrame = nullptr;
     std::shared_ptr<dai::ImgFrame> amplitudeFrame = nullptr;

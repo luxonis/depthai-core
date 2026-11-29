@@ -221,7 +221,7 @@ bool MLSDParser::runOnHost() const {
 void MLSDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    auto config = getProperties().initialConfig;
+    auto config = *initialConfig;
     DAI_CHECK(config.validate(), "MLSDParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 

@@ -204,9 +204,7 @@ bool Vpp::loadData(cv::Mat& leftImg,
 void Vpp::run() {
     logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
 
-    // Initialize VppImpl with initialConfig from properties
-    const dai::VppProperties& properties = getProperties();
-    vppImpl = std::make_unique<VppImpl>(properties.initialConfig);
+    vppImpl = std::make_unique<VppImpl>(*initialConfig);
 
     // Log the initial configuration values for verification
     logger->info("VPP node: Initialized with initialConfig:");

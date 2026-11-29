@@ -172,7 +172,7 @@ void PPTextDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    PPTextDetectionParserConfig activeConfig = getProperties().initialConfig;
+    PPTextDetectionParserConfig activeConfig = *initialConfig;
     DAI_CHECK(activeConfig.validate(), "PPTextDetectionParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
