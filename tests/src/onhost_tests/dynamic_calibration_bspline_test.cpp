@@ -9,10 +9,16 @@
 #include "../../../src/pipeline/node/DynamicCalibrationUtils.hpp"
 
 namespace {
+std::vector<float> rawDistortion() {
+    std::vector<float> distortion(14, 0.0f);
+    distortion[0] = -0.1f;
+    return distortion;
+}
+
 dai::CalibrationHandler calibrationWithLens() {
     dai::CalibrationHandler calib;
     calib.setCameraIntrinsics(dai::CameraBoardSocket::CAM_B, {{800, 0, 640}, {0, 800, 400}, {0, 0, 1}}, 1280, 800);
-    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));
+    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, rawDistortion());
     dai::BsplineCameraCalibration lens;
     lens.width = 1280;
     lens.height = 800;
@@ -37,9 +43,7 @@ dcl::distortion_t dclDistortion(const dai::CalibrationHandler& calib, const std:
 
 TEST_CASE("DynamicCalibration gets the B-spline lens model of a raw frame, scaled to the frame") {
     const auto calib = calibrationWithLens();
-    std::vector<float> rawDistortion(14, 0.0f);
-    rawDistortion[0] = -0.1f;
-    const auto distortion = dclDistortion(calib, rawDistortion);
+    const auto distortion = dclDistortion(calib, rawDistortion());
     REQUIRE(std::holds_alternative<dcl::BsplineDistortion>(distortion));
     const auto& lens = std::get<dcl::BsplineDistortion>(distortion);
     CHECK(lens.width == 640);
@@ -49,11 +53,15 @@ TEST_CASE("DynamicCalibration gets the B-spline lens model of a raw frame, scale
     CHECK(lens.controlPoints == calib.getBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B)->controlPoints);
 }
 
+TEST_CASE("DynamicCalibration uses the lens model when the camera has no OpenCV distortion") {
+    auto calib = calibrationWithLens();
+    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));
+    CHECK(std::holds_alternative<dcl::BsplineDistortion>(dclDistortion(calib, std::vector<float>(14, 0.0f))));
+}
+
 TEST_CASE("DynamicCalibration keeps the OpenCV model for undistorted frames and cameras without a lens model") {
     CHECK(std::holds_alternative<dcl::PerspectiveDistortion>(dclDistortion(calibrationWithLens(), std::vector<float>(14, 0.0f))));
     auto calib = calibrationWithLens();
     calib.clearBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B);
-    std::vector<float> rawDistortion(14, 0.0f);
-    rawDistortion[0] = -0.1f;
-    CHECK(std::holds_alternative<dcl::PerspectiveDistortion>(dclDistortion(calib, rawDistortion)));
+    CHECK(std::holds_alternative<dcl::PerspectiveDistortion>(dclDistortion(calib, rawDistortion())));
 }

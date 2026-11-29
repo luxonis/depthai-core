@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 
+#include "utility/BsplineImage.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/Logging.hpp"
@@ -453,10 +454,7 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    std::pair<int, int> resolution) {
     const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
     const auto intrinsics = matrix::vectorMatrixToMatrix3x3(intrinsicsOverride);
-    std::optional<BsplineCameraCalibration> lens;
-    if(std::any_of(distortionOverride.begin(), distortionOverride.end(), [](float value) { return value != 0.0f; })) {
-        lens = currentCalibration.getBsplineCameraCalibration(boardSocket, intrinsics, resolution.first, resolution.second);
-    }
+    const auto lens = utility::rawImageBspline(currentCalibration, boardSocket, intrinsics, distortionOverride, resolution.first, resolution.second);
 
     return DclUtils::createDclCalibration(intrinsics,
                                           distortionOverride,
