@@ -650,6 +650,8 @@ dai_set_test_labels(circular_buffer_test onhost ci)
 # EventsManager test
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
     dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)
+    # The fake events service uses the generated protobuf message types.
+    target_link_libraries(events_manager_test PRIVATE httplib::httplib messages)
     dai_set_test_labels(events_manager_test onhost ci)
 endif()
 
