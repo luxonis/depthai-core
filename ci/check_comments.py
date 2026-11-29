@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import dataclass
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -397,6 +398,14 @@ def listed_files(root, paths):
     return {path: None for path in files if path}
 
 
+def escape_data(text):
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def escape_property(text):
+    return escape_data(text).replace(":", "%3A").replace(",", "%2C")
+
+
 def hint():
     allowed = [
         "Doxygen comments (///, //!, /** */, /*! */, ///<) on public and protected declarations in include/**/*.hpp",
@@ -436,8 +445,13 @@ def main(argv=None, root=ROOT):
         print(f"check_comments: no files match: {' '.join(args.paths)}", file=sys.stderr)
         return 2
     problems, count = find_problems(root, targets)
+    annotate = os.environ.get("GITHUB_ACTIONS") == "true"
     for problem in problems:
-        print(f"{problem.path}:{problem.line}:{problem.column}: {MESSAGES.get(problem.kind, problem.kind)}")
+        message = MESSAGES.get(problem.kind, problem.kind)
+        print(f"{problem.path}:{problem.line}:{problem.column}: {message}")
+        if annotate:
+            location = f"file={escape_property(problem.path)},line={problem.line},col={problem.column}"
+            print(f"::error {location},title=Comment lint::{escape_data(message)}")
     if problems:
         print(f"\n{len(problems)} comments not allowed in {count} checked files.\n{hint()}", file=sys.stderr)
         return 1

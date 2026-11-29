@@ -253,7 +253,7 @@ class PathTests(unittest.TestCase):
 
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
-        environment = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        environment = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_ACTIONS": "false"})
         environment.start()
         self.addCleanup(environment.stop)
         self.directory = tempfile.TemporaryDirectory()
@@ -324,6 +324,17 @@ class CommandLineTests(unittest.TestCase):
         code, out, _ = self.run_checker("--base", "base")
         self.assertEqual(code, 1)
         self.assertEqual(out, [f"{name}:1:1: comment not allowed" for name in sorted(names)])
+
+    def test_github_actions_gets_annotations(self):
+        self.write("src/x,y.cpp", "// new comment\nint x;\n")
+        self.commit("annotate")
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [
+            "src/x,y.cpp:1:1: comment not allowed",
+            "::error file=src/x%2Cy.cpp,line=1,col=1,title=Comment lint::comment not allowed",
+        ])
 
     def test_unquote_path_decodes_git_escapes(self):
         self.assertEqual(checker.unquote_path(r"b/a\tb\"c\\d\303\274.cpp"), 'b/a\tb"c\\dü.cpp')
