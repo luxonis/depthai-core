@@ -27,7 +27,7 @@ std::array<double, 2> pixelOf(const BsplineCameraCalibration& c, double ux, doub
     const double density = (c.nx - 3) / (4 * std::tan(c.fovXDegrees * pi / 720));
     const double ix = ux * density + (c.nx - 1) / 2.0, iy = uy * density + (c.ny - 1) / 2.0;
     require(std::isfinite(ix) && std::isfinite(iy), "Nonfinite spline grid coordinate");
-    const int x0 = static_cast<int>(std::clamp(ix, 1.0, double(c.nx - 3)));
+    const int x0 = static_cast<int>(std::clamp(ix, 1.0, double(c.nx - 3)));  // Clamped as double, so a huge ray cannot overflow int
     const int y0 = static_cast<int>(std::clamp(iy, 1.0, double(c.ny - 3)));
     const auto bx = cubicBasis(ix - x0), by = cubicBasis(iy - y0);
     const auto dbx = cubicBasisDerivative(ix - x0), dby = cubicBasisDerivative(iy - y0);

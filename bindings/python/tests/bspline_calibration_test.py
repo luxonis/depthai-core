@@ -44,6 +44,9 @@ class BsplineCalibrationTests(unittest.TestCase):
         lens = handler.getBsplineCameraCalibration(dai.CameraBoardSocket.CAM_B, 320, 240, dai.Point2f(10, 20), dai.Point2f(320, 240), False)
         self.assertEqual((lens.width, lens.height), (310, 220))
         self.assertEqual(list(lens.intrinsics), [200, 205, 150, 100])
+        frame_lens = handler.getBsplineCameraCalibration(dai.CameraBoardSocket.CAM_B, [[200, 0, 150], [0, 205, 100], [0, 0, 1]], 310, 220)
+        self.assertEqual((frame_lens.width, frame_lens.height), (310, 220))
+        self.assertEqual(list(frame_lens.intrinsics), [200, 205, 150, 100])
 
     def test_project_and_unproject(self):
         lens = make_lens(0.001)

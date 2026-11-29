@@ -88,6 +88,14 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("bottomRightPixelId") = Point2f(),
              py::arg("keepAspectRatio") = true,
              DOC(dai, CalibrationHandler, getBsplineCameraCalibration, 2))
+        .def("getBsplineCameraCalibration",
+             py::overload_cast<CameraBoardSocket, const std::array<std::array<float, 3>, 3>&, int, int>(&CalibrationHandler::getBsplineCameraCalibration,
+                                                                                                        py::const_),
+             py::arg("cameraId"),
+             py::arg("intrinsics"),
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, CalibrationHandler, getBsplineCameraCalibration, 3))
         .def("clearBsplineCameraCalibration",
              &CalibrationHandler::clearBsplineCameraCalibration,
              py::arg("cameraId"),
