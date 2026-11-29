@@ -62,7 +62,6 @@ void storeBsplineCalibration(const std::filesystem::path& file, const std::vecto
                                                               {"checksum", utility::checksum(payload.data(), payload.size())}});
     if(bytes.size() > MAX_FILE_SIZE) throw std::runtime_error("B-spline calibration file is too large");
     std::filesystem::create_directories(directory);
-    // Write a temporary file and rename it over the old one, so a power loss leaves either the old or the new file
     std::string temporary = file.string() + ".XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if(fd < 0) throw std::runtime_error("Cannot create B-spline calibration file");

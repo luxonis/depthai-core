@@ -44,7 +44,7 @@ struct EepromData {
     bool stereoEnableDistortionCorrection{false};
     CameraBoardSocket verticalCameraSocket = dai::CameraBoardSocket::AUTO;
     ImuCalibrationParams imuCalibrationParams;
-    // Optional B-spline lens model per camera (RVC4). Lens only: positions are the extrinsics in cameraData.
+    /// Optional B-spline lens model per camera. Lens only: positions are the extrinsics in cameraData.
     std::unordered_map<CameraBoardSocket, BsplineCameraCalibration> bsplineCameraData;
 };
 

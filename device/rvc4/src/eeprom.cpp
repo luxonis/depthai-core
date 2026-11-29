@@ -284,7 +284,6 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
-// B-spline lens models do not fit in the EEPROM, so the main board's are stored in a file next to it
 std::filesystem::path eeprom_bspline_file(eeprom_area area) {
     return area == EEPROM_AREA_FACTORY ? "/persist/calibration/bspline-factory.cbor" : "/persist/calibration/bspline-user.cbor";
 }
@@ -462,7 +461,6 @@ eeprom_status eeprom_store_config(
         return EEPROM_NOT_AVAILABLE;
     }
 
-    // Reject invalid B-spline lens models before the EEPROM is written
     try {
         for(const auto& [socket, lens] : board_data_config.bsplineCameraData) dai::utility::validateBspline(lens);
     } catch(const std::invalid_argument& ex) {
@@ -1050,7 +1048,6 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
 
     board_data_config.bsplineCameraData.clear();
     if(camSocket == dai::CameraBoardSocket::AUTO) {
-        // Without B-spline lens models the OpenCV calibration still loads; BSPLINE rectification then fails
         auto [ok, message, eeprom] = eeprom_read_raw(area);
         try {
             if(ok) board_data_config.bsplineCameraData = dai::loadBsplineCalibration(eeprom_bspline_file(area), eeprom, dai::gate::getSerialNumber());

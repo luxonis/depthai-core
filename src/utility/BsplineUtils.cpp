@@ -22,13 +22,11 @@ std::array<double, 4> cubicBasisDerivative(double t) {
     return {{(-3 + 6 * t - 3 * t2) / 6, (-12 * t + 9 * t2) / 6, (3 + 6 * t - 9 * t2) / 6, 3 * t2 / 6}};
 }
 
-// Pixel of the stereographic point u, and its 2x2 Jacobian d(pixel)/d(u) if jacobian is set
 std::array<double, 2> pixelOf(const BsplineCameraCalibration& c, double ux, double uy, std::array<double, 4>* jacobian) {
     constexpr double pi = 3.14159265358979323846;  // M_PI is not standard (MSVC)
     const double density = (c.nx - 3) / (4 * std::tan(c.fovXDegrees * pi / 720));
     const double ix = ux * density + (c.nx - 1) / 2.0, iy = uy * density + (c.ny - 1) / 2.0;
     require(std::isfinite(ix) && std::isfinite(iy), "Nonfinite spline grid coordinate");
-    // Clamp as double first, so that very large rays cannot overflow int
     const int x0 = static_cast<int>(std::clamp(ix, 1.0, double(c.nx - 3)));
     const int y0 = static_cast<int>(std::clamp(iy, 1.0, double(c.ny - 3)));
     const auto bx = cubicBasis(ix - x0), by = cubicBasis(iy - y0);
@@ -85,8 +83,6 @@ std::array<double, 2> projectBspline(const BsplineCameraCalibration& lens, const
 }
 
 std::array<double, 3> unprojectBspline(const BsplineCameraCalibration& lens, const std::array<double, 2>& pixel) {
-    // Newton on pixelOf(u) = pixel from the uncorrected stereographic point. The step is halved while it does not
-    // reduce the error, which keeps it converging where the spline extrapolates (image corners of wide lenses).
     double ux = (pixel[0] - lens.intrinsics[2]) / lens.intrinsics[0], uy = (pixel[1] - lens.intrinsics[3]) / lens.intrinsics[1];
     std::array<double, 4> j;
     auto p = pixelOf(lens, ux, uy, &j);
@@ -115,13 +111,11 @@ std::array<double, 3> unprojectBspline(const BsplineCameraCalibration& lens, con
         if(!improved) break;
     }
     if(error >= 1e-12) return {{std::nan(""), std::nan(""), std::nan("")}};
-    // Inverse stereographic projection to a unit ray
     const double s = (ux * ux + uy * uy) / 4;
     return {{ux / (1 + s), uy / (1 + s), (1 - s) / (1 + s)}};
 }
 
 BsplineCameraCalibration scaleBspline(const BsplineCameraCalibration& lens, int width, int height, std::array<double, 2> scale, std::array<double, 2> offset) {
-    // pixel = f * (u + delta(u)) + c, so a scale and shift of the pixel only changes f and c
     auto result = lens;
     result.width = width;
     result.height = height;
