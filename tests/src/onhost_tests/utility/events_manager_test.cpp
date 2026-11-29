@@ -1,3 +1,6 @@
+// EventsManager sends protobuf bodies without a Content-Type, so cpp-httplib applies its 8 KiB form body limit to them. The OAKAGENT_* environment
+// variables are copied into every event, so a batch of 300 events can pass that limit.
+#define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (16 * 1024 * 1024)
 #include <httplib.h>
 
 #include <atomic>
@@ -26,6 +29,17 @@ using namespace dai::utility;
 
 namespace {
 
+bool waitUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while(!condition()) {
+        if(std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
 // Local stand-in for the events service. EventsManager reads DEPTHAI_HUB_EVENTS_BASE_URL once per process, so all test cases share one server.
 class FakeEventsServer {
    public:
@@ -33,6 +47,7 @@ class FakeEventsServer {
     std::atomic<int> prepareBatchRequests{0};
     std::atomic<int> eventRequests{0};
     std::atomic<int> eventsStatus{200};
+    std::atomic<bool> holdPrepareBatch{false};
 
     FakeEventsServer() {
         server.Get("/v2/api-usage", [this](const httplib::Request&, httplib::Response& response) {
@@ -50,6 +65,7 @@ class FakeEventsServer {
         });
         server.Post("/v2/files/prepare-batch", [this](const httplib::Request& request, httplib::Response& response) {
             ++prepareBatchRequests;
+            waitUntil([this]() { return !holdPrepareBatch.load(); }, std::chrono::seconds(20));
             proto::event::BatchPrepareFileUpload batch;
             batch.ParseFromString(request.body);
             proto::event::BatchFileUploadResult result;
@@ -90,6 +106,7 @@ class FakeEventsServer {
         prepareBatchRequests = 0;
         eventRequests = 0;
         eventsStatus = 200;
+        holdPrepareBatch = false;
     }
 
     std::string url() const {
@@ -112,17 +129,6 @@ FakeEventsServer& fakeServer() {
     REQUIRE(urlSet);
     server.reset();
     return server;
-}
-
-bool waitUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while(!condition()) {
-        if(std::chrono::steady_clock::now() > deadline) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    return true;
 }
 
 // The upload loop sends its first connection check after the configuration limits are fetched; from then on sendSnap/sendEvent accept data.
@@ -152,6 +158,23 @@ void writeFile(const std::filesystem::path& path, const std::string& content) {
 std::filesystem::path unwritableCacheDir(const TempDir& dir) {
     writeFile(dir.path / "not_a_directory", "x");
     return dir.path / "not_a_directory" / "cache";
+}
+
+int countCacheEntries(const std::filesystem::path& directory, const std::string& prefix, const std::string& markerFile) {
+    int count = 0;
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        if(it->path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(it->path() / markerFile)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::shared_ptr<FileGroup> noteFileGroup() {
+    auto fileGroup = std::make_shared<FileGroup>();
+    fileGroup->addFile("note", "hello", "text/plain");
+    return fileGroup;
 }
 
 }  // namespace
@@ -243,10 +266,39 @@ TEST_CASE("EventsManager start-up clear removes only its own cached data in the 
     REQUIRE(waitUntil([&]() { return !std::filesystem::exists(dir.path / "snap_old_1"); }, std::chrono::seconds(5)));
     std::this_thread::sleep_for(std::chrono::seconds(1));
     CHECK(server.prepareBatchRequests.load() == 0);
+    CHECK(server.eventRequests.load() == 0);
     CHECK(!std::filesystem::exists(dir.path / "event_old_1"));
     CHECK(std::filesystem::exists(dir.path / "snapshots" / "keep.txt"));
     CHECK(std::filesystem::exists(dir.path / "user_data" / "keep.txt"));
     CHECK(std::filesystem::exists(dir.path / "notes.txt"));
+}
+
+TEST_CASE("EventsManager start-up clear applies to a directory set with setCacheDir after the start", "[EventsManager]") {
+    auto& server = fakeServer();
+    server.holdPrepareBatch = true;
+    TempDir firstDir("events_manager_first_dir");
+    TempDir lateDir("events_manager_late_dir");
+    writeFile(lateDir.path / "snap_old_1" / "snap.pb", "");
+    writeFile(lateDir.path / "snap_old_1" / "image.txt", "old snap");
+    writeFile(lateDir.path / "event_old_1" / "event.pb", "");
+    writeFile(lateDir.path / "notes.txt", "user data");
+
+    EventsManager eventsManager("test-api-key", false);
+    eventsManager.setCacheDir(firstDir.path.string());
+    eventsManager.setCacheIfCannotSend(true);
+    waitForUploadLoop(server);
+    REQUIRE(eventsManager.sendSnap("test_snap", noteFileGroup(), {}, {}, nullptr, nullptr).has_value());
+    REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1; }, std::chrono::seconds(10)));
+
+    // The server rejects the snap, so it is cached in the directory that is set when the rejection arrives.
+    eventsManager.setCacheDir(lateDir.path.string());
+    server.holdPrepareBatch = false;
+    REQUIRE(waitUntil([&]() { return !std::filesystem::exists(lateDir.path / "snap_old_1") && countCacheEntries(lateDir.path, "snap_", "snap.pb") == 1; },
+                      std::chrono::seconds(10)));
+    CHECK(!std::filesystem::exists(lateDir.path / "event_old_1"));
+    CHECK(std::filesystem::exists(lateDir.path / "notes.txt"));
+    CHECK(server.prepareBatchRequests.load() == 1);
+    CHECK(server.eventRequests.load() == 0);
 }
 
 TEST_CASE("EventsManager waitForPendingUploads waits before the first connection check is done", "[EventsManager]") {
