@@ -1561,6 +1561,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         }
         markerObservations.clear();
         lastMarkerCoverage.reset();
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+        syncInput.tryGetAll<dai::MessageGroup>();  // Drop frames queued before the reset; a device AutoCalibration cannot reach this queue
+#endif
         return ErrorCode::OK;
     } else if(std::holds_alternative<DC::Commands::SetPerformanceMode>(cmd)) {
         const auto& c = std::get<DC::Commands::SetPerformanceMode>(cmd);

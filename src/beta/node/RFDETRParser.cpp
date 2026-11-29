@@ -210,7 +210,7 @@ void RFDETRParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    RFDETRParserConfig activeConfig = getProperties().initialConfig;
+    RFDETRParserConfig activeConfig = *initialConfig;
     DAI_CHECK(activeConfig.validate(), "RFDETRParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
