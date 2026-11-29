@@ -16,6 +16,7 @@ namespace {
 constexpr int WIDTH = 1280;
 constexpr int HEIGHT = 800;
 constexpr float FOCAL = 800;
+const std::vector<float> DISTORTION = {-0.05f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 constexpr std::array<dai::CameraBoardSocket, 2> SOCKETS = {{dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}};
 
 dai::BsplineCameraCalibration distortedLens() {
@@ -35,7 +36,7 @@ dai::CalibrationHandler calibration() {
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     for(const auto socket : SOCKETS) {
         result.setCameraIntrinsics(socket, {{FOCAL, 0, WIDTH / 2.0f}, {0, FOCAL, HEIGHT / 2.0f}, {0, 0, 1}}, WIDTH, HEIGHT);
-        result.setDistortionCoefficients(socket, std::vector<float>(14, 0.0f));
+        result.setDistortionCoefficients(socket, DISTORTION);
         result.setBsplineCameraCalibration(socket, distortedLens());
     }
     result.setCameraExtrinsics(SOCKETS[0], SOCKETS[1], identity, {-7.5f, 0, 0}, {-7.5f, 0, 0});
@@ -46,7 +47,7 @@ double pattern(double x, double y) {
     return 128 + 60 * std::sin(x / 9) * std::cos(y / 7);
 }
 
-std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, int scale) {
+std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, int scale, bool raw) {
     const int width = WIDTH / scale, height = HEIGHT / scale;
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
@@ -66,6 +67,7 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     frame->setStride(width);
     frame->setInstanceNum(static_cast<unsigned>(socket));
     dai::ImgTransformation transformation(width, height, k);
+    transformation.setDistortionCoefficients(raw ? DISTORTION : std::vector<float>(DISTORTION.size(), 0.0f));
     transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, dai::Point3f(socket == SOCKETS[0] ? -7.5f : 0.0f, 0, 0), SOCKETS[1]));
     frame->setTransformation(transformation);
     frame->setData(pixels);
@@ -87,7 +89,7 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
     return error / count;
 }
 
-double rectifiedError(dai::RectificationModel model, int scale) {
+double rectifiedError(dai::RectificationModel model, int scale, bool raw = true) {
     dai::Pipeline pipeline(false);
     const auto calib = calibration();
     pipeline.setCalibrationData(calib);
@@ -99,8 +101,8 @@ double rectifiedError(dai::RectificationModel model, int scale) {
     auto output1 = rectification->output1.createOutputQueue();
     auto output2 = rectification->output2.createOutputQueue();
     pipeline.start();
-    input1->send(renderedFrame(calib, SOCKETS[0], scale));
-    input2->send(renderedFrame(calib, SOCKETS[1], scale));
+    input1->send(renderedFrame(calib, SOCKETS[0], scale, raw));
+    input2->send(renderedFrame(calib, SOCKETS[1], scale, raw));
     bool timedOut = false;
     const auto rectified1 = output1->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
     REQUIRE_FALSE(timedOut);
@@ -116,4 +118,8 @@ TEST_CASE("Rectification with BSPLINE removes the B-spline lens distortion, also
     CAPTURE(scale);
     CHECK(rectifiedError(dai::RectificationModel::BSPLINE, scale) < 2.0);
     CHECK(rectifiedError(dai::RectificationModel::OPENCV, scale) > 10.0);
+}
+
+TEST_CASE("Rectification with BSPLINE does not apply the lens model to undistorted frames") {
+    CHECK(rectifiedError(dai::RectificationModel::BSPLINE, 1, false) == Catch::Approx(rectifiedError(dai::RectificationModel::OPENCV, 1, false)));
 }
