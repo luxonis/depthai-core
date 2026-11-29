@@ -265,7 +265,7 @@ g++ -std=c++17 main.cpp -o main \
     -ldepthai-core -lopencv_core
 ```
 
-If you built with `-D'DEPTHAI_MERGED_TARGET=OFF'`, OpenCV and PCL support are in the separate libraries `depthai-opencv` and `depthai-pcl`. Then also link them and set `-DDEPTHAI_TARGET_OPENCV -DDEPTHAI_HAVE_OPENCV_SUPPORT` (and `-DDEPTHAI_TARGET_PCL -DDEPTHAI_HAVE_PCL_SUPPORT`) yourself.
+`definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
 
 The device manager library (`-ldepthai-device-manager`) does not use `definitions.hpp`. Set `-DDEPTHAI_DEVICE_MANAGER_ONLY` when you compile against it.
 
