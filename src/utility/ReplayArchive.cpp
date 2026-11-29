@@ -79,6 +79,15 @@ ArchiveListing extractReplayArchive(const std::filesystem::path& archivePath, co
     return listing;
 }
 
+std::uint64_t archivePayloadBytes(const std::filesystem::path& archive) {
+    utility::ArchiveSession session(archive, "ReplayVideo archive");
+    std::uint64_t sum = 0;
+    session.forEachEntry([&](struct archive_entry* entry) {
+        if(archive_entry_filetype(entry) == AE_IFREG && archive_entry_size(entry) > 0) sum += static_cast<std::uint64_t>(archive_entry_size(entry));
+    });
+    return sum;
+}
+
 std::filesystem::path selectReplayArchiveSource(const std::filesystem::path& root) {
     auto directory = root;
     while(std::filesystem::is_directory(directory)) {

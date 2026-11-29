@@ -965,6 +965,13 @@ std::shared_ptr<ImgFrame> frameFromSample(GstPlayer& player, GstSample* sample, 
                          nullptr);
 }
 
+std::uint64_t nv12StoredBytes(int width, int height) {
+    if(width <= 0 || height <= 0) return 0;
+    const auto stride = static_cast<std::uint64_t>(width + width % 2);
+    const auto rows = static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>(height / 2 + height % 2);
+    return stride * rows;
+}
+
 void saveNv12Sample(GstPlayer& player, GstSample* sample, const std::filesystem::path& path) {
     if(!player.readGeometry(sample)) throw std::runtime_error("ReplayVideo frame decode failed");
     const SampleMapping mapping(sample);
@@ -973,6 +980,7 @@ void saveNv12Sample(GstPlayer& player, GstSample* sample, const std::filesystem:
     if(player.yOffset < 0 || player.uvOffset < player.yOffset || mapping.map.size < required || static_cast<std::size_t>(player.yOffset) > mapping.map.size) {
         throw std::runtime_error("ReplayVideo decoded frame is too small");
     }
+    replayCacheEnsure(nv12StoredBytes(player.width, player.height));
     std::ofstream output;
     output.exceptions(std::ios::failbit | std::ios::badbit);
     output.open(path, std::ios::binary | std::ios::trunc);
@@ -1091,6 +1099,8 @@ void requireReadablePayload(const std::filesystem::path& path, const std::string
     if(png && (got < 8 || std::memcmp(header, pngSig, 8) != 0)) throw std::runtime_error("ReplayVideo source is unreadable: " + path.string());
 }
 
+constexpr char kExtractMarkerText[] = "complete";
+
 std::filesystem::path extractArchive(const std::filesystem::path& archive, const std::string& hash) {
     const auto name = unpackScratchName(archive, hash);
     const auto root = std::filesystem::path("/data/depthai/replay_cache") / name;
@@ -1100,13 +1110,17 @@ std::filesystem::path extractArchive(const std::filesystem::path& archive, const
     // Replace partial extractions and the older extractor's cache entries.
     std::filesystem::remove_all(root);
     try {
+        const auto payload = replay::archivePayloadBytes(archive);
+        constexpr std::uint64_t markerBytes = sizeof(kExtractMarkerText) - 1;
+        if(payload > std::numeric_limits<std::uint64_t>::max() - markerBytes) throw std::runtime_error("ReplayVideo archive is too large");
+        replayCacheEnsure(payload + markerBytes);
         const auto listing = replay::extractReplayArchive(archive, root);
         if(listing.entryBytes == 0) throw std::runtime_error("ReplayVideo archive has no source");
         const auto temporary = root / ".extracted-v2.tmp";
         std::ofstream output;
         output.exceptions(std::ios::failbit | std::ios::badbit);
         output.open(temporary);
-        output << "complete";
+        output << kExtractMarkerText;
         output.close();
         std::filesystem::rename(temporary, marker);
     } catch(...) {
@@ -1455,50 +1469,58 @@ void ReplayVideo::buildStage1() {
             const auto scratchName = preScratchName(state->hash);
             holdScratch(state->scratchLeases, scratchName);
             const auto directory = std::filesystem::path("/data/depthai/replay_cache") / scratchName / ("node_" + std::to_string(id));
+            // A rerun must not keep the previous node_<id> files in the scratch total.
+            std::filesystem::remove_all(directory);
             std::filesystem::create_directories(directory);
-            state->predecodedStride = state->srcW + state->srcW % 2;
-            state->predecodedUvOffset = state->predecodedStride * state->srcH;
-            int index = 0;
-            while(!state->stopping.load()) {
-                DecodedImage decoded;
-                GstPlayer* player = state->player.get();
-                SamplePtr sample(nullptr, gst_sample_unref);
-                if(state->compressedImages) {
-                    if(index >= state->count) break;
-                    decoded = decodeImage(state->frames[static_cast<std::size_t>(index)], [this] { return !state->stopping.load(); });
-                    if(!decoded.sample) break;
-                    player = decoded.player.get();
-                    sample = std::move(decoded.sample);
-                } else {
-                    bool eos = false;
-                    sample.reset(pullSample(*player, eos, [this] { return !state->stopping.load(); }));
-                    if(!sample) {
-                        if(!eos) throw std::runtime_error("ReplayVideo frame decode failed");
-                        break;
+            try {
+                state->predecodedStride = state->srcW + state->srcW % 2;
+                state->predecodedUvOffset = state->predecodedStride * state->srcH;
+                int index = 0;
+                while(!state->stopping.load()) {
+                    DecodedImage decoded;
+                    GstPlayer* player = state->player.get();
+                    SamplePtr sample(nullptr, gst_sample_unref);
+                    if(state->compressedImages) {
+                        if(index >= state->count) break;
+                        decoded = decodeImage(state->frames[static_cast<std::size_t>(index)], [this] { return !state->stopping.load(); });
+                        if(!decoded.sample) break;
+                        player = decoded.player.get();
+                        sample = std::move(decoded.sample);
+                    } else {
+                        bool eos = false;
+                        sample.reset(pullSample(*player, eos, [this] { return !state->stopping.load(); }));
+                        if(!sample) {
+                            if(!eos) throw std::runtime_error("ReplayVideo frame decode failed");
+                            break;
+                        }
+                    }
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%08d.nv12", index);
+                    saveNv12Sample(*player, sample.get(), directory / name);
+                    ++index;
+                    const int stride = state->count > 0 ? std::max(state->count / 10, 1) : 100;
+                    if(logger && (index < 10 || index % stride == 0 || index == state->count)) {
+                        logger->info("Replay decode {} {}/{} frames", state->hash, index, std::max(state->count, index));
                     }
                 }
-                char name[32];
-                std::snprintf(name, sizeof(name), "frame_%08d.nv12", index);
-                saveNv12Sample(*player, sample.get(), directory / name);
-                ++index;
-                const int stride = state->count > 0 ? std::max(state->count / 10, 1) : 100;
-                if(logger && (index < 10 || index % stride == 0 || index == state->count)) {
-                    logger->info("Replay decode {} {}/{} frames", state->hash, index, std::max(state->count, index));
+                if(index == 0) throw std::runtime_error("ReplayVideo frame decode failed");
+                state->count = index;
+                requireFrameCount(*state, index);
+                if(state->recorded) state->nominal = nominalOf(state->fpsSet, state->fps, state->deviceFirst, state->deviceLast, state->count);
+                state->frames.clear();
+                for(int frame = 0; frame < index; frame++) {
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%08d.nv12", frame);
+                    state->frames.push_back(directory / name);
                 }
+                if(state->player) state->player->close();
+                state->player.reset();
+                state->compressedImages = false;
+            } catch(...) {
+                std::error_code error;
+                std::filesystem::remove_all(directory, error);
+                throw;
             }
-            if(index == 0) throw std::runtime_error("ReplayVideo frame decode failed");
-            state->count = index;
-            requireFrameCount(*state, index);
-            if(state->recorded) state->nominal = nominalOf(state->fpsSet, state->fps, state->deviceFirst, state->deviceLast, state->count);
-            state->frames.clear();
-            for(int frame = 0; frame < index; frame++) {
-                char name[32];
-                std::snprintf(name, sizeof(name), "frame_%08d.nv12", frame);
-                state->frames.push_back(directory / name);
-            }
-            if(state->player) state->player->close();
-            state->player.reset();
-            state->compressedImages = false;
         }
         if(state->loopSlot) {
             updateReplayLoop(

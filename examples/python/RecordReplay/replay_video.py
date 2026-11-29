@@ -26,7 +26,7 @@ with dai.Pipeline() as pipeline:
     videoOut = replay.out.createOutputQueue()
 
     pipeline.start()
-    while pipeline.isRunning() and replay.isRunning():
+    while pipeline.isRunning():
         try:
             outFrame : dai.ImgFrame = videoOut.get()
         except dai.MessageQueue.QueueException:

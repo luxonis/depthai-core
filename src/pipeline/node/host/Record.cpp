@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -1220,7 +1221,11 @@ void RecordVideo::buildStage1() {
         const auto recordingDir = resolved.outputDirectory / resolved.recordingName;
         if(creator) {
             if(std::filesystem::exists(recordingDir)) {
-                throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
+                std::ifstream marker(recordingDir / (".dai_closed_" + resolved.streamName));
+                std::string markerState;
+                marker >> markerState;
+                //"open" here implies the previous recorder at this path didn't exit cleanly and we can overwrite it.
+                if (markerState != "open") throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
             }
             std::filesystem::create_directories(resolved.outputDirectory);
             std::filesystem::create_directory(recordingDir);

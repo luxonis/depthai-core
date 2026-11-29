@@ -411,9 +411,12 @@ void ensureSpace(std::uint64_t sizeBytes) {
         const auto directory = gBook.pendingDirectories.find(pending.first);
         // Directory writes are ordered, so already-written bytes consume free
         // space and need no second disk reservation. File uploads may be sparse.
-        if(directory != gBook.pendingDirectories.end()) diskNeeded += pending.second - directory->second.writtenBytes;
-        else if(gBook.pendingPrepared.count(pending.first) != 0) diskNeeded += pending.second - gBook.pendingWritten.at(pending.first);
-        else diskNeeded += pending.second;
+        if(directory != gBook.pendingDirectories.end())
+            diskNeeded += pending.second - directory->second.writtenBytes;
+        else if(gBook.pendingPrepared.count(pending.first) != 0)
+            diskNeeded += pending.second - gBook.pendingWritten.at(pending.first);
+        else
+            diskNeeded += pending.second;
     }
     if(needed > gBook.limitBytes) throwFit(needed);
     auto protectedBytes = needed;
@@ -532,6 +535,12 @@ void replayCacheSetLimit(std::uint64_t bytes) {
     }
 }
 
+void replayCacheEnsure(std::uint64_t bytes) {
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    ensureSpace(bytes);
+}
+
 void replayCacheAcquireScratch(const std::string& name) {
     std::lock_guard<std::mutex> lock(gMutex);
     if(!isScratchName(name) || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
@@ -606,8 +615,7 @@ std::tuple<bool, std::string, std::uint64_t> replayCachePrepareFile(const std::s
     return {false, blobPath(hash).string(), totalBytes};
 }
 
-std::tuple<bool, std::string, std::uint64_t> replayCacheBeginDirectory(const std::string& hash,
-                                                                   const std::map<std::string, std::uint64_t>& files) {
+std::tuple<bool, std::string, std::uint64_t> replayCacheBeginDirectory(const std::string& hash, const std::map<std::string, std::uint64_t>& files) {
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
     if(!validHash(hash)) throw std::runtime_error("Replay cache invalid directory hash");
@@ -729,7 +737,8 @@ void replayCacheCommit(const std::string& hash) {
             }
             actual = hashDirectory(partial, directory->second.files);
         } else {
-            if(gBook.pendingPrepared.count(hash) != 0 && gBook.pendingWritten.at(hash) != expected) throw std::runtime_error("Replay cache upload is incomplete");
+            if(gBook.pendingPrepared.count(hash) != 0 && gBook.pendingWritten.at(hash) != expected)
+                throw std::runtime_error("Replay cache upload is incomplete");
             if(std::filesystem::file_size(partial) != expected) throw std::runtime_error("Replay cache upload is incomplete");
             actual = hashFile(partial);
         }
@@ -818,7 +827,8 @@ void replayCacheArm(const std::string& hash, const std::string& metadataPath) {
     loadIndex();
     const auto arm = [](Entry* entry) {
         if(entry == nullptr) return;
-        if(entry->prepared > 0) --entry->prepared;
+        if(entry->prepared > 0)
+            --entry->prepared;
         else {
             if(entry->armed == std::numeric_limits<int>::max()) throw std::runtime_error("Replay cache hold count overflow");
             ++entry->armed;

@@ -106,6 +106,33 @@ using replay_test::writeMeta;
 
 namespace {
 
+std::uint64_t thrownNeeded(const std::string& text) {
+    const std::string marker = "Replay cache needs ";
+    const auto at = text.find(marker);
+    REQUIRE(at != std::string::npos);
+    return std::stoull(text.substr(at + marker.size()));
+}
+
+// Source rows occupy nothing. The thrown size is the decoded .dai set.
+std::uint64_t decodedAllocationBytes() {
+    HostReplay probe;
+    HostCacheGuard guard(&probe.pipeline);
+    setHostCacheLimit(1);
+    const auto source = probe.dir.path / "src";
+    makeDaiDir(source, 640, 480, rangeSeq(10), rangeTs(10));
+    setSource(*probe.node, source);
+    setFast(*probe.node);
+    setDecodeMode(*probe.node, DecodeMode::PRE_DECODE);
+    setPersistentUpload(*probe.node, true);
+    try {
+        probe.start();
+    } catch(const std::exception& error) {
+        return thrownNeeded(error.what());
+    }
+    FAIL("expected the cache limit to reject the decoded set");
+    return 0;
+}
+
 void requireStartError(HostReplay& fx, const char* text = nullptr) {
     if(text == nullptr) {
         REQUIRE_THROWS(fx.start());
@@ -1713,6 +1740,8 @@ TEST_CASE("G2 second run reuses the decoded entry", "[replay][host]") {
 }
 
 TEST_CASE("G3 cache limit names the needed size", "[replay][host]") {
+    const auto needed = decodedAllocationBytes();
+    REQUIRE(needed > 4608000);
     HostReplay fx;
     HostCacheGuard guard(&fx.pipeline);
     setHostCacheLimit(100000);
@@ -1722,13 +1751,16 @@ TEST_CASE("G3 cache limit names the needed size", "[replay][host]") {
     setFast(*fx.node);
     setDecodeMode(*fx.node, DecodeMode::PRE_DECODE);
     setPersistentUpload(*fx.node, true);
-    requireStartError(fx, "4608000");
+    const auto text = std::to_string(needed);
+    requireStartError(fx, text.c_str());
 }
 
 TEST_CASE("G4 exact cache limit starts", "[replay][host]") {
+    const auto needed = decodedAllocationBytes();
+    REQUIRE(needed > 4608000);
     HostReplay fx;
     HostCacheGuard guard(&fx.pipeline);
-    setHostCacheLimit(4608000);
+    setHostCacheLimit(needed);
     const auto source = fx.dir.path / "src";
     makeDaiDir(source, 640, 480, rangeSeq(10), rangeTs(10));
     setSource(*fx.node, source);
@@ -1738,14 +1770,31 @@ TEST_CASE("G4 exact cache limit starts", "[replay][host]") {
     fx.start();
     const bool present = record_test::waitUntil([&] { return !getHostCacheInfo().entries.empty(); }, std::chrono::seconds(60));
     REQUIRE(present);
+    const auto info = getHostCacheInfo();
+    std::uint64_t sourceBytes = 0;
+    std::uint64_t decodedBytes = 0;
+    int decodedCount = 0;
+    for(const auto& entry : info.entries) {
+        if(entry.kind == dai::ReplayCacheKind::SOURCE) sourceBytes += entry.sizeBytes;
+        if(entry.kind == dai::ReplayCacheKind::DECODED) {
+            decodedBytes += entry.sizeBytes;
+            decodedCount++;
+        }
+    }
+    CHECK(decodedCount == 1);
+    CHECK(sourceBytes == 0);
+    CHECK(decodedBytes == needed);
+    CHECK(info.usedBytes == needed);
     CHECK(fx.pipeline.isRunning());
     fx.pipeline.stop();
 }
 
 TEST_CASE("G5 limit one byte short errors at start", "[replay][host]") {
+    const auto needed = decodedAllocationBytes();
+    REQUIRE(needed > 1);
     HostReplay fx;
     HostCacheGuard guard(&fx.pipeline);
-    setHostCacheLimit(4607999);
+    setHostCacheLimit(needed - 1);
     const auto source = fx.dir.path / "src";
     makeDaiDir(source, 640, 480, rangeSeq(10), rangeTs(10));
     setSource(*fx.node, source);

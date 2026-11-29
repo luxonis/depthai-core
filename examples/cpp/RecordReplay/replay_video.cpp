@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
 
     // Check if the input video file exists.
     if(!std::filesystem::exists(inputVideo)) {
-        std::cout << "First record a video using the record_video example\n";
+        std::cout << "First record a video using the record_basic example\n";
         std::cout << "Input video file not found: " << inputVideo.string() << "\n";
         return 1;
     }
@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
         auto videoOut = replay->out.createOutputQueue();
 
         pipeline.start();
-        while(pipeline.isRunning() && replay->isRunning()) {
+        while(pipeline.isRunning()) {
             std::shared_ptr<dai::ImgFrame> outFrame;
             try {
                 outFrame = videoOut->get<dai::ImgFrame>();

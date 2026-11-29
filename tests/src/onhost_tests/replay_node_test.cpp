@@ -167,6 +167,34 @@ double meanY(const dai::ImgFrame& frame) {
 
 }  // namespace
 
+TEST_CASE("stored dai bytes match the written file") {
+    std::filesystem::create_directories(cacheDir());
+    const auto path = cacheDir() / "stored-size.dai";
+    auto check = [&](dai::ImgFrame& frame) {
+        frame.save(path);
+        REQUIRE(dai::replay::storedDaiBytes(frame) == std::filesystem::file_size(path));
+    };
+    const std::vector<std::uint8_t> pixels(640ull * 480ull * 3 / 2, 128);
+    dai::ImgFrame plain;
+    plain.setType(dai::ImgFrame::Type::NV12);
+    plain.setSize(640, 480);
+    plain.setData(pixels);
+    check(plain);
+
+    dai::ImgFrame timed;
+    timed.setType(dai::ImgFrame::Type::NV12);
+    timed.setSize(640, 480);
+    timed.setSequenceNum(3);
+    const auto stamp = std::chrono::steady_clock::time_point(300ms);
+    timed.setTimestamp(stamp);
+    timed.setTimestampDevice(stamp);
+    timed.setTimestampSystem(std::chrono::system_clock::time_point(300ms));
+    timed.setData(std::vector<std::uint8_t>(pixels.size(), 40));
+    timed.setTransformation(pinhole(640, 480, 320.f, 320.f, 320.f, 240.f));
+    timed.sourceFb = timed.fb;
+    check(timed);
+}
+
 TEST_CASE("Replay hash and properties") {
     const std::uint8_t abc[] = {'a', 'b', 'c'};
     REQUIRE(dai::replay::sha256OfBytes(abc, 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -539,18 +567,13 @@ TEST_CASE("S8 eviction") {
     const auto sourceA = makeLarge("evict-a", 1);
     const auto sourceB = makeLarge("evict-b", 40);
     const auto sourceC = makeLarge("evict-c", 80);
-    std::uint64_t bytes = 0;
-    for(const auto& entry : std::filesystem::directory_iterator(sourceA)) {
-        if(entry.is_regular_file()) bytes += static_cast<std::uint64_t>(entry.file_size());
-    }
-    const auto twoFit = bytes * 2 + bytes / 2;
-    dai::node::ReplayVideo::setReplayCacheLimit(twoFit);
     auto play = [](const std::filesystem::path& source) {
         dai::Pipeline pipeline(false);
         auto replay = pipeline.create<dai::node::ReplayVideo>();
         replay->setReplayVideoFile(source);
         replay->setRunOnHost(true);
         replay->setPersistentUpload(true);
+        replay->setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
         replay->setFps(0.f);
         replay->setLoop(false);
         replay->setStopPipelineAtEnd(false);
@@ -562,6 +585,15 @@ TEST_CASE("S8 eviction") {
     const auto hashA = dai::replay::sha256OfDirectory(sourceA);
     const auto hashB = dai::replay::sha256OfDirectory(sourceB);
     const auto hashC = dai::replay::sha256OfDirectory(sourceC);
+    play(sourceA);
+    std::uint64_t decoded = 0;
+    for(const auto& entry : dai::node::ReplayVideo::getReplayCacheInfo().entries) {
+        if(entry.kind == dai::ReplayCacheKind::DECODED && entry.sourceHash == hashA) decoded = entry.sizeBytes;
+    }
+    REQUIRE(decoded > 1);
+    resetCache();
+    const auto twoFit = decoded * 2 + decoded / 2;
+    dai::node::ReplayVideo::setReplayCacheLimit(twoFit);
     auto hashes = []() {
         std::vector<std::string> values;
         for(const auto& entry : dai::node::ReplayVideo::getReplayCacheInfo().entries) {
@@ -595,12 +627,14 @@ TEST_CASE("S8 eviction") {
     REQUIRE(has(hashB));
     REQUIRE_FALSE(has(hashC));
 
-    dai::node::ReplayVideo::setReplayCacheLimit(bytes / 2);
+    dai::node::ReplayVideo::setReplayCacheLimit(decoded / 2);
     dai::Pipeline tooBig(false);
     auto replay = tooBig.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(sourceC);
     replay->setRunOnHost(true);
-    replay->setPersistentUpload(true);
+    // A rejected start must drop its source row. Persistent would keep the zero-byte entry.
+    replay->setPersistentUpload(false);
+    replay->setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
     REQUIRE_THROWS_WITH(tooBig.start(), ContainsSubstring("Replay cache needs"));
     REQUIRE(has(hashA));
     REQUIRE(has(hashB));
@@ -613,6 +647,7 @@ TEST_CASE("S8 eviction") {
     for(auto* node : {nodeA.get(), nodeC.get()}) {
         node->setRunOnHost(true);
         node->setPersistentUpload(true);
+        node->setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
         node->setFps(0.f);
         node->setLoop(false);
         node->setStopPipelineAtEnd(false);

@@ -14,6 +14,7 @@ TEST_CASE("Replay archive extraction handles directory entries and compression",
     replaytest::writeArchive(archive, {{"./", {}, true}, {"./frames/", {}, true}, {"./frames/cam_2.jpg", {1, 2, 3, 4}}});
     const auto listing = dai::replay::extractReplayArchive(archive, destination);
     REQUIRE(listing.entryBytes == 4);
+    REQUIRE(dai::replay::archivePayloadBytes(archive) == 4);
     REQUIRE(listing.extractedRoot == destination);
     REQUIRE(dai::replay::selectReplayArchiveSource(destination) == destination / "frames");
     std::ifstream input(destination / "frames" / "cam_2.jpg", std::ios::binary);
@@ -67,6 +68,7 @@ TEST_CASE("Archive readers list, read, and extract through one session", "[archi
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     REQUIRE(bytes == payload);
     REQUIRE(dai::replay::extractReplayArchive(archive, temporary.path / "all").entryBytes == payload.size());
+    REQUIRE(dai::replay::archivePayloadBytes(archive) == payload.size());
 
     std::filesystem::resize_file(archive, 4000);
     REQUIRE_THROWS_WITH(dai::utility::filenamesInArchive(archive), ContainsSubstring("cannot be read") || ContainsSubstring("cannot be opened"));

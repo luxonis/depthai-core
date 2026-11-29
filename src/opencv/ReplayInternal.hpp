@@ -113,5 +113,8 @@ std::string frameTypeName(ImgFrame::Type type);
 
 std::tuple<int, int, double> probeMediaSize(const std::filesystem::path& path);
 
+/// Bytes ImgFrame::save writes for this frame. The pixel payload is not serialized again.
+std::uint64_t storedDaiBytes(const ImgFrame& frame);
+
 }  // namespace replay
 }  // namespace dai

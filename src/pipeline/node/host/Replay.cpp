@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -161,27 +162,9 @@ bool deviceIsRvc4(const DeviceNode& node) {
     }
 }
 
-std::uint64_t outputBytes(ImgFrame::Type type, int width, int height) {
-    const auto pixels = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
-    if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) return pixels;
-    if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p) return pixels * 3 / 2;
-    if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::RGB888p || type == ImgFrame::Type::BGR888p)
-        return pixels * 3;
-    return pixels;
-}
-
 bool fpsIsSentinel(bool fpsSet, float fps) {
     // 1000 paces at 1 ms, but pass-boundary timestamps keep the recorded mean. Only exactly 1000 is that sentinel.
     return !fpsSet || !(fps > 0.f);
-}
-
-std::uint64_t archiveContentBytes(const std::filesystem::path& archive) {
-    utility::ArchiveSession session(archive, "ReplayVideo archive");
-    std::uint64_t sum = 0;
-    session.forEachEntry([&](struct archive_entry* entry) {
-        if(archive_entry_filetype(entry) == AE_IFREG && archive_entry_size(entry) > 0) sum += static_cast<std::uint64_t>(archive_entry_size(entry));
-    });
-    return sum;
 }
 
 struct FileSnap {
@@ -995,6 +978,123 @@ RecordedTiming timingFrom(const ImgFrame& frame, const std::shared_ptr<ImgFrame>
     return timing;
 }
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+struct MeasuredDecode {
+    std::vector<std::shared_ptr<ImgFrame>> frames;
+    std::uint64_t bytes = 0;
+};
+
+bool takeDecodedHit(ReplayRuntime& runtime, const std::shared_ptr<spdlog::async_logger>& logger, const replay::CacheSlotRequest& request) {
+    bool cached = false;
+    for(const auto& entry : replay::readHostCacheInfo().entries) {
+        if(entry.key == request.key) {
+            cached = true;
+            break;
+        }
+    }
+    if(!cached) return false;
+    auto slot = replay::beginCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+    if(!slot.hit) {
+        replay::abortCacheEntry(request.key);
+        return false;
+    }
+    logLines(logger, slot.logs);
+    runtime.cacheKeys.push_back(request.key);
+    runtime.usePredecoded = true;
+    runtime.predecodedDir = slot.path;
+    return true;
+}
+
+void readDecodedPass(ReplayRuntime& runtime, const std::filesystem::path& metadataPath, bool decodingToCache, MeasuredDecode& measured) {
+    if(decodingToCache && runtime.count > 0) measured.frames.reserve(static_cast<std::size_t>(runtime.count));
+    for(int index = 0; index < runtime.count; index++) {
+        checkCurrentSnap(runtime.snaps, index);
+        // Timing comes from the .dai header. Pixels stay on disk until playback or PRE_DECODE.
+        if(runtime.listed.dai && !decodingToCache) {
+            if(metadataPath.empty()) {
+                const auto header = replay::probeDaiHeader(runtime.listed.frames[static_cast<std::size_t>(index)].path);
+                noteDaiTiming(runtime, *header, index);
+            }
+            continue;
+        }
+        auto pixels = runtime.reader.read(index);
+        if(runtime.listed.dai && metadataPath.empty()) noteDaiTiming(runtime, *pixels, index);
+        if(!decodingToCache) continue;
+        const auto metadata = index < static_cast<int>(runtime.metadata.size()) ? runtime.metadata[static_cast<std::size_t>(index)] : nullptr;
+        auto frame = frameFromPixels(pixels, runtime, metadata);
+        const auto timing = timingFrom(*pixels, metadata, runtime.listed.dai);
+        if(timing.present) {
+            frame->setSequenceNum(timing.sequence);
+            frame->setTimestamp(timing.timestamp);
+            frame->setTimestampDevice(timing.timestampDevice);
+            frame->setTimestampSystem(timing.timestampSystem);
+        }
+        const auto stored = replay::storedDaiBytes(*frame);
+        if(stored > std::numeric_limits<std::uint64_t>::max() - measured.bytes) throw std::runtime_error("Replay cache frame is too large");
+        measured.bytes += stored;
+        measured.frames.push_back(std::move(frame));
+    }
+}
+
+void writeDecodedCache(ReplayRuntime& runtime,
+                       const std::shared_ptr<spdlog::async_logger>& logger,
+                       const std::string& hash,
+                       replay::CacheSlotRequest& request,
+                       MeasuredDecode& measured) {
+    request.sizeBytes = measured.bytes;
+    request.diskBytes = measured.bytes;
+    auto slot = replay::beginCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+    if(slot.hit) {
+        logLines(logger, slot.logs);
+        runtime.cacheKeys.push_back(request.key);
+        runtime.usePredecoded = true;
+        runtime.predecodedDir = slot.path;
+        return;
+    }
+    try {
+        const auto total = static_cast<std::uint64_t>(runtime.count);
+        for(int index = 0; index < static_cast<int>(measured.frames.size()); index++) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
+            measured.frames[static_cast<std::size_t>(index)]->save(slot.path / name);
+            const auto done = static_cast<std::uint64_t>(index + 1);
+            if(runtime.count < 10 || done == total || (index + 1) % std::max(runtime.count / 10, 1) == 0) {
+                logProgress(logger, "decode", hash, done, total);
+            }
+        }
+        replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+    } catch(...) {
+        replay::abortCacheEntry(request.key);
+        throw;
+    }
+    runtime.cacheKeys.push_back(request.key);
+    runtime.usePredecoded = true;
+    runtime.predecodedDir = slot.path;
+}
+
+void preparePredecoded(ReplayRuntime& runtime,
+                       const std::shared_ptr<spdlog::async_logger>& logger,
+                       const std::string& hash,
+                       bool predecode,
+                       const std::filesystem::path& metadataPath) {
+    if(!predecode) {
+        MeasuredDecode ignored;
+        readDecodedPass(runtime, metadataPath, false, ignored);
+        return;
+    }
+    replay::CacheSlotRequest request;
+    request.key = hash + "_" + runtime.listed.stream + "_" + replay::frameTypeName(runtime.outType) + "_" + std::to_string(runtime.outW) + "x"
+                  + std::to_string(runtime.outH);
+    request.kind = ReplayCacheKind::DECODED;
+    request.sourceHash = hash;
+    request.ownsFiles = true;
+    if(takeDecodedHit(runtime, logger, request)) return;
+    MeasuredDecode measured;
+    readDecodedPass(runtime, metadataPath, true, measured);
+    writeDecodedCache(runtime, logger, hash, request, measured);
+}
+#endif
+
 }  // namespace
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -1032,6 +1132,40 @@ std::int32_t datatypeFromSchema(const std::string& schema) {
 
 std::shared_ptr<Buffer> nextRecordedBuffer(utility::BytePlayer& player, std::int32_t datatypeValue) {
     return node::bridgeNextRecordedBuffer(player, datatypeValue);
+}
+
+std::uint64_t storedDaiBytes(const ImgFrame& frame) {
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+    (void)frame;
+    throw std::runtime_error("ReplayVideo node requires protobuf support");
+#else
+    // save() writes an outer ProtoSerializableMessage around the ImgFrame proto.
+    // Metadata is serialized once. The pixel field is added by its tag, length, and size.
+    const auto varintBytes = [](std::uint64_t value) {
+        std::uint64_t bytes = 1;
+        while(value >= 0x80ull) {
+            value >>= 7;
+            ++bytes;
+        }
+        return bytes;
+    };
+    const auto addBytes = [](std::uint64_t total, std::uint64_t extra) {
+        if(extra > std::numeric_limits<std::uint64_t>::max() - total) throw std::runtime_error("Replay cache frame is too large");
+        return total + extra;
+    };
+    const auto lengthDelimited = [&](std::uint64_t fieldNumber, std::uint64_t size) {
+        return addBytes(addBytes(varintBytes((fieldNumber << 3) | 2ull), varintBytes(size)), size);
+    };
+    const auto metadata = frame.serializeProto(true);
+    const auto payload = static_cast<std::uint64_t>(frame.getData().size());
+    std::uint64_t inner = metadata.size();
+    if(payload > 0) inner = addBytes(inner, lengthDelimited(11, payload));
+    const auto schema = frame.serializeSchema().schemaName;
+    std::uint64_t outer = 0;
+    if(!schema.empty()) outer = addBytes(outer, lengthDelimited(1, static_cast<std::uint64_t>(schema.size())));
+    if(inner > 0) outer = addBytes(outer, lengthDelimited(3, inner));
+    return outer;
+#endif
 }
 
 }  // namespace replay
@@ -1304,13 +1438,14 @@ void ReplayVideo::buildStage1() {
         if(onHost && archive) {
             hash = replay::sha256OfFile(sourcePath);
             rejectEscapingArchiveLinks(sourcePath);
-            const auto peak = static_cast<std::uint64_t>(std::filesystem::file_size(sourcePath)) + archiveContentBytes(sourcePath);
+            // The archive file is not copied. Only the extracted members occupy the cache.
+            const auto extracted = replay::archivePayloadBytes(sourcePath);
             replay::CacheSlotRequest request;
             request.key = hash;
             request.kind = ReplayCacheKind::SOURCE;
             request.sourceHash = hash;
-            request.sizeBytes = peak;
-            request.diskBytes = peak;
+            request.sizeBytes = extracted;
+            request.diskBytes = extracted;
             request.ownsFiles = true;
             auto slot = replay::beginCacheEntry(runtime->nodeId, runtime->token, runtime->persistent, request);
             try {
@@ -1338,8 +1473,8 @@ void ReplayVideo::buildStage1() {
             request.sourceHash = hash;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
-            auto listedPreview = replay::inspectReplaySource(sourcePath);
-            request.sizeBytes = listedPreview.bytes;
+            // The directory stays at externalPath. Nothing is copied into the cache.
+            request.sizeBytes = 0;
             request.diskBytes = 0;
             auto slot = acquireSlot(*runtime, logger, request, false);
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(sourcePath, properties.archiveEntry, false) : sourcePath;
@@ -1352,8 +1487,8 @@ void ReplayVideo::buildStage1() {
             request.key = hash;
             request.kind = ReplayCacheKind::SOURCE;
             request.sourceHash = hash;
-            request.sizeBytes = static_cast<std::uint64_t>(std::filesystem::file_size(sourcePath));
-            if(!metadata.empty() && std::filesystem::exists(metadata)) request.sizeBytes += static_cast<std::uint64_t>(std::filesystem::file_size(metadata));
+            // The file stays at externalPath. Nothing is copied into the cache.
+            request.sizeBytes = 0;
             request.diskBytes = 0;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
@@ -1460,86 +1595,8 @@ void ReplayVideo::buildStage1() {
         for(const auto& frame : runtime->listed.frames) runtime->snaps.push_back(snapOf(frame.path));
 
         runtime->reader.open(runtime->listed);
-        const bool decodeAll = predecode || runtime->listed.dai;
-        if(decodeAll) {
-            std::filesystem::path decodedDir;
-            std::string decodedKey;
-            bool decodingToCache = false;
-            if(predecode) {
-                decodedKey = hash + "_" + runtime->listed.stream + "_" + replay::frameTypeName(runtime->outType) + "_" + std::to_string(runtime->outW) + "x"
-                             + std::to_string(runtime->outH);
-                replay::CacheSlotRequest request;
-                request.key = decodedKey;
-                request.kind = ReplayCacheKind::DECODED;
-                request.sourceHash = hash;
-                request.sizeBytes = static_cast<std::uint64_t>(runtime->count) * outputBytes(runtime->outType, runtime->outW, runtime->outH);
-                request.diskBytes = request.sizeBytes;
-                request.ownsFiles = true;
-                auto slot = replay::beginCacheEntry(runtime->nodeId, runtime->token, runtime->persistent, request);
-                decodedDir = slot.path;
-                if(slot.hit) {
-                    logLines(logger, slot.logs);
-                    runtime->cacheKeys.push_back(decodedKey);
-                    runtime->usePredecoded = true;
-                    runtime->predecodedDir = decodedDir;
-                    decodingToCache = false;
-                } else {
-                    decodingToCache = true;
-                }
-            }
-            if(!runtime->usePredecoded) {
-                try {
-                    for(int index = 0; index < runtime->count; index++) {
-                        checkCurrentSnap(runtime->snaps, index);
-                        // Timing comes from the .dai header. Pixels stay on disk until playback or PRE_DECODE.
-                        if(runtime->listed.dai && !decodingToCache) {
-                            if(metadataPath.empty()) {
-                                const auto header = replay::probeDaiHeader(runtime->listed.frames[static_cast<std::size_t>(index)].path);
-                                noteDaiTiming(*runtime, *header, index);
-                            }
-                            continue;
-                        }
-                        auto pixels = runtime->reader.read(index);
-                        if(runtime->listed.dai && metadataPath.empty()) noteDaiTiming(*runtime, *pixels, index);
-                        if(decodingToCache) {
-                            const auto metadata =
-                                index < static_cast<int>(runtime->metadata.size()) ? runtime->metadata[static_cast<std::size_t>(index)] : nullptr;
-                            auto frame = frameFromPixels(pixels, *runtime, metadata);
-                            const auto timing = timingFrom(*pixels, metadata, runtime->listed.dai);
-                            if(timing.present) {
-                                frame->setSequenceNum(timing.sequence);
-                                frame->setTimestamp(timing.timestamp);
-                                frame->setTimestampDevice(timing.timestampDevice);
-                                frame->setTimestampSystem(timing.timestampSystem);
-                            }
-                            char name[32];
-                            std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
-                            frame->save(decodedDir / name);
-                            const auto done = static_cast<std::uint64_t>(index + 1);
-                            if(runtime->count < 10 || done == static_cast<std::uint64_t>(runtime->count)
-                               || (index + 1) % std::max(runtime->count / 10, 1) == 0) {
-                                logProgress(logger, "decode", hash, done, static_cast<std::uint64_t>(runtime->count));
-                            }
-                        }
-                    }
-                    if(decodingToCache) {
-                        replay::CacheSlotRequest request;
-                        request.key = decodedKey;
-                        request.kind = ReplayCacheKind::DECODED;
-                        request.sourceHash = hash;
-                        request.sizeBytes = static_cast<std::uint64_t>(runtime->count) * outputBytes(runtime->outType, runtime->outW, runtime->outH);
-                        request.diskBytes = request.sizeBytes;
-                        request.ownsFiles = true;
-                        replay::commitCacheEntry(runtime->nodeId, runtime->token, runtime->persistent, request);
-                        runtime->cacheKeys.push_back(decodedKey);
-                        runtime->usePredecoded = true;
-                        runtime->predecodedDir = decodedDir;
-                    }
-                } catch(...) {
-                    if(decodingToCache) replay::abortCacheEntry(decodedKey);
-                    throw;
-                }
-            }
+        if(predecode || runtime->listed.dai) {
+            preparePredecoded(*runtime, logger, hash, predecode, metadataPath);
         } else {
             checkSnaps(runtime->snaps);
             runtime->reader.read(0);
@@ -1807,10 +1864,9 @@ void ReplayMetadataOnly::buildStage1() {
             request.kind = ReplayCacheKind::SOURCE;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
+            // The directory stays at externalPath. Nothing is copied into the cache.
             request.sizeBytes = 0;
-            for(const auto& entry : std::filesystem::directory_iterator(sourcePath)) {
-                if(entry.is_regular_file()) request.sizeBytes += static_cast<std::uint64_t>(entry.file_size());
-            }
+            request.diskBytes = 0;
             acquireSlot(*runtime, logger, request, false);
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(sourcePath, properties.archiveEntry, true) : sourcePath;
         } else if(onHost) {
@@ -1820,14 +1876,15 @@ void ReplayMetadataOnly::buildStage1() {
             if(archive) {
                 const auto hash = replay::sha256OfFile(sourcePath);
                 rejectEscapingArchiveLinks(sourcePath);
-                const auto peak = static_cast<std::uint64_t>(std::filesystem::file_size(sourcePath)) + archiveContentBytes(sourcePath);
+                // The archive file is not copied. Only the extracted members occupy the cache.
+                const auto extracted = replay::archivePayloadBytes(sourcePath);
                 replay::CacheSlotRequest request;
                 request.key = hash;
                 request.sourceHash = hash;
                 request.kind = ReplayCacheKind::SOURCE;
                 request.ownsFiles = true;
-                request.sizeBytes = peak;
-                request.diskBytes = peak;
+                request.sizeBytes = extracted;
+                request.diskBytes = extracted;
                 auto slot = replay::beginCacheEntry(runtime->nodeId, runtime->token, runtime->persistent, request);
                 try {
                     if(!slot.hit) {
@@ -1853,7 +1910,9 @@ void ReplayMetadataOnly::buildStage1() {
                 request.kind = ReplayCacheKind::SOURCE;
                 request.ownsFiles = false;
                 request.externalPath = sourcePath;
-                request.sizeBytes = static_cast<std::uint64_t>(std::filesystem::file_size(sourcePath));
+                // The file stays at externalPath. Nothing is copied into the cache.
+                request.sizeBytes = 0;
+                request.diskBytes = 0;
                 acquireSlot(*runtime, logger, request, false);
             }
         } else {
