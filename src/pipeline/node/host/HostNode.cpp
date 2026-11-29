@@ -38,6 +38,7 @@ void HostNode::run() {
         };
 
         if(sendProcessToPipeline) {
+            auto blockEvent = this->outputBlockEvent();  // A limited task queue can make this wait
             getParentPipeline().addTask(processAndSendGroup);
         } else {
             processAndSendGroup();

@@ -39,6 +39,7 @@ set(PYBIND11_TEST_FILES
     "stitching_test.py"
     "img_detections_filter_test.py"
     "filter_params_test.py"
+    "pipeline_task_queue_test.py"
     "neural_network_model_test.cpp"
     "node_holder_test.cpp"
     "message_holder_test.cpp"

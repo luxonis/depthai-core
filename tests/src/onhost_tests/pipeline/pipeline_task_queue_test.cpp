@@ -1,8 +1,11 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
 
@@ -88,6 +91,8 @@ void drain(dai::Pipeline& pipeline, CountingNode& node, int expected) {
 TEST_CASE("Pipeline task queue: no limit by default, a producer is never held back by unprocessed tasks") {
     dai::Pipeline p(false);
     auto node = p.create<CountingNode>();
+    REQUIRE(p.getTaskQueueMaxSize() == std::numeric_limits<unsigned int>::max());
+    REQUIRE(p.getTaskQueueBlocking());
     Producer producer(p, *node);
 
     REQUIRE(waitUntilSettled(producer.sent, MESSAGE_COUNT) == MESSAGE_COUNT);
@@ -96,4 +101,68 @@ TEST_CASE("Pipeline task queue: no limit by default, a producer is never held ba
     REQUIRE(node->processed == MESSAGE_COUNT);
 
     p.stop();
+}
+
+TEST_CASE("Pipeline task queue: a size of 0 is rejected") {
+    dai::Pipeline p(false);
+    REQUIRE_THROWS_AS(p.setTaskQueueMaxSize(0), std::invalid_argument);
+}
+
+TEST_CASE("Pipeline task queue: a blocking limit holds back a host node, and stop() releases it") {
+    // Each queue before the task queue holds a fixed number of messages, so the difference of two limits is exact
+    auto sentWithLimit = [](unsigned int maxSize) {
+        dai::Pipeline p(false);
+        auto node = p.create<CountingNode>();
+        p.setTaskQueueMaxSize(maxSize);
+        REQUIRE(p.getTaskQueueMaxSize() == maxSize);
+        Producer producer(p, *node);
+        const int sent = waitUntilSettled(producer.sent, MESSAGE_COUNT);
+        REQUIRE(sent < MESSAGE_COUNT);
+        REQUIRE(node->processed == 0);
+
+        const auto stopStart = std::chrono::steady_clock::now();
+        p.stop();
+        REQUIRE(std::chrono::steady_clock::now() - stopStart < 1s);
+        return sent;
+    };
+    REQUIRE(sentWithLimit(20) - sentWithLimit(4) == 16);
+}
+
+TEST_CASE("Pipeline task queue: a blocking limit stops addTask() at the limit, stop() releases it") {
+    dai::Pipeline p(false);
+    p.setTaskQueueMaxSize(3);
+    p.start();
+    std::atomic<int> pushed{0};
+    struct Sender {
+        dai::Pipeline& pipeline;
+        std::thread thread;
+        ~Sender() {
+            pipeline.stop();  // Unblocks a waiting addTask() also when a check failed
+            if(thread.joinable()) thread.join();
+        }
+    } sender{p, std::thread([&]() {
+                 for(int i = 0; i < 10; ++i) {
+                     p.addTask([]() {});
+                     ++pushed;
+                 }
+             })};
+    REQUIRE(waitUntilSettled(pushed, 10) == 3);
+
+    const auto stopStart = std::chrono::steady_clock::now();
+    p.stop();
+    sender.thread.join();
+    REQUIRE(std::chrono::steady_clock::now() - stopStart < 1s);
+}
+
+TEST_CASE("Pipeline task queue: a non-blocking limit drops the oldest tasks") {
+    dai::Pipeline p(false);
+    p.setTaskQueueMaxSize(3);
+    p.setTaskQueueBlocking(false);
+    REQUIRE_FALSE(p.getTaskQueueBlocking());
+    std::vector<int> ran;
+    for(int i = 0; i < 10; ++i) {
+        p.addTask([&ran, i]() { ran.push_back(i); });
+    }
+    p.processTasks();
+    REQUIRE(ran == std::vector<int>{7, 8, 9});
 }
