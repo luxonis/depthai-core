@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <string>
@@ -259,6 +260,11 @@ void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> de
         auto maxTimestamp = std::max({leftTimestamp, rightTimestamp, rgbTimestamp});
         auto minTimestamp = std::min({leftTimestamp, rightTimestamp, rgbTimestamp});
         auto diffAll = maxTimestamp - minTimestamp;
+
+        if(diffAll > std::chrono::milliseconds(1)) {
+            std::cout << "[fsync] fps " << fps << " group " << i << ": skew of all cameras "
+                      << std::chrono::duration_cast<std::chrono::microseconds>(diffAll).count() << " us" << std::endl;
+        }
 
         // Verify that the differences are within the expected thresholds.
         // 'thresholds.leftRight' applies to the left/right pair, while
