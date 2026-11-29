@@ -561,21 +561,23 @@ class ImageManipConfig : public Buffer {
     ImageManipConfig& setFrameType(ImgFrame::Type frameType);
 
     /**
-     * Gets the output size of the image
-     * @returns Width and height of the output image. (0, 0) if the output size is not set
+     * Gets the output size that setOutputSize set
+     * @returns Width and height that were set. (0, 0) if the output size is not set. The output image can be smaller: for an NV12 or
+     * YUV420p input or output, ImageManip rounds an odd width or height down to an even value
      * @note setOutputCenter() sets the output size to (0, 0)
      */
     std::pair<uint32_t, uint32_t> getOutputSize() const;
 
     /**
-     * Gets the resize mode that setOutputSize set
-     * @returns Resize mode
+     * Gets the resize mode
+     * @returns Resize mode that setOutputSize set. NONE (the default) if it is not set. setOutputCenter() sets it to NONE
      */
     ResizeMode getResizeMode() const;
 
     /**
      * Gets the output center flag
-     * @returns True if the content is centered in the output image, false otherwise
+     * @returns True if the content is centered in the output image, false otherwise. True (the default) if it is not set.
+     * setOutputSize() sets it to true
      */
     bool getOutputCenter() const;
 
@@ -593,7 +595,7 @@ class ImageManipConfig : public Buffer {
 
     /**
      * Gets the frame type of the output image
-     * @returns Frame type of the output image. NONE keeps the type of the input image
+     * @returns Frame type that setFrameType set. NONE (the default) if it is not set. Then ImageManip selects the output type
      */
     ImgFrame::Type getFrameType() const;
 
