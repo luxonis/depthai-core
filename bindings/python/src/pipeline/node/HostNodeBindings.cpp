@@ -35,9 +35,11 @@ bool installThreadingHooks() {  // A thread that C++ starts misses what threadin
     const bool hasGetters = py::hasattr(threading, "gettrace");  // Python 3.10+
     py::object trace = hasGetters ? threading.attr("gettrace")() : py::getattr(threading, "_trace_hook", py::none());
     py::object profile = hasGetters ? threading.attr("getprofile")() : py::getattr(threading, "_profile_hook", py::none());
+    if(trace.is_none() && profile.is_none()) return false;
+    threading.attr("current_thread")();  // Registers the thread in threading: debugpy and pydevd trace only threads that are there
     if(!trace.is_none() && sys.attr("gettrace")().is_none()) sys.attr("settrace")(trace);
     if(!profile.is_none() && sys.attr("getprofile")().is_none()) sys.attr("setprofile")(profile);
-    return !trace.is_none() || !profile.is_none();
+    return true;
 }
 
 enum class HostNodeThreadHooks : std::uint8_t {

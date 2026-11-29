@@ -1,7 +1,7 @@
 """Python host node threads must get the hooks of threading.settrace() and threading.setprofile().
 
-Debuggers and profilers install their per-thread hooks this way, so without them a breakpoint in
-run() or process() does not stop.
+Debuggers and profilers install their per-thread hooks this way, and debuggers trace only threads that
+the threading module knows. Without both, a breakpoint in run() or process() does not stop.
 """
 
 import subprocess
@@ -19,7 +19,9 @@ seen = []
 
 def hook(frame, event, arg):
     if event == "call" and frame.f_code.co_name in ("run", "process"):
-        seen.append((frame.f_code.co_name, threading.get_ident() != threading.main_thread().ident))
+        ident = threading.get_ident()
+        registered = any(t.ident == ident for t in threading.enumerate())  # debuggers look the thread up there
+        seen.append((frame.f_code.co_name, ident != threading.main_thread().ident, registered))
     return None
 
 getattr(threading, sys.argv[1])(hook)
@@ -70,8 +72,8 @@ def run_pipeline(install, processing):
 
 @pytest.mark.parametrize("install", ["settrace", "setprofile"])
 def test_host_node_threads_get_threading_hooks(install):
-    assert run_pipeline(install, "node") == str([("process", True)] * 3 + [("run", True)])
+    assert run_pipeline(install, "node") == str([("process", True, True)] * 3 + [("run", True, True)])
 
 
 def test_main_thread_running_host_node_tasks_keeps_its_hooks():
-    assert run_pipeline("settrace", "tasks") == str([("run", True)])
+    assert run_pipeline("settrace", "tasks") == str([("run", True, True)])
