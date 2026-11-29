@@ -1,6 +1,3 @@
-// EventsManager sends protobuf bodies without a Content-Type, so cpp-httplib applies its 8 KiB form body limit to them. The OAKAGENT_* environment
-// variables are copied into every event, so a batch of 300 events can pass that limit.
-#define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (16 * 1024 * 1024)
 #include <httplib.h>
 
 #include <algorithm>
@@ -41,6 +38,17 @@ bool waitUntil(const std::function<bool()>& condition, std::chrono::milliseconds
     return true;
 }
 
+// EventsManager posts protobuf bodies as application/x-www-form-urlencoded (the libcurl default). A ContentReader skips the 8 KiB form body
+// limit of cpp-httplib, which a batch of 300 events passes when the OAKAGENT_* environment variables are set.
+std::string readBody(const httplib::ContentReader& reader) {
+    std::string body;
+    reader([&](const char* data, std::size_t size) {
+        body.append(data, size);
+        return true;
+    });
+    return body;
+}
+
 // Local stand-in for the events service. EventsManager reads DEPTHAI_HUB_EVENTS_BASE_URL once per process, so all test cases share one server.
 class FakeEventsServer {
    public:
@@ -67,11 +75,11 @@ class FakeEventsServer {
             usage.mutable_events()->set_events_per_request(500);
             response.set_content(usage.SerializeAsString(), "application/x-protobuf");
         });
-        server.Post("/v2/files/prepare-batch", [this](const httplib::Request& request, httplib::Response& response) {
+        server.Post("/v2/files/prepare-batch", [this](const httplib::Request&, httplib::Response& response, const httplib::ContentReader& reader) {
             ++prepareBatchRequests;
             waitUntil([this]() { return !holdPrepareBatch.load(); }, std::chrono::seconds(20));
             proto::event::BatchPrepareFileUpload batch;
-            batch.ParseFromString(request.body);
+            batch.ParseFromString(readBody(reader));
             proto::event::BatchFileUploadResult result;
             for(const auto& group : batch.groups()) {
                 std::lock_guard<std::mutex> lock(namesMutex);
@@ -85,14 +93,14 @@ class FakeEventsServer {
             }
             response.set_content(result.SerializeAsString(), "application/x-protobuf");
         });
-        server.Post("/v2/events", [this](const httplib::Request& request, httplib::Response& response) {
+        server.Post("/v2/events", [this](const httplib::Request&, httplib::Response& response, const httplib::ContentReader& reader) {
             ++eventRequests;
             if(eventsStatus.load() != 200) {
                 response.status = eventsStatus.load();
                 return;
             }
             proto::event::BatchUploadEvents batch;
-            batch.ParseFromString(request.body);
+            batch.ParseFromString(readBody(reader));
             proto::event::BatchUploadEventsResult result;
             for(int i = 0; i < batch.events_size(); ++i) {
                 {
@@ -488,7 +496,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     TempDir dir("events_manager_snap_names");
     const auto cacheDir = dir.path / "cache";
     const std::string snapName = "a/../../snap_escaped";
-    const std::vector<std::string> fileTags = {"../file_escaped", "dir/name.v1"};
+    const std::vector<std::string> fileTags = {"..", "../file_escaped", "dir/name.v1"};
     {
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(cacheDir.string());
@@ -496,7 +504,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
         waitForUploadLoop(server);
         auto fileGroup = std::make_shared<FileGroup>();
         for(const auto& fileTag : fileTags) {
-            fileGroup->addFile(fileTag, "hello", "text/plain");
+            fileGroup->addFile(fileTag, "hello", fileTag == ".." ? "application/octet-stream" : "text/plain");
         }
         REQUIRE(eventsManager.sendSnap(snapName, fileGroup, {}, {}, nullptr, nullptr).has_value());
         REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
@@ -505,7 +513,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     const auto entries = entryNames(cacheDir);
     REQUIRE(entries.size() == 1);
     const auto entry = cacheDir / entries.front();
-    CHECK(entryNames(entry).size() == 3);
+    CHECK(entryNames(entry).size() == 4);
     for(const auto& file : std::filesystem::directory_iterator(entry)) {
         CHECK(file.is_regular_file());
     }
