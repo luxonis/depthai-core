@@ -919,8 +919,6 @@ TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[ima
     const bool undistort = GENERATE(false, true);
     CAPTURE(runOnHost, undistort);
     dai::Pipeline pipeline;
-    // The RVC2 firmware fix is not pinned yet
-    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 ImageManip source crops");
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->setRunOnHost(runOnHost);
     manip->setMaxOutputFrameSize(640 * 480);
