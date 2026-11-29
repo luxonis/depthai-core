@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+
+#include "depthai/config/config.hpp"
 #define _USE_MATH_DEFINES
 
 #include <spdlog/async_logger.h>

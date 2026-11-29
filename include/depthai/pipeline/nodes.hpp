@@ -1,5 +1,6 @@
 #pragma once
 
+#include "depthai/config/config.hpp"
 #include "node/Align.hpp"
 #include "node/AprilTag.hpp"
 #include "node/BenchmarkIn.hpp"

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "depthai/config/config.hpp"
+
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 
     #include <opencv2/opencv.hpp>
