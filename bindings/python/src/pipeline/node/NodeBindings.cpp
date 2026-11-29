@@ -615,19 +615,21 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
              DOC(dai, Node, getAssetManager))
         .def("add", &Node::add, py::arg("node"), DOC(dai, Node, add));
 
+    py::dict nodeInitScope;
+    nodeInitScope["Node"] = m.attr("Node");
+    nodeInitScope["instancemethod"] = py::handle(reinterpret_cast<PyObject*>(&PyInstanceMethod_Type));
     py::exec(R"(
-        def _node_init(self, *args, **kwargs):
+        def node_init(self, *args, **kwargs):
             name = f"{type(self).__module__}.{type(self).__qualname__}"
             raise TypeError(f"{name} can not be constructed directly. Use pipeline.create({name}) instead.")
-        def _set_node_init(cls):
+        def set_node_init(cls):
             if type(cls.__dict__.get("__init__")).__name__ == "wrapper_descriptor":
-                cls.__init__ = _node_init
+                cls.__init__ = instancemethod(node_init)  # stubgen writes a plain function as "__init__: ClassVar[Callable]", so mypy types create() as Any
             for subclass in cls.__subclasses__():
-                _set_node_init(subclass)
-        _set_node_init(Node)
-        del _node_init, _set_node_init
+                set_node_init(subclass)
+        set_node_init(Node)
     )",
-             m.attr("__dict__"));  // pybind11 gives each class without py::init its own "No constructor defined!" __init__
+             nodeInitScope);  // pybind11 gives each class without py::init its own "No constructor defined!" __init__
 
     pyThreadedNode.def("trace", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->trace(msg); })
         .def("debug", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->debug(msg); })
