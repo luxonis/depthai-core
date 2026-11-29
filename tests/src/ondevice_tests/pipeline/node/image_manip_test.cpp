@@ -914,12 +914,15 @@ TEST_CASE("ImageManip RGB888i undistort") {
     runManipTests(dai::ImgFrame::Type::RGB888i, true);
 }
 
-TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[imagemanip][src-crops][rvc4]") {
+TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[imagemanip][src-crops]") {
+    const bool runOnHost = GENERATE(false, true);
     const bool undistort = GENERATE(false, true);
-    CAPTURE(undistort);
+    CAPTURE(runOnHost, undistort);
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 ImageManip source crops");
+    // The RVC2 firmware fix is not pinned yet
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 ImageManip source crops");
     auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(runOnHost);
     manip->setMaxOutputFrameSize(640 * 480);
     auto config = std::make_shared<dai::ImageManipConfig>();
     config->setOutputSize(640, 480, dai::ImageManipConfig::ResizeMode::LETTERBOX);
