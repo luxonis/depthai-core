@@ -376,7 +376,7 @@ class DeviceBase::Impl {
     Impl() = default;
 
     std::shared_ptr<spdlog::sinks::stdout_color_sink_mt> stdoutColorSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-    DeviceLogger logger{"host", stdoutColorSink};
+    DeviceLogger logger{"host", {Logging::getInstance().callbackSink, stdoutColorSink}};
 
     std::thread startupNotificationsThread;
 

@@ -47,7 +47,64 @@ spdlog::level::level_enum logLevelToSpdlogLevel(LogLevel level, spdlog::level::l
     }
 }
 
-Logging::Logging() : logger("depthai", {std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
+namespace {
+thread_local const void* runningLogCallback = nullptr;
+}  // namespace
+
+int LogCallbackSink::addCallback(Callback callback) {
+    auto entry = std::make_shared<Entry>();
+    entry->callback = std::move(callback);
+    std::unique_lock<std::mutex> l(mtx);
+    int id = nextId++;
+    callbacks[id] = std::move(entry);
+    return id;
+}
+
+bool LogCallbackSink::removeCallback(int id) {
+    std::shared_ptr<Entry> entry;
+    std::unique_lock<std::mutex> l(mtx);
+    auto it = callbacks.find(id);
+    if(it == callbacks.end()) return false;
+    entry = std::move(it->second);
+    callbacks.erase(it);
+    entry->removed = true;
+    int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;  // A callback can remove itself
+    callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
+    return true;
+}
+
+void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
+    if(runningLogCallback) return;  // A log call inside a callback must not call the callbacks again
+
+    std::vector<std::shared_ptr<Entry>> snapshot;
+    {
+        std::unique_lock<std::mutex> l(mtx);
+        if(callbacks.empty()) return;
+        snapshot.reserve(callbacks.size());
+        for(const auto& kv : callbacks) snapshot.push_back(kv.second);
+    }
+
+    for(const auto& entry : snapshot) {
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            if(entry->removed) continue;
+            entry->calls++;
+        }
+        runningLogCallback = entry.get();
+        try {
+            if(entry->callback) entry->callback(msg);
+        } catch(...) {
+        }
+        runningLogCallback = nullptr;
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            entry->calls--;
+        }
+        callEnded.notify_all();
+    }
+}
+
+Logging::Logging() : logger("depthai", {callbackSink, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
     auto level = spdlog::level::warn;
     logger.set_level(level);  // Before the env reads, so their logs do not spam the console
     auto envLevel = utility::getEnvAs<std::string>("DEPTHAI_LEVEL", "", logger);
