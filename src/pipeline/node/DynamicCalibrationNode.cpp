@@ -185,7 +185,6 @@ std::string joinIds(const std::vector<int32_t>& ids) {
     return joined;
 }
 
-// The library's threads are process-wide: the last node to start sets them for every calibration node.
 void applyThreadPolicy(const DynamicCalibrationThreadPolicy& policy, spdlog::logger& logger) {
     if(!policy.schedulerThreads && !policy.openCvThreads && !policy.niceness && !policy.cpuAffinity) {
         return;
@@ -208,7 +207,6 @@ void applyThreadPolicy(const DynamicCalibrationThreadPolicy& policy, spdlog::log
     }
     const dcl::Result<void> result = dcl::setThreadPolicy(dclPolicy);
     if(result.errorCode != 0) {
-        // Not fatal: an OS refusal of nice or affinity still applies the thread counts, so log what is in effect.
         logger.log(result.passed() ? spdlog::level::warn : spdlog::level::err, "DynamicCalibration thread policy: {}", result.errorMessage());
     }
     const dcl::ThreadPolicy applied = dcl::getThreadPolicy();
