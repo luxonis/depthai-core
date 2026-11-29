@@ -1195,7 +1195,6 @@ struct FrameReader::State {
 #endif
     cv::VideoCapture capture;
     bool opencv = false;
-    bool rawYuv = false;
 };
 
 FrameReader::FrameReader() = default;
@@ -1216,10 +1215,7 @@ void FrameReader::open(const ListedSource& source) {
         state->opencv = true;
         std::string codec = state->source.codec;
         std::transform(codec.begin(), codec.end(), codec.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-        state->rawYuv = codec.find("ffv1") != std::string::npos;
-        if(state->rawYuv) state->capture.set(cv::CAP_PROP_CONVERT_RGB, 0);
         state->capture.open(state->source.path.string(), cv::CAP_FFMPEG);
-        if(state->rawYuv) state->capture.set(cv::CAP_PROP_CONVERT_RGB, 0);
         if(!state->capture.isOpened()) fail("ReplayVideo missing decoder support for " + state->source.path.string());
 #endif
     }
@@ -1268,17 +1264,9 @@ std::shared_ptr<ImgFrame> FrameReader::read(int index) {
             cv::Mat image;
             if(!state->capture.read(image) || image.empty()) fail("ReplayVideo frame decode failed");
             std::shared_ptr<ImgFrame> frame;
-            const bool i420 = state->rawYuv && image.type() == CV_8UC1 && image.cols == state->source.width && state->source.height > 0
-                              && image.rows == state->source.height * 3 / 2;
-            if(i420) {
-                if(!image.isContinuous()) image = image.clone();
-                std::vector<std::uint8_t> bytes(image.datastart, image.dataend);
-                frame = frameFromPacked(ImgFrame::Type::YUV420p, state->source.width, state->source.height, std::move(bytes));
-            } else {
-                if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);
-                if(image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
-                frame = frameFromMat(image, ImgFrame::Type::BGR888i);
-            }
+            if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);
+            if(image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+            frame = frameFromMat(image, ImgFrame::Type::BGR888i);
             state->next++;
             if(state->next - 1 == index) return frame;
         }
