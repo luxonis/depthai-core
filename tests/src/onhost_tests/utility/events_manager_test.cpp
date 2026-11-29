@@ -3,6 +3,7 @@
 #define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (16 * 1024 * 1024)
 #include <httplib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
@@ -48,6 +49,9 @@ class FakeEventsServer {
     std::atomic<int> eventRequests{0};
     std::atomic<int> eventsStatus{200};
     std::atomic<bool> holdPrepareBatch{false};
+    std::mutex namesMutex;
+    std::vector<std::string> eventNames;
+    std::vector<std::string> fileNames;
 
     FakeEventsServer() {
         server.Get("/v2/api-usage", [this](const httplib::Request&, httplib::Response& response) {
@@ -70,6 +74,10 @@ class FakeEventsServer {
             batch.ParseFromString(request.body);
             proto::event::BatchFileUploadResult result;
             for(const auto& group : batch.groups()) {
+                std::lock_guard<std::mutex> lock(namesMutex);
+                for(const auto& file : group.files()) {
+                    fileNames.push_back(file.filename());
+                }
                 auto* groupResult = result.add_groups();
                 for(int i = 0; i < group.files_size(); ++i) {
                     groupResult->add_files()->mutable_rejected()->set_message("rejected by the test server");
@@ -87,6 +95,10 @@ class FakeEventsServer {
             batch.ParseFromString(request.body);
             proto::event::BatchUploadEventsResult result;
             for(int i = 0; i < batch.events_size(); ++i) {
+                {
+                    std::lock_guard<std::mutex> lock(namesMutex);
+                    eventNames.push_back(batch.events(i).name());
+                }
                 result.add_events()->mutable_accepted()->set_id("event-" + std::to_string(i));
             }
             response.set_content(result.SerializeAsString(), "application/x-protobuf");
@@ -107,6 +119,9 @@ class FakeEventsServer {
         eventRequests = 0;
         eventsStatus = 200;
         holdPrepareBatch = false;
+        std::lock_guard<std::mutex> lock(namesMutex);
+        eventNames.clear();
+        fileNames.clear();
     }
 
     std::string url() const {
@@ -169,6 +184,15 @@ int countCacheEntries(const std::filesystem::path& directory, const std::string&
         }
     }
     return count;
+}
+
+std::vector<std::string> entryNames(const std::filesystem::path& directory) {
+    std::vector<std::string> names;
+    for(const auto& entry : std::filesystem::directory_iterator(directory)) {
+        names.push_back(entry.path().filename().string());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 std::shared_ptr<FileGroup> noteFileGroup() {
@@ -418,4 +442,89 @@ TEST_CASE("EventsManager drops a snap when the cache directory cannot be created
     std::lock_guard<std::mutex> lock(statusMutex);
     REQUIRE(failureStatus.has_value());
     CHECK(failureStatus.value() == SendSnapCallbackStatus::GROUP_CONTAINS_REJECTED_FILES);
+}
+
+TEST_CASE("EventsManager caches events with a path separator in the name as one entry in the cache directory", "[EventsManager]") {
+    auto& server = fakeServer();
+    server.eventsStatus = 500;
+    TempDir dir("events_manager_event_names");
+    const auto cacheDir = dir.path / "cache";
+    const std::vector<std::string> names = {"a/b", "x/../../escaped", "c\\d"};
+    {
+        EventsManager eventsManager("test-api-key", true);
+        eventsManager.setCacheDir(cacheDir.string());
+        eventsManager.setCacheIfCannotSend(true);
+        waitForUploadLoop(server);
+        for(int i = 0; i < 300; ++i) {
+            REQUIRE(eventsManager.sendEvent(names.at(i % names.size())).has_value());
+        }
+        REQUIRE(eventsManager.waitForPendingUploads(10000));
+    }
+    CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
+    CHECK(countCacheEntries(cacheDir, "event_", "event.pb") == 300);
+    for(const auto& entry : std::filesystem::directory_iterator(cacheDir)) {
+        CHECK(entryNames(entry.path()) == std::vector<std::string>{"event.pb"});
+    }
+
+    server.reset();
+    EventsManager eventsManager("test-api-key", true);
+    eventsManager.setCacheDir(cacheDir.string());
+    waitForUploadLoop(server);
+    REQUIRE(waitUntil([&]() { return server.eventRequests.load() == 1 && entryNames(cacheDir).empty(); }, std::chrono::seconds(10)));
+    std::vector<std::string> uploadedNames;
+    {
+        std::lock_guard<std::mutex> lock(server.namesMutex);
+        uploadedNames = server.eventNames;
+    }
+    REQUIRE(uploadedNames.size() == 300);
+    for(const auto& name : names) {
+        CHECK(std::count(uploadedNames.begin(), uploadedNames.end(), name) == 100);
+    }
+    CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
+}
+
+TEST_CASE("EventsManager caches a snap with a path separator in its name and file tags as one entry in the cache directory", "[EventsManager]") {
+    auto& server = fakeServer();
+    TempDir dir("events_manager_snap_names");
+    const auto cacheDir = dir.path / "cache";
+    const std::string snapName = "a/../../snap_escaped";
+    const std::vector<std::string> fileTags = {"../file_escaped", "dir/name.v1"};
+    {
+        EventsManager eventsManager("test-api-key", true);
+        eventsManager.setCacheDir(cacheDir.string());
+        eventsManager.setCacheIfCannotSend(true);
+        waitForUploadLoop(server);
+        auto fileGroup = std::make_shared<FileGroup>();
+        for(const auto& fileTag : fileTags) {
+            fileGroup->addFile(fileTag, "hello", "text/plain");
+        }
+        REQUIRE(eventsManager.sendSnap(snapName, fileGroup, {}, {}, nullptr, nullptr).has_value());
+        REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
+    }
+    CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
+    const auto entries = entryNames(cacheDir);
+    REQUIRE(entries.size() == 1);
+    const auto entry = cacheDir / entries.front();
+    CHECK(entryNames(entry).size() == 3);
+    for(const auto& file : std::filesystem::directory_iterator(entry)) {
+        CHECK(file.is_regular_file());
+    }
+    proto::event::Event event;
+    std::ifstream snapFile(entry / "snap.pb", std::ios::binary);
+    REQUIRE(event.ParseFromIstream(&snapFile));
+    CHECK(event.name() == snapName);
+
+    server.reset();
+    EventsManager eventsManager("test-api-key", true);
+    eventsManager.setCacheDir(cacheDir.string());
+    waitForUploadLoop(server);
+    REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1 && entryNames(cacheDir).empty(); }, std::chrono::seconds(10)));
+    std::vector<std::string> uploadedFileNames;
+    {
+        std::lock_guard<std::mutex> lock(server.namesMutex);
+        uploadedFileNames = server.fileNames;
+    }
+    std::sort(uploadedFileNames.begin(), uploadedFileNames.end());
+    CHECK(uploadedFileNames == fileTags);
+    CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
 }
