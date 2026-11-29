@@ -15,12 +15,11 @@
 #include <utility>
 
 #include "depthai/utility/OffsetMemory.hpp"
-#include "utilities/DmaBufMemory.hpp"
 
 namespace dai {
 namespace gate {
 
-class DmaHeapMemory : public OffsetMemory, public DmaBufMemory {
+class DmaHeapMemory : public OffsetMemory {
    public:
     static constexpr const char* kDefaultHeapPath = "/dev/dma_heap/qcom,system";
 
@@ -125,11 +124,6 @@ class DmaHeapMemory : public OffsetMemory, public DmaBufMemory {
         return allocation->dmaBufFd;
     }
 
-    int dmaBufFd() const override {
-        return fd();
-    }
-
-    /** Returns an ownership token shared by all views of this DMA allocation. */
     std::shared_ptr<void> getAllocationOwner() const {
         return allocation;
     }

@@ -11,24 +11,16 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
     using namespace dai::node;
     namespace py = pybind11;
 
-    // Node and Properties declare upfront
     py::class_<DynamicCalibrationProperties> DynamicCalibrationProperties(m, "DynamicCalibrationProperties", DOC(dai, DynamicCalibrationProperties));
     py::class_<DynamicCalibrationThreadPolicy> dynamicCalibrationThreadPolicy(m, "DynamicCalibrationThreadPolicy", DOC(dai, DynamicCalibrationThreadPolicy));
 
-    // Create/bind the node class first; this returns a py::class_<DynamicCalibration,...>
     auto dynamicCalibration = ADD_NODE(DynamicCalibration);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
 
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
     dynamicCalibrationThreadPolicy.def(py::init<>())
         .def_readwrite("schedulerThreads", &DynamicCalibrationThreadPolicy::schedulerThreads, DOC(dai, DynamicCalibrationThreadPolicy, schedulerThreads))
         .def_readwrite("openCvThreads", &DynamicCalibrationThreadPolicy::openCvThreads, DOC(dai, DynamicCalibrationThreadPolicy, openCvThreads))
@@ -68,6 +60,5 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
         .def("clearWorldConstraints", &DynamicCalibration::clearWorldConstraints, DOC(dai, node, DynamicCalibration, clearWorldConstraints))
         .def("getWorldConstraints", &DynamicCalibration::getWorldConstraints, DOC(dai, node, DynamicCalibration, getWorldConstraints));
 
-    // Keep the Properties class attached to the node type
     daiNodeModule.attr("DynamicCalibration").attr("Properties") = DynamicCalibrationProperties;
 }
