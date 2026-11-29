@@ -1,6 +1,7 @@
 #include "NodeBindings.hpp"
 
 #include <memory>
+#include <pybind11/eval.h>
 
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
@@ -27,7 +28,7 @@
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
 thread_local std::stack<bool> pipelineCreateNodeGuards;
 dai::Pipeline* getImplicitPipeline() {
-    if(implicitPipelines.empty()) throw std::runtime_error("No implicit pipeline was found. Use `with Pipeline()` to use one");
+    if(implicitPipelines.empty()) throw std::runtime_error("Internal error: no pipeline for the host node. Use pipeline.create(...)");
     return implicitPipelines.top();
 }
 void setImplicitPipeline(dai::Pipeline* pipeline) {
@@ -46,8 +47,10 @@ void delCreatingNodeFromPipelineCreate() {
         pipelineCreateNodeGuards.pop();
     }
 }
-bool isCreatingNodeFromPipelineCreate() {
-    return !pipelineCreateNodeGuards.empty();
+bool takeCreatingNodeFromPipelineCreate() {  // One pipeline.create call admits one host node, so a direct construction in __init__ still fails
+    if(pipelineCreateNodeGuards.empty() || !pipelineCreateNodeGuards.top()) return false;
+    pipelineCreateNodeGuards.top() = false;
+    return true;
 }
 
 std::vector<std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
@@ -611,6 +614,20 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
              py::return_value_policy::reference_internal,
              DOC(dai, Node, getAssetManager))
         .def("add", &Node::add, py::arg("node"), DOC(dai, Node, add));
+
+    py::exec(R"(
+        def _node_init(self, *args, **kwargs):
+            name = f"{type(self).__module__}.{type(self).__qualname__}"
+            raise TypeError(f"{name} can not be constructed directly. Use pipeline.create({name}) instead.")
+        def _set_node_init(cls):
+            if type(cls.__dict__.get("__init__")).__name__ == "wrapper_descriptor":
+                cls.__init__ = _node_init
+            for subclass in cls.__subclasses__():
+                _set_node_init(subclass)
+        _set_node_init(Node)
+        del _node_init, _set_node_init
+    )",
+             m.attr("__dict__"));  // pybind11 gives each class without py::init its own "No constructor defined!" __init__
 
     pyThreadedNode.def("trace", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->trace(msg); })
         .def("debug", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->debug(msg); })

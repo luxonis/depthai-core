@@ -270,15 +270,10 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("isPipelineDebuggingEnabled", &dai::Pipeline::isPipelineDebuggingEnabled, DOC(dai, Pipeline, isPipelineDebuggingEnabled))
         .def("getPipelineStateOut", &dai::Pipeline::getPipelineStateOut, DOC(dai, Pipeline, getPipelineStateOut))
         .def("getPipelineStateRequest", &dai::Pipeline::getPipelineStateRequest, DOC(dai, Pipeline, getPipelineStateRequest))
-        .def("__enter__",
-             [](Pipeline& p) -> Pipeline& {
-                 setImplicitPipeline(&p);
-                 return p;
-             })
+        .def("__enter__", [](Pipeline& p) -> Pipeline& { return p; })
         .def("__exit__",
              [](Pipeline& d, py::object type, py::object value, py::object traceback) {
                  py::gil_scoped_release release;
-                 delImplicitPipeline();
                  d.stop();
                  d.wait();
              })

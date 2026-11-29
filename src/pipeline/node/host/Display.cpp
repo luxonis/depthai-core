@@ -34,6 +34,15 @@ class FPSCounter {
 
 Display::Display(std::string name) : name(std::move(name)) {}
 
+Display& Display::setWindowName(std::string windowName) {
+    name = std::move(windowName);
+    return *this;
+}
+
+std::string Display::getWindowName() const {
+    return name;
+}
+
 void Display::run() {
     auto fpsCounter = FPSCounter();
     while(mainLoop()) {

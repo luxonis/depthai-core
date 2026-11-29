@@ -178,8 +178,8 @@ def test_with_host_nodes():
 
 
     with dai.Pipeline(False) as p:
-        source = TestSource()
-        sink = TestSink(source.output)
+        source = p.create(TestSource)
+        sink = p.create(TestSink, source.output)
         one_is_correct = False
         for n in p.getAllNodes():
             if isinstance(n, TestSink):

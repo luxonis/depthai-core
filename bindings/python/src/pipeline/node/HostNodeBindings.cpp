@@ -87,6 +87,9 @@ void setPythonNodeName(ThreadedHostNode& node, std::string name) {
     }
 }
 
+constexpr const char* HOST_NODE_DIRECT_CONSTRUCTION_ERROR =
+    "Host nodes can not be constructed directly. Use pipeline.create(NodeClass, *args, **kwargs) instead.";
+
 struct AddHostNodeToPipeline {};
 
 namespace pybind11 {
@@ -112,8 +115,8 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
     threadedHostNode
         .def(py::init<>([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing ThreadedHostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
+                 if(!takeCreatingNodeFromPipelineCreate()) {
+                     throw py::type_error(HOST_NODE_DIRECT_CONSTRUCTION_ERROR);
                  }
                  return std::make_unique<PyThreadedHostNode>();
              }),
@@ -152,8 +155,8 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
     hostNode
         .def(py::init([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing HostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
+                 if(!takeCreatingNodeFromPipelineCreate()) {
+                     throw py::type_error(HOST_NODE_DIRECT_CONSTRUCTION_ERROR);
                  }
                  return std::make_unique<PyHostNode>();
              }),
