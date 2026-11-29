@@ -219,19 +219,15 @@ void splineMeshGrid(const dai::BsplineCameraCalibration& lens,
     }
 }
 
-/** The camera's B-spline lens model for an input with intrinsics inputK: scaled and cropped like inputK is from the native intrinsics. */
 dai::BsplineCameraCalibration inputBsplineLens(
     const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, const std::array<std::array<float, 3>, 3>& inputK, int width, int height) {
-    const auto lens = calib.getBsplineCameraCalibration(socket);
+    const auto lens = calib.getBsplineCameraCalibration(socket, inputK, width, height);
     if(!lens) {
         throw std::runtime_error(
             fmt::format("BSPLINE rectification selected but camera {} has no B-spline lens model (missing, or rejected when loading; see the device log)",
                         static_cast<int>(socket)));
     }
-    dai::utility::validateBspline(*lens);
-    const auto nativeK = calib.getCameraIntrinsics(socket, lens->width, lens->height, dai::Point2f(), dai::Point2f(), false);
-    const std::array<double, 2> scale{{inputK[0][0] / nativeK[0][0], inputK[1][1] / nativeK[1][1]}};
-    return dai::utility::scaleBspline(*lens, width, height, scale, {{inputK[0][2] - scale[0] * nativeK[0][2], inputK[1][2] - scale[1] * nativeK[1][2]}});
+    return *lens;
 }
 
 template <typename T>
@@ -1760,7 +1756,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             }
 
             if(splineRectification) {
-                // Same rectification as OPENCV; only the lens model maps each rectified ray to a raw pixel
                 const auto started = steady_clock::now();
                 splineMeshGrid(inputBsplineLens(calib, leftSocket, M1, inWarpWidth, inWarpHeight),
                                cv_R1,

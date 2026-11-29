@@ -8,9 +8,8 @@
 #include <array>
 #include <vector>
 
-#include "hedley/hedley.h"
-
 #include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/common/CameraExposureOffset.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
 #include "depthai/common/CameraSensorType.hpp"
@@ -39,6 +38,7 @@
 #include "depthai/common/ProcessorType.hpp"
 #include "depthai/common/Quaterniond.hpp"
 #include "depthai/common/Rect.hpp"
+#include "depthai/common/RectificationModel.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/common/Size2f.hpp"
 #include "depthai/common/SpatialKeypoint.hpp"
@@ -47,12 +47,9 @@
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
-
-#include "depthai/common/CameraExposureOffset.hpp"
-#include "depthai/common/CameraFeatures.hpp"
-#include "depthai/common/StereoPair.hpp"
 #include "depthai/utility/BsplineProjection.hpp"
 #include "depthai/utility/ProfilingData.hpp"
+#include "hedley/hedley.h"
 
 void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -82,6 +79,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<ChipTemperatureRVC4> chipTemperatureRVC4(m, "ChipTemperatureRVC4", DOC(dai, ChipTemperatureRVC4));
     py::class_<CpuUsage> cpuUsage(m, "CpuUsage", DOC(dai, CpuUsage));
     py::enum_<CameraModel> cameraModel(m, "CameraModel", DOC(dai, CameraModel));
+    py::enum_<RectificationModel> rectificationModel(m, "RectificationModel", DOC(dai, RectificationModel));
     py::class_<StereoRectification> stereoRectification(m, "StereoRectification", DOC(dai, StereoRectification));
     py::class_<Extrinsics> extrinsics(m, "Extrinsics", DOC(dai, Extrinsics));
     py::class_<MultiDeviceExtrinsics> multiDeviceExtrinsics(m, "MultiDeviceExtrinsics", DOC(dai, MultiDeviceExtrinsics));
@@ -604,6 +602,8 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("average", &ChipTemperatureRVC4::average);
 
     cpuUsage.def(py::init<>()).def_readwrite("average", &CpuUsage::average).def_readwrite("msTime", &CpuUsage::msTime);
+    rectificationModel.value("OPENCV", RectificationModel::OPENCV, DOC(dai, RectificationModel, OPENCV))
+        .value("BSPLINE", RectificationModel::BSPLINE, DOC(dai, RectificationModel, BSPLINE));
     cameraModel.value("Perspective", CameraModel::Perspective)
         .value("Fisheye", CameraModel::Fisheye)
         .value("Equirectangular", CameraModel::Equirectangular)

@@ -72,6 +72,9 @@ class BsplineCalibrationTests(unittest.TestCase):
         models = dai.node.StereoDepth.RectificationModel
         self.assertEqual(dai.StereoDepthProperties().rectificationModel, models.OPENCV)
         self.assertNotEqual(models.BSPLINE, models.OPENCV)
+        self.assertIs(models, dai.RectificationModel)
+        self.assertIs(dai.node.Rectification.RectificationModel, dai.RectificationModel)
+        self.assertEqual(dai.RectificationProperties().rectificationModel, models.OPENCV)
 
 
 if __name__ == '__main__':

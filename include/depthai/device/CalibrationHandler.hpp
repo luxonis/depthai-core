@@ -530,6 +530,22 @@ class CalibrationHandler {
                                                                         bool keepAspectRatio = true) const;
 
     /**
+     * Get the B-spline lens model of a camera for an image whose intrinsic matrix is intrinsics, for example
+     * ImgTransformation::getIntrinsicMatrix of a frame: the image is a scaled and cropped image of the camera. Needs the
+     * camera's intrinsic matrix in the calibration; throws if it is missing.
+     *
+     * @param cameraId Camera to look up
+     * @param intrinsics 3x3 intrinsic matrix of the image
+     * @param width Width of the image
+     * @param height Height of the image
+     * @return The B-spline lens model of the camera in the image, if one is set
+     */
+    std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId,
+                                                                        const std::array<std::array<float, 3>, 3>& intrinsics,
+                                                                        int width,
+                                                                        int height) const;
+
+    /**
      * Remove the B-spline lens model of a camera. The other calibration data is unchanged.
      *
      * @param cameraId Camera whose lens model is removed

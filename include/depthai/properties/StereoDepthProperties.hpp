@@ -2,6 +2,7 @@
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/EepromData.hpp"
+#include "depthai/common/RectificationModel.hpp"
 #include "depthai/common/optional.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
 #include "depthai/properties/Properties.hpp"
@@ -195,9 +196,9 @@ struct StereoDepthProperties : PropertiesSerializable<Properties, StereoDepthPro
      */
     std::optional<float> alphaScaling;
 
-    enum class RectificationModel { OPENCV = 0, BSPLINE = 1 };
+    using RectificationModel = dai::RectificationModel;
     /**
-     * Lens model used for rectification. OPENCV rectifies with the OpenCV distortion model of the calibration, even when a B-spline calibration is stored.
+     * Lens model used for rectification
      */
     RectificationModel rectificationModel = RectificationModel::OPENCV;
 

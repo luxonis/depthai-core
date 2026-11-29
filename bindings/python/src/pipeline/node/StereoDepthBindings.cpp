@@ -20,9 +20,7 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    py::enum_<StereoDepth::RectificationModel>(stereoDepth, "RectificationModel")
-        .value("OPENCV", StereoDepth::RectificationModel::OPENCV)
-        .value("BSPLINE", StereoDepth::RectificationModel::BSPLINE);
+    stereoDepth.attr("RectificationModel") = m.attr("RectificationModel");
     rectificationMesh
         .def_readwrite("meshLeftUri", &StereoDepthProperties::RectificationMesh::meshLeftUri, DOC(dai, StereoDepthProperties, RectificationMesh, meshLeftUri))
         .def_readwrite(

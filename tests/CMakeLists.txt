@@ -1143,6 +1143,9 @@ dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 dai_add_test(bspline_calibration_test src/onhost_tests/bspline_calibration_test.cpp)
 dai_set_test_labels(bspline_calibration_test onhost ci)
 
+dai_add_test(rectification_bspline_test src/onhost_tests/rectification_bspline_test.cpp)
+dai_set_test_labels(rectification_bspline_test onhost ci)
+
 # RVC4 firmware B-spline calibration store (POSIX), on a temporary directory.
 if(NOT WIN32)
     dai_add_test(bspline_calibration_store_test src/onhost_tests/bspline_calibration_store_test.cpp)

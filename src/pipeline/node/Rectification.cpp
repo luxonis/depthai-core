@@ -2,12 +2,14 @@
 
 #include <array>
 #include <chrono>
+#include <string>
 #include <vector>
 
 #include "common/Extrinsics.hpp"
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/BsplineUtils.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/matrixOps.hpp"
 
@@ -72,6 +74,31 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1,
     R2.convertTo(cv_R2, CV_32FC1);
 
     return std::make_pair(cv_R1, cv_R2);
+}
+
+void bsplineRectifyMap(const BsplineCameraCalibration& lens, const cv::Mat& rotation, const cv::Mat& targetK, cv::Size size, cv::Mat& mapX, cv::Mat& mapY) {
+    cv::Mat rotation64, targetK64;
+    rotation.convertTo(rotation64, CV_64F);
+    targetK.convertTo(targetK64, CV_64F);
+    const cv::Matx33d rectifiedToRaw = cv::Matx33d(cv::Mat((targetK64 * rotation64).inv()));
+    mapX.create(size, CV_32FC1);
+    mapY.create(size, CV_32FC1);
+    for(int y = 0; y < size.height; ++y) {
+        for(int x = 0; x < size.width; ++x) {
+            const cv::Vec3d ray = rectifiedToRaw * cv::Vec3d(x, y, 1);
+            const auto pixel = utility::projectBspline(lens, {{ray[0], ray[1], ray[2]}});
+            mapX.at<float>(y, x) = static_cast<float>(pixel[0]);
+            mapY.at<float>(y, x) = static_cast<float>(pixel[1]);
+        }
+    }
+}
+
+BsplineCameraCalibration inputLens(const CalibrationHandler& calibration, const ImgFrame& frame) {
+    const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
+    const auto lens = calibration.getBsplineCameraCalibration(
+        socket, frame.transformation.getIntrinsicMatrix(), static_cast<int>(frame.getWidth()), static_cast<int>(frame.getHeight()));
+    if(!lens) throw std::runtime_error("BSPLINE rectification selected but camera " + std::to_string(static_cast<int>(socket)) + " has no B-spline lens model");
+    return *lens;
 }
 
 std::string matToString(const cv::Mat& mat) {
@@ -215,22 +242,45 @@ void Rectification::run() {
             output1Extrinsics.rotationMatrix = applyRectificationMatrix(output1Extrinsics, cv_R1);
             output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, cv_R2);
 
-            cv::initUndistortRectifyMap(cv_M1,
-                                        cv_d1,
-                                        cv_R1,
-                                        cv_targetCameraMatrix1,
-                                        cv::Size(output1FrameWidth, output1FrameHeight),
-                                        CV_32FC1,
-                                        cv_rectificationMap1X,
-                                        cv_rectificationMap1Y);
-            cv::initUndistortRectifyMap(cv_M2,
-                                        cv_d2,
-                                        cv_R2,
-                                        cv_targetCameraMatrix2,
-                                        cv::Size(output2FrameWidth, output2FrameHeight),
-                                        CV_32FC1,
-                                        cv_rectificationMap2X,
-                                        cv_rectificationMap2Y);
+            if(properties.enableRectification && properties.rectificationModel == RectificationModel::BSPLINE) {
+                const auto calibration = [&] {
+                    auto pipeline = getParentPipeline();
+                    if(pipeline.isCalibrationDataAvailable()) return pipeline.getCalibrationData();
+    #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+                    if(device) return device->getCalibration();
+    #endif
+                    throw std::runtime_error("BSPLINE rectification needs the calibration of the pipeline or device");
+                }();
+                bsplineRectifyMap(inputLens(calibration, *input1Frame),
+                                  cv_R1,
+                                  cv_targetCameraMatrix1,
+                                  cv::Size(output1FrameWidth, output1FrameHeight),
+                                  cv_rectificationMap1X,
+                                  cv_rectificationMap1Y);
+                bsplineRectifyMap(inputLens(calibration, *input2Frame),
+                                  cv_R2,
+                                  cv_targetCameraMatrix2,
+                                  cv::Size(output2FrameWidth, output2FrameHeight),
+                                  cv_rectificationMap2X,
+                                  cv_rectificationMap2Y);
+            } else {
+                cv::initUndistortRectifyMap(cv_M1,
+                                            cv_d1,
+                                            cv_R1,
+                                            cv_targetCameraMatrix1,
+                                            cv::Size(output1FrameWidth, output1FrameHeight),
+                                            CV_32FC1,
+                                            cv_rectificationMap1X,
+                                            cv_rectificationMap1Y);
+                cv::initUndistortRectifyMap(cv_M2,
+                                            cv_d2,
+                                            cv_R2,
+                                            cv_targetCameraMatrix2,
+                                            cv::Size(output2FrameWidth, output2FrameHeight),
+                                            CV_32FC1,
+                                            cv_rectificationMap2X,
+                                            cv_rectificationMap2Y);
+            }
 
             output1ImgTransformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, output1FrameWidth, output1FrameHeight);
             output2ImgTransformation = createRectifiedImgTransformation(output2Extrinsics, cv_targetCameraMatrix2, output2FrameWidth, output2FrameHeight);
