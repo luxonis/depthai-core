@@ -124,15 +124,8 @@ class FsyncController {
 
     void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT: SLAVE if M8 connected
 
-    /**
-     * Apply AUTO_DETECT unless a role is already applied. Called when a pipeline starts,
-     * so the STM stays in CONFIG 0 with the FSYNC pin free until the host needs a role.
-     */
-    void applyPendingRole();
+    void applyPendingRole();  // Called when a pipeline starts, so the STM stays in CONFIG 0 with the FSYNC pin free until then
 
-    /**
-     * The applied role and the outcome of its SET_INFO, std::nullopt before a role is applied.
-     */
     std::optional<RoleState> getRoleState() const;
 
     void addFsyncConsumer(dai::CameraBoardSocket socket);
@@ -156,9 +149,6 @@ class FsyncController {
     FsyncControllerLed dotProjector;
     FsyncControllerLed floodLight;
 
-    /**
-     * The applied role. Before a role is applied, the role AUTO_DETECT would choose, read without writing to the STM.
-     */
     dai::ExternalFrameSyncRole getExternalFrameSyncRole() const;
 
     bool isExternalFrameSyncSignalPresent();

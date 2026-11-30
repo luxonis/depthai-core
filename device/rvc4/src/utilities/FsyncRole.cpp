@@ -45,7 +45,7 @@ bool externalRoleForced(const RoleState& state) {
 }
 
 std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound, std::optional<uint32_t> config) {
-    if(!linked || config != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {
+    if(!linked || config != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // An I2C error can fail SET_INFO after the STM took CONFIG 1 or 2
         return std::nullopt;
     }
     switch(err) {
@@ -53,8 +53,7 @@ std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound,
             return PinProblem::Busy;
         case EAGAIN:
             return PinProblem::ConnectorNotReady;
-        case EIO:
-            // With the connector bound, EIO means the STM kept another CONFIG
+        case EIO:  // With the connector bound, EIO means the STM kept another CONFIG
             return bound ? std::nullopt : std::optional<PinProblem>(PinProblem::ConnectorFailed);
         default:
             return std::nullopt;

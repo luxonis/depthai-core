@@ -23,14 +23,12 @@ std::optional<std::string> readDeviceTreeString(const std::filesystem::path& pro
         return std::nullopt;
     }
     std::string value{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    // Device tree strings end with a NUL
-    return std::string(value.c_str());
+    return std::string(value.c_str());  // Device tree strings end with a NUL
 }
 
-// A kernel string that fills its whole array has no NUL
 template <std::size_t N>
 std::string fixedString(const char (&chars)[N]) {
-    return std::string(chars, strnlen(chars, N));
+    return std::string(chars, strnlen(chars, N));  // A kernel string that fills its whole array has no NUL
 }
 
 struct FileDescriptor {
@@ -153,8 +151,7 @@ std::string lineConsumer(const GpioLineRef& line) {
             return "";
         }
         std::string consumer = fixedString(lineInfo.consumer);
-        // gpiolib names the consumer of a request that gave none "?"
-        return consumer == "?" ? "" : consumer;
+        return consumer == "?" ? "" : consumer;  // gpiolib names the consumer of a request that gave none "?"
     }
     return "";
 }
@@ -171,8 +168,7 @@ gate::PinUnavailable busyFsyncPin(const std::vector<Pin>& pins) {
     } else if(const auto* kernel = std::get_if<KernelOwner>(&pin->state.owner)) {
         busy.holder = gate::KernelHolder{kernel->name};
     } else if(pin->state.lineRequested) {
-        // The connector's gpiochip names each line aux-<label>
-        busy.holder = gate::LineHolder{"aux-" + pin->label, pin->gpio ? lineConsumer(*pin->gpio) : ""};
+        busy.holder = gate::LineHolder{"aux-" + pin->label, pin->gpio ? lineConsumer(*pin->gpio) : ""};  // The connector names its lines aux-<label>
     }
     return busy;
 }

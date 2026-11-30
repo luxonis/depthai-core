@@ -16,8 +16,10 @@ enum class ExternalFrameSyncRole : int32_t {
 
     SLAVE,
 
-    // On-board frame sync only.
-    // The device neither drives nor follows the external FSYNC pin and leaves it free.
+    /**
+     * On-board frame sync only.
+     * The device neither drives nor follows the external FSYNC pin and leaves it free.
+     */
     STANDALONE,
 };
 

@@ -239,8 +239,7 @@ SetInfoResult FsyncController::writeConfig(uint32_t configReg) {
     infoData.config_reg = configReg;
     if(ioctl(stmFd, SET_INFO, &infoData) != 0) {
         int err = errno;
-        // CONFIG 0 never asks the aux connector for the FSYNC pin
-        if(configReg != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {
+        if(configReg != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // CONFIG 0 never asks the aux connector for the FSYNC pin
             bool linked = aux::fsyncLinkedToConnector();
             if(auto problem = classifySetInfoError(err, linked, linked && aux::connectorBound(), readConfig(stmFd))) {
                 return *problem == PinProblem::Busy ? describeBusyPin() : PinUnavailable{*problem};
