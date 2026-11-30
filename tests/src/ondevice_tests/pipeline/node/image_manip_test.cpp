@@ -352,6 +352,42 @@ void testManipDynamic(bool runSyncOnHost, bool reuiseImage) {
     }
 }
 
+TEST_CASE("ImageManip colormap on a non-square GRAY8 frame matches OpenCV", "[imagemanip][colormap][rvc4]") {
+    const auto backend = GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::AUTO);
+    const auto colormap = GENERATE(dai::Colormap::JET, dai::Colormap::TURBO);
+    CAPTURE(backend, colormap);
+    constexpr int width = 640, height = 400;
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 runs the shared colormap implementation");
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(backend);
+    manip->initialConfig->setColormap(colormap);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::Mat gray(height, width, CV_8UC1);
+    cv::RNG rng(7061);
+    rng.fill(gray, cv::RNG::UNIFORM, 0, 256);
+    cv::Mat expected;
+    cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
+    for(int i = 0; i < 3; ++i) {
+        CAPTURE(i);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setCvFrame(gray, dai::ImgFrame::Type::GRAY8);
+        input->setSequenceNum(i);
+        inputQueue->send(input);
+        bool timedOut = false;
+        auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::RGB888i);
+        REQUIRE(output->getWidth() == width);
+        REQUIRE(output->getHeight() == height);
+        REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("Sync node runs on device") {
     testManipBasic(false);
 }

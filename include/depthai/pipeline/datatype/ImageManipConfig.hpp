@@ -538,7 +538,8 @@ class ImageManipConfig : public Buffer {
      */
     ImageManipConfig& setOutputCenter(bool c = true);
     /**
-     * Sets the colormap to be applied to a grayscale image
+     * Sets the colormap to be applied to a GRAY8 or RAW8 image.
+     * Other input types, for example RAW16 depth or disparity, get no colormap.
      * @param colormap Colormap type to be applied
      */
     ImageManipConfig& setColormap(Colormap colormap);

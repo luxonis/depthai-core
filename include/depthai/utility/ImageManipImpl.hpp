@@ -741,7 +741,7 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const ImageManipOpsBase<Container>& newBase, ImgFrame::Type outType, FrameSpecs srcFrameSpecs, ImgFrame::Type inFrameType) {
     const auto newCfgStr = newBase.str();
     if(outType == ImgFrame::Type::NONE) {
-        if(base.colormap != Colormap::NONE)
+        if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType))
             outType = VALID_TYPE_COLOR;
         else
             outType = inFrameType;
@@ -768,7 +768,7 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     srcSpecs = srcFrameSpecs;
 
     if(!isSingleChannelu8(inType) && base.colormap != Colormap::NONE) {
-        if(logger) logger->warn("ImageManip | Colormap can only be applied to single channel images, ignoring colormap");
+        if(logger) logger->warn("ImageManip | Colormap can only be applied to GRAY8 and RAW8 images, ignoring colormap");
         base.colormap = Colormap::NONE;
     }
 
@@ -881,8 +881,8 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
-            cv::Mat gray(base.outputWidth, base.outputHeight, CV_8UC1, colormapSrc, colormapSrcStride);
-            cv::Mat color(base.outputWidth, base.outputHeight, CV_8UC3, colormapDst, colormapDstStride);
+            cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
+            cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
             cv::ColormapTypes cvColormap = cv::COLORMAP_JET;
             switch(base.colormap) {  // TODO(asahtik): set correct stereo colormaps
                 case Colormap::TURBO:
@@ -895,6 +895,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                     break;
             }
             cv::applyColorMap(gray, color, cvColormap);
+            cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
         }
         if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
             clrChange.apply(warpedFrame, dst);
