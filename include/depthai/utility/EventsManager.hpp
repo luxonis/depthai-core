@@ -9,7 +9,6 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
@@ -160,9 +159,10 @@ class EventsManager {
     void setVerifySsl(bool verifySsl);
     /**
      * Set the cache directory for storing cached data. By default, the cache directory is set to /internal/private.
-     * When uploadCachedOnStart is false, the snaps and events that are already cached in this directory are deleted the first time
-     * this EventsManager uses the directory. The data that this EventsManager caches is kept, also when the directory is set again.
-     * Other files in the directory are not changed.
+     * When uploadCachedOnStart is false, the snaps and events in this directory that this EventsManager did not cache (for example the
+     * data of an earlier run) are deleted before the next use of the directory. The data that this EventsManager caches is kept.
+     * Other files in the directory are not changed. Two EventsManager objects or processes that use one cache directory can delete
+     * the cached data of each other.
      * @param cacheDir Cache directory
      * @return void
      */
@@ -219,7 +219,8 @@ class EventsManager {
     std::string cacheDir;
     bool cacheIfCannotSend;
     bool uploadCachedOnStart;
-    std::unordered_set<std::string> clearedCacheDirs;
+    std::string cacheEntryId;
+    bool clearCacheBeforeNextUse;
     std::unique_ptr<std::thread> uploadThread;
     std::mutex eventBufferMutex;
     std::mutex snapBufferMutex;

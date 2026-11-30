@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -106,16 +107,9 @@ std::string fromPathComponent(const std::string& component) {
     return text;
 }
 
-std::string cacheDirKey(const std::filesystem::path& directory) {
-    std::error_code ec;
-    auto key = std::filesystem::weakly_canonical(directory, ec);
-    if(ec) {
-        key = directory.lexically_normal();
-    }
-    if(!key.has_filename() && key.has_relative_path()) {
-        key = key.parent_path();
-    }
-    return key.string();
+std::string makeCacheEntryId() {
+    std::random_device device;
+    return fmt::format("{:08x}{:08x}", device(), device());
 }
 
 void removeCacheEntry(const std::filesystem::path& entry) {
@@ -327,6 +321,8 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
       cacheDir("/internal/private"),
       cacheIfCannotSend(false),
       uploadCachedOnStart(uploadCachedOnStart),
+      cacheEntryId(makeCacheEntryId()),
+      clearCacheBeforeNextUse(!uploadCachedOnStart),
       stopUploadThread(false),
       configurationLimitsFetched(false),
       connectionEstablished(false),
@@ -1002,10 +998,11 @@ void EventsManager::cacheEvents() {
     logger::info("Caching events");
     const auto inputPath = getCacheDir();
     for(const auto& eventData : eventBuffer) {
-        std::filesystem::path path = inputPath / (fmt::format("event_{}_{}", toPathComponent(eventData->event->name()), eventData->event->created_at()));
+        const auto name = fmt::format("event_{}_{}_{}", cacheEntryId, toPathComponent(eventData->event->name()), eventData->event->created_at());
+        std::filesystem::path path = inputPath / name;
         std::error_code ec;
         for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path = inputPath / (fmt::format("event_{}_{}_{}", toPathComponent(eventData->event->name()), eventData->event->created_at(), i));
+            path = inputPath / fmt::format("{}_{}", name, i);
         }
         logger::info("Caching event to {}", path.string());
         std::filesystem::create_directories(path, ec);
@@ -1023,13 +1020,11 @@ void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSn
     logger::info("Caching snapData");
     const auto inputPath = getCacheDir();
     for(const auto& snap : inputSnapBatch) {
-        std::filesystem::path path =
-            inputPath / ("snap_" + toPathComponent(snap->eventData->event->name()) + "_" + std::to_string(snap->eventData->event->created_at()));
+        const auto name = fmt::format("snap_{}_{}_{}", cacheEntryId, toPathComponent(snap->eventData->event->name()), snap->eventData->event->created_at());
+        std::filesystem::path path = inputPath / name;
         std::error_code ec;
         for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path = inputPath
-                   / ("snap_" + toPathComponent(snap->eventData->event->name()) + "_" + std::to_string(snap->eventData->event->created_at()) + "_"
-                      + std::to_string(i));
+            path = inputPath / fmt::format("{}_{}", name, i);
         }
         logger::info("Caching snap to {}", path.string());
         std::filesystem::create_directories(path, ec);
@@ -1121,7 +1116,8 @@ void EventsManager::clearCachedData(const std::filesystem::path& directory) {
     std::vector<std::filesystem::path> entries;
     std::error_code ec;
     for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
-        if(isCacheEntry(*it, "snap_", "snap.pb") || isCacheEntry(*it, "event_", "event.pb")) {
+        if((isCacheEntry(*it, "snap_", "snap.pb") && !isCacheEntry(*it, "snap_" + cacheEntryId + "_", "snap.pb"))
+           || (isCacheEntry(*it, "event_", "event.pb") && !isCacheEntry(*it, "event_" + cacheEntryId + "_", "event.pb"))) {
             entries.push_back(it->path());
         }
     }
@@ -1135,7 +1131,8 @@ void EventsManager::clearCachedData(const std::filesystem::path& directory) {
 
 std::filesystem::path EventsManager::getCacheDir() {
     std::lock_guard<std::mutex> lock(cacheDirMutex);
-    if(!uploadCachedOnStart && clearedCacheDirs.insert(cacheDirKey(cacheDir)).second) {
+    if(clearCacheBeforeNextUse) {
+        clearCacheBeforeNextUse = false;
         clearCachedData(cacheDir);
     }
     return cacheDir;
@@ -1144,6 +1141,7 @@ std::filesystem::path EventsManager::getCacheDir() {
 void EventsManager::setCacheDir(const std::string& cacheDir) {
     std::lock_guard<std::mutex> lock(cacheDirMutex);
     this->cacheDir = cacheDir;
+    clearCacheBeforeNextUse = !uploadCachedOnStart;
 }
 
 void EventsManager::setLogResponse(bool logResponse) {
