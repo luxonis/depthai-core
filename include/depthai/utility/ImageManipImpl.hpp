@@ -108,7 +108,6 @@ void loop(N& node,
                 }
             }
 
-            // if has new config, parse and check if any changes
             if(hasConfig) {
                 config = *pConfig;
             }
@@ -120,7 +119,6 @@ void loop(N& node,
 
         auto outputSize = build(config, *inImage);
 
-        // Check the output image size requirements, and check whether pool has the size required
         if(outputSize == 0) {
             auto tProcessed = steady_clock::now();
             node.out.send(inImage);
@@ -359,7 +357,7 @@ class Warp {
     Warp(std::shared_ptr<spdlog::async_logger> logger) : logger(logger) {}
     virtual ~Warp() = default;
 
-    virtual void init(ImageManipProperties& /* properties */) {}
+    virtual void init(ImageManipProperties&) {}
     virtual void build(const FrameSpecs srcFrameSpecs,
                        const FrameSpecs dstFrameSpecs,
                        const ImgFrame::Type type,
@@ -534,6 +532,8 @@ class ImageManipOperations {
         return outputFrameType;
     }
     std::vector<RotatedRect> getSrcCrops() const;
+    /// Source crops mapped to sensor pixels through `input`, the transformation of the input frame
+    std::vector<RotatedRect> getSrcCrops(const ImgTransformation& input) const;
     std::array<std::array<float, 3>, 3> getMatrix() const;
     bool undistortEnabled() const {
         return warpEngine.enableUndistort;
@@ -896,9 +896,6 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             }
             cv::applyColorMap(gray, color, cvColormap);
         }
-        // Change color(format) if outputFrameType is not None / the same as the current frame type and not (frame type is single channel + colormap is
-        // applied
-        // + output frame type is RGBi)
         if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
             clrChange.apply(warpedFrame, dst);
         }
@@ -1014,7 +1011,7 @@ size_t ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::ge
             break;
         case ImgFrame::Type::YUV420p:
             size = getOutputPlaneSize(2);
-            // Fallthrough
+            [[fallthrough]];
         case ImgFrame::Type::NV12:
             size += getOutputPlaneSize(0) + getOutputPlaneSize(1);
             break;
@@ -1063,6 +1060,15 @@ std::vector<RotatedRect> ImageManipOperations<ImageManipData, ColorChangeBackend
     for(const auto& corners : srcCorners) {
         auto rect = getOuterRotatedRect({corners[0], corners[1], corners[2], corners[3]});
         crops.push_back(rect);
+    }
+    return crops;
+}
+
+template <typename ImageManipData, typename ColorChangeBackend, typename WarpBackend>
+std::vector<RotatedRect> ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::getSrcCrops(const ImgTransformation& input) const {
+    auto crops = getSrcCrops();
+    for(auto& crop : crops) {
+        crop = input.invTransformRect(crop);
     }
     return crops;
 }
