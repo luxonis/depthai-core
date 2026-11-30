@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -53,6 +55,29 @@ std::vector<uint8_t> makeTar(const std::vector<TarFile>& files) {
 
     tar.resize(used);
     return tar;
+}
+
+void setFirstEntrySize(std::vector<uint8_t>& tar, uint64_t size) {
+    constexpr size_t HEADER_SIZE = 512;
+    constexpr size_t SIZE_OFFSET = 124;
+    constexpr size_t SIZE_LENGTH = 12;
+    constexpr size_t CHECKSUM_OFFSET = 148;
+    constexpr size_t CHECKSUM_LENGTH = 8;
+    REQUIRE(tar.size() >= HEADER_SIZE);
+
+    char sizeField[SIZE_LENGTH + 1] = {};
+    std::snprintf(sizeField, sizeof(sizeField), "%011llo", static_cast<unsigned long long>(size));
+    std::copy(sizeField, sizeField + SIZE_LENGTH, tar.begin() + SIZE_OFFSET);
+
+    std::fill(tar.begin() + CHECKSUM_OFFSET, tar.begin() + CHECKSUM_OFFSET + CHECKSUM_LENGTH, static_cast<uint8_t>(' '));
+    unsigned int checksum = 0;
+    for(size_t i = 0; i < HEADER_SIZE; ++i) {
+        checksum += tar[i];
+    }
+    char checksumField[CHECKSUM_LENGTH] = {};
+    std::snprintf(checksumField, sizeof(checksumField), "%06o", checksum);
+    checksumField[CHECKSUM_LENGTH - 1] = ' ';
+    std::copy(checksumField, checksumField + CHECKSUM_LENGTH, tar.begin() + CHECKSUM_OFFSET);
 }
 
 }  // namespace
@@ -111,4 +136,15 @@ TEST_CASE("readEntry reads an entry of unknown size") {
     std::vector<uint8_t> out;
     archive.readEntry(entry, out);
     REQUIRE(out == payload);
+}
+
+TEST_CASE("readEntry does not allocate an entry size that the archive does not hold") {
+    constexpr uint64_t SIZE_IN_HEADER = 1024ULL * 1024 * 1024;
+    auto tar = makeTar({{"file.bin", makePayload(1000)}});
+    setFirstEntrySize(tar, SIZE_IN_HEADER);
+
+    dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+    std::vector<uint8_t> out;
+    REQUIRE_THROWS_WITH(archive.readEntry("file.bin", out), Catch::Matchers::ContainsSubstring("Errors occurred when reading from archive"));
+    REQUIRE(out.capacity() < SIZE_IN_HEADER);
 }

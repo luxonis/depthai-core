@@ -1,5 +1,6 @@
 #include "ArchiveUtil.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -210,12 +211,20 @@ void ArchiveUtil::readEntry(struct archive_entry* entry, std::vector<uint8_t>& o
 
     const auto entrySize = archive_entry_size_is_set(entry) != 0 ? archive_entry_size(entry) : 0;
     if(entrySize > 0) {
-        out.resize(static_cast<size_t>(entrySize));
+        constexpr size_t MAX_ALLOCATION_FROM_ENTRY_HEADER = 256 * 1024 * 1024;
+        const auto size = static_cast<size_t>(entrySize);
+        size_t allocation = std::min(size, MAX_ALLOCATION_FROM_ENTRY_HEADER);
         size_t filled = 0;
-        while(filled < out.size()) {
-            const auto bytesRead = readData(out.data() + filled, out.size() - filled);
-            if(bytesRead == 0) break;
-            filled += bytesRead;
+        while(true) {
+            out.reserve(allocation);
+            out.resize(allocation);
+            while(filled < out.size()) {
+                const auto bytesRead = readData(out.data() + filled, out.size() - filled);
+                if(bytesRead == 0) break;
+                filled += bytesRead;
+            }
+            if(filled < out.size() || out.size() == size) break;
+            allocation = out.size() > size - out.size() ? size : 2 * out.size();
         }
         out.resize(filled);
     }
