@@ -778,18 +778,22 @@ void Align::refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared
 
 void Align::setupRemappingParameters(std::shared_ptr<Buffer>& inputMsg) {
     auto frameForWarp = extractFrameForWarp(inputMsg);
+    // Non-frame messages do not use the maps, but the new transforms are already stored; leave calibrationSet false so the next frame rebuilds.
+    if(!frameForWarp) return;
 
-    if(frameForWarp) {
-        this->inputFrameType = frameForWarp->getType();
-        updateMaps();
+    if(mapsBuilt) {
+        logger->info("Input or alignTo transformation, frame type or static depth plane changed, updating rectification maps.");
+    }
+    this->inputFrameType = frameForWarp->getType();
+    updateMaps();
 
-        auto [success, msg] = allocatePools(
-            map_x_1.cols, map_x_1.rows, currentAlignToTransformation.getSize().first, currentAlignToTransformation.getSize().second, inputFrameType);
-        if(!success) {
-            throw std::runtime_error(msg);
-        }
+    auto [success, msg] =
+        allocatePools(map_x_1.cols, map_x_1.rows, currentAlignToTransformation.getSize().first, currentAlignToTransformation.getSize().second, inputFrameType);
+    if(!success) {
+        throw std::runtime_error(msg);
     }
 
+    mapsBuilt = true;
     calibrationSet = true;
 }
 

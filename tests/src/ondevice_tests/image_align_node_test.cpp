@@ -283,7 +283,8 @@ TEST_CASE("ImageAlign synthetic 3D point projections on device") {
 TEST_CASE("Align synthetic 3D point projections on host") {
     requireProjectedDepthPoints<dai::node::Align>(true);
 }
-TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on host") {
+namespace {
+void requireAlignRebuildsAfterNonFrameMessage(bool runOnHost) {
     constexpr int width = 160, height = 120;
     const std::array<std::array<float, 3>, 3> k = {{{160, 0, 79.5f}, {0, 160, 59.5f}, {0, 0, 1}}};
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -308,11 +309,12 @@ TEST_CASE("Align rebuilds depth maps after a non-frame message changes the trans
         frame->setData(pixels);
         return frame;
     };
-    const auto expected = alignSyntheticDepth<dai::node::Align>(true, secondSource, targetTransform, pixels);
+    // The reference runs a fresh pipeline on the same placement, so only the map rebuild is under test.
+    const auto expected = alignSyntheticDepth<dai::node::Align>(runOnHost, secondSource, targetTransform, pixels);
 
-    dai::Pipeline pipeline(false);
+    dai::Pipeline pipeline(!runOnHost);
     auto align = pipeline.create<dai::node::Align>();
-    align->setRunOnHost(true);
+    align->setRunOnHost(runOnHost);
     auto sources = align->input.createInputQueue();
     auto targets = align->inputAlignTo.createInputQueue();
     auto outputs = align->outputAligned.createOutputQueue();
@@ -340,6 +342,14 @@ TEST_CASE("Align rebuilds depth maps after a non-frame message changes the trans
     const auto reference = expected->getData();
     REQUIRE(output->getStride() == expected->getStride());
     REQUIRE(std::equal(actual.begin(), actual.end(), reference.begin(), reference.end()));
+}
+}  // namespace
+
+TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on host") {
+    requireAlignRebuildsAfterNonFrameMessage(true);
+}
+TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on device") {
+    requireAlignRebuildsAfterNonFrameMessage(false);
 }
 TEST_CASE("Align synthetic 3D point projections on device") {
     requireProjectedDepthPoints<dai::node::Align>(false);
