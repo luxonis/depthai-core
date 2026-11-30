@@ -267,8 +267,7 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias
         return refuse("pin " + label + " has no function gpio, its functions are " + functions);
     }
 
-    // Pins without a choice keep the board's pull, which PIN_INFO does not always list
-    uint32_t pull = AUX_PULL_DEFAULT;
+    uint32_t pull = AUX_PULL_DEFAULT;  // Pins without a choice keep the board's pull, which PIN_INFO does not always list
     if(bias == gpio::Bias::PullUp && pin->gpioPullCaps != 0) {
         if(!(pin->gpioPullCaps & AUX_PULL_CAP_UP)) {
             return refuse("pin " + label + " has no pull-up as gpio");
