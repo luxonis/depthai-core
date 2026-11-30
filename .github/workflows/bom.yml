@@ -111,14 +111,14 @@ jobs:
       - name: Configure, Build and Test
         run: |
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
-          if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
+          if [[ -n "${{ github.event.inputs.reservation_name }}" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
             RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
           else
             export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-depthai-bom"
             RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
           fi
 
-          if [[ "${{ github.event.inputs.hold_reservation }}" == 'true' ]]; then
+          if [[ "${{ github.event.inputs.hold_reservation }}" == 'true' && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
             HOLD_RESERVATION="--hold-reservation"
           fi
 
