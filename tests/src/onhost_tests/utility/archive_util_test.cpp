@@ -84,8 +84,6 @@ TEST_CASE("readEntry returns the data of each tar entry") {
     }
 }
 
-// The firmware loader threads read entries of tens of megabytes. A buffer that grows is copied and its old block is freed.
-// On Windows, a thread that the process exit terminates in that free leaves the vector with a pointer to released memory.
 TEST_CASE("readEntry reads an entry of known size into one allocation") {
     const auto large = makePayload(3 * 1024 * 1024 + 123);
     const auto tar = makeTar({{"large.bin", large}});

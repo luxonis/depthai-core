@@ -44,7 +44,7 @@ static LPTOP_LEVEL_EXCEPTION_FILTER backwardExceptionFilter = nullptr;
 
 static LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* info) {
     if(isProcessShuttingDown != nullptr && isProcessShuttingDown() != FALSE) {
-        return EXCEPTION_CONTINUE_SEARCH;  // ExitProcess terminated the reporter thread of backward: its filter would wait for it forever
+        return EXCEPTION_CONTINUE_SEARCH;
     }
     return backwardExceptionFilter != nullptr ? backwardExceptionFilter(info) : EXCEPTION_CONTINUE_SEARCH;
 }
