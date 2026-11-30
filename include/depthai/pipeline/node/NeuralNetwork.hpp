@@ -1,6 +1,7 @@
 #pragma once
 
 #include "depthai/capabilities/ImgFrameCapability.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"

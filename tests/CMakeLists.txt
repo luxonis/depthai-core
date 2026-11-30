@@ -643,6 +643,11 @@ if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     dai_set_test_labels(telemetry_exit_test onhost ci nowindows)
 endif()
 
+dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
+target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
+dai_set_test_labels(archive_util_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
@@ -677,6 +682,10 @@ dai_set_test_labels(imgframe_test onhost ci)
 # ToF configuration transport tests
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
+
+#ImageManipConfig tests
+dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
+dai_set_test_labels(image_manip_config_test onhost ci)
 
 #CameraControl tests
 dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_control_test.cpp)
@@ -719,6 +728,12 @@ dai_set_test_labels(model_slug_test onhost ci)
 # GPUStereo node tests
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
+
+# ImageManip colormap on the host node
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
+    dai_set_test_labels(image_manip_colormap_test onhost ci)
+endif()
 
 # Stitching device-node configuration tests (must not require host OpenCV support)
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)

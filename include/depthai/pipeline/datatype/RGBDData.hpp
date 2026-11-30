@@ -6,6 +6,7 @@
 #include "depthai/common/ADatatypeSharedPtrSerialization.hpp"
 #include "depthai/common/optional.hpp"
 #include "depthai/common/variant.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"

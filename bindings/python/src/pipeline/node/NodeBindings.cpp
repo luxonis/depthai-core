@@ -25,9 +25,8 @@
 #include "pybind11/stl_bind.h"
 
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
-thread_local std::stack<bool> pipelineCreateNodeGuards;
 dai::Pipeline* getImplicitPipeline() {
-    if(implicitPipelines.empty()) throw std::runtime_error("No implicit pipeline was found. Use `with Pipeline()` to use one");
+    if(implicitPipelines.empty()) throw std::runtime_error("No pipeline for the host node. Create host nodes with pipeline.create(NodeClass, *args, **kwargs)");
     return implicitPipelines.top();
 }
 void setImplicitPipeline(dai::Pipeline* pipeline) {
@@ -38,18 +37,6 @@ void delImplicitPipeline() {
         implicitPipelines.pop();
     }
 }
-void setCreatingNodeFromPipelineCreate() {
-    pipelineCreateNodeGuards.push(true);
-}
-void delCreatingNodeFromPipelineCreate() {
-    if(!pipelineCreateNodeGuards.empty()) {
-        pipelineCreateNodeGuards.pop();
-    }
-}
-bool isCreatingNodeFromPipelineCreate() {
-    return !pipelineCreateNodeGuards.empty();
-}
-
 std::vector<std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
     pyNodeCreateMap;
 py::handle daiNodeModule;

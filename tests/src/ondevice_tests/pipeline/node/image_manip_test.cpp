@@ -352,6 +352,42 @@ void testManipDynamic(bool runSyncOnHost, bool reuiseImage) {
     }
 }
 
+TEST_CASE("ImageManip colormap on a non-square GRAY8 frame matches OpenCV", "[imagemanip][colormap][rvc4]") {
+    const auto backend = GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::AUTO);
+    const auto colormap = GENERATE(dai::Colormap::JET, dai::Colormap::TURBO);
+    CAPTURE(backend, colormap);
+    constexpr int width = 640, height = 400;
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 runs the shared colormap implementation");
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(backend);
+    manip->initialConfig->setColormap(colormap);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::Mat gray(height, width, CV_8UC1);
+    cv::RNG rng(7061);
+    rng.fill(gray, cv::RNG::UNIFORM, 0, 256);
+    cv::Mat expected;
+    cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
+    for(int i = 0; i < 3; ++i) {
+        CAPTURE(i);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setCvFrame(gray, dai::ImgFrame::Type::GRAY8);
+        input->setSequenceNum(i);
+        inputQueue->send(input);
+        bool timedOut = false;
+        auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::RGB888i);
+        REQUIRE(output->getWidth() == width);
+        REQUIRE(output->getHeight() == height);
+        REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("Sync node runs on device") {
     testManipBasic(false);
 }
@@ -912,4 +948,38 @@ TEST_CASE("ImageManip GRAY8 undistort") {
 
 TEST_CASE("ImageManip RGB888i undistort") {
     runManipTests(dai::ImgFrame::Type::RGB888i, true);
+}
+
+TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[imagemanip][src-crops]") {
+    const bool runOnHost = GENERATE(false, true);
+    const bool undistort = GENERATE(false, true);
+    CAPTURE(runOnHost, undistort);
+    dai::Pipeline pipeline;
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(runOnHost);
+    manip->setMaxOutputFrameSize(640 * 480);
+    auto config = std::make_shared<dai::ImageManipConfig>();
+    config->setOutputSize(640, 480, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+    config->setFrameType(dai::ImgFrame::Type::GRAY8);
+    config->setUndistort(undistort);
+    manip->initialConfig = config;
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    // A half-resolution frame of a 1280x800 sensor, like an ISP-scaled camera output
+    auto input = std::make_shared<dai::ImgFrame>();
+    input->setCvFrame(cv::Mat(400, 640, CV_8UC1, cv::Scalar(128)), dai::ImgFrame::Type::GRAY8);
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{800, 0, 640}, {0, 800, 400}, {0, 0, 1}}};
+    input->transformation =
+        dai::ImgTransformation(1280, 800, intrinsics, dai::CameraModel::Perspective, std::vector<float>{-0.05f, 0.01f, 0, 0, 0}).addScale(0.5f, 0.5f);
+    inputQueue->send(input);
+    auto output = outputQueue->get<dai::ImgFrame>();
+    REQUIRE(output != nullptr);
+
+    // 640x400 letterboxed into 640x480: 40 px bars at the top and the bottom
+    CHECK_FALSE(output->transformation.getDstMaskPt(320, 10));
+    CHECK_FALSE(output->transformation.getDstMaskPt(320, 470));
+    CHECK(output->transformation.getDstMaskPt(320, 240));
+    CHECK(output->transformation.getDstMaskPt(480, 360));
 }
