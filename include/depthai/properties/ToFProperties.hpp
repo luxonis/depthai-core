@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
 #include "depthai/pipeline/datatype/ToFConfig.hpp"
@@ -61,11 +64,27 @@ struct ToFProperties : PropertiesSerializable<Properties, ToFProperties> {
      */
     int numFramesPoolRaw = 3;
 
+    /**
+     * Modulation frequencies of the ToF sensor in Hz, one for each sensor context (1 to 3). Empty: the default
+     * frequencies of the sensor.
+     */
+    std::vector<std::uint32_t> modulationFrequenciesHz;
+
     ~ToFProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT_DECL(
-    ToFProperties, initialConfig, numFramesPool, numShaves, warpHwIds, enableUndistortion, boardSocket, cameraName, imageOrientation, fps, numFramesPoolRaw);
+DEPTHAI_SERIALIZE_EXT_DECL(ToFProperties,
+                           initialConfig,
+                           numFramesPool,
+                           numShaves,
+                           warpHwIds,
+                           enableUndistortion,
+                           boardSocket,
+                           cameraName,
+                           imageOrientation,
+                           fps,
+                           numFramesPoolRaw,
+                           modulationFrequenciesHz);
 
 }  // namespace dai
 

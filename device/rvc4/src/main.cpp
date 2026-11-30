@@ -18,6 +18,7 @@
 #include <typeinfo>
 #include <unordered_map>
 #include <utility>
+#include <thread>
 
 #include "depthai/build/version.hpp"
 
@@ -37,6 +38,9 @@
 
 #include "XLink/XLink.h"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
+#include "pipeline/node/ToF/ToF.hpp"
+#include "pipeline/node/ToF/ToFModulationFrequencies.hpp"
+#include "utilities/ErrorMacros.hpp"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 
@@ -602,6 +606,24 @@ std::function<std::vector<std::tuple<std::string, int, int>>()> getIrDrivers =
     return drivers;
 };
 
+bool restartForToFModulationFrequencies = false;
+
+bool applyToFModulationFrequencies(dai::Pipeline& builtPipeline) {  // True when this process has to restart to run the frequencies of the ToF node
+    std::optional<std::vector<std::uint32_t>> requested;
+    for(const auto& node : builtPipeline.getAllNodes()) {
+        const auto tof = std::dynamic_pointer_cast<dai::gate::ToFBase>(node);
+        if(!tof) continue;
+        if(requested && *requested != tof->properties.modulationFrequenciesHz) {
+            throw std::runtime_error("ToF: all ToF nodes of a pipeline must use the same modulation frequencies");
+        }
+        requested = tof->properties.modulationFrequenciesHz;
+    }
+    if(!requested) return false;  // Without a ToF node the frequencies stay as they are
+    const bool restart = dai::gate::tof::applyModulationFrequencies(*requested);
+    if(restart) DAI_INFO("ToF: sensor module set to the modulation frequencies {} MHz", dai::gate::tof::frequenciesToString(*requested));
+    return restart;
+}
+
 std::function<std::tuple<bool, std::string>()> buildPipeline = []() -> std::tuple<bool, std::string> {
     using namespace std::chrono_literals;
     using namespace std::chrono;
@@ -617,6 +639,7 @@ std::function<std::tuple<bool, std::string>()> buildPipeline = []() -> std::tupl
         pipelineBuilder.build(pipelineSchema, pipeline);
         parseAssetsToAssetManager(pipeline, assets);
         spdlog::info("Time taken to build the pipeline: {}ms", duration_cast<milliseconds>(steady_clock::now() - t1).count());
+        restartForToFModulationFrequencies = applyToFModulationFrequencies(pipeline);
     } catch(const std::exception& ex) {
         return {false, ex.what()};
     }
@@ -629,7 +652,18 @@ std::function<void(void)> crashDevice = []() {  // Only for crash dump tests: in
     std::cout << "My nullpointer point to" << *p << std::endl;
 };
 
-std::function<void(void)> startPipeline = []() { pipelineBuilder.start(pipeline); };
+std::function<void(void)> startPipeline = []() {
+    if(restartForToFModulationFrequencies) {  // Exit after the reply: the host reconnects, and the new process loads the sensor module
+        DAI_WARN("ToF: restarting the device process to load the new modulation frequencies; the host reconnects");
+        std::thread([]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            spdlog::default_logger()->flush();
+            std::_Exit(0);
+        }).detach();
+        return;
+    }
+    pipelineBuilder.start(pipeline);
+};
 
 std::function<void(std::uint32_t, std::uint32_t)> setAssetStorage = [](std::uint32_t storageAddress, std::uint32_t size) {
     printf("TODO - implement set asset storage\n");

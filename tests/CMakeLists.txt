@@ -677,6 +677,10 @@ dai_set_test_labels(imgframe_test onhost ci)
 # ToF configuration transport tests
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
+dai_add_test(tof_modulation_frequencies_test src/ondevice_tests/tof_modulation_frequencies_test.cpp)
+dai_set_test_labels(tof_modulation_frequencies_test ondevice rvc4)
+dai_add_test(tof_properties_test src/onhost_tests/tof_properties_test.cpp)
+dai_set_test_labels(tof_properties_test onhost ci)
 
 #CameraControl tests
 dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_control_test.cpp)

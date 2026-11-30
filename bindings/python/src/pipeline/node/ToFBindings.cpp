@@ -28,7 +28,8 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
         .def_readwrite("numFramesPool", &ToFProperties::numFramesPool, DOC(dai, ToFProperties, numFramesPool))
         .def_readwrite("numShaves", &ToFProperties::numShaves, DOC(dai, ToFProperties, numShaves))
         .def_readwrite("warpHwIds", &ToFProperties::warpHwIds, DOC(dai, ToFProperties, warpHwIds))
-        .def_readwrite("enableUndistortion", &ToFProperties::enableUndistortion, DOC(dai, ToFProperties, enableUndistortion));
+        .def_readwrite("enableUndistortion", &ToFProperties::enableUndistortion, DOC(dai, ToFProperties, enableUndistortion))
+        .def_readwrite("modulationFrequenciesHz", &ToFProperties::modulationFrequenciesHz, DOC(dai, ToFProperties, modulationFrequenciesHz));
 
     tofBase.def_readonly("inputConfig", &ToFBase::inputConfig, DOC(dai, node, ToFBase, inputConfig), DOC(dai, node, ToFBase, inputConfig))
         .def_readonly("depth", &ToFBase::depth, DOC(dai, node, ToFBase, depth), DOC(dai, node, ToFBase, depth))
@@ -44,6 +45,14 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
              "profile"_a = ToFConfig::Profile::MID_RANGE,
              "fps"_a = std::nullopt,
              DOC(dai, node, ToFBase, build))
+        .def("build",
+             py::overload_cast<CameraBoardSocket, ToFConfig::Profile, std::optional<float>, const std::vector<float>&>(&ToFBase::build),
+             "boardSocket"_a = CameraBoardSocket::AUTO,
+             "profile"_a = ToFConfig::Profile::MID_RANGE,
+             "fps"_a = std::nullopt,
+             "modulationFrequenciesMHz"_a,
+             DOC(dai, node, ToFBase, build, 2))
+        .def("getModulationFrequencies", &ToFBase::getModulationFrequencies, DOC(dai, node, ToFBase, getModulationFrequencies))
         .def("setOutputUndistortion", &ToFBase::setOutputUndistortion, "enable"_a, DOC(dai, node, ToFBase, setOutputUndistortion))
         .def("getBoardSocket", &ToFBase::getBoardSocket, DOC(dai, node, ToFBase, getBoardSocket));
 
@@ -62,6 +71,13 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
              "boardSocket"_a = CameraBoardSocket::AUTO,
              "profile"_a = ToFConfig::Profile::MID_RANGE,
              "fps"_a = std::nullopt)
+        .def("build",
+             py::overload_cast<CameraBoardSocket, ToFConfig::Profile, std::optional<float>, const std::vector<float>&>(&ToF::build),
+             "boardSocket"_a = CameraBoardSocket::AUTO,
+             "profile"_a = ToFConfig::Profile::MID_RANGE,
+             "fps"_a = std::nullopt,
+             "modulationFrequenciesMHz"_a,
+             DOC(dai, node, ToF, build, 3))
         .def("setOutputUndistortion", &ToF::setOutputUndistortion, "enable"_a, DOC(dai, node, ToF, setOutputUndistortion))
         .def("getInitialConfig", [&](const ToF& self) { return *self.tofBaseNode.initialConfig; })
         .def("setInitialConfig", [&](ToF& self, ToFConfig& config) { self.tofBaseNode.initialConfig = std::make_shared<ToFConfig>(config); });
