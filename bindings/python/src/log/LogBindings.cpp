@@ -64,11 +64,11 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
     }
 
     void stop() {
-        std::deque<Item> discarded;
+        std::deque<Item> pending;
         {
             std::unique_lock<std::mutex> l(mtx);
             stopping = true;
-            discarded.swap(queue);
+            pending.swap(queue);
         }
         wake.notify_all();
         callEnded.notify_all();
@@ -76,7 +76,8 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
             py::gil_scoped_release release;
             thread.join();
         }
-        discarded.clear();
+        for(auto& item : pending) call(item);
+        pending.clear();
         freeGarbage();
     }
 
@@ -119,6 +120,25 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
         for(auto* callback : toFree) delete callback;
     }
 
+    void call(Item& item) {
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            if(item.first->removed) return;
+            running = item.first.get();
+        }
+        try {
+            item.first->function(std::move(item.second));
+        } catch(py::error_already_set& e) {
+            e.discard_as_unraisable("depthai log callback");
+        } catch(...) {
+        }
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            running = nullptr;
+        }
+        callEnded.notify_all();
+    }
+
     void run() {
         onDispatcherThread = true;
         py::gil_scoped_acquire gil;
@@ -132,25 +152,7 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
                 items.swap(queue);
             }
             freeGarbage();
-            for(auto& item : items) {
-                {
-                    std::unique_lock<std::mutex> l(mtx);
-                    if(stopping) break;
-                    if(item.first->removed) continue;
-                    running = item.first.get();
-                }
-                try {
-                    item.first->function(std::move(item.second));
-                } catch(py::error_already_set& e) {
-                    e.discard_as_unraisable("depthai log callback");
-                } catch(...) {
-                }
-                {
-                    std::unique_lock<std::mutex> l(mtx);
-                    running = nullptr;
-                }
-                callEnded.notify_all();
-            }
+            for(auto& item : items) call(item);
             items.clear();
         }
     }
