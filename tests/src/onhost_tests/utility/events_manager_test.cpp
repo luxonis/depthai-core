@@ -417,6 +417,37 @@ TEST_CASE("EventsManager uploads the data that it cached in a relative cache dir
     CHECK(server.prepareBatchRequests.load() == 2);
 }
 
+TEST_CASE("EventsManager deletes or uploads the cache entries of an older library version", "[EventsManager]") {
+    auto& server = fakeServer();
+    TempDir dir("events_manager_old_entries");
+    proto::event::Event event;
+    event.set_name("old_event");
+    writeFile(dir.path / "event_old_event_1" / "event.pb", event.SerializeAsString());
+    event.set_name("old_snap");
+    writeFile(dir.path / "snap_old_snap_1" / "snap.pb", event.SerializeAsString());
+    writeFile(dir.path / "snap_old_snap_1" / "image.txt", "old snap");
+
+    SECTION("uploadCachedOnStart is false") {
+        EventsManager eventsManager("test-api-key", false);
+        eventsManager.setCacheDir(dir.path.string());
+        waitForUploadLoop(server);
+        REQUIRE(waitUntil([&]() { return entryNames(dir.path).empty(); }, std::chrono::seconds(5)));
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        CHECK(server.prepareBatchRequests.load() == 0);
+        CHECK(server.eventRequests.load() == 0);
+    }
+    SECTION("uploadCachedOnStart is true") {
+        EventsManager eventsManager("test-api-key", true);
+        eventsManager.setCacheDir(dir.path.string());
+        waitForUploadLoop(server);
+        REQUIRE(waitUntil([&]() { return server.eventRequests.load() == 1 && server.prepareBatchRequests.load() == 1 && entryNames(dir.path).empty(); },
+                          std::chrono::seconds(10)));
+        std::lock_guard<std::mutex> lock(server.namesMutex);
+        CHECK(server.eventNames == std::vector<std::string>{"old_event"});
+        CHECK(server.fileNames == std::vector<std::string>{"image"});
+    }
+}
+
 TEST_CASE("EventsManager waitForPendingUploads waits before the first connection check is done", "[EventsManager]") {
     auto& server = fakeServer();
     TempDir dir("events_manager_wait");
