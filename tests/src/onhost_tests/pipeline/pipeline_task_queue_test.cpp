@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -16,6 +17,8 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr int MESSAGE_COUNT = 200;
+constexpr int DROP_COUNT = 600;  // With 4 nodes, develop aborts in nearly every run
+constexpr int NODE_COUNT = 4;
 
 class CountingNode : public dai::NodeCRTP<dai::node::HostNode, CountingNode> {
    public:
@@ -208,4 +211,42 @@ TEST_CASE("Pipeline task queue: a non-blocking limit drops the oldest tasks") {
     }
     p.processTasks();
     REQUIRE(ran == std::vector<int>{7, 8, 9});
+}
+
+TEST_CASE("Pipeline task queue: dropping the last pipeline reference while a host node adds tasks does not abort") {
+    // The drop must never run ~PipelineImpl on a node thread: it joins that thread, and a self-join aborts the process
+    std::mt19937 rng(1);
+    std::uniform_int_distribution<int> dropDelayUs(200, 1200);
+    for(int i = 0; i < DROP_COUNT; ++i) {
+        std::optional<dai::Pipeline> p(std::in_place, false);
+        std::vector<std::shared_ptr<dai::InputQueue>> queues;
+        for(int n = 0; n < NODE_COUNT; ++n) {
+            auto node = p->create<CountingNode>();
+            node->in.setBlocking(false);
+            node->in.setMaxSize(4);
+            queues.push_back(node->in.createInputQueue(4, false));
+            node->sendProcessingToPipeline(true);
+        }
+        p->start();
+
+        std::atomic<bool> stopSending{false};
+        std::vector<std::thread> senders;
+        for(const auto& queue : queues) {
+            senders.emplace_back([queue, &stopSending]() {
+                try {
+                    while(!stopSending) {
+                        queue->send(std::make_shared<dai::Buffer>());
+                    }
+                } catch(const dai::MessageQueue::QueueException&) {  // The pipeline stopped
+                }
+            });
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(dropDelayUs(rng)));
+        p.reset();
+        stopSending = true;
+        for(auto& sender : senders) {
+            sender.join();
+        }
+    }
+    SUCCEED("no abort in " << DROP_COUNT << " drops");
 }
