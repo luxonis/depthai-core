@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -26,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "LuxonisSidechannel.hpp"
 #include "eeprom.h"
@@ -346,47 +346,44 @@ std::optional<CbaSensorSelection> selectSensorDriverFromCbaEeprom(uint32_t csi, 
     return CbaSensorSelection{bus, *address, std::move(boardConfig->boardConf), *driver};
 }
 
-std::string selectSensorDriversFromCbaEeproms() {
-    const auto busesForCsis = findI2cBusesForCsis();
-    std::string value;
-    for(const auto& [csi, bus] : busesForCsis) {
-        const auto selection = selectSensorDriverFromCbaEeprom(csi, bus, busesForCsis);
-        if(!selection.has_value()) {
-            continue;
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) int lux_sc_client_sensor_select(uint32_t depthai_socket,
+                                                                                  uint32_t csi,
+                                                                                  char* sensor_name,
+                                                                                  size_t sensor_name_size) {
+    try {
+        const auto busesForCsis = findI2cBusesForCsis();
+        const auto bus = busesForCsis.find(csi);
+        if(bus == busesForCsis.end()) {
+            DAI_LOG("Not selecting a sensor driver for CSI{}: it has no I2C bus", csi);
+            return 0;
         }
-        printf("CBA EEPROM csi %u bus %d addr 0x%02x board config %s selects sensor driver %.*s\n",  // Early logs can miss host; stdout lands in gate journal
+        const auto selection = selectSensorDriverFromCbaEeprom(csi, bus->second, busesForCsis);
+        if(!selection.has_value()) {
+            return 0;
+        }
+        if(selection->driver.size() >= sensor_name_size) {
+            DAI_WARN("Sensor driver name {} doesn't fit the {} byte buffer of CamX", selection->driver, sensor_name_size);
+            return 0;
+        }
+        selection->driver.copy(sensor_name, selection->driver.size());
+        sensor_name[selection->driver.size()] = '\0';
+        printf("CBA EEPROM socket %u csi %u bus %d addr 0x%02x board config %s selects sensor driver %s\n",
+               depthai_socket,
                csi,
                selection->bus,
                static_cast<unsigned>(selection->address),
                selection->boardConf.c_str(),
-               static_cast<int>(selection->driver.size()),
-               selection->driver.data());
+               sensor_name);
         fflush(stdout);
-        if(!value.empty()) {
-            value += ',';
-        }
-        value += fmt::format("{}:{}", csi, selection->driver);
-    }
-    return value;
-}
-
-constexpr const char* SENSOR_SELECT_ENV = "LUX_SC_CLIENT_SENSOR_SELECT";  // The camera HAL reads the same name
-
-void setSensorSelectionEnv() {  // The HAL probes sensors in hw_get_module(), so set it before; always set so a parent value never leaks in
-    std::string value;
-    try {
-        value = selectSensorDriversFromCbaEeproms();
+        return 1;
     } catch(const std::exception& e) {
-        DAI_WARN("Not selecting any sensor driver, reading the CBA EEPROMs failed: {}", e.what());
+        DAI_WARN("Not selecting a sensor driver for CSI{}, reading its CBA EEPROM failed: {}", csi, e.what());
+        return 0;
     }
-    if(setenv(SENSOR_SELECT_ENV, value.c_str(), 1) != 0) {
-        DAI_WARN("Couldn't set {}", SENSOR_SELECT_ENV);
-    }
-    printf("%s=%s\n", SENSOR_SELECT_ENV, value.c_str());
-    fflush(stdout);
 }
-
-}  // namespace
+static_assert(std::is_same_v<decltype(&lux_sc_client_sensor_select), lux_sc_client_sensor_select_cb_t>);
 
 camera_module_t* CameraSingleton::initializeCameraModule() {
     camera_module_t* camM{nullptr};
@@ -399,7 +396,6 @@ camera_module_t* CameraSingleton::initializeCameraModule() {
     }
 
     LuxonisSidechannel::earlyInit();
-    setSensorSelectionEnv();
     auto rc = hw_get_module(CAMERA_HARDWARE_MODULE_ID, (const hw_module_t**)&camM);
     if(rc != 0 || camM == nullptr) {
         printf("HW loading failed\n");
