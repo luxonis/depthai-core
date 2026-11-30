@@ -11,7 +11,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
-PYBIND11_MAKE_OPAQUE(std::vector<dai::NeuralNetworkProperties::UdoPackage>);
+PYBIND11_MAKE_OPAQUE(std::vector<dai::NeuralNetworkProperties::UDOPackage>);
 
 void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -21,7 +21,7 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
     py::class_<NeuralNetworkProperties, std::shared_ptr<NeuralNetworkProperties>> neuralNetworkProperties(
         m, "NeuralNetworkProperties", DOC(dai, NeuralNetworkProperties));
     py::enum_<NeuralNetworkProperties::ModelSource> modelSource(neuralNetworkProperties, "ModelSource", DOC(dai, NeuralNetworkProperties, ModelSource));
-    py::class_<NeuralNetworkProperties::UdoPackage> udoPackage(neuralNetworkProperties, "UdoPackage", DOC(dai, NeuralNetworkProperties, UdoPackage));
+    py::class_<NeuralNetworkProperties::UDOPackage> udoPackage(neuralNetworkProperties, "UDOPackage", DOC(dai, NeuralNetworkProperties, UDOPackage));
     auto neuralNetwork = ADD_NODE(NeuralNetwork);
     py::class_<NeuralNetwork::Model> neuralNetworkModel(neuralNetwork, "Model");
     neuralNetworkModel.def(py::init<const NNModelDescription&>(), py::arg("modelDesc"))
@@ -45,11 +45,11 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
 
     // Properties
     udoPackage.def(py::init<>())
-        .def_readwrite("registration", &NeuralNetworkProperties::UdoPackage::registration, DOC(dai, NeuralNetworkProperties, UdoPackage, registration))
+        .def_readwrite("registration", &NeuralNetworkProperties::UDOPackage::registration, DOC(dai, NeuralNetworkProperties, UDOPackage, registration))
         .def_readwrite(
-            "dspImplementations", &NeuralNetworkProperties::UdoPackage::dspImplementations, DOC(dai, NeuralNetworkProperties, UdoPackage, dspImplementations));
-    py::bind_vector<std::vector<NeuralNetworkProperties::UdoPackage>>(neuralNetworkProperties, "UdoPackageVector");
-    py::implicitly_convertible<py::list, std::vector<NeuralNetworkProperties::UdoPackage>>();
+            "dspImplementations", &NeuralNetworkProperties::UDOPackage::dspImplementations, DOC(dai, NeuralNetworkProperties, UDOPackage, dspImplementations));
+    py::bind_vector<std::vector<NeuralNetworkProperties::UDOPackage>>(neuralNetworkProperties, "UDOPackageVector");
+    py::implicitly_convertible<py::list, std::vector<NeuralNetworkProperties::UDOPackage>>();
     neuralNetworkProperties.def(py::init<>());
 
     neuralNetworkProperties.def_readwrite("modelSource", &NeuralNetworkProperties::modelSource, DOC(dai, NeuralNetworkProperties, modelSource))

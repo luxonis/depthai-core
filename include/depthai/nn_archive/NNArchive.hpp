@@ -37,6 +37,7 @@ class NNArchive {
      *
      * @param archivePath: Path to the archive file
      * @param options: Archive options such as compression, number of shaves, etc. See NNArchiveOptions.
+     * @note An archive can bundle native libraries (see getRuntimeLibraries()) that run on RVC4 devices. Only use archives from trusted sources.
      */
     NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options = {});
 

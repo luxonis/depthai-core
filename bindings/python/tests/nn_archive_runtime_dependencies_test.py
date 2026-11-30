@@ -50,7 +50,7 @@ def test_runtime_libraries_are_bytes(tmp_path):
 
 
 def test_udo_packages_are_editable_in_network_properties():
-    package = dai.NeuralNetworkProperties.UdoPackage()
+    package = dai.NeuralNetworkProperties.UDOPackage()
     package.registration = REGISTRATION
     package.dspImplementations = [IMPLEMENTATION]
 

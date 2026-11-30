@@ -221,7 +221,7 @@ TEST_CASE("RVC4 NNArchive UDO libraries reach SNPE registration", "[rvc4][udo]")
         expectedError = "Could not register UDO package libDaiTestUdoReg.so";
     }
     SECTION("name of a DSP library on the device search path") {
-        // The firmware package ships this library in a directory on ADSP_LIBRARY_PATH.
+        // The firmware package ships this library in a directory on the DSP library path.
         implementations = {{"runtime/libStereoDepthDsp_skel.so", false}};
         expectedError = "conflicts with the device library";
     }
@@ -298,4 +298,25 @@ TEST_CASE("RVC4 NNArchive UDO errors identify invalid runtime assets", "[rvc4][u
         expectedError = "has no Hexagon DSP implementation";
     }
     REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring(expectedError));
+}
+
+// SNPE errors no longer abort the firmware: pipeline.start() reports them, and the
+// device accepts a new session afterwards. This applies to every RVC4 model.
+TEST_CASE("RVC4 NeuralNetwork reports an invalid model when the pipeline starts", "[rvc4]") {
+    std::string deviceId;
+    {
+        dai::Pipeline pipeline;
+        if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4-only test");
+        deviceId = pipeline.getDefaultDevice()->getDeviceId();
+        auto network = pipeline.create<dai::node::NeuralNetwork>();
+        network->setOtherModelFormat(std::vector<uint8_t>{1});
+        auto output = network->out.createOutputQueue();
+        REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("Could not load the container"));
+    }
+    // Reconnect to the same device, not to the first one available.
+    auto device = std::make_shared<dai::Device>(dai::DeviceInfo(deviceId));
+    REQUIRE(device->getPlatform() == dai::Platform::RVC4);
+    // An RPC call: the new session's firmware runs.
+    REQUIRE_FALSE(device->getDeviceName().empty());
+    REQUIRE_FALSE(device->isClosed());
 }

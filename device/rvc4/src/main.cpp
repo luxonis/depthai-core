@@ -910,7 +910,7 @@ int main(int argc, char** args) {
             std::cout << "Set ADSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
         }
     }
-    // Add the NNArchive UDO staging directory to ADSP_LIBRARY_PATH next to the
+    // Add the NNArchive UDO staging directory to the DSP library path after the
     // setenv above: before any pipeline is built, so no DSP session exists yet.
     dai::gate::UdoRuntime::get();
 

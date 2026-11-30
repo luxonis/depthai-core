@@ -44,6 +44,13 @@ void clearModel(AssetManager& assetManager, NeuralNetworkProperties& properties)
     properties.modelUri.clear();
     properties.deviceModel.reset();
 }
+
+// SNPE UDO libraries only work with an SNPE DLC model.
+void checkRuntimeDependencies(const NNArchive& nnArchive) {
+    if(nnArchive.getConfig<nn_archive::v1::Config>().model.runtimeDependencies) {
+        DAI_CHECK(nnArchive.getModelType() == model::ModelType::DLC, "NNArchive runtime dependencies require an RVC4 SNPE DLC model");
+    }
+}
 }  // namespace
 
 NeuralNetwork::~NeuralNetwork() = default;
@@ -185,6 +192,7 @@ void NeuralNetwork::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
     // Store the archive only once its model is set. The argument may refer to the stored archive.
     const NNArchive archive = nnArchive;
+    checkRuntimeDependencies(archive);
     switch(archive.getModelType()) {
         case model::ModelType::BLOB:
             setNNArchiveBlob(archive);
@@ -206,6 +214,7 @@ void NeuralNetwork::setNNArchive(const NNArchive& nnArchive) {
 void NeuralNetwork::setNNArchive(const NNArchive& nnArchive, int numShaves) {
     // Store the archive only once its model is set. The argument may refer to the stored archive.
     const NNArchive archive = nnArchive;
+    checkRuntimeDependencies(archive);
     switch(archive.getModelType()) {
         case model::ModelType::SUPERBLOB:
             setNNArchiveSuperblob(archive, numShaves);
@@ -251,7 +260,7 @@ void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK(!dependencies || !device || device->getPlatform() == Platform::RVC4, "NNArchive runtime dependencies require RVC4");
 
     // The device runs UDOs on the DSP only, so it needs the registration and DSP libraries.
-    std::vector<NeuralNetworkProperties::UdoPackage> packages;
+    std::vector<NeuralNetworkProperties::UDOPackage> packages;
     std::set<std::string> paths;
     std::map<std::string, std::string> libraryNames;  // device file name -> first archive path with that name
     const auto& libraries = nnArchive.getRuntimeLibraries();
@@ -268,7 +277,7 @@ void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     };
     if(dependencies) {
         for(const auto& package : dependencies->snpeUdo) {
-            NeuralNetworkProperties::UdoPackage udoPackage{package.registration, {}};
+            NeuralNetworkProperties::UDOPackage udoPackage{package.registration, {}};
             for(const auto& implementation : package.implementations) {
                 std::string runtime = implementation.runtime;
                 std::transform(runtime.begin(), runtime.end(), runtime.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

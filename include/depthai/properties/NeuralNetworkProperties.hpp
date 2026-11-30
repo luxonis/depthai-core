@@ -21,7 +21,7 @@ struct NeuralNetworkProperties : PropertiesSerializable<Properties, NeuralNetwor
     /**
      * SNPE User Defined Operation (UDO) package from an NNArchive. RVC4 only.
      */
-    struct UdoPackage {
+    struct UDOPackage {
         /** Archive path of the AArch64 registration library. */
         std::string registration;
         /**
@@ -79,7 +79,7 @@ struct NeuralNetworkProperties : PropertiesSerializable<Properties, NeuralNetwor
     /**
      * SNPE UDO packages that the device registers before it builds the network
      */
-    std::vector<UdoPackage> udoPackages = {};
+    std::vector<UDOPackage> udoPackages = {};
     /**
      * Pipeline asset URI of each UDO library, keyed by its archive path
      */
@@ -87,7 +87,7 @@ struct NeuralNetworkProperties : PropertiesSerializable<Properties, NeuralNetwor
 
     ~NeuralNetworkProperties() override;
 };
-DEPTHAI_SERIALIZE_EXT_DECL(NeuralNetworkProperties::UdoPackage, registration, dspImplementations);
+DEPTHAI_SERIALIZE_EXT_DECL(NeuralNetworkProperties::UDOPackage, registration, dspImplementations);
 DEPTHAI_SERIALIZE_EXT_DECL(NeuralNetworkProperties,
                            modelSource,
                            blobSize,

@@ -30,7 +30,7 @@ namespace dai::gate {
  *
  * The DSP finds an implementation library by the file name stored in the
  * registration library, searching the directories that fastrpc derives from
- * ADSP_LIBRARY_PATH (see the constructor). NNArchive libraries are staged in one
+ * the DSP library path (see the constructor). NNArchive libraries are staged in one
  * private directory at the front of that path. A staged library may not differ
  * from a library with the same name in any other searched directory, so it
  * cannot replace a firmware, SNPE or OS library. SNPE cannot unregister a
@@ -43,7 +43,7 @@ namespace dai::gate {
  * PREPARE_DIRECTORY and adds it to LD_LIBRARY_PATH; those libraries are staged
  * there.
  *
- * Call get() in main() once ADSP_LIBRARY_PATH is final and before any
+ * Call get() in main() once the DSP library path is final and before any
  * pipeline is built: the constructor changes the environment, which SNPE reads
  * when it opens its DSP session.
  */
@@ -64,7 +64,7 @@ class UdoRuntime {
      * @param uris Asset URI of each library path in packages.
      * @param load Reads a library from its asset URI.
      */
-    void registerArchivePackages(const std::vector<NeuralNetworkProperties::UdoPackage>& packages,
+    void registerArchivePackages(const std::vector<NeuralNetworkProperties::UDOPackage>& packages,
                                  const std::map<std::string, std::string>& uris,
                                  const Loader& load) {
         // Read and check every library before staging or registering anything.
@@ -116,7 +116,7 @@ class UdoRuntime {
 
     /**
      * Registers a UDO package installed with the OS. Its DSP implementation
-     * must be in a directory on ADSP_LIBRARY_PATH.
+     * must be in a directory on the DSP library path.
      *
      * @param registration Path of the registration library.
      */
@@ -171,13 +171,15 @@ class UdoRuntime {
     std::map<std::string, std::vector<uint8_t>> registered;
 
     UdoRuntime() {
-        // fastrpc searches the ADSP_LIBRARY_PATH entries followed by its own
-        // default entries. For a CDSP library (SNPE and this firmware use only the
-        // CDSP) it tries <entry>/cdsp before each entry, and for an empty entry it
-        // opens the bare file name in the working directory.
+        // fastrpc searches the entries of DSP_LIBRARY_PATH if it is set, even if
+        // empty, and of ADSP_LIBRARY_PATH otherwise, followed by its own default
+        // entries. For a CDSP library (SNPE and this firmware use only the CDSP) it
+        // tries <entry>/cdsp before each entry, and for an empty entry it opens the
+        // bare file name in the working directory.
         static constexpr const char* FASTRPC_DEFAULT_PATH = ";/usr/lib/rfsa/adsp;/dsp;";
         static constexpr const char* DOMAIN_DIRECTORY = "cdsp";
-        const auto previous = std::getenv("ADSP_LIBRARY_PATH");
+        const std::string variable = std::getenv("DSP_LIBRARY_PATH") != nullptr ? "DSP_LIBRARY_PATH" : "ADSP_LIBRARY_PATH";
+        const char* const previous = std::getenv(variable.c_str());
         const auto allPaths = std::string(previous ? previous : "") + ";" + FASTRPC_DEFAULT_PATH;
         const auto addSearchDirectory = [this](const std::filesystem::path& searchDirectory) {
             if(std::find(searchPath.begin(), searchPath.end(), searchDirectory) == searchPath.end()) searchPath.push_back(searchDirectory);
@@ -214,8 +216,8 @@ class UdoRuntime {
         }
         // fastrpc still appends its default entries.
         const auto libraryPath = previous ? pattern + ";" + previous : pattern;
-        if(setenv("ADSP_LIBRARY_PATH", libraryPath.c_str(), 1) != 0) {
-            directoryError = std::string("could not add it to ADSP_LIBRARY_PATH: ") + std::strerror(errno);
+        if(setenv(variable.c_str(), libraryPath.c_str(), 1) != 0) {
+            directoryError = "could not add it to " + variable + ": " + std::strerror(errno);
             std::filesystem::remove(pattern, error);
             return;
         }

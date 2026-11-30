@@ -16,6 +16,46 @@
 
 namespace dai {
 
+namespace {
+// Reads the libraries that the archive declares, indexed by their archive paths.
+std::map<std::string, std::vector<uint8_t>> readRuntimeLibraries(const std::filesystem::path& archivePath,
+                                                                 NNArchiveEntry::Compression compression,
+                                                                 const nn_archive::v1::RuntimeDependencies& dependencies) {
+    std::map<std::string, std::vector<uint8_t>> libraries;
+    for(const auto& package : dependencies.snpeUdo) {
+        libraries.try_emplace(package.registration);
+        for(const auto& implementation : package.implementations) libraries.try_emplace(implementation.path);
+    }
+    utility::ArchiveUtil archive(archivePath, compression);
+    std::unordered_set<std::string> found;
+    struct archive_entry* entry = nullptr;
+    int status = ARCHIVE_OK;
+    // ARCHIVE_WARN reports a usable header, for example a name that could not be converted.
+    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {
+        // config.json declares UTF-8 paths; the locale form is the fallback for names that do not convert.
+        const char* entryPath = archive_entry_pathname_utf8(entry);
+        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);
+        // An entry without a name cannot be a declared library; a missing library is reported below.
+        if(entryPath == nullptr) continue;
+        const std::string path = entryPath;
+        const auto library = libraries.find(path);
+        if(library == libraries.end()) continue;
+        DAI_CHECK_V(found.insert(path).second, "Duplicate NNArchive runtime library: {}", path);
+        DAI_CHECK_V(archive_entry_filetype(entry) == AE_IFREG && archive_entry_hardlink(entry) == nullptr,
+                    "NNArchive runtime library must be a regular file: {}",
+                    path);
+        archive.readEntry(entry, library->second);
+        DAI_CHECK_V(!library->second.empty(), "Empty NNArchive runtime library: {}", path);
+    }
+    const auto* error = archive_error_string(archive.getA());
+    DAI_CHECK_V(status == ARCHIVE_EOF, "Failed reading NNArchive runtime libraries: {}", error ? error : "unknown error");
+    for(const auto& library : libraries) {
+        DAI_CHECK_V(found.count(library.first) != 0, "Missing NNArchive runtime library: {}", library.first);
+    }
+    return libraries;
+}
+}  // namespace
+
 NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options) : archiveOptions(std::move(options)) {
     // Make sure archive exits
     if(!std::filesystem::exists(archivePath)) DAI_CHECK_V(false, "Archive file does not exist: {}", archivePath);
@@ -49,40 +89,10 @@ NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions 
             break;
     }
 
+    // Read the libraries for any model type, so that the archive can be inspected.
+    // NeuralNetwork accepts runtime dependencies only with a DLC model.
     const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;
-    if(dependencies) {
-        DAI_CHECK(modelType == model::ModelType::DLC, "NNArchive runtime dependencies require an RVC4 SNPE DLC model");
-        for(const auto& package : dependencies->snpeUdo) {
-            runtimeLibraries->try_emplace(package.registration);
-            for(const auto& implementation : package.implementations) runtimeLibraries->try_emplace(implementation.path);
-        }
-        utility::ArchiveUtil archive(archivePath, archiveOptions.compression());
-        std::unordered_set<std::string> found;
-        struct archive_entry* entry = nullptr;
-        int status = ARCHIVE_OK;
-        // ARCHIVE_WARN reports a usable header, for example a name that could not be converted.
-        while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {
-            // config.json declares UTF-8 paths; the locale form is the fallback for names that do not convert.
-            const char* entryPath = archive_entry_pathname_utf8(entry);
-            if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);
-            // An entry without a name cannot be a declared library; a missing library is reported below.
-            if(entryPath == nullptr) continue;
-            const std::string path = entryPath;
-            const auto library = runtimeLibraries->find(path);
-            if(library == runtimeLibraries->end()) continue;
-            DAI_CHECK_V(found.insert(path).second, "Duplicate NNArchive runtime library: {}", path);
-            DAI_CHECK_V(archive_entry_filetype(entry) == AE_IFREG && archive_entry_hardlink(entry) == nullptr,
-                        "NNArchive runtime library must be a regular file: {}",
-                        path);
-            archive.readEntry(entry, library->second);
-            DAI_CHECK_V(!library->second.empty(), "Empty NNArchive runtime library: {}", path);
-        }
-        const auto* error = archive_error_string(archive.getA());
-        DAI_CHECK_V(status == ARCHIVE_EOF, "Failed reading NNArchive runtime libraries: {}", error ? error : "unknown error");
-        for(const auto& library : *runtimeLibraries) {
-            DAI_CHECK_V(found.count(library.first) != 0, "Missing NNArchive runtime library: {}", library.first);
-        }
-    }
+    if(dependencies) *runtimeLibraries = readRuntimeLibraries(archivePath, archiveOptions.compression(), *dependencies);
 }
 
 const std::map<std::string, std::vector<uint8_t>>& NNArchive::getRuntimeLibraries() const {

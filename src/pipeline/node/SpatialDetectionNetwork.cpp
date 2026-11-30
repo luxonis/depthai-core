@@ -294,24 +294,20 @@ void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bo
     setModelPath(path);
 }
 
+// A rejected archive changes neither the parser nor the network.
 void SpatialDetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive, numShaves);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive, numShaves); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    // The network rejects an archive before it changes anything, so set it first:
-    // a rejected archive then leaves the parser unchanged too.
-    neuralNetwork->setNNArchive(nnArchive);
-    detectionParser->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setBlobPath(const std::filesystem::path& path) {
