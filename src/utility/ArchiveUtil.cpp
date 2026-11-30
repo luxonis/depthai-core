@@ -202,7 +202,7 @@ void ArchiveUtil::readEntry(struct archive_entry* entry, std::vector<uint8_t>& o
     DAI_CHECK_IN(aPtr);
     out.clear();
 
-    const auto read = [this](uint8_t* buffer, size_t size) {
+    const auto readData = [this](uint8_t* buffer, size_t size) {
         const auto bytesRead = archive_read_data(aPtr, buffer, size);
         DAI_CHECK(bytesRead >= 0, fmt::format("Errors occurred when reading from archive using libarchive. Error - {}", bytesRead));
         return static_cast<size_t>(bytesRead);
@@ -213,7 +213,7 @@ void ArchiveUtil::readEntry(struct archive_entry* entry, std::vector<uint8_t>& o
         out.resize(static_cast<size_t>(entrySize));
         size_t filled = 0;
         while(filled < out.size()) {
-            const auto bytesRead = read(out.data() + filled, out.size() - filled);
+            const auto bytesRead = readData(out.data() + filled, out.size() - filled);
             if(bytesRead == 0) break;
             filled += bytesRead;
         }
@@ -222,7 +222,7 @@ void ArchiveUtil::readEntry(struct archive_entry* entry, std::vector<uint8_t>& o
 
     std::array<uint8_t, 16 * 1024> chunk{};
     while(true) {
-        const auto bytesRead = read(chunk.data(), chunk.size());
+        const auto bytesRead = readData(chunk.data(), chunk.size());
         if(bytesRead == 0) break;
         out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(bytesRead));
     }
