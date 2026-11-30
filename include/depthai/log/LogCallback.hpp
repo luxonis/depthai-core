@@ -14,13 +14,20 @@ namespace dai {
  * device logs) and of the host nodes ("ThreadedNode"). LogMessage::nodeIdName is the name of the logger, or for a device log the
  * name that the device sends. The level of each logger selects the messages: DEPTHAI_LEVEL for "depthai",
  * Device::setLogOutputLevel for "host" and ThreadedNode::setLogLevel for host nodes.
+ * A device log message also goes to the callbacks of Device::addLogCallback, so a program that uses both gets it twice.
+ * The log of the XLink library (XLINK_LEVEL) and a few messages that the library writes directly to the standard output or
+ * error do not reach the callback.
+ *
  * The callback can be called from many threads at the same time. A slow callback slows down the logging threads.
- * Exceptions from the callback are ignored. A log call inside the callback is not given to the callbacks again,
- * but a host node log call inside the callback is (a host node logger writes later, on its own thread).
+ * The host nodes log through one thread with a queue of 8192 messages: while a callback blocks that thread, the log calls
+ * of all host nodes block when the queue is full. Exceptions from the callback are ignored. A log call inside the callback
+ * is not given to the callbacks again, but a host node log call inside the callback is (a host node logger writes later,
+ * on its own thread).
  *
  * In Python, the callback runs on one thread of the library. Up to 10000 messages wait for it, and the next messages are not
  * given to it. removeLogCallback also discards the messages that wait. An exception from the callback goes to
- * sys.unraisablehook. The calls stop when the interpreter exits.
+ * sys.unraisablehook. When the interpreter exits, the callback gets the messages that wait, and then the calls stop.
+ * A host node message that arrives after that is not given to the callback.
  *
  * @param callback Callback to call for each log message
  * @returns Id which can be used to later remove the callback
@@ -30,6 +37,7 @@ int addLogCallback(const std::function<void(LogMessage)>& callback);
 /**
  * Removes a callback that addLogCallback added. Waits until calls of the callback on other threads end,
  * so a callback can remove itself, but must not remove a callback that removes it at the same time.
+ * It can also be called in the destructor of a global object.
  *
  * @param callbackId Id of callback to be removed
  * @returns True if callback was removed, false otherwise
