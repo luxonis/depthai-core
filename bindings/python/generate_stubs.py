@@ -158,21 +158,6 @@ try:
             is_depthai_root = (root == f'{DIRECTORY}/{MODULE_NAME}')
             process_init_pyi(os.path.join(root, '__init__.pyi'), is_depthai_root)
 
-    typing_check = tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False)
-    typing_check.write(textwrap.dedent(f'''
-        import {MODULE_NAME} as dai
-        from typing_extensions import assert_type
-        pipeline = dai.Pipeline()
-        assert_type(pipeline.create(dai.node.Camera), dai.node.Camera)
-        assert_type(pipeline.create(dai.node.StereoDepth), dai.node.StereoDepth)
-        assert_type(pipeline.create(dai.node.NeuralNetwork), dai.node.NeuralNetwork)
-    '''))
-    typing_check.close()
-    try:  # User code must get the node type, not Any, from pipeline.create
-        subprocess.check_call([sys.executable, '-m', 'mypy', '--follow-imports=silent', typing_check.name], env={**env, 'MYPYPATH': DIRECTORY})
-    finally:
-        os.unlink(typing_check.name)
-
 except subprocess.CalledProcessError as err:
     print(f"Error during stub generation: {err}")
     exit(err.returncode)

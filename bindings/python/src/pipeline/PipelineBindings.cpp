@@ -484,18 +484,15 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 }
                 if(isSubclass && !isFromBindings) {
                     setImplicitPipeline(&p);
-                    setCreatingNodeFromPipelineCreate();
                     std::shared_ptr<Node> hostNode;
                     try {
                         auto nodeObject = class_(*args, **kwargs);
                         nodeObject.attr("_setPythonNodeName")(class_.attr("__name__").cast<std::string>());
                         hostNode = py::cast<std::shared_ptr<node::ThreadedHostNode>>(nodeObject);
                     } catch(...) {
-                        delCreatingNodeFromPipelineCreate();
                         delImplicitPipeline();
                         throw;
                     }
-                    delCreatingNodeFromPipelineCreate();
                     delImplicitPipeline();
                     auto allNodes = p.getAllNodes();
                     auto found = false;

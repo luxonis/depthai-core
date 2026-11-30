@@ -1,7 +1,6 @@
 #include "NodeBindings.hpp"
 
 #include <memory>
-#include <pybind11/eval.h>
 
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
@@ -26,9 +25,8 @@
 #include "pybind11/stl_bind.h"
 
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
-thread_local std::stack<bool> pipelineCreateNodeGuards;
 dai::Pipeline* getImplicitPipeline() {
-    if(implicitPipelines.empty()) throw std::runtime_error("Internal error: no pipeline for the host node. Use pipeline.create(...)");
+    if(implicitPipelines.empty()) throw std::runtime_error("No pipeline for the host node. Create host nodes with pipeline.create(NodeClass, *args, **kwargs)");
     return implicitPipelines.top();
 }
 void setImplicitPipeline(dai::Pipeline* pipeline) {
@@ -39,20 +37,6 @@ void delImplicitPipeline() {
         implicitPipelines.pop();
     }
 }
-void setCreatingNodeFromPipelineCreate() {
-    pipelineCreateNodeGuards.push(true);
-}
-void delCreatingNodeFromPipelineCreate() {
-    if(!pipelineCreateNodeGuards.empty()) {
-        pipelineCreateNodeGuards.pop();
-    }
-}
-bool takeCreatingNodeFromPipelineCreate() {  // One pipeline.create call admits one host node, so a direct construction in __init__ still fails
-    if(pipelineCreateNodeGuards.empty() || !pipelineCreateNodeGuards.top()) return false;
-    pipelineCreateNodeGuards.top() = false;
-    return true;
-}
-
 std::vector<std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
     pyNodeCreateMap;
 py::handle daiNodeModule;
@@ -614,22 +598,6 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
              py::return_value_policy::reference_internal,
              DOC(dai, Node, getAssetManager))
         .def("add", &Node::add, py::arg("node"), DOC(dai, Node, add));
-
-    py::dict nodeInitScope;
-    nodeInitScope["Node"] = m.attr("Node");
-    nodeInitScope["instancemethod"] = py::handle(reinterpret_cast<PyObject*>(&PyInstanceMethod_Type));
-    py::exec(R"(
-        def node_init(self, *args, **kwargs):
-            name = f"{type(self).__module__}.{type(self).__qualname__}"
-            raise TypeError(f"{name} can not be constructed directly. Use pipeline.create({name}) instead.")
-        def set_node_init(cls):
-            if type(cls.__dict__.get("__init__")).__name__ == "wrapper_descriptor":
-                cls.__init__ = instancemethod(node_init)  # stubgen writes a plain function as "__init__: ClassVar[Callable]", so mypy types create() as Any
-            for subclass in cls.__subclasses__():
-                set_node_init(subclass)
-        set_node_init(Node)
-    )",
-             nodeInitScope);  // pybind11 gives each class without py::init its own "No constructor defined!" __init__
 
     pyThreadedNode.def("trace", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->trace(msg); })
         .def("debug", [](dai::ThreadedNode& node, const std::string& msg) { node.pimpl->logger->debug(msg); })

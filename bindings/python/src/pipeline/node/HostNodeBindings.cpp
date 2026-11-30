@@ -87,9 +87,6 @@ void setPythonNodeName(ThreadedHostNode& node, std::string name) {
     }
 }
 
-constexpr const char* HOST_NODE_DIRECT_CONSTRUCTION_ERROR =
-    "Host nodes can not be constructed directly. Use pipeline.create(NodeClass, *args, **kwargs) instead.";
-
 struct AddHostNodeToPipeline {};
 
 namespace pybind11 {
@@ -113,14 +110,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    threadedHostNode
-        .def(py::init<>([]() {
-                 if(!takeCreatingNodeFromPipelineCreate()) {
-                     throw py::type_error(HOST_NODE_DIRECT_CONSTRUCTION_ERROR);
-                 }
-                 return std::make_unique<PyThreadedHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    threadedHostNode.def(py::init<>([]() { return std::make_unique<PyThreadedHostNode>(); }), AddHostNodeToPipeline{})
         .def("run", &ThreadedHostNode::run)
         .def("onStart", &ThreadedHostNode::onStart)
         .def("onStop", &ThreadedHostNode::onStop)
@@ -153,14 +143,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
             py::arg("possibleDatatypes") = Node::OutputDescription{}.types,
             py::keep_alive<1, 0>());
 
-    hostNode
-        .def(py::init([]() {
-                 if(!takeCreatingNodeFromPipelineCreate()) {
-                     throw py::type_error(HOST_NODE_DIRECT_CONSTRUCTION_ERROR);
-                 }
-                 return std::make_unique<PyHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
         .def_property_readonly(
             "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)
