@@ -613,6 +613,8 @@ dai_set_test_labels(env_test onhost ci)
 # Host library log callback test
 dai_add_test(log_callback_test src/onhost_tests/utility/log_callback_test.cpp)
 dai_set_test_labels(log_callback_test onhost ci)
+dai_add_test(log_callback_exit_test src/onhost_tests/utility/log_callback_exit_test.cpp)
+dai_set_test_labels(log_callback_exit_test onhost ci)
 
 ## Dummy filesystem lock process for `platform_test`
 add_executable(fslock_dummy src/onhost_tests/utility/fslock_dummy.cpp)
