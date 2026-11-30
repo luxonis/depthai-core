@@ -41,7 +41,7 @@ void ThreadedNode::start() {
             if(pimpl->logger) {
                 pimpl->logger->trace(expStr);
             } else {
-                spdlog::trace(expStr);
+                logger::trace(expStr);
             }
             running = false;
         } catch(const std::runtime_error& ex) {
@@ -49,7 +49,7 @@ void ThreadedNode::start() {
             if(pimpl->logger) {
                 pimpl->logger->error(expStr);
             } else {
-                spdlog::error(expStr);
+                logger::error(expStr);
             }
             running = false;
             stopPipeline();

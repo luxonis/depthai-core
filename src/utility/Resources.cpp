@@ -328,7 +328,7 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
     fs::path fwpPathEnv = utility::getEnvAs<std::string>(envPath, "");
     if(!fwpPathEnv.empty()) {
         finalFwpPath = fwpPathEnv;
-        spdlog::warn("Overriding device fwp: {}", finalFwpPath);
+        logger::warn("Overriding device fwp: {}", finalFwpPath);
     }
 
     if(!finalFwpPath.empty()) {
