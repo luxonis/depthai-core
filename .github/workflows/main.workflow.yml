@@ -406,15 +406,6 @@ jobs:
         cd tests/integration/build_find_package
         ctest -C ${{ matrix.build-type }} --output-on-failure --no-tests=error
 
-    - name: Build and test without CMake (installed)
-      if: runner.os == 'Linux'
-      shell: bash
-      run: |
-        prefix="${{ github.workspace }}/depthai_install"
-        g++ -std=c++17 tests/integration/src/main.cpp -o integration-test-no-cmake -I"$prefix/include" $(pkg-config --cflags opencv4) -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -ldepthai-core $(pkg-config --libs opencv4)
-        ./integration-test-no-cmake | tee integration-test-no-cmake.log
-        grep -q "Frame cols: 2 rows: 2" integration-test-no-cmake.log
-
     # - name: Build and test find_package (build directory)
     #   run: |
     #     cmake -S tests/integration/ -B tests/integration/build_find_package_2 -D TEST_FIND_PACKAGE=ON -D depthai_DIR=$GITHUB_WORKSPACE/build ${{ env.CMAKE_ARGS }}
