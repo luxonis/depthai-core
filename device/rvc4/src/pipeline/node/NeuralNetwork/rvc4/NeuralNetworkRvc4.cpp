@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include <variant>
 
+#include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"
 #include "DlSystem/IUserBuffer.hpp"
 #include "DlSystem/IUserBufferFactory.hpp"
@@ -383,11 +384,20 @@ void NeuralNetwork::buildStage1() {
     }
 
     for(int i = 0; i < numInferenceThreads; i++) {
-        models.push_back(setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false));
-        if(!models.back()) {
-            logger->error("Couldn't build the model.");
-            return;
+        auto model = setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false);
+        if(!model) {
+            auto message = fmt::format("Couldn't build the model for the {} runtime: {}",
+                                       zdl::DlSystem::RuntimeList::runtimeToString(runtime),
+                                       zdl::DlSystem::getLastErrorString());
+            if(runtime == zdl::DlSystem::Runtime_t::DSP) {
+                message +=
+                    ". The DSP runtime cannot build every model, for example some models that are not quantized: set the backend property 'runtime' to "
+                    "'cpu' or 'gpu' to use another runtime";
+            }
+            logger->error("{}", message);
+            throw std::runtime_error(message);
         }
+        models.push_back(std::move(model));
     }
 
     modelData.clear();
