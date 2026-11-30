@@ -27,6 +27,11 @@ extern "C" {
     #include "backward.hpp"
     #ifdef _WIN32
         #include <windows.h>
+
+        #include <atomic>
+        #include <csignal>
+        #include <cstdlib>
+        #include <exception>
     #endif
 #endif
 
@@ -35,20 +40,106 @@ namespace dai {
 namespace {}  // namespace
 
 #ifdef DEPTHAI_ENABLE_BACKWARD
-static std::unique_ptr<backward::SignalHandling> signalHandler;
-
     #ifdef _WIN32
-using ShutdownInProgressFunction = BOOLEAN(NTAPI*)();
-static ShutdownInProgressFunction isProcessShuttingDown = nullptr;
-static LPTOP_LEVEL_EXCEPTION_FILTER backwardExceptionFilter = nullptr;
+namespace {
 
-static LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* info) {
-    if(isProcessShuttingDown != nullptr && isProcessShuttingDown() != FALSE) {
+using ShutdownInProgressFunction = BOOLEAN(NTAPI*)();
+using AbortHandler = void(__cdecl*)(int);
+
+std::atomic<ShutdownInProgressFunction> isProcessShuttingDown{nullptr};
+std::atomic<bool> crashReporterStopped{false};
+std::atomic<bool> crashReporterUsed{false};
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> backwardExceptionFilter{nullptr};
+std::atomic<AbortHandler> backwardAbortHandler{nullptr};
+std::atomic<std::terminate_handler> backwardTerminateHandler{nullptr};
+std::atomic<_purecall_handler> backwardPurecallHandler{nullptr};
+std::atomic<_invalid_parameter_handler> backwardInvalidParameterHandler{nullptr};
+
+bool takeCrashReporter() {
+    const auto shuttingDown = isProcessShuttingDown.load();
+    if(crashReporterStopped.load() || (shuttingDown != nullptr && shuttingDown() != FALSE)) {
+        return false;
+    }
+    return !crashReporterUsed.exchange(true);
+}
+
+[[noreturn]] void terminateWithoutReport() {
+    TerminateProcess(GetCurrentProcess(), 3);
+    std::abort();
+}
+
+LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* info) {
+    const auto filter = backwardExceptionFilter.load();
+    if(filter == nullptr || !takeCrashReporter()) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    return backwardExceptionFilter != nullptr ? backwardExceptionFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+    return filter(info);
 }
+
+void __cdecl abortHandler(int signalNumber) {
+    const auto handler = backwardAbortHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler(signalNumber);
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl terminateHandler() {
+    const auto handler = backwardTerminateHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler();
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl purecallHandler() {
+    const auto handler = backwardPurecallHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler();
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl invalidParameterHandler(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned int line, uintptr_t reserved) {
+    const auto handler = backwardInvalidParameterHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler(expression, function, file, line, reserved);
+    }
+    terminateWithoutReport();
+}
+
+struct CrashHandler {
+    backward::SignalHandling backwardHandling;
+
+    CrashHandler() {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if(ntdll != nullptr) {
+            isProcessShuttingDown = reinterpret_cast<ShutdownInProgressFunction>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
+        }
+        backwardExceptionFilter = SetUnhandledExceptionFilter(exceptionFilter);
+        const AbortHandler previousAbortHandler = std::signal(SIGABRT, abortHandler);
+        if(previousAbortHandler != SIG_ERR && previousAbortHandler != SIG_DFL && previousAbortHandler != SIG_IGN) {
+            backwardAbortHandler = previousAbortHandler;
+        }
+        backwardTerminateHandler = std::set_terminate(terminateHandler);
+        backwardPurecallHandler = _set_purecall_handler(purecallHandler);
+        backwardInvalidParameterHandler = _set_invalid_parameter_handler(invalidParameterHandler);
+    }
+    ~CrashHandler() {
+        crashReporterStopped = true;
+    }
+    CrashHandler(const CrashHandler&) = delete;
+    CrashHandler& operator=(const CrashHandler&) = delete;
+    CrashHandler(CrashHandler&&) = delete;
+    CrashHandler& operator=(CrashHandler&&) = delete;
+};
+
+}  // namespace
+    #else
+using CrashHandler = backward::SignalHandling;
     #endif
+
+static std::unique_ptr<CrashHandler> signalHandler;
 #endif
 
 bool initialize() {
@@ -70,14 +161,7 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
 #ifdef DEPTHAI_ENABLE_BACKWARD
         auto envSignalHandler = utility::getEnvAs<std::string>("DEPTHAI_INSTALL_SIGNAL_HANDLER", "");
         if(installSignalHandler && envSignalHandler != "0") {
-            signalHandler = std::make_unique<backward::SignalHandling>();
-    #ifdef _WIN32
-            const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-            if(ntdll != nullptr) {
-                isProcessShuttingDown = reinterpret_cast<ShutdownInProgressFunction>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
-            }
-            backwardExceptionFilter = SetUnhandledExceptionFilter(exceptionFilter);
-    #endif
+            signalHandler = std::make_unique<CrashHandler>();
         }
 #else
         (void)installSignalHandler;
