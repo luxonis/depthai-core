@@ -643,6 +643,11 @@ if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     dai_set_test_labels(telemetry_exit_test onhost ci nowindows)
 endif()
 
+dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
+target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
+dai_set_test_labels(archive_util_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
