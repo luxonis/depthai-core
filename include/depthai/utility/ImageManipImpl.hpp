@@ -741,7 +741,7 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const ImageManipOpsBase<Container>& newBase, ImgFrame::Type outType, FrameSpecs srcFrameSpecs, ImgFrame::Type inFrameType) {
     const auto newCfgStr = newBase.str();
     if(outType == ImgFrame::Type::NONE) {
-        if(base.colormap != Colormap::NONE)
+        if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType))
             outType = VALID_TYPE_COLOR;
         else
             outType = inFrameType;

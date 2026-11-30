@@ -107,6 +107,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(countMismatches(*converted, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x, y, 2 - c); }) == 0);
         // The node writes the source crops into ImgTransformations: the crop of the previous configuration must not leak
         CHECK(manip.getSrcCrops().empty());
+        // The node writes the matrix into ImgTransformations: the crop's translation must not leak either
+        CHECK(manip.getMatrix() == std::array<std::array<float, 3>, 3>{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
 
         // run() hands back the input on passthrough, so check the manipulator's own state
         run(manip, passthrough, input);
