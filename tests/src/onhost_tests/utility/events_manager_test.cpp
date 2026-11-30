@@ -541,7 +541,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
     server.eventsStatus = 500;
     TempDir dir("events_manager_event_names");
     const auto cacheDir = dir.path / "cache";
-    const std::vector<std::string> names = {"a/b", "x/../../escaped", "c\\d"};
+    const std::vector<std::string> names = {"a/b", "x/../../escaped", "c\\d", std::string("n\0l", 3)};
     {
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(cacheDir.string());
@@ -570,7 +570,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
     }
     REQUIRE(uploadedNames.size() == 300);
     for(const auto& name : names) {
-        CHECK(std::count(uploadedNames.begin(), uploadedNames.end(), name) == 100);
+        CHECK(std::count(uploadedNames.begin(), uploadedNames.end(), name) == 75);
     }
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
 }
@@ -580,7 +580,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     TempDir dir("events_manager_snap_names");
     const auto cacheDir = dir.path / "cache";
     const std::string snapName = "a/../../snap_escaped";
-    const std::vector<std::string> fileTags = {"..", "../file_escaped", "dir/name.v1"};
+    const std::vector<std::string> fileTags = {"..", "../file_escaped", "dir/name.v1", std::string("n\0l", 3), std::string("n\0l2", 4)};
     {
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(cacheDir.string());
@@ -597,7 +597,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     const auto entries = entryNames(cacheDir);
     REQUIRE(entries.size() == 1);
     const auto entry = cacheDir / entries.front();
-    CHECK(entryNames(entry).size() == 4);
+    CHECK(entryNames(entry).size() == 6);
     for(const auto& file : std::filesystem::directory_iterator(entry)) {
         CHECK(file.is_regular_file());
     }
