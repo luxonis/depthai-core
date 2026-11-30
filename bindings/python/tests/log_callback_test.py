@@ -71,6 +71,18 @@ def test_deprecation_warning_of_a_datatype_reaches_python_callback():
     assert "ok" in result.stdout
 
 
+def test_message_logged_just_before_exit_reaches_python_callback():
+    result = run('''
+    def callback(msg):
+        if "is deprecated" in msg.payload:
+            print("delivered before exit", flush=True)
+    dai.addLogCallback(callback)
+    dai.PointCloudConfig().setTargetCoordinateSystem(dai.CameraBoardSocket.CAM_A, True)
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert "delivered before exit" in result.stdout
+
+
 def test_python_callback_exception_is_reported_and_logging_continues():
     result = run('''
     got = []
