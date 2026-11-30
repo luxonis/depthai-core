@@ -144,9 +144,9 @@ TEST_CASE("Host node log messages reach the callback from the logger thread") {
     {
         dai::Pipeline pipeline(false);
         pipeline.create<ThrowingNode>();
-        pipeline.start();
+        // run() returns after the node thread has ended: a stop() here could drop the pipeline while that thread stops it
+        pipeline.run();
         REQUIRE(collector.waitFor("log_callback_test node error"));
-        pipeline.stop();
     }
 
     auto errors = collector.withPayload("log_callback_test node error");
