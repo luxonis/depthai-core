@@ -26,8 +26,8 @@ namespace dai {
  *
  * In Python, the callback runs on one thread of the library. Up to 10000 messages wait for it, and the next messages are not
  * given to it. removeLogCallback also discards the messages that wait. An exception from the callback goes to
- * sys.unraisablehook. When the interpreter exits, the callback gets the messages that wait, and then the calls stop.
- * A host node message that arrives after that is not given to the callback.
+ * sys.unraisablehook. When the interpreter exits, the callback gets the messages that wait for at most 1 second, and then
+ * the calls stop. The messages that still wait then, and a host node message that arrives after that, are not given to it.
  *
  * @param callback Callback to call for each log message
  * @returns Id which can be used to later remove the callback

@@ -1,6 +1,7 @@
 #include "LogBindings.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -22,6 +23,7 @@ struct PythonLogCallback {
 class PythonLogDispatcher {  // Library threads only queue messages: one that waits for the GIL can deadlock with a Python thread that waits for it
    public:
     static constexpr size_t MAX_QUEUED = 10000;
+    static constexpr std::chrono::seconds EXIT_DELIVERY_TIME{1};
 
     static PythonLogDispatcher& get() {
         static auto* dispatcher = new PythonLogDispatcher();  // Never destroyed: library threads can log after static destruction
@@ -64,11 +66,9 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
     }
 
     void stop() {
-        std::deque<Item> pending;
         {
             std::unique_lock<std::mutex> l(mtx);
             stopping = true;
-            pending.swap(queue);
         }
         wake.notify_all();
         callEnded.notify_all();
@@ -76,7 +76,16 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
             py::gil_scoped_release release;
             thread.join();
         }
-        for(auto& item : pending) call(item);
+        std::deque<Item> pending;
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            pending.swap(queue);
+        }
+        auto deadline = std::chrono::steady_clock::now() + EXIT_DELIVERY_TIME;  // A slow callback must not hold the exit for long
+        for(auto& item : pending) {
+            if(std::chrono::steady_clock::now() > deadline) break;
+            call(item);
+        }
         pending.clear();
         freeGarbage();
     }
@@ -152,7 +161,14 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
                 items.swap(queue);
             }
             freeGarbage();
-            for(auto& item : items) call(item);
+            for(auto it = items.begin(); it != items.end(); ++it) {
+                if(stopping) {
+                    std::unique_lock<std::mutex> l(mtx);
+                    queue.insert(queue.begin(), std::make_move_iterator(it), std::make_move_iterator(items.end()));
+                    break;
+                }
+                call(*it);
+            }
             items.clear();
         }
     }
