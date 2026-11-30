@@ -16,7 +16,7 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 #ifdef DEPTHAI_ENABLE_REMOTE_CONNECTION
-    py::class_<RemoteConnection>(m, "RemoteConnection", py::release_gil_before_calling_cpp_dtor())  // The dtor joins threads that call Python overrides
+    py::class_<RemoteConnection>(m, "RemoteConnection", py::release_gil_before_calling_cpp_dtor())
         .def(py::init<const std::string&, uint16_t, bool, uint16_t>(),
              py::arg("address") = RemoteConnection::DEFAULT_ADDRESS,
              py::arg("webSocketPort") = RemoteConnection::DEFAULT_WEBSOCKET_PORT,
@@ -47,7 +47,7 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("registerService", &RemoteConnection::registerService, py::arg("serviceName"), py::arg("callback"), DOC(dai, RemoteConnection, registerService))
         .def(
             "registerBinaryService",
-            [](RemoteConnection& self, const std::string& serviceName, std::function<py::object(py::bytes)> callback) {  // Freed with the GIL held
+            [](RemoteConnection& self, const std::string& serviceName, std::function<py::object(py::bytes)> callback) {
                 self.registerBinaryService(serviceName, [callback](const std::vector<uint8_t>& data) -> std::vector<uint8_t> {
                     py::gil_scoped_acquire acquire;
                     py::object result = callback(py::bytes(reinterpret_cast<const char*>(data.data()), data.size()));

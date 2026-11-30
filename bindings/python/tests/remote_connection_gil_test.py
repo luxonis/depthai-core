@@ -1,4 +1,3 @@
-"""Use child processes so a GIL deadlock fails with a timeout, not a hung suite."""
 import subprocess
 import sys
 import textwrap
@@ -17,7 +16,7 @@ override_entered = threading.Event()
 class PyFrame(dai.ImgFrame):
     def getVisualizationMessage(self):
         override_entered.set()
-        time.sleep(0.2)  # Gives the GIL to the main thread, so it drops the RemoteConnection while this override runs
+        time.sleep(0.2)
         return super().getVisualizationMessage()
 
 
