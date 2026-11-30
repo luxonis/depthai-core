@@ -1,7 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "archive.h"
@@ -19,10 +18,15 @@ std::vector<uint8_t> makePayload(size_t size) {
     return payload;
 }
 
-std::vector<uint8_t> makeTar(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
+struct TarFile {
+    std::string name;
+    std::vector<uint8_t> data;
+};
+
+std::vector<uint8_t> makeTar(const std::vector<TarFile>& files) {
     size_t capacity = 64 * 1024;
     for(const auto& file : files) {
-        capacity += file.second.size() + 4096;
+        capacity += file.data.size() + 4096;
     }
     std::vector<uint8_t> tar(capacity);
     size_t used = 0;
@@ -34,13 +38,13 @@ std::vector<uint8_t> makeTar(const std::vector<std::pair<std::string, std::vecto
     for(const auto& file : files) {
         struct archive_entry* entry = archive_entry_new();
         REQUIRE(entry != nullptr);
-        archive_entry_set_pathname(entry, file.first.c_str());
-        archive_entry_set_size(entry, static_cast<la_int64_t>(file.second.size()));
+        archive_entry_set_pathname(entry, file.name.c_str());
+        archive_entry_set_size(entry, static_cast<la_int64_t>(file.data.size()));
         archive_entry_set_filetype(entry, AE_IFREG);
         archive_entry_set_perm(entry, 0644);
         REQUIRE(archive_write_header(writer, entry) == ARCHIVE_OK);
-        if(!file.second.empty()) {
-            REQUIRE(archive_write_data(writer, file.second.data(), file.second.size()) == static_cast<la_ssize_t>(file.second.size()));
+        if(!file.data.empty()) {
+            REQUIRE(archive_write_data(writer, file.data.data(), file.data.size()) == static_cast<la_ssize_t>(file.data.size()));
         }
         archive_entry_free(entry);
     }
