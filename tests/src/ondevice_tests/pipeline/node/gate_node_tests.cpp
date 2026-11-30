@@ -8,6 +8,18 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/Gate.hpp"
 
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool SANITIZER_BUILD = true;
+#elif defined(__has_feature)
+    #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool SANITIZER_BUILD = true;
+    #else
+constexpr bool SANITIZER_BUILD = false;
+    #endif
+#else
+constexpr bool SANITIZER_BUILD = false;
+#endif
+
 TEST_CASE("ImgFrame metadata survives a device round trip") {
     constexpr unsigned int FRAME_WIDTH = 128;
     constexpr unsigned int FRAME_HEIGHT = 32;
@@ -121,6 +133,8 @@ TEST_CASE("Test Gate Timing and Data Flow") {
     const double periodDuration = 2.0;  // 2 seconds per state
     const double waitDelay = 0.05;      // 0.05s stabilization wait
     bool currentGateState = true;       // Start with Gate ON as requested
+    const double closeDelay = SANITIZER_BUILD ? 0.5 : waitDelay;
+    const int minOpenFrames = SANITIZER_BUILD ? 15 : 30;
 
     auto startTime = std::chrono::steady_clock::now();
     int cycleCount = 0;
@@ -128,8 +142,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
     bool isMeasuring = false;
 
     // Initial Gate Control (On)
-    auto ctrl = std::make_shared<dai::GateControl>(currentGateState, -1, -1);
-    gateControlQueue->send(ctrl);
+    gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
     std::cout << "--- Starting Test: Gate is ON ---" << std::endl;
 
@@ -140,7 +153,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
         if(elapsed.count() >= periodDuration) {
             std::cout << "\n--- Cycle " << cycleCount << ": Toggling Gate to " << (currentGateState ? "ON" : "OFF") << " ---" << std::endl;
             if(currentGateState) {
-                CHECK(framesInPeriod > 30);
+                CHECK(framesInPeriod > minOpenFrames);
                 std::cout << "[VERIFY] Gate ON period finished. Frames received: " << framesInPeriod << std::endl;
             } else {
                 CHECK(framesInPeriod == 0);
@@ -149,8 +162,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
 
             // Toggle State
             currentGateState = !currentGateState;
-            ctrl->open = currentGateState;
-            gateControlQueue->send(ctrl);
+            gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
             // Reset Period
             startTime = now;
@@ -161,7 +173,7 @@ TEST_CASE("Test Gate Timing and Data Flow") {
         }
         auto frame = cameraQueue->tryGet<dai::ImgFrame>();
 
-        if(elapsed.count() >= waitDelay) {
+        if(elapsed.count() >= (currentGateState ? waitDelay : closeDelay)) {
             isMeasuring = true;
         }
 

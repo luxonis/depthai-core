@@ -17,17 +17,7 @@
 namespace dai {
 
 struct NNArchiveOptions {
-    // General parameters
     DEPTAHI_ARG_DEFAULT(NNArchiveEntry::Compression, compression, NNArchiveEntry::Compression::AUTO);
-
-    // Blob parameters
-    // ...
-
-    // Superblob parameters
-    // ...
-
-    // Parameters for other formats, ONNX, PT, etc..
-    // ...
 };
 
 class NNArchive {
@@ -136,22 +126,17 @@ class NNArchive {
     const std::map<std::string, std::vector<uint8_t>>& getRuntimeLibraries() const;
 
    private:
-    // Read model from archive
     std::vector<uint8_t> readModelFromArchive(const std::filesystem::path& archivePath, const std::string& modelPathInArchive) const;
 
     model::ModelType modelType;
     NNArchiveOptions archiveOptions;
 
-    // Archive config
     std::shared_ptr<NNArchiveVersionedConfig> archiveVersionedConfigPtr;
 
-    // Blob related stuff
     std::shared_ptr<OpenVINO::Blob> blobPtr;
 
-    // Superblob related stuff
     std::shared_ptr<OpenVINO::SuperBlob> superblobPtr;
 
-    // Other formats
     std::shared_ptr<std::vector<uint8_t>> otherModelFormatPtr;
     std::shared_ptr<std::map<std::string, std::vector<uint8_t>>> runtimeLibraries = std::make_shared<std::map<std::string, std::vector<uint8_t>>>();
 };
