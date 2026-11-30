@@ -123,6 +123,20 @@ TEST_CASE("Messages below the library log level do not reach the callback") {
     REQUIRE(collector.withPayload("log_callback_test level warn").size() == 1);
 }
 
+TEST_CASE("A deprecation warning of a datatype reaches the callback") {
+    ScopedLibraryLevel level(spdlog::level::warn);
+    Collector collector;
+    ScopedLogCallback callback([&](dai::LogMessage msg) { collector.add(msg); });
+
+    dai::PointCloudConfig config;
+    config.setTargetCoordinateSystem(dai::CameraBoardSocket::CAM_A, true);
+
+    auto warns = collector.withPayload("setTargetCoordinateSystem(CameraBoardSocket, bool) is deprecated");
+    REQUIRE(warns.size() == 1);
+    REQUIRE(warns[0].level == dai::LogLevel::WARN);
+    REQUIRE(warns[0].nodeIdName == "depthai");
+}
+
 TEST_CASE("Host node log messages reach the callback from the logger thread") {
     Collector collector;
     ScopedLogCallback callback([&](dai::LogMessage msg) { collector.add(msg); });

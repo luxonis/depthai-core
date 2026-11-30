@@ -53,6 +53,24 @@ def test_host_node_log_reaches_python_callback_until_removed():
     assert "ok" in result.stdout
 
 
+def test_deprecation_warning_of_a_datatype_reaches_python_callback():
+    result = run('''
+    got = []
+    done = threading.Event()
+    def callback(msg):
+        if "is deprecated" in msg.payload:
+            got.append((msg.level, msg.nodeIdName))
+            done.set()
+    dai.addLogCallback(callback)
+    dai.PointCloudConfig().setTargetCoordinateSystem(dai.CameraBoardSocket.CAM_A, True)
+    assert done.wait(5)
+    assert got == [(dai.LogLevel.WARN, "depthai")], got
+    print("ok")
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
+
+
 def test_python_callback_exception_is_reported_and_logging_continues():
     result = run('''
     got = []
