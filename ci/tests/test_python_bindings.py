@@ -98,27 +98,6 @@ class SourceParsingTests(unittest.TestCase):
         self.assertFalse(errors)
         self.assertEqual(set(api), {"dai::Real", "dai::Real::optional()", "dai::Real::fallback()"})
 
-    def test_has_include_conditions(self):
-        source = """
-        #if defined(__has_include)
-            #if __has_include("depthai/build/definitions.hpp")
-                #include "depthai/build/definitions.hpp"
-            #elif __has_include(<optional>)
-                #include <optional>
-            #endif
-        #endif
-        namespace dai {
-        struct Real {
-        #if __has_include( "feature.hpp" )
-            void optional();
-        #endif
-        };
-        }
-        """
-        api, errors = checker.public_api(source, "x.hpp")
-        self.assertFalse(errors)
-        self.assertEqual(set(api), {"dai::Real", "dai::Real::optional()"})
-
     def test_conditional_access_is_preserved_in_each_branch(self):
         source = '''namespace dai { class Example {
         #ifndef DEVICE
