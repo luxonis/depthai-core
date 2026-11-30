@@ -33,7 +33,6 @@ struct LineHolder {
 using Holder = std::variant<ProcessHolder, KernelHolder, LineHolder>;
 
 struct Applied {};
-// The aux connector did not give fsync-stm the FSYNC pin, so the STM stays in CONFIG 0
 struct PinUnavailable {
     PinProblem problem;
     std::string pinLabel;          // "" when the connector cannot be read
@@ -59,14 +58,6 @@ uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);
 bool externalRoleForced(const RoleState& state);
 
-/**
- * Classify a failed SET_INFO of CONFIG 1 or 2.
- * @param linked The fsync-stm node links to an enabled aux connector.
- * @param bound The aux connector driver is bound.
- * @param config CONFIG read back after the failure, std::nullopt when the read failed.
- * @return The pin problem, or std::nullopt for a controller failure. A pin problem needs CONFIG 0,
- *         because an I2C error can fail SET_INFO after the STM took CONFIG 1 or 2.
- */
 std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound, std::optional<uint32_t> config);
 
 std::string holderText(const Holder& holder);

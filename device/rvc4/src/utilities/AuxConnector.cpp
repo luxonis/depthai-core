@@ -25,14 +25,12 @@ std::optional<std::string> readDeviceTreeString(const std::filesystem::path& pro
         return std::nullopt;
     }
     std::string value{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    // Device tree strings end with a NUL
-    return std::string(value.c_str());
+    return std::string(value.c_str());  // Device tree strings end with a NUL
 }
 
-// A kernel string that fills its whole array has no NUL
 template <std::size_t N>
 std::string fixedString(const char (&chars)[N]) {
-    return std::string(chars, strnlen(chars, N));
+    return std::string(chars, strnlen(chars, N));  // A kernel string that fills its whole array has no NUL
 }
 
 struct FileDescriptor {
@@ -166,8 +164,7 @@ std::string lineConsumer(const std::filesystem::path& chip, uint32_t offset) {
         return "";
     }
     std::string consumer = fixedString(lineInfo.consumer);
-    // gpiolib names the consumer of a request that gave none "?"
-    return consumer == "?" ? "" : consumer;
+    return consumer == "?" ? "" : consumer;  // gpiolib names the consumer of a request that gave none "?"
 }
 
 namespace {

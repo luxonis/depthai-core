@@ -1,12 +1,10 @@
 #pragma once
 
 #include <depthai/modelzoo/Zoo.hpp>
-#include <depthai/pipeline/DeviceNode.hpp>
-
-// standard
 #include <depthai/nn_archive/NNArchive.hpp>
 #include <depthai/nn_archive/NNArchiveVersionedConfig.hpp>
 #include <depthai/openvino/OpenVINO.hpp>
+#include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/DetectionParserProperties.hpp>
 #include <optional>
 #include <string>
@@ -62,7 +60,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     Input input{*this, {"in", DEFAULT_GROUP, true, 5, {{{DatatypeEnum::NNData, true}}}, true}};
 
     /**
-     * Outputs image frame with detected edges
+     * Outputs the parsed detections as ImgDetections
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::ImgDetections, false}}}}};
 
@@ -182,7 +180,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     /**
      * Set anchors for anchor-based yolo models
      * @param anchors Flattened vector of anchors
-     * @warning This method is deprecated, use setAnchorsV2 instead.
+     * @warning This method is deprecated. Use the setAnchors() overload that takes anchors per layer instead.
      */
     void setAnchors(const std::vector<float>& anchors);
 
@@ -208,7 +206,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     /**
      * Set subtype for the parser.
      * @param subtype Subtype string, currently supported subtypes are:
-     * yolov6r1, yolov6r2 yolov8n, yolov6, yolov8, yolov10, yolov11, yolov3, yolov3-tiny, yolov5, yolov7, yolo-p, yolov5-u
+     * yolov6r1, yolov6r2, yolov8n, yolov6, yolov8, yolov10, yolov11, yolov12, yolov3, yolov3-tiny, yolov5, yolov7, yolo-p, yolov5-u, yolo26
      */
     void setSubtype(const std::string& subtype);
 
@@ -332,7 +330,6 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     bool decodeSegmentationResolver(const std::vector<std::string>& outputs);
     void configureYOLONetworkParser(DetectionParserOptions& parser, const nn_archive::v1::Head& metadata);
     void checkKptExtraParams(DetectionParserOptions& parser, const nlohmann::json& extraParams);
-    // host runnable requirements
     void buildStage1() override;
     void decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections, DetectionParserProperties& runtimeProperties);
     std::vector<dai::TensorInfo> inTensorInfo;
