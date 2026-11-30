@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"

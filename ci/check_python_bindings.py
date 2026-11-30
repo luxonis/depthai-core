@@ -40,8 +40,16 @@ def parse(source, keep_conditionals=False):
         r'|' + directive + r'(?:[^\n]*\\\n)*[^\n]*'
         r'|\bDEPTHAI_(?:BEGIN|END)_SUPPRESS_DEPRECATION_WARNING\b'
         r'|\bextern\s+template\b[^;]*;'  # Declares no API, and tree-sitter-cpp cannot parse it
+        r'|\b__has_include\s*\(\s*(?:"[^"\n]*"|<[^>\n]*>)\s*\)'  # tree-sitter-cpp cannot parse its header name
     )
-    source = re.sub(pattern, lambda m: m[0] if m[0][0] in "\"'" else re.sub(r"[^\n]", " ", m[0]), source, flags=re.M)
+
+    def mask(match):
+        if match[0][0] in "\"'":
+            return match[0]
+        masked = re.sub(r"[^\n]", " ", match[0])
+        return "1" + masked[1:] if match[0].startswith("__has_include") else masked
+
+    source = re.sub(pattern, mask, source, flags=re.M)
     return PARSER.parse(source.encode()).root_node
 
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "depthai/common/Point2f.hpp"
 #include "depthai/common/Point3f.hpp"
+#include "depthai/config/config.hpp"
 #define _USE_MATH_DEFINES
 
 #include <array>
