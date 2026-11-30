@@ -14,9 +14,7 @@ namespace node {
 class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public HostRunnable {
    private:
     bool runOnHostVar = false;
-    // Set by start() on the thread that starts the pipeline: a pipeline reference on the node thread could be the last one,
-    // and ~PipelineImpl would then join that thread from itself. Weak, so the node does not keep the devices alive
-    std::vector<std::weak_ptr<Device>> sourceDevices;
+    std::vector<std::weak_ptr<Device>> sourceDevices;  // Set by start(): run() must not own the pipeline, ~PipelineImpl joins its thread
 
    public:
     constexpr static const char* NAME = "Sync";

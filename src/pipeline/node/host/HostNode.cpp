@@ -45,9 +45,7 @@ void HostNode::run() {
         };
 
         if(sendProcessToPipeline) {
-            // Valid until this thread ends: ~PipelineImpl stops this node and joins this thread before its members die,
-            // and a node cannot leave a built pipeline
-            auto* pipeline = pipelineImpl.load();
+            auto* pipeline = pipelineImpl.load();  // Valid while this thread runs: ~PipelineImpl joins it before its members die
             if(pipeline == nullptr) {
                 throw std::runtime_error("Pipeline is null");
             }

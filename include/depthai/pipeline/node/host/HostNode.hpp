@@ -16,9 +16,7 @@ class HostNode : public ThreadedHostNode {
    private:
     std::optional<bool> syncOnHost;
     bool sendProcessToPipeline = false;
-    // Set by start() on the thread that starts the pipeline, which holds a reference. run() must not take one: if it held
-    // the last reference, ~PipelineImpl would run on this node's thread and join that thread (abort)
-    std::atomic<PipelineImpl*> pipelineImpl{nullptr};
+    std::atomic<PipelineImpl*> pipelineImpl{nullptr};  // Set by start(): run() must not own the pipeline, ~PipelineImpl joins its thread
     Subnode<dai::node::Sync> sync{*this, "sync"};
     Input input{*this, {"in", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::MessageGroup, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
