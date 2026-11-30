@@ -386,9 +386,8 @@ void NeuralNetwork::buildStage1() {
     for(int i = 0; i < numInferenceThreads; i++) {
         auto model = setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false);
         if(!model) {
-            auto message = fmt::format("Couldn't build the model for the {} runtime: {}",
-                                       zdl::DlSystem::RuntimeList::runtimeToString(runtime),
-                                       zdl::DlSystem::getLastErrorString());
+            auto message = fmt::format(
+                "Couldn't build the model for the {} runtime: {}", zdl::DlSystem::RuntimeList::runtimeToString(runtime), zdl::DlSystem::getLastErrorString());
             if(runtime == zdl::DlSystem::Runtime_t::DSP) {
                 message +=
                     ". The DSP runtime cannot build every model, for example some models that are not quantized: set the backend property 'runtime' to "
