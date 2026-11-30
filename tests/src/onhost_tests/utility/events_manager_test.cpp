@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
@@ -170,6 +171,20 @@ class TempDir {
         std::filesystem::remove_all(path, ec);
     }
     const std::filesystem::path path;
+};
+
+class WorkingDirectory {
+   public:
+    explicit WorkingDirectory(const std::filesystem::path& path) : previous(std::filesystem::current_path()) {
+        std::filesystem::current_path(path);
+    }
+    ~WorkingDirectory() {
+        std::error_code ec;
+        std::filesystem::current_path(previous, ec);
+    }
+
+   private:
+    const std::filesystem::path previous;
 };
 
 void writeFile(const std::filesystem::path& path, const std::string& content) {
@@ -362,6 +377,44 @@ TEST_CASE("EventsManager keeps the data that it cached when setCacheDir names th
     server.holdPrepareBatch = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
     CHECK(countCacheEntries(dir.path, "event_", "event.pb") == 300);
+}
+
+TEST_CASE("EventsManager uploads the data that it cached in a relative cache directory that it created", "[EventsManager]") {
+    const std::string relativeCacheDir = GENERATE(as<std::string>{}, "cache", "sub/cache");
+    auto& server = fakeServer();
+    server.eventsStatus = 500;
+    server.holdPrepareBatch = true;
+    TempDir dir("events_manager_relative_dir");
+    WorkingDirectory workingDirectory(dir.path);
+    const auto cacheDir = dir.path / relativeCacheDir;
+    EventsManager eventsManager("test-api-key", false);
+    eventsManager.setCacheDir(relativeCacheDir);
+    eventsManager.setCacheIfCannotSend(true);
+    waitForUploadLoop(server);
+
+    for(int i = 0; i < 3; ++i) {
+        REQUIRE(eventsManager.sendSnap("test_snap", noteFileGroup(), {}, {}, nullptr, nullptr).has_value());
+    }
+    for(int i = 0; i < 300; ++i) {
+        REQUIRE(eventsManager.sendEvent("test_event").has_value());
+    }
+    REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "event_", "event.pb") == 300; }, std::chrono::seconds(10)));
+
+    // The rejected snaps are cached after the events, so this is the next use of the cache directory.
+    server.holdPrepareBatch = false;
+    REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "snap_", "snap.pb") == 3; }, std::chrono::seconds(10)));
+    CHECK(countCacheEntries(cacheDir, "event_", "event.pb") == 300);
+
+    // The next pass of the upload loop, one publish interval (30 s) later, sends the cached events and snaps again.
+    server.eventsStatus = 200;
+    const auto uploaded = [&]() {
+        std::lock_guard<std::mutex> lock(server.namesMutex);
+        return std::make_pair(server.eventNames.size(), server.fileNames.size());
+    };
+    waitUntil([&]() { return uploaded() == std::pair<std::size_t, std::size_t>(300, 6); }, std::chrono::seconds(45));
+    CHECK(uploaded().first == 300);
+    CHECK(uploaded().second == 6);
+    CHECK(server.prepareBatchRequests.load() == 2);
 }
 
 TEST_CASE("EventsManager waitForPendingUploads waits before the first connection check is done", "[EventsManager]") {
