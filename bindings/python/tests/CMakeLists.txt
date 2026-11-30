@@ -30,6 +30,7 @@ set(PYBIND11_TEST_FILES
     "remote_connection_service_test.py"
     "messsage_queue_test.py"
     "imgframe_test.py"
+    "image_manip_config_test.py"
     "inherited_messages_test.py"
     "dynamic_calibration_test.py"
     "auto_calibration_config_test.py"

@@ -678,6 +678,10 @@ dai_set_test_labels(imgframe_test onhost ci)
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
 
+#ImageManipConfig tests
+dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
+dai_set_test_labels(image_manip_config_test onhost ci)
+
 #CameraControl tests
 dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_control_test.cpp)
 dai_set_test_labels(camera_control_test onhost ci)
