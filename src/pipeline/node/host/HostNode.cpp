@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/host/HostNode.hpp"
 
+#include <limits>
 #include <memory>
 #include <stdexcept>
 
@@ -14,6 +15,11 @@ void HostNode::buildStage1() {
         sync->setRunOnHost(true);
     }
     sync->out.link(input);
+}
+
+void HostNode::start() {
+    pipelineImpl = parent.lock().get();
+    ThreadedNode::start();
 }
 
 void HostNode::run() {
@@ -39,12 +45,18 @@ void HostNode::run() {
         };
 
         if(sendProcessToPipeline) {
-            auto* pipeline = parent.lock().get();  // No reference while addTask() waits: ~PipelineImpl closes the queue and joins this thread
+            // Valid until this thread ends: ~PipelineImpl stops this node and joins this thread before its members die,
+            // and a node cannot leave a built pipeline
+            auto* pipeline = pipelineImpl.load();
             if(pipeline == nullptr) {
                 throw std::runtime_error("Pipeline is null");
             }
-            auto blockEvent = this->outputBlockEvent();
-            pipeline->addTask(processAndSendGroup);
+            if(pipeline->getTaskQueueBlocking() && pipeline->getTaskQueueMaxSize() != std::numeric_limits<unsigned int>::max()) {
+                auto blockEvent = this->outputBlockEvent();  // Only a limited blocking queue can make this node wait here
+                pipeline->addTask(processAndSendGroup);
+            } else {
+                pipeline->addTask(processAndSendGroup);
+            }
         } else {
             processAndSendGroup();
         }

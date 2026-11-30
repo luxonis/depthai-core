@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/ThreadedHostNode.hpp>
 #include <depthai/pipeline/datatype/ImgFrame.hpp>
@@ -15,6 +16,9 @@ class HostNode : public ThreadedHostNode {
    private:
     std::optional<bool> syncOnHost;
     bool sendProcessToPipeline = false;
+    // Set by start() on the thread that starts the pipeline, which holds a reference. run() must not take one: if it held
+    // the last reference, ~PipelineImpl would run on this node's thread and join that thread (abort)
+    std::atomic<PipelineImpl*> pipelineImpl{nullptr};
     Subnode<dai::node::Sync> sync{*this, "sync"};
     Input input{*this, {"in", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::MessageGroup, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
@@ -23,6 +27,8 @@ class HostNode : public ThreadedHostNode {
     void run() override;
 
    public:
+    void start() override;
+
     InputMap& inputs = sync->inputs;
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
     virtual std::shared_ptr<Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) = 0;
