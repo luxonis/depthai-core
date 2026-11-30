@@ -320,11 +320,9 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     void decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& outDetections, float confidenceThr);
 
    private:
-    // They set an archive on the parser and on their neural network with setNNArchiveAndNetwork().
-    friend class DetectionNetwork;
-    friend class SpatialDetectionNetwork;
+    friend class DetectionNetwork;         // Uses setNNArchiveAndNetwork()
+    friend class SpatialDetectionNetwork;  // Uses setNNArchiveAndNetwork()
 
-    // Parser settings that setNNArchive() replaces.
     struct ArchiveSettings {
         DetectionParserProperties properties;
         float confidenceThreshold = 0.0f;
@@ -333,8 +331,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     };
     ArchiveSettings getArchiveSettings() const;
     void restoreArchiveSettings(ArchiveSettings settings);
-    // Sets the archive, then calls setNetwork. If either one throws, the parser keeps its settings.
-    void setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork);
+    void setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork);  // If either step throws, the parser keeps its settings
 
     bool runOnHostVar = false;
     bool explicitRunOnHostSet = false;

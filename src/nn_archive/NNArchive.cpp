@@ -15,7 +15,6 @@
 namespace dai {
 
 namespace {
-// Reads the libraries that the archive declares, indexed by their archive paths.
 std::map<std::string, std::vector<uint8_t>> readRuntimeLibraries(const std::filesystem::path& archivePath,
                                                                  NNArchiveEntry::Compression compression,
                                                                  const nn_archive::v1::RuntimeDependencies& dependencies) {
@@ -28,13 +27,10 @@ std::map<std::string, std::vector<uint8_t>> readRuntimeLibraries(const std::file
     std::unordered_set<std::string> found;
     struct archive_entry* entry = nullptr;
     int status = ARCHIVE_OK;
-    // ARCHIVE_WARN reports a usable header, for example a name that could not be converted.
-    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {
-        // config.json declares UTF-8 paths; the locale form is the fallback for names that do not convert.
-        const char* entryPath = archive_entry_pathname_utf8(entry);
-        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);
-        // An entry without a name cannot be a declared library; a missing library is reported below.
-        if(entryPath == nullptr) continue;
+    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {  // ARCHIVE_WARN: a usable header
+        const char* entryPath = archive_entry_pathname_utf8(entry);                                               // config.json declares UTF-8 paths
+        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);                                       // A name that does not convert to UTF-8
+        if(entryPath == nullptr) continue;                                                                        // A missing library is reported below
         const std::string path = entryPath;
         const auto library = libraries.find(path);
         if(library == libraries.end()) continue;
@@ -83,9 +79,7 @@ NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions 
             break;
     }
 
-    // Read the libraries for any model type, so that the archive can be inspected.
-    // NeuralNetwork accepts runtime dependencies only with a DLC model.
-    const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;
+    const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;  // Any model type; NeuralNetwork requires a DLC
     if(dependencies) *runtimeLibraries = readRuntimeLibraries(archivePath, archiveOptions.compression(), *dependencies);
 }
 

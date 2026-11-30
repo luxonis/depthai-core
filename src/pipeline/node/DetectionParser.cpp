@@ -27,9 +27,7 @@ DetectionParser::~DetectionParser() = default;
 
 void DetectionParser::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
-    // setConfig() resets the parser before it checks the heads, so restore the
-    // settings if it rejects the archive.
-    auto previous = getArchiveSettings();
+    auto previous = getArchiveSettings();  // setConfig() resets the parser before it checks the heads
     try {
         switch(nnArchive.getModelType()) {
             case dai::model::ModelType::BLOB:
@@ -65,7 +63,6 @@ void DetectionParser::restoreArchiveSettings(ArchiveSettings settings) {
 
 void DetectionParser::setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork) {
     auto previous = getArchiveSettings();
-    // setNNArchive() keeps the settings itself if it rejects the archive.
     setNNArchive(nnArchive);
     try {
         setNetwork();

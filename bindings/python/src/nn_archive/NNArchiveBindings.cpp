@@ -9,7 +9,6 @@
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/nn_archive/NNArchiveEntry.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-
 #include "depthai/nn_archive/v1/Config.hpp"
 #include "depthai/nn_archive/v1/DataType.hpp"
 #include "depthai/nn_archive/v1/Head.hpp"

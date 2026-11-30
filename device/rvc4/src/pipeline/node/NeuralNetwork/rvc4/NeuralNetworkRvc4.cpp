@@ -135,9 +135,7 @@ void registerModelUdoPackage(const std::string& modelPath) {
             throw std::runtime_error("Missing LENS UDO library for " + modelPath + ": " + path.string());
         }
     }
-    // SNPE packages are process-wide, even when different NN nodes select them.
-    // Share the registry with NNArchive packages, which may bundle the same package.
-    dai::gate::UdoRuntime::get().registerSystemPackage(package->registration);
+    dai::gate::UdoRuntime::get().registerSystemPackage(package->registration);  // SNPE packages are process-wide, shared with NNArchive packages
 }
 
 }  // namespace
@@ -363,11 +361,10 @@ void NeuralNetwork::buildStage1() {
     }
     registerModelUdoPackage(selectedModelPath);
     if(!properties.udoPackages.empty()) {
-        // SNPEBackendBuild runs unknown runtime names on the DSP too.
         const auto configuredRuntime = properties.backendProperties.find("runtime");
         if(configuredRuntime != properties.backendProperties.end()) {
             const auto selected = zdl::DlSystem::RuntimeList::stringToRuntime(configuredRuntime->second.c_str());
-            if(selected != zdl::DlSystem::Runtime_t::DSP && selected != zdl::DlSystem::Runtime_t::UNSET) {
+            if(selected != zdl::DlSystem::Runtime_t::DSP && selected != zdl::DlSystem::Runtime_t::UNSET) {  // SNPEBackendBuild runs unknown names on the DSP
                 throw std::runtime_error("NNArchive UDOs support only the SNPE DSP runtime, not " + configuredRuntime->second);
             }
         }

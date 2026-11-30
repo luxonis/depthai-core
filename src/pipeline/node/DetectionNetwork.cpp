@@ -136,7 +136,6 @@ void DetectionNetwork::setFromModelZoo(NNModelDescription description, int numSh
     setNNArchive(NNArchive(path), numShaves);
 }
 
-// A rejected archive changes neither the parser nor the network.
 void DetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
     bool parserAccepted = false;

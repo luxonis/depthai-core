@@ -281,7 +281,6 @@ void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bo
     setModelPath(path);
 }
 
-// A rejected archive changes neither the parser nor the network.
 void SpatialDetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
     detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });

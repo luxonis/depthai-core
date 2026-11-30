@@ -123,12 +123,8 @@ inline void to_json(json& j, const Output& x) {
 }
 
 namespace detail {
-// Same rules as luxonis-ml: a normalized relative POSIX path that stays inside
-// the archive, has no Windows drive and is not config.json.
-inline void validateRuntimeDependencyPath(const std::string& path) {
+inline void validateRuntimeDependencyPath(const std::string& path) {  // The luxonis-ml rules
     const auto invalid = [&path]() { return std::invalid_argument("Invalid NNArchive runtime dependency path: " + path); };
-    // Python treats any first character followed by ':' as a Windows drive. The
-    // path is UTF-8, so the first character can take up to four bytes.
     const auto lead = path.empty() ? 0U : static_cast<unsigned char>(path[0]);
     std::size_t firstCharSize = 1;
     if(lead >= 0xF0U) {
@@ -138,7 +134,7 @@ inline void validateRuntimeDependencyPath(const std::string& path) {
     } else if(lead >= 0xC0U) {
         firstCharSize = 2;
     }
-    const bool hasDrive = path.size() > firstCharSize && path[firstCharSize] == ':';
+    const bool hasDrive = path.size() > firstCharSize && path[firstCharSize] == ':';  // Python: any first character, then ':'
     if(path.empty() || path == "config.json" || path.find_first_of(std::string("\\\0", 2)) != std::string::npos || hasDrive) {
         throw invalid();
     }

@@ -845,9 +845,7 @@ int main(int argc, char** args) {
             std::cout << "Set ADSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
         }
     }
-    // Add the NNArchive UDO staging directory to the DSP library path after the
-    // setenv above: before any pipeline is built, so no DSP session exists yet.
-    dai::gate::UdoRuntime::get();
+    dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
 
     printf("=== DepthAI Device RVC4 ===\n");
 
