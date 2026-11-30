@@ -23,6 +23,10 @@ class ToFBase : public DeviceNodeCRTP<DeviceNode, ToFBase, ToFProperties> {
     constexpr static const char* NAME = "ToF";
     using DeviceNodeCRTP::DeviceNodeCRTP;
 
+    /// Lowest and highest modulation frequency in MHz that build() accepts
+    constexpr static float MIN_MODULATION_FREQUENCY_MHZ = 2.0f;
+    constexpr static float MAX_MODULATION_FREQUENCY_MHZ = 250.0f;
+
    protected:
     Properties& getProperties();
     /**
@@ -62,6 +66,27 @@ class ToFBase : public DeviceNodeCRTP<DeviceNode, ToFBase, ToFProperties> {
     std::shared_ptr<ToFBase> build(dai::CameraBoardSocket boardSocket = dai::CameraBoardSocket::AUTO,
                                    ToFConfig::Profile profile = dai::ToFConfig::Profile::MID_RANGE,
                                    std::optional<float> fps = std::nullopt);
+
+    /**
+     * Build with a specific board socket and modulation frequencies of the sensor.
+     * @param boardSocket Board socket to use, or AUTO to select an available ToF socket automatically
+     * @param profile ToF processing profile to apply
+     * @param fps Requested ToF camera FPS
+     * @param modulationFrequenciesMHz 1 to 3 modulation frequencies in MHz, one for each sensor context. Their number
+     * selects the sensor mode (1344x2420, 1344x4832 or 1344x7244 superframes). Empty: the default frequencies.
+     * @note RVC4 only. When the sensor of the device runs other frequencies, the device restarts once at the pipeline
+     * start and the host reconnects to it. Depth uses the calibration of the nearest calibrated frequency.
+     */
+    std::shared_ptr<ToFBase> build(dai::CameraBoardSocket boardSocket,
+                                   ToFConfig::Profile profile,
+                                   std::optional<float> fps,
+                                   const std::vector<float>& modulationFrequenciesMHz);
+
+    /**
+     * Retrieves the modulation frequencies of the sensor
+     * @returns Modulation frequencies in MHz, empty for the default frequencies
+     */
+    std::vector<float> getModulationFrequencies() const;
 
     /**
      * Retrieves which board socket to use
@@ -120,6 +145,21 @@ class ToF : public DeviceNodeGroup {
     std::shared_ptr<ToF> build(dai::CameraBoardSocket boardSocket = dai::CameraBoardSocket::AUTO,
                                dai::ToFConfig::Profile presetMode = dai::ToFConfig::Profile::MID_RANGE,
                                std::optional<float> fps = std::nullopt);
+
+    /**
+     * Build the ToF node with a specific board socket, profile, optional FPS and modulation frequencies of the sensor.
+     * @param boardSocket Board socket to use, or AUTO to select an available ToF socket automatically
+     * @param presetMode ToF processing profile to apply
+     * @param fps Requested ToF camera FPS
+     * @param modulationFrequenciesMHz 1 to 3 modulation frequencies in MHz, one for each sensor context. Their number
+     * selects the sensor mode (1344x2420, 1344x4832 or 1344x7244 superframes). Empty: the default frequencies.
+     * @note RVC4 only. When the sensor of the device runs other frequencies, the device restarts once at the pipeline
+     * start and the host reconnects to it. Depth uses the calibration of the nearest calibrated frequency.
+     */
+    std::shared_ptr<ToF> build(dai::CameraBoardSocket boardSocket,
+                               dai::ToFConfig::Profile presetMode,
+                               std::optional<float> fps,
+                               const std::vector<float>& modulationFrequenciesMHz);
 
     /**
      * Enable or disable undistortion for depth and auxiliary outputs.

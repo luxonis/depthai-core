@@ -1,5 +1,6 @@
 #include "ToF.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -10,6 +11,7 @@
 
 #include "../ImgTransformationUtils.hpp"
 #include "BleedingFilter.hpp"
+#include "ToFModulationFrequencies.hpp"
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -42,6 +44,10 @@ void ToFBase::run() {
     auto amplitudeLut = tofVD55H1::makeFloat16ToUint8Log1pLut(49.32f, 1.0f);
     amplitudeLut[0x7c00] = 255;  // FP32 amplitudes overflowing FP16 must saturate to white, not zero
     uint64_t seqDepth = 0;
+    constexpr uint16_t DEPTH_MM_MASK = 0x7FFF;
+    const auto& frequenciesHz = properties.modulationFrequenciesHz.empty() ? tof::defaultModulationFrequencies() : properties.modulationFrequenciesHz;
+    const auto depthLimitMm = std::min<uint32_t>(static_cast<uint32_t>(tof::unambiguousRangeMm(frequenciesHz)), DEPTH_MM_MASK);  // Phase unwrapping range
+    logger->info("ToF: modulation frequencies {} MHz, depth limit {} mm", tof::frequenciesToString(frequenciesHz), depthLimitMm);
     bool initialized = false;
     bool wantAmplitude = false;
     bool wantConfidence = false;
@@ -198,13 +204,12 @@ void ToFBase::run() {
                 auto depthFrame = makeOutputFrame(depthSizeB, ImgFrame::Type::RAW16);
                 const auto* src = reinterpret_cast<const uint16_t*>(vd55h1->getDepthPtr());
                 auto* dst = reinterpret_cast<uint16_t*>(depthFrame->getData().data());
-                constexpr uint16_t DEPTH_MM_MASK = 0x1FFF;
                 const auto& r2pLut = vd55h1->radialToPerpLut();
                 for(uint32_t srcX = 0; srcX < ippW; ++srcX) {
                     uint32_t dstIdx = srcX * ippH;
                     for(uint32_t srcY = 0; srcY < ippH; ++srcY, ++dstIdx) {
                         const uint16_t depthMm = src[srcX + srcY * ippW] & DEPTH_MM_MASK;
-                        dst[dstIdx] = (depthMm == 0 || depthMm >= 6500) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
+                        dst[dstIdx] = (depthMm == 0 || depthMm >= depthLimitMm) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
                     }
                 }
                 if(enableBleedingFilter) {

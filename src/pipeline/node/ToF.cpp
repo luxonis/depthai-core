@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/ToF.hpp"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -186,8 +187,10 @@ void ToF::buildAutoCamera() {
 
     auto& camera = **autoCamera;
     camera.setSensorType(CameraSensorType::TOF);
+    const auto numFrequencies = tofBase->properties.modulationFrequenciesHz.size();  // The sensor mode has one raw frame for each frequency
+    const uint32_t superframeHeight = numFrequencies == 1 ? 2420 : (numFrequencies == 2 ? 4832 : 7244);
     camera.build(tofBase->getBoardSocket(),
-                 std::pair<uint32_t, uint32_t>{1344, 7244},
+                 std::pair<uint32_t, uint32_t>{1344, superframeHeight},
                  tofBase->properties.fps > 0 ? std::optional<float>(tofBase->properties.fps) : std::nullopt);
     camera.raw.link(tofBase->rawInput);
 }
@@ -197,7 +200,14 @@ std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket, dai::ImageFi
 }
 
 std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket, dai::ToFConfig::Profile profile, std::optional<float> fps) {
-    tofBase->build(boardSocket, profile, fps);
+    return build(boardSocket, profile, fps, {});
+}
+
+std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket,
+                                dai::ToFConfig::Profile profile,
+                                std::optional<float> fps,
+                                const std::vector<float>& modulationFrequenciesMHz) {
+    tofBase->build(boardSocket, profile, fps, modulationFrequenciesMHz);
     buildAutoCamera();
 
     const auto presetMode = profileToPresetMode(profile);
@@ -210,6 +220,23 @@ std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket, dai::ToFConf
 }
 
 std::shared_ptr<ToFBase> ToFBase::build(CameraBoardSocket boardSocket, ToFConfig::Profile profile, std::optional<float> fps) {
+    return build(boardSocket, profile, fps, {});
+}
+
+std::shared_ptr<ToFBase> ToFBase::build(CameraBoardSocket boardSocket,
+                                        ToFConfig::Profile profile,
+                                        std::optional<float> fps,
+                                        const std::vector<float>& modulationFrequenciesMHz) {
+    DAI_CHECK_V(modulationFrequenciesMHz.size() <= 3, "ToF: give 1 to 3 modulation frequencies, not {}", modulationFrequenciesMHz.size());
+    std::vector<std::uint32_t> modulationFrequenciesHz;
+    for(const auto frequencyMHz : modulationFrequenciesMHz) {
+        DAI_CHECK_V(frequencyMHz >= MIN_MODULATION_FREQUENCY_MHZ && frequencyMHz <= MAX_MODULATION_FREQUENCY_MHZ,
+                    "ToF: modulation frequency {} MHz is outside {} to {} MHz",
+                    frequencyMHz,
+                    MIN_MODULATION_FREQUENCY_MHZ,
+                    MAX_MODULATION_FREQUENCY_MHZ);
+        modulationFrequenciesHz.push_back(static_cast<std::uint32_t>(std::lround(static_cast<double>(frequencyMHz) * 1e6)));
+    }
     if(isBuilt) {
         throw std::runtime_error("ToF node is already built");
     }
@@ -244,12 +271,22 @@ std::shared_ptr<ToFBase> ToFBase::build(CameraBoardSocket boardSocket, ToFConfig
     initialConfig->setProfilePreset(profile);
 
     properties.fps = fps.value_or(ToFProperties::AUTO);
+    if(!modulationFrequenciesHz.empty()) {
+        DAI_CHECK_V(device->getPlatform() == Platform::RVC4, "ToF: modulation frequencies can be set only on RVC4");
+    }
+    properties.modulationFrequenciesHz = std::move(modulationFrequenciesHz);
 
     isBuilt = true;
     return std::static_pointer_cast<ToFBase>(shared_from_this());
 }
 
 ToF::~ToF() = default;
+
+std::vector<float> ToFBase::getModulationFrequencies() const {
+    std::vector<float> frequenciesMHz;
+    for(const auto frequencyHz : properties.modulationFrequenciesHz) frequenciesMHz.push_back(static_cast<float>(frequencyHz / 1e6));
+    return frequenciesMHz;
+}
 
 CameraBoardSocket ToFBase::getBoardSocket() const {
     if(!isBuilt) {

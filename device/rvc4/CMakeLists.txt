@@ -547,6 +547,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ImageAlign/ImageAlign.cpp
     src/pipeline/node/ToF/ToF.cpp
     src/pipeline/node/ToF/BleedingFilter.cpp
+    src/pipeline/node/ToF/ToFModulationFrequencies.cpp
     ${DEPTHAI_DEVICE_TOF_SOURCES}
 
     # Camera
