@@ -469,8 +469,8 @@ def test_regression_gil_locks():
 
     with dai.Pipeline(False) as p:
         # Create nodes
-        source = TestSource("source")
-        passthrough = TestPassthrough("passthrough")
+        source = p.create(TestSource, "source")
+        passthrough = p.create(TestPassthrough, "passthrough")
 
         # Link nodes
         source.output.link(passthrough.input)
