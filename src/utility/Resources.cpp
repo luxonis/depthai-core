@@ -243,7 +243,7 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
 
     {
         std::unique_lock<std::mutex> lock(mtxBootloader);
-        cvDevice.wait(lock, [this]() { return readyBootloader; });
+        cvBootloader.wait(lock, [this]() { return readyBootloader; });
     }
 
     std::string blEnvVar;
