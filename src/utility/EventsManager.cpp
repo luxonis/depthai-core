@@ -75,7 +75,8 @@ bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::stri
     return entry.is_directory(ec) && entry.path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(entry.path() / eventFile, ec);
 }
 
-const std::array<std::pair<char, const char*>, 5> pathComponentEscapes = {{{'%', "%25"}, {'/', "%2F"}, {'\\', "%5C"}, {':', "%3A"}, {'.', "%2E"}}};
+const std::array<std::pair<char, const char*>, 6> pathComponentEscapes = {
+    {{'%', "%25"}, {'/', "%2F"}, {'\\', "%5C"}, {':', "%3A"}, {'.', "%2E"}, {'\0', "%00"}}};
 
 std::string toPathComponent(const std::string& text) {
     const bool dotName = text == "." || text == "..";
