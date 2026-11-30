@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -164,8 +165,10 @@ void waitForUploadLoop(FakeEventsServer& server) {
 
 class TempDir {
    public:
+    // The random part keeps the name unique when more processes run the test at one time: they can read the same clock value.
     explicit TempDir(const std::string& name)
-        : path(std::filesystem::temp_directory_path() / (name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+        : path(std::filesystem::temp_directory_path()
+               / (name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + std::to_string(std::random_device{}()))) {
         std::filesystem::create_directories(path);
     }
     ~TempDir() {
