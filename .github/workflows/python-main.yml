@@ -468,6 +468,7 @@ jobs:
       env:
         PLAT: manylinux_2_28_x86_64
     strategy:
+      fail-fast: false
       matrix:
         python-set: ${{ fromJson(needs.precheck.outputs.wheel_python_sets) }}
     env:
@@ -493,6 +494,12 @@ jobs:
           submodules: 'recursive'
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
+      - name: Install ninja from PyPI
+        # vcpkg needs ninja >= 1.12.1 (yum has 1.8.2); its download from GitHub releases often fails on the runners
+        run: |
+          /opt/python/cp312-cp312/bin/python -m pip install ninja==1.13.2
+          ln -sf /opt/python/cp312-cp312/bin/ninja /usr/local/bin/ninja
+          ninja --version
       - name: Create folder structure
         run: cd bindings/python && mkdir -p wheelhouse/audited/
 
