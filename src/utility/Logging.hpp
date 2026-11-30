@@ -3,6 +3,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <depthai/log/LogConstants.hpp>
 #include <depthai/log/LogLevel.hpp>
@@ -37,6 +38,7 @@ class LogCallbackSink : public spdlog::sinks::sink {
     };
     std::mutex mtx;
     std::condition_variable callEnded;
+    std::atomic<size_t> callbackCount{0};
     int nextId = 0;
     std::map<int, std::shared_ptr<Entry>> callbacks;
 };

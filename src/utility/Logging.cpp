@@ -57,6 +57,7 @@ int LogCallbackSink::addCallback(Callback callback) {
     std::unique_lock<std::mutex> l(mtx);
     int id = nextId++;
     callbacks[id] = std::move(entry);
+    callbackCount = callbacks.size();
     return id;
 }
 
@@ -67,6 +68,7 @@ bool LogCallbackSink::removeCallback(int id) {
     if(it == callbacks.end()) return false;
     entry = std::move(it->second);
     callbacks.erase(it);
+    callbackCount = callbacks.size();
     entry->removed = true;
     int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;  // A callback can remove itself
     callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
@@ -75,6 +77,7 @@ bool LogCallbackSink::removeCallback(int id) {
 
 void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
     if(runningLogCallback) return;  // A log call inside a callback must not call the callbacks again
+    if(callbackCount == 0) return;  // Without a callback, a printed message does not take the lock
 
     std::vector<std::shared_ptr<Entry>> snapshot;
     {
