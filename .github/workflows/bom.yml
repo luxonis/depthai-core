@@ -7,11 +7,11 @@ on:
         description: 'run identifier'
         required: false
       reservation_name:
-          description: 'Reservation name - usually usually unique identifier of root CI run'
+          description: 'Reservation name - usually unique identifier of root CI run. Used only on attempt 1, a re-run reserves under its own run'
           required: false
           type: string
       hold_reservation:
-        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use'
+        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use. Only on attempt 1, a re-run frees the testbed'
         required: false
         type: boolean
       depthai:
