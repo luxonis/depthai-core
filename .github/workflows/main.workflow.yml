@@ -271,6 +271,11 @@ jobs:
     - name: Verify Catch2 skip handling
       run: ctest --test-dir build -C Release -R "^catch2_skip_test$" --output-on-failure --no-tests=error
 
+    # No other job runs the host tests on Windows
+    - name: Verify the crash handler at process exit
+      if: runner.os == 'Windows'
+      run: ctest --test-dir build -C Release -R "^crash_handler_exit_test$" --output-on-failure --no-tests=error
+
   integration:
     runs-on: ${{ matrix.os }}
     needs: [precheck, consistency, rvc4-fwp]

@@ -1,0 +1,112 @@
+#include <catch2/catch_all.hpp>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "archive.h"
+#include "archive_entry.h"
+#include "depthai/nn_archive/NNArchiveEntry.hpp"
+#include "utility/ArchiveUtil.hpp"
+
+namespace {
+
+std::vector<uint8_t> makePayload(size_t size) {
+    std::vector<uint8_t> payload(size);
+    for(size_t i = 0; i < size; ++i) {
+        payload[i] = static_cast<uint8_t>((i * 31 + 7) % 251);
+    }
+    return payload;
+}
+
+std::vector<uint8_t> makeTar(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
+    size_t capacity = 64 * 1024;
+    for(const auto& file : files) {
+        capacity += file.second.size() + 4096;
+    }
+    std::vector<uint8_t> tar(capacity);
+    size_t used = 0;
+
+    struct archive* writer = archive_write_new();
+    REQUIRE(writer != nullptr);
+    REQUIRE(archive_write_set_format_pax_restricted(writer) == ARCHIVE_OK);
+    REQUIRE(archive_write_open_memory(writer, tar.data(), tar.size(), &used) == ARCHIVE_OK);
+    for(const auto& file : files) {
+        struct archive_entry* entry = archive_entry_new();
+        REQUIRE(entry != nullptr);
+        archive_entry_set_pathname(entry, file.first.c_str());
+        archive_entry_set_size(entry, static_cast<la_int64_t>(file.second.size()));
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        REQUIRE(archive_write_header(writer, entry) == ARCHIVE_OK);
+        if(!file.second.empty()) {
+            REQUIRE(archive_write_data(writer, file.second.data(), file.second.size()) == static_cast<la_ssize_t>(file.second.size()));
+        }
+        archive_entry_free(entry);
+    }
+    REQUIRE(archive_write_close(writer) == ARCHIVE_OK);
+    REQUIRE(archive_write_free(writer) == ARCHIVE_OK);
+
+    tar.resize(used);
+    return tar;
+}
+
+}  // namespace
+
+TEST_CASE("readEntry returns the data of each tar entry") {
+    const auto small = makePayload(100);
+    const auto large = makePayload(3 * 1024 * 1024 + 123);
+    const auto tar = makeTar({{"small.bin", small}, {"empty.bin", {}}, {"large.bin", large}});
+
+    std::vector<uint8_t> out = {1, 2, 3};
+    {
+        dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+        REQUIRE(archive.readEntry("small.bin", out));
+        REQUIRE(out == small);
+    }
+    {
+        dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+        REQUIRE(archive.readEntry("empty.bin", out));
+        REQUIRE(out.empty());
+    }
+    {
+        dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+        REQUIRE(archive.readEntry("large.bin", out));
+        REQUIRE(out == large);
+    }
+    {
+        dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+        REQUIRE_FALSE(archive.readEntry("missing.bin", out));
+    }
+}
+
+// The firmware loader threads read entries of tens of megabytes. A buffer that grows is copied and its old block is freed.
+// On Windows, a thread that the process exit terminates in that free leaves the vector with a pointer to released memory.
+TEST_CASE("readEntry reads an entry of known size into one allocation") {
+    const auto large = makePayload(3 * 1024 * 1024 + 123);
+    const auto tar = makeTar({{"large.bin", large}});
+
+    dai::utility::ArchiveUtil archive(tar, dai::NNArchiveEntry::Compression::TAR);
+    std::vector<uint8_t> out;
+    REQUIRE(archive.readEntry("large.bin", out));
+    REQUIRE(out == large);
+    REQUIRE(out.capacity() == large.size());
+}
+
+TEST_CASE("readEntry reads an entry of unknown size") {
+    const auto payload = makePayload(100 * 1024 + 17);
+
+    struct archive* reader = archive_read_new();
+    REQUIRE(reader != nullptr);
+    dai::utility::ArchiveUtil archive(reader);
+    REQUIRE(archive_read_support_format_raw(reader) == ARCHIVE_OK);
+    REQUIRE(archive_read_open_memory(reader, payload.data(), payload.size()) == ARCHIVE_OK);
+
+    struct archive_entry* entry = nullptr;
+    REQUIRE(archive_read_next_header(reader, &entry) == ARCHIVE_OK);
+    REQUIRE(archive_entry_size_is_set(entry) == 0);
+
+    std::vector<uint8_t> out;
+    archive.readEntry(entry, out);
+    REQUIRE(out == payload);
+}

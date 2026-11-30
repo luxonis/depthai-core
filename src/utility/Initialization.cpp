@@ -25,6 +25,9 @@ extern "C" {
 
 #ifdef DEPTHAI_ENABLE_BACKWARD
     #include "backward.hpp"
+    #ifdef _WIN32
+        #include <windows.h>
+    #endif
 #endif
 
 namespace dai {
@@ -33,6 +36,19 @@ namespace {}  // namespace
 
 #ifdef DEPTHAI_ENABLE_BACKWARD
 static std::unique_ptr<backward::SignalHandling> signalHandler;
+
+    #ifdef _WIN32
+using ShutdownInProgressFunction = BOOLEAN(NTAPI*)();
+static ShutdownInProgressFunction isProcessShuttingDown = nullptr;
+static LPTOP_LEVEL_EXCEPTION_FILTER backwardExceptionFilter = nullptr;
+
+static LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* info) {
+    if(isProcessShuttingDown != nullptr && isProcessShuttingDown() != FALSE) {
+        return EXCEPTION_CONTINUE_SEARCH;  // ExitProcess terminated the reporter thread of backward: its filter would wait for it forever
+    }
+    return backwardExceptionFilter != nullptr ? backwardExceptionFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+    #endif
 #endif
 
 bool initialize() {
@@ -55,6 +71,13 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
         auto envSignalHandler = utility::getEnvAs<std::string>("DEPTHAI_INSTALL_SIGNAL_HANDLER", "");
         if(installSignalHandler && envSignalHandler != "0") {
             signalHandler = std::make_unique<backward::SignalHandling>();
+    #ifdef _WIN32
+            const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+            if(ntdll != nullptr) {
+                isProcessShuttingDown = reinterpret_cast<ShutdownInProgressFunction>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
+            }
+            backwardExceptionFilter = SetUnhandledExceptionFilter(exceptionFilter);
+    #endif
         }
 #else
         (void)installSignalHandler;

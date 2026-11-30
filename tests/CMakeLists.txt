@@ -643,6 +643,27 @@ if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     dai_set_test_labels(telemetry_exit_test onhost ci nowindows)
 endif()
 
+# Archive read test
+dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
+target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
+dai_set_test_labels(archive_util_test onhost ci)
+
+# Crash handler at process exit (Windows): a crash after ExitProcess must end the process
+if(WIN32 AND DEPTHAI_ENABLE_BACKWARD)
+    add_library(crash_handler_exit_test_library MODULE src/onhost_tests/utility/crash_handler_exit_test_library.cpp)
+    add_executable(crash_handler_exit_test_child src/onhost_tests/utility/crash_handler_exit_test_child.cpp)
+    add_default_flags(crash_handler_exit_test_child LEAN)
+    target_link_libraries(crash_handler_exit_test_child PRIVATE depthai::core)
+    target_compile_definitions(crash_handler_exit_test_child PRIVATE CRASH_HANDLER_EXIT_TEST_LIBRARY_PATH="$<TARGET_FILE:crash_handler_exit_test_library>")
+    add_dependencies(crash_handler_exit_test_child crash_handler_exit_test_library)
+    dai_add_test(crash_handler_exit_test src/onhost_tests/utility/crash_handler_exit_test.cpp)
+    target_compile_definitions(crash_handler_exit_test PRIVATE CRASH_HANDLER_EXIT_TEST_CHILD_PATH="$<TARGET_FILE:crash_handler_exit_test_child>")
+    add_dependencies(crash_handler_exit_test crash_handler_exit_test_child)
+    dai_set_test_labels(crash_handler_exit_test onhost ci)
+    set_property(TEST crash_handler_exit_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_TELEMETRY=0;DEPTHAI_INSTALL_SIGNAL_HANDLER=1")
+endif()
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
