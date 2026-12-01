@@ -1246,6 +1246,7 @@ class DeviceBase {
      * The FSYNC pin is unavailable when another owner holds it, or when the aux connector driver is not running.
      * With an unavailable pin, AUTO_DETECT runs ISOLATED, logs a warning with the reason, and returns true. MASTER and SLAVE fail.
      * MASTER, SLAVE, and ISOLATED also fail when the device cannot write the role to its frame sync controller.
+     * MASTER and SLAVE also fail on a device without external frame sync.
      * After a failed MASTER or SLAVE, the pipeline start throws the same error message until a later call succeeds.
      * @param role External frame sync role to be set, AUTO_DETECT by default
      * @returns Tuple of bool and string. Bool specifies if role was set without failures. String is the error message describing the failure reason.
@@ -1257,7 +1258,7 @@ class DeviceBase {
      * Gets external frame sync role for the device.
      * After a role is set or the pipeline starts, returns the role the device applied: MASTER, SLAVE, or ISOLATED.
      * When the FSYNC pin was unavailable, returns ISOLATED, for AUTO_DETECT and for a failed MASTER or SLAVE.
-     * When the device could not write the role to its frame sync controller, returns the role as if the write had succeeded.
+     * When the device could not write the role to its frame sync controller, or has no external frame sync, returns the role as if the write had succeeded.
      * Before any role is set and before the pipeline starts, returns MASTER or SLAVE, the role that AUTO_DETECT picks from the M8 connector state.
      * The device does not check the FSYNC pin for that read, so AUTO_DETECT can still give ISOLATED when the pipeline starts.
      * @returns External frame sync role

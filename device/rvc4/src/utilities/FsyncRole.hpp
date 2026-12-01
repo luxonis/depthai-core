@@ -45,7 +45,8 @@ struct DeviceOpenFailure {
     int err;
 };
 struct EarlierControllerFailure {};
-using SetInfoResult = std::variant<Applied, PinUnavailable, ControllerFailure, DeviceOpenFailure, EarlierControllerFailure>;
+struct NoExternalFrameSync {};
+using SetInfoResult = std::variant<Applied, PinUnavailable, ControllerFailure, DeviceOpenFailure, EarlierControllerFailure, NoExternalFrameSync>;
 
 struct RoleState {
     ExternalFrameSyncRole requested;

@@ -178,13 +178,16 @@ void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) 
         }
     }
     ExternalFrameSyncRole resolved = resolveRole(role, m_supportsExternalFrameSyncMode, m8State);
-    if(role == ExternalFrameSyncRole::SLAVE && resolved != ExternalFrameSyncRole::SLAVE) {
+    bool forced = role == ExternalFrameSyncRole::MASTER || role == ExternalFrameSyncRole::SLAVE;
+    if(role == ExternalFrameSyncRole::SLAVE && resolved != ExternalFrameSyncRole::SLAVE && !m_disabled) {
         DAI_WARN("This OS version doesn't support external Fsync slave mode. Please update your OS.");
         DAI_WARN("External frame sync role set to MASTER.");
     }
 
     bool isExplicit = role != ExternalFrameSyncRole::AUTO_DETECT;
-    if(isExplicit && m_openErrno) {
+    if(forced && m_disabled) {
+        m_roleState = RoleState{role, resolved, NoExternalFrameSync{}};
+    } else if(isExplicit && m_openErrno) {
         m_roleState = RoleState{role, resolved, DeviceOpenFailure{*m_openErrno}};
     } else if(isExplicit && m_ioctl_failure) {
         m_roleState = RoleState{role, resolved, EarlierControllerFailure{}};

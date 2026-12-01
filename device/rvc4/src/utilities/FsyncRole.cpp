@@ -127,6 +127,9 @@ std::optional<std::string> setRoleError(const RoleState& state) {
     if(std::holds_alternative<EarlierControllerFailure>(state.result)) {
         return prefix + "the frame sync controller failed earlier in this session.";
     }
+    if(std::holds_alternative<NoExternalFrameSync>(state.result)) {
+        return prefix + "this device has no external frame sync.";
+    }
     return std::nullopt;
 }
 
