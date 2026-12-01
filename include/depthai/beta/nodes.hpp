@@ -1,5 +1,7 @@
 #pragma once
 
+#include "depthai/config/config.hpp"
+
 // IWYU pragma: begin_exports
 
 #include "node/ClassificationParser.hpp"

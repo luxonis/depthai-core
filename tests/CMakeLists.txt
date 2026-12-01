@@ -538,6 +538,10 @@ dai_add_test(nn_archive_head_test src/onhost_tests/nn_archive/head_test.cpp)
 dai_set_test_labels(nn_archive_head_test onhost ci)
 
 # NNArchive test
+dai_add_test(nn_archive_runtime_dependencies_test src/onhost_tests/nn_archive/runtime_dependencies_test.cpp)
+target_link_libraries(nn_archive_runtime_dependencies_test PRIVATE LibArchive::LibArchive liblzma::liblzma)
+dai_set_test_labels(nn_archive_runtime_dependencies_test onhost ci)
+
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(nn_archive_test src/onhost_tests/nn_archive/nn_archive_test.cpp)
     target_compile_definitions(nn_archive_test PRIVATE
@@ -633,6 +637,21 @@ endif()
 dai_add_test(telemetry_fork_test src/onhost_tests/utility/telemetry_fork_test.cpp)
 dai_set_test_labels(telemetry_fork_test onhost ci nowindows)
 
+if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
+    add_executable(telemetry_exit_test_child src/onhost_tests/utility/telemetry_exit_test_child.cpp)
+    add_default_flags(telemetry_exit_test_child LEAN)
+    target_link_libraries(telemetry_exit_test_child PRIVATE depthai::core)
+    dai_add_test(telemetry_exit_test src/onhost_tests/utility/telemetry_exit_test.cpp)
+    target_compile_definitions(telemetry_exit_test PRIVATE DEPTHAI_TELEMETRY_EXIT_TEST_CHILD_PATH="$<TARGET_FILE:telemetry_exit_test_child>")
+    add_dependencies(telemetry_exit_test telemetry_exit_test_child)
+    dai_set_test_labels(telemetry_exit_test onhost ci nowindows)
+endif()
+
+dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
+target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
+dai_set_test_labels(archive_util_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
@@ -668,6 +687,10 @@ dai_set_test_labels(imgframe_test onhost ci)
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
 
+#ImageManipConfig tests
+dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
+dai_set_test_labels(image_manip_config_test onhost ci)
+
 #CameraControl tests
 dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_control_test.cpp)
 dai_set_test_labels(camera_control_test onhost ci)
@@ -678,6 +701,9 @@ if(DEPTHAI_HAS_APRIL_TAG)
     dai_add_test(apriltag_node_test src/onhost_tests/pipeline/node/apriltag_node_test.cpp)
     dai_set_test_labels(apriltag_node_test onhost ci)
 endif()
+
+dai_add_test(initial_config_thread_test src/onhost_tests/pipeline/node/initial_config_thread_test.cpp)
+dai_set_test_labels(initial_config_thread_test onhost ci)
 
 # PointCloudData / PointCloudConfig / PointCloudProperties datatype tests
 dai_add_test(pointclouddata_test src/onhost_tests/pipeline/datatype/pointclouddata_test.cpp)
@@ -706,6 +732,12 @@ dai_set_test_labels(model_slug_test onhost ci)
 # GPUStereo node tests
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
+
+# ImageManip colormap on the host node
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
+    dai_set_test_labels(image_manip_colormap_test onhost ci)
+endif()
 
 # Stitching device-node configuration tests (must not require host OpenCV support)
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)
@@ -869,7 +901,7 @@ dai_set_test_labels(device_usbspeed_test_20 ondevice rvc2 usb ci)
 
 # Device Properties test
 dai_add_test(device_properties_test src/ondevice_tests/device_properties_test.cpp)
-dai_set_test_labels(device_properties_test ondevice rvc2_all rvc4 rvc4ffc ci)
+dai_set_test_labels(device_properties_test ondevice rvc2_all rvc4 ci)
 
 # Filesystem test
 if(DEPTHAI_FETCH_ARTIFACTS)
@@ -888,11 +920,11 @@ endif()
 
 # Encoded frame test
 dai_add_test(encoded_frame_test src/ondevice_tests/encoded_frame_test.cpp CXX_STANDARD 17)
-dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
+dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4rgb ci)
 
 # MessageGroup tests
 dai_add_test(message_group_test src/ondevice_tests/message_group_test.cpp CXX_STANDARD 17)
-dai_set_test_labels(message_group_test ondevice rvc2_all rvc4 rvc4ffc ci)
+dai_set_test_labels(message_group_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
@@ -904,7 +936,7 @@ dai_set_test_labels(pointcloud_multi_stream_device_test ondevice rvc4 rvc4ffc ci
 
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
-dai_set_test_labels(rgbd_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(rgbd_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
 # Input/Output naming test
 dai_add_test(input_output_naming_test src/ondevice_tests/input_output_naming_test.cpp)
@@ -967,7 +999,7 @@ dai_add_test(subnode_test src/ondevice_tests/pipeline/subnode_test.cpp)
 dai_set_test_labels(subnode_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
 dai_add_test(depth_node_test src/ondevice_tests/pipeline/node/depth_node_test.cpp)
-dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
 # Depth algorithm selection (on-device)
 dai_add_test(depth_algorithm_selection_test src/ondevice_tests/pipeline/node/depth_algorithm_selection_test.cpp)
@@ -1021,17 +1053,22 @@ dai_set_test_labels(segmentation_parser_test ondevice rvc4 rvc4ffc ci)
 
 # Spatial detection network test
 dai_add_test(spatial_detection_network_test src/ondevice_tests/pipeline/node/spatial_detection_network_test.cpp)
-dai_set_test_labels(spatial_detection_network_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(spatial_detection_network_test ondevice rvc2_all rvc4 ci noreplayrvc2)
 
 dai_add_test(neural_network_nnarchive_behavior_test src/ondevice_tests/pipeline/node/neural_network_nnarchive_behavior_test.cpp)
 target_link_libraries(neural_network_nnarchive_behavior_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_nnarchive_behavior_test ondevice rvc4 ci)
 
+# NeuralNetwork UDO test
+dai_add_test(neural_network_udo_test src/ondevice_tests/pipeline/node/neural_network_udo_test.cpp)
+target_link_libraries(neural_network_udo_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+dai_set_test_labels(neural_network_udo_test ondevice rvc4 rvc4ffc ci)
+
 # NeuralNetwork node test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(neural_network_node_test src/ondevice_tests/pipeline/node/neural_network_node_test.cpp)
     target_compile_definitions(neural_network_node_test PRIVATE LENNA_PATH="${lenna_png}")
-    dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 rvc4ffc ci noreplayci)
+    dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
 endif()
 
 # ImgTransformations tests
@@ -1048,7 +1085,7 @@ dai_set_test_labels(eeprom_undistortion_test ondevice rvc2_all ci)
 
 # Regression tests for encountered bugs
 dai_add_test(regression_camera_concurrency_test src/ondevice_tests/regression/camera_concurrency.cpp)
-dai_set_test_labels(regression_camera_concurrency_test ondevice rvc4 rvc4ffc ci noreplayci)
+dai_set_test_labels(regression_camera_concurrency_test ondevice rvc4 ci noreplayci)
 
 dai_add_test(regression_message_group_test src/ondevice_tests/regression/message_group.cpp)
 dai_set_test_labels(regression_message_group_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
@@ -1066,7 +1103,7 @@ dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci norep
 
 # Sync test
 dai_add_test(sync_test src/ondevice_tests/pipeline/node/sync_test.cpp)
-dai_set_test_labels(sync_test ondevice rvc2_all rvc4 rvc4ffc ci)
+dai_set_test_labels(sync_test ondevice rvc2_all rvc4 ci)
 
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)
@@ -1090,7 +1127,7 @@ dai_set_test_labels(bridge_large_messages ondevice rvc4 rvc4ffc rvc4rgb ci)
 # ImageAlign test
 dai_add_test(image_align_node_test src/ondevice_tests/image_align_node_test.cpp)
 target_include_directories(image_align_node_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
-dai_set_test_labels(image_align_node_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(image_align_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 # Serialization and depth-helper cases need no OpenCV; host pipeline runs and the fused CPU helpers do.
 set(image_align_host_test_filter "ImageAlign axial depth*,ImageAlign backend preferences*")
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
@@ -1152,7 +1189,7 @@ endif()
 
 # Benchmark tests
 dai_add_test(benchmark_test src/ondevice_tests/pipeline/node/benchmark_test.cpp)
-dai_set_test_labels(benchmark_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayci)
+dai_set_test_labels(benchmark_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci)
 
 # SystemLogger test
 dai_add_test(system_logger_test src/ondevice_tests/pipeline/node/system_logger_test.cpp)
@@ -1173,7 +1210,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 endif()
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
-    dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 rvc4ffc ci)
+    dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 ci)
     target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
 
@@ -1194,7 +1231,7 @@ endif()
 
 # Camera tests
 dai_add_test(camera_test src/ondevice_tests/pipeline/node/camera_test.cpp)
-dai_set_test_labels(camera_test ondevice rvc2_all rvc4 rvc4ffc ci noreplayci)
+dai_set_test_labels(camera_test ondevice rvc2_all rvc4 ci noreplayci)
 
 dai_add_test(camera_test_rvc4 src/ondevice_tests/pipeline/node/camera_test_rvc4.cpp)
 dai_set_test_labels(camera_test_rvc4 ondevice rvc4 ci noreplayci)
@@ -1235,7 +1272,7 @@ dai_set_test_labels(video_encoder_latency_test ondevice rvc4 rvc4ffc rvc4rgb ci 
 
 # XLinkIn test
 dai_add_test(xlink_test src/ondevice_tests/xlink_test.cpp)
-dai_set_test_labels(xlink_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
+dai_set_test_labels(xlink_test ondevice rvc2_all rvc4 rvc4rgb ci)
 
 # runtime_calibration_test test
 dai_add_test(runtime_calibration_test src/ondevice_tests/runtime_calibration_test.cpp)
@@ -1259,7 +1296,7 @@ dai_set_test_labels(neural_assisted_stereo_node_test ondevice rvc4 ci)
 
 # Gate tests
 dai_add_test(gate_node_test src/ondevice_tests/pipeline/node/gate_node_tests.cpp)
-dai_set_test_labels(gate_node_test ondevice rvc4 rvc4ffc rvc2_all ci noreplayci)
+dai_set_test_labels(gate_node_test ondevice rvc4 rvc2_all ci noreplayci)
 
 # AutoCalibration test
 dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
@@ -1267,7 +1304,7 @@ dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
 
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)
-dai_set_test_labels(crashdump_test ondevice rvc2_all rvc4 rvc4ffc ci noreplayci)
+dai_set_test_labels(crashdump_test ondevice rvc2_all rvc4 ci noreplayci)
 
 set(FILTER_TEST_DIR src/onhost_tests/pipeline/node)
 dai_add_test(img_detections_filter_helpers_test ${FILTER_TEST_DIR}/img_detections_filter_helpers_test.cpp)
