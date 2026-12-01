@@ -13,6 +13,7 @@
 #include <sys/types.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -271,24 +272,36 @@ void deleteAt24Device(int bus, uint16_t address) {  // A bound at24 driver block
     }
 }
 
-bool i2cEepromResponds(int bus, uint16_t address) {
+enum class I2cEepromProbe { Answers, NoAnswer, TimedOut };
+
+I2cEepromProbe probeI2cEeprom(int bus, uint16_t address) {
     std::string error;
     const int fd = i2c_eeprom_open(bus, address, error);
     if(fd < 0) {
         DAI_LOG("I2C EEPROM probe on bus {} at 0x{:02x} failed: {}", bus, address, error);
-        return false;
+        return I2cEepromProbe::NoAnswer;
     }
     uint8_t byte = 0;
     error = i2c_eeprom_read(fd, address, &byte, 1, 0);
+    const int readErrno = errno;
     close(fd);
-    return error.empty();
+    if(error.empty()) {
+        return I2cEepromProbe::Answers;
+    }
+    return readErrno == ETIMEDOUT ? I2cEepromProbe::TimedOut : I2cEepromProbe::NoAnswer;  // A bus without a pull-up stalls ~3 s per address
 }
 
-std::optional<uint16_t> findCbaEepromAddress(int bus) {
+std::optional<uint16_t> findCbaEepromAddress(int bus, bool& timedOut) {  // Sets timedOut, and gives up, if the bus stalls instead of answering
     for(const auto address : CameraSingleton::CBA_EEPROM_ADDRESSES) {
         deleteAt24Device(bus, address);
-        if(i2cEepromResponds(bus, address)) {
-            return address;
+        switch(probeI2cEeprom(bus, address)) {
+            case I2cEepromProbe::Answers:
+                return address;
+            case I2cEepromProbe::TimedOut:
+                timedOut = true;
+                return std::nullopt;
+            case I2cEepromProbe::NoAnswer:
+                break;
         }
     }
     return std::nullopt;
@@ -691,6 +704,8 @@ void CameraSingleton::probeCbaEeproms() {
     }
 
     std::map<int, std::optional<uint16_t>> addressByBus;
+    std::set<int> timedOutBuses;  // A bus without a pull-up stalls ~3 s per address instead of NACKing, and the host's first RPC waits only 10 s
+    std::string uncheckedSockets;
     for(const auto socket : socketsToProbe) {
         const auto csiIndex = findCsiForSocket(socket);
         if(!csiIndex.has_value()) {
@@ -704,7 +719,15 @@ void CameraSingleton::probeCbaEeproms() {
         }
 
         if(addressByBus.find(*bus) == addressByBus.end()) {
-            addressByBus[*bus] = findCbaEepromAddress(*bus);
+            bool timedOut = false;
+            addressByBus[*bus] = findCbaEepromAddress(*bus, timedOut);
+            if(timedOut) {
+                timedOutBuses.insert(*bus);
+            }
+        }
+        if(timedOutBuses.count(*bus) != 0) {
+            uncheckedSockets += fmt::format("{}{} (I2C bus {})", uncheckedSockets.empty() ? "" : ", ", dai::toString(socket), *bus);
+            continue;
         }
         const auto address = addressByBus[*bus];
         if(!address.has_value()) {
@@ -714,6 +737,10 @@ void CameraSingleton::probeCbaEeproms() {
         DAI_LOG("CBA EEPROM for socket {} detected at 0x{:02x} on /dev/i2c-{}", dai::toString(socket), *address, *bus);
         std::lock_guard<std::mutex> lock(cbaEepromsMtx);
         cbaEeproms[socket] = {*bus, *address};
+    }
+
+    if(!uncheckedSockets.empty()) {
+        DAI_WARN("Could not check {} for a CBA EEPROM: the I2C bus timed out instead of answering", uncheckedSockets);
     }
 }
 

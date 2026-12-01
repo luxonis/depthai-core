@@ -355,7 +355,10 @@ std::string i2c_eeprom_read(int fd, uint16_t address, uint8_t* data, size_t size
         i2c_msg msgs[2] = {{address, 0, sizeof(memoryAddress), memoryAddress}, {address, I2C_M_RD, static_cast<uint16_t>(chunk), data + done}};
         i2c_rdwr_ioctl_data transfer{msgs, 2};
         if(ioctl(fd, I2C_RDWR, &transfer) < 0) {
-            return "read failed at offset " + std::to_string(at) + ": " + strerror(errno);
+            const int error = errno;
+            auto message = "read failed at offset " + std::to_string(at) + ": " + strerror(error);
+            errno = error;  // Lets the caller tell a bus timeout (ETIMEDOUT) from a NACK
+            return message;
         }
         done += chunk;
     }
