@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <map>
 #include <optional>
 #include <string>
 #include <thread>
@@ -123,10 +124,28 @@ TEST_CASE("NNData roundtrip in Script node") {
     }
 }
 
+struct ConnectorPins {
+    std::string usbDp;
+    std::string det;
+};
+
+const std::map<std::string, ConnectorPins> pinsByConnectorType = {
+    {"m8", {"3", "7"}},
+    {"m16", {"G", "E"}},
+};
+
+std::string connectorTypeOf(const std::string& productName) {
+    const bool oak4Max = productName.rfind("OAK4-MAX", 0) == 0 || productName.rfind("OAK-4-MAX", 0) == 0;
+    return oak4Max ? "m16" : "m8";
+}
+
 TEST_CASE("Script GPIO sets up connector pins by name and refuses with reasons") {
     dai::Pipeline pipeline;
+    const auto productName = pipeline.getDefaultDevice()->getProductName();
+    INFO(productName);
+    const auto& pins = pinsByConnectorType.at(connectorTypeOf(productName));
     auto script = pipeline.create<dai::node::Script>();
-    script->setScript(R"(
+    script->setScript("usb_dp_pin = \"aux-" + pins.usbDp + "\"\ndet_pin = \"aux-" + pins.det + "\"\n" + R"(
 import GPIO
 
 def refusal(name, **kwargs):
@@ -146,7 +165,7 @@ def input_round_trip(name):
     results += [GPIO.release(name), GPIO.read(name)]
     return "; ".join(str(result) for result in results)
 
-for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1"), refusal("aux-3"), input_round_trip("aux-7")]:
+for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1"), refusal(usb_dp_pin), input_round_trip(det_pin)]:
     message = Buffer()
     message.setData(list(text.encode()))
     node.outputs["out"].send(message)
@@ -172,11 +191,12 @@ for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1
     using Catch::Matchers::Equals;
     using Catch::Matchers::Matches;
     const std::string noDriver = "this device has no aux connector driver";
+    const std::string usbDpRefused = "Cannot set up \"aux-" + pins.usbDp + "\": ";
     auto fixedPin = nextText();
-    REQUIRE_THAT(fixedPin, Equals("Cannot set up \"aux-3\": pin 3 is a fixed pin (usb-dp)") || Equals("Cannot set up \"aux-3\": " + noDriver));
+    REQUIRE_THAT(fixedPin, Equals(usbDpRefused + "pin " + pins.usbDp + " is a fixed pin (usb-dp)") || Equals(usbDpRefused + noDriver));
+    const std::string detRefused = "Cannot set up \"aux-" + pins.det + "\": ";
     auto det = nextText();
     REQUIRE_THAT(det,
-                 Matches("0; [01]; 0; [01]; Cannot set up \"aux-7\": connector pins have no pull-down; [01]; 0; -1")
-                     || Equals("Cannot set up \"aux-7\": " + noDriver)
-                     || Equals("Cannot set up \"aux-7\": pin 7 is busy: something is attached to DET. Unplug it to use pin 7 as GPIO"));
+                 Matches("0; [01]; 0; [01]; " + detRefused + "connector pins have no pull-down; [01]; 0; -1") || Equals(detRefused + noDriver)
+                     || Equals(detRefused + "pin " + pins.det + " is busy: something is attached to DET. Unplug it to use pin " + pins.det + " as GPIO"));
 }
