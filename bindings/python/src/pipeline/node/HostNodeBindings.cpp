@@ -110,14 +110,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    threadedHostNode
-        .def(py::init<>([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing ThreadedHostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-                 }
-                 return std::make_unique<PyThreadedHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    threadedHostNode.def(py::init<>([]() { return std::make_unique<PyThreadedHostNode>(); }), AddHostNodeToPipeline{})
         .def("run", &ThreadedHostNode::run)
         .def("onStart", &ThreadedHostNode::onStart)
         .def("onStop", &ThreadedHostNode::onStop)
@@ -150,14 +143,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
             py::arg("possibleDatatypes") = Node::OutputDescription{}.types,
             py::keep_alive<1, 0>());
 
-    hostNode
-        .def(py::init([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing HostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-                 }
-                 return std::make_unique<PyHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
         .def_property_readonly(
             "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)

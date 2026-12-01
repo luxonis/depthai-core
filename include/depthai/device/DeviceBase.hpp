@@ -1239,15 +1239,41 @@ class DeviceBase {
     void setMaxReconnectionAttempts(int maxAttempts, std::function<void(ReconnectionStatus)> callBack = nullptr);
 
     /**
-     * Sets external frame sync role for the device
+     * Sets external frame sync role for the device.
+     * The device applies the role during this call. Without a call, the device applies AUTO_DETECT when the pipeline starts.
+     * The next pipeline start keeps the role of this call.
+     * With AUTO_DETECT, a start with no call since the previous start checks the M8 connector state and the FSYNC pin again.
+     * When the M8 connector is connected, AUTO_DETECT resolves to SLAVE.
+     * A SLAVE waits up to 20 s at the pipeline start for the signal of a running MASTER on the other end of the cable, and the start fails without it.
+     * While a pipeline runs, the call fails and changes nothing.
+     * ISOLATED runs on-board frame sync and leaves the FSYNC pin free.
+     * The FSYNC pin is unavailable when another owner holds it, or when the aux connector driver is not running.
+     * With an unavailable pin, AUTO_DETECT runs ISOLATED, logs a warning with the reason, and returns true. MASTER and SLAVE fail.
+     * MASTER, SLAVE, and ISOLATED also fail when the device cannot write the role to its frame sync controller.
+     * MASTER and SLAVE also fail on a device without external frame sync.
+     * When the latest call was a failed MASTER or SLAVE, the pipeline start throws the same error message.
+     * When the FSYNC pin was unavailable, a later call succeeds once the pin is available.
+     * Any failure of the frame sync controller itself lasts until the device closes.
+     * Until then, MASTER, SLAVE, and ISOLATED fail without writing the role, and AUTO_DETECT still succeeds.
+     * The error message then says that the frame sync controller failed earlier in this session, or that it could not be opened.
      * @param role External frame sync role to be set, AUTO_DETECT by default
      * @returns Tuple of bool and string. Bool specifies if role was set without failures. String is the error message describing the failure reason.
+     * For a busy FSYNC pin, the message names the holder if the aux connector reports one, such as a process with its pid or a GPIO line with its consumer.
      */
     std::tuple<bool, std::string> setExternalFrameSyncRole(ExternalFrameSyncRole role = ExternalFrameSyncRole::AUTO_DETECT);
 
     /**
-     * Gets external frame sync role for the device
-     * @returns Gets external frame sync role
+     * Gets external frame sync role for the device.
+     * The device applies a role in setExternalFrameSyncRole() and when the pipeline starts. After that, returns the applied role: MASTER, SLAVE, or ISOLATED.
+     * When the FSYNC pin was unavailable, returns ISOLATED, for AUTO_DETECT and for a failed MASTER or SLAVE.
+     * When the device could not write the role to its frame sync controller, or has no external frame sync, returns the role as if the write had succeeded.
+     * Before a role is applied, returns the role that AUTO_DETECT would choose from the M8 connector state, MASTER or SLAVE, without checking the FSYNC pin.
+     * To get the applied role before the pipeline starts, call setExternalFrameSyncRole() first.
+     * The next pipeline start keeps that role, so the role is final after setExternalFrameSyncRole() or after the start.
+     * Every pipeline start keeps a MASTER, SLAVE, or ISOLATED role that was set.
+     * With AUTO_DETECT and no setExternalFrameSyncRole() call since the previous start, the pipeline start decides the role again.
+     * A change of the M8 connector state or the FSYNC pin before that start can then change the role.
+     * @returns External frame sync role
      */
     ExternalFrameSyncRole getExternalFrameSyncRole();
 

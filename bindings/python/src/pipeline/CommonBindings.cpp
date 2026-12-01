@@ -532,7 +532,8 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
 
     externalFrameSyncRole.value("AUTO_DETECT", ExternalFrameSyncRole::AUTO_DETECT)
         .value("MASTER", ExternalFrameSyncRole::MASTER)
-        .value("SLAVE", ExternalFrameSyncRole::SLAVE);
+        .value("SLAVE", ExternalFrameSyncRole::SLAVE)
+        .value("ISOLATED", ExternalFrameSyncRole::ISOLATED);
 
     cameraSensorType.value("AUTO", dai::CameraSensorType::AUTO)
         .value("COLOR", CameraSensorType::COLOR)

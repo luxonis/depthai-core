@@ -6,6 +6,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "depthai/config/config.hpp"
+
 namespace dai {
 /**
  * Which Housing to use.

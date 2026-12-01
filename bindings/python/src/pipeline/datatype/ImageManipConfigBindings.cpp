@@ -97,6 +97,12 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
         .def("setReusePreviousImage", &ImageManipConfig::setReusePreviousImage, py::arg("reuse"), DOC(dai, ImageManipConfig, setReusePreviousImage))
         .def("setSkipCurrentImage", &ImageManipConfig::setSkipCurrentImage, py::arg("skip"), DOC(dai, ImageManipConfig, setSkipCurrentImage))
         .def("setFrameType", &ImageManipConfig::setFrameType, py::arg("type"), DOC(dai, ImageManipConfig, setFrameType))
+        .def("getOutputSize", &ImageManipConfig::getOutputSize, DOC(dai, ImageManipConfig, getOutputSize))
+        .def("getResizeMode", &ImageManipConfig::getResizeMode, DOC(dai, ImageManipConfig, getResizeMode))
+        .def("getOutputCenter", &ImageManipConfig::getOutputCenter, DOC(dai, ImageManipConfig, getOutputCenter))
+        .def("getColormap", &ImageManipConfig::getColormap, DOC(dai, ImageManipConfig, getColormap))
+        .def("getBackgroundColor", &ImageManipConfig::getBackgroundColor, DOC(dai, ImageManipConfig, getBackgroundColor))
+        .def("getFrameType", &ImageManipConfig::getFrameType, DOC(dai, ImageManipConfig, getFrameType))
         .def("setUndistort", &ImageManipConfig::setUndistort, py::arg("undistort"), DOC(dai, ImageManipConfig, setUndistort))
         .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort))
         .def("setColormap",

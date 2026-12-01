@@ -538,6 +538,10 @@ dai_add_test(nn_archive_head_test src/onhost_tests/nn_archive/head_test.cpp)
 dai_set_test_labels(nn_archive_head_test onhost ci)
 
 # NNArchive test
+dai_add_test(nn_archive_runtime_dependencies_test src/onhost_tests/nn_archive/runtime_dependencies_test.cpp)
+target_link_libraries(nn_archive_runtime_dependencies_test PRIVATE LibArchive::LibArchive liblzma::liblzma)
+dai_set_test_labels(nn_archive_runtime_dependencies_test onhost ci)
+
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(nn_archive_test src/onhost_tests/nn_archive/nn_archive_test.cpp)
     target_compile_definitions(nn_archive_test PRIVATE
@@ -606,6 +610,18 @@ dai_set_test_labels(bootloader_config_test onhost ci)
 dai_add_test(crash_dump_serialization_test src/onhost_tests/crash_dump_serialization_test.cpp)
 dai_set_test_labels(crash_dump_serialization_test onhost ci)
 
+# External frame sync role RPC values and names
+dai_add_test(external_frame_sync_role_test src/onhost_tests/external_frame_sync_role_test.cpp)
+dai_set_test_labels(external_frame_sync_role_test onhost ci)
+
+# Frame sync role rules of the RVC4 firmware, built from its sources (FsyncRole.hpp needs pid_t)
+if(NOT WIN32)
+    dai_add_test(rvc4_fsync_role_test src/onhost_tests/rvc4_fsync_role_test.cpp)
+    target_sources(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
+    target_include_directories(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_fsync_role_test onhost ci)
+endif()
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
@@ -643,6 +659,11 @@ if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     dai_set_test_labels(telemetry_exit_test onhost ci nowindows)
 endif()
 
+dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
+target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
+dai_set_test_labels(archive_util_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
@@ -677,6 +698,10 @@ dai_set_test_labels(imgframe_test onhost ci)
 # ToF configuration transport tests
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
+
+#ImageManipConfig tests
+dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
+dai_set_test_labels(image_manip_config_test onhost ci)
 
 #CameraControl tests
 dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_control_test.cpp)
@@ -719,6 +744,12 @@ dai_set_test_labels(model_slug_test onhost ci)
 # GPUStereo node tests
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
+
+# ImageManip colormap on the host node
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
+    dai_set_test_labels(image_manip_colormap_test onhost ci)
+endif()
 
 # Stitching device-node configuration tests (must not require host OpenCV support)
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)
@@ -1039,6 +1070,11 @@ dai_set_test_labels(spatial_detection_network_test ondevice rvc2_all rvc4 ci nor
 dai_add_test(neural_network_nnarchive_behavior_test src/ondevice_tests/pipeline/node/neural_network_nnarchive_behavior_test.cpp)
 target_link_libraries(neural_network_nnarchive_behavior_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_nnarchive_behavior_test ondevice rvc4 ci)
+
+# NeuralNetwork UDO test
+dai_add_test(neural_network_udo_test src/ondevice_tests/pipeline/node/neural_network_udo_test.cpp)
+target_link_libraries(neural_network_udo_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+dai_set_test_labels(neural_network_udo_test ondevice rvc4 rvc4ffc ci)
 
 dai_add_test(neural_network_strided_input_test src/ondevice_tests/pipeline/node/neural_network_strided_input_test.cpp)
 dai_set_test_labels(neural_network_strided_input_test ondevice rvc4 ci)

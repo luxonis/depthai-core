@@ -22,8 +22,8 @@
     #endif
     #include <arpa/inet.h>
     #include <ifaddrs.h>
-
-    #include <cstring>
+    #include <net/if.h>
+    #include <sys/socket.h>
 #endif
 
 #ifdef __linux__
@@ -124,23 +124,31 @@ bool isIPv4Address(const std::string& address) {
 #endif
 }
 
-std::string getLocalIpAddress() {
-#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    std::string result = "127.0.0.1";
+std::string selectLocalIpAddress(const std::vector<std::string>& candidates) {
+    auto isLinkLocal = [](const std::string& ip) { return ip.rfind("169.254.", 0) == 0; };
+    auto preferred = std::find_if_not(candidates.begin(), candidates.end(), isLinkLocal);
+    if(preferred != candidates.end()) {
+        return *preferred;
+    }
+    return candidates.empty() ? "127.0.0.1" : candidates.front();
+}
 
+std::string getLocalIpAddress() {
+    std::vector<std::string> candidates;
+#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     ULONG outBufLen = 0;
 
     GetAdaptersAddresses(AF_INET, flags, nullptr, nullptr, &outBufLen);
     if(outBufLen == 0) {
-        return result;
+        return selectLocalIpAddress(candidates);
     }
 
     std::unique_ptr<BYTE[]> buffer(new BYTE[outBufLen]);
     PIP_ADAPTER_ADDRESSES pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.get());
 
     if(GetAdaptersAddresses(AF_INET, flags, nullptr, pAddresses, &outBufLen) != NO_ERROR) {
-        return result;
+        return selectLocalIpAddress(candidates);
     }
 
     for(auto* pCurrAddresses = pAddresses; pCurrAddresses; pCurrAddresses = pCurrAddresses->Next) {
@@ -160,39 +168,34 @@ std::string getLocalIpAddress() {
                 InetNtopA(AF_INET, &(sa_in->sin_addr), ipStr, sizeof(ipStr));
                 std::string ip(ipStr);
                 if(ip != "127.0.0.1") {
-                    return ip;
+                    candidates.push_back(ip);
                 }
             }
         }
     }
-
-    return result;
 #else
     ifaddrs* ifaddr = nullptr;
     if(getifaddrs(&ifaddr) == -1) {
-        return "127.0.0.1";
+        return selectLocalIpAddress(candidates);
     }
 
-    std::string result = "127.0.0.1";
     for(auto* ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
         if(!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if((ifa->ifa_flags & IFF_LOOPBACK) != 0 || (ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_RUNNING) == 0) {
             continue;
         }
 
         auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
         char ipStr[INET_ADDRSTRLEN] = {0};
         inet_ntop(AF_INET, &(sin->sin_addr), ipStr, sizeof(ipStr));
-        std::string ip(ipStr);
-
-        if(ip != "127.0.0.1" && std::strncmp(ifa->ifa_name, "lo", 2) != 0) {
-            result = ip;
-            break;
-        }
+        candidates.emplace_back(ipStr);
     }
 
     freeifaddrs(ifaddr);
-    return result;
 #endif
+    return selectLocalIpAddress(candidates);
 }
 
 std::string getOSPlatform() {

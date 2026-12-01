@@ -8,6 +8,7 @@
 #include <depthai/properties/ToFProperties.hpp>
 #include <fstream>
 
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/ToFConfig.hpp"
 
 namespace dai {

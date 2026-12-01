@@ -85,20 +85,11 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
             gil;  // Order is important! Only acquire after the mutex is locked, to allow any callbacks to capture the GIL and finish the execution
 
         if(numParams == 2) {
-            return dai::mq_utils::addCallbackUnlocked(q, [cb](std::string msg, std::shared_ptr<ADatatype> data) {
-                pybind11::gil_scoped_acquire gil;
-                cb(msg, data);
-            });
+            return dai::mq_utils::addCallbackUnlocked(q, cb.cast<std::function<void(std::string, std::shared_ptr<ADatatype>)>>());
         } else if(numParams == 1) {
-            return dai::mq_utils::addCallbackUnlocked(q, [cb](std::shared_ptr<ADatatype> data) {
-                pybind11::gil_scoped_acquire gil;
-                cb(data);
-            });
+            return dai::mq_utils::addCallbackUnlocked(q, cb.cast<std::function<void(std::shared_ptr<ADatatype>)>>());
         } else if(numParams == 0) {
-            return dai::mq_utils::addCallbackUnlocked(q, [cb]() {
-                pybind11::gil_scoped_acquire gil;
-                cb();
-            });
+            return dai::mq_utils::addCallbackUnlocked(q, cb.cast<std::function<void()>>());
         } else {
             throw py::value_error("Callback must take either zero, one or two arguments");
         }

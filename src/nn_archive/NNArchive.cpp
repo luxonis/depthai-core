@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <unordered_set>
 
 #include "common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
@@ -12,6 +13,42 @@
 #include "utility/Platform.hpp"
 
 namespace dai {
+
+namespace {
+std::map<std::string, std::vector<uint8_t>> readRuntimeLibraries(const std::filesystem::path& archivePath,
+                                                                 NNArchiveEntry::Compression compression,
+                                                                 const nn_archive::v1::RuntimeDependencies& dependencies) {
+    std::map<std::string, std::vector<uint8_t>> libraries;
+    for(const auto& package : dependencies.snpeUdo) {
+        libraries.try_emplace(package.registration);
+        for(const auto& implementation : package.implementations) libraries.try_emplace(implementation.path);
+    }
+    utility::ArchiveUtil archive(archivePath, compression);
+    std::unordered_set<std::string> found;
+    struct archive_entry* entry = nullptr;
+    int status = ARCHIVE_OK;
+    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {  // ARCHIVE_WARN: a usable header
+        const char* entryPath = archive_entry_pathname_utf8(entry);                                               // config.json declares UTF-8 paths
+        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);                                       // A name that does not convert to UTF-8
+        if(entryPath == nullptr) continue;                                                                        // A missing library is reported below
+        const std::string path = entryPath;
+        const auto library = libraries.find(path);
+        if(library == libraries.end()) continue;
+        DAI_CHECK_V(found.insert(path).second, "Duplicate NNArchive runtime library: {}", path);
+        DAI_CHECK_V(archive_entry_filetype(entry) == AE_IFREG && archive_entry_hardlink(entry) == nullptr,
+                    "NNArchive runtime library must be a regular file: {}",
+                    path);
+        archive.readEntry(entry, library->second);
+        DAI_CHECK_V(!library->second.empty(), "Empty NNArchive runtime library: {}", path);
+    }
+    const auto* error = archive_error_string(archive.getA());
+    DAI_CHECK_V(status == ARCHIVE_EOF, "Failed reading NNArchive runtime libraries: {}", error ? error : "unknown error");
+    for(const auto& library : libraries) {
+        DAI_CHECK_V(found.count(library.first) != 0, "Missing NNArchive runtime library: {}", library.first);
+    }
+    return libraries;
+}
+}  // namespace
 
 NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options) : archiveOptions(std::move(options)) {
     if(!std::filesystem::exists(archivePath)) DAI_CHECK_V(false, "Archive file does not exist: {}", archivePath);
@@ -41,6 +78,13 @@ NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions 
             DAI_CHECK(false, "Unknown archive type");
             break;
     }
+
+    const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;  // Any model type; NeuralNetwork requires a DLC
+    if(dependencies) *runtimeLibraries = readRuntimeLibraries(archivePath, archiveOptions.compression(), *dependencies);
+}
+
+const std::map<std::string, std::vector<uint8_t>>& NNArchive::getRuntimeLibraries() const {
+    return *runtimeLibraries;
 }
 
 std::optional<OpenVINO::Blob> NNArchive::getBlob() const {
