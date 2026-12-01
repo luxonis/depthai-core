@@ -310,7 +310,7 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
                 ++framesWithMatches;
             }
         }
-        REQUIRE_FALSE(multipliers.empty());
+        REQUIRE(framesWithMatches == numFrames);
         std::nth_element(multipliers.begin(), multipliers.begin() + multipliers.size() / 2, multipliers.end());
         return multipliers[multipliers.size() / 2];
     };
