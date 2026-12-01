@@ -1,7 +1,9 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdint>
 #include <opencv2/opencv.hpp>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
@@ -343,4 +345,59 @@ TEST_CASE("Test VideoEncoder H264 & H265 profiles comparison") {
 
     // Clear the encoded video file
     std::filesystem::remove(encodedPath);
+}
+
+TEST_CASE("Test VideoEncoder node RVC4 4000x3000 noise frames") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("The test covers the RVC4 VideoEncoder implementation");
+    }
+
+    const auto profile = GENERATE(dai::VideoEncoderProperties::Profile::H264_MAIN, dai::VideoEncoderProperties::Profile::H265_MAIN);
+    CAPTURE(profile);
+
+    constexpr unsigned int width = 4000;
+    constexpr unsigned int height = 3000;
+    constexpr unsigned int numFrames = 4;
+
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setDefaultProfilePreset(30.0f, profile);
+    encoder->setKeyframeFrequency(2);
+    encoder->input.setBlocking(true);
+    encoder->input.setMaxSize(numFrames);
+    auto inputQueue = encoder->input.createInputQueue(numFrames, true);
+    auto outputQueue = encoder->out.createOutputQueue(numFrames, false);
+
+    std::vector<std::uint8_t> noise(width * height * 3 / 2);
+    cv::Mat noiseView(1, static_cast<int>(noise.size()), CV_8UC1, noise.data());
+    cv::RNG(1).fill(noiseView, cv::RNG::UNIFORM, 0, 256);
+
+    pipeline.start();
+    const auto start = std::chrono::steady_clock::now();
+    for(unsigned int i = 0; i < numFrames; ++i) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(dai::ImgFrame::Type::NV12);
+        frame->setSize(width, height);
+        frame->setData(noise);
+        frame->setSequenceNum(i);
+        frame->setTimestamp(start + std::chrono::milliseconds(33 * i));
+        frame->setTimestampDevice(start + std::chrono::milliseconds(33 * i));
+        inputQueue->send(frame);
+    }
+
+    unsigned int received = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while(received < numFrames && std::chrono::steady_clock::now() < deadline) {
+        bool timedOut = false;
+        auto encoded =
+            outputQueue->get<dai::EncodedFrame>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), timedOut);
+        if(timedOut || encoded == nullptr) {
+            break;
+        }
+        ++received;
+    }
+    pipeline.stop();
+    pipeline.wait();
+
+    REQUIRE(received == numFrames);
 }

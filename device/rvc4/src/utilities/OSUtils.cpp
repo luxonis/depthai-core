@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <regex>
 #include <sstream>
@@ -66,7 +67,6 @@ dai::Version getOSVersion() {
 }
 
 DeviceState getDeviceState() {
-    // First check if the factory file exists
     bool factoryFileExists = fs::exists("/persist/factory/enabled");
     bool deviceIsConfigured = fs::exists("/etc/agentconfd/.setup_complete");
 
@@ -107,6 +107,15 @@ std::optional<M8ConnectorState> getM8State() {
         return M8ConnectorState::CONNECTED;
     }
     return std::nullopt;
+}
+
+std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property) {
+    std::ifstream file(property, std::ios::binary);
+    if(!file) {
+        return std::nullopt;
+    }
+    std::string value{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    return std::string(value.c_str());  // Device tree strings end with a NUL
 }
 
 std::string getSerialNumber() {

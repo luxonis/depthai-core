@@ -1,6 +1,11 @@
 #pragma once
 
-// Build specific settings overwrite
+#if !defined(DEPTHAI_DEVICE_MANAGER_ONLY) && defined(__has_include)
+    #if __has_include("depthai/build/definitions.hpp")
+        #include "depthai/build/definitions.hpp"
+    #endif
+#endif
+
 #ifdef DEPTHAI_TARGET_CORE
     #ifndef DEPTHAI_TARGET_OPENCV
         #undef DEPTHAI_HAVE_OPENCV_SUPPORT
