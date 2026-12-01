@@ -9,22 +9,14 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <system_error>
+
+#include "utilities/OSUtils.hpp"
 
 namespace dai {
 namespace aux {
 
 namespace {
-
-std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property) {
-    std::ifstream file(property, std::ios::binary);
-    if(!file) {
-        return std::nullopt;
-    }
-    std::string value{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    return std::string(value.c_str());  // Device tree strings end with a NUL
-}
 
 template <std::size_t N>
 std::string fixedString(const char (&chars)[N]) {
@@ -46,7 +38,7 @@ struct FileDescriptor {
 }  // namespace
 
 bool fsyncLinkedToConnector(const std::filesystem::path& deviceTree) {
-    auto node = readDeviceTreeString(deviceTree / "aliases/stm_fsync");
+    auto node = gate::readDeviceTreeString(deviceTree / "aliases/stm_fsync");
     if(!node || node->empty()) {
         return false;
     }
@@ -54,7 +46,7 @@ bool fsyncLinkedToConnector(const std::filesystem::path& deviceTree) {
     if(!std::filesystem::exists(deviceTree / std::filesystem::path(*node).relative_path() / "luxonis,aux-connector", ec)) {
         return false;
     }
-    auto status = readDeviceTreeString(deviceTree / "aux-connector/status");
+    auto status = gate::readDeviceTreeString(deviceTree / "aux-connector/status");
     return !status || *status == "okay" || *status == "ok";
 }
 
