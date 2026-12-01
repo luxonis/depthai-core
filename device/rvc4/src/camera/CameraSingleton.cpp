@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -272,6 +273,17 @@ void deleteAt24Device(int bus, uint16_t address) {  // A bound at24 driver block
     }
 }
 
+struct SocketEepromsFromCamx {  // What CamX passed to lux_sc_client_eeprom_sensor_select; it runs while CameraSingleton initializes
+    std::mutex mtx;
+    bool called = false;  // Only a CamX that reads the socket EEPROMs of the device tree calls it
+    std::set<uint32_t> csisWithEeprom;
+};
+
+SocketEepromsFromCamx& socketEepromsFromCamx() {
+    static SocketEepromsFromCamx eeproms;
+    return eeproms;
+}
+
 enum class I2cEepromProbe { Answers, NoAnswer, TimedOut };
 
 I2cEepromProbe probeI2cEeprom(int bus, uint16_t address) {
@@ -338,6 +350,14 @@ extern "C" __attribute__((visibility("default"))) int lux_sc_client_eeprom_senso
                                                                                          char* sensor_name,
                                                                                          size_t sensor_name_size) {
     try {
+        {
+            auto& fromCamx = socketEepromsFromCamx();
+            std::lock_guard<std::mutex> lock(fromCamx.mtx);
+            fromCamx.called = true;
+            if(eeprom != nullptr && eeprom_size > 0) {
+                fromCamx.csisWithEeprom.insert(csi);
+            }
+        }
         if(eeprom == nullptr || eeprom_size == 0) {
             DAI_LOG("Not selecting a sensor driver for CSI{}: CamX read no EEPROM for it", csi);
             return 0;
@@ -703,12 +723,25 @@ void CameraSingleton::probeCbaEeproms() {
         }
     }
 
+    std::set<uint32_t> csisWithEeprom;
+    bool camxReadEeproms = false;
+    {
+        auto& fromCamx = socketEepromsFromCamx();
+        std::lock_guard<std::mutex> lock(fromCamx.mtx);
+        camxReadEeproms = fromCamx.called;
+        csisWithEeprom = fromCamx.csisWithEeprom;
+    }
+
     std::map<int, std::optional<uint16_t>> addressByBus;
     std::set<int> timedOutBuses;  // A bus without a pull-up stalls ~3 s per address instead of NACKing, and the host's first RPC waits only 10 s
     std::string uncheckedSockets;
     for(const auto socket : socketsToProbe) {
         const auto csiIndex = findCsiForSocket(socket);
         if(!csiIndex.has_value()) {
+            continue;
+        }
+        if(camxReadEeproms && csisWithEeprom.count(*csiIndex) == 0) {  // Its bus may have no pull-up while the sensor is off
+            DAI_LOG("Skipping optional CBA EEPROM probing for socket {}: the device tree describes no EEPROM that answered", dai::toString(socket));
             continue;
         }
 
