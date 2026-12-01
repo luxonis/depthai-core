@@ -294,6 +294,7 @@ set(DEPTHAI_DEVICE_MANAGER_SOURCES
     src/utility/Initialization.cpp
     src/utility/XLinkGlobalProfilingLogger.cpp
     src/utility/Logging.cpp
+    src/utility/LogCallback.cpp
     src/utility/Environment.cpp
     src/utility/Platform.cpp
     src/utility/ArchiveUtil.cpp
