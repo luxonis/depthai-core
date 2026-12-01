@@ -123,7 +123,7 @@ TEST_CASE("NNData roundtrip in Script node") {
     }
 }
 
-TEST_CASE("Script GPIO refuses connector pins before changing them") {
+TEST_CASE("Script GPIO sets up connector pins by name and refuses with reasons") {
     dai::Pipeline pipeline;
     auto script = pipeline.create<dai::node::Script>();
     script->setScript(R"(
@@ -137,7 +137,15 @@ def refusal(name, **kwargs):
     GPIO.release(name)
     return "set up"
 
-for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1")]:
+def input_round_trip(name):
+    try:
+        results = [GPIO.setup(name, GPIO.IN)]
+    except Exception as error:
+        return str(error)
+    results += [GPIO.read(name), GPIO.release(name), GPIO.read(name)]
+    return "; ".join(str(result) for result in results)
+
+for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1"), refusal("aux-3"), input_round_trip("aux-7")]:
     message = Buffer()
     message.setData(list(text.encode()))
     node.outputs["out"].send(message)
@@ -159,4 +167,14 @@ for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1
     REQUIRE((noPin == "Cannot set up \"aux-99\": no pin 99 on this board" || noPin == "Cannot set up \"aux-99\": this device has no aux connector driver"));
     REQUIRE(nextText() == "Cannot set up \"aux-1\": connector pins have no pull-down");
     REQUIRE(nextText() == "Cannot set up \"1\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+
+    using Catch::Matchers::Equals;
+    using Catch::Matchers::Matches;
+    const std::string noDriver = "this device has no aux connector driver";
+    auto fixedPin = nextText();
+    REQUIRE_THAT(fixedPin, Equals("Cannot set up \"aux-3\": pin 3 is a fixed pin (usb-dp)") || Equals("Cannot set up \"aux-3\": " + noDriver));
+    auto det = nextText();
+    REQUIRE_THAT(det,
+                 Matches("0; [01]; 0; -1") || Equals("Cannot set up \"aux-7\": " + noDriver)
+                     || Equals("Cannot set up \"aux-7\": pin 7 is busy: something is attached to DET. Unplug it to use pin 7 as GPIO"));
 }
