@@ -1251,7 +1251,11 @@ class DeviceBase {
      * With an unavailable pin, AUTO_DETECT runs ISOLATED, logs a warning with the reason, and returns true. MASTER and SLAVE fail.
      * MASTER, SLAVE, and ISOLATED also fail when the device cannot write the role to its frame sync controller.
      * MASTER and SLAVE also fail on a device without external frame sync.
-     * After a failed MASTER or SLAVE, the pipeline start throws the same error message until a later call succeeds.
+     * When the latest call was a failed MASTER or SLAVE, the pipeline start throws the same error message.
+     * When the FSYNC pin was unavailable, a later call succeeds once the pin is available.
+     * Any failure of the frame sync controller itself lasts until the device closes.
+     * Until then, MASTER, SLAVE, and ISOLATED fail without writing the role, and AUTO_DETECT still succeeds.
+     * The error message then says that the frame sync controller failed earlier in this session, or that it could not be opened.
      * @param role External frame sync role to be set, AUTO_DETECT by default
      * @returns Tuple of bool and string. Bool specifies if role was set without failures. String is the error message describing the failure reason.
      * For a busy FSYNC pin, the message names the holder if the aux connector reports one, such as a process with its pid or a GPIO line with its consumer.
