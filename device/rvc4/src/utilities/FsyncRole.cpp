@@ -48,13 +48,14 @@ std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound,
     if(!linked || config != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // An I2C error can fail SET_INFO after the STM took CONFIG 1 or 2
         return std::nullopt;
     }
-    switch(err) {
-        case EBUSY:
-            return PinProblem::Busy;
+    if(bound) {  // Only a bound connector refuses the pin; EAGAIN and EIO then come from I2C or the STM
+        return err == EBUSY ? std::optional<PinProblem>(PinProblem::Busy) : std::nullopt;
+    }
+    switch(err) {  // fsync-stm returns EAGAIN only while the connector driver is not bound
         case EAGAIN:
             return PinProblem::ConnectorNotReady;
-        case EIO:  // With the connector bound, EIO means the STM kept another CONFIG
-            return bound ? std::nullopt : std::optional<PinProblem>(PinProblem::ConnectorFailed);
+        case EIO:
+            return PinProblem::ConnectorFailed;
         default:
             return std::nullopt;
     }
