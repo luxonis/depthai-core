@@ -494,6 +494,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             DOC(dai, DeviceBase, performHealthCheck))
 
         .def("getBootloaderVersion", &DeviceBase::getBootloaderVersion, DOC(dai, DeviceBase, getBootloaderVersion))
+        .def("getDeviceOSVersion", &DeviceBase::getDeviceOSVersion, DOC(dai, DeviceBase, getDeviceOSVersion))
         .def(
             "getOSVersion",
             [](DeviceBase& d) {
