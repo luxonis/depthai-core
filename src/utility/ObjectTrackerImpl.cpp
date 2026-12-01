@@ -134,8 +134,6 @@ class OCSTracker::State {
         Eigen::MatrixXf P_prior;
         Eigen::VectorXf x_post;
         Eigen::MatrixXf P_post;
-        // Reconstruction needs only the real measurement saved by freeze() and
-        // this loss interval, never the history of the track before that loss.
         std::uint64_t missedObservations = 0;
         bool observed = false;
 
@@ -176,7 +174,7 @@ class OCSTracker::State {
     };
     class KalmanBoxTracker {
        public:
-        KalmanBoxTracker() {};
+        KalmanBoxTracker(){};
         KalmanBoxTracker(Eigen::VectorXf bbox_, int cls_, const Point3f& spatialPoint_, int delta_t_ = 3);
         void update(Eigen::Matrix<float, 5, 1>* bbox_, int cls_, const Point3f* spatialPoint_);
         void update_spatial_model_dt(float dtSeconds);
@@ -1294,8 +1292,6 @@ void OCSTracker::State::KalmanFilterNew::unfreeze(const Eigen::VectorXf& observa
         x_post = attr_saved.x_post;
         const auto& box1 = attr_saved.z;
         const auto& box2 = observation;
-        // A successful update ends the loss interval. In particular, repeated
-        // one-frame reacquisitions must not replay all earlier loss intervals.
         const std::uint64_t reconstructionSteps = missedObservations + 1;
         const double time_gap = static_cast<double>(reconstructionSteps);
 
