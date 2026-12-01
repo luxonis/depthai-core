@@ -1,6 +1,5 @@
 #pragma once
 
-#include <linux/aux-connector.h>
 #include <sys/types.h>
 
 #include <cstdint>
@@ -11,6 +10,9 @@
 #include <vector>
 
 #include "utilities/FsyncRole.hpp"
+
+struct aux_pin_info;
+struct aux_pin_state;
 
 namespace dai {
 namespace aux {

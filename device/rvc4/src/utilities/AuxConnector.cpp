@@ -1,6 +1,7 @@
 #include "utilities/AuxConnector.hpp"
 
 #include <fcntl.h>
+#include <linux/aux-connector.h>
 #include <linux/gpio.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
