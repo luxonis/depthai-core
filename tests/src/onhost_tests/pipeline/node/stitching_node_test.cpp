@@ -358,6 +358,36 @@ TEST_CASE("Calibrated panorama directly copies overlapping inputs", "[Stitching]
     REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == secondColor);
 }
 
+TEST_CASE("Calibrated panorama composes 16-bit inputs", "[Stitching]") {
+    const cv::Mat image(VIEW_HEIGHT, VIEW_WIDTH, CV_16UC3, cv::Scalar::all(100));
+    for(const auto seamFinder : {dai::node::Stitching::SeamFinder::NONE, dai::node::Stitching::SeamFinder::VORONOI}) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setSeamFinder(seamFinder);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+        auto firstInput = stitching->inputs["input0"].createInputQueue();
+        auto secondInput = stitching->inputs["input1"].createInputQueue();
+        auto output = stitching->out.createOutputQueue();
+
+        pipeline.start();
+        for(const auto& [input, yaw] : {std::make_pair(firstInput, -20.0), std::make_pair(secondInput, 20.0)}) {
+            auto frame = toCalibratedFrame(cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3), yaw, 1);
+            frame->setCvFrame(image, dai::ImgFrame::Type::RGB161616);
+            input->send(frame);
+        }
+        bool timedOut = false;
+        auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        pipeline.stop();
+
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(panorama != nullptr);
+        const auto result = panorama->getCvFrame();
+        REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == cv::Vec3b(100, 100, 100));
+    }
+}
+
 TEST_CASE("Calibrated panorama blends overlapping inputs when seam finding is enabled", "[Stitching]") {
     const cv::Vec3b firstColor(20, 40, 60);
     const cv::Vec3b secondColor(180, 200, 220);
