@@ -26,15 +26,6 @@ constexpr std::chrono::milliseconds ACCEPT_POLL_INTERVAL{200};
 // Connections beyond this many unfinished handshakes are closed right away
 constexpr std::size_t MAX_PENDING_HANDSHAKES = 16;
 
-// A message the consumer can parse: not empty, and no empty part in a group (at any depth)
-bool isSendable(const std::shared_ptr<ADatatype>& message) {
-    if(message == nullptr) return false;
-    if(const auto group = std::dynamic_pointer_cast<MessageGroup>(message)) {
-        return std::all_of(group->group.begin(), group->group.end(), [](const auto& part) { return isSendable(part.second); });
-    }
-    return true;
-}
-
 std::string formatPeer(const sockaddr_storage& address) {
     std::array<char, INET6_ADDRSTRLEN> buffer{};
     if(address.ss_family == AF_INET) {
@@ -68,25 +59,56 @@ std::shared_ptr<Socket> PeerLinkStream::currentConsumer() const {
     return consumer;
 }
 
-bool PeerLinkStream::send(const std::shared_ptr<ADatatype>& message) {
-    // Checked before any byte goes out: a group frame announces its parts, so a part that cannot be sent would
-    // leave the consumer waiting for it
-    if(!listenerdetail::isSendable(message)) {
-        dropped++;
-        log().warn("Peer-link stream '{}': dropped an empty message or a MessageGroup with an empty part", name);
+bool PeerLinkStream::toFrames(const std::shared_ptr<ADatatype>& message, std::vector<MessageFrame>& frames, std::string& problem) {
+    if(message == nullptr) {
+        problem = "an empty message or MessageGroup part";
         return false;
     }
+    const auto group = std::dynamic_pointer_cast<MessageGroup>(message);
+    MessageFrame frame;
+    // Like XLinkOut: a group frame carries only the group's metadata, the parts follow as their own frames
+    if(group == nullptr && message->data != nullptr) {
+        frame.data = message->data->getData();
+    }
+    frame.metadata = StreamMessageParser::serializeMetadata(message);
+    const auto size = static_cast<std::uint64_t>(frame.data.size()) + frame.metadata.size();
+    if(size > PEERLINK_MAX_PAYLOAD_SIZE) {
+        problem = fmt::format("a message of {} bytes, above the limit of {} bytes", size, PEERLINK_MAX_PAYLOAD_SIZE);
+        return false;
+    }
+    frames.push_back(std::move(frame));
+    if(group != nullptr) {
+        for(const auto& part : group->group) {
+            if(!toFrames(part.second, frames, problem)) return false;
+        }
+    }
+    return true;
+}
+
+bool PeerLinkStream::send(const std::shared_ptr<ADatatype>& message) {
     std::lock_guard<std::mutex> sendLock(sendMutex);
     const auto socket = currentConsumer();
     if(socket == nullptr) {
         dropped++;
         return false;
     }
-    const auto result = sendMessage(*socket, message);
-    if(result != IoResult::OK) {
+    // Checked before any byte goes out: a group frame announces its parts, so a part that cannot be sent would leave
+    // the consumer waiting for it, and a frame the consumer cannot take would make it drop the connection
+    std::vector<MessageFrame> frames;
+    std::string problem;
+    if(!toFrames(message, frames, problem)) {
         dropped++;
-        disconnect(socket, toString(result));
+        log().warn("Peer-link stream '{}': dropped {}", name, problem);
         return false;
+    }
+    for(auto& frame : frames) {
+        const std::array<iovec, 2> payload{iovec{frame.data.data(), frame.data.size()}, iovec{frame.metadata.data(), frame.metadata.size()}};
+        const auto result = sendFrame(*socket, FrameKind::MESSAGE, payload.data(), static_cast<int>(payload.size()), frame.data.size() + frame.metadata.size());
+        if(result != IoResult::OK) {
+            dropped++;
+            disconnect(socket, toString(result));
+            return false;
+        }
     }
     sent++;
     return true;
@@ -153,31 +175,6 @@ void PeerLinkStream::heartbeatIfIdle(std::chrono::steady_clock::time_point now, 
     if(result != IoResult::OK) {
         disconnect(socket, toString(result));
     }
-}
-
-IoResult PeerLinkStream::sendMessage(const Socket& socket, const std::shared_ptr<ADatatype>& message) {
-    if(message == nullptr) {
-        return IoResult::FAILED;
-    }
-    const auto metadata = StreamMessageParser::serializeMetadata(message);
-    const auto group = std::dynamic_pointer_cast<MessageGroup>(message);
-    // Like XLinkOut: a group frame carries only the group's metadata, the parts follow as their own frames
-    span<std::uint8_t> data;
-    if(group == nullptr && message->data != nullptr) {
-        data = message->data->getData();
-    }
-    const std::array<iovec, 2> payload{iovec{data.data(), data.size()}, iovec{const_cast<std::uint8_t*>(metadata.data()), metadata.size()}};
-    auto result = sendFrame(socket, FrameKind::MESSAGE, payload.data(), static_cast<int>(payload.size()), data.size() + metadata.size());
-    if(result != IoResult::OK || group == nullptr) {
-        return result;
-    }
-    for(const auto& part : group->group) {
-        result = sendMessage(socket, part.second);
-        if(result != IoResult::OK) {
-            return result;
-        }
-    }
-    return IoResult::OK;
 }
 
 IoResult PeerLinkStream::sendFrame(const Socket& socket, FrameKind kind, const iovec* payload, int payloadCount, std::uint64_t payloadSize) {

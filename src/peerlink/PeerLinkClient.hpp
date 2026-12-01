@@ -173,8 +173,11 @@ class PeerLinkReceiver {
     std::condition_variable waitCv;
     // Set by setEndpoints() to cut a retry wait short; guarded by waitMutex
     bool endpointsChanged = false;
+    // Grows while connections fail or break before their first message, back to the minimum once one delivers
     std::chrono::milliseconds retryInterval;
     std::optional<ConnectStatus> lastFailure;
+    // Whether the current connection delivered a message
+    bool deliveredOnConnection = false;
 };
 
 }  // namespace peerlink

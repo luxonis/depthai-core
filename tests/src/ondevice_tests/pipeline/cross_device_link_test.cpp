@@ -1,9 +1,14 @@
 // Links between nodes on two devices, end to end: direct (PeerLinkOut -> PeerLinkIn) between two RVC4 devices
 // on one network, relayed through the host otherwise. Needs two RVC4 devices, or an RVC2 and an RVC4.
 
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -12,6 +17,7 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/internal/PeerLinkIn.hpp"
 #include "depthai/pipeline/node/internal/PeerLinkOut.hpp"
+#include "utility/Environment.hpp"
 
 using namespace std::chrono_literals;
 
@@ -89,6 +95,28 @@ double receiveFrames(const std::shared_ptr<dai::MessageQueue>& output, int frame
     }
     return frames / std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
+
+// Sets an environment variable for the lifetime of the object
+class ScopedEnvVar {
+   public:
+    ScopedEnvVar(std::string key, const std::string& value) : key(std::move(key)) {
+        if(const char* existing = std::getenv(this->key.c_str())) previous = std::string(existing);
+        dai::utility::setEnv(this->key, value);
+    }
+    ~ScopedEnvVar() {
+        if(previous) {
+            dai::utility::setEnv(key, *previous);
+        } else {
+            dai::utility::unsetEnv(key);
+        }
+    }
+    ScopedEnvVar(const ScopedEnvVar&) = delete;
+    ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+
+   private:
+    std::string key;
+    std::optional<std::string> previous;
+};
 
 }  // namespace
 
@@ -203,4 +231,59 @@ TEST_CASE("An RVC2 device links through the host relay") {
         auto setup = buildCameraToManip(devices->first, devices->second, dai::CrossDeviceLinkMode::DIRECT);
         REQUIRE_THROWS_WITH(setup->pipeline.build(), Catch::Matchers::ContainsSubstring("RVC2"));
     }
+}
+
+TEST_CASE("A direct link resumes after either device reconnects") {
+    const auto devices = pickDevices(dai::Platform::RVC4, dai::Platform::RVC4);
+    if(!devices) SKIP("Needs two RVC4 devices");
+    const bool crashProducer = GENERATE(true, false);
+    CAPTURE(crashProducer);
+    // Crash a device on purpose and let it reconnect, without collecting or uploading a crash dump
+    const ScopedEnvVar allowCrash("DEPTHAI_CRASH_DEVICE", "1");
+    const ScopedEnvVar noCrashDump("DEPTHAI_CRASHDUMP", "0");
+    const ScopedEnvVar noUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
+
+    // Declared before the pipeline, whose state callback uses them until it is destroyed
+    std::mutex mutex;
+    std::condition_variable stateChanged;
+    std::vector<dai::DeviceState> states;
+    auto setup = buildCameraToManip(devices->first, devices->second, dai::CrossDeviceLinkMode::DIRECT);
+    const auto victim = crashProducer ? setup->producerDevice : setup->consumerDevice;
+    setup->pipeline.setDeviceStateCallback(
+        [&mutex, &stateChanged, &states, victimDevice = victim.get()](const std::shared_ptr<dai::Device>& device, dai::DeviceState state) {
+            if(device.get() != victimDevice) return;
+            std::lock_guard<std::mutex> lock(mutex);
+            states.push_back(state);
+            stateChanged.notify_all();
+        });
+    setup->pipeline.build();
+    REQUIRE(setup->cameraOut->getPeerLinkBridges().size() == 1);
+    setup->pipeline.start();
+    REQUIRE(receiveFrames(setup->output, 30) > FPS * 0.8);
+
+    auto crash = std::async(std::launch::async, [victim]() {
+        try {
+            victim->crashDevice();
+        } catch(const std::exception&) {
+            // The device goes away while it answers
+        }
+    });
+    {
+        // RUNNING again after RECONNECTING: the host sent the reconnected device its pipeline again
+        std::unique_lock<std::mutex> lock(mutex);
+        const bool reconnected = stateChanged.wait_for(lock, 90s, [&]() {
+            const auto lost = std::find(states.begin(), states.end(), dai::DeviceState::RECONNECTING);
+            return lost != states.end() && std::find(lost, states.end(), dai::DeviceState::RUNNING) != states.end();
+        });
+        REQUIRE(reconnected);
+    }
+    crash.wait();
+    REQUIRE(setup->cameraOut->getPeerLinkBridges().size() == 1);
+
+    // Frames from before the crash may still be queued; the link carries fresh ones at the full rate again
+    setup->output->tryGetAll<dai::ImgFrame>();
+    const double fps = receiveFrames(setup->output, 60);
+    CAPTURE(fps);
+    REQUIRE(fps > FPS * 0.8);
+    setup->pipeline.stop();
 }

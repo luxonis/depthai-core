@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "depthai/utility/span.hpp"
 #include "peerlink/PeerLinkProtocol.hpp"
 #include "peerlink/PeerLinkSocket.hpp"
 
@@ -50,7 +51,8 @@ class PeerLinkStream {
 
     /**
      * Sends a message to the attached consumer. Blocks while the consumer applies TCP back-pressure; when no
-     * byte can be sent for the send timeout, the consumer is disconnected.
+     * byte can be sent for the send timeout, the consumer is disconnected. A message the consumer cannot take (an
+     * empty message or MessageGroup part, or a part above PEERLINK_MAX_PAYLOAD_SIZE) is dropped, and the consumer stays.
      * @returns False when the message was dropped
      */
     bool send(const std::shared_ptr<ADatatype>& message);
@@ -76,9 +78,17 @@ class PeerLinkStream {
     // progress or while the consumer has not read what was sent (then it is not idle either).
     void heartbeatIfIdle(std::chrono::steady_clock::time_point now, std::chrono::milliseconds interval);
 
+    // One MESSAGE frame: the message's data (none for a group frame) and its serialized metadata
+    struct MessageFrame {
+        span<std::uint8_t> data;
+        std::vector<std::uint8_t> metadata;
+    };
+    // The frames a message is sent as: a MessageGroup is the group frame, then the frames of its parts. False, with the
+    // reason, for a message the consumer cannot take: an empty message or part, or a frame above PEERLINK_MAX_PAYLOAD_SIZE
+    static bool toFrames(const std::shared_ptr<ADatatype>& message, std::vector<MessageFrame>& frames, std::string& problem);
+
     std::shared_ptr<Socket> currentConsumer() const;
     // The caller holds sendMutex
-    IoResult sendMessage(const Socket& socket, const std::shared_ptr<ADatatype>& message);
     IoResult sendFrame(const Socket& socket, FrameKind kind, const iovec* payload, int payloadCount, std::uint64_t payloadSize);
     // Drops `socket` as the consumer, unless another consumer replaced it meanwhile
     void disconnect(const std::shared_ptr<Socket>& socket, const char* reason);

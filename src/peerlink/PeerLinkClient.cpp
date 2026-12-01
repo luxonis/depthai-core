@@ -306,7 +306,7 @@ std::shared_ptr<ADatatype> PeerLinkReceiver::receive() {
                 continue;
             }
             lastFailure.reset();
-            retryInterval = config.minRetryInterval;
+            deliveredOnConnection = false;
             connected = true;
             connections++;
             log().info("Peer-link stream '{}': connected to {}", name, client.getEndpoint());
@@ -314,11 +314,21 @@ std::shared_ptr<ADatatype> PeerLinkReceiver::receive() {
         const auto endpoint = client.getEndpoint();
         auto message = client.receive();
         if(message != nullptr) {
+            if(!deliveredOnConnection) {
+                deliveredOnConnection = true;
+                retryInterval = config.minRetryInterval;
+            }
             return message;
         }
         connected = false;
         if(stopped) break;
         log().info("Peer-link stream '{}': connection to {} lost ({}), reconnecting", name, endpoint, client.getLastError());
+        if(!deliveredOnConnection) {
+            // Lost before the first message (a message this end cannot parse, for example): back off instead of
+            // reconnecting in a tight loop
+            if(!waitRetry(retryInterval)) break;
+            retryInterval = std::min(retryInterval * 2, config.maxRetryInterval);
+        }
     }
     connected = false;
     return nullptr;

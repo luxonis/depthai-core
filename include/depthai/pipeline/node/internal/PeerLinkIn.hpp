@@ -41,7 +41,7 @@ class PeerLinkIn : public DeviceNodeCRTP<DeviceNode, PeerLinkIn, PeerLinkInPrope
 
     /// Get stream name
     std::string getStreamName() const;
-    /// Get the addresses of the producing device
+    /// Get the addresses of the producing device. The host updates them while the pipeline runs when the producing device reconnects at other addresses.
     std::vector<std::string> getProducerEndpoints() const;
 };
 

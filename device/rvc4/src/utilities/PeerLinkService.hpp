@@ -33,9 +33,10 @@ class PeerLinkService {
      * The listener, started on DEPTHAI_PEER_LINK_PORT (default 11494) on the first call, so a session without
      * cross-device links never opens the port. Retries for a short while when the port is still held by a
      * previous session, and again on the next call.
+     * @param waitForPort False tries the port once, for a caller that retries by itself
      * @throws std::runtime_error when the listener cannot be started
      */
-    std::shared_ptr<peerlink::PeerLinkListener> getListener();
+    std::shared_ptr<peerlink::PeerLinkListener> getListener(bool waitForPort = true);
 
     /// RPC getPeerLinkInfo; starts the listener. @throws std::runtime_error when it cannot be started
     nlohmann::json getPeerLinkInfo();
@@ -47,7 +48,7 @@ class PeerLinkService {
     void registerReceiver(const std::string& streamName, const std::shared_ptr<peerlink::PeerLinkReceiver>& receiver);
     void unregisterReceiver(const std::string& streamName, const std::shared_ptr<peerlink::PeerLinkReceiver>& receiver);
 
-    /// RPC setPeerLinkEndpoints: new producer endpoints for the PeerLinkIn of a stream. @throws std::runtime_error for an unknown stream
+    /// RPC setPeerLinkEndpoints: new producer endpoints for the PeerLinkIn of a stream. Kept for a PeerLinkIn that has not started yet.
     void setPeerLinkEndpoints(const std::string& streamName, const std::vector<std::string>& endpoints);
 
    private:
@@ -63,6 +64,8 @@ class PeerLinkService {
 
     std::mutex receiversMutex;
     std::unordered_map<std::string, std::weak_ptr<peerlink::PeerLinkReceiver>> receivers;
+    // Endpoints for streams whose PeerLinkIn has not registered yet; guarded by receiversMutex
+    std::unordered_map<std::string, std::vector<std::string>> pendingEndpoints;
 };
 
 /// IPv4 addresses of the network interfaces that can reach other devices (no loopback, USB gadget or container bridges)

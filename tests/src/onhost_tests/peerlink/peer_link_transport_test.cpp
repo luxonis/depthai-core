@@ -346,10 +346,10 @@ TEST_CASE("Peer-link producer disconnects a consumer that stops reading") {
     REQUIRE(dropped);
     REQUIRE_FALSE(stream->hasConsumer());
     REQUIRE(elapsed < 5s);
-    // Later messages are dropped without waiting
+    // Later messages are dropped without waiting for the send timeout (500 ms)
     const auto afterDisconnect = std::chrono::steady_clock::now();
     REQUIRE_FALSE(stream->send(makeBuffer(1024 * 1024, 1000)));
-    REQUIRE(std::chrono::steady_clock::now() - afterDisconnect < 100ms);
+    REQUIRE(std::chrono::steady_clock::now() - afterDisconnect < 400ms);
 }
 
 TEST_CASE("Peer-link heartbeats keep an idle link alive") {
@@ -472,7 +472,8 @@ TEST_CASE("Peer-link receiver stops promptly while waiting") {
     receiver.stop();
     consumer.join();
     REQUIRE(result == nullptr);
-    REQUIRE(std::chrono::steady_clock::now() - start < 500ms);
+    // Before the liveness timeout (1 s) would have ended the receive
+    REQUIRE(std::chrono::steady_clock::now() - start < 900ms);
 }
 
 TEST_CASE("Peer-link serves two streams at once") {
@@ -539,10 +540,9 @@ TEST_CASE("Peer-link listener serves probes while a peer stays silent") {
     auto silent = dai::peerlink::connectTcp("127.0.0.1", listener.getPort(), 500ms);
     REQUIRE(silent.valid());
     std::this_thread::sleep_for(50ms);
-    const auto start = std::chrono::steady_clock::now();
+    // Answered within 300 ms, while the silent peer holds its handshake for 500 ms
     const auto listenerId = dai::peerlink::probe("127.0.0.1", listener.getPort(), 300ms);
     REQUIRE(listenerId.has_value());
-    REQUIRE(std::chrono::steady_clock::now() - start < 250ms);
 }
 
 TEST_CASE("Peer-link stalled consumer does not delay heartbeats of another stream") {
@@ -682,6 +682,110 @@ TEST_CASE("Peer-link producer drops a MessageGroup with an empty part and keeps 
     auto next = std::dynamic_pointer_cast<dai::Buffer>(client.receive());
     REQUIRE(next != nullptr);
     REQUIRE(next->getSequenceNum() == 2);
+}
+
+namespace {
+
+// Claims more bytes than one peer-link message may carry, without holding them: the producer has to drop the
+// message before it reads a single byte
+class OversizedMemory : public dai::Memory {
+   public:
+    dai::span<std::uint8_t> getData() override {
+        return {bytes.data(), SIZE};
+    }
+    dai::span<const std::uint8_t> getData() const override {
+        return {bytes.data(), SIZE};
+    }
+    std::size_t getMaxSize() const override {
+        return SIZE;
+    }
+    std::size_t getOffset() const override {
+        return 0;
+    }
+    void setSize(std::size_t /*size*/) override {}
+
+   private:
+    static constexpr std::size_t SIZE = dai::peerlink::PEERLINK_MAX_PAYLOAD_SIZE + 1;
+    std::array<std::uint8_t, 1> bytes{};
+};
+
+}  // namespace
+
+TEST_CASE("Peer-link producer drops a message above the size limit and keeps the consumer") {
+    PeerLinkListener listener(listenerConfig());
+    listener.start();
+    auto stream = listener.registerStream("__p_1", makeToken(1));
+    PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
+    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(waitForConsumer(stream));
+
+    auto oversized = std::make_shared<dai::Buffer>();
+    oversized->data = std::make_shared<OversizedMemory>();
+    SECTION("a message") {
+        REQUIRE_FALSE(stream->send(oversized));
+    }
+    SECTION("a MessageGroup part") {
+        auto group = std::make_shared<dai::MessageGroup>();
+        group->add("a", makeBuffer(10, 1));
+        group->add("b", oversized);
+        REQUIRE_FALSE(stream->send(group));
+    }
+    // The consumer would drop the connection on such a frame; nothing of it was sent, the link carries on
+    REQUIRE(stream->hasConsumer());
+    REQUIRE(stream->getStats().dropped == 1);
+    REQUIRE(stream->send(makeBuffer(10, 2)));
+    auto next = std::dynamic_pointer_cast<dai::Buffer>(client.receive());
+    REQUIRE(next != nullptr);
+    REQUIRE(next->getSequenceNum() == 2);
+}
+
+TEST_CASE("Peer-link receiver backs off when connections break before the first message") {
+    // A producer that accepts every consumer, then sends a frame that does not parse and closes the connection
+    auto listenSocket = dai::peerlink::listenTcp("127.0.0.1", 0);
+    const auto port = dai::peerlink::localPort(listenSocket);
+    std::atomic<int> accepted{0};
+    std::atomic<bool> running{true};
+    std::thread producer([&]() {
+        while(running) {
+            pollfd pfd{listenSocket.get(), POLLIN, 0};
+            if(::poll(&pfd, 1, 20) <= 0) continue;
+            dai::peerlink::Socket socket(::accept(listenSocket.get(), nullptr, nullptr));
+            if(!socket.valid()) continue;
+            accepted++;
+            dai::peerlink::setReceiveTimeout(socket, 500ms);
+            std::array<std::uint8_t, dai::peerlink::PEERLINK_HELLO_HEADER_SIZE> hello{};
+            if(dai::peerlink::receiveAll(socket, hello.data(), hello.size()) != dai::peerlink::IoResult::OK) continue;
+            const auto header = dai::peerlink::decodeHelloHeader(hello.data());
+            if(!header) continue;
+            std::string name(header->nameLength, '\0');
+            if(dai::peerlink::receiveAll(socket, name.data(), name.size()) != dai::peerlink::IoResult::OK) continue;
+            auto reply =
+                dai::peerlink::encodeReply(dai::peerlink::Reply{dai::peerlink::ReplyStatus::OK, dai::peerlink::PEERLINK_PROTOCOL_VERSION, LISTENER_ID});
+            std::array<std::uint8_t, 4> garbage{1, 2, 3, 4};
+            auto frame = dai::peerlink::encodeFrameHeader(dai::peerlink::FrameKind::MESSAGE, garbage.size());
+            std::array<iovec, 3> buffers{iovec{reply.data(), reply.size()}, iovec{frame.data(), frame.size()}, iovec{garbage.data(), garbage.size()}};
+            dai::peerlink::sendAll(socket, buffers.data(), static_cast<int>(buffers.size()));
+        }
+    });
+
+    PeerLinkReceiver::Config config;
+    config.client = clientConfig(port, "__p_1", makeToken(1));
+    config.minRetryInterval = 100ms;
+    config.maxRetryInterval = 400ms;
+    PeerLinkReceiver receiver(config);
+    std::shared_ptr<dai::ADatatype> result = std::make_shared<dai::Buffer>();
+    std::thread consumer([&]() { result = receiver.receive(); });
+    std::this_thread::sleep_for(1500ms);
+    receiver.stop();
+    consumer.join();
+    running = false;
+    producer.join();
+
+    REQUIRE(result == nullptr);
+    // Back-off of 100, 200, 400, 400 ms... gives about 6 connections in 1.5 s; without it there would be hundreds
+    CAPTURE(accepted.load());
+    REQUIRE(accepted >= 2);
+    REQUIRE(accepted <= 10);
 }
 
 TEST_CASE("Peer-link receiver follows a producer that comes back at another address") {

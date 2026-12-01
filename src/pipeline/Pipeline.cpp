@@ -1751,13 +1751,14 @@ void PipelineImpl::build() {
                     for(const auto& endpoint : linkPlan.producerEndpoints) {
                         endpoints += (endpoints.empty() ? "" : ", ") + endpoint;
                     }
-                    Logging::getInstance().logger.info("Inserted direct device link '{}' for '{}' of node {}: device {} -> device {} ({})",
-                                                       streamName,
-                                                       connection.outputName,
-                                                       outNode->id,
-                                                       outDevice->getDeviceInfo().getDeviceId(),
-                                                       inDevice->getDeviceInfo().getDeviceId(),
-                                                       endpoints);
+                    Logging::getInstance().logger.info(
+                        "Inserted direct device link '{}' for output '{}' of node {}: device {} -> device {} ({})",
+                        streamName,
+                        connection.outputGroup.empty() ? connection.outputName : fmt::format("{}[{}]", connection.outputGroup, connection.outputName),
+                        outNode->id,
+                        outDevice->getDeviceInfo().getDeviceId(),
+                        inDevice->getDeviceInfo().getDeviceId(),
+                        endpoints);
                     continue;
                 }
                 // Device A -> device B: relay through the host. A-side bridge is shared
@@ -2171,6 +2172,12 @@ void PipelineImpl::resetConnections(DeviceBase* device) {
         }
     }
 
+    // A reconnected consumer gets the producer's current addresses with the pipeline sent to it below: the producer
+    // may have moved while this device was away, when nothing could tell it
+    if(device != nullptr) {
+        updateDirectDeviceLinks(device, false);
+    }
+
     // re-send the pipeline - only to the reconnected device when given
     if(!isHostOnly()) {
         for(const auto& assignedDevice : getAllAssignedDevices()) {
@@ -2182,18 +2189,28 @@ void PipelineImpl::resetConnections(DeviceBase* device) {
 
     // A reconnected producer may be at other addresses now; its consumers keep running and need them
     if(device != nullptr) {
-        updateDirectDeviceLinks(device);
+        updateDirectDeviceLinks(device, true);
     }
 }
 
-void PipelineImpl::updateDirectDeviceLinks(DeviceBase* producer) {
+void PipelineImpl::updateDirectDeviceLinks(DeviceBase* device, bool producerReconnected) {
     std::optional<CrossDeviceLinks> plans;
     for(const auto& link : directDeviceLinks) {
-        if(link.producer.get() != producer) continue;
+        if((producerReconnected ? link.producer.get() : link.consumer.get()) != device) continue;
         const auto streamName = link.peerLinkIn->getStreamName();
         const auto producerId = link.producer->getDeviceInfo().getDeviceId();
         const auto consumerId = link.consumer->getDeviceInfo().getDeviceId();
+        const auto& reconnectedId = producerReconnected ? producerId : consumerId;
         try {
+            // The other device is gone: its own reconnect updates the link. One that is RECONNECTING is asked anyway, it
+            // may be connected again already (both devices reconnect at once), and otherwise its RPCs fail fast.
+            const auto& other = producerReconnected ? link.consumer : link.producer;
+            const auto otherState = getDeviceState(other);
+            if(otherState == DeviceState::DISCONNECTED || otherState == DeviceState::FAILED) {
+                Logging::getInstance().logger.debug(
+                    "Direct device link '{}': device {} reconnected while device {} is away", streamName, reconnectedId, other->getDeviceInfo().getDeviceId());
+                continue;
+            }
             if(!plans) {
                 // Fresh answers from the devices, with the mode the links were built with
                 plans.emplace([mode = plannedCrossDeviceLinkMode]() { return mode; },
@@ -2204,27 +2221,35 @@ void PipelineImpl::updateDirectDeviceLinks(DeviceBase* producer) {
             }
             const auto& plan = plans->plan(link.producer, link.consumer);
             if(!plan.direct) {
-                Logging::getInstance().logger.warn("Direct device link '{}': device {} reconnected, but device {} cannot use it now ({}); the link stays idle",
-                                                   streamName,
-                                                   producerId,
-                                                   consumerId,
-                                                   plan.reason);
+                Logging::getInstance().logger.warn(
+                    "Direct device link '{}': device {} reconnected, but the link cannot be checked now ({}); it keeps its producer addresses",
+                    streamName,
+                    reconnectedId,
+                    plan.reason);
                 continue;
             }
-            if(plan.producerEndpoints == link.peerLinkIn->getProducerEndpoints()) continue;
+            bool moved = false;
             {
-                // A consumer that reconnects later gets the new endpoints with its pipeline
+                // Also read under the lock: the monitor threads of both devices can update the same link
                 std::lock_guard<std::mutex> lock(serializeMtx);
-                link.peerLinkIn->setProducerEndpoints(plan.producerEndpoints);
+                moved = plan.producerEndpoints != link.peerLinkIn->getProducerEndpoints();
+                // A consumer whose pipeline is sent from now on gets the current endpoints with it
+                if(moved) link.peerLinkIn->setProducerEndpoints(plan.producerEndpoints);
             }
-            link.consumer->setPeerLinkEndpoints(streamName, plan.producerEndpoints);
-            std::string endpoints;
-            for(const auto& endpoint : plan.producerEndpoints) endpoints += (endpoints.empty() ? "" : ", ") + endpoint;
-            Logging::getInstance().logger.info(
-                "Direct device link '{}': device {} reconnected at {}, device {} follows", streamName, producerId, endpoints, consumerId);
+            if(producerReconnected) {
+                // The consumer kept running: point its PeerLinkIn at the current endpoints. Also when they look
+                // unchanged, in case an earlier update did not reach it; the PeerLinkIn keeps a connection in place.
+                link.consumer->setPeerLinkEndpoints(streamName, plan.producerEndpoints);
+            }
+            if(moved) {
+                std::string endpoints;
+                for(const auto& endpoint : plan.producerEndpoints) endpoints += (endpoints.empty() ? "" : ", ") + endpoint;
+                Logging::getInstance().logger.info(
+                    "Direct device link '{}': device {} is now at {}, device {} follows", streamName, producerId, endpoints, consumerId);
+            }
         } catch(const std::exception& ex) {
             Logging::getInstance().logger.warn(
-                "Direct device link '{}': cannot update device {} after device {} reconnected: {}", streamName, consumerId, producerId, ex.what());
+                "Direct device link '{}': cannot update device {} after device {} reconnected: {}", streamName, consumerId, reconnectedId, ex.what());
         }
     }
 }

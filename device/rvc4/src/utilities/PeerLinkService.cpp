@@ -66,7 +66,7 @@ void PeerLinkService::configure(const std::string& id, std::shared_ptr<spdlog::l
     logger = std::move(log);
 }
 
-std::shared_ptr<peerlink::PeerLinkListener> PeerLinkService::getListener() {
+std::shared_ptr<peerlink::PeerLinkListener> PeerLinkService::getListener(bool waitForPort) {
     std::lock_guard<std::mutex> lock(mutex);
     if(listener) return listener;
     if(!lastStartError.empty() && std::chrono::steady_clock::now() - lastStartFailure < BIND_FAILURE_HOLD) {
@@ -84,6 +84,7 @@ std::shared_ptr<peerlink::PeerLinkListener> PeerLinkService::getListener() {
             listener = std::move(candidate);
             return listener;
         } catch(const std::exception& ex) {
+            if(!waitForPort) throw;
             // A previous session may still be exiting and hold the port
             if(attempt >= BIND_ATTEMPTS) {
                 log.warn("Direct device links are not available: {}", ex.what());
@@ -116,6 +117,12 @@ std::string PeerLinkService::probePeer(const std::string& host, std::uint16_t po
 void PeerLinkService::registerReceiver(const std::string& streamName, const std::shared_ptr<peerlink::PeerLinkReceiver>& receiver) {
     std::lock_guard<std::mutex> lock(receiversMutex);
     receivers[streamName] = receiver;
+    // Endpoints the host sent before this PeerLinkIn started are newer than the ones in its properties
+    const auto pending = pendingEndpoints.find(streamName);
+    if(pending != pendingEndpoints.end()) {
+        receiver->setEndpoints(pending->second);
+        pendingEndpoints.erase(pending);
+    }
 }
 
 void PeerLinkService::unregisterReceiver(const std::string& streamName, const std::shared_ptr<peerlink::PeerLinkReceiver>& receiver) {
@@ -132,9 +139,11 @@ void PeerLinkService::setPeerLinkEndpoints(const std::string& streamName, const 
         std::lock_guard<std::mutex> lock(receiversMutex);
         const auto it = receivers.find(streamName);
         if(it != receivers.end()) receiver = it->second.lock();
-    }
-    if(receiver == nullptr) {
-        throw std::runtime_error("no PeerLinkIn receives stream '" + streamName + "'");
+        if(receiver == nullptr) {
+            // The pipeline was just sent and its PeerLinkIn has not started yet: it takes them when it registers
+            pendingEndpoints[streamName] = endpoints;
+            return;
+        }
     }
     receiver->setEndpoints(endpoints);
 }

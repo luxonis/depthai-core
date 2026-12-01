@@ -303,8 +303,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<DirectDeviceLink> directDeviceLinks;
     // The mode the direct links were planned with (DEPTHAI_CROSS_DEVICE_LINK applied)
     CrossDeviceLinkMode plannedCrossDeviceLinkMode = CrossDeviceLinkMode::AUTO;
-    // Plans the direct links of a reconnected producing device again and updates their consumers
-    void updateDirectDeviceLinks(DeviceBase* producer);
+    // Plans the direct links of a reconnected device again. As the consumer (before its pipeline is sent), the link
+    // gets the producer's current endpoints; as the producer (after), its running consumers get them too.
+    void updateDirectDeviceLinks(DeviceBase* device, bool producerReconnected);
     // When set, losing any device that carries a node stops the pipeline (strict mode).
     // Off by default: a lost device only idles its streams (permissive mode).
     AtomicBool stopOnDeviceLoss{false};

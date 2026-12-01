@@ -84,7 +84,9 @@ Key behaviors:
   The build logs for each link whether it is direct or relayed, and why. A direct link
   sends A's output once per consuming input, so an output that also goes to the host
   or to several inputs is sent once per receiver. `output.getPeerLinkBridges()` returns
-  the direct links of an output after build (`getXLinkBridge()` the relay).
+  the direct links of an output after build (`getXLinkBridge()` the relay). A direct
+  link reconnects by itself when either device reconnects, also at a new address; when
+  B stops reading for 2 s, A drops the connection and B reconnects.
 - **Partial operation.** Losing one device leaves its streams idle while the rest of
   the pipeline keeps running; the lost device reconnects on its own. Observe this via
   `pipeline.getDeviceState(device)` and `pipeline.setDeviceStateCallback(...)`. The

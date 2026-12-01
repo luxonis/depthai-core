@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
-#include <stdexcept>
 
 // project
 #include "utilities/FpsLimit.hpp"
@@ -16,6 +15,8 @@ namespace gate {
 namespace {
 
 constexpr std::chrono::seconds STATS_INTERVAL{5};
+// How often a PeerLinkOut whose listener could not start tries again
+constexpr std::chrono::seconds REGISTER_RETRY_INTERVAL{2};
 
 // Unregisters the stream on any exit of run(), also when a closed input throws
 struct UnregisterOnExit {
@@ -31,26 +32,37 @@ struct UnregisterOnExit {
 
 }  // namespace
 
-void PeerLinkOut::run() {
-    using namespace std::chrono;
-    logger->info("{} running on device, stream '{}'", getName(), properties.streamName);
-
-    std::shared_ptr<peerlink::PeerLinkStream> current;
-    std::uint16_t port = 0;
+std::shared_ptr<peerlink::PeerLinkStream> PeerLinkOut::tryRegister(bool firstAttempt) {
     try {
-        // Outside streamMutex: starting the listener can retry for a while, onStop() must not wait for that
-        auto started = PeerLinkService::getInstance().getListener();
+        // Outside streamMutex: starting the listener can retry for a while, onStop() must not wait for that. Later
+        // attempts try the port once, so the node thread does not block for long.
+        auto started = PeerLinkService::getInstance().getListener(firstAttempt);
         std::lock_guard<std::mutex> lock(streamMutex);
         listener = std::move(started);
         stream = listener->registerStream(properties.streamName, properties.token);
-        current = stream;
-        port = listener->getPort();
+        logger->info("Serving stream '{}' on port {}", properties.streamName, listener->getPort());
+        return stream;
     } catch(const std::exception& ex) {
-        // The host planned a direct link; without the stream the consuming device would wait for good
-        throw std::runtime_error(fmt::format("{} cannot serve stream '{}': {}", getName(), properties.streamName, ex.what()));
+        // The port may still be held by a previous session. Failing the node would stop this device's whole
+        // pipeline, its other streams included: retry instead, the consuming device keeps retrying too.
+        if(firstAttempt) {
+            logger->warn("{} cannot serve stream '{}' yet, retrying every {} s: {}",
+                         getName(),
+                         properties.streamName,
+                         std::chrono::duration_cast<std::chrono::seconds>(REGISTER_RETRY_INTERVAL).count(),
+                         ex.what());
+        }
+        return nullptr;
     }
-    logger->info("Serving stream '{}' on port {}", properties.streamName, port);
+}
+
+void PeerLinkOut::run() {
+    using namespace std::chrono;
+    logger->info("{} running on device, stream '{}'", getName(), properties.streamName);
     const UnregisterOnExit unregisterOnExit{[this]() { unregister(); }};
+
+    std::shared_ptr<peerlink::PeerLinkStream> current = tryRegister(true);
+    auto tNextRegister = steady_clock::now() + REGISTER_RETRY_INTERVAL;
 
     auto tPrevMessage = steady_clock::now();
     auto tPrevSecond = tPrevMessage;
@@ -65,6 +77,14 @@ void PeerLinkOut::run() {
             message = input.get<ADatatype>();
         }
         if(message == nullptr) continue;
+
+        if(current == nullptr) {
+            // Not serving the stream yet: drop the message, and retry now and then
+            if(steady_clock::now() < tNextRegister) continue;
+            current = tryRegister(false);
+            tNextRegister = steady_clock::now() + REGISTER_RETRY_INTERVAL;
+            if(current == nullptr) continue;
+        }
 
         if(skipForFpsLimit(properties.maxFpsLimit, tPrevMessage, tPrevSecond, messageCounter)) continue;
         const auto now = steady_clock::now();
