@@ -4,6 +4,7 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -59,6 +60,7 @@ void ThreadedNode::start() {
 }
 
 void ThreadedNode::wait() {
+    std::lock_guard<std::mutex> lock(*pimpl->waitMtx);
     if(thread.joinable()) thread.join();
 }
 

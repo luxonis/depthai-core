@@ -96,6 +96,9 @@ pipeline.start()
 assert flowing.wait(10)
 if sys.argv[2] == "del":
     del pipeline
+elif sys.argv[2] == "waiter":
+    threading.Thread(target=pipeline.wait, daemon=True).start()
+    time.sleep(0.2)
 print("done")
 """
 
@@ -121,7 +124,7 @@ def test_pipeline_task_thread_gets_no_hooks_installed():
 
 
 @pytest.mark.parametrize("install", ["none", "settrace"])
-@pytest.mark.parametrize("end", ["del", "exit"])
+@pytest.mark.parametrize("end", ["del", "exit", "waiter"])
 def test_running_pipeline_freed_without_stop_ends_cleanly(install, end):
     result = subprocess.run([sys.executable, "-c", RUNNING_PIPELINE_FREED, install, end],
                             capture_output=True, text=True, timeout=30)
