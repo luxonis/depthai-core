@@ -80,8 +80,8 @@ const std::vector<Pin> oak4S = {
     fixedPin(7, "8", FIXED_GND),
 };
 
-// OAK4-LITE R1, kalama-pa9496_r1.dtsi
-const std::vector<Pin> oak4LiteR1 = {
+// kalama-pa9496_r1.dtsi
+const std::vector<Pin> pa9496R1 = {
     gpioPin(0, "1", {FUNC_GPIO, FUNC_UART_RX}, 0, PULL_CAP_OFF),
     gpioPin(1, "2", {FUNC_FSYNC, FUNC_GPIO}, 1, PULL_CAP_OFF),
     fixedPin(2, "3", FIXED_USB_DP),
@@ -151,14 +151,13 @@ std::string plan(const std::string& name, Bias bias, const std::variant<Connecto
 
 TEST_CASE("Only aux-<label> names a connector pin", "[rvc4][aux_connector]") {
     for(const std::string name : {"1", "aux-", "AUX-1", "aux", "", "gpio-1"}) {
-        CHECK(plan(name, Bias::Disabled, connector(oak4LiteR1))
-              == "Cannot set up \"" + name + "\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+        CHECK(plan(name, Bias::Disabled, connector(pa9496R1)) == "Cannot set up \"" + name + "\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
     }
     CHECK(plan("1", Bias::PullDown, ENOENT) == "Cannot set up \"1\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
 }
 
 TEST_CASE("PULL_DOWN is refused on every pin before the connector is read", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-1", Bias::PullDown, connector(oak4LiteR1)) == "Cannot set up \"aux-1\": connector pins have no pull-down");
+    CHECK(plan("aux-1", Bias::PullDown, connector(pa9496R1)) == "Cannot set up \"aux-1\": connector pins have no pull-down");
     CHECK(plan("aux-L", Bias::PullDown, connector(m16)) == "Cannot set up \"aux-L\": connector pins have no pull-down");
     CHECK(plan("aux-99", Bias::PullDown, connector(oak4S)) == "Cannot set up \"aux-99\": connector pins have no pull-down");
     CHECK(plan("aux-1", Bias::PullDown, ENOENT) == "Cannot set up \"aux-1\": connector pins have no pull-down");
@@ -180,15 +179,15 @@ TEST_CASE("A connector that cannot be read names the reason", "[rvc4][aux_connec
 }
 
 TEST_CASE("A label the board does not have is refused, labels are case-sensitive", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-9", Bias::Disabled, connector(oak4LiteR1)) == "Cannot set up \"aux-9\": no pin 9 on this board");
-    CHECK(plan("aux-A", Bias::Disabled, connector(oak4LiteR1)) == "Cannot set up \"aux-A\": no pin A on this board");
+    CHECK(plan("aux-9", Bias::Disabled, connector(pa9496R1)) == "Cannot set up \"aux-9\": no pin 9 on this board");
+    CHECK(plan("aux-A", Bias::Disabled, connector(pa9496R1)) == "Cannot set up \"aux-A\": no pin A on this board");
     CHECK(plan("aux-1", Bias::Disabled, connector(m16)) == "Cannot set up \"aux-1\": no pin 1 on this board");
     CHECK(plan("aux-m", Bias::Disabled, connector(m16)) == "Cannot set up \"aux-m\": no pin m on this board");
-    CHECK(plan("aux-1x", Bias::Disabled, connector(oak4LiteR1)) == "Cannot set up \"aux-1x\": no pin 1x on this board");
+    CHECK(plan("aux-1x", Bias::Disabled, connector(pa9496R1)) == "Cannot set up \"aux-1x\": no pin 1x on this board");
 }
 
 TEST_CASE("A fixed pin is refused with its role", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-3", Bias::Disabled, connector(oak4LiteR1)) == "Cannot set up \"aux-3\": pin 3 is a fixed pin (usb-dp)");
+    CHECK(plan("aux-3", Bias::Disabled, connector(pa9496R1)) == "Cannot set up \"aux-3\": pin 3 is a fixed pin (usb-dp)");
     CHECK(plan("aux-J", Bias::PullUp, connector(m16)) == "Cannot set up \"aux-J\": pin J is a fixed pin (ignition)");
 
     const std::map<uint32_t, std::string> roles = {
@@ -222,8 +221,8 @@ TEST_CASE("PULL_NONE turns the pull-up off where the driver allows it and keeps 
     CHECK(plan("aux-L", Bias::Disabled, connector(m16)) == planned(10, PULL_OFF, 2));
     CHECK(plan("aux-E", Bias::Disabled, connector(m16)) == planned(4, PULL_OFF, 0));
     CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_OFF, 3));
-    CHECK(plan("aux-1", Bias::Disabled, connector(oak4LiteR1)) == planned(0, PULL_OFF, 0));
-    CHECK(plan("aux-7", Bias::Disabled, connector(oak4LiteR1)) == planned(6, PULL_DEFAULT, 3));
+    CHECK(plan("aux-1", Bias::Disabled, connector(pa9496R1)) == planned(0, PULL_OFF, 0));
+    CHECK(plan("aux-7", Bias::Disabled, connector(pa9496R1)) == planned(6, PULL_DEFAULT, 3));
     CHECK(plan("aux-6", Bias::Disabled, connector(oak4S)) == planned(5, PULL_DEFAULT, 1));
     CHECK(plan("aux-X", Bias::Disabled, connector({gpioPin(0, "X", {FUNC_GPIO}, 0, 0)})) == planned(0, PULL_DEFAULT, 0));
 }
@@ -235,7 +234,7 @@ TEST_CASE("PULL_UP asks for a pull-up the driver reports and is refused where it
     CHECK(plan("aux-1", Bias::PullUp, connector(oak4S)) == planned(0, PULL_UP, 0));
 
     for(const std::string label : {"1", "2", "6"}) {
-        CHECK(plan("aux-" + label, Bias::PullUp, connector(oak4LiteR1)) == "Cannot set up \"aux-" + label + "\": pin " + label + " has no pull-up as gpio");
+        CHECK(plan("aux-" + label, Bias::PullUp, connector(pa9496R1)) == "Cannot set up \"aux-" + label + "\": pin " + label + " has no pull-up as gpio");
     }
     CHECK(plan("aux-F", Bias::PullUp, connector(m16)) == "Cannot set up \"aux-F\": pin F has no pull-up as gpio");
     CHECK(plan("aux-M", Bias::PullUp, connector(m16)) == "Cannot set up \"aux-M\": pin M has no pull-up as gpio");
@@ -243,37 +242,37 @@ TEST_CASE("PULL_UP asks for a pull-up the driver reports and is refused where it
 }
 
 TEST_CASE("A held pin names its holder", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-1", Bias::Disabled, connector(with(oak4LiteR1, "1", python))) == "Cannot set up \"aux-1\": pin 1 is held by process 1234 (python3)");
-    CHECK(plan("aux-1", Bias::Disabled, connector(with(oak4LiteR1, "1", exitedProcess))) == "Cannot set up \"aux-1\": pin 1 is held by process 4321");
+    CHECK(plan("aux-1", Bias::Disabled, connector(with(pa9496R1, "1", python))) == "Cannot set up \"aux-1\": pin 1 is held by process 1234 (python3)");
+    CHECK(plan("aux-1", Bias::Disabled, connector(with(pa9496R1, "1", exitedProcess))) == "Cannot set up \"aux-1\": pin 1 is held by process 4321");
     CHECK(plan("aux-6", Bias::Disabled, connector(with(oak4S, "6", PinState{KernelOwner{"aux-uart"}, false})))
           == "Cannot set up \"aux-6\": pin 6 is held by kernel driver aux-uart");
-    CHECK(plan("aux-6", Bias::Disabled, connector(with(oak4LiteR1, "6", lineRequested)))
+    CHECK(plan("aux-6", Bias::Disabled, connector(with(pa9496R1, "6", lineRequested)))
           == "Cannot set up \"aux-6\": pin 6 is in use as GPIO line aux-6 by \"gpiomon\"");
-    CHECK(plan("aux-1", Bias::Disabled, connector(with(oak4LiteR1, "1", lineRequested))) == "Cannot set up \"aux-1\": pin 1 is in use as GPIO line aux-1");
-    CHECK(plan("aux-6", Bias::Disabled, connector(with(oak4LiteR1, "6", PinState{ProcessOwner{1234}, true})))
+    CHECK(plan("aux-1", Bias::Disabled, connector(with(pa9496R1, "1", lineRequested))) == "Cannot set up \"aux-1\": pin 1 is in use as GPIO line aux-1");
+    CHECK(plan("aux-6", Bias::Disabled, connector(with(pa9496R1, "6", PinState{ProcessOwner{1234}, true})))
           == "Cannot set up \"aux-6\": pin 6 is held by process 1234 (python3)");
 }
 
 TEST_CASE("A missing pull-up is refused before the holder is named", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-1", Bias::PullUp, connector(with(oak4LiteR1, "1", python))) == "Cannot set up \"aux-1\": pin 1 has no pull-up as gpio");
+    CHECK(plan("aux-1", Bias::PullUp, connector(with(pa9496R1, "1", python))) == "Cannot set up \"aux-1\": pin 1 has no pull-up as gpio");
 }
 
 TEST_CASE("A frame sync controller on the FSYNC pin points to ISOLATED", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", fsyncStm)))
+    CHECK(plan("aux-2", Bias::Disabled, connector(with(pa9496R1, "2", fsyncStm)))
           == "Cannot set up \"aux-2\": pin 2 is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin 2 as GPIO");
     CHECK(plan("aux-M", Bias::Disabled, connector(with(m16, "M", fsyncStm)))
           == "Cannot set up \"aux-M\": pin M is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin M as GPIO");
-    CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", python))) == "Cannot set up \"aux-2\": pin 2 is held by process 1234 (python3)");
-    CHECK(plan("aux-2", Bias::Disabled, connector(oak4LiteR1)) == planned(1, PULL_OFF, 1));
+    CHECK(plan("aux-2", Bias::Disabled, connector(with(pa9496R1, "2", python))) == "Cannot set up \"aux-2\": pin 2 is held by process 1234 (python3)");
+    CHECK(plan("aux-2", Bias::Disabled, connector(pa9496R1)) == planned(1, PULL_OFF, 1));
 }
 
 TEST_CASE("DET stays detect while something is attached", "[rvc4][aux_connector]") {
-    CHECK(plan("aux-7", Bias::Disabled, connector(oak4LiteR1, DETECT_0))
+    CHECK(plan("aux-7", Bias::Disabled, connector(pa9496R1, DETECT_0))
           == "Cannot set up \"aux-7\": pin 7 is busy: something is attached to DET. Unplug it to use pin 7 as GPIO");
     CHECK(plan("aux-E", Bias::PullUp, connector(m16, DETECT_0))
           == "Cannot set up \"aux-E\": pin E is busy: something is attached to DET. Unplug it to use pin E as GPIO");
     CHECK(plan("aux-7", Bias::Disabled, connector(with(devKit, "7", python), DETECT_0)) == "Cannot set up \"aux-7\": pin 7 is held by process 1234 (python3)");
-    CHECK(plan("aux-1", Bias::Disabled, connector(oak4LiteR1, DETECT_0)) == planned(0, PULL_OFF, 0));
+    CHECK(plan("aux-1", Bias::Disabled, connector(pa9496R1, DETECT_0)) == planned(0, PULL_OFF, 0));
     CHECK(plan("aux-7", Bias::Disabled, connector(devKit, DETECT_1)) == planned(6, PULL_DEFAULT, 0));
     CHECK(plan("aux-7", Bias::Disabled, connector(devKit, DETECT_UNAVAILABLE)) == planned(6, PULL_DEFAULT, 0));
 }
@@ -281,7 +280,7 @@ TEST_CASE("DET stays detect while something is attached", "[rvc4][aux_connector]
 TEST_CASE("A free gpio pin plans its index, pull and line", "[rvc4][aux_connector]") {
     CHECK(plan("aux-7", Bias::Disabled, connector(devKit)) == planned(6, PULL_DEFAULT, 0));
     CHECK(plan("aux-1", Bias::Disabled, connector(oak4S)) == planned(0, PULL_DEFAULT, 0));
-    CHECK(plan("aux-6", Bias::Disabled, connector(oak4LiteR1)) == planned(5, PULL_OFF, 2));
+    CHECK(plan("aux-6", Bias::Disabled, connector(pa9496R1)) == planned(5, PULL_OFF, 2));
     CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_OFF, 3));
 
     auto otherChip = oak4S;
@@ -311,8 +310,8 @@ TEST_CASE("The busy FSYNC pin names its label and holder", "[rvc4][aux_connector
     CHECK(kernel.pinLabel == "M");
     CHECK(pinReason(kernel) == "connector pin M (FSYNC) is held by kernel driver fsync-stm");
 
-    CHECK(pinReason(busyFsyncPin(with(oak4LiteR1, "2", python))) == "connector pin 2 (FSYNC) is held by process 1234 (python3)");
-    CHECK(pinReason(busyFsyncPin(with(oak4LiteR1, "2", lineRequested))) == "connector pin 2 (FSYNC) is in use as GPIO line aux-2");
+    CHECK(pinReason(busyFsyncPin(with(pa9496R1, "2", python))) == "connector pin 2 (FSYNC) is held by process 1234 (python3)");
+    CHECK(pinReason(busyFsyncPin(with(pa9496R1, "2", lineRequested))) == "connector pin 2 (FSYNC) is in use as GPIO line aux-2");
 
     auto free = busyFsyncPin(devKit);
     CHECK(free.pinLabel == "2");
