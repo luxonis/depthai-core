@@ -610,6 +610,14 @@ dai_set_test_labels(crash_dump_serialization_test onhost ci)
 dai_add_test(external_frame_sync_role_test src/onhost_tests/external_frame_sync_role_test.cpp)
 dai_set_test_labels(external_frame_sync_role_test onhost ci)
 
+# Frame sync role rules of the RVC4 firmware, built from its sources (FsyncRole.hpp needs pid_t)
+if(NOT WIN32)
+    dai_add_test(rvc4_fsync_role_test src/onhost_tests/rvc4_fsync_role_test.cpp)
+    target_sources(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
+    target_include_directories(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_fsync_role_test onhost ci)
+endif()
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
