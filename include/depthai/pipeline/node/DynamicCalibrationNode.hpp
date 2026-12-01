@@ -162,7 +162,8 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
      * Threads the dynamic calibration library computes on: counts, nice value and CPU affinity. The library's
      * threads are process-wide, so the policy reaches every DynamicCalibration and AutoCalibration node in the
      * same process (the device firmware or the host application). It is applied when the node starts; fields
-     * left empty keep the library defaults.
+     * left empty keep the values in effect in the process (the library defaults, the firmware defaults, or the
+     * values an earlier node set). Set before the pipeline is built.
      */
     void setThreadPolicy(const DynamicCalibrationThreadPolicy& policy);
 

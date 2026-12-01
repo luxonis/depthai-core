@@ -15,7 +15,8 @@ namespace dai {
  * The library runs its work on threads it owns (scheduler workers and a pool for its OpenCV loops), named
  * "dcl-worker". Those threads are process-wide: the policy set on one node reaches every DynamicCalibration and
  * AutoCalibration node running in the same process, the device firmware or the host application. A field left
- * empty keeps the library default.
+ * empty keeps the value in effect in the process: the library default, the firmware default, or the value an
+ * earlier node set. When nodes in one process set different values, the node that starts last wins.
  */
 struct DynamicCalibrationThreadPolicy {
     /// Scheduler workers, at least 1. Library default 2.

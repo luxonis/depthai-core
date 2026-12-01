@@ -362,6 +362,7 @@ void DynamicCalibration::warnConstraintMismatch(const std::string& reason) {
 }
 
 void DynamicCalibration::setThreadPolicy(const DynamicCalibrationThreadPolicy& policy) {
+    DAI_CHECK_V(!getParentPipeline().isBuilt(), "DynamicCalibration::setThreadPolicy: cannot change the thread policy once the pipeline is built");
     properties.threadPolicy = policy;
 }
 

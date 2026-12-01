@@ -999,6 +999,7 @@ nlohmann::json dclThreadsOnDevice(const std::optional<dai::DynamicCalibrationThr
     auto commandInput = dynCalib->inputControl.createInputQueue();
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
     p.start();
+    REQUIRE_THROWS(dynCalib->setThreadPolicy(dai::DynamicCalibrationThreadPolicy{}));
 
     commandInput->send(dai::DynamicCalibrationControl::loadImage());
     bool timedOut = true;
