@@ -67,6 +67,8 @@
 #include "node/ImageAlign/ImageAlign.hpp"
 #include "node/Warp/Warp.hpp"
 #include "node/VideoEncoder.hpp"
+#include "node/PeerLinkIn.hpp"
+#include "node/PeerLinkOut.hpp"
 #include "node/XLinkIn.hpp"
 #include "node/XLinkOut.hpp"
 
@@ -143,6 +145,8 @@ decltype(YuNetParser::NAME) constexpr YuNetParser::NAME;
 decltype(ToFStereoFusion::NAME) constexpr ToFStereoFusion::NAME;
 #endif
 decltype(XLinkIn::NAME) constexpr XLinkIn::NAME;
+decltype(PeerLinkIn::NAME) constexpr PeerLinkIn::NAME;
+decltype(PeerLinkOut::NAME) constexpr PeerLinkOut::NAME;
 decltype(VideoEncoder::NAME) constexpr VideoEncoder::NAME;
 decltype(StereoDepth::NAME) constexpr StereoDepth::NAME;
 decltype(SystemLogger::NAME) constexpr SystemLogger::NAME;
@@ -266,6 +270,8 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[ToFStereoFusion::NAME] = nodeHelper<ToFStereoFusion>;
 #endif
     handler[XLinkIn::NAME] = nodeHelper<XLinkIn>;
+    handler[PeerLinkIn::NAME] = nodeHelper<PeerLinkIn>;
+    handler[PeerLinkOut::NAME] = nodeHelper<PeerLinkOut>;
     handler[VideoEncoder::NAME] = nodeHelper<VideoEncoder>;
     handler[SpatialLocationCalculator::NAME] = nodeHelper<SpatialLocationCalculator>;
     handler[StereoDepth::NAME] = nodeHelper<StereoDepth>;

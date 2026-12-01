@@ -432,6 +432,8 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/PipelineBuilder.cpp
     src/pipeline/node/XLinkOut.cpp
     src/pipeline/node/XLinkIn.cpp
+    src/pipeline/node/PeerLinkOut.cpp
+    src/pipeline/node/PeerLinkIn.cpp
     src/pipeline/node/DetectionParserNode.cpp
     src/pipeline/node/ImgDetectionsFilter.cpp
     src/pipeline/node/SegmentationParser.cpp
@@ -483,6 +485,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     # Utilities
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
+    src/utilities/PeerLinkService.cpp
     src/utilities/PtpUtils.cpp
     src/utilities/DeviceModel.cpp
     src/utilities/FastCvUtils.cpp

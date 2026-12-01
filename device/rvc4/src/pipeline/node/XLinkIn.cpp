@@ -19,15 +19,6 @@
 namespace dai {
 namespace gate {
 
-std::shared_ptr<ADatatype> convertToAccelerator(std::shared_ptr<ADatatype> msg) {
-    auto imgFrame = std::dynamic_pointer_cast<dai::ImgFrame>(msg);
-    if(imgFrame) {
-        *imgFrame = FrameAlignment::convertImgFrame(*imgFrame);
-        return imgFrame;
-    }
-    return msg;
-}
-
 void XLinkIn::run() {
     using namespace std::chrono_literals;
     using namespace std::chrono;
@@ -64,7 +55,7 @@ void XLinkIn::run() {
         logger->trace("Received message at: {}", steady_clock::now().time_since_epoch());
 
         t1Parse = steady_clock::now();
-        const auto msg = convertToAccelerator(StreamMessageParser::parseMessage(std::move(packet)));
+        const auto msg = FrameAlignment::convertMessage(StreamMessageParser::parseMessage(std::move(packet)));
         t2Parse = steady_clock::now();
 
         std::shared_ptr<dai::MessageGroup> msgGrp = nullptr;
@@ -78,7 +69,7 @@ void XLinkIn::run() {
                 }
                 logger->trace("Received message at: {}", steady_clock::now().time_since_epoch());
                 t1Parse = steady_clock::now();
-                tmpMsg.second = convertToAccelerator(StreamMessageParser::parseMessage(std::move(packet)));
+                tmpMsg.second = FrameAlignment::convertMessage(StreamMessageParser::parseMessage(std::move(packet)));
                 t2Parse = steady_clock::now();
                 if(logger->level() == spdlog::level::trace) {
                     std::vector<std::uint8_t> metadata;

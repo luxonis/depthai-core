@@ -176,6 +176,18 @@ class FrameAlignment {
         return dst;
     }
 
+    // Frames that arrive from another process (XLink from the host, a peer link from another device) are in plain
+    // memory; the accelerated nodes need NV12 and GRAY8 frames in accelerator memory. Converts ImgFrames, leaves the
+    // rest as is.
+    static std::shared_ptr<ADatatype> convertMessage(std::shared_ptr<ADatatype> msg) {
+        auto imgFrame = std::dynamic_pointer_cast<dai::ImgFrame>(msg);
+        if(imgFrame) {
+            *imgFrame = convertImgFrame(*imgFrame);
+            return imgFrame;
+        }
+        return msg;
+    }
+
    private:
     FrameAlignment() {}
 };

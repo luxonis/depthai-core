@@ -61,6 +61,7 @@
 #include "utilities/GpuAvailability.hpp"
 #include "utilities/IMUDiscovery.hpp"
 #include "utilities/OSUtils.hpp"
+#include "utilities/PeerLinkService.hpp"
 #include "utilities/StereoPairs.hpp"
 #include "vendor/dai_device_calibration.h"
 
@@ -1117,6 +1118,9 @@ int main(int argc, char** args) {
         //     actualUsbSpeed = getUSBSpeed();
         // }
 
+        // Direct device-to-device links: the listener opens when the host plans one (getPeerLinkInfo)
+        dai::gate::PeerLinkService::getInstance().configure(dai::gate::getSerialNumber(), pipelineBuilder.getSystemLogger());
+
         // Main rpc
         mainRpc = std::make_unique<XLinkRpc>(dai::device::XLINK_CHANNEL_MAIN_RPC, pipelineBuilder.getSystemLogger());
         dai::DeviceTelemetry::getInstance().start();
@@ -1141,6 +1145,13 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "getAnonymousTelemetryId", []() { return dai::getAnonymousTelemetryId(); });
         rpcHandle(*mainRpc, "getUsbSpeed", []() { return dai::gate::getUsbSpeed(); });
         rpcHandle(*mainRpc, "getEthernetLinkSpeed", [](std::string address) { return dai::gate::getEthernetLinkSpeed(address); });
+        rpcHandle(*mainRpc, "getPeerLinkInfo", []() { return dai::gate::PeerLinkService::getInstance().getPeerLinkInfo(); });
+        rpcHandle(*mainRpc, "probePeer", [](std::string host, std::uint16_t port, std::uint32_t timeoutMs) {
+            return dai::gate::PeerLinkService::getInstance().probePeer(host, port, timeoutMs);
+        });
+        rpcHandle(*mainRpc, "setPeerLinkEndpoints", [](std::string streamName, std::vector<std::string> endpoints) {
+            dai::gate::PeerLinkService::getInstance().setPeerLinkEndpoints(streamName, endpoints);
+        });
         rpcHandle(*mainRpc, "getOSVersion", []() { return dai::gate::getOSVersionString(); });
         rpcHandle(*mainRpc, "onInit", onInit);
 

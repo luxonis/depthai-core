@@ -15,9 +15,10 @@
 // libraries
 #include <XLink/XLink.h>
 
+#include "pipeline/NodeTiming.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
-#include "pipeline/NodeTiming.hpp"
+#include "utilities/FpsLimit.hpp"
 
 namespace dai {
 namespace gate {
@@ -99,22 +100,7 @@ bool XLinkOut::shouldSkipFrame(double maxFps,
                                std::chrono::steady_clock::time_point& tPrevPacket,
                                std::chrono::steady_clock::time_point& tPrevSecond,
                                int& packetCounter) const {
-    if(maxFps <= 0.0) return false;
-
-    using namespace std::chrono;
-    auto currentTime = steady_clock::now();
-
-    // Reset counter every second
-    if(currentTime - tPrevSecond > 1s) {
-        packetCounter = 0;
-        tPrevSecond = currentTime;
-    }
-
-    auto minPeriod = duration<double>(1.0 / (maxFps * 1.05));
-    if((currentTime - tPrevPacket) < minPeriod || packetCounter >= std::ceil(maxFps)) {
-        return true;
-    }
-    return false;
+    return skipForFpsLimit(maxFps, tPrevPacket, tPrevSecond, packetCounter);
 }
 
 XLinkError_t XLinkOut::transmitMessage(streamId_t& streamId,

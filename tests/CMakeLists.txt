@@ -538,16 +538,16 @@ if(NOT WIN32)
     dai_add_test(peer_link_transport_test src/onhost_tests/peerlink/peer_link_transport_test.cpp)
     dai_set_test_labels(peer_link_transport_test onhost ci)
 
-    # The peer-link nodes in the RVC4 firmware, with the host as the other device. Add 'ci' with the RVC4
-    # firmware that has the nodes.
+    # The peer-link nodes in the RVC4 firmware (device/rvc4), with the host as the other device. Needs an RVC4
+    # over Ethernet; skips over USB.
     dai_add_test(peer_link_device_test src/ondevice_tests/pipeline/node/peer_link_device_test.cpp)
-    dai_set_test_labels(peer_link_device_test ondevice rvc4 noreplayci)
+    dai_set_test_labels(peer_link_device_test ondevice rvc4 ci noreplayci)
 endif()
 
 # Links between two devices, direct and relayed (two RVC4 devices, or an RVC2 and an RVC4). Runs on the
-# PTP testbed (three RVC4 devices). Add 'ci' with the RVC4 firmware that has the peer-link nodes.
+# PTP testbed (three RVC4 devices); the cases whose devices are missing skip.
 dai_add_test(cross_device_link_test src/ondevice_tests/pipeline/cross_device_link_test.cpp)
-dai_set_test_labels(cross_device_link_test ondevice rvc4ptp noreplayci)
+dai_set_test_labels(cross_device_link_test ondevice rvc4ptp ci noreplayci)
 
 # Node::stopPipeline() test (host only)
 dai_add_test(stop_pipeline_test src/onhost_tests/pipeline/stop_pipeline_test.cpp)
