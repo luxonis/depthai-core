@@ -102,7 +102,6 @@ with dai.Device(dai.DeviceInfo(a.device)) as device:
         manip.initialConfig.setFrameType(dai.ImgFrame.Type.BGR888p)
         manip.setMaxOutputFrameSize(320 * 320 * 3)
         manip.out.link(tracker.inputTrackerFrame)
-        # Matching frames sent to both paths, as with NN passthrough fan-out.
         fq = manip.inputImage.createInputQueue(maxSize=4, blocking=True)
         dfq = tracker.inputDetectionFrame.createInputQueue(maxSize=4, blocking=True)
         dq = tracker.inputDetections.createInputQueue(maxSize=4, blocking=True)
@@ -203,7 +202,6 @@ with dai.Device(dai.DeviceInfo(a.device)) as device:
                     print(json.dumps({'t': elapsed, 'phase': phase, **counts}), flush=True)
                     last_report = now
                 deadline += 1/a.fps
-                # Absorb normal scheduler jitter, but do not burst after a stall.
                 if time.monotonic()-deadline > 1/a.fps:
                     deadline = time.monotonic()
                 delay = deadline-time.monotonic()

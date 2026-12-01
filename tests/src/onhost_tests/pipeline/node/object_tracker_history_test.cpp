@@ -58,7 +58,6 @@ TEST_CASE("ObjectTracker retained memory is independent of track age", "[object-
     setFrameTime(frame, 0);
     tracker.init(frame, boxes, spatialData);
 
-    // Warm up the bounded velocity observations map and matrix allocations.
     constexpr int warmup = 1000;
     for(int index = 1; index <= warmup; ++index) {
         setFrameTime(frame, index);
@@ -71,7 +70,6 @@ TEST_CASE("ObjectTracker retained memory is independent of track age", "[object-
         tracker.update(frame, boxes, spatialData);
     }
     const auto after = allocatedHeapBytes().value();
-    // The old histories retain multiple MiB for one track at this update count.
     REQUIRE(after <= before + 1024 * 1024);
     const auto result = tracker.getTracklets();
     REQUIRE(result.size() == 1);
