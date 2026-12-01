@@ -44,6 +44,10 @@ bool externalRoleForced(const RoleState& state) {
     return state.requested == ExternalFrameSyncRole::MASTER || state.requested == ExternalFrameSyncRole::SLAVE;
 }
 
+bool startAppliesAutoDetect(const std::optional<RoleState>& state, bool roleSetSinceStart) {
+    return !state || (state->requested == ExternalFrameSyncRole::AUTO_DETECT && !roleSetSinceStart);
+}
+
 std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound, std::optional<uint32_t> config) {
     if(!linked || config != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // An I2C error can fail SET_INFO after the STM took CONFIG 1 or 2
         return std::nullopt;

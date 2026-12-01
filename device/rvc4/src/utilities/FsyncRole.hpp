@@ -58,6 +58,7 @@ ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supports
 uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);
 bool externalRoleForced(const RoleState& state);
+bool startAppliesAutoDetect(const std::optional<RoleState>& state, bool roleSetSinceStart);
 
 std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound, std::optional<uint32_t> config);
 

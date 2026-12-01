@@ -106,6 +106,28 @@ TEST_CASE("Only MASTER and SLAVE requests are forced", "[rvc4][fsync_role]") {
     CHECK_FALSE(externalRoleForced({ExternalFrameSyncRole::ISOLATED, ExternalFrameSyncRole::ISOLATED, Applied{}}));
 }
 
+TEST_CASE("A pipeline start applies AUTO_DETECT unless a role was set since the previous start", "[rvc4][fsync_role]") {
+    const RoleState autoSlave{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::SLAVE, Applied{}};
+    const RoleState autoBusy{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy}};
+    const RoleState master{ExternalFrameSyncRole::MASTER, ExternalFrameSyncRole::MASTER, Applied{}};
+    const RoleState slave{ExternalFrameSyncRole::SLAVE, ExternalFrameSyncRole::SLAVE, Applied{}};
+    const RoleState isolated{ExternalFrameSyncRole::ISOLATED, ExternalFrameSyncRole::ISOLATED, Applied{}};
+    const auto [state, roleSetSinceStart, applies] = GENERATE_COPY(table<std::optional<RoleState>, bool, bool>({
+        {std::nullopt, false, true},
+        {autoSlave, false, true},
+        {autoSlave, true, false},
+        {autoBusy, false, true},
+        {autoBusy, true, false},
+        {master, false, false},
+        {master, true, false},
+        {slave, false, false},
+        {isolated, false, false},
+    }));
+    const std::string requested = state ? dai::toString(state->requested) : "no role";
+    CAPTURE(requested, roleSetSinceStart);
+    CHECK(startAppliesAutoDetect(state, roleSetSinceStart) == applies);
+}
+
 TEST_CASE("A failed SET_INFO with CONFIG 0 is a pin problem only when the connector state can cause it", "[rvc4][fsync_role]") {
     const auto [err, bound, expected] = GENERATE(table<int, bool, std::optional<PinProblem>>({
         {EBUSY, true, PinProblem::Busy},

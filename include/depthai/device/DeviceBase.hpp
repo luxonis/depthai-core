@@ -1241,6 +1241,8 @@ class DeviceBase {
     /**
      * Sets external frame sync role for the device.
      * The device applies the role during this call. Without a call, the device applies AUTO_DETECT when the pipeline starts.
+     * The next pipeline start keeps the role of this call.
+     * With AUTO_DETECT, a start with no call since the previous start checks the M8 connector state and the FSYNC pin again.
      * While a pipeline runs, the call fails and changes nothing.
      * ISOLATED runs on-board frame sync and leaves the FSYNC pin free.
      * The FSYNC pin is unavailable when another owner holds it, or when the aux connector driver is not running.

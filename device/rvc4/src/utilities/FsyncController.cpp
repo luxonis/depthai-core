@@ -194,6 +194,7 @@ void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) 
     } else {
         m_roleState = RoleState{role, resolved, writeConfig(configFor(resolved))};
     }
+    m_roleSetSinceStart = true;
     if(auto warning = autoWarning(*m_roleState)) {
         DAI_WARN("{}", *warning);
     }
@@ -204,9 +205,10 @@ void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) 
 
 void FsyncController::applyPendingRole() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    if(!m_roleState) {
+    if(startAppliesAutoDetect(m_roleState, m_roleSetSinceStart)) {
         setExternalFrameSyncRole(ExternalFrameSyncRole::AUTO_DETECT);
     }
+    m_roleSetSinceStart = false;
 }
 
 namespace {
