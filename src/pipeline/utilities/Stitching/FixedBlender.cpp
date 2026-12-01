@@ -77,7 +77,6 @@ std::vector<cv::Scalar> solveChannelGains(const std::vector<Overlap>& overlaps, 
     return gains;
 }
 
-/// Position in the source image that a pixel of the warped source is sampled from, to the nearest pixel.
 cv::Point sampledFrom(const FixedBlender::Source& source, const cv::Point& warped) {
     if(source.map1.type() == CV_16SC2) {
         const auto& value = source.map1.at<cv::Vec2s>(warped);
@@ -140,8 +139,7 @@ void FixedBlender::updateGains(const std::vector<cv::Mat>& images, double rate) 
         for(size_t k = 0; k < samples.inFirst.size(); ++k) {
             const auto& a = first.at<cv::Vec3b>(std::clamp(samples.inFirst[k].y, 0, first.rows - 1), std::clamp(samples.inFirst[k].x, 0, first.cols - 1));
             const auto& b = second.at<cv::Vec3b>(std::clamp(samples.inSecond[k].y, 0, second.rows - 1), std::clamp(samples.inSecond[k].x, 0, second.cols - 1));
-            // A clipped pixel says nothing about the exposure ratio
-            if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;
+            if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;  // Clipped: no exposure ratio
             sumFirst += cv::Vec3d(a[0], a[1], a[2]);
             sumSecond += cv::Vec3d(b[0], b[1], b[2]);
             ++used;
@@ -149,8 +147,7 @@ void FixedBlender::updateGains(const std::vector<cv::Mat>& images, double rate) 
         if(used < MIN_OVERLAP_SAMPLES) continue;
         overlaps.push_back({samples.first, samples.second, samples.pixels, cv::Scalar(sumFirst / used), cv::Scalar(sumSecond / used)});
     }
-    // Without a usable overlap in this group, e.g. all of them clipped, the gains stay as they are
-    if(overlaps.empty()) return;
+    if(overlaps.empty()) return;  // e.g. every overlap clipped: keep the gains
     const auto target = solveChannelGains(overlaps, static_cast<int>(sourceCount));
     for(size_t i = 0; i < gains.size(); ++i) {
         for(int channel = 0; channel < 3; ++channel) gains[i][channel] += rate * (target[i][channel] - gains[i][channel]);
@@ -177,9 +174,7 @@ std::vector<cv::Mat> FixedBlender::prepareBlended(const cv::Rect& canvasRect,
     for(size_t i = 0; i < sources.size(); ++i) sources[i].seamMask = seamMasks[i];
     prepare(canvasRect, sources, static_cast<int>(std::lround(stitching::blendWidth(canvasRect.size()))), border);
 
-    // Exposure is matched on pixels spread over each overlap. They are read from the incoming images, so that the gains
-    // can follow the cameras' auto exposure: the first group is often captured before it has settled.
-    for(size_t i = 0; i < sources.size(); ++i) {
+    for(size_t i = 0; i < sources.size(); ++i) {  // Overlap samples in source coordinates, so the gains follow auto exposure
         for(size_t j = i + 1; j < sources.size(); ++j) {
             const cv::Rect overlap = cv::Rect(corners[i], masks[i].size()) & cv::Rect(corners[j], masks[j].size());
             if(overlap.area() == 0) continue;
@@ -240,8 +235,7 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
         cv::Mat weight;
         source.seamMask(local).convertTo(weight, CV_32F, 1.0 / 255.0);
         cv::blur(weight, weight, cv::Size(kernel, kernel), cv::Point(-1, -1), cv::BORDER_REPLICATE);
-        // Distance to the nearest uncovered pixel, the border of the warped image included, ramps from 1 to half the band
-        cv::Mat padded;
+        cv::Mat padded;  // The border of the warped image counts as uncovered for the fade
         cv::copyMakeBorder(source.mask, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT, cv::Scalar(0));
         cv::Mat distance;
         cv::distanceTransform(padded, distance, cv::DIST_L2, cv::DIST_MASK_PRECISE);
