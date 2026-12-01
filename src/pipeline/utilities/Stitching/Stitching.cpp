@@ -126,8 +126,13 @@ std::pair<cv::Matx33d, std::optional<FixedPanoramaCompositor::Ground>> alignCali
     const cv::Vec3d eye = meanCameraCenter(cameras);
     if(up.dot(eye - point) < 0.0) up = -up;
     DAI_CHECK_V(up.dot(eye - point) > 0.0, "The panorama ground plane must lie below the cameras");
-    for(const auto& camera : cameras) {
-        const cv::Vec3d offset = cv::Vec3d(camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2)) - eye;
+    for(size_t i = 0; i < cameras.size(); ++i) {
+        const auto& camera = cameras[i];
+        const cv::Vec3d center(camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2));
+        DAI_CHECK_V(up.dot(center - point) > 0.0,
+                    "Calibrated panorama input {} is not on the same side of the ground plane as the mean camera center, check the plane of setPlane()",
+                    i);
+        const cv::Vec3d offset = center - eye;
         DAI_CHECK_V(cv::norm(offset - offset.dot(up) * up) < properties.maxRange,
                     "The panorama wall at {} cm, see setMaxRange(), must be farther from the mean camera center than every camera",
                     properties.maxRange);
@@ -398,7 +403,12 @@ class Stitching::Impl {
         return cameras;
     }
 
-    void validatePreparedInputCalibration(const std::vector<ImgTransformation>& transformations) const {
+    /**
+     * @param usesPositions Whether the composition depends on the camera positions, as a panorama projected onto the ground does
+     */
+    void validatePreparedInputCalibration(const std::vector<ImgTransformation>& transformations, bool usesPositions) const {
+        // Positions are compared in centimeters; calibration updates move a camera by far more than this
+        constexpr float POSITION_TOLERANCE = 1e-2f;
         validateInputCalibrationOrigins(transformations);
         DAI_CHECK_V(transformations.size() == fixedPanoramaTransformations.size(),
                     "Calibrated panorama was prepared for {} inputs, but the current group has {}",
@@ -407,10 +417,17 @@ class Stitching::Impl {
         for(size_t i = 0; i < transformations.size(); ++i) {
             const auto currentExtrinsics = transformations[i].getExtrinsics();
             const auto preparedExtrinsics = fixedPanoramaTransformations[i].getExtrinsics();
+            bool samePosition = true;
+            if(usesPositions) {
+                const auto current = currentExtrinsics.getTranslationVector(false, LengthUnit::CENTIMETER);
+                const auto preparedPosition = preparedExtrinsics.getTranslationVector(false, LengthUnit::CENTIMETER);
+                for(size_t axis = 0; axis < current.size(); ++axis) {
+                    samePosition = samePosition && std::abs(current[axis] - preparedPosition[axis]) <= POSITION_TOLERANCE;
+                }
+            }
             DAI_CHECK_V(isUndistorted(transformations[i])
                             && matrix::mateq(transformations[i].getIntrinsicMatrix(), fixedPanoramaTransformations[i].getIntrinsicMatrix())
-                            && matrix::mateq(currentExtrinsics.rotationMatrix, preparedExtrinsics.rotationMatrix)
-                            && currentExtrinsics.getTranslationVector() == preparedExtrinsics.getTranslationVector()
+                            && matrix::mateq(currentExtrinsics.rotationMatrix, preparedExtrinsics.rotationMatrix) && samePosition
                             && transformations[i].getSize() == fixedPanoramaTransformations[i].getSize(),
                         "Calibrated panorama input {} became distorted or changed its intrinsics, pose, or size after preparation",
                         i);
@@ -541,7 +558,14 @@ void Stitching::run() {
                     "Stitching source masks require calibrated PANORAMA mode");
         if(!modeLogged && logger && currentProperties.mode == Mode::PANORAMA) {
             if(currentProperties.useInputCalibration) {
-                logger->info("Panorama stitching using input calibration and coincident camera centers");
+                if(currentProperties.plane) {
+                    logger->info(
+                        "Panorama stitching using input calibration, projected onto the ground plane of setPlane() with the wall "
+                        "{} cm away, see setMaxRange()",
+                        currentProperties.maxRange);
+                } else {
+                    logger->info("Panorama stitching using input calibration and coincident camera centers");
+                }
             } else if(currentProperties.continuous) {
                 logger->info("Panorama stitching running in continuous estimation mode");
             } else {
@@ -656,7 +680,7 @@ void Stitching::run() {
                             "Calibrated panorama composition fixed at {}x{}; reusing warp maps with {} composition", size.width, size.height, compositionName);
                     }
                 } else {
-                    impl->validatePreparedInputCalibration(transformations);
+                    impl->validatePreparedInputCalibration(transformations, currentProperties.plane.has_value());
                 }
                 pano = impl->fixedPanorama.compose(images);
             } catch(const cv::Exception& e) {

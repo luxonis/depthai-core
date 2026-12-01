@@ -133,7 +133,17 @@ cv::Rect FixedPanoramaCompositor::groundRoi(
     }
     DAI_CHECK_V(!landed.empty(), "A panorama input does not see the projection surface");
     const cv::Rect grid = cv::boundingRect(landed);
-    return {grid.x - STEP, grid.y - STEP, grid.width + 2 * STEP, grid.height + 2 * STEP};
+    cv::Rect roi(grid.x - STEP, grid.y - STEP, grid.width + 2 * STEP, grid.height + 2 * STEP);
+    // An angular surface repeats after one turn, and a camera across the wrap already spans all of it: columns past the
+    // turn would show its other end a second time
+    const int halfTurn = static_cast<int>(std::floor(CV_PI * scale));
+    if(model == CameraModel::Cylindrical || model == CameraModel::Equirectangular) {
+        roi &= cv::Rect(-halfTurn, roi.y, 2 * halfTurn + 1, roi.height);
+    }
+    if(model == CameraModel::Equirectangular) {
+        roi &= cv::Rect(roi.x, 0, roi.width, halfTurn + 1);
+    }
+    return roi;
 }
 
 void FixedPanoramaCompositor::setConfig(const Config& config) {

@@ -160,8 +160,9 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      *
      * In `Mode::PANORAMA` with `setUseInputCalibration(true)`, the plane is the ground: the panorama is levelled with it
      * and projected onto it out to `setMaxRange()` from the mean camera center, and onto a vertical wall beyond. The
-     * camera positions are then used, so that what lies on the ground lines up across cameras mounted apart. Without a
-     * plane, the panorama treats the cameras as sharing one center and everything as far away.
+     * camera positions are then used, so that what lies on the ground lines up across cameras mounted apart. Every camera
+     * must be on the same side of the plane. Without a plane, the panorama treats the cameras as sharing one center and
+     * everything as far away.
      */
     void setPlane(const Plane& plane);
     void setPlane(const Point3f& point, const Point3f& normal, LengthUnit unit = LengthUnit::CENTIMETER);
@@ -186,7 +187,13 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
     /**
      * Distance from a camera center beyond which the plane is not painted anymore. Bounds the automatic view and cuts
      * off the region around the horizon, where a few pixels are stretched over a large part of the plane. Defaults to
-     * 10 meters. In a panorama projected onto the ground (see `setPlane()`), it is the distance to the wall.
+     * 10 meters.
+     *
+     * In a panorama projected onto the ground (see `setPlane()`), it is the distance to the wall instead. Everything that
+     * does not lie on the ground is treated as standing at that distance, so set it to the typical distance of the
+     * background, not to the extent of the ground: what is farther than the wall is doubled at the seams by about the
+     * camera spacing divided by the wall distance, in radians. With cameras 70 cm apart, the 10 meter default misplaces
+     * a distant background by 4 degrees, which is worse than not setting a plane; a wall at 60 meters keeps it within 0.7.
      */
     void setMaxRange(float range, LengthUnit unit = LengthUnit::CENTIMETER);
     float getMaxRange(LengthUnit unit = LengthUnit::CENTIMETER) const;
