@@ -620,6 +620,13 @@ if(NOT WIN32)
     target_sources(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
     target_include_directories(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
+
+    # Aux connector pin rules of the RVC4 firmware, without the ioctl code of AuxConnector.cpp
+    dai_add_test(rvc4_aux_connector_rules_test src/onhost_tests/rvc4_aux_connector_rules_test.cpp)
+    target_sources(rvc4_aux_connector_rules_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/AuxConnectorRules.cpp ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
+    target_include_directories(rvc4_aux_connector_rules_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_aux_connector_rules_test onhost ci)
 endif()
 
 # Environment test
