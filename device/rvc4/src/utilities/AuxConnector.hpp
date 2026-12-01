@@ -118,6 +118,7 @@ std::string gpioSetupError(const std::string& name, const std::string& reason);
 
 struct AcquiredLine {
     uint32_t pin;
+    std::string label;
     std::filesystem::path chip;
     uint32_t offset;
 };
@@ -132,6 +133,8 @@ class GpioPins {
     std::variant<AcquiredLine, std::string> acquire(const std::string& name, gpio::Bias bias);
 
     std::error_code release(uint32_t pin);
+
+    bool holds(uint32_t pin) const;  // Also true when the state cannot be read
 
    private:
     int fd = -1;

@@ -1,5 +1,6 @@
 #include "GPIOBindings.hpp"
 #include "utilities/AuxConnector.hpp"
+#include "utilities/ErrorMacros.hpp"
 #include "utilities/GpioLine.hpp"
 
 #include <atomic>
@@ -96,14 +97,23 @@ dai::gpio::Bias toBias(PullDownUp pud) {
     }
 }
 
+std::error_code releasePin(const dai::aux::AcquiredLine& acquired) {
+    auto error = connectorPins.release(acquired.pin);
+    if(error && !connectorPins.holds(acquired.pin)) {  // The driver drops the lock before it returns the pin to its default, and retries a failed return
+        DAI_WARN("pin {} did not return to its default yet ({}), the aux connector driver retries it", acquired.label, error.message());
+        return {};
+    }
+    return error;
+}
+
 bool releaseConnectorLine(const std::string& name) {
     auto held = connectorLineMap.find(name);
     if(held == connectorLineMap.end()) {
         return false;
     }
-    uint32_t pin = held->second.acquired.pin;
+    auto acquired = held->second.acquired;
     connectorLineMap.erase(held);
-    if(auto error = connectorPins.release(pin)) {
+    if(auto error = releasePin(acquired)) {
         throw std::runtime_error("Cannot release \"" + name + "\": " + error.message());
     }
     return true;
@@ -114,7 +124,7 @@ void requestConnectorLine(const std::string& name, const dai::aux::AcquiredLine&
         connectorLineMap.emplace(
             name, ConnectorLine{acquired, bias, dai::gpio::Line(acquired.chip.string(), acquired.offset, direction, dai::gpio::Bias::AsIs, "depthai-device")});
     } catch(const std::exception& error) {
-        connectorPins.release(acquired.pin);
+        releasePin(acquired);
         throw std::runtime_error(dai::aux::gpioSetupError(name, error.what()));
     }
 }

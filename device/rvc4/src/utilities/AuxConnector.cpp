@@ -167,7 +167,8 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         return *error;
     }
     const auto& request = std::get<GpioPlan>(plan);
-    const std::string pin = "pin " + name.substr(linePrefix.size());
+    const std::string label = name.substr(linePrefix.size());
+    const std::string pin = "pin " + label;
     auto chip = findChip(request.line.chip);
     if(!chip) {
         return gpioSetupError(name, "no gpiochip " + request.line.chip + " for " + pin);
@@ -196,7 +197,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         }
         return gpioSetupError(name, pin + ": " + std::strerror(err));
     }
-    return AcquiredLine{request.pin, std::move(*chip), request.line.offset};
+    return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset};
 }
 
 std::error_code GpioPins::release(uint32_t pin) {
@@ -204,6 +205,12 @@ std::error_code GpioPins::release(uint32_t pin) {
     release.size = sizeof(release);
     release.pin = pin;
     return ioctl(fd, AUX_IOC_RELEASE, &release) == 0 ? std::error_code() : std::error_code(errno, std::generic_category());
+}
+
+bool GpioPins::holds(uint32_t pin) const {
+    aux_state state{};
+    state.size = sizeof(state);
+    return ioctl(fd, AUX_IOC_STATE, &state) != 0 || state.pins[pin].owner.type == AUX_OWNER_ME;
 }
 
 }  // namespace aux
