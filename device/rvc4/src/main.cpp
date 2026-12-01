@@ -37,6 +37,7 @@
 
 #include "XLink/XLink.h"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
+#include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 
@@ -844,6 +845,7 @@ int main(int argc, char** args) {
             std::cout << "Set ADSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
         }
     }
+    dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
 
     printf("=== DepthAI Device RVC4 ===\n");
 

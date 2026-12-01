@@ -27,20 +27,48 @@ DetectionParser::~DetectionParser() = default;
 
 void DetectionParser::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
-    switch(nnArchive.getModelType()) {
-        case dai::model::ModelType::BLOB:
-            setNNArchiveBlob(nnArchive);
-            break;
-        case dai::model::ModelType::SUPERBLOB:
-            setNNArchiveSuperblob(nnArchive, DEFAULT_SUPERBLOB_NUM_SHAVES);
-            break;
-        case dai::model::ModelType::DLC:
-        case dai::model::ModelType::OTHER:
-            setNNArchiveOther(nnArchive);
-            break;
-        case dai::model::ModelType::NNARCHIVE:
-            DAI_CHECK_V(false, "NNArchive inside NNArchive is not supported. Please unpack the inner archive first.");
-            break;
+    auto previous = getArchiveSettings();  // setConfig() resets the parser before it checks the heads
+    try {
+        switch(nnArchive.getModelType()) {
+            case dai::model::ModelType::BLOB:
+                setNNArchiveBlob(nnArchive);
+                break;
+            case dai::model::ModelType::SUPERBLOB:
+                setNNArchiveSuperblob(nnArchive, DEFAULT_SUPERBLOB_NUM_SHAVES);
+                break;
+            case dai::model::ModelType::DLC:
+            case dai::model::ModelType::OTHER:
+                setNNArchiveOther(nnArchive);
+                break;
+            case dai::model::ModelType::NNARCHIVE:
+                DAI_CHECK_V(false, "NNArchive inside NNArchive is not supported. Please unpack the inner archive first.");
+                break;
+        }
+    } catch(...) {
+        restoreArchiveSettings(std::move(previous));
+        throw;
+    }
+}
+
+DetectionParser::ArchiveSettings DetectionParser::getArchiveSettings() const {
+    return {properties, initialConfig->getConfidenceThreshold(), initialConfig->getIouThreshold(), archiveConfig};
+}
+
+void DetectionParser::restoreArchiveSettings(ArchiveSettings settings) {
+    properties = std::move(settings.properties);
+    initialConfig->setConfidenceThreshold(settings.confidenceThreshold);
+    initialConfig->setIouThreshold(settings.iouThreshold);
+    archiveConfig = std::move(settings.archiveConfig);
+}
+
+void DetectionParser::setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork) {
+    auto previous = getArchiveSettings();
+    setNNArchive(nnArchive);
+    try {
+        setNetwork();
+    } catch(...) {
+        restoreArchiveSettings(std::move(previous));
+        throw;
     }
 }
 

@@ -17,7 +17,6 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <variant>
 
 #include "DlSystem/DlError.hpp"
@@ -27,6 +26,7 @@
 #include "DlSystem/UserBufferMap.hpp"
 #include "SNPE/SNPEFactory.hpp"
 #include "SNPE/SNPEUtil.h"
+#include "UdoRuntime.hpp"
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -136,18 +136,7 @@ void registerModelUdoPackage(const std::string& modelPath) {
             throw std::runtime_error("Missing LENS UDO library for " + modelPath + ": " + path.string());
         }
     }
-    const auto registrationPath = package->registration.string();
-
-    static std::mutex registrationMutex;  // Static: SNPE op packages are process-wide, also across NN nodes
-    static std::unordered_set<std::string> registeredPaths;
-    std::lock_guard<std::mutex> lock(registrationMutex);
-    if(registeredPaths.count(registrationPath) != 0) return;
-
-    if(!Snpe_Util_AddOpPackage(registrationPath.c_str())) {
-        const char* error = Snpe_Util_GetLastError();
-        throw std::runtime_error("Could not register UDO package " + registrationPath + ": " + (error ? error : "Unknown SNPE error"));
-    }
-    registeredPaths.insert(registrationPath);
+    dai::gate::UdoRuntime::get().registerSystemPackage(package->registration);  // SNPE packages are process-wide, shared with NNArchive packages
 }
 
 }  // namespace
@@ -372,6 +361,17 @@ void NeuralNetwork::buildStage1() {
         throw std::runtime_error("No model data loaded.");
     }
     registerModelUdoPackage(selectedModelPath);
+    if(!properties.udoPackages.empty()) {
+        const auto configuredRuntime = properties.backendProperties.find("runtime");
+        if(configuredRuntime != properties.backendProperties.end()) {
+            const auto selected = zdl::DlSystem::RuntimeList::stringToRuntime(configuredRuntime->second.c_str());
+            if(selected != zdl::DlSystem::Runtime_t::DSP && selected != zdl::DlSystem::Runtime_t::UNSET) {  // SNPEBackendBuild runs unknown names on the DSP
+                throw std::runtime_error("NNArchive UDOs support only the SNPE DSP runtime, not " + configuredRuntime->second);
+            }
+        }
+        UdoRuntime::get().registerArchivePackages(
+            properties.udoPackages, properties.udoLibraryUris, [this](const std::string& uri) { return loadResource(uri); });
+    }
     if(modelDataView != nullptr) {
         SNPEBackendBuild(modelDataView, modelDataViewSize);
     } else {
@@ -390,6 +390,9 @@ void NeuralNetwork::buildStage1() {
                 "Couldn't build the model for the {} runtime: {}", zdl::DlSystem::RuntimeList::runtimeToString(runtime), zdl::DlSystem::getLastErrorString());
             if(runtime == zdl::DlSystem::Runtime_t::DSP) {
                 message += ". The DSP runtime cannot build every model, for example some models that are not quantized";
+            }
+            if(!properties.udoPackages.empty()) {
+                message += fmt::format(". The NNArchive UDO libraries must be built for SNPE {}", zdl::SNPE::SNPEFactory::getLibraryVersion().toString());
             }
             logger->error("{}", message);
             throw std::runtime_error(message);
@@ -1398,7 +1401,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
         }
     } catch(const std::exception& ex) {
         logger->info("Crash exception: {}", ex.what());
-        abort();
+        throw;
     }
 }
 

@@ -106,6 +106,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
 
     /**
      * @brief Set NNArchive for this Node. If the archive's type is SUPERBLOB, use default number of shaves.
+     * @note Native runtime libraries bundled in trusted archives are loaded on RVC4 during pipeline initialization.
      *
      * @param nnArchive: NNArchive to set
      */
@@ -170,6 +171,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
      * Load a network model into assets. DLC and other custom model files are loaded lazily and must remain available and unchanged until the
      * pipeline has been built.
      * @param modelPath Path to the neural network model file.
+     * @note Native runtime libraries bundled in an NNArchive are loaded on RVC4 during pipeline initialization. Only use trusted archives.
      */
     void setModelPath(const std::filesystem::path& modelPath);
 
