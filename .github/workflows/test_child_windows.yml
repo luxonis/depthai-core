@@ -110,8 +110,6 @@ jobs:
         cmakeVersion: '4.2.x'
         useCloudCache: false
 
-    # The CTest files keep the absolute path of cmake.exe in the example test commands. The
-    # testbed extracts the artifact to the same C:\depthai-core, so CMake must be inside it.
     - name: Copy cmake into the artifact
       if: steps.reuse.outputs.skip_build != 'true'
       shell: pwsh
