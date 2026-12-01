@@ -27,7 +27,8 @@ class FixedBlender {
                                         double seamResolution,
                                         int borderMode);
 
-    cv::Mat blend(const std::vector<cv::Mat>& images) const;
+    /// Blends one group. After prepareBlended() the exposure gains keep following the overlaps of the incoming groups.
+    cv::Mat blend(const std::vector<cv::Mat>& images);
 
    private:
     struct Part {
@@ -44,16 +45,27 @@ class FixedBlender {
         size_t source;
         cv::Rect used;
         cv::Mat own;
-        cv::Scalar gain;
         cv::Mat map1;
         cv::Mat map2;
     };
+    /// Pixels two sources both see, as positions in their images, spread over the overlap.
+    struct OverlapSamples {
+        size_t first;
+        size_t second;
+        double pixels;
+        std::vector<cv::Point> inFirst;
+        std::vector<cv::Point> inSecond;
+    };
+
+    void updateGains(const std::vector<cv::Mat>& images, double rate);
 
     cv::Rect canvas;
     size_t sourceCount = 0;
     int borderMode = cv::BORDER_CONSTANT;
     std::vector<Piece> pieces;
     std::vector<Strip> strips;
+    std::vector<cv::Scalar> gains;
+    std::vector<OverlapSamples> overlapSamples;
 };
 
 }  // namespace utilities

@@ -65,3 +65,24 @@ TEST_CASE("Fixed blender limits the exposure gain of a far darker overlap", "[St
     REQUIRE(result.at<cv::Vec3b>(4, 0)[0] <= 4);
     REQUIRE(result.at<cv::Vec3b>(4, 149)[0] >= 60);
 }
+
+TEST_CASE("Fixed blender follows the exposure after a first group captured before it settled", "[Stitching]") {
+    const cv::Size size(100, 8);
+    const cv::Mat full(size, CV_8U, cv::Scalar(255));
+    cv::detail::NoSeamFinder noSeams;
+    const auto flat = [&](int value) { return cv::Mat(size, CV_8UC3, cv::Scalar::all(value)); };
+
+    // The second camera starts at half the brightness it has once its auto exposure has settled
+    dai::utilities::FixedBlender blender;
+    const std::vector<cv::Mat> unsettled = {flat(120), flat(60)};
+    blender.prepareBlended(cv::Rect(0, 0, 150, 8), {flatSource({0, 0}, full), flatSource({50, 0}, full)}, unsettled, noSeams, -1.0, cv::BORDER_REFLECT);
+    const cv::Mat first = blender.blend(unsettled);
+    REQUIRE(std::abs(first.at<cv::Vec3b>(4, 0)[0] - first.at<cv::Vec3b>(4, 149)[0]) <= 2);
+    REQUIRE(blender.blend(unsettled).at<cv::Vec3b>(4, 0) == first.at<cv::Vec3b>(4, 0));
+
+    const std::vector<cv::Mat> settled = {flat(120), flat(120)};
+    cv::Mat result;
+    for(int frame = 0; frame < 60; ++frame) result = blender.blend(settled);
+    REQUIRE(std::abs(result.at<cv::Vec3b>(4, 0)[0] - 120) <= 2);
+    REQUIRE(std::abs(result.at<cv::Vec3b>(4, 149)[0] - 120) <= 2);
+}

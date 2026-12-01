@@ -36,29 +36,20 @@ std::vector<cv::Range> pieceColumns(const cv::Mat& used) {
     return ranges;
 }
 
-std::vector<cv::Scalar> estimateChannelGains(const std::vector<cv::Point>& corners, const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& masks) {
-    const int count = static_cast<int>(images.size());
-    struct Overlap {
-        int i;
-        int j;
-        double pixels;
-        cv::Scalar meanI;
-        cv::Scalar meanJ;
-    };
-    std::vector<Overlap> overlaps;
-    for(int i = 0; i < count; ++i) {
-        for(int j = i + 1; j < count; ++j) {
-            const cv::Rect overlap = cv::Rect(corners[i], images[i].size()) & cv::Rect(corners[j], images[j].size());
-            if(overlap.area() == 0) continue;
-            const cv::Rect inI = overlap - corners[i];
-            const cv::Rect inJ = overlap - corners[j];
-            const cv::Mat both = masks[i](inI) & masks[j](inJ);
-            const int pixels = cv::countNonZero(both);
-            if(pixels == 0) continue;
-            overlaps.push_back({i, j, static_cast<double>(pixels), cv::mean(images[i](inI), both), cv::mean(images[j](inJ), both)});
-        }
-    }
+constexpr int OVERLAP_SAMPLES = 4096;
+constexpr int MIN_OVERLAP_SAMPLES = 16;
+constexpr int SATURATED = 250;
+constexpr double GAIN_UPDATE_RATE = 0.1;
 
+struct Overlap {
+    size_t i;
+    size_t j;
+    double pixels;
+    cv::Scalar meanI;
+    cv::Scalar meanJ;
+};
+
+std::vector<cv::Scalar> solveChannelGains(const std::vector<Overlap>& overlaps, int count) {
     constexpr double PRIOR = 1e-3;
     const int rows = static_cast<int>(overlaps.size());
     double total = 1.0;
@@ -70,8 +61,8 @@ std::vector<cv::Scalar> estimateChannelGains(const std::vector<cv::Point>& corne
         for(int r = 0; r < rows; ++r) {
             const auto& overlap = overlaps[r];
             const double weight = std::sqrt(overlap.pixels) / std::max(1.0, 0.5 * (overlap.meanI[channel] + overlap.meanJ[channel]));
-            A.at<double>(r, overlap.i) = weight * overlap.meanI[channel];
-            A.at<double>(r, overlap.j) = -weight * overlap.meanJ[channel];
+            A.at<double>(r, static_cast<int>(overlap.i)) = weight * overlap.meanI[channel];
+            A.at<double>(r, static_cast<int>(overlap.j)) = -weight * overlap.meanJ[channel];
         }
         for(int i = 0; i < count; ++i) {
             A.at<double>(rows + i, i) = PRIOR * total;
@@ -84,6 +75,19 @@ std::vector<cv::Scalar> estimateChannelGains(const std::vector<cv::Point>& corne
         for(int i = 0; i < count; ++i) gains[i][channel] = std::clamp(solution.at<double>(i), 0.5, 2.0);
     }
     return gains;
+}
+
+/// Position in the source image that a pixel of the warped source is sampled from, to the nearest pixel.
+cv::Point sampledFrom(const FixedBlender::Source& source, const cv::Point& warped) {
+    if(source.map1.type() == CV_16SC2) {
+        const auto& value = source.map1.at<cv::Vec2s>(warped);
+        return {value[0], value[1]};
+    }
+    if(source.map1.type() == CV_32FC2) {
+        const auto& value = source.map1.at<cv::Vec2f>(warped);
+        return {cvRound(value[0]), cvRound(value[1])};
+    }
+    return {cvRound(source.map1.at<float>(warped)), cvRound(source.map2.at<float>(warped))};
 }
 
 std::vector<cv::Mat> findSeamMasks(const cv::Size& canvas,
@@ -123,6 +127,36 @@ std::vector<cv::Mat> findSeamMasks(const cv::Size& canvas,
 
 }  // namespace
 
+void FixedBlender::updateGains(const std::vector<cv::Mat>& images, double rate) {
+    if(overlapSamples.empty()) return;
+    std::vector<Overlap> overlaps;
+    overlaps.reserve(overlapSamples.size());
+    for(const auto& samples : overlapSamples) {
+        const cv::Mat& first = images[samples.first];
+        const cv::Mat& second = images[samples.second];
+        cv::Vec3d sumFirst(0.0, 0.0, 0.0);
+        cv::Vec3d sumSecond(0.0, 0.0, 0.0);
+        int used = 0;
+        for(size_t k = 0; k < samples.inFirst.size(); ++k) {
+            const auto& a = first.at<cv::Vec3b>(std::clamp(samples.inFirst[k].y, 0, first.rows - 1), std::clamp(samples.inFirst[k].x, 0, first.cols - 1));
+            const auto& b = second.at<cv::Vec3b>(std::clamp(samples.inSecond[k].y, 0, second.rows - 1), std::clamp(samples.inSecond[k].x, 0, second.cols - 1));
+            // A clipped pixel says nothing about the exposure ratio
+            if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;
+            sumFirst += cv::Vec3d(a[0], a[1], a[2]);
+            sumSecond += cv::Vec3d(b[0], b[1], b[2]);
+            ++used;
+        }
+        if(used < MIN_OVERLAP_SAMPLES) continue;
+        overlaps.push_back({samples.first, samples.second, samples.pixels, cv::Scalar(sumFirst / used), cv::Scalar(sumSecond / used)});
+    }
+    // Without a usable overlap in this group, e.g. all of them clipped, the gains stay as they are
+    if(overlaps.empty()) return;
+    const auto target = solveChannelGains(overlaps, static_cast<int>(sourceCount));
+    for(size_t i = 0; i < gains.size(); ++i) {
+        for(int channel = 0; channel < 3; ++channel) gains[i][channel] += rate * (target[i][channel] - gains[i][channel]);
+    }
+}
+
 std::vector<cv::Mat> FixedBlender::prepareBlended(const cv::Rect& canvasRect,
                                                   std::vector<Source> sources,
                                                   const std::vector<cv::Mat>& images,
@@ -134,17 +168,39 @@ std::vector<cv::Mat> FixedBlender::prepareBlended(const cv::Rect& canvasRect,
     std::vector<cv::Mat> masks;
     std::vector<cv::Mat> warped(sources.size());
     for(size_t i = 0; i < sources.size(); ++i) {
+        DAI_CHECK_V(images[i].type() == CV_8UC3, "Blender input {} must be CV_8UC3, got type {}", i, images[i].type());
         corners.push_back(sources[i].tl);
         masks.push_back(sources[i].mask);
         cv::remap(images[i], warped[i], sources[i].map1, sources[i].map2, cv::INTER_LINEAR, border);
     }
-    const auto gains = estimateChannelGains(corners, warped, masks);
     auto seamMasks = findSeamMasks(canvasRect.size(), corners, warped, masks, finder, seamResolution);
-    for(size_t i = 0; i < sources.size(); ++i) {
-        sources[i].gain = gains[i];
-        sources[i].seamMask = seamMasks[i];
-    }
+    for(size_t i = 0; i < sources.size(); ++i) sources[i].seamMask = seamMasks[i];
     prepare(canvasRect, sources, static_cast<int>(std::lround(stitching::blendWidth(canvasRect.size()))), border);
+
+    // Exposure is matched on pixels spread over each overlap. They are read from the incoming images, so that the gains
+    // can follow the cameras' auto exposure: the first group is often captured before it has settled.
+    for(size_t i = 0; i < sources.size(); ++i) {
+        for(size_t j = i + 1; j < sources.size(); ++j) {
+            const cv::Rect overlap = cv::Rect(corners[i], masks[i].size()) & cv::Rect(corners[j], masks[j].size());
+            if(overlap.area() == 0) continue;
+            const cv::Rect inI = overlap - corners[i];
+            const cv::Rect inJ = overlap - corners[j];
+            const cv::Mat both = masks[i](inI) & masks[j](inJ);
+            const int pixels = cv::countNonZero(both);
+            if(pixels == 0) continue;
+            OverlapSamples samples{i, j, static_cast<double>(pixels), {}, {}};
+            const int step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(pixels) / OVERLAP_SAMPLES)));
+            for(int y = 0; y < both.rows; y += step) {
+                for(int x = 0; x < both.cols; x += step) {
+                    if(both.at<uint8_t>(y, x) == 0) continue;
+                    samples.inFirst.push_back(sampledFrom(sources[i], inI.tl() + cv::Point(x, y)));
+                    samples.inSecond.push_back(sampledFrom(sources[j], inJ.tl() + cv::Point(x, y)));
+                }
+            }
+            overlapSamples.push_back(std::move(samples));
+        }
+    }
+    updateGains(images, 1.0);
     return seamMasks;
 }
 
@@ -156,6 +212,9 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
     borderMode = border;
     pieces.clear();
     strips.clear();
+    overlapSamples.clear();
+    gains.clear();
+    for(const auto& source : input) gains.push_back(source.gain);
     const cv::Rect bounds(cv::Point(0, 0), canvas.size());
     const int kernel = std::max(1, bandWidth) | 1;
     const int margin = kernel / 2 + 1;
@@ -215,7 +274,6 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
             Piece piece;
             piece.source = i;
             piece.used = rect + regions[i].tl();
-            piece.gain = input[i].gain;
             const cv::Rect inSource = piece.used - (input[i].tl - canvas.tl());
             piece.map1 = input[i].map1(inSource).clone();
             if(!input[i].map2.empty()) piece.map2 = input[i].map2(inSource).clone();
@@ -255,17 +313,19 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
     }
 }
 
-cv::Mat FixedBlender::blend(const std::vector<cv::Mat>& images) const {
+cv::Mat FixedBlender::blend(const std::vector<cv::Mat>& images) {
     DAI_CHECK_V(images.size() == sourceCount, "Expected {} images to blend, got {}", sourceCount, images.size());
     for(size_t i = 0; i < images.size(); ++i) {
         DAI_CHECK_V(images[i].type() == CV_8UC3, "Blender input {} must be CV_8UC3, got type {}", i, images[i].type());
     }
+    updateGains(images, GAIN_UPDATE_RATE);
     cv::Mat result = cv::Mat::zeros(canvas.size(), CV_8UC3);
     std::vector<cv::Mat> exposed(pieces.size());
     for(size_t i = 0; i < pieces.size(); ++i) {
         const auto& piece = pieces[i];
         cv::remap(images[piece.source], exposed[i], piece.map1, piece.map2, cv::INTER_LINEAR, borderMode);
-        if(piece.gain != cv::Scalar::all(1.0)) cv::multiply(exposed[i], piece.gain, exposed[i]);
+        const auto& gain = gains[piece.source];
+        if(gain != cv::Scalar::all(1.0)) cv::multiply(exposed[i], gain, exposed[i]);
         exposed[i].copyTo(result(piece.used), piece.own);
     }
 

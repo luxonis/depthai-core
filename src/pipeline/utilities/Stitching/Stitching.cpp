@@ -752,7 +752,7 @@ void Stitching::run() {
                         impl->transformFixed = true;
                         if(logger) {
                             const auto size = impl->fixedPanorama.getCanvasSize();
-                            logger->info("Panorama composition fixed at {}x{}; reusing warp maps, seams and exposure parameters", size.width, size.height);
+                            logger->info("Panorama composition fixed at {}x{}; reusing warp maps and seams", size.width, size.height);
                         }
                     }
                 }

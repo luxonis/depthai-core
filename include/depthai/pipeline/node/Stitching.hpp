@@ -217,7 +217,8 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * camera Y axis as the cylinder axis. When enabled, panorama composition starts from the first synchronized group
      * without feature matching or bundle adjustment. With `SeamFinder::NONE`, warped inputs are copied in order and
      * later inputs replace earlier ones in overlapping regions. Other seam finders enable seam estimation, exposure
-     * compensation, and blending. The prepared composition is reused for subsequent groups. Only undistorted
+     * compensation, and blending. The prepared composition is reused for subsequent groups, while the exposure gains keep
+     * following the overlaps of the incoming groups. Only undistorted
      * inputs are accepted. Only used in `Mode::PANORAMA`.
      */
     void setUseInputCalibration(bool useInputCalibration);
