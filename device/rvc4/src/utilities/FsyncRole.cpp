@@ -16,8 +16,8 @@ ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supports
             return ExternalFrameSyncRole::MASTER;
         case ExternalFrameSyncRole::SLAVE:
             return supportsExternalSync ? ExternalFrameSyncRole::SLAVE : ExternalFrameSyncRole::MASTER;
-        case ExternalFrameSyncRole::STANDALONE:
-            return ExternalFrameSyncRole::STANDALONE;
+        case ExternalFrameSyncRole::ISOLATED:
+            return ExternalFrameSyncRole::ISOLATED;
         default:
             throw std::invalid_argument("Invalid external frame sync role specified.");
     }
@@ -29,7 +29,7 @@ uint32_t configFor(ExternalFrameSyncRole resolved) {
             return FSYNC_STM_CONFIG_MASTER_MODE_WITH_OUTPUT;
         case ExternalFrameSyncRole::SLAVE:
             return FSYNC_STM_CONFIG_SLAVE_MODE;
-        case ExternalFrameSyncRole::STANDALONE:
+        case ExternalFrameSyncRole::ISOLATED:
             return FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT;
         default:
             throw std::invalid_argument("Cannot convert role " + dai::toString(resolved) + " to register value!");
@@ -37,7 +37,7 @@ uint32_t configFor(ExternalFrameSyncRole resolved) {
 }
 
 ExternalFrameSyncRole effectiveRole(const RoleState& state) {
-    return std::holds_alternative<PinUnavailable>(state.result) ? ExternalFrameSyncRole::STANDALONE : state.resolved;
+    return std::holds_alternative<PinUnavailable>(state.result) ? ExternalFrameSyncRole::ISOLATED : state.resolved;
 }
 
 bool externalRoleForced(const RoleState& state) {
@@ -101,7 +101,7 @@ std::optional<std::string> autoWarning(const RoleState& state) {
     }
     std::string warning = "External frame sync is off for this session: " + pinReason(*unavailable) + ". On-board camera sync stays on.";
     if(unavailable->problem == PinProblem::Busy) {
-        warning += " Set the external frame sync role to STANDALONE to leave the FSYNC pin free without this warning.";
+        warning += " Set the external frame sync role to ISOLATED to leave the FSYNC pin free without this warning.";
     }
     return warning;
 }
@@ -114,7 +114,7 @@ std::optional<std::string> setRoleError(const RoleState& state) {
     if(const auto* unavailable = std::get_if<PinUnavailable>(&state.result)) {
         std::string error = prefix + pinReason(*unavailable) + ".";
         if(unavailable->problem == PinProblem::Busy) {
-            error += " Free the pin and set the role again, or use STANDALONE.";
+            error += " Free the pin and set the role again, or use ISOLATED.";
         }
         return error;
     }

@@ -7,7 +7,7 @@ namespace dai {
 /**
  * Which external frame sync role the device should have.
  *
- * AUTO_DETECT lets the device choose MASTER or SLAVE, or STANDALONE when it cannot use the FSYNC pin.
+ * AUTO_DETECT lets the device choose MASTER or SLAVE, or ISOLATED when it cannot use the FSYNC pin.
  */
 enum class ExternalFrameSyncRole : int32_t {
     AUTO_DETECT = -1,
@@ -20,7 +20,7 @@ enum class ExternalFrameSyncRole : int32_t {
      * On-board frame sync only.
      * The device neither drives nor follows the external FSYNC pin and leaves it free.
      */
-    STANDALONE,
+    ISOLATED,
 };
 
 inline std::string toString(ExternalFrameSyncRole role) {
@@ -31,8 +31,8 @@ inline std::string toString(ExternalFrameSyncRole role) {
             return "MASTER";
         case ExternalFrameSyncRole::SLAVE:
             return "SLAVE";
-        case ExternalFrameSyncRole::STANDALONE:
-            return "STANDALONE";
+        case ExternalFrameSyncRole::ISOLATED:
+            return "ISOLATED";
         default:
             return "UNKNOWN";
     }

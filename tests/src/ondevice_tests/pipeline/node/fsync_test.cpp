@@ -309,13 +309,13 @@ TEST_CASE("Test Fsync with different FPS values", "[fsync]") {
     testFsyncIntegrated(fps);
 }
 
-TEST_CASE("STANDALONE keeps on-board frame sync", "[fsync][standalone]") {
+TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
     auto device = makeRvc4DeviceOrSkip();
-    const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::STANDALONE);
+    const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::ISOLATED);
     CAPTURE(reason);
     REQUIRE(applied);
     REQUIRE(reason.empty());
-    REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::STANDALONE);
+    REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::ISOLATED);
 
     std::vector<CameraRequest> requests;
     std::vector<dai::CameraBoardSocket> sockets;
@@ -332,7 +332,7 @@ TEST_CASE("STANDALONE keeps on-board frame sync", "[fsync][standalone]") {
 
     // The pipeline closes the device when it stops, so the role is read while it runs
     const auto frames = collectOneFramePerCamera(requests, sockets, device->getStereoPairs(), device, [&device]() {
-        REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::STANDALONE);
+        REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::ISOLATED);
     });
     requireExpectedMetadata(frames, expectations);
 }

@@ -442,6 +442,6 @@ def test_camera_control_parameters():
     control.setStrobeExternal(3, 1)
 
 
-def test_external_frame_sync_role_standalone():
-    assert dai.ExternalFrameSyncRole.STANDALONE.value == 2
-    assert dai.ExternalFrameSyncRole(2).name == "STANDALONE"
+def test_external_frame_sync_role_isolated():
+    assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
+    assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
