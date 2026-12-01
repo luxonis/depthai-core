@@ -105,13 +105,15 @@ class ImageAlign : public DeviceNodeCRTP<DeviceNode, ImageAlign, ImageAlignPrope
      * frames and falls back to CPU otherwise. Host execution always uses CPU.
      * AUTO is the default: on RVC4 it uses the fused CPU path for depth frames,
      * which is faster than GPU except at high resolution and high frame rate.
-     * RVC2 device execution supports only AUTO (hardware remapping and SHAVEs).
+     * HW has no depth hardware path on host or RVC4: it logs a warning and uses CPU.
+     * RVC2 device execution always uses hardware remapping and SHAVEs: AUTO and HW
+     * select it silently, CPU and GPU log a warning and use it.
      * The preference applies to RAW16 depth; 8-bit frames use the hardware warp
      * when the device supports it.
      * This does not change host/device placement; use setRunOnHost() for that.
-     * @param backend CPU, GPU or AUTO
+     * @param backend CPU, GPU, HW or AUTO
      * @return This node for chaining
-     * @throws std::invalid_argument for HW or an unknown backend
+     * @throws std::invalid_argument for an unknown backend
      */
     ImageAlign& setBackend(Backend backend);
 

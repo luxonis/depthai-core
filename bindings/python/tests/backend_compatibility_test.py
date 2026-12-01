@@ -52,10 +52,7 @@ def test_image_align_backend_aliases_and_selection():
         align = pipeline.create(dai.node.ImageAlign)
         assert align.getBackend() == dai.Backend.AUTO
         align.setRunOnHost(True)
-        for backend in (dai.Backend.CPU, dai.Backend.GPU, dai.Backend.AUTO):
+        for backend in (dai.Backend.CPU, dai.Backend.GPU, dai.Backend.AUTO, dai.Backend.HW):
             assert align.setBackend(backend) is align
             assert align.getBackend() == backend
             assert align.runOnHost()
-        with pytest.raises(ValueError):
-            align.setBackend(dai.Backend.HW)
-        assert align.getBackend() == dai.Backend.AUTO

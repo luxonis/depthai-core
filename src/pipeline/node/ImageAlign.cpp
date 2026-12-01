@@ -57,10 +57,9 @@ ImageAlign& ImageAlign::setBackend(Backend backend) {
         case Backend::CPU:
         case Backend::GPU:
         case Backend::AUTO:
+        case Backend::HW:
             properties.backend = backend;
             return *this;
-        case Backend::HW:
-            throw std::invalid_argument("ImageAlign does not support the HW backend; use AUTO for platform defaults");
     }
     throw std::invalid_argument("Unknown ImageAlign backend");
 }
@@ -137,7 +136,8 @@ void ImageAlign::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    if(properties.backend == Backend::GPU) logger->warn("ImageAlign GPU backend is unavailable on host; using CPU");
+    if(properties.backend == Backend::GPU) logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
+    if(properties.backend == Backend::HW) logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
 
     bool calibrationSet = false;
     std::array<std::array<float, 3>, 3> depthSourceIntrinsics;

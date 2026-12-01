@@ -408,6 +408,7 @@ void ImageAlign::run() {
     std::unique_ptr<ImageAlignGPU> gpu;
     bool gpuConfigurationDirty = true;
     bool gpuAttempted = false;
+    bool hwFallbackLogged = false;
 
     bool warpInited = false;
     bool hwSupportedFrameType = false;
@@ -518,6 +519,12 @@ void ImageAlign::run() {
 
         const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
         const bool gpuEligible = fusedDepth && map_x_1.cols <= ImageAlignGPU::kMaxWidth && inputImg->getFrame().isContinuous();
+        // RVC4 has no hardware path for RAW16 depth (EVA only warps 8-bit frames), so HW depth runs on CPU like on host.
+        if(properties.backend == Backend::HW && inputIsDepth && !hwFallbackLogged) {
+            hwFallbackLogged = true;
+            logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
+        }
+
         // Create the GPU on the first frame that can use it, so pipelines that never can skip the OpenCL setup.
         if(properties.backend == Backend::GPU && gpuEligible && !gpuAttempted) {
             gpuAttempted = true;
@@ -526,10 +533,10 @@ void ImageAlign::run() {
                     gpu = std::make_unique<ImageAlignGPU>();
                     logger->info("ImageAlign RAW16 GPU backend enabled");
                 } catch(const std::exception& error) {
-                    logger->warn("ImageAlign GPU unavailable; using CPU: {}", error.what());
+                    logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead. ({})", error.what());
                 }
             } else {
-                logger->warn("ImageAlign GPU backend requested, but this device has no GPU; using CPU");
+                logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
             }
         }
 

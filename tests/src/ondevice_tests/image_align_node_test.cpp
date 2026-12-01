@@ -271,14 +271,11 @@ void requireProjectedDepthPoints(bool runOnHost, dai::Backend backend = dai::Bac
 }  // namespace
 
 TEST_CASE("ImageAlign synthetic 3D point projections on host") {
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
+    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
 }
 TEST_CASE("ImageAlign synthetic 3D point projections on device") {
-    const auto platform = dai::Device().getPlatform();
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU}) {
-        if(platform == dai::Platform::RVC2 && backend != dai::Backend::AUTO) continue;
-        requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
-    }
+    // RVC2 keeps the hardware path for every preference, so all three must match the projections.
+    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
 }
 TEST_CASE("Align synthetic 3D point projections on host") {
     requireProjectedDepthPoints<dai::node::Align>(true);
@@ -661,8 +658,7 @@ std::vector<SyntheticAlignmentFrame> runSyntheticBackendSequence(bool runOnHost,
 void requireSyntheticBackendParity(bool runOnHost) {
     const bool rvc2 = !runOnHost && dai::Device().getPlatform() == dai::Platform::RVC2;
     const auto reference = runSyntheticBackendSequence(true, dai::Backend::CPU, rvc2);
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU}) {
-        if(rvc2 && backend != dai::Backend::AUTO) continue;
+    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) {
         CAPTURE(runOnHost, backend);
         const auto actual = runSyntheticBackendSequence(runOnHost, backend, rvc2);
         REQUIRE(actual.size() == reference.size());
@@ -733,9 +729,9 @@ TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences
     }
 }
 
-TEST_CASE("RVC2 ImageAlign rejects explicit device backend preferences") {
-    if(dai::Device().getPlatform() != dai::Platform::RVC2) SKIP("RVC2-only backend rejection");
-    for(auto backend : {dai::Backend::CPU, dai::Backend::GPU}) {
+TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
+    if(dai::Device().getPlatform() != dai::Platform::RVC2) SKIP("RVC2-only backend handling");
+    for(auto backend : {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU}) {
         CAPTURE(backend);
         dai::Pipeline pipeline;
         auto align = pipeline.create<dai::node::ImageAlign>();
@@ -743,7 +739,10 @@ TEST_CASE("RVC2 ImageAlign rejects explicit device backend preferences") {
         align->input.createInputQueue();
         align->inputAlignTo.createInputQueue();
         align->outputAligned.createOutputQueue();
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("RVC2 ImageAlign supports only the AUTO backend"));
+        // RVC2 always uses the hardware path; CPU/GPU only log an ImageManip-style warning instead of failing start.
+        REQUIRE_NOTHROW(pipeline.start());
+        REQUIRE(align->getBackend() == backend);
+        pipeline.stop();
     }
 }
 
@@ -1108,7 +1107,7 @@ TEST_CASE("ImageAlign backend preferences serialize on host") {
     auto align = pipeline.create<dai::node::ImageAlign>();
     REQUIRE(align->getBackend() == dai::Backend::AUTO);
     align->setRunOnHost(true);
-    for(auto backend : {dai::Backend::CPU, dai::Backend::GPU, dai::Backend::AUTO}) {
+    for(auto backend : {dai::Backend::CPU, dai::Backend::GPU, dai::Backend::AUTO, dai::Backend::HW}) {
         REQUIRE(&align->setBackend(backend) == align.get());
         REQUIRE(align->getBackend() == backend);
         REQUIRE(align->runOnHost());
@@ -1121,9 +1120,8 @@ TEST_CASE("ImageAlign backend preferences serialize on host") {
             REQUIRE(restored.numShaves == align->properties.numShaves);
         }
     }
-    REQUIRE_THROWS_AS(align->setBackend(dai::Backend::HW), std::invalid_argument);
     REQUIRE_THROWS_AS(align->setBackend(static_cast<dai::Backend>(255)), std::invalid_argument);
-    REQUIRE(align->getBackend() == dai::Backend::AUTO);
+    REQUIRE(align->getBackend() == dai::Backend::HW);
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
