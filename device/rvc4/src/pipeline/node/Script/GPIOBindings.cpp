@@ -56,7 +56,8 @@ std::unordered_map<int, dai::gpio::Line> gpioHandleMap;
 std::unordered_map<int, py::object> gpioCallbackMap;
 
 struct ConnectorLine {
-    uint32_t pin;
+    dai::aux::AcquiredLine acquired;
+    dai::gpio::Bias bias;
     dai::gpio::Line line;
 };
 
@@ -100,12 +101,22 @@ bool releaseConnectorLine(const std::string& name) {
     if(held == connectorLineMap.end()) {
         return false;
     }
-    uint32_t pin = held->second.pin;
+    uint32_t pin = held->second.acquired.pin;
     connectorLineMap.erase(held);
     if(auto error = connectorPins.release(pin)) {
         throw std::runtime_error("Cannot release \"" + name + "\": " + error.message());
     }
     return true;
+}
+
+void requestConnectorLine(const std::string& name, const dai::aux::AcquiredLine& acquired, dai::gpio::Bias bias, dai::gpio::Direction direction) {
+    try {
+        connectorLineMap.emplace(
+            name, ConnectorLine{acquired, bias, dai::gpio::Line(acquired.chip.string(), acquired.offset, direction, dai::gpio::Bias::AsIs, "depthai-device")});
+    } catch(const std::exception& error) {
+        connectorPins.release(acquired.pin);
+        throw std::runtime_error(dai::aux::gpioSetupError(name, error.what()));
+    }
 }
 
 void bind(py::module_ m) {
@@ -159,19 +170,22 @@ void bind(py::module_ m) {
             (void)exclusive;
             auto direction = toDirection(dir);
             auto bias = toBias(pud);
+            if(auto error = dai::aux::checkGpioRequest(name, bias)) {
+                throw std::runtime_error(*error);
+            }
+            auto held = connectorLineMap.find(name);
+            if(held != connectorLineMap.end() && held->second.bias == bias) {
+                auto acquired = held->second.acquired;
+                connectorLineMap.erase(held);  // Frees only the line, the pin stays gpio with its pull until a RELEASE
+                requestConnectorLine(name, acquired, bias, direction);
+                return 0;
+            }
             releaseConnectorLine(name);
             auto acquired = connectorPins.acquire(name, bias);
             if(const auto* error = std::get_if<std::string>(&acquired)) {
                 throw std::runtime_error(*error);
             }
-            const auto& line = std::get<dai::aux::AcquiredLine>(acquired);
-            try {
-                connectorLineMap.emplace(
-                    name, ConnectorLine{line.pin, dai::gpio::Line(line.chip.string(), line.offset, direction, dai::gpio::Bias::AsIs, "depthai-device")});
-            } catch(const std::exception& error) {
-                connectorPins.release(line.pin);
-                throw std::runtime_error(dai::aux::gpioSetupError(name, error.what()));
-            }
+            requestConnectorLine(name, std::get<dai::aux::AcquiredLine>(acquired), bias, direction);
             return 0;
         },
         py::arg("gpio"),

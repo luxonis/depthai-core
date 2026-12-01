@@ -165,6 +165,14 @@ TEST_CASE("PULL_DOWN is refused on every pin before the connector is read", "[rv
     CHECK(plan("aux-1", Bias::PullDown, ENOENT) == "Cannot set up \"aux-1\": connector pins have no pull-down");
 }
 
+TEST_CASE("The checks that need no connector state refuse what planGpio refuses first", "[rvc4][aux_connector]") {
+    CHECK(checkGpioRequest("1", Bias::Disabled) == "Cannot set up \"1\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+    CHECK(checkGpioRequest("aux-", Bias::PullUp) == "Cannot set up \"aux-\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+    CHECK(checkGpioRequest("aux-1", Bias::PullDown) == "Cannot set up \"aux-1\": connector pins have no pull-down");
+    CHECK(checkGpioRequest("aux-1", Bias::Disabled) == std::nullopt);
+    CHECK(checkGpioRequest("aux-99", Bias::PullUp) == std::nullopt);
+}
+
 TEST_CASE("A connector that cannot be read names the reason", "[rvc4][aux_connector]") {
     CHECK(plan("aux-1", Bias::Disabled, ENOENT) == "Cannot set up \"aux-1\": this device has no aux connector driver");
     CHECK(plan("aux-99", Bias::PullUp, ENOENT) == "Cannot set up \"aux-99\": this device has no aux connector driver");

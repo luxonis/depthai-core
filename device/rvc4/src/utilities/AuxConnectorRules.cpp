@@ -89,15 +89,22 @@ std::string gpioSetupError(const std::string& name, const std::string& reason) {
     return "Cannot set up \"" + name + "\": " + reason;
 }
 
-std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias bias, const std::variant<Connector, int>& connector) {
-    auto refuse = [&name](const std::string& reason) { return gpioSetupError(name, reason); };
+std::optional<std::string> checkGpioRequest(const std::string& name, gpio::Bias bias) {
     if(name.size() <= linePrefix.size() || name.compare(0, linePrefix.size(), linePrefix) != 0) {
-        return refuse("a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+        return gpioSetupError(name, "a connector pin is named \"aux-<label>\", such as \"aux-1\"");
     }
-    const std::string label = name.substr(linePrefix.size());
     if(bias == gpio::Bias::PullDown) {
-        return refuse("connector pins have no pull-down");
+        return gpioSetupError(name, "connector pins have no pull-down");
     }
+    return std::nullopt;
+}
+
+std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias bias, const std::variant<Connector, int>& connector) {
+    if(auto error = checkGpioRequest(name, bias)) {
+        return *error;
+    }
+    auto refuse = [&name](const std::string& reason) { return gpioSetupError(name, reason); };
+    const std::string label = name.substr(linePrefix.size());
     if(const int* err = std::get_if<int>(&connector)) {
         return refuse(*err == ENOENT ? "this device has no aux connector driver" : "cannot read /dev/aux-connector: " + std::string(std::strerror(*err)));
     }

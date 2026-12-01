@@ -110,6 +110,8 @@ struct GpioPlan {
     GpioLineRef line;
 };
 
+std::optional<std::string> checkGpioRequest(const std::string& name, gpio::Bias bias);  // Needs no connector state, so setup runs it before any release
+
 std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias bias, const std::variant<Connector, int>& connector);
 
 std::string gpioSetupError(const std::string& name, const std::string& reason);

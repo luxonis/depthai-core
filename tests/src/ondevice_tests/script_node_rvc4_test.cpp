@@ -142,7 +142,8 @@ def input_round_trip(name):
         results = [GPIO.setup(name, GPIO.IN)]
     except Exception as error:
         return str(error)
-    results += [GPIO.read(name), GPIO.release(name), GPIO.read(name)]
+    results += [GPIO.read(name), GPIO.setup(name, GPIO.IN), GPIO.read(name), refusal(name, pud=GPIO.PULL_DOWN), GPIO.read(name)]
+    results += [GPIO.release(name), GPIO.read(name)]
     return "; ".join(str(result) for result in results)
 
 for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1"), refusal("aux-3"), input_round_trip("aux-7")]:
@@ -175,6 +176,7 @@ for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1
     REQUIRE_THAT(fixedPin, Equals("Cannot set up \"aux-3\": pin 3 is a fixed pin (usb-dp)") || Equals("Cannot set up \"aux-3\": " + noDriver));
     auto det = nextText();
     REQUIRE_THAT(det,
-                 Matches("0; [01]; 0; -1") || Equals("Cannot set up \"aux-7\": " + noDriver)
+                 Matches("0; [01]; 0; [01]; Cannot set up \"aux-7\": connector pins have no pull-down; [01]; 0; -1")
+                     || Equals("Cannot set up \"aux-7\": " + noDriver)
                      || Equals("Cannot set up \"aux-7\": pin 7 is busy: something is attached to DET. Unplug it to use pin 7 as GPIO"));
 }
