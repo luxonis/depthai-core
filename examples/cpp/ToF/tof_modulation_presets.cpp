@@ -22,11 +22,13 @@
 //   L2    200 / 100 / 20            10:5:1     7.49 m
 // Instead of a preset you can give 1 to 3 frequencies in MHz separated by commas, e.g. 150,20.
 //
-// Black: no depth (invalid, or confidence below the threshold). The color map runs from dark blue (near)
-// to dark red (the unambiguous range of the frequencies); depth beyond that range is set to 0.
+// Black: no depth (invalid, or confidence below the threshold). The color map runs from dark blue (near) to dark red
+// (the maximum depth: 10 m by default, or the unambiguous range of the frequencies when it is shorter).
+// Depth beyond it is set to 0: in a scene that ends within it, such depth is a phase unwrapping error.
 // When the sensor of the device runs other frequencies, the device restarts once (~6 s) at the pipeline start.
 //
-// Usage: tof_modulation_presets [preset or frequencies, default K1] [confidence threshold 0-255, default 40] [IP or device ID]
+// Usage: tof_modulation_presets [preset or frequencies, default K1] [confidence threshold 0-255, default 40]
+//                               [maximum depth in mm, default 10000] [IP or device ID]
 // The slider under the image sets the confidence threshold. Press 'q' to quit.
 #include <algorithm>
 #include <cctype>
@@ -107,13 +109,14 @@ int main(int argc, char** argv) {
     if(preset != "DNES") {
         for(const auto f : frequencies) frequenciesMHz.push_back(static_cast<float>(f));
     }
-    const float maxRangeMm = static_cast<float>(299792458.0 / (2 * baseMHz * 1e6) * 1000);  // Unambiguous range: c / (2 * base frequency)
+    const float rangeMm = static_cast<float>(299792458.0 / (2 * baseMHz * 1e6) * 1000);  // Unambiguous range: c / (2 * base frequency)
+    const float maxDepthMm = std::min(rangeMm, argc > 3 ? std::stof(argv[3]) : 10000.0f);
 
-    auto device = argc > 3 ? std::make_shared<dai::Device>(dai::DeviceInfo(argv[3])) : std::make_shared<dai::Device>();
+    auto device = argc > 4 ? std::make_shared<dai::Device>(dai::DeviceInfo(argv[4])) : std::make_shared<dai::Device>();
     dai::Pipeline pipeline(device);
 
     auto tof = pipeline.create<dai::node::ToF>()->build(dai::CameraBoardSocket::AUTO, dai::ToFConfig::Profile::MID_RANGE, fps, frequenciesMHz);
-    std::cout << preset << ": range " << std::lround(maxRangeMm) << " mm, modulation frequencies:";
+    std::cout << preset << ": range " << std::lround(rangeMm) << " mm, maximum depth " << std::lround(maxDepthMm) << " mm, modulation frequencies:";
     const auto inUse = tof->tofBaseNode.getModulationFrequencies();
     if(inUse.empty()) std::cout << " default";
     for(const auto f : inUse) std::cout << " " << f;
@@ -150,7 +153,7 @@ int main(int argc, char** argv) {
         threshold = cv::getTrackbarPos("confidence", window);
         cv::Mat frame = depth->getFrame().clone();
         frame.setTo(0, confidence->getFrame() < threshold);
-        frame.setTo(0, frame >= maxRangeMm);  // Beyond the unambiguous range
+        frame.setTo(0, frame >= maxDepthMm);
 
         std::vector<uint16_t> valid;
         for(auto it = frame.begin<uint16_t>(); it != frame.end<uint16_t>(); ++it) {
@@ -170,7 +173,7 @@ int main(int argc, char** argv) {
                     maxDepth);
         std::fflush(stdout);
 
-        cv::imshow(window, dai::utility::colorizeDepthFrame(frame, 100.0f, maxRangeMm, cv::COLORMAP_JET, true));
+        cv::imshow(window, dai::utility::colorizeDepthFrame(frame, 100.0f, maxDepthMm, cv::COLORMAP_JET, true));
         if(cv::waitKey(1) == 'q') break;
     }
     std::cout << std::endl;

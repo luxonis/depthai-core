@@ -23,13 +23,14 @@ Presets:
     L2    200 / 100 / 20            10:5:1     7.49 m
 Instead of a preset you can give 1 to 3 frequencies in MHz separated by commas, e.g. 150,20.
 
-Black: no depth (invalid, or confidence below the threshold). The color map runs from dark blue (near)
-to dark red (the unambiguous range of the frequencies); depth beyond that range is set to 0.
+Black: no depth (invalid, or confidence below the threshold). The color map runs from dark blue (near) to dark red
+(the maximum depth: --max-depth, 10 m by default, or the unambiguous range of the frequencies when it is shorter).
+Depth beyond it is set to 0: in a scene that ends within it, such depth is a phase unwrapping error.
 When the sensor of the device runs other frequencies, the device restarts once (~6 s) at the pipeline start.
 
 Usage:
     python tof_modulation_presets.py K1
-    python tof_modulation_presets.py 161.904762,152.380952,200 --threshold 60 --device <IP or MxID>
+    python tof_modulation_presets.py 161.904762,152.380952,200 --threshold 60 --max-depth 8000 --device <IP or MxID>
 
 The slider under the image sets the confidence threshold. Press 'q' to quit.
 """
@@ -77,6 +78,7 @@ def main():
     parser = argparse.ArgumentParser(description="ToF depth at a preset of modulation frequencies")
     parser.add_argument("preset", nargs="?", default="K1", help=f"One of {', '.join(PRESETS)}, or 1 to 3 frequencies in MHz such as 150,20")
     parser.add_argument("--threshold", type=int, default=40, help="Initial confidence threshold, 0-255")
+    parser.add_argument("--max-depth", type=float, default=10000.0, help="Depth beyond this, in mm, is set to 0")
     parser.add_argument("--device", default=None, help="IP address or device ID; default: the first device found")
     args = parser.parse_args()
     preset = args.preset.upper()
@@ -94,13 +96,14 @@ def main():
         multiples = [f / baseMHz for f in frequencies]
     # DNES asks for no frequencies: the sensor runs its default binary (200 / 177.78 / 133.33 MHz)
     frequenciesMHz = [] if preset == "DNES" else [baseMHz * m for m in multiples]
-    maxRangeMm = 299792458 / (2 * baseMHz * 1e6) * 1000  # Unambiguous range: c / (2 * base frequency)
+    rangeMm = 299792458 / (2 * baseMHz * 1e6) * 1000  # Unambiguous range: c / (2 * base frequency)
+    maxDepthMm = min(rangeMm, args.max_depth)
 
     device = dai.Device(dai.DeviceInfo(args.device)) if args.device else dai.Device()
     with dai.Pipeline(device) as pipeline:
         tof = pipeline.create(dai.node.ToF).build(dai.CameraBoardSocket.AUTO, dai.ToFConfig.Profile.MID_RANGE, FPS, frequenciesMHz)
         inUse = [round(f, 3) for f in tof.tofBaseNode.getModulationFrequencies()] or "default"
-        print(f"{preset}: range {maxRangeMm:.0f} mm, modulation frequencies: {inUse} MHz")
+        print(f"{preset}: range {rangeMm:.0f} mm, maximum depth {maxDepthMm:.0f} mm, modulation frequencies: {inUse} MHz")
         depthQueue = tof.depth.createOutputQueue(maxSize=4, blocking=False)
         confidenceQueue = tof.confidence.createOutputQueue(maxSize=4, blocking=False)
 
@@ -126,12 +129,12 @@ def main():
             threshold = cv2.getTrackbarPos("confidence", window)
             frame = depth.getFrame().copy()
             frame[confidence.getCvFrame() < threshold] = 0
-            frame[frame >= maxRangeMm] = 0  # Beyond the unambiguous range
+            frame[frame >= maxDepthMm] = 0
             valid = frame[frame > 0]
             median = np.median(valid) if valid.size else 0
             print(f"\rthreshold {threshold:3d}  valid {valid.size / frame.size:5.1%}  median {median:6.0f} mm  max {frame.max():6d} mm   ", end="", flush=True)
 
-            cv2.imshow(window, dai.utility.colorizeDepthFrame(frame, 100.0, maxRangeMm, useLog=True))
+            cv2.imshow(window, dai.utility.colorizeDepthFrame(frame, 100.0, maxDepthMm, useLog=True))
             if cv2.waitKey(1) == ord("q"):
                 break
     print()
