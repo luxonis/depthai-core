@@ -27,7 +27,7 @@ std::runtime_error systemError(const std::string& message) {
 
 }  // namespace
 
-Line::Line(const std::string& chipPath, unsigned int offset, Direction direction, Bias bias, const std::string& consumer) {
+Line::Line(const std::string& chipPath, unsigned int offset, const std::string& lineName, Direction direction, Bias bias, const std::string& consumer) {
     int chipFd = open(chipPath.c_str(), O_RDONLY | O_CLOEXEC);
     if(chipFd < 0) {
         throw systemError("Failed to open GPIO chip " + chipPath);
@@ -65,7 +65,7 @@ Line::Line(const std::string& chipPath, unsigned int offset, Direction direction
         int savedErrno = errno;
         close(chipFd);
         errno = savedErrno;
-        throw systemError("Failed to request GPIO line " + std::to_string(offset));
+        throw systemError("Failed to request GPIO line " + lineName);
     }
 
     close(chipFd);

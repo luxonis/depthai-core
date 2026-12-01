@@ -122,7 +122,8 @@ bool releaseConnectorLine(const std::string& name) {
 void requestConnectorLine(const std::string& name, const dai::aux::AcquiredLine& acquired, dai::gpio::Bias bias, dai::gpio::Direction direction) {
     try {
         connectorLineMap.emplace(
-            name, ConnectorLine{acquired, bias, dai::gpio::Line(acquired.chip.string(), acquired.offset, direction, dai::gpio::Bias::AsIs, "depthai-device")});
+            name,
+            ConnectorLine{acquired, bias, dai::gpio::Line(acquired.chip.string(), acquired.offset, name, direction, dai::gpio::Bias::AsIs, "depthai-device")});
     } catch(const std::exception& error) {
         releasePin(acquired);
         throw std::runtime_error(dai::aux::gpioSetupError(name, error.what()));
@@ -159,7 +160,7 @@ void bind(py::module_ m) {
             auto bias = toBias(pud);
             gpioHandleMap.erase(gpio);
             try {
-                gpioHandleMap.emplace(gpio, dai::gpio::Line(GPIO_CHIP_PATH, gpio, direction, bias, "depthai-device"));
+                gpioHandleMap.emplace(gpio, dai::gpio::Line(GPIO_CHIP_PATH, gpio, std::to_string(gpio), direction, bias, "depthai-device"));
             } catch(const std::exception& error) {
                 auto hint = dai::aux::connectorHintForTlmm(gpio, dai::aux::lineConsumer(GPIO_CHIP_PATH, gpio));
                 if(!hint) {
