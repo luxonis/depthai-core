@@ -522,6 +522,7 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
 
 std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std::tuple<bool, std::string>  {
     try {
+        dai::gate::FsyncController::getInstance().applyPendingRole();
         if (dai::gate::FsyncController::getInstance().supportsExternalFrameSyncMode() &&
             dai::gate::FsyncController::getInstance().isOk())
         {
@@ -537,7 +538,9 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
                 if(!dai::gate::FsyncController::getInstance().isExternalFrameSyncSignalPresent()) {
-                    return {false, "Slave was unable to detect or lock onto external frame sync signal."};
+                    return {false,
+                            "Slave was unable to detect or lock onto external frame sync signal. Check that the device on the other end of the cable runs as "
+                            "MASTER."};
                 }
             }
         }
@@ -549,8 +552,12 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
 
 std::function<std::tuple<bool, std::string>(dai::ExternalFrameSyncRole)> setExternalFrameSyncRole =
 [](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
+    if(pipeline.isRunning()) {  // A CONFIG change while the cameras stream can stop the frames and abort CamX
+        return {false,
+                fmt::format("Cannot set external frame sync role {} while a pipeline runs. Set the role before the pipeline starts.", dai::toString(role))};
+    }
     try {
-        dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role, true);
+        dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role);
     } catch (const std::exception& ex) {
         return {false, ex.what()};
     }

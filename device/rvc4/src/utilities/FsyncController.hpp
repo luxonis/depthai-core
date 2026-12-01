@@ -11,6 +11,7 @@
 #include "depthai/common/CameraFeatures.hpp"
 
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
+#include "utilities/FsyncRole.hpp"
 
 namespace dai {
 namespace gate {
@@ -55,10 +56,11 @@ class FsyncController {
 
     int configCount = 0;  // Guarded by mtx
     float fps = -1;  // All pins have the same FPS (except ADIM on leds has 10x higher)
-    dai::ExternalFrameSyncRole m_role;
-    bool m_roleSetExplicitly;
+    std::optional<RoleState> m_roleState;
+    bool m_roleSetSinceStart = false;
     std::set<dai::CameraBoardSocket> m_fsyncConsumers;
     int stmFd;
+    std::optional<int> m_openErrno;
     bool m_ioctl_failure;
     bool m_disabled;
     bool m_supportsExternalFrameSyncMode;
@@ -121,11 +123,11 @@ class FsyncController {
         return m_enableExternalStrobe;
     }
 
-    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role, bool setExplicit);  // Call before setFps()/start(). AUTO_DETECT: SLAVE if M8 connected
+    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT: SLAVE if M8 connected
 
-    bool isExternalFrameSyncRoleSetExplicitly() const {
-        return m_roleSetExplicitly;
-    }
+    void applyPendingRole();  // Called when a pipeline starts, so the STM stays in CONFIG 0 with the FSYNC pin free until then
+
+    std::optional<RoleState> getRoleState() const;
 
     void addFsyncConsumer(dai::CameraBoardSocket socket);
 
@@ -148,9 +150,7 @@ class FsyncController {
     FsyncControllerLed dotProjector;
     FsyncControllerLed floodLight;
 
-    dai::ExternalFrameSyncRole getExternalFrameSyncRole() const {
-        return m_role;
-    }
+    dai::ExternalFrameSyncRole getExternalFrameSyncRole() const;
 
     bool isExternalFrameSyncSignalPresent();
 
@@ -160,6 +160,8 @@ class FsyncController {
     float getClosestFpsIoctl(float wantedFrequency);
 
     float stopSetAndQueryActualFrequency(int pinId, float wantedFrequency);
+
+    SetInfoResult writeConfig(uint32_t configReg);
 
     void updateStmLedExposure(uint32_t exposureNs);
     void updateExternalStrobeExposure(uint32_t exposureNs);
