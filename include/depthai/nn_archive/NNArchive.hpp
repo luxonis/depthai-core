@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <depthai/common/ModelType.hpp>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -26,6 +27,7 @@ class NNArchive {
      *
      * @param archivePath: Path to the archive file
      * @param options: Archive options such as compression, number of shaves, etc. See NNArchiveOptions.
+     * @note An archive can bundle native libraries (see getRuntimeLibraries()) that run on RVC4 devices. Only use archives from trusted sources.
      */
     NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options = {});
 
@@ -117,6 +119,12 @@ class NNArchive {
      */
     model::ModelType getModelType() const;
 
+    /**
+     * @brief Get declared runtime libraries indexed by their archive paths.
+     * @return Library bytes owned by this archive. Libraries are never executed on the host.
+     */
+    const std::map<std::string, std::vector<uint8_t>>& getRuntimeLibraries() const;
+
    private:
     std::vector<uint8_t> readModelFromArchive(const std::filesystem::path& archivePath, const std::string& modelPathInArchive) const;
 
@@ -130,6 +138,7 @@ class NNArchive {
     std::shared_ptr<OpenVINO::SuperBlob> superblobPtr;
 
     std::shared_ptr<std::vector<uint8_t>> otherModelFormatPtr;
+    std::shared_ptr<std::map<std::string, std::vector<uint8_t>>> runtimeLibraries = std::make_shared<std::map<std::string, std::vector<uint8_t>>>();
 };
 
 }  // namespace dai

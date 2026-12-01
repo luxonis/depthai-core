@@ -57,6 +57,7 @@ class FsyncController {
     int configCount = 0;  // Guarded by mtx
     float fps = -1;  // All pins have the same FPS (except ADIM on leds has 10x higher)
     std::optional<RoleState> m_roleState;
+    bool m_roleSetSinceStart = false;
     std::set<dai::CameraBoardSocket> m_fsyncConsumers;
     int stmFd;
     std::optional<int> m_openErrno;

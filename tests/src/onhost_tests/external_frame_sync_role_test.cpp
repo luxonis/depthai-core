@@ -14,7 +14,7 @@ TEST_CASE("External frame sync roles keep their RPC values and names") {
     const auto [role, rpcValue, name] = GENERATE(table<ExternalFrameSyncRole, int32_t, std::string>({{ExternalFrameSyncRole::AUTO_DETECT, -1, "AUTO DETECT"},
                                                                                                      {ExternalFrameSyncRole::MASTER, 0, "MASTER"},
                                                                                                      {ExternalFrameSyncRole::SLAVE, 1, "SLAVE"},
-                                                                                                     {ExternalFrameSyncRole::STANDALONE, 2, "STANDALONE"}}));
+                                                                                                     {ExternalFrameSyncRole::ISOLATED, 2, "ISOLATED"}}));
     CAPTURE(name);
 
     nanorpc::packer::nlohmann_msgpack packer;

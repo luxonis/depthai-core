@@ -1,11 +1,14 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -66,6 +69,35 @@ std::string toString(dai::ImgFrame::Fsync fsync) {
     }
     return "UNKNOWN";
 }
+
+class DeviceLogLines {
+    std::mutex mutex;
+    std::condition_variable added;
+    std::vector<std::string> lines;
+
+    std::size_t countLocked(const std::string& text) const {
+        return std::count_if(lines.begin(), lines.end(), [&text](const std::string& line) { return line.find(text) != std::string::npos; });
+    }
+
+   public:
+    void add(std::string line) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            lines.push_back(std::move(line));
+        }
+        added.notify_all();
+    }
+
+    std::size_t count(const std::string& text) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return countLocked(text);
+    }
+
+    bool waitForCount(const std::string& text, std::size_t expected, std::chrono::seconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return added.wait_for(lock, timeout, [&]() { return countLocked(text) >= expected; });
+    }
+};
 
 std::shared_ptr<dai::Device> makeRvc4DeviceOrSkip() {
     auto device = std::make_shared<dai::Device>();
@@ -309,13 +341,13 @@ TEST_CASE("Test Fsync with different FPS values", "[fsync]") {
     testFsyncIntegrated(fps);
 }
 
-TEST_CASE("STANDALONE keeps on-board frame sync", "[fsync][standalone]") {
+TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
     auto device = makeRvc4DeviceOrSkip();
-    const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::STANDALONE);
+    const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::ISOLATED);
     CAPTURE(reason);
     REQUIRE(applied);
     REQUIRE(reason.empty());
-    REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::STANDALONE);
+    REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::ISOLATED);
 
     std::vector<CameraRequest> requests;
     std::vector<dai::CameraBoardSocket> sockets;
@@ -330,9 +362,19 @@ TEST_CASE("STANDALONE keeps on-board frame sync", "[fsync][standalone]") {
     }
     REQUIRE_FALSE(requests.empty());
 
-    // The pipeline closes the device when it stops, so the role is read while it runs
-    const auto frames = collectOneFramePerCamera(requests, sockets, device->getStereoPairs(), device, [&device]() {
-        REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::STANDALONE);
+    const std::string isolatedLine = "This device runs FSync isolated, the FSYNC pin is not used.";
+    const std::string masterLine = "This device is a FSync master!";
+    auto logs = std::make_shared<DeviceLogLines>();
+    device->setLogLevel(dai::LogLevel::INFO);  // Each Camera node logs its frame sync role at INFO while the pipeline starts
+    device->addLogCallback([logs](dai::LogMessage message) { logs->add(message.payload); });
+
+    // The pipeline closes the device when it stops, so the role and the logs are read while it runs
+    const auto frames = collectOneFramePerCamera(requests, sockets, device->getStereoPairs(), device, [&]() {
+        REQUIRE(device->getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::ISOLATED);
+        const bool everyCameraLogged = logs->waitForCount(isolatedLine, requests.size(), std::chrono::seconds(10));
+        CAPTURE(requests.size(), logs->count(isolatedLine));
+        REQUIRE(everyCameraLogged);
+        REQUIRE(logs->count(masterLine) == 0);
     });
     requireExpectedMetadata(frames, expectations);
 }

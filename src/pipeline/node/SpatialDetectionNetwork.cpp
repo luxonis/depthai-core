@@ -283,20 +283,17 @@ void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bo
 
 void SpatialDetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive, numShaves);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive, numShaves); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setBlobPath(const std::filesystem::path& path) {

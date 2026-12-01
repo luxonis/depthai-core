@@ -16,8 +16,8 @@ ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supports
             return ExternalFrameSyncRole::MASTER;
         case ExternalFrameSyncRole::SLAVE:
             return supportsExternalSync ? ExternalFrameSyncRole::SLAVE : ExternalFrameSyncRole::MASTER;
-        case ExternalFrameSyncRole::STANDALONE:
-            return ExternalFrameSyncRole::STANDALONE;
+        case ExternalFrameSyncRole::ISOLATED:
+            return ExternalFrameSyncRole::ISOLATED;
         default:
             throw std::invalid_argument("Invalid external frame sync role specified.");
     }
@@ -29,7 +29,7 @@ uint32_t configFor(ExternalFrameSyncRole resolved) {
             return FSYNC_STM_CONFIG_MASTER_MODE_WITH_OUTPUT;
         case ExternalFrameSyncRole::SLAVE:
             return FSYNC_STM_CONFIG_SLAVE_MODE;
-        case ExternalFrameSyncRole::STANDALONE:
+        case ExternalFrameSyncRole::ISOLATED:
             return FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT;
         default:
             throw std::invalid_argument("Cannot convert role " + dai::toString(resolved) + " to register value!");
@@ -37,24 +37,29 @@ uint32_t configFor(ExternalFrameSyncRole resolved) {
 }
 
 ExternalFrameSyncRole effectiveRole(const RoleState& state) {
-    return std::holds_alternative<PinUnavailable>(state.result) ? ExternalFrameSyncRole::STANDALONE : state.resolved;
+    return std::holds_alternative<PinUnavailable>(state.result) ? ExternalFrameSyncRole::ISOLATED : state.resolved;
 }
 
 bool externalRoleForced(const RoleState& state) {
     return state.requested == ExternalFrameSyncRole::MASTER || state.requested == ExternalFrameSyncRole::SLAVE;
 }
 
+bool startAppliesAutoDetect(const std::optional<RoleState>& state, bool roleSetSinceStart) {
+    return !state || (state->requested == ExternalFrameSyncRole::AUTO_DETECT && !roleSetSinceStart);
+}
+
 std::optional<PinProblem> classifySetInfoError(int err, bool linked, bool bound, std::optional<uint32_t> config) {
     if(!linked || config != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // An I2C error can fail SET_INFO after the STM took CONFIG 1 or 2
         return std::nullopt;
     }
-    switch(err) {
-        case EBUSY:
-            return PinProblem::Busy;
+    if(bound) {  // Only a bound connector refuses the pin; EAGAIN and EIO then come from I2C or the STM
+        return err == EBUSY ? std::optional<PinProblem>(PinProblem::Busy) : std::nullopt;
+    }
+    switch(err) {  // fsync-stm returns EAGAIN only while the connector driver is not bound
         case EAGAIN:
             return PinProblem::ConnectorNotReady;
-        case EIO:  // With the connector bound, EIO means the STM kept another CONFIG
-            return bound ? std::nullopt : std::optional<PinProblem>(PinProblem::ConnectorFailed);
+        case EIO:
+            return PinProblem::ConnectorFailed;
         default:
             return std::nullopt;
     }
@@ -104,7 +109,7 @@ std::optional<std::string> autoWarning(const RoleState& state) {
     }
     std::string warning = "External frame sync is off for this session: " + pinReason(*unavailable) + ". On-board camera sync stays on.";
     if(unavailable->problem == PinProblem::Busy) {
-        warning += " Set the external frame sync role to STANDALONE to leave the FSYNC pin free without this warning.";
+        warning += " Set the external frame sync role to ISOLATED to leave the FSYNC pin free without this warning.";
     }
     return warning;
 }
@@ -117,7 +122,7 @@ std::optional<std::string> setRoleError(const RoleState& state) {
     if(const auto* unavailable = std::get_if<PinUnavailable>(&state.result)) {
         std::string error = prefix + pinReason(*unavailable) + ".";
         if(unavailable->problem == PinProblem::Busy) {
-            error += " Free the pin and set the role again, or use STANDALONE.";
+            error += " Free the pin and set the role again, or use ISOLATED.";
         }
         return error;
     }
@@ -129,6 +134,9 @@ std::optional<std::string> setRoleError(const RoleState& state) {
     }
     if(std::holds_alternative<EarlierControllerFailure>(state.result)) {
         return prefix + "the frame sync controller failed earlier in this session.";
+    }
+    if(std::holds_alternative<NoExternalFrameSync>(state.result)) {
+        return prefix + "this device has no external frame sync.";
     }
     return std::nullopt;
 }

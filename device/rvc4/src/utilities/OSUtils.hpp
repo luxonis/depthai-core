@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -32,6 +33,8 @@ enum M8ConnectorState {
 };
 
 std::optional<M8ConnectorState> getM8State();
+
+std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property);  // Up to the first NUL; std::nullopt if unreadable
 
 std::string getSerialNumber();  // "xlink-server" if unavailable
 

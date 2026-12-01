@@ -4,6 +4,7 @@
 
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/common/CameraFeatures.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
 #include "depthai/pipeline/datatype/CameraControl.hpp"
 #include "depthai/properties/CameraProperties.hpp"

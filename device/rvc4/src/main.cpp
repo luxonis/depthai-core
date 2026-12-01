@@ -37,6 +37,7 @@
 
 #include "XLink/XLink.h"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
+#include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 
@@ -537,7 +538,9 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
                 if(!dai::gate::FsyncController::getInstance().isExternalFrameSyncSignalPresent()) {
-                    return {false, "Slave was unable to detect or lock onto external frame sync signal."};
+                    return {false,
+                            "Slave was unable to detect or lock onto external frame sync signal. Check that the device on the other end of the cable runs as "
+                            "MASTER."};
                 }
             }
         }
@@ -549,6 +552,10 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
 
 std::function<std::tuple<bool, std::string>(dai::ExternalFrameSyncRole)> setExternalFrameSyncRole =
 [](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
+    if(pipeline.isRunning()) {  // A CONFIG change while the cameras stream can stop the frames and abort CamX
+        return {false,
+                fmt::format("Cannot set external frame sync role {} while a pipeline runs. Set the role before the pipeline starts.", dai::toString(role))};
+    }
     try {
         dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role);
     } catch (const std::exception& ex) {
@@ -845,6 +852,7 @@ int main(int argc, char** args) {
             std::cout << "Set ADSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
         }
     }
+    dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
 
     printf("=== DepthAI Device RVC4 ===\n");
 

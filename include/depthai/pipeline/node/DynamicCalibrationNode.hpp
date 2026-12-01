@@ -17,6 +17,7 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/StereoPair.hpp"
 #include "depthai/common/WorldConstraints.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
