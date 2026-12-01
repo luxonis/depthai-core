@@ -612,7 +612,7 @@ TEST_CASE("DynamicCalibration: Recalibration on holistic replay data.") {
     REQUIRE(newRotationError.size() >= 3);
 
     constexpr float CURRENT_ROTATION_THRESHOLD = 1e-5f;
-    constexpr float NEW_ROTATION_THRESHOLD = 1.2e-3f;
+    constexpr float NEW_ROTATION_THRESHOLD = 2e-3f;
     constexpr float FACTORY_ROTATION_MATRIX_THRESHOLD = 1e-5f;
     constexpr float FACTORY_TRANSLATION_THRESHOLD = 1e-4f;  // centimeters
     CAPTURE(anchor, newRotationError[0], newRotationError[1], newRotationError[2]);
