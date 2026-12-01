@@ -161,7 +161,7 @@ GpioPins::~GpioPins() {
     }
 }
 
-std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& name, gpio::Bias bias) {
+std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& name, Bias bias) {
     auto plan = planGpio(name, bias, readConnector());
     if(const auto* error = std::get_if<std::string>(&plan)) {
         return *error;

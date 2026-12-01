@@ -58,7 +58,7 @@ std::unordered_map<int, py::object> gpioCallbackMap;
 
 struct ConnectorLine {
     dai::aux::AcquiredLine acquired;
-    dai::gpio::Bias bias;
+    dai::aux::Bias bias;
     dai::gpio::Line line;
 };
 
@@ -97,6 +97,19 @@ dai::gpio::Bias toBias(PullDownUp pud) {
     }
 }
 
+dai::aux::Bias toConnectorBias(PullDownUp pud) {
+    switch(pud) {
+        case PullDownUp::PULL_NONE:
+            return dai::aux::Bias::Disabled;
+        case PullDownUp::PULL_DOWN:
+            return dai::aux::Bias::PullDown;
+        case PullDownUp::PULL_UP:
+            return dai::aux::Bias::PullUp;
+        default:
+            throw std::runtime_error("Invalid pull setting for gpio!");
+    }
+}
+
 std::error_code releasePin(const dai::aux::AcquiredLine& acquired) {
     auto error = connectorPins.release(acquired.pin);
     if(error && !connectorPins.holds(acquired.pin)) {  // The driver drops the lock before it returns the pin to its default, and retries a failed return
@@ -119,7 +132,7 @@ bool releaseConnectorLine(const std::string& name) {
     return true;
 }
 
-void requestConnectorLine(const std::string& name, const dai::aux::AcquiredLine& acquired, dai::gpio::Bias bias, dai::gpio::Direction direction) {
+void requestConnectorLine(const std::string& name, const dai::aux::AcquiredLine& acquired, dai::aux::Bias bias, dai::gpio::Direction direction) {
     try {
         connectorLineMap.emplace(
             name,
@@ -180,7 +193,7 @@ void bind(py::module_ m) {
         [](const std::string& name, Direction dir, PullDownUp pud, bool exclusive) -> int {
             (void)exclusive;
             auto direction = toDirection(dir);
-            auto bias = toBias(pud);
+            auto bias = toConnectorBias(pud);
             if(auto error = dai::aux::checkGpioRequest(name, bias)) {
                 throw std::runtime_error(*error);
             }

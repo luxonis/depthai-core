@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "utilities/FsyncRole.hpp"
-#include "utilities/GpioLine.hpp"
 
 struct aux_pin_info;
 struct aux_pin_state;
@@ -104,15 +103,21 @@ std::optional<std::string> connectorHintForTlmm(int tlmm, const std::string& con
 
 gate::PinUnavailable busyFsyncPin(const std::vector<Pin>& pins);
 
+enum class Bias {
+    Disabled,
+    PullDown,
+    PullUp,
+};
+
 struct GpioPlan {
     uint32_t pin;
     uint32_t pull;
     GpioLineRef line;
 };
 
-std::optional<std::string> checkGpioRequest(const std::string& name, gpio::Bias bias);  // Needs no connector state, so setup runs it before any release
+std::optional<std::string> checkGpioRequest(const std::string& name, Bias bias);  // Needs no connector state, so setup runs it before any release
 
-std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias bias, const std::variant<Connector, int>& connector);
+std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias, const std::variant<Connector, int>& connector);
 
 std::string gpioSetupError(const std::string& name, const std::string& reason);
 
@@ -130,7 +135,7 @@ class GpioPins {
     GpioPins& operator=(const GpioPins&) = delete;
     ~GpioPins();
 
-    std::variant<AcquiredLine, std::string> acquire(const std::string& name, gpio::Bias bias);
+    std::variant<AcquiredLine, std::string> acquire(const std::string& name, Bias bias);
 
     std::error_code release(uint32_t pin);
 

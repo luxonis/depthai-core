@@ -12,7 +12,6 @@
 #include "utilities/AuxConnector.hpp"
 #include "utilities/FsyncRole.hpp"
 
-using dai::gpio::Bias;
 using namespace dai::aux;
 
 namespace {
