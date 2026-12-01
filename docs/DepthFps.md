@@ -3,7 +3,7 @@
 Depth selection uses one FPS limit per neural model on RVC4 for both Lite and OAK4-D, regardless of the reported OS version.
 The limits are based on two 30-second runs per model with live 1280x800 stereo input
 requested at 60 FPS and on-device depth FPS measurement. Both devices used DepthAI 3.12.1:
-OAK4-LITE-TOF R1 (2080684916, OS 1.49.1) and OAK4-D R9 (3514489054, OS 1.47.0).
+OAK4-LITE-TOF on OS 1.49.1 and OAK4-D on OS 1.47.0.
 
 | Model | FPS limit | Lite mean FPS | OAK4-D mean FPS |
 |---|---:|---:|---:|

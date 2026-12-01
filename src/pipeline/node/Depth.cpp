@@ -659,7 +659,6 @@ Depth::Selection Depth::selectBackend(Platform platform,
     targetFps = targetFpsWithDefault(targetFps);
     const float requiredFps = targetFps * SELECTION_FPS_SAFETY_MARGIN;
 
-    // 1. Priority scan honoring the requested FPS and (optional) resolution.
     if(const auto picked = findBackendProfile(
            [&](const BackendProfile& profile) { return profileMatches(profile, supportedAlgorithms, modelFilter, requiredFps, resolution); })) {
         return {picked->algorithm, picked->config};
@@ -677,7 +676,6 @@ Depth::Selection Depth::selectBackend(Platform platform,
         }
     }
 
-    // 3. Last-resort fallback: StereoDepth, when the device supports it.
     if(supportsAlgorithm(supportedAlgorithms, Algorithm::STEREO)) {
         if(const auto preset = pickFastestStereoPreset(resolution)) {
             return {Algorithm::STEREO, *preset};
