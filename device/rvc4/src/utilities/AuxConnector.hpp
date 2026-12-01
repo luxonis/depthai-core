@@ -42,6 +42,36 @@ struct PinState {
     bool lineRequested;
 };
 
+uint32_t constexpr FIXED_NONE = 0;  // The AUX_* ids of linux/aux-connector.h, which only device builds have; AuxConnector.cpp checks that they match
+uint32_t constexpr FIXED_USB_DP = 1;
+uint32_t constexpr FIXED_USB_DN = 2;
+uint32_t constexpr FIXED_POWER_OUT = 3;
+uint32_t constexpr FIXED_GND = 4;
+uint32_t constexpr FIXED_DC_IN = 5;
+uint32_t constexpr FIXED_CAN_H = 6;
+uint32_t constexpr FIXED_CAN_L = 7;
+uint32_t constexpr FIXED_IGNITION = 8;
+uint32_t constexpr FIXED_NC = 9;
+
+uint32_t constexpr FUNC_GPIO = 0;
+uint32_t constexpr FUNC_UART_RX = 1;
+uint32_t constexpr FUNC_UART_TX = 2;
+uint32_t constexpr FUNC_I2C_SDA = 3;
+uint32_t constexpr FUNC_I2C_SCL = 4;
+uint32_t constexpr FUNC_FSYNC = 5;
+uint32_t constexpr FUNC_STROBE = 6;
+uint32_t constexpr FUNC_DETECT = 7;
+
+uint32_t constexpr PULL_DEFAULT = 0;
+uint32_t constexpr PULL_OFF = 1;
+uint32_t constexpr PULL_UP = 2;
+uint32_t constexpr PULL_CAP_OFF = 1 << PULL_OFF;
+uint32_t constexpr PULL_CAP_UP = 1 << PULL_UP;
+
+uint32_t constexpr DETECT_0 = 0;
+uint32_t constexpr DETECT_1 = 1;
+uint32_t constexpr DETECT_UNAVAILABLE = 2;
+
 struct Pin {
     uint32_t index;
     std::string label;
@@ -64,7 +94,11 @@ std::variant<Connector, int> readConnector(const std::filesystem::path& device =
 
 std::string readComm(pid_t pid);
 
+std::optional<std::filesystem::path> findChip(const std::string& label);
+
 std::string lineConsumer(const std::filesystem::path& chip, uint32_t offset);
+
+inline const std::string linePrefix = "aux-";
 
 std::optional<std::string> connectorHintForTlmm(int tlmm, const std::string& consumer);
 

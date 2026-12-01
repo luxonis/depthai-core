@@ -1,0 +1,145 @@
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <map>
+
+#include "utilities/AuxConnector.hpp"
+
+namespace dai {
+namespace aux {
+
+namespace {
+
+bool hasFunction(const Pin& pin, uint32_t function) {
+    return std::find(pin.functions.begin(), pin.functions.end(), function) != pin.functions.end();
+}
+
+std::optional<gate::Holder> holderOf(const Pin& pin) {
+    if(const auto* process = std::get_if<ProcessOwner>(&pin.state.owner)) {
+        return gate::ProcessHolder{process->pid, readComm(process->pid)};
+    }
+    if(const auto* kernel = std::get_if<KernelOwner>(&pin.state.owner)) {
+        return gate::KernelHolder{kernel->name};
+    }
+    if(pin.state.lineRequested) {
+        auto chip = pin.gpio ? findChip(pin.gpio->chip) : std::nullopt;
+        return gate::LineHolder{linePrefix + pin.label, chip ? lineConsumer(*chip, pin.gpio->offset) : ""};
+    }
+    return std::nullopt;
+}
+
+const std::map<uint32_t, std::string> functionNames = {
+    {FUNC_GPIO, "gpio"},
+    {FUNC_UART_RX, "uart-rx"},
+    {FUNC_UART_TX, "uart-tx"},
+    {FUNC_I2C_SDA, "i2c-sda"},
+    {FUNC_I2C_SCL, "i2c-scl"},
+    {FUNC_FSYNC, "fsync"},
+    {FUNC_STROBE, "strobe"},
+    {FUNC_DETECT, "detect"},
+};
+
+const std::map<uint32_t, std::string> fixedRoleNames = {
+    {FIXED_USB_DP, "usb-dp"},
+    {FIXED_USB_DN, "usb-dn"},
+    {FIXED_POWER_OUT, "power-out"},
+    {FIXED_GND, "gnd"},
+    {FIXED_DC_IN, "dc-in"},
+    {FIXED_CAN_H, "can-h"},
+    {FIXED_CAN_L, "can-l"},
+    {FIXED_IGNITION, "ignition"},
+    {FIXED_NC, "nc"},
+};
+
+std::string nameOf(const std::map<uint32_t, std::string>& names, uint32_t id) {
+    auto name = names.find(id);
+    return name == names.end() ? std::to_string(id) : name->second;
+}
+
+}  // namespace
+
+std::optional<Pin> findPinWithFunction(const std::vector<Pin>& pins, uint32_t function) {
+    auto pin = std::find_if(pins.begin(), pins.end(), [function](const Pin& candidate) { return hasFunction(candidate, function); });
+    if(pin == pins.end()) {
+        return std::nullopt;
+    }
+    return *pin;
+}
+
+std::optional<std::string> connectorHintForTlmm(int tlmm, const std::string& consumer) {
+    const std::string tlmmName = "TLMM " + std::to_string(tlmm);
+    if(consumer == "aux-connector") {
+        return tlmmName + " is a control line of the aux connector";
+    }
+    if(consumer.size() > linePrefix.size() && consumer.compare(0, linePrefix.size(), linePrefix) == 0) {
+        return tlmmName + " is connector pin " + consumer.substr(linePrefix.size()) + ", use GPIO.setup(\"" + consumer + "\")";
+    }
+    return std::nullopt;
+}
+
+gate::PinUnavailable busyFsyncPin(const std::vector<Pin>& pins) {
+    auto pin = findPinWithFunction(pins, FUNC_FSYNC);
+    if(!pin) {
+        return {gate::PinProblem::Busy, "", std::nullopt};
+    }
+    return {gate::PinProblem::Busy, pin->label, holderOf(*pin)};
+}
+
+std::string gpioSetupError(const std::string& name, const std::string& reason) {
+    return "Cannot set up \"" + name + "\": " + reason;
+}
+
+std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias bias, const std::variant<Connector, int>& connector) {
+    auto refuse = [&name](const std::string& reason) { return gpioSetupError(name, reason); };
+    if(name.size() <= linePrefix.size() || name.compare(0, linePrefix.size(), linePrefix) != 0) {
+        return refuse("a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+    }
+    const std::string label = name.substr(linePrefix.size());
+    if(bias == gpio::Bias::PullDown) {
+        return refuse("connector pins have no pull-down");
+    }
+    if(const int* err = std::get_if<int>(&connector)) {
+        return refuse(*err == ENOENT ? "this device has no aux connector driver" : "cannot read /dev/aux-connector: " + std::string(std::strerror(*err)));
+    }
+
+    const Connector& read = std::get<Connector>(connector);
+    auto pin = std::find_if(read.pins.begin(), read.pins.end(), [&label](const Pin& candidate) { return candidate.label == label; });
+    if(pin == read.pins.end()) {
+        return refuse("no pin " + label + " on this board");
+    }
+    if(pin->fixed != FIXED_NONE) {
+        return refuse("pin " + label + " is a fixed pin (" + nameOf(fixedRoleNames, pin->fixed) + ")");
+    }
+    if(!pin->gpio) {
+        std::string functions;
+        for(uint32_t function : pin->functions) {
+            functions += (functions.empty() ? "" : ", ") + nameOf(functionNames, function);
+        }
+        return refuse("pin " + label + " has no function gpio, its functions are " + functions);
+    }
+
+    uint32_t pull = PULL_DEFAULT;  // Pins without a choice keep the board's pull, which PIN_INFO does not always list
+    if(bias == gpio::Bias::PullUp && pin->gpioPullCaps != 0) {
+        if(!(pin->gpioPullCaps & PULL_CAP_UP)) {
+            return refuse("pin " + label + " has no pull-up as gpio");
+        }
+        pull = PULL_UP;
+    } else if(bias == gpio::Bias::Disabled && (pin->gpioPullCaps & PULL_CAP_OFF)) {
+        pull = PULL_OFF;
+    }
+
+    if(auto holder = holderOf(*pin)) {
+        std::string reason = "pin " + label + " " + gate::holderText(*holder);
+        if(std::holds_alternative<gate::KernelHolder>(*holder) && hasFunction(*pin, FUNC_FSYNC)) {
+            reason += ". Set the external frame sync role to ISOLATED to use pin " + label + " as GPIO";
+        }
+        return refuse(reason);
+    }
+    if(read.detect == DETECT_0 && hasFunction(*pin, FUNC_DETECT)) {
+        return refuse("pin " + label + " is busy: something is attached to DET. Unplug it to use pin " + label + " as GPIO");
+    }
+    return GpioPlan{pin->index, pull, *pin->gpio};
+}
+
+}  // namespace aux
+}  // namespace dai
