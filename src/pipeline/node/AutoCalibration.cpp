@@ -272,6 +272,14 @@ void AutoCalibration::setRunOnHost(bool runOnHost) {  // The calibration library
     dynamicCalibration->setRunOnHost(runOnHost);  // Else the gated frames still cross the link
 }
 
+void AutoCalibration::setThreadPolicy(const DynamicCalibrationThreadPolicy& policy) {
+    dynamicCalibration->setThreadPolicy(policy);
+}
+
+DynamicCalibrationThreadPolicy AutoCalibration::getThreadPolicy() const {
+    return dynamicCalibration->getThreadPolicy();
+}
+
 CalibrationHandler AutoCalibration::readCurrentCalibration() {
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     return getParentPipeline().getCalibrationData();  // Not cached: DynamicCalibration or setCalibration() can replace it
