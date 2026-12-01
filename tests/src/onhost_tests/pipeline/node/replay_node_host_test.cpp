@@ -1622,6 +1622,19 @@ TEST_CASE("E8 set fps beats metadata intervals", "[replay][host]") {
     CHECK(std::fabs(mean - 50.0) <= 50.0 * 0.15);
 }
 
+TEST_CASE("ReplayVideo isRunning is true from start until stop", "[replay][host]") {
+    HostReplay fx;
+    fx.frames(64, 48, 3);
+    CHECK_FALSE(fx.node->isRunning());
+    fx.start();
+    CHECK(fx.node->isRunning());
+    CHECK(takeFrames(fx.out, 3).size() == 3);
+    CHECK(fx.node->isRunning());
+    fx.pipeline.stop();
+    fx.pipeline.wait();
+    CHECK_FALSE(fx.node->isRunning());
+}
+
 TEST_CASE("E9 loop with stop at end still runs and warns nothing", "[replay][host]") {
     HostReplay fx;
     fx.frames(64, 48, 3);

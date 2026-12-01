@@ -539,6 +539,10 @@ class RecordingGuard {
     void retarget(dai::Pipeline& next) {
         pipeline = &next;
     }
+    // pipeline.stop() closes the device. Point cleanup at the device that was opened again.
+    void rebind(dai::Device& next) {
+        device = &next;
+    }
     void release() {
         pipeline = nullptr;
     }

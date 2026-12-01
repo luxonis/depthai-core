@@ -78,7 +78,7 @@ static std::filesystem::path runHolistic(Store& store, dai::RecordConfig config,
     pipeline.enableHolisticRecord(config);
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(seconds));
-    pipeline.stop();
+    store.stop();
     (void)cameras;
     (void)imuQueue;
     return oneTar(store.dir.path);
@@ -135,7 +135,7 @@ TEST_CASE("VR7 delete and download throw while the recording is open", "[record]
     const auto* info = findRecording(listRecordings(*store.device), name);
     REQUIRE(info != nullptr);
     CHECK(info->complete == false);
-    pipeline.stop();
+    store.stop();
 }
 
 TEST_CASE("VR8 delete removes the recording", "[record][device]") {
@@ -158,7 +158,7 @@ TEST_CASE("VR9 creation times increase and stay stable", "[record][device]") {
     pipeline.start();
     REQUIRE(takeStatus(raw.status)->state == dai::RecordStatus::State::STARTED);
     for(int index = 0; index < 5; ++index) sendWrote(raw.frames, store.devLog, index);
-    pipeline.stop();
+    store.stop();
     const auto once = listRecordings(*store.device);
     const auto twice = listRecordings(*store.device);
     const auto* first = findRecording(once, firstName);
@@ -191,7 +191,7 @@ TEST_CASE("VR10 the default transfer copies five files and removes the device co
     pipeline.start();
     REQUIRE(takeStatus(raw.status)->state == dai::RecordStatus::State::STARTED);
     for(int index = 0; index < 5; ++index) sendWrote(raw.frames, store.devLog, index);
-    pipeline.stop();
+    store.stop();
     CHECK(fileCount(store.dir.path / name / "cam") == 5);
     CHECK(findRecording(listRecordings(*store.device), name) == nullptr);
     CHECK(store.hostLog.count(LineLevel::INFO, "Record download") >= 1);
@@ -207,7 +207,7 @@ TEST_CASE("VR11 keep on device leaves the recording listed", "[record][device]")
     pipeline.start();
     REQUIRE(takeStatus(raw.status)->state == dai::RecordStatus::State::STARTED);
     for(int index = 0; index < 5; ++index) sendWrote(raw.frames, store.devLog, index);
-    pipeline.stop();
+    store.stop();
     CHECK(fileCount(store.dir.path / name / "cam") == 5);
     CHECK(named(listRecordings(*store.device), name));
 }
@@ -221,7 +221,7 @@ TEST_CASE("VR12 an existing host directory keeps the device recording", "[record
     REQUIRE(takeStatus(raw.status)->state == dai::RecordStatus::State::STARTED);
     for(int index = 0; index < 5; ++index) sendWrote(raw.frames, store.devLog, index);
     std::filesystem::create_directories(store.dir.path / name);
-    REQUIRE_NOTHROW(pipeline.stop());
+    REQUIRE_NOTHROW(store.stop());
     const int errors = store.hostLog.count(LineLevel::ERROR, name) + store.devLog.count(LineLevel::ERROR, name);
     CHECK(errors >= 1);
     CHECK(named(listRecordings(*store.device), name));
@@ -311,7 +311,7 @@ static EncodedRecording recordEncoded(Store& store, const std::string& name, dai
     pipeline.start();
     REQUIRE(takeStatus(status)->state == dai::RecordStatus::State::STARTED);
     REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 50; }, std::chrono::seconds(60)));
-    pipeline.stop();
+    store.stop();
     EncodedRecording done;
     done.directory = std::filesystem::path(getStatus(*record)->path);
     done.stopped = getStatus(*record);
@@ -374,7 +374,7 @@ TEST_CASE("VR18 the default transfer writes one host frame and no warning", "[re
     const int warningsBefore = store.devLog.count(LineLevel::WARN) + store.hostLog.count(LineLevel::WARN);
     pipeline.start();
     sendWrote(raw.frames, store.devLog, 0);
-    pipeline.stop();
+    store.stop();
     CHECK(store.devLog.count(LineLevel::WARN) + store.hostLog.count(LineLevel::WARN) == warningsBefore);
     CHECK(std::filesystem::is_regular_file(store.dir.path / name / "cam" / record_test::frameFileName("cam", 0)));
     CHECK(findRecording(listRecordings(*store.device), name) == nullptr);
@@ -408,7 +408,7 @@ TEST_CASE("VR19 two triggered segments on the device", "[record][device]") {
     control->send(record_test::stopControl());
     auto stoppedAgain = takeStatus(raw.status);
     checkStopped(*stoppedAgain, 1, 2, 8, 9, 0);
-    pipeline.stop();
+    store.stop();
     downloadRecording(*store.device, name, store.dir.path);
     expectFiles(store.dir.path / name / "cam", {"cam_00000003.dai", "cam_00000004.dai", "cam_00000005.dai", "cam_00000008.dai", "cam_00000009.dai"});
 }
@@ -462,7 +462,7 @@ TEST_CASE("VR21 a 4000x3000 frame warns about 554 MB/s", "[record][device]") {
     CHECK(store.devLog.count(LineLevel::WARN, "Record expected write rate 554 MB/s")
               + store.hostLog.count(LineLevel::WARN, "Record expected write rate 554 MB/s")
           == 1);
-    pipeline.stop();
+    store.stop();
 }
 
 TEST_CASE("VR22 two streams land in one recording", "[record][device]") {
@@ -476,7 +476,7 @@ TEST_CASE("VR22 two streams land in one recording", "[record][device]") {
         sendWroteFrame(store, left, index, index);
         sendWroteFrame(store, right, index, index);
     }
-    pipeline.stop();
+    store.stop();
     downloadRecording(*store.device, name, store.dir.path);
     expectFiles(store.dir.path / name / "left", {"left_00000000.dai", "left_00000001.dai"});
     expectFiles(store.dir.path / name / "right", {"right_00000000.dai", "right_00000001.dai"});
@@ -515,7 +515,7 @@ TEST_CASE("VR24 legacy encoded files transfer to the host", "[record][device]") 
     pipeline.start();
     CHECK(record->runOnHost() == false);
     REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 10; }, std::chrono::seconds(30)));
-    pipeline.stop();
+    store.stop();
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.mp4"));
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.mcap"));
     CHECK(record_test::countVideoFrames(store.dir.path / "v.mp4", store.dir.path / "v.mcap") == 10);
@@ -546,7 +546,7 @@ TEST_CASE("VR25 legacy files stay on the device until download", "[record][devic
     encoder->out.link(record->input);
     pipeline.start();
     REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 10; }, std::chrono::seconds(30)));
-    pipeline.stop();
+    store.stop();
     CHECK_FALSE(std::filesystem::is_regular_file(store.dir.path / "v.mp4"));
     CHECK(named(listRecordings(*store.device), name));
     downloadRecording(*store.device, name, store.dir.path / "down");
@@ -574,7 +574,7 @@ TEST_CASE("VR26 a legacy image recording runs on the host", "[record][device]") 
     pipeline.start();
     CHECK(record->runOnHost());
     std::this_thread::sleep_for(std::chrono::seconds(2));
-    pipeline.stop();
+    store.stop();
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.avi"));
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.mcap"));
     const int frames = record_test::countVideoFrames(store.dir.path / "v.avi", store.dir.path / "v.mcap");
@@ -720,7 +720,7 @@ TEST_CASE("VV5 MJPEG video keeps fifty frames", "[record][device]") {
     encoder->out.link(record->input);
     pipeline.start();
     REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 50; }, std::chrono::seconds(60)));
-    pipeline.stop();
+    store.stop();
     downloadRecording(*store.device, name, store.dir.path);
     expectFiles(store.dir.path / name, {"enc.mcap", "enc.mp4"});
     CHECK(record_test::countVideoFrames(store.dir.path / name / "enc.mp4", store.dir.path / name / "enc.mcap") == 50);
@@ -777,7 +777,7 @@ TEST_CASE("VH4 holistic video writes one mp4 and mcap per camera", "[record][dev
     pipeline.enableHolisticRecord(config);
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(10));
-    pipeline.stop();
+    store.stop();
     const auto tar = oneTar(store.dir.path);
     const auto names = archiveNames(tar);
     const std::vector<std::string> expected = {"CameraCAM_A.mcap",
@@ -807,7 +807,7 @@ TEST_CASE("VH5 video encoding off uses host avi files", "[record][device]") {
     pipeline.enableHolisticRecord(config);
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(10));
-    pipeline.stop();
+    store.stop();
     CHECK(store.hostLog.count(LineLevel::WARN, "Record holistic: video encoding off, host nodes used") == 1);
     const auto names = archiveNames(oneTar(store.dir.path));
     const std::vector<std::string> expected = {"CameraCAM_A.avi",
@@ -833,7 +833,7 @@ TEST_CASE("VH6 DEPTHAI_RECORD raw json matches the holistic raw tar", "[record][
     (void)cameras;
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(10));
-    pipeline.stop();
+    store.stop();
     store.pipeline.reset();
     store.guard->release();
     checkRawMembers(oneTar(store.dir.path / "out"), false);
@@ -864,7 +864,7 @@ TEST_CASE("VH8 DEPTHAI_RECORD without format records video", "[record][device]")
     (void)cameras;
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(10));
-    pipeline.stop();
+    store.stop();
     store.pipeline.reset();
     store.guard->release();
     const auto names = archiveNames(oneTar(store.dir.path / "out"));
@@ -923,7 +923,7 @@ TEST_CASE("VH10 sync runs on the device", "[record][device]") {
     }
     CHECK(syncs >= 1);
     CHECK(demuxes >= 1);
-    pipeline.stop();
+    store.stop();
 }
 
 TEST_CASE("VH11 holistic replay returns frames from each camera", "[record][device]") {
@@ -991,7 +991,7 @@ TEST_CASE("VH13 a read-only output keeps the holistic recording on the device", 
     std::filesystem::permissions(store.dir.path,
                                  std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec | std::filesystem::perms::group_read
                                      | std::filesystem::perms::group_exec | std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
-    REQUIRE_NOTHROW(pipeline.stop());
+    REQUIRE_NOTHROW(store.stop());
     bool tar = false;
     std::error_code error;
     for(const auto& entry : std::filesystem::directory_iterator(store.dir.path, error)) {

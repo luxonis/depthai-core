@@ -1,8 +1,8 @@
+using record_test::loadImg;
 using replay_test::frameBytes;
 using replay_test::near;
 using replay_test::pixelsWithin;
 using replay_test::writeMeta;
-using record_test::loadImg;
 
 namespace {
 
@@ -26,12 +26,19 @@ std::vector<std::string> progressLines(const DeviceReplay& fx, const std::string
 }
 
 void dropPipeline(DeviceReplay& fx) {
-    if(fx.pipeline == nullptr) return;
     try {
-        if(fx.pipeline->isRunning()) fx.pipeline->stop();
+        if(fx.pipeline && fx.pipeline->isRunning()) fx.pipeline->stop();
     } catch(const std::exception&) {
     }
-    fx.recordings.reset();
+    try {
+        fx.reopenIfClosed();
+    } catch(const std::exception&) {
+    }
+    if(fx.recordings) {
+        fx.recordings->release();
+        fx.recordings.reset();
+    }
+    fx.cache.unwatch();
     fx.pipeline.reset();
 }
 
@@ -64,7 +71,7 @@ std::vector<std::shared_ptr<dai::ImgFrame>> playSource(DeviceReplay& fx, const s
     auto out = node->out.createOutputQueue(16, true);
     pipeline.start();
     auto frames = takeFrames(out, count);
-    pipeline.stop();
+    fx.stop();
     std::vector<std::shared_ptr<dai::ImgFrame>> clones;
     clones.reserve(frames.size());
     for(const auto& frame : frames) clones.push_back(cloneFrame(*frame));
@@ -141,14 +148,17 @@ void skipUnlessThree(dai::Device& device) {
 std::filesystem::path makeHolistic(DeviceReplay& fx, const std::string& config) {
     skipUnlessThree(*fx.device);
     requireData();
-    const auto info = cameraInfoFor(fx.device);
+    const auto info = cameraInfoFor(fx);
     if(info.empty()) SKIP("fewer than three cameras");
     const auto dir = fx.dir.path / "holistic";
     makeHolisticDir(dir, config, info);
     return dir;
 }
 
-std::shared_ptr<dai::MessageQueue> addCamera(dai::Pipeline& pipeline, dai::CameraBoardSocket socket, std::pair<std::uint32_t, std::uint32_t> size, dai::ImgFrame::Type type) {
+std::shared_ptr<dai::MessageQueue> addCamera(dai::Pipeline& pipeline,
+                                             dai::CameraBoardSocket socket,
+                                             std::pair<std::uint32_t, std::uint32_t> size,
+                                             dai::ImgFrame::Type type) {
     auto camera = pipeline.create<dai::node::Camera>()->build(socket);
     auto* output = camera->requestOutput(size, type, dai::ImgResizeMode::CROP, 30.f);
     return output->createOutputQueue(100, true);
@@ -293,7 +303,7 @@ void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const
         CHECK(countKind(during, CacheKind::DECODED) == 0);
     }
     if(options.cachePredecode) CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::DECODED) == 2);
-    pipeline.stop();
+    fx.stop();
     if(options.cacheStream) CHECK(getReplayCacheInfo(*fx.device).entries.empty());
     if(options.cachePersistent) CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 1);
     if(options.cacheStream || options.cachePersistent) CHECK(needleCount(fx, "Replay cache upload") == 1);
@@ -356,7 +366,7 @@ TEST_CASE("VB6 predecode logs ten upload and decode lines", "[replay][device]") 
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
     CHECK(takeFrames(play.out, 20).size() == 20);
-    pipeline.stop();
+    fx.stop();
     const auto uploads = progressLines(fx, "Replay upload");
     const auto decodes = progressLines(fx, "Replay decode");
     REQUIRE(uploads.size() == 10);
@@ -374,7 +384,7 @@ TEST_CASE("VB7 three frames log three decode lines", "[replay][device]") {
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
-    pipeline.stop();
+    fx.stop();
     const auto decodes = progressLines(fx, "Replay decode");
     REQUIRE(decodes.size() == 3);
     CHECK(decodes[0].find("1/3") != std::string::npos);
@@ -425,6 +435,7 @@ TEST_CASE("VB9 stop during predecode returns an error", "[replay][device]") {
         worker.join();
         FAIL("Replay decode was not logged");
     }
+    // Time pipeline.stop() only. Reopening the device is not part of this budget.
     const auto marked = std::chrono::steady_clock::now();
     pipeline.stop();
     worker.join();
@@ -441,7 +452,7 @@ TEST_CASE("VB10 a truncated frame errors at start", "[replay][device]") {
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, false);
     setDecodeMode(*play.node, DecodeMode::STREAM);
-    requireStart(pipeline, "cam_2.dai");
+    requireStart(pipeline, fx, "cam_2.dai");
 }
 
 TEST_CASE("VB11 a short payload stops after two frames", "[replay][device]") {
@@ -462,7 +473,7 @@ TEST_CASE("VB12 predecode rejects a short payload at start", "[replay][device]")
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, false);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
-    requireStart(pipeline, "cam_2.dai");
+    requireStart(pipeline, fx, "cam_2.dai");
 }
 
 TEST_CASE("VB13 a short first frame errors at start", "[replay][device]") {
@@ -471,7 +482,7 @@ TEST_CASE("VB13 a short first frame errors at start", "[replay][device]") {
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, false);
     setDecodeMode(*play.node, DecodeMode::STREAM);
-    requireStart(pipeline, "cam_0.dai");
+    requireStart(pipeline, fx, "cam_0.dai");
 }
 
 TEST_CASE("VB14 host and device h264 frames match", "[replay][device]") {
@@ -530,7 +541,7 @@ TEST_CASE("VB19 unset fps keeps a 33.3 ms device interval", "[replay][device]") 
         REQUIRE(frame != nullptr);
         frames.push_back(frame);
     }
-    pipeline.stop();
+    fx.stop();
     double sum = 0.0;
     for(int index = 1; index < 30; ++index) {
         sum += static_cast<double>(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice())
@@ -577,7 +588,7 @@ TEST_CASE("VC3 an unconnected extra camera errors at start", "[replay][device]")
     addCamera(pipeline, dai::CameraBoardSocket::CAM_C, {1920, 1080}, dai::ImgFrame::Type::NV12);
     addCamera(pipeline, *extra, {1920, 1080}, dai::ImgFrame::Type::NV12);
     pipeline.enableHolisticReplay(tar.string());
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
 }
 
 TEST_CASE("VC4 predecode keeps two decoded entries", "[replay][device]") {
@@ -631,7 +642,7 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     auto out = node->out.createOutputQueue(64, true);
     pipeline.start();
     checkMeta60(takeFor(*out, 60, std::chrono::seconds(60)));
-    pipeline.stop();
+    fx.stop();
     dropPipeline(fx);
     auto& again = fx.begin();
     auto missing = again.create<dai::node::ReplayVideo>();
@@ -642,7 +653,7 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     setStopPipelineAtEnd(*missing, false);
     setFps(*missing, 0.f);
     missing->out.createOutputQueue(4, true);
-    requireStart(again, "CameraCAM_X");
+    requireStart(again, fx, "CameraCAM_X");
 }
 
 TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
@@ -660,7 +671,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
         auto out = node->out.createOutputQueue(16, true);
         pipeline.start();
         checkImu(*out);
-        pipeline.stop();
+        fx.stop();
         dropPipeline(fx);
     }
     {
@@ -674,7 +685,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
         auto out = node->out.createOutputQueue(64, true);
         pipeline.start();
         checkExactB(takeFor(*out, 60, std::chrono::seconds(60)));
-        pipeline.stop();
+        fx.stop();
         dropPipeline(fx);
     }
     replay_test::makeImuMcap(fx.dir.path / "empty.mcap", 0);
@@ -685,7 +696,7 @@ TEST_CASE("VC18 metadata-only replays imu and cam B", "[replay][device]") {
     setLoop(*node, false);
     setFps(*node, 0.f);
     node->out.createOutputQueue(4, true);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
 }
 
 TEST_CASE("VC19 a directory and a flat tar match the gzip recording", "[replay][device]") {
@@ -749,7 +760,7 @@ TEST_CASE("VC8 a camera built on replay keeps dai time", "[replay][device]") {
 TEST_CASE("VC9 a device source builds the camera at 1920x1080", "[replay][device]") {
     DeviceReplay fx;
     const auto host = makeFrames(fx.dir.path / "src", 1920, 1080, 10);
-    const auto devicePath = makeDeviceSource(fx.device, host);
+    const auto devicePath = makeDeviceSource(fx, host);
     auto& pipeline = fx.begin();
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);
@@ -760,7 +771,7 @@ TEST_CASE("VC9 a device source builds the camera at 1920x1080", "[replay][device
     auto cameraOut = output->createOutputQueue(8, true);
     pipeline.start();
     auto frames = takeFor(*cameraOut, 10, std::chrono::seconds(30));
-    pipeline.stop();
+    fx.stop();
     REQUIRE(frames.size() == 10);
     CHECK(frames[0]->getWidth() == 1920);
     CHECK(frames[0]->getHeight() == 1080);
@@ -803,7 +814,7 @@ TEST_CASE("VC10 neural build resizes replay to the model input", "[replay][devic
     auto out = replay->out.createOutputQueue(8, true);
     pipeline.start();
     auto frames = takeFor(*out, 10, std::chrono::seconds(60));
-    pipeline.stop();
+    fx.stop();
     for(const auto& frame : frames) {
         CHECK(frame->getWidth() == inputSize->first);
         CHECK(frame->getHeight() == inputSize->second);
@@ -877,7 +888,7 @@ TEST_CASE("VC13 an unconnected socket errors at start", "[replay][device]") {
     setSource(*replay, source);
     setFast(*replay);
     buildCamera(pipeline, *extra, *replay);
-    requireStart(pipeline, dai::toString(*extra).c_str());
+    requireStart(pipeline, fx, dai::toString(*extra).c_str());
 }
 
 TEST_CASE("VC14 the dai directory wins over the sibling video", "[replay][device]") {
@@ -892,6 +903,6 @@ TEST_CASE("VC14 the dai directory wins over the sibling video", "[replay][device
     pipeline.enableHolisticReplay(tar.string());
     pipeline.start();
     auto frames = takeFor(*queue, 60, std::chrono::seconds(60));
-    pipeline.stop();
+    fx.stop();
     for(const auto& frame : frames) CHECK(near(meanY(*frame), 50.0, 1.0));
 }

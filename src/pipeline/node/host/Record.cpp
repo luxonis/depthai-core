@@ -1014,6 +1014,11 @@ bool RecordVideo::deviceIsRvc4() const {
 bool RecordVideo::runOnHost() const {
     if(properties.runOnHostMode == 1) return true;
     if(properties.runOnHostMode == 2) return false;
+    // buildStage1 decides from the user graph. Bridge insertion then relinks a device
+    // output through XLinkInHost, and that output advertises Buffer with descendants.
+    // Classifying the rewritten link would put a legacy raw recorder back on the device,
+    // and serialization would reject the host-to-device bridge it just inserted.
+    if(resolved.ready) return resolved.onHost;
     if(!deviceIsRvc4()) return true;
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
     if(!legacy) return false;
@@ -1042,6 +1047,10 @@ bool RecordVideo::runOnHost() const {
 void RecordVideo::buildStage1() {
     auto& logger = pimpl->logger;
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
+    // Bridges are inserted after this stage. Drop a decision from a failed buildStage1
+    // so the scan sees the user graph. build() does not roll back a bridge loop that
+    // already unlinked; a retry after that failure is not a supported pipeline state.
+    resolved.ready = false;
     const bool onHost = runOnHost();
     if(properties.runOnHostMode == 2 && !deviceIsRvc4()) {
         throw std::runtime_error("Record setRunOnHost(false) is not supported without an RVC4 device");
@@ -1119,7 +1128,6 @@ void RecordVideo::buildStage1() {
     }
 
     resolved = ResolvedConfig{};
-    resolved.ready = true;
     resolved.onHost = onHost;
     resolved.legacy = legacy;
     resolved.format = format;
@@ -1136,6 +1144,7 @@ void RecordVideo::buildStage1() {
     resolved.keepOnDevice = properties.keepOnDevice;
     resolved.recordVideoFile = properties.recordVideoFile;
     resolved.recordMetadataFile = properties.recordMetadataFile;
+    resolved.ready = true;
 
     const auto outputKeys = [](bool hostNode,
                                bool legacyNode,

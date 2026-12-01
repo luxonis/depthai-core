@@ -69,7 +69,7 @@ On RVC4, one device `RecordVideo` is created per camera. The cameras share `holi
 
 At stop the host downloads the shared recording, writes `record_config.json` and `camera_info.json`, and packs `recording_<local time>.tar.gz`. Video entries stay at the archive root (`CameraCAM_A.mp4` and `.mcap`). Raw frames stay in one directory per camera (`CameraCAM_A/CameraCAM_A_00000000.dai`). IMU data stays in `IMU.mcap` on the host. Hidden marker files are not packed. Older `.tar` recordings remain readable. `ReplayVideo` plays `.dai` files. See `docs/ReplayVideo.md`.
 
-Holistic nodes do not wait for a trigger and do not keep a pre-trigger buffer. Sync and `MessageDemux` stay on the device on RVC4. The demux stays on the host for RVC2 and for the host fallback above.
+Holistic nodes do not wait for a trigger and do not keep a pre-trigger buffer. Sync and `MessageDemux` stay on the device on RVC4. For RVC2, and for the host fallback above, the demux and the raw `RecordVideo` run on the host. `MessageDemux` outputs `Buffer` with descendants, so the fallback calls `setRunOnHost(true)` on that `RecordVideo`.
 
 ## What changed from earlier releases
 

@@ -81,23 +81,54 @@ struct Store {
         }
     }
 
+    // Recording cleanup is an RPC. pipeline.stop() closes the device, and the guard must
+    // not stop that pipeline again or it would close the device just opened for the RPC.
+    ~Store() {
+        try {
+            if(pipeline && pipeline->isRunning()) pipeline->stop();
+            reopenIfClosed(false);
+            if(guard) guard->release();
+        } catch(...) {
+        }
+    }
+
+    void reopenIfClosed(bool skipIfMissing = true) {
+        if(device && !device->isClosed()) return;
+        auto fresh = skipIfMissing ? openRvc4OrSkip() : record_test::openFirst(dai::Platform::RVC4);
+        if(!fresh) return;
+        devLog.rebind(*fresh);
+        if(guard) guard->rebind(*fresh);
+        device = std::move(fresh);
+    }
+
+    void stop() {
+        if(pipeline && pipeline->isRunning()) pipeline->stop();
+        reopenIfClosed();
+    }
+
     dai::Pipeline& begin() {
+        if(pipeline && pipeline->isRunning()) pipeline->stop();
+        reopenIfClosed();
+        if(guard) guard->release();
+        guard.reset();
+        pipeline.reset();
         pipeline = std::make_unique<dai::Pipeline>(device);
         guard = std::make_unique<RecordingGuard>(*device, *pipeline);
         return *pipeline;
     }
 
     void restart() {
-        if(pipeline && pipeline->isRunning()) pipeline->stop();
-        guard.reset();
-        pipeline.reset();
         begin();
     }
 
     dai::Pipeline& replacePipeline() {
         if(pipeline && pipeline->isRunning()) pipeline->stop();
+        if(guard) guard->release();
+        pipeline.reset();
+        reopenIfClosed();
         pipeline = std::make_unique<dai::Pipeline>(device);
         if(guard) {
+            guard->rebind(*device);
             guard->retarget(*pipeline);
         } else {
             guard = std::make_unique<RecordingGuard>(*device, *pipeline);
@@ -286,7 +317,7 @@ std::filesystem::path recordFive(Store& store, const std::string& name, bool set
     CHECK(started->state == dai::RecordStatus::State::STARTED);
     CHECK(started->segment == 0);
     for(int index = 0; index < 5; ++index) sendWrote(raw.frames, store.devLog, index);
-    pipeline.stop();
+    store.stop();
     auto stopped = getStatus(*raw.node);
     REQUIRE(stopped != nullptr);
     checkStopped(*stopped, 0, 5, 0, 4, 0);
@@ -327,7 +358,7 @@ TEST_CASE("VR2 downloaded frames match the sent rows", "[record][device]") {
         sendFrame(raw.frames, frame);
         REQUIRE(store.devLog.waitFor("Record wrote frame " + std::to_string(index), std::chrono::seconds(10)));
     }
-    pipeline.stop();
+    store.stop();
     downloadRecording(*store.device, name, store.dir.path);
     for(int index = 0; index < 5; ++index) {
         auto loaded = loadImg(store.dir.path / name / "cam" / record_test::frameFileName("cam", index));

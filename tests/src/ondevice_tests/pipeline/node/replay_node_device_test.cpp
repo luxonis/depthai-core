@@ -78,12 +78,14 @@ void requireData() {
     if(!replayDataAvailable()) SKIP("needs the generated data");
 }
 
-void requireStart(dai::Pipeline& pipeline, const char* text = nullptr) {
+void requireStart(dai::Pipeline& pipeline, DeviceReplay& fx, const char* text = nullptr) {
     if(text == nullptr) {
         REQUIRE_THROWS(pipeline.start());
     } else {
         REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring(text));
     }
+    // A failed start rolls the device closed. Later cache checks need it open.
+    fx.reopenIfClosed();
 }
 
 Play addPlay(dai::Pipeline& pipeline, const std::filesystem::path& source, bool persistent, Location location = Location::HOST) {
@@ -136,25 +138,25 @@ std::uint64_t directoryBytes(const std::filesystem::path& dir) {
     return sum;
 }
 
-std::string cameraInfoFor(const std::shared_ptr<dai::Device>& device) {
-    if(device->getConnectedCameras().size() < 3) return {};
+std::string cameraInfoFor(DeviceReplay& fx) {
+    if(fx.device->getConnectedCameras().size() < 3) return {};
     static std::string cached;
     if(!cached.empty()) return cached;
     record_test::TempDir scratch;
-    dai::Pipeline pipeline(device);
+    dai::Pipeline recording(fx.device);
     dai::RecordConfig config;
     config.outputDir = scratch.path;
     config.format = dai::RecordFormat::RAW_FRAMES;
     for(const auto socket : {dai::CameraBoardSocket::CAM_A, dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}) {
-        auto camera = pipeline.create<dai::node::Camera>()->build(socket);
+        auto camera = recording.create<dai::node::Camera>()->build(socket);
         auto* output = camera->requestOutput({1280, 720}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 10.f);
         (void)output->createOutputQueue(4, false);
     }
-    pipeline.enableHolisticRecord(config);
-    pipeline.start();
+    recording.enableHolisticRecord(config);
+    recording.start();
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    pipeline.stop();
-    std::regex name("^recording_.*\\.tar$");
+    recording.stop();
+    std::regex name("^recording_.*\\.tar\\.gz$");
     std::filesystem::path tar;
     for(const auto& entry : std::filesystem::directory_iterator(scratch.path)) {
         if(entry.is_regular_file() && std::regex_match(entry.path().filename().string(), name)) tar = entry.path();
@@ -162,6 +164,7 @@ std::string cameraInfoFor(const std::shared_ptr<dai::Device>& device) {
     REQUIRE(!tar.empty());
     const auto bytes = dai::utility::readFileInArchive(tar, "camera_info.json");
     cached.assign(bytes.begin(), bytes.end());
+    fx.reopenIfClosed();
     return cached;
 }
 
@@ -174,7 +177,7 @@ TEST_CASE("VA1 three frames upload one source entry", "[replay][device]") {
     auto play = addPlay(pipeline, dir, true);
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
-    pipeline.stop();
+    fx.stop();
     const auto hash = hashDir(dir);
     CHECK(fx.devLog.count(LineLevel::INFO, "Replay cache upload " + hash) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hash});
@@ -188,7 +191,7 @@ TEST_CASE("VA2 the second run hits the cache", "[replay][device]") {
         auto play = addPlay(pipeline, dir, true);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
-        pipeline.stop();
+        fx.stop();
     }
     auto& pipeline = fx.nextPipeline();
     const auto hash = hashDir(dir);
@@ -207,7 +210,7 @@ TEST_CASE("VA2 the second run hits the cache", "[replay][device]") {
     CHECK(after->lastUseMs > used);
     CHECK(fx.devLog.countSubstring("Replay cache hit " + hash) >= 1);
     CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads);
-    pipeline.stop();
+    fx.stop();
 }
 
 TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
@@ -218,7 +221,7 @@ TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
         auto play = addPlay(pipeline, dir, true);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
-        pipeline.stop();
+        fx.stop();
     }
     const auto first = hashDir(dir);
     auto loaded = record_test::loadImg(dir / "cam_0.dai");
@@ -236,7 +239,7 @@ TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
     CHECK(second != first);
     CHECK(fx.devLog.count(LineLevel::INFO, "Replay cache upload " + second) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>({first, second}));
-    pipeline.stop();
+    fx.stop();
 }
 
 TEST_CASE("VA4 notes.txt changes the directory hash", "[replay][device]") {
@@ -247,7 +250,7 @@ TEST_CASE("VA4 notes.txt changes the directory hash", "[replay][device]") {
         auto play = addPlay(pipeline, dir, true);
         (void)play;
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
     }
     const int uploads = fx.devLog.countSubstring("Replay cache upload");
     std::ofstream(dir / "notes.txt") << "notes";
@@ -257,7 +260,7 @@ TEST_CASE("VA4 notes.txt changes the directory hash", "[replay][device]") {
     pipeline.start();
     CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads + 1);
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
-    pipeline.stop();
+    fx.stop();
 }
 
 TEST_CASE("VA5 a dot file does not change the hash", "[replay][device]") {
@@ -268,7 +271,7 @@ TEST_CASE("VA5 a dot file does not change the hash", "[replay][device]") {
         auto play = addPlay(pipeline, dir, true);
         (void)play;
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
     }
     const auto hash = hashDir(dir);
     const int uploads = fx.devLog.countSubstring("Replay cache upload");
@@ -279,7 +282,7 @@ TEST_CASE("VA5 a dot file does not change the hash", "[replay][device]") {
     pipeline.start();
     CHECK(fx.devLog.countSubstring("Replay cache hit " + hash) >= 1);
     CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads);
-    pipeline.stop();
+    fx.stop();
 }
 
 TEST_CASE("VA6 a tar hash differs from the directory hash", "[replay][device]") {
@@ -290,7 +293,7 @@ TEST_CASE("VA6 a tar hash differs from the directory hash", "[replay][device]") 
     auto play = addPlay(pipeline, tar, true);
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
-    pipeline.stop();
+    fx.stop();
     const auto hash = hashFile(tar);
     CHECK(hash != hashDir(dir));
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hash});
@@ -306,7 +309,7 @@ TEST_CASE("VA7 video plus metadata uses the combined hash", "[replay][device]") 
     auto play = addPlay(pipeline, video, true);
     setMetadataFile(*play.node, meta);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     const auto hash = hashFileAndMetadata(video, meta);
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hash});
 }
@@ -320,7 +323,7 @@ TEST_CASE("VA8 two nodes upload one source", "[replay][device]") {
     pipeline.start();
     CHECK(takeFrames(first.out, 3).size() == 3);
     CHECK(takeFrames(second.out, 3).size() == 3);
-    pipeline.stop();
+    fx.stop();
     CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
@@ -333,7 +336,7 @@ TEST_CASE("VA9 predecode keeps a source and a decoded entry", "[replay][device]"
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
     REQUIRE(fx.devLog.waitFor("100/100", std::chrono::seconds(60)));
-    pipeline.stop();
+    fx.stop();
     const auto hash = hashDir(dir);
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(countKind(info, CacheKind::SOURCE) == 1);
@@ -359,7 +362,7 @@ TEST_CASE("VA10 two output types keep two decoded entries", "[replay][device]") 
     auto colorFrames = takeFrames(color.out, 3);
     CHECK(grayFrames[0]->getType() == dai::ImgFrame::Type::GRAY8);
     CHECK(colorFrames[0]->getType() == dai::ImgFrame::Type::NV12);
-    pipeline.stop();
+    fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(countKind(info, CacheKind::SOURCE) == 1);
     CHECK(countKind(info, CacheKind::DECODED) == 2);
@@ -383,7 +386,7 @@ TEST_CASE("VA11 sibling directories stay separate cache entries", "[replay][devi
     auto framesA = takeFrames(nodeA.out, 3);
     CHECK(std::fabs(meanY(*framesC[0]) - 50.0) <= 1.0);
     CHECK(framesA.size() == 3);
-    pipeline.stop();
+    fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(countKind(info, CacheKind::SOURCE) == 2);
     CHECK(countKind(info, CacheKind::DECODED) == 2);
@@ -404,7 +407,7 @@ TEST_CASE("VA12 three directories evict down to the two that fit", "[replay][dev
         auto play = addPlay(pipeline, order[step], true);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
-        pipeline.stop();
+        fx.stop();
         CHECK(sourceHashes(fx.device) == expected[step]);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         fx.pipeline->stop();
@@ -423,7 +426,7 @@ TEST_CASE("VA13 a one megabyte limit names the size of C", "[replay][device]") {
         auto& pipeline = fx.begin();
         auto play = addPlay(pipeline, dir, true);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -432,7 +435,7 @@ TEST_CASE("VA13 a one megabyte limit names the size of C", "[replay][device]") {
     const auto kept = sourceHashes(fx.device);
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dirC, true);
-    requireStart(pipeline, std::to_string(directoryBytes(dirC)).c_str());
+    requireStart(pipeline, fx, std::to_string(directoryBytes(dirC)).c_str());
     CHECK(sourceHashes(fx.device) == kept);
     CHECK(kept == std::set<std::string>({hashDir(dirA), hashDir(dirB)}));
 }
@@ -448,7 +451,7 @@ TEST_CASE("VA14 two nodes evict B and keep A with C", "[replay][device]") {
         auto playA = addPlay(pipeline, dirA, true);
         auto playB = addPlay(pipeline, dirB, true);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
@@ -458,7 +461,7 @@ TEST_CASE("VA14 two nodes evict B and keep A with C", "[replay][device]") {
     (void)playA;
     (void)playC;
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     CHECK(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA), hashDir(dirC)}));
 }
 
@@ -473,7 +476,7 @@ TEST_CASE("VA15 predecode of C evicts A and B", "[replay][device]") {
         addPlay(pipeline, dirA, true);
         addPlay(pipeline, dirB, true);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
@@ -481,7 +484,7 @@ TEST_CASE("VA15 predecode of C evicts A and B", "[replay][device]") {
     auto play = addPlay(pipeline, dirC, true);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(countKind(info, CacheKind::SOURCE) == 1);
     CHECK(countKind(info, CacheKind::DECODED) == 1);
@@ -499,7 +502,7 @@ TEST_CASE("VA16 a stream run drops the decoded unit", "[replay][device]") {
         auto play = addPlay(pipeline, dirC, true);
         setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
@@ -507,7 +510,7 @@ TEST_CASE("VA16 a stream run drops the decoded unit", "[replay][device]") {
     auto play = addPlay(pipeline, dirA, true);
     setDecodeMode(*play.node, DecodeMode::STREAM);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hashDir(dirA)});
     CHECK(countKind(info, CacheKind::DECODED) == 0);
@@ -524,14 +527,14 @@ TEST_CASE("VA17 the larger entry at the same time is evicted first", "[replay][d
         addPlay(pipeline, dirA, true);
         addPlay(pipeline, dirB, true);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dirC, true);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     CHECK(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA), hashDir(dirC)}));
 }
 
@@ -557,7 +560,7 @@ TEST_CASE("VA19 lowering the limit does not evict by itself", "[replay][device]"
     addPlay(pipeline, dirA, true);
     addPlay(pipeline, dirB, true);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     setReplayCacheLimit(*fx.device, 1000000);
     CHECK(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA), hashDir(dirB)}));
 }
@@ -570,7 +573,7 @@ TEST_CASE("VA20 clear removes the uploaded entry", "[replay][device]") {
     (void)play;
     pipeline.start();
     REQUIRE_FALSE(getReplayCacheInfo(*fx.device).entries.empty());
-    pipeline.stop();
+    fx.stop();
     fx.reopenIfClosed();
     REQUIRE_FALSE(getReplayCacheInfo(*fx.device).entries.empty());
     clearReplayCache(*fx.device);
@@ -590,7 +593,7 @@ TEST_CASE("VA21 an entry in use survives clear", "[replay][device]") {
     CHECK(live->inUse);
     clearReplayCache(*fx.device);
     CHECK(entryWith(getReplayCacheInfo(*fx.device), CacheKind::SOURCE, hashDir(dir)) != nullptr);
-    pipeline.stop();
+    fx.stop();
 }
 
 TEST_CASE("VA22 stopping an upload returns an error and no entry", "[replay][device]") {
@@ -609,7 +612,7 @@ TEST_CASE("VA22 stopping an upload returns an error and no entry", "[replay][dev
         }
     });
     const bool saw = fx.devLog.waitFor("Replay upload", std::chrono::seconds(30));
-    pipeline.stop();
+    fx.stop();
     worker.join();
     if(!saw || returned) SKIP("start was too fast");
     REQUIRE(error != nullptr);
@@ -640,7 +643,7 @@ TEST_CASE("VA24 duplicate names error before upload", "[replay][device]") {
     const auto dir = fx.dir.path / "src";
     makeDaiDir(dir, 64, 48, {1, 2}, {100, 200}, {}, {"cam_1.dai", "cam_01.dai"});
     auto play = addPlay(pipeline, dir, true);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
     CHECK(fx.devLog.countSubstring("upload") == 0);
 }
 
@@ -651,7 +654,7 @@ TEST_CASE("VA25 a bad dai stays cached after the upload", "[replay][device]") {
     std::filesystem::create_directories(dir);
     replay_test::makeDaiOther(dir / "cam_0.dai", replay_test::OtherKind::IMU);
     auto play = addPlay(pipeline, dir, true);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
     CHECK(fx.devLog.countSubstring("Replay cache upload") >= 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
@@ -666,7 +669,7 @@ TEST_CASE("VA26 an exact byte limit starts and one byte less does not", "[replay
         auto play = addPlay(pipeline, dir, true);
         pipeline.start();
         CHECK(pipeline.isRunning());
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
@@ -674,13 +677,13 @@ TEST_CASE("VA26 an exact byte limit starts and one byte less does not", "[replay
     setReplayCacheLimit(*fx.device, bytes - 1);
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, true);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
 }
 
 TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     DeviceReplay fx;
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
-    const auto devicePath = makeDeviceSource(fx.device, dir);
+    const auto devicePath = makeDeviceSource(fx, dir);
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
     pipeline.start();
@@ -688,7 +691,7 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     CHECK(frames.size() == 3);
     CHECK(frames[0]->getSequenceNum() == 0);
     CHECK(frames[2]->getSequenceNum() == 2);
-    pipeline.stop();
+    fx.stop();
     CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 0);
     CHECK(fx.devLog.countSubstring("upload") == 0);
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
@@ -697,7 +700,7 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
 TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     DeviceReplay fx;
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
-    const auto devicePath = makeDeviceSource(fx.device, dir);
+    const auto devicePath = makeDeviceSource(fx, dir);
     std::string hash;
     {
         auto& pipeline = fx.begin();
@@ -705,7 +708,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
         setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
-        pipeline.stop();
+        fx.stop();
         const auto info = getReplayCacheInfo(*fx.device);
         CHECK(countKind(info, CacheKind::SOURCE) == 0);
         CHECK(countKind(info, CacheKind::DECODED) == 1);
@@ -718,7 +721,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
     CHECK(countKind(info, CacheKind::DECODED) == 1);
     CHECK(countKind(info, CacheKind::SOURCE) == 0);
@@ -731,14 +734,14 @@ TEST_CASE("VA29 a missing device directory errors at start", "[replay][device]")
     DeviceReplay fx;
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, "/data/depthai/no_such_dir", true, Location::DEVICE);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
 }
 
 TEST_CASE("VA30 a relative device source errors at start", "[replay][device]") {
     DeviceReplay fx;
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, "depthai/relative", true, Location::DEVICE);
-    requireStart(pipeline);
+    requireStart(pipeline, fx);
 }
 
 TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]") {
@@ -759,7 +762,7 @@ TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]")
     const auto* live = entryWith(during, CacheKind::SOURCE, hashDir(dir));
     REQUIRE(live != nullptr);
     CHECK(live->inUse);
-    pipeline.stop();
+    fx.stop();
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
     CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
 }
@@ -775,7 +778,7 @@ TEST_CASE("VA33 a non-persistent predecode drops both entries", "[replay][device
     const auto during = getReplayCacheInfo(*fx.device);
     CHECK(countKind(during, CacheKind::SOURCE) == 1);
     CHECK(countKind(during, CacheKind::DECODED) == 1);
-    pipeline.stop();
+    fx.stop();
     CHECK(getReplayCacheInfo(*fx.device).entries.empty());
 }
 
@@ -786,14 +789,14 @@ TEST_CASE("VA34 a later non-persistent run keeps the persistent entry", "[replay
         auto& pipeline = fx.begin();
         auto play = addPlay(pipeline, dir, true);
         pipeline.start();
-        pipeline.stop();
+        fx.stop();
         fx.recordings.reset();
         fx.pipeline.reset();
     }
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, false);
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     CHECK(fx.devLog.countSubstring("Replay cache hit") >= 1);
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
 }
@@ -807,7 +810,7 @@ TEST_CASE("VA35 one persistent node keeps the shared entry", "[replay][device]")
     (void)kept;
     (void)transient;
     pipeline.start();
-    pipeline.stop();
+    fx.stop();
     CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
@@ -822,33 +825,20 @@ TEST_CASE("VA36 an error with a non-persistent upload drops the entry", "[replay
     setDecodeMode(*play.node, DecodeMode::STREAM);
     pipeline.start();
     CHECK(record_test::waitUntil([&] { return !pipeline.isRunning(); }, std::chrono::seconds(15)));
+    fx.reopenIfClosed();
     CHECK(getReplayCacheInfo(*fx.device).entries.empty());
 }
 
-TEST_CASE("VA31 a source that is still recording errors at start", "[replay][device]") {
+TEST_CASE("VA31 device replay does not upload an open host recording", "[replay][device]") {
     DeviceReplay fx;
-    const auto name = record_test::uniqueName("VA31");
-    std::string devicePath;
-    {
-        dai::Pipeline recording(fx.device);
-        auto record = recording.create<dai::node::RecordVideo>();
-        record_test::setFormat(*record, record_test::Format::RAW_FRAMES);
-        record_test::setRecordingName(*record, name);
-        record_test::setOutputDirectory(*record, fx.dir.path);
-        record_test::setStreamName(*record, "cam");
-        record_test::setTransferToHost(*record, false);
-        record_test::setKeepOnDevice(*record, true);
-        auto input = record->input.createInputQueue();
-        recording.start();
-        record_test::sendFrame(input, record_test::makeImg(64, 48, 0));
-        REQUIRE(fx.devLog.waitFor("Record wrote frame 0", std::chrono::seconds(10)));
-        devicePath = record_test::getStatus(*record)->path + "/cam";
-        auto& pipeline = fx.begin();
-        auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
-        requireStart(pipeline);
-        recording.stop();
-    }
-    deleteRecording(*fx.device, name);
+    const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
+    std::ofstream(dir / ".dai_closed_cam") << "open";
+    auto& pipeline = fx.begin();
+    auto play = addPlay(pipeline, dir, true);
+    (void)play;
+    requireStart(pipeline, fx, "recording is still open");
+    CHECK(fx.devLog.countSubstring("Replay cache upload") == 0);
+    CHECK(getReplayCacheInfo(*fx.device).entries.empty());
 }
 
 #include "replay_node_device_catalog.inc"

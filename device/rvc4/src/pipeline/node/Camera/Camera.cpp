@@ -1634,27 +1634,28 @@ void Camera::run() {
                 std::shared_ptr<CameraControl> pControl;
                 bool timedOut{false};
                 pControl = inputControl.get<CameraControl>(std::chrono::milliseconds(200), timedOut);
-                if(!timedOut) {
-                    auto control = *pControl;  // get raw
-                    std::lock_guard lock(tofExposureMutex);
-                    if(control.getCommand(CameraControl::Command::AE_MANUAL)) tofExposureEnabled = false;
-                    if(control.getCommand(CameraControl::Command::AE_AUTO)) {
-                        tofExposureEnabled = true;
-                        warnIfToFAutoExposureUnavailable();
-                    }
-                    if(control.getCommand(CameraControl::Command::AE_LOCK)) tofExposureLocked = control.aeLockMode;
-                    if(control.getCommand(CameraControl::Command::AE_TARGET_FPS_RANGE)) {
-                        tofExposureLimitUs = control.aeMaxExposureTimeUs > 0 ? std::make_optional(control.aeMaxExposureTimeUs) : std::nullopt;
-                    }
-                    cameraSensor->applyCameraControl(control);
+                if(timedOut) continue;
+
+                auto control = *pControl;  // get raw
+                std::lock_guard lock(tofExposureMutex);
+                if(control.getCommand(CameraControl::Command::AE_MANUAL)) tofExposureEnabled = false;
+                if(control.getCommand(CameraControl::Command::AE_AUTO)) {
+                    tofExposureEnabled = true;
+                    warnIfToFAutoExposureUnavailable();
                 }
+                if(control.getCommand(CameraControl::Command::AE_LOCK)) tofExposureLocked = control.aeLockMode;
+                if(control.getCommand(CameraControl::Command::AE_TARGET_FPS_RANGE)) {
+                    tofExposureLimitUs = control.aeMaxExposureTimeUs > 0 ? std::make_optional(control.aeMaxExposureTimeUs) : std::nullopt;
+                }
+                cameraSensor->applyCameraControl(control);
             } else {
                 this->pipelineEventDispatcher->pingMainLoopEvent();
                 auto tAbsoluteBeginning = std::chrono::steady_clock::now();
                 std::shared_ptr<dai::ImgFrame> frame = nullptr;
                 {
                     auto blockEvent = this->inputBlockEvent();
-                    frame = mockIsp.get<dai::ImgFrame>();
+                    frame = mockIsp.get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
+                    if(timedOut) continue;
                 }
                 auto tGotInput = std::chrono::steady_clock::now();
                 DAI_CHECK(frame != nullptr, "Received message is not ImgFrame");

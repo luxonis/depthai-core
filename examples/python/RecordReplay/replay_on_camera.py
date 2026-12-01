@@ -20,7 +20,7 @@ with dai.Pipeline() as pipeline:
     queue = output.createOutputQueue()
 
     pipeline.start()
-    while pipeline.isRunning():
+    while pipeline.isRunning() and replay.isRunning():
         frame = queue.get()
         print(f"{frame.getWidth()}x{frame.getHeight()} sequence {frame.getSequenceNum()}")
         if frame.getSequenceNum() >= 30:

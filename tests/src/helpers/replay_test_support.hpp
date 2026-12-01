@@ -196,6 +196,10 @@ class CacheGuard {
     void rebind(dai::Device& next) {
         device = &next;
     }
+    // Clear the raw pipeline pointer before that pipeline is destroyed.
+    void unwatch() {
+        watched = nullptr;
+    }
     ~CacheGuard() {
         try {
             if(watched != nullptr && watched->isRunning()) watched->stop();
@@ -328,42 +332,61 @@ struct DeviceReplay {
           devLog(*device, dai::LogLevel::DEBUG),
           cache(*device) {}
 
+    // Cache and recording cleanup are RPCs. pipeline.stop() closes the device, and a
+    // guard that stops the pipeline again would close the device just opened for them.
+    ~DeviceReplay() {
+        try {
+            // Tests can reset the pipeline first. Drop the raw pointer before any call that can throw.
+            cache.unwatch();
+            if(pipeline && pipeline->isRunning()) pipeline->stop();
+            reopenIfClosed(false);
+            if(recordings) recordings->release();
+        } catch(...) {
+        }
+    }
+
+    // pipeline.stop() closes the device. Open it again before the next RPC or Pipeline.
+    void reopenIfClosed(bool skipIfMissing = true) {
+        if(device && !device->isClosed()) return;
+        auto fresh = skipIfMissing ? record_test::openRvc4OrSkip() : record_test::openFirst(dai::Platform::RVC4);
+        if(!fresh) return;
+        devLog.rebind(*fresh);
+        cache.rebind(*fresh);
+        if(recordings) recordings->rebind(*fresh);
+        device = std::move(fresh);
+    }
+
+    void stop() {
+        if(pipeline && pipeline->isRunning()) pipeline->stop();
+        reopenIfClosed();
+    }
+
     dai::Pipeline& begin() {
+        if(pipeline && pipeline->isRunning()) pipeline->stop();
+        reopenIfClosed();
+        if(recordings) recordings->release();
+        recordings.reset();
+        cache.unwatch();
+        pipeline.reset();
         pipeline = std::make_unique<dai::Pipeline>(device);
         cache.watch(*pipeline);
         recordings = std::make_unique<RecordingGuard>(*device, *pipeline);
         return *pipeline;
     }
 
-    // pipeline.stop() closes the device. A second Pipeline needs the device open again.
-    void reopenIfClosed() {
-        if(device && !device->isClosed()) return;
-        auto fresh = record_test::openRvc4OrSkip();
-        devLog.rebind(*fresh);
-        cache.rebind(*fresh);
-        device = std::move(fresh);
-    }
-
     dai::Pipeline& nextPipeline() {
-        if(recordings) {
-            recordings->release();
-            recordings.reset();
-        }
-        if(pipeline && pipeline->isRunning()) pipeline->stop();
-        pipeline.reset();
-        reopenIfClosed();
         return begin();
     }
 };
 
-inline std::string makeDeviceSource(const std::shared_ptr<dai::Device>& device, const std::filesystem::path& hostDaiDir) {
+inline std::string makeDeviceSource(DeviceReplay& fx, const std::filesystem::path& hostDaiDir) {
     int count = 0;
     for(const auto& entry : std::filesystem::directory_iterator(hostDaiDir)) {
         if(entry.is_regular_file() && entry.path().extension() == ".dai") ++count;
     }
     const auto name = record_test::uniqueName("src");
-    dai::Pipeline pipeline(device);
-    record_test::DeviceLogCapture log(*device, dai::LogLevel::DEBUG);
+    dai::Pipeline pipeline(fx.device);
+    record_test::DeviceLogCapture log(*fx.device, dai::LogLevel::DEBUG);
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     setSource(*replay, hostDaiDir);
     setFast(*replay);
@@ -384,6 +407,7 @@ inline std::string makeDeviceSource(const std::shared_ptr<dai::Device>& device, 
     REQUIRE(done != nullptr);
     const auto path = done->path;
     pipeline.stop();
+    fx.reopenIfClosed();
     return path + "/cam";
 }
 

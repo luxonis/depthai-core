@@ -110,6 +110,38 @@ TEST_CASE("Device replay completion releases run", "[replay][completion][rvc4]")
     requireCompleted(pipeline, device, completion, std::chrono::steady_clock::now() + 5s);
 }
 
+TEST_CASE("Device replay isRunning is true while the pipeline runs", "[replay][completion][rvc4]") {
+    const bool metadata = GENERATE(false, true);
+    auto device = openRvc4();
+    if(!device) SKIP("No RVC4 connected");
+    replaytest::Directory files;
+    const auto source = writeSource(files.path, metadata, 3);
+    dai::Pipeline pipeline(device);
+    std::shared_ptr<dai::ThreadedNode> replayNode;
+    std::shared_ptr<dai::MessageQueue> queue;
+    if(metadata) {
+        auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
+        replay->setReplayFile(source).setRunOnHost(false).setLoop(true).setFps(10);
+        queue = replay->out.createOutputQueue(8, false);
+        replayNode = replay;
+    } else {
+        auto replay = pipeline.create<dai::node::ReplayVideo>();
+        replay->setSource(source).setRunOnHost(false).setLoop(true).setFps(10);
+        queue = replay->out.createOutputQueue(8, false);
+        replayNode = replay;
+    }
+    CHECK_FALSE(replayNode->isRunning());
+    pipeline.start();
+    CHECK(replayNode->isRunning());
+    bool timeout = false;
+    REQUIRE(queue->get<dai::ImgFrame>(3s, timeout));
+    REQUIRE_FALSE(timeout);
+    CHECK(replayNode->isRunning());
+    pipeline.stop();
+    pipeline.wait();
+    CHECK_FALSE(replayNode->isRunning());
+}
+
 TEST_CASE("Device replay honors loop and stop-at-end policies", "[replay][completion][rvc4]") {
     const bool metadata = GENERATE(false, true);
     const bool loop = GENERATE(false, true);

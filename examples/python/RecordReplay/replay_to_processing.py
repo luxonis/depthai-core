@@ -28,11 +28,8 @@ with dai.Pipeline(False) as pipeline:
     queue = manip.out.createOutputQueue()
 
     pipeline.start()
-    while pipeline.isRunning():
-        try:
-            frame = queue.tryGet()
-            if frame is None:
-                continue
-            print(f"{frame.getWidth()}x{frame.getHeight()} sequence {frame.getSequenceNum()}")
-        except dai.MessageQueue.QueueException:
-            print("Pipeline stopped by replay node")
+    while pipeline.isRunning() and replay.isRunning():
+        frame = queue.tryGet()
+        if frame is None:
+            continue
+        print(f"{frame.getWidth()}x{frame.getHeight()} sequence {frame.getSequenceNum()}")

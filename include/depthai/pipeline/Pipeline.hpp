@@ -88,6 +88,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     void waitForRecordNodes();
     /// Join host replay threads, then drop cache holds created by this start.
     void waitForReplayNodes();
+    /// Host stand-in for a replay node whose thread runs in the device process.
+    /// The device object sets ThreadedNode::running itself. This updates the host object.
+    void mirrorDeviceReplayRunning(bool active);
     /// Copy device recordings to the host while the device is still connected.
     void transferRecordings();
     std::string defaultDeviceId;

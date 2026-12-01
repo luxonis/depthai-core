@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
         auto queue = output->createOutputQueue();
 
         pipeline.start();
-        while(pipeline.isRunning()) {
+        while(pipeline.isRunning() && replay->isRunning()) {
             auto frame = queue->get<dai::ImgFrame>();
             if(frame == nullptr) break;
             std::cout << frame->getWidth() << "x" << frame->getHeight() << " sequence " << frame->getSequenceNum() << "\n";

@@ -61,7 +61,7 @@ TEST_CASE("VD1 predecode loop stays at 60 fps", "[replay][perf]") {
     DeviceReplay fx;
     const auto host = fx.dir.path / "src";
     makeDaiDir(host, 4000, 3000, rangeSeq(100), rangeTs(100));
-    const auto devicePath = makeDeviceSource(fx.device, host);
+    const auto devicePath = makeDeviceSource(fx, host);
     auto& pipeline = fx.begin();
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);

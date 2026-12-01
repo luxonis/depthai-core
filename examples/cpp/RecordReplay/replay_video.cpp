@@ -44,14 +44,9 @@ int main(int argc, char** argv) {
         auto videoOut = replay->out.createOutputQueue();
 
         pipeline.start();
-        while(pipeline.isRunning()) {
+        while(pipeline.isRunning() && replay->isRunning()) {
             std::shared_ptr<dai::ImgFrame> outFrame;
-            try {
-                outFrame = videoOut->get<dai::ImgFrame>();
-            } catch(const dai::MessageQueue::QueueException&) {
-                // Replay stopped the pipeline.
-                break;
-            }
+            outFrame = videoOut->get<dai::ImgFrame>();
             if(outFrame == nullptr) break;
             cv::imshow("video", outFrame->getCvFrame());
             if(cv::waitKey(1) == 'q') {

@@ -1959,6 +1959,10 @@ void PipelineImpl::start() {
         onDeviceStateChanged(device.get(), DeviceState::FAILED);
     }
 
+    // Device replay keeps its own running flag in the device process. Reflect it here
+    // before host nodes start, so ReplayVideo::isRunning() is already true.
+    mirrorDeviceReplayRunning(true);
+
     // Starts pipeline, go through all nodes and start them
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
@@ -1994,6 +1998,25 @@ void PipelineImpl::start() {
         }
     }
     startDevicePipelineMonitor();
+}
+
+void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
+    // The device process starts replay with ThreadedNode::start(), which sets running.
+    // The host object is not started, because runOnHost() is false there.
+    if(!buildingOnHost) return;
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) continue;
+        const bool replay =
+            std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr;
+        if(!replay) continue;
+        auto threaded = std::dynamic_pointer_cast<ThreadedNode>(node);
+        if(threaded == nullptr) continue;
+        threaded->running = active;
+    }
+#else
+    (void)active;
+#endif
 }
 
 void PipelineImpl::startDevicePipelineMonitor() {
@@ -2449,6 +2472,10 @@ void PipelineImpl::stop() {
 
     // Wake transports parked waiting for reconnection before joining them.
     disconnectXLinkHosts();
+
+    // Clear the host mirror before host nodes stop. The device thread clears its own
+    // flag from ThreadedNode::stop() when the device pipeline shuts down.
+    mirrorDeviceReplayRunning(false);
 
     // Stops the pipeline execution. A node that fails to stop is logged and skipped: the other nodes,
     // the queues and the devices below must still be stopped, or run() and wait() never return

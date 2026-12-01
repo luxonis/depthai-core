@@ -318,6 +318,10 @@ bool setupHolisticRecord(Pipeline pipeline,
                 if(useLegacyLayout) {
                     recordNode->setRecordMetadataFile(std::filesystem::path(filePath).concat(".mcap"));
                     recordNode->setRecordVideoFile(std::filesystem::path(filePath).concat(encode ? ".mp4" : ".avi"));
+                    // MessageDemux advertises Buffer with descendants, so a legacy raw
+                    // writer would stay on the device and reject the ImgFrame. The AVI
+                    // writer has to run on the host.
+                    if(hostVideoFallback) recordNode->setRunOnHost(true);
                 } else {
                     recordNode->setFormat(recordConfig.format);
                     recordNode->setRecordingName(sharedRecordingName);

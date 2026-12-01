@@ -26,12 +26,8 @@ with dai.Pipeline() as pipeline:
     videoOut = replay.out.createOutputQueue()
 
     pipeline.start()
-    while pipeline.isRunning():
-        try:
-            outFrame : dai.ImgFrame = videoOut.get()
-        except dai.MessageQueue.QueueException:
-            # Replay stopped the pipeline
-            break
+    while pipeline.isRunning() and replay.isRunning():
+        outFrame : dai.ImgFrame = videoOut.get()
         outFrameCv = outFrame.getCvFrame()
         cv2.imshow("video", outFrameCv)
         if cv2.waitKey(1) == ord('q'):
