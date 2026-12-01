@@ -167,7 +167,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         return *error;
     }
     const auto& request = std::get<GpioPlan>(plan);
-    const std::string label = name.substr(linePrefix.size());
+    const std::string label = *connectorLabel(name);
     const std::string pin = "pin " + label;
     auto chip = findChip(request.line.chip);
     if(!chip) {

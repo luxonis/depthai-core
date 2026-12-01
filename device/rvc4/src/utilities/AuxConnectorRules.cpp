@@ -10,6 +10,8 @@ namespace aux {
 
 namespace {
 
+const std::string linePrefix = "aux-";
+
 bool hasFunction(const Pin& pin, uint32_t function) {
     return std::find(pin.functions.begin(), pin.functions.end(), function) != pin.functions.end();
 }
@@ -58,6 +60,13 @@ std::string nameOf(const std::map<uint32_t, std::string>& names, uint32_t id) {
 
 }  // namespace
 
+std::optional<std::string> connectorLabel(const std::string& name) {
+    if(name.size() <= linePrefix.size() || name.compare(0, linePrefix.size(), linePrefix) != 0) {
+        return std::nullopt;
+    }
+    return name.substr(linePrefix.size());
+}
+
 std::optional<Pin> findPinWithFunction(const std::vector<Pin>& pins, uint32_t function) {
     auto pin = std::find_if(pins.begin(), pins.end(), [function](const Pin& candidate) { return hasFunction(candidate, function); });
     if(pin == pins.end()) {
@@ -71,8 +80,8 @@ std::optional<std::string> connectorHintForTlmm(int tlmm, const std::string& con
     if(consumer == "aux-connector") {
         return tlmmName + " is a control line of the aux connector";
     }
-    if(consumer.size() > linePrefix.size() && consumer.compare(0, linePrefix.size(), linePrefix) == 0) {
-        return tlmmName + " is connector pin " + consumer.substr(linePrefix.size()) + ", use GPIO.setup(\"" + consumer + "\")";
+    if(auto label = connectorLabel(consumer)) {
+        return tlmmName + " is connector pin " + *label + ", use GPIO.setup(\"" + consumer + "\")";
     }
     return std::nullopt;
 }
@@ -90,7 +99,7 @@ std::string gpioSetupError(const std::string& name, const std::string& reason) {
 }
 
 std::optional<std::string> checkGpioRequest(const std::string& name, gpio::Bias bias) {
-    if(name.size() <= linePrefix.size() || name.compare(0, linePrefix.size(), linePrefix) != 0) {
+    if(!connectorLabel(name)) {
         return gpioSetupError(name, "a connector pin is named \"aux-<label>\", such as \"aux-1\"");
     }
     if(bias == gpio::Bias::PullDown) {
@@ -104,7 +113,7 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias
         return *error;
     }
     auto refuse = [&name](const std::string& reason) { return gpioSetupError(name, reason); };
-    const std::string label = name.substr(linePrefix.size());
+    const std::string label = *connectorLabel(name);
     if(const int* err = std::get_if<int>(&connector)) {
         return refuse(*err == ENOENT ? "this device has no aux connector driver" : "cannot read /dev/aux-connector: " + std::string(std::strerror(*err)));
     }

@@ -98,7 +98,7 @@ std::optional<std::filesystem::path> findChip(const std::string& label);
 
 std::string lineConsumer(const std::filesystem::path& chip, uint32_t offset);
 
-inline const std::string linePrefix = "aux-";
+std::optional<std::string> connectorLabel(const std::string& name);
 
 std::optional<std::string> connectorHintForTlmm(int tlmm, const std::string& consumer);
 
