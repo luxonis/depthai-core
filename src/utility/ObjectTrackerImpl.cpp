@@ -107,7 +107,7 @@ class OCSTracker::State {
         void predict();
         void update(const Eigen::VectorXf& z_);
         void freeze();
-        void unfreeze();
+        void unfreeze(const Eigen::VectorXf& observation);
         KalmanFilterNew& operator=(const KalmanFilterNew&) = delete;
 
        public:
@@ -134,9 +134,10 @@ class OCSTracker::State {
         Eigen::MatrixXf P_prior;
         Eigen::VectorXf x_post;
         Eigen::MatrixXf P_post;
-        std::vector<Eigen::VectorXf> history_obs;
+        // Reconstruction needs only the real measurement saved by freeze() and
+        // this loss interval, never the history of the track before that loss.
+        std::uint64_t missedObservations = 0;
         bool observed = false;
-        std::vector<Eigen::VectorXf> new_history;  // Used to create a virtual trajectory.
 
         struct Data {
             Eigen::VectorXf x;
@@ -157,7 +158,6 @@ class OCSTracker::State {
             Eigen::MatrixXf P_prior;
             Eigen::VectorXf x_post;
             Eigen::MatrixXf P_post;
-            std::vector<Eigen::VectorXf> history_obs;
             bool observed = false;
             bool IsInitialized = false;  // True when the data was saved due to freezing
         };
@@ -176,7 +176,7 @@ class OCSTracker::State {
     };
     class KalmanBoxTracker {
        public:
-        KalmanBoxTracker(){};
+        KalmanBoxTracker() {};
         KalmanBoxTracker(Eigen::VectorXf bbox_, int cls_, const Point3f& spatialPoint_, int delta_t_ = 3);
         void update(Eigen::Matrix<float, 5, 1>* bbox_, int cls_, const Point3f* spatialPoint_);
         void update_spatial_model_dt(float dtSeconds);
@@ -188,7 +188,6 @@ class OCSTracker::State {
         std::shared_ptr<KalmanFilterNew> kf;
         std::shared_ptr<KalmanFilterNew> kf_spatial;
         int time_since_update;
-        std::vector<Eigen::VectorXf> history;  //  [4,1]
         int hits;
         int hit_streak;
         int age = 0;
@@ -196,7 +195,6 @@ class OCSTracker::State {
         int cls;
         Eigen::RowVectorXf last_observation = Eigen::RowVectorXf::Zero(5);
         std::map<int, Eigen::VectorXf> observations;
-        std::vector<Eigen::VectorXf> history_observations;
         Eigen::RowVectorXf velocity = Eigen::RowVectorXf::Zero(2);   // [2,1]
         Eigen::Vector3f spatial_velocity = Eigen::Vector3f::Zero();  // [vx,vy,vz]
         SpatialPosition spatial_observation;
@@ -389,7 +387,6 @@ OCSTracker::State::KalmanBoxTracker::KalmanBoxTracker(Eigen::VectorXf bbox_, int
     update_spatial_model_dt(kDefaultFrameDtSec);
 
     time_since_update = 0;
-    history.clear();
     hits = 0;
     hit_streak = 0;
     age = 0;
@@ -397,7 +394,6 @@ OCSTracker::State::KalmanBoxTracker::KalmanBoxTracker(Eigen::VectorXf bbox_, int
     cls = cls_;
     last_observation.fill(-1);
     observations.clear();
-    history_observations.clear();
     velocity.fill(0);
     spatial_observation = SpatialPosition(spatialPoint_);
     spatial_prediction = spatial_observation;
@@ -457,9 +453,7 @@ void OCSTracker::State::KalmanBoxTracker::update(Eigen::Matrix<float, 5, 1>* bbo
         }
         last_observation = *bbox_;
         observations[age] = *bbox_;
-        history_observations.push_back(*bbox_);
         time_since_update = 0;
-        history.clear();
         hits += 1;
         hit_streak += 1;
         Eigen::VectorXf tmp = convert_bbox_to_z(*bbox_);
@@ -1185,7 +1179,6 @@ Eigen::RowVectorXf OCSTracker::State::KalmanBoxTracker::predict() {
     time_since_update += 1;
 
     auto vec_out = convert_x_to_bbox(kf->x);
-    history.push_back(vec_out);
     return vec_out;
 }
 Eigen::VectorXf OCSTracker::State::KalmanBoxTracker::get_state() {
@@ -1223,12 +1216,10 @@ void OCSTracker::State::KalmanFilterNew::predict() {
     P_prior = P;
 }
 void OCSTracker::State::KalmanFilterNew::update(const Eigen::VectorXf& z_) {
-    if(filterType == FilterType::boxFilter) {
-        history_obs.push_back(z_);
-    }
     if(z_.size() == 0) {
         if(true == observed) freeze();
         observed = false;
+        if(filterType == FilterType::boxFilter) ++missedObservations;
 
         z = Eigen::VectorXf::Zero(dim_z, 1);
         x_post = x;
@@ -1237,8 +1228,9 @@ void OCSTracker::State::KalmanFilterNew::update(const Eigen::VectorXf& z_) {
         return;
     }
 
-    if(false == observed) unfreeze();
+    if(false == observed) unfreeze(z_);
     observed = true;
+    missedObservations = 0;
 
     y.noalias() = z_ - H * x;
 
@@ -1279,12 +1271,10 @@ void OCSTracker::State::KalmanFilterNew::freeze() {
     attr_saved.P_prior = P_prior;
     attr_saved.x_post = x_post;
     attr_saved.P_post = P_post;
-    attr_saved.history_obs = history_obs;
 }
-void OCSTracker::State::KalmanFilterNew::unfreeze() {
+void OCSTracker::State::KalmanFilterNew::unfreeze(const Eigen::VectorXf& observation) {
     if(filterType != FilterType::boxFilter) return;
     if(true == attr_saved.IsInitialized) {
-        new_history = history_obs;
         x = attr_saved.x;
         P = attr_saved.P;
         Q = attr_saved.Q;
@@ -1302,28 +1292,12 @@ void OCSTracker::State::KalmanFilterNew::unfreeze() {
         x_prior = attr_saved.x_prior;
         P_prior = attr_saved.P_prior;
         x_post = attr_saved.x_post;
-        history_obs.erase(history_obs.end() - 1);
-        Eigen::VectorXf box1;
-        Eigen::VectorXf box2;
-        int lastNotNullIndex = -1;
-        int secondLastNotNullIndex = -1;
-        for(int i = new_history.size() - 1; i >= 0; i--) {
-            if(new_history[i].size() > 0) {
-                if(lastNotNullIndex == -1) {
-                    lastNotNullIndex = i;
-                    box2 = new_history.at(lastNotNullIndex);
-                } else if(secondLastNotNullIndex == -1) {
-                    secondLastNotNullIndex = i;
-                    box1 = new_history.at(secondLastNotNullIndex);
-                    break;
-                }
-            }
-        }
-
-        double time_gap = lastNotNullIndex - secondLastNotNullIndex;
-        if(lastNotNullIndex == -1 || secondLastNotNullIndex == -1 || time_gap <= 0) {
-            return;
-        }
+        const auto& box1 = attr_saved.z;
+        const auto& box2 = observation;
+        // A successful update ends the loss interval. In particular, repeated
+        // one-frame reacquisitions must not replay all earlier loss intervals.
+        const std::uint64_t reconstructionSteps = missedObservations + 1;
+        const double time_gap = static_cast<double>(reconstructionSteps);
 
         double x1 = (double)box1[0];
         double x2 = (double)box2[0];
@@ -1339,7 +1313,7 @@ void OCSTracker::State::KalmanFilterNew::unfreeze() {
         double dw = (w2 - w1) / time_gap;
         double dh = (h2 - h1) / time_gap;
 
-        for(int i = 0; i < time_gap; i++) {
+        for(std::uint64_t i = 0; i < reconstructionSteps; i++) {
             double x = x1 + (i + 1) * dx;
             double y = y1 + (i + 1) * dy;
             double w = w1 + (i + 1) * dw;
@@ -1368,7 +1342,7 @@ void OCSTracker::State::KalmanFilterNew::unfreeze() {
             this->z = new_box;
             this->x_post = this->x;
             this->P_post = this->P;
-            if(i != (time_gap - 1)) predict();
+            if(i != (reconstructionSteps - 1)) predict();
         }
     } /* if attr_saved is null, do nothing */
 }
