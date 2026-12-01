@@ -46,7 +46,10 @@ void ToFBase::run() {
     uint64_t seqDepth = 0;
     constexpr uint16_t DEPTH_MM_MASK = 0x7FFF;
     const auto& frequenciesHz = properties.modulationFrequenciesHz.empty() ? tof::defaultModulationFrequencies() : properties.modulationFrequenciesHz;
-    const auto depthLimitMm = std::min<uint32_t>(static_cast<uint32_t>(tof::unambiguousRangeMm(frequenciesHz)), DEPTH_MM_MASK);  // Phase unwrapping range
+    const auto unwrappingRangeMm = std::min<uint32_t>(static_cast<uint32_t>(tof::unambiguousRangeMm(frequenciesHz)), DEPTH_MM_MASK);
+    // Pixels without a valid depth come out of the depth processing at the end of the unwrapping range. Its range of
+    // other frequencies than the default ones can be a few mm below unwrappingRangeMm, so the last 0.5 % is no depth.
+    const auto depthLimitMm = static_cast<uint32_t>(unwrappingRangeMm * 0.995f);
     logger->info("ToF: modulation frequencies {} MHz, depth limit {} mm", tof::frequenciesToString(frequenciesHz), depthLimitMm);
     bool initialized = false;
     bool wantAmplitude = false;
