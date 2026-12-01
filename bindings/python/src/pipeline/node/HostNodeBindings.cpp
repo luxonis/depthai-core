@@ -1,9 +1,7 @@
 #include <pybind11/eval.h>
 #include <pyerrors.h>
 
-#include <cstdint>
 #include <cstdio>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -29,26 +27,19 @@ using namespace dai::node;
 
 namespace {
 
-bool installThreadingHooks() {  // A thread that C++ starts misses what threading.Thread gives: debuggers and profilers do not see it
+void installThreadingHooks() {
     auto threading = py::module_::import("threading");
-    auto sys = py::module_::import("sys");
-    const bool hasGetters = py::hasattr(threading, "gettrace");  // Python 3.10+
+    const bool hasGetters = py::hasattr(threading, "gettrace");
     py::object trace = hasGetters ? threading.attr("gettrace")() : py::getattr(threading, "_trace_hook", py::none());
     py::object profile = hasGetters ? threading.attr("getprofile")() : py::getattr(threading, "_profile_hook", py::none());
-    if(trace.is_none() && profile.is_none()) return false;
-    threading.attr("current_thread")();  // Registers the thread in threading: debugpy and pydevd trace only threads that are there
+    if(trace.is_none() && profile.is_none()) return;
+    threading.attr("current_thread")();
+    auto sys = py::module_::import("sys");
     if(!trace.is_none() && sys.attr("gettrace")().is_none()) sys.attr("settrace")(trace);
     if(!profile.is_none() && sys.attr("getprofile")().is_none()) sys.attr("setprofile")(profile);
-    return true;
 }
 
-enum class HostNodeThreadHooks : std::uint8_t {
-    NotHostNodeThread,  // Also a thread that runs sendProcessingToPipeline tasks
-    Unchecked,
-    Absent,
-    Present
-};
-thread_local HostNodeThreadHooks hostNodeThreadHooks = HostNodeThreadHooks::NotHostNodeThread;
+thread_local bool isHostNodeThread = false;
 
 }  // namespace
 
@@ -94,18 +85,14 @@ class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false>, public py::tram
     }
 
     void run() override {
-        hostNodeThreadHooks = HostNodeThreadHooks::Unchecked;  // Checked at the first message: a GIL wait before it hangs a Pipeline freed with the GIL held
+        isHostNodeThread = true;
         HostNode::run();
     }
 
     std::shared_ptr<Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {
-        std::optional<py::gil_scoped_acquire> gil;
-        if(hostNodeThreadHooks == HostNodeThreadHooks::Unchecked || hostNodeThreadHooks == HostNodeThreadHooks::Present) {
-            gil.emplace();
-            const bool present = installThreadingHooks();  // Each call has a new thread state: one kept for all of run() would hang that Pipeline too
-            hostNodeThreadHooks = present ? HostNodeThreadHooks::Present : HostNodeThreadHooks::Absent;
-        }
         try {
+            py::gil_scoped_acquire gil;
+            if(isHostNodeThread) installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(std::shared_ptr<Buffer>, HostNode, processGroup, in);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
