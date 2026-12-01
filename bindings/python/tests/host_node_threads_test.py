@@ -60,6 +60,46 @@ print(sorted(seen))
 """
 
 
+RUNNING_PIPELINE_FREED = """
+import sys
+import threading
+import time
+import depthai as dai
+
+if sys.argv[1] == "settrace":
+    threading.settrace(lambda frame, event, arg: None)
+
+flowing = threading.Event()
+
+class Source(dai.node.ThreadedHostNode):
+    def __init__(self):
+        super().__init__()
+        self.out = self.createOutput()
+
+    def run(self):
+        while self.isRunning():
+            self.out.send(dai.Buffer())
+            time.sleep(0.001)
+
+class Sink(dai.node.HostNode):
+    def build(self, out):
+        self.link_args(out)
+        return self
+
+    def process(self, buffer):
+        flowing.set()
+
+pipeline = dai.Pipeline(False)
+source = pipeline.create(Source)
+sink = pipeline.create(Sink).build(source.out)
+pipeline.start()
+assert flowing.wait(10)
+if sys.argv[2] == "del":
+    del pipeline
+print("done")
+"""
+
+
 def run_pipeline(install, processing):
     result = subprocess.run([sys.executable, "-c", PIPELINE, install, processing],
                             capture_output=True, text=True, timeout=30)
@@ -78,3 +118,12 @@ def test_host_node_thread_gets_hooks_set_after_the_first_message():
 
 def test_pipeline_task_thread_gets_no_hooks_installed():
     assert run_pipeline("settrace", "tasks") == str([("run", True, True)])
+
+
+@pytest.mark.parametrize("install", ["none", "settrace"])
+@pytest.mark.parametrize("end", ["del", "exit"])
+def test_running_pipeline_freed_without_stop_ends_cleanly(install, end):
+    result = subprocess.run([sys.executable, "-c", RUNNING_PIPELINE_FREED, install, end],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "done"

@@ -40,7 +40,10 @@
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 
+#include <algorithm>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
@@ -55,6 +58,35 @@ std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const
         }
     }
     return nullptr;
+}
+
+static std::mutex startedPipelinesMtx;
+static std::vector<std::weak_ptr<dai::PipelineImpl>> startedPipelines;
+
+static void trackStartedPipeline(dai::Pipeline& pipeline) {
+    std::shared_ptr<dai::PipelineImpl> impl = pipeline.impl()->shared_from_this();
+    std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+    const auto isStaleOrSame = [&](const std::weak_ptr<dai::PipelineImpl>& tracked) {
+        return tracked.expired() || (!tracked.owner_before(impl) && !impl.owner_before(tracked));
+    };
+    startedPipelines.erase(std::remove_if(startedPipelines.begin(), startedPipelines.end(), isStaleOrSame), startedPipelines.end());
+    startedPipelines.push_back(impl);
+}
+
+static void stopStartedPipelines() {
+    std::vector<std::weak_ptr<dai::PipelineImpl>> pipelines;
+    {
+        std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+        pipelines.swap(startedPipelines);
+    }
+    py::gil_scoped_release release;
+    for(const auto& tracked : pipelines) {
+        if(auto impl = tracked.lock()) {
+            dai::Pipeline pipeline(std::move(impl));
+            pipeline.stop();
+            pipeline.wait();
+        }
+    }
 }
 
 static std::string pyQualifiedTypeName(py::handle type) {
@@ -123,7 +155,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("FAILED", DeviceState::FAILED);
     py::class_<NodesStateApi> nodesStateApi(m, "NodesStateApi", DOC(dai, NodesStateApi));
     py::class_<NodeStateApi> nodeStateApi(m, "NodeStateApi", DOC(dai, NodeStateApi));
-    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2));
+    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2), py::release_gil_before_calling_cpp_dtor());
+    py::module_::import("atexit").attr("register")(py::cpp_function(&stopStartedPipelines));
     py::enum_<Pipeline::AutoCalibrationMode> pipelineAutoCalibrationMode(pipeline, "AutoCalibrationMode");
 
     Callstack* callstack = (Callstack*)pCallstack;
@@ -515,7 +548,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 return node;
             },
             py::keep_alive<1, 0>())
-        .def("start", &Pipeline::start)
+        .def("start",
+             [](Pipeline& p) {
+                 trackStartedPipeline(p);
+                 p.start();
+             })
         .def("wait",
              [](Pipeline& p) {
                  py::gil_scoped_release release;
@@ -524,6 +561,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
+                 trackStartedPipeline(p);
                  {
                      py::gil_scoped_release release;
                      p.start();
