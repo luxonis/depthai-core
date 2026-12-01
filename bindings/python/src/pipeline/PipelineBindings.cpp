@@ -270,15 +270,10 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("isPipelineDebuggingEnabled", &dai::Pipeline::isPipelineDebuggingEnabled, DOC(dai, Pipeline, isPipelineDebuggingEnabled))
         .def("getPipelineStateOut", &dai::Pipeline::getPipelineStateOut, DOC(dai, Pipeline, getPipelineStateOut))
         .def("getPipelineStateRequest", &dai::Pipeline::getPipelineStateRequest, DOC(dai, Pipeline, getPipelineStateRequest))
-        .def("__enter__",
-             [](Pipeline& p) -> Pipeline& {
-                 setImplicitPipeline(&p);
-                 return p;
-             })
+        .def("__enter__", [](Pipeline& p) -> Pipeline& { return p; })
         .def("__exit__",
              [](Pipeline& d, py::object type, py::object value, py::object traceback) {
                  py::gil_scoped_release release;
-                 delImplicitPipeline();
                  d.stop();
                  d.wait();
              })
@@ -489,18 +484,15 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 }
                 if(isSubclass && !isFromBindings) {
                     setImplicitPipeline(&p);
-                    setCreatingNodeFromPipelineCreate();
                     std::shared_ptr<Node> hostNode;
                     try {
                         auto nodeObject = class_(*args, **kwargs);
                         nodeObject.attr("_setPythonNodeName")(class_.attr("__name__").cast<std::string>());
                         hostNode = py::cast<std::shared_ptr<node::ThreadedHostNode>>(nodeObject);
                     } catch(...) {
-                        delCreatingNodeFromPipelineCreate();
                         delImplicitPipeline();
                         throw;
                     }
-                    delCreatingNodeFromPipelineCreate();
                     delImplicitPipeline();
                     auto allNodes = p.getAllNodes();
                     auto found = false;

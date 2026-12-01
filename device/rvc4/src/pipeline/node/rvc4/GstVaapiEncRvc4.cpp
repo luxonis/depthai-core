@@ -172,7 +172,7 @@ void GstVaapiEnc::set_encoder_props(dai::VideoEncoderProperties props) {
             if(props.keyframeFrequency > 0) {
                 g_object_set(encoder, "idr-interval", static_cast<guint>(props.keyframeFrequency), NULL);
             }
-            g_object_set(encoder, "max-quant-i-frames", static_cast<guint>(30), NULL);  // RC over-quantizes keyframes; 30 matches the previously shipped value
+            g_object_set(encoder, "quant-i-frames", static_cast<guint>(30), NULL);
             if(props.bitrate) {
                 g_object_set(encoder, "target-bitrate", bitrate, NULL);
             }

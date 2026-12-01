@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "depthai/config/config.hpp"
+
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <filesystem>
 #endif

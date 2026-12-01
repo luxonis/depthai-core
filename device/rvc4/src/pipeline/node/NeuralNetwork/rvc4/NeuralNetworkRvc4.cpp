@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <variant>
 
+#include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"
 #include "DlSystem/IUserBuffer.hpp"
 #include "DlSystem/IUserBufferFactory.hpp"
@@ -383,13 +384,20 @@ void NeuralNetwork::buildStage1() {
     }
 
     for(int i = 0; i < numInferenceThreads; i++) {
-        models.push_back(setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false));
-        if(!models.back()) {
-            const auto lastError = Snpe_Util_GetLastError();
-            const std::string error = lastError && *lastError ? lastError : "SNPE gave no reason";
-            throw std::runtime_error("Could not build SNPE model (check DLC/UDO compatibility with SNPE "
-                                     + zdl::SNPE::SNPEFactory::getLibraryVersion().toString() + "): " + error);
+        auto model = setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false);
+        if(!model) {
+            auto message = fmt::format(
+                "Couldn't build the model for the {} runtime: {}", zdl::DlSystem::RuntimeList::runtimeToString(runtime), zdl::DlSystem::getLastErrorString());
+            if(runtime == zdl::DlSystem::Runtime_t::DSP) {
+                message += ". The DSP runtime cannot build every model, for example some models that are not quantized";
+            }
+            if(!properties.udoPackages.empty()) {
+                message += fmt::format(". The NNArchive UDO libraries must be built for SNPE {}", zdl::SNPE::SNPEFactory::getLibraryVersion().toString());
+            }
+            logger->error("{}", message);
+            throw std::runtime_error(message);
         }
+        models.push_back(std::move(model));
     }
 
     modelData.clear();
