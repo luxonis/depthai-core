@@ -93,20 +93,20 @@ const std::vector<Pin> oak4LiteR1 = {
     fixedPin(7, "8", FIXED_GND),
 };
 
-// An M16 connector as its driver reported it on the bench, with pull-ups only on E and L
+// M16, kalama-ng9495.dtsi
 const std::vector<Pin> m16 = {
     fixedPin(0, "A", FIXED_DC_IN),
     fixedPin(1, "B", FIXED_GND),
     fixedPin(2, "C", FIXED_CAN_L),
     fixedPin(3, "D", FIXED_CAN_H),
     gpioPin(4, "E", {FUNC_DETECT, FUNC_GPIO}, 0, PULL_CAP_OFF | PULL_CAP_UP),
-    gpioPin(5, "F", {FUNC_GPIO, FUNC_STROBE, FUNC_UART_TX}, 1, 0),
+    gpioPin(5, "F", {FUNC_GPIO, FUNC_STROBE, FUNC_UART_TX}, 1, PULL_CAP_OFF),
     fixedPin(6, "G", FIXED_USB_DP),
     fixedPin(7, "H", FIXED_USB_DN),
     fixedPin(8, "J", FIXED_IGNITION),
     fixedPin(9, "K", FIXED_POWER_OUT),
     gpioPin(10, "L", {FUNC_UART_RX, FUNC_GPIO}, 2, PULL_CAP_OFF | PULL_CAP_UP),
-    gpioPin(11, "M", {FUNC_FSYNC, FUNC_GPIO}, 3, 0),
+    gpioPin(11, "M", {FUNC_FSYNC, FUNC_GPIO}, 3, PULL_CAP_OFF),
 };
 
 const PinState fsyncStm{KernelOwner{"fsync-stm"}, false};
@@ -222,10 +222,11 @@ TEST_CASE("A pin without gpio is refused with its functions", "[rvc4][aux_connec
 TEST_CASE("PULL_NONE turns the pull-up off where the driver allows it and keeps the board's pull elsewhere", "[rvc4][aux_connector]") {
     CHECK(plan("aux-L", Bias::Disabled, connector(m16)) == planned(10, PULL_OFF, 2));
     CHECK(plan("aux-E", Bias::Disabled, connector(m16)) == planned(4, PULL_OFF, 0));
+    CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_OFF, 3));
     CHECK(plan("aux-1", Bias::Disabled, connector(oak4LiteR1)) == planned(0, PULL_OFF, 0));
     CHECK(plan("aux-7", Bias::Disabled, connector(oak4LiteR1)) == planned(6, PULL_DEFAULT, 3));
     CHECK(plan("aux-6", Bias::Disabled, connector(oak4S)) == planned(5, PULL_DEFAULT, 1));
-    CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_DEFAULT, 3));
+    CHECK(plan("aux-X", Bias::Disabled, connector({gpioPin(0, "X", {FUNC_GPIO}, 0, 0)})) == planned(0, PULL_DEFAULT, 0));
 }
 
 TEST_CASE("PULL_UP asks for a pull-up the driver reports and is refused where it reports none", "[rvc4][aux_connector]") {
@@ -237,13 +238,9 @@ TEST_CASE("PULL_UP asks for a pull-up the driver reports and is refused where it
     for(const std::string label : {"1", "2", "6"}) {
         CHECK(plan("aux-" + label, Bias::PullUp, connector(oak4LiteR1)) == "Cannot set up \"aux-" + label + "\": pin " + label + " has no pull-up as gpio");
     }
-}
-
-TEST_CASE("Pins without pulls in PIN_INFO keep the board's pull", "[rvc4][aux_connector]") {
-    for(Bias bias : {Bias::Disabled, Bias::PullUp}) {
-        CHECK(plan("aux-F", bias, connector(m16)) == planned(5, PULL_DEFAULT, 1));
-        CHECK(plan("aux-M", bias, connector(m16)) == planned(11, PULL_DEFAULT, 3));
-    }
+    CHECK(plan("aux-F", Bias::PullUp, connector(m16)) == "Cannot set up \"aux-F\": pin F has no pull-up as gpio");
+    CHECK(plan("aux-M", Bias::PullUp, connector(m16)) == "Cannot set up \"aux-M\": pin M has no pull-up as gpio");
+    CHECK(plan("aux-X", Bias::PullUp, connector({gpioPin(0, "X", {FUNC_GPIO}, 0, 0)})) == "Cannot set up \"aux-X\": pin X has no pull-up as gpio");
 }
 
 TEST_CASE("A held pin names its holder", "[rvc4][aux_connector]") {
@@ -265,7 +262,7 @@ TEST_CASE("A missing pull-up is refused before the holder is named", "[rvc4][aux
 TEST_CASE("A frame sync controller on the FSYNC pin points to ISOLATED", "[rvc4][aux_connector]") {
     CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", fsyncStm)))
           == "Cannot set up \"aux-2\": pin 2 is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin 2 as GPIO");
-    CHECK(plan("aux-M", Bias::PullUp, connector(with(m16, "M", fsyncStm)))
+    CHECK(plan("aux-M", Bias::Disabled, connector(with(m16, "M", fsyncStm)))
           == "Cannot set up \"aux-M\": pin M is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin M as GPIO");
     CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", python))) == "Cannot set up \"aux-2\": pin 2 is held by process 1234 (python3)");
     CHECK(plan("aux-2", Bias::Disabled, connector(oak4LiteR1)) == planned(1, PULL_OFF, 1));
@@ -286,7 +283,7 @@ TEST_CASE("A free gpio pin plans its index, pull and line", "[rvc4][aux_connecto
     CHECK(plan("aux-7", Bias::Disabled, connector(devKit)) == planned(6, PULL_DEFAULT, 0));
     CHECK(plan("aux-1", Bias::Disabled, connector(oak4S)) == planned(0, PULL_DEFAULT, 0));
     CHECK(plan("aux-6", Bias::Disabled, connector(oak4LiteR1)) == planned(5, PULL_OFF, 2));
-    CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_DEFAULT, 3));
+    CHECK(plan("aux-M", Bias::Disabled, connector(m16)) == planned(11, PULL_OFF, 3));
 
     auto otherChip = oak4S;
     otherChip[6].gpio = GpioLineRef{"gpiochip-aux", 17};
