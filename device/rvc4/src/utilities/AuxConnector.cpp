@@ -272,7 +272,7 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, gpio::Bias
     if(auto holder = holderOf(*pin)) {
         std::string reason = "pin " + label + " " + gate::holderText(*holder);
         if(std::holds_alternative<gate::KernelHolder>(*holder) && hasFunction(*pin, AUX_FUNC_FSYNC)) {
-            reason += ". Set the external frame sync role to STANDALONE to use pin " + label + " as GPIO";
+            reason += ". Set the external frame sync role to ISOLATED to use pin " + label + " as GPIO";
         }
         return refuse(reason);
     }
