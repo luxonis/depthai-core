@@ -549,6 +549,10 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
 
 std::function<std::tuple<bool, std::string>(dai::ExternalFrameSyncRole)> setExternalFrameSyncRole =
 [](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
+    if(pipeline.isRunning()) {  // A CONFIG change while the cameras stream can stop the frames and abort CamX
+        return {false,
+                fmt::format("Cannot set external frame sync role {} while a pipeline runs. Set the role before the pipeline starts.", dai::toString(role))};
+    }
     try {
         dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role);
     } catch (const std::exception& ex) {

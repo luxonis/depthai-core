@@ -1241,6 +1241,7 @@ class DeviceBase {
     /**
      * Sets external frame sync role for the device.
      * The device applies the role during this call. Without a call, the device applies AUTO_DETECT when the pipeline starts.
+     * While a pipeline runs, the call fails and changes nothing.
      * ISOLATED runs on-board frame sync and leaves the FSYNC pin free.
      * The FSYNC pin is unavailable when another owner holds it, or when the aux connector driver is not running.
      * With an unavailable pin, AUTO_DETECT runs ISOLATED, logs a warning with the reason, and returns true. MASTER and SLAVE fail.
