@@ -256,9 +256,9 @@ TEST_CASE("A missing pull-up is refused before the holder is named", "[rvc4][aux
 
 TEST_CASE("A frame sync controller on the FSYNC pin points to ISOLATED", "[rvc4][aux_connector]") {
     CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", fsyncStm)))
-          == "Cannot set up \"aux-2\": pin 2 is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED to use pin 2 as GPIO");
+          == "Cannot set up \"aux-2\": pin 2 is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin 2 as GPIO");
     CHECK(plan("aux-M", Bias::PullUp, connector(with(m16, "M", fsyncStm)))
-          == "Cannot set up \"aux-M\": pin M is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED to use pin M as GPIO");
+          == "Cannot set up \"aux-M\": pin M is held by kernel driver fsync-stm. Set the external frame sync role to ISOLATED before the pipeline starts to use pin M as GPIO");
     CHECK(plan("aux-2", Bias::Disabled, connector(with(oak4LiteR1, "2", python))) == "Cannot set up \"aux-2\": pin 2 is held by process 1234 (python3)");
     CHECK(plan("aux-2", Bias::Disabled, connector(oak4LiteR1)) == planned(1, PULL_OFF, 1));
 }
