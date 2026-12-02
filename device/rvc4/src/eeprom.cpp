@@ -750,7 +750,7 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
             if(version == EEPROM_VERSION_V7) {
                 misc_offset = misc_offset + sizeof(gen2_eeprom_ex_data);
             }
-            ret = eeprom_read(&misc_data, header.misc_data_size, misc_offset, area, camSocket);
+            ret = eeprom_read(misc_data.data(), header.misc_data_size, misc_offset, area, camSocket);
             if(ret != EEPROM_OK) return ret;
         }
 
