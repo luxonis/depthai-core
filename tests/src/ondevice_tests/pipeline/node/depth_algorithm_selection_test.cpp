@@ -191,6 +191,18 @@ TEST_CASE("Depth::selectBackend picks NeuralDepth model whose tensor band fits t
     }
 }
 
+TEST_CASE("Depth::selectBackend selects the largest fitting model from the legacy NeuralDepth catalog", "[Depth]") {
+    const std::vector<DeviceModelZoo> models = {
+        DeviceModelZoo::NEURAL_DEPTH_768X480,
+        DeviceModelZoo::NEURAL_DEPTH_576X360,
+        DeviceModelZoo::NEURAL_DEPTH_480X300,
+        DeviceModelZoo::NEURAL_DEPTH_384X240,
+    };
+    const auto selected = dai::node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, kAllRvc4Backends, models, true);
+    REQUIRE(selected.first == Depth::Algorithm::NEURAL);
+    REQUIRE(std::get<DeviceModelZoo>(selected.second) == DeviceModelZoo::NEURAL_DEPTH_768X480);
+}
+
 TEST_CASE("Depth::selectBackend falls back to NAS when no NeuralDepth model meets FPS but resolution fits stereo", "[Depth]") {
     // 1280x800 @60 FPS (required 54): the fastest fitting NEURAL model is 960x600 @38; NAS @55 FPS is the first match.
     const auto sel = select(std::make_pair(1280u, 800u), 60.f);

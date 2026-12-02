@@ -1097,9 +1097,13 @@ TEST_CASE("Depth: RVC4 AUTO selects neural model from size and fps") {
 
     auto depth = pipeline.create<node::Depth>();
     const auto supported = node::Depth::getSupportedAlgorithms(device);
-    const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, supported, device->getSupportedDeviceModels(), true);
+    const auto models = device->getSupportedDeviceModels();
+    const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, supported, models, true);
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
-    REQUIRE(std::get<DeviceModelZoo>(expected.second) == DeviceModelZoo::NEURAL_DEPTH_864X540);
+    const bool has864 = std::find(models.begin(), models.end(), DeviceModelZoo::NEURAL_DEPTH_864X540) != models.end();
+    // NeuralDepth support guarantees 768x480, but older catalogs may not contain 864x540.
+    const auto expectedModel = has864 ? DeviceModelZoo::NEURAL_DEPTH_864X540 : DeviceModelZoo::NEURAL_DEPTH_768X480;
+    REQUIRE(std::get<DeviceModelZoo>(expected.second) == expectedModel);
 
     depth->build(node::Depth::Algorithm::AUTO, 30.f, std::pair<uint32_t, uint32_t>{640, 400});
     REQUIRE_NOTHROW((void)&depth->depth());
@@ -1136,11 +1140,8 @@ TEST_CASE("Depth: RVC4 AUTO uses requested output size from existing stereo came
     (void)rightQueue;
 
     auto depth = pipeline.create<node::Depth>();
-    const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u),
-                                                               20.f,
-                                                               node::Depth::getSupportedAlgorithms(device),
-                                                               device->getSupportedDeviceModels(),
-                                                               false);
+    const auto expected = node::DepthTestAccess::selectBackend(
+        std::make_pair(640u, 400u), 20.f, node::Depth::getSupportedAlgorithms(device), device->getSupportedDeviceModels(), false);
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
 
     REQUIRE_NOTHROW((void)&depth->depth());
@@ -1199,8 +1200,8 @@ TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][Fp
         std::optional<std::pair<node::Depth::Algorithm, node::Depth::Config>> expected;
         std::string selectionError;
         try {
-            expected = node::DepthTestAccess::selectBackend(
-                std::make_pair(c.width, c.height), c.fps, algorithms, models, c.algorithm == node::Depth::Algorithm::AUTO);
+            expected =
+                node::DepthTestAccess::selectBackend(std::make_pair(c.width, c.height), c.fps, algorithms, models, c.algorithm == node::Depth::Algorithm::AUTO);
         } catch(const std::runtime_error& error) {
             // Pinned AUTO requests must fail rather than silently accept a slower backend.
             selectionError = error.what();
