@@ -533,7 +533,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
                                    map_x_1.size(),
                                    rectifiedOffsets,
                                    depthShiftLut,
-                                   depthToAlignExtrinsics[0][3] > 0,
+                                   depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
                                    rectifiedRayZ,
                                    cpuExecutor,
                                    inputIsGroup ? &groupDepthShiftSources : nullptr);

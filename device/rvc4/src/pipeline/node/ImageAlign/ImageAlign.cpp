@@ -552,8 +552,14 @@ void ImageAlign::run() {
                 cpuInputStride = inputFrame.step1();
                 cpuConfigurationDirty = false;
             }
-            detail::remapAndShiftDepth(
-                inputFrame, cpuShifted, map_x_1.size(), cpuFirstMap, cpuDepthLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ, cpuExecutor);
+            detail::remapAndShiftDepth(inputFrame,
+                                       cpuShifted,
+                                       map_x_1.size(),
+                                       cpuFirstMap,
+                                       cpuDepthLut,
+                                       depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
+                                       rectifiedRayZ,
+                                       cpuExecutor);
         };
         if(fusedDepth && !useGpu) {
             fusedCpuShift();
