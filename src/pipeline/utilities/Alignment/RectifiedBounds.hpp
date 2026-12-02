@@ -19,17 +19,13 @@ inline bool isRectifiedSizeSupported(int width, int height) {
            && static_cast<std::int64_t>(width) * height <= MAX_RECTIFIED_PIXELS;
 }
 
-// cv::initUndistortRectifyMap and cv::undistortPoints read only fx, fy, cx and cy of a camera matrix. The matrix of a turned or sheared
-// image (ImageManip) has more nonzero terms, so the functions below send such an image through the normalized image plane.
-inline bool isPinholeCameraMatrix(const cv::Mat& cameraMatrix) {
+inline bool isPinholeCameraMatrix(const cv::Mat& cameraMatrix) {  // The only matrices that OpenCV rectification reads fully (fx, fy, cx, cy)
     cv::Matx33d k;
     cameraMatrix.convertTo(k, CV_64F);
     return k(0, 1) == 0.0 && k(1, 0) == 0.0 && k(2, 0) == 0.0 && k(2, 1) == 0.0 && k(2, 2) == 1.0;
 }
 
-// The pinhole camera of the rectified image: the scale of the source along each image axis, with no turn and no flip. The depth shift
-// (shiftDepthImg on the host, the DSP on RVC4) moves pixels in the direction of the baseline, so the rectified image must not be mirrored.
-inline cv::Mat rectifiedCameraMatrix(const cv::Mat& sourceK) {
+inline cv::Mat rectifiedCameraMatrix(const cv::Mat& sourceK) {  // No turn, no flip: the depth shift moves pixels along the baseline
     cv::Matx33d k;
     sourceK.convertTo(k, CV_64F);
     if(std::abs(k(2, 2)) > 1e-12) k *= 1.0 / k(2, 2);  // A matrix that sends the principal point to infinity keeps a finite scale
@@ -39,14 +35,13 @@ inline cv::Mat rectifiedCameraMatrix(const cv::Mat& sourceK) {
     return rectifiedK;
 }
 
-// cv::initUndistortRectifyMap (CV_32FC1 maps) for any camera matrix of the source
 inline void initRectifyMap(
     const cv::Mat& sourceK, const cv::Mat& sourceDistortion, const cv::Mat& rotation, const cv::Mat& newK, cv::Size size, cv::Mat& mapX, cv::Mat& mapY) {
     if(isPinholeCameraMatrix(sourceK)) {
         cv::initUndistortRectifyMap(sourceK, sourceDistortion, rotation, newK, size, CV_32FC1, mapX, mapY);
         return;
     }
-    cv::Mat normalized, unusedMap, pixels;
+    cv::Mat normalized, unusedMap, pixels;  // A turned or sheared source: rectify to the normalized plane, then apply the full matrix
     cv::initUndistortRectifyMap(cv::Mat::eye(3, 3, CV_64F), sourceDistortion, rotation, newK, size, CV_32FC2, normalized, unusedMap);
     cv::Mat k;
     sourceK.convertTo(k, CV_64F);
@@ -57,7 +52,6 @@ inline void initRectifyMap(
     mapY = channels[1];
 }
 
-// cv::undistortPoints (normalized coordinates) for any camera matrix
 inline void undistortToNormalized(const std::vector<cv::Point2d>& pixels,
                                   std::vector<cv::Point2d>& normalized,
                                   const cv::Mat& cameraMatrix,
@@ -70,12 +64,10 @@ inline void undistortToNormalized(const std::vector<cv::Point2d>& pixels,
     cv::Matx33d k;
     cameraMatrix.convertTo(k, CV_64F);
     std::vector<cv::Point2d> distorted;
-    cv::perspectiveTransform(pixels, distorted, cv::Mat(k.inv()));
+    cv::perspectiveTransform(pixels, distorted, cv::Mat(k.inv()));  // A turned or sheared source: the full inverse matrix, then undistort
     cv::undistortPoints(distorted, normalized, cv::Matx33d::eye(), distortion, cv::noArray(), cv::noArray(), criteria);
 }
 
-// rectifiedK: the camera of a rectified image that initRectifyMap makes (Align). Empty: the rectified camera is sourceK, and the maps come
-// from cv::initUndistortRectifyMap, which reads only fx, fy, cx and cy of sourceK (ImageAlign).
 inline cv::Rect rectifiedBounds(cv::Size sourceSize,  // Falls back to the source image when the geometry gives no usable bounds (logged at debug)
                                 const cv::Mat& sourceK,
                                 const cv::Mat& sourceDistortion,
@@ -84,7 +76,7 @@ inline cv::Rect rectifiedBounds(cv::Size sourceSize,  // Falls back to the sourc
                                 const cv::Mat& targetK,
                                 const cv::Mat& targetRotation,
                                 spdlog::logger* logger = nullptr,
-                                const cv::Mat& rectifiedK = cv::Mat()) {
+                                const cv::Mat& rectifiedK = cv::Mat()) {  // Empty (ImageAlign): sourceK, read as fx, fy, cx and cy only
     const cv::Rect sourceBounds(0, 0, sourceSize.width, sourceSize.height);
     const auto useSourceBounds = [&]() {
         if(logger) {
