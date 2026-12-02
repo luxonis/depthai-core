@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -51,20 +50,28 @@ while True:
 )";
 
     std::string deviceId;
+    std::string imuName;
     for(int boot = 0; boot < BOOTS; boot++) {
         CAPTURE(boot);
+        // Declared before the device: the log callback uses them until the device closes
+        std::mutex logMutex;
+        std::vector<std::string> imuErrors;
         auto device = openDevice(deviceId);
-        deviceId = device->getDeviceId();
-        if(device->getPlatform() != dai::Platform::RVC2) {
-            SKIP("The IMU startup race is specific to the RVC2 firmware");
-        }
-        if(device->getConnectedIMU().empty()) {
-            SKIP("The device has no IMU");
+        if(boot == 0) {
+            if(device->getPlatform() != dai::Platform::RVC2) {
+                SKIP("The IMU startup race is specific to the RVC2 firmware");
+            }
+            deviceId = device->getDeviceId();
+            imuName = device->getConnectedIMU();
+            if(imuName.empty()) {
+                SKIP("The device has no IMU");
+            }
+        } else {
+            // The firmware detects the IMU at boot. A later boot without it is a failure, not a skip.
+            REQUIRE(device->getConnectedIMU() == imuName);
         }
         dai::Pipeline p(device);
 
-        std::mutex logMutex;
-        std::vector<std::string> imuErrors;
         device->setLogLevel(dai::LogLevel::WARN);
         device->addLogCallback([&](dai::LogMessage message) {
             if(message.level >= dai::LogLevel::ERR && message.nodeIdName.find("IMU") != std::string::npos) {
@@ -104,14 +111,16 @@ while True:
             }
         }
 
+        const auto loggedImuErrors = [&]() {
+            std::lock_guard<std::mutex> lock(logMutex);
+            return imuErrors;
+        };
+
         p.start();
         bool hasTimedOut = false;
         auto imuData = imuQueue->get<dai::IMUData>(std::chrono::duration<double>(5), hasTimedOut);
-        {
-            std::lock_guard<std::mutex> lock(logMutex);
-            for(const auto& error : imuErrors) {
-                UNSCOPED_INFO("IMU error: " << error);
-            }
+        for(const auto& error : loggedImuErrors()) {
+            UNSCOPED_INFO("IMU error: " << error);
         }
         REQUIRE_FALSE(hasTimedOut);
         REQUIRE(imuData != nullptr);
@@ -123,6 +132,10 @@ while True:
             REQUIRE_FALSE(cameraTimedOut);
             REQUIRE(frame != nullptr);
         }
+        // An IMU error fails the boot even when IMU data arrives
+        const auto imuErrorsAtEnd = loggedImuErrors();
+        CAPTURE(imuErrorsAtEnd);
+        REQUIRE(imuErrorsAtEnd.empty());
         p.stop();
         device->close();
     }
