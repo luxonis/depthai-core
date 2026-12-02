@@ -1245,7 +1245,9 @@ void Camera::buildStage2() {
                 if(requestedFsyncEnable && properties.initialControl.frameSyncMode == dai::CameraControl::FrameSyncMode::INPUT) {
                     throw std::runtime_error("Frame sync INPUT mode requested, but the fsync controller is not available.");
                 }
-                if(requestedFsyncEnable) {
+                if(FsyncController::getInstance().isDisabled()) {
+                    logger->debug("This device has no fsync controller. Camera socket {} runs without fsync.", toString(properties.boardSocket));
+                } else if(requestedFsyncEnable) {
                     logger->warn("Fsync was requested, but the fsync controller is not available. Disabling fsync for camera socket {}.",
                                  toString(properties.boardSocket));
                 } else {
