@@ -1189,7 +1189,6 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         DAI_CHECK_IN(res == 0);
                     } break;
                     case dai::CameraControl::Command::BRIGHTNESS: {
-                        // Range: -10 - 10 Default: 0. The camera HAL clamps it and applies it to the ISP output gamma curve
                         auto brightnessSet = LuxonisSidechannel::getInstance().ops.camera_brightness_set;
                         if(brightnessSet) {
                             brightnessSet(cameraId, control.brightness);
