@@ -1208,6 +1208,10 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
 
+# IMU start-up and streaming under load (nightly only)
+dai_add_test(imu_stress_test src/ondevice_tests/pipeline/node/imu_stress_test.cpp)
+dai_set_test_labels(imu_stress_test ondevice rvc2_all rvc4 ci_nightly noreplayci)
+
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
