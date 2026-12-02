@@ -148,6 +148,17 @@ TEST_CASE("Frame interval is the one of 30 FPS when the frame rate is not a posi
     CHECK(VideoEncoderPts(std::numeric_limits<float>::infinity()).getFrameIntervalNs() == interval30Fps);
 }
 
+TEST_CASE("Used frame rate is the requested one when it is a positive number, else 30 FPS") {
+    CHECK(VideoEncoderPts::isValidFrameRate(25.0f));
+    CHECK(VideoEncoderPts(25.0f).getFrameRate() == 25.0);
+    CHECK(VideoEncoderPts(29.97f).getFrameRate() == static_cast<double>(29.97f));
+    for(const float invalid : {0.0f, -25.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        CAPTURE(invalid);
+        CHECK_FALSE(VideoEncoderPts::isValidFrameRate(invalid));
+        CHECK(VideoEncoderPts(invalid).getFrameRate() == 30.0);
+    }
+}
+
 TEST_CASE("Frame interval stays at least 1 ns and at most one hour for extreme frame rates") {
     CHECK(VideoEncoderPts(std::numeric_limits<float>::max()).getFrameIntervalNs() == 1);
     CHECK(VideoEncoderPts(std::numeric_limits<float>::min()).getFrameIntervalNs() == 3600ULL * 1000 * MS);

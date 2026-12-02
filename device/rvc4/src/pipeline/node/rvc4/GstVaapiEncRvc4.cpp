@@ -103,6 +103,13 @@ const char* GstVaapiEnc::get_encoder_name_by_video_prop(dai::VideoEncoderPropert
 GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) : inputPts(props.frameRate) {
     this->logger = logger;
     this->props = props;
+    if(!dai::gate::VideoEncoderPts::isValidFrameRate(props.frameRate)) {
+        logger->warn(
+            "VideoEncoder: the frame rate {} is not a positive number; frames without a device timestamp are timed at {} FPS. Set a positive frame "
+            "rate with setFrameRate().",
+            props.frameRate,
+            inputPts.getFrameRate());
+    }
 
     gst_init(0, NULL);
     const char* encoder_name = get_encoder_name_by_video_prop(props.profile);

@@ -28,14 +28,23 @@ std::optional<std::uint64_t> realStepNs(const Timestamp& previous, const Timesta
     return static_cast<std::uint64_t>(stepNs);
 }
 
-std::uint64_t frameIntervalNsOf(float frameRate) {
-    const double fps = (std::isfinite(frameRate) && frameRate > 0.0f) ? static_cast<double>(frameRate) : DEFAULT_FRAME_RATE;
-    return static_cast<std::uint64_t>(std::llround(std::clamp(1e9 / fps, 1.0, MAX_STEP_NS)));
+std::uint64_t frameIntervalNsOf(double frameRate) {
+    return static_cast<std::uint64_t>(std::llround(std::clamp(1e9 / frameRate, 1.0, MAX_STEP_NS)));
 }
 
 }  // namespace
 
-VideoEncoderPts::VideoEncoderPts(float frameRate) : frameIntervalNs(frameIntervalNsOf(frameRate)) {}
+VideoEncoderPts::VideoEncoderPts(float requestedFrameRate)
+    : frameRate(isValidFrameRate(requestedFrameRate) ? static_cast<double>(requestedFrameRate) : DEFAULT_FRAME_RATE),
+      frameIntervalNs(frameIntervalNsOf(frameRate)) {}
+
+bool VideoEncoderPts::isValidFrameRate(float frameRate) {
+    return std::isfinite(frameRate) && frameRate > 0.0f;
+}
+
+double VideoEncoderPts::getFrameRate() const {
+    return frameRate;
+}
 
 std::uint64_t VideoEncoderPts::next(const Buffer& frame) {
     const std::uint64_t ptsNs = lastPtsNs.has_value() ? *lastPtsNs + realStepNs(lastTsDevice, frame.tsDevice).value_or(frameIntervalNs) : 0;
