@@ -315,7 +315,7 @@ std::shared_ptr<dai::ImgFrame> runOnce(dai::Pipeline& pipeline, const std::share
         inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
     }
     bool timedOut = false;
-    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);  // A levelled perspective ground panorama is 45 MP
     REQUIRE_FALSE(timedOut);
     pipeline.stop();
     return projected;
