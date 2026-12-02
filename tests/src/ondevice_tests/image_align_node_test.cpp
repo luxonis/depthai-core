@@ -127,17 +127,30 @@ std::shared_ptr<dai::ImgFrame> makeRuntimeTransformationFrame(const dai::ImgTran
     return frame;
 }
 
+std::shared_ptr<dai::ImgFrame> alignSyntheticFrame(bool runOnHost, const std::shared_ptr<dai::ImgFrame>& input, const std::shared_ptr<dai::ImgFrame>& image) {
+    dai::Pipeline pipeline(!runOnHost);
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    align->setRunOnHost(runOnHost);
+    auto inputQueue = align->input.createInputQueue();
+    auto imageQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+
+    pipeline.start();
+    imageQueue->send(image);
+    inputQueue->send(input);
+    auto output = outputQueue->get<dai::ImgFrame>();
+    REQUIRE(output != nullptr);
+    requireAlignedFrameMetadata(*output, *image);
+    requireInputMetadata(*output, *input);
+    REQUIRE(output->transformation.isAlignedTo(image->transformation));
+    pipeline.stop();
+    return output;
+}
+
 std::shared_ptr<dai::ImgFrame> alignSyntheticDepth(bool runOnHost,
                                                    const dai::ImgTransformation& depthTransformation,
                                                    const dai::ImgTransformation& imageTransformation,
                                                    const std::vector<uint8_t>& inputDepthPixels = {}) {
-    dai::Pipeline pipeline(!runOnHost);
-    auto align = pipeline.create<dai::node::ImageAlign>();
-    align->setRunOnHost(runOnHost);
-    auto depthQueue = align->input.createInputQueue();
-    auto imageQueue = align->inputAlignTo.createInputQueue();
-    auto outputQueue = align->outputAligned.createOutputQueue();
-
     auto depth = makeRuntimeTransformationFrame(depthTransformation, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::RAW16, 1);
     auto image = makeRuntimeTransformationFrame(imageTransformation, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 1);
     depth->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(1100000000)));
@@ -159,17 +172,7 @@ std::shared_ptr<dai::ImgFrame> alignSyntheticDepth(bool runOnHost,
         depthPixels = inputDepthPixels;
     }
     depth->setData(std::move(depthPixels));
-
-    pipeline.start();
-    imageQueue->send(image);
-    depthQueue->send(depth);
-    auto output = outputQueue->get<dai::ImgFrame>();
-    REQUIRE(output != nullptr);
-    requireAlignedFrameMetadata(*output, *image);
-    requireInputMetadata(*output, *depth);
-    REQUIRE(output->transformation.isAlignedTo(imageTransformation));
-    pipeline.stop();
-    return output;
+    return alignSyntheticFrame(runOnHost, depth, image);
 }
 
 TEST_CASE("Test ImageAlign node image to image alignment") {
@@ -534,4 +537,78 @@ TEST_CASE("Test ImageAlign runtime input transformations on host") {
 TEST_CASE("Test ImageAlign runtime input transformations") {
     runImageAlignRuntimeTransformationTest(false, dai::ImgFrame::Type::RAW16, 64, 48);
     runImageAlignRuntimeTransformationTest(false, dai::ImgFrame::Type::GRAY8, 640, 400);
+}
+
+namespace {
+constexpr size_t NV12_BLOCK_SIZE = 80;
+
+// Y, U and V of one block of the synthetic NV12 frame: each block has its own color, and all colors stay inside the RGB gamut.
+std::array<uint8_t, 3> nv12BlockColor(size_t blockX, size_t blockY) {
+    return {static_cast<uint8_t>(110 + 10 * blockY), static_cast<uint8_t>(96 + 8 * blockX), static_cast<uint8_t>(152 - 12 * blockY)};
+}
+
+// Padded like a camera frame: the chroma plane starts 16 rows after the end of the luma plane.
+std::shared_ptr<dai::ImgFrame> makeNv12BlockFrame(const dai::ImgTransformation& transformation, dai::CameraBoardSocket camera) {
+    auto frame = makeRuntimeTransformationFrame(transformation, camera, dai::ImgFrame::Type::NV12, 1);
+    const auto [width, height] = transformation.getSize();
+    const size_t chromaPlaneRow = height + 16;
+    std::vector<uint8_t> data(width * chromaPlaneRow + width * height / 2, 0);
+    for(size_t y = 0; y < height; ++y) {
+        for(size_t x = 0; x < width; ++x) {
+            data[y * width + x] = nv12BlockColor(x / NV12_BLOCK_SIZE, y / NV12_BLOCK_SIZE)[0];
+        }
+    }
+    for(size_t y = 0; y < height / 2; ++y) {
+        for(size_t x = 0; x < width / 2; ++x) {
+            const auto color = nv12BlockColor(2 * x / NV12_BLOCK_SIZE, 2 * y / NV12_BLOCK_SIZE);
+            data[width * chromaPlaneRow + y * width + 2 * x] = color[1];
+            data[width * chromaPlaneRow + y * width + 2 * x + 1] = color[2];
+        }
+    }
+    frame->fb.p1Offset = 0;
+    frame->fb.p2Offset = static_cast<uint32_t>(width * chromaPlaneRow);
+    frame->fb.p3Offset = frame->fb.p2Offset;
+    frame->setData(std::move(data));
+    return frame;
+}
+
+void runImageAlignNv12ChromaTest(bool runOnHost) {
+    constexpr size_t width = 640;
+    constexpr size_t height = 400;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{640.0f, 0.0f, 320.0f}, {0.0f, 640.0f, 200.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics inputExtrinsics(identity, {70.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation inputTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, inputExtrinsics);
+    const dai::ImgTransformation imageTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, imageExtrinsics);
+
+    const auto input = makeNv12BlockFrame(inputTransformation, dai::CameraBoardSocket::CAM_B);
+    const auto image = makeNv12BlockFrame(imageTransformation, dai::CameraBoardSocket::CAM_A);
+    const auto aligned = alignSyntheticFrame(runOnHost, input, image);
+
+    // Same intrinsics, a pure x baseline and no static depth plane: no shift, so each block keeps its place and color.
+    const auto data = aligned->getData();
+    const size_t stride = aligned->getStride();
+    const size_t chromaOffset = aligned->fb.p2Offset;
+    REQUIRE(data.size() >= chromaOffset + stride * height / 2);
+    for(size_t blockY = 0; blockY < height / NV12_BLOCK_SIZE; ++blockY) {
+        for(size_t blockX = 0; blockX < width / NV12_BLOCK_SIZE; ++blockX) {
+            const size_t x = blockX * NV12_BLOCK_SIZE + NV12_BLOCK_SIZE / 2;
+            const size_t y = blockY * NV12_BLOCK_SIZE + NV12_BLOCK_SIZE / 2;
+            const auto expected = nv12BlockColor(blockX, blockY);
+            const size_t chroma = chromaOffset + (y / 2) * stride + (x / 2) * 2;
+            CAPTURE(blockX, blockY);
+            CHECK(std::abs(data[y * stride + x] - expected[0]) <= 2);
+            CHECK(std::abs(data[chroma] - expected[1]) <= 2);
+            CHECK(std::abs(data[chroma + 1] - expected[2]) <= 2);
+        }
+    }
+}
+}  // namespace
+
+TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
+    if(dai::Device().getPlatform() != dai::Platform::RVC4) {
+        SKIP("ImageAlign aligns NV12 frames only on RVC4");
+    }
+    runImageAlignNv12ChromaTest(false);
 }

@@ -14,9 +14,7 @@ namespace utilities {
 
 namespace {
 
-/// Direction of a point of the projection surface, `u` and `v` in units of its radius: the inverse of the OpenCV warpers' projections.
-/// The pinhole plane stands for every model without a curved surface; createWarper() rejects the distortion-only ones.
-cv::Vec3d surfaceDirection(CameraModel model, double u, double v) {
+cv::Vec3d surfaceDirection(CameraModel model, double u, double v) {  // Inverse of the OpenCV warpers' projections; u, v in surface radii
     switch(model) {
         case CameraModel::Equirectangular:
             return {std::sin(CV_PI - v) * std::sin(u), std::cos(CV_PI - v), std::sin(CV_PI - v) * std::cos(u)};
@@ -30,8 +28,7 @@ cv::Vec3d surfaceDirection(CameraModel model, double u, double v) {
     return {u, v, 1.0};
 }
 
-/// Point of the projection surface, in units of its radius, that `direction` lands on; empty behind a flat surface.
-std::optional<cv::Point2d> surfacePoint(CameraModel model, const cv::Vec3d& direction) {
+std::optional<cv::Point2d> surfacePoint(CameraModel model, const cv::Vec3d& direction) {  // Empty behind a flat surface
     switch(model) {
         case CameraModel::Equirectangular:
             return cv::Point2d(std::atan2(direction[0], direction[2]), CV_PI - std::acos(direction[1] / cv::norm(direction)));
@@ -46,9 +43,7 @@ std::optional<cv::Point2d> surfacePoint(CameraModel model, const cv::Vec3d& dire
     return cv::Point2d(direction[0] / direction[2], direction[1] / direction[2]);
 }
 
-/// Distance along `ray` from `origin`, which is inside the wall, to the ground or to the wall, whichever comes first; infinite
-/// for a ray straight up.
-double groundDistance(const FixedPanoramaCompositor::Ground& ground, const cv::Vec3d& origin, const cv::Vec3d& ray) {
+double groundDistance(const FixedPanoramaCompositor::Ground& ground, const cv::Vec3d& origin, const cv::Vec3d& ray) {  // Infinite for a ray straight up
     const cv::Vec3d alongWall = ray - ray.dot(ground.up) * ground.up;
     const cv::Vec3d fromAxis = (origin - ground.eye) - (origin - ground.eye).dot(ground.up) * ground.up;
     const double a = alongWall.dot(alongWall);
@@ -60,8 +55,10 @@ double groundDistance(const FixedPanoramaCompositor::Ground& ground, const cv::V
     return distance;
 }
 
-/// Where `ray` from `origin` hits the surface, relative to `from`; a ray that hits nothing gives its own direction, a point at infinity.
-cv::Vec3d surfaceHit(const FixedPanoramaCompositor::Ground& ground, const cv::Vec3d& origin, const cv::Vec3d& ray, const cv::Vec3d& from) {
+cv::Vec3d surfaceHit(const FixedPanoramaCompositor::Ground& ground,
+                     const cv::Vec3d& origin,
+                     const cv::Vec3d& ray,
+                     const cv::Vec3d& from) {  // A ray that hits nothing gives its own direction, a point at infinity
     const double distance = groundDistance(ground, origin, ray);
     return std::isinf(distance) ? ray : origin + distance * ray - from;
 }
@@ -70,12 +67,7 @@ cv::Vec3d cameraCenter(const cv::detail::CameraParams& camera) {
     return {camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2)};
 }
 
-/**
- * Warp maps of one camera onto the ground, seen from the eye, over the region of the surface the camera covers.
- * @param scale Radius of the projection surface in pixels
- * @param camera Intrinsics at the compose resolution, rotation from the camera to the panorama frame and center
- */
-cv::Rect buildGroundMaps(CameraModel model,
+cv::Rect buildGroundMaps(CameraModel model,  // Region of the surface the camera covers; scale is the surface radius in pixels
                          double scale,
                          const FixedPanoramaCompositor::Ground& ground,
                          const cv::detail::CameraParams& camera,
@@ -120,7 +112,6 @@ cv::Rect FixedPanoramaCompositor::groundRoi(
     camera.R.convertTo(rotation, CV_64F);
     const cv::Vec3d center = cameraCenter(camera);
 
-    // Where a grid over the image lands on the surface
     constexpr int STEP = 8;
     const cv::Matx33d pixelToRay = rotation * intrinsics.inv();
     std::vector<cv::Point2f> landed;
@@ -134,9 +125,8 @@ cv::Rect FixedPanoramaCompositor::groundRoi(
     DAI_CHECK_V(!landed.empty(), "A panorama input does not see the projection surface");
     const cv::Rect grid = cv::boundingRect(landed);
     cv::Rect roi(grid.x - STEP, grid.y - STEP, grid.width + 2 * STEP, grid.height + 2 * STEP);
-    // An angular surface repeats after one turn, and a camera across the wrap already spans all of it: columns past the
-    // turn would show its other end a second time
-    const int halfTurn = static_cast<int>(std::floor(CV_PI * scale));
+    const int halfTurn =
+        static_cast<int>(std::floor(CV_PI * scale));  // An angular surface repeats after one turn: a camera across the wrap already spans all of it
     if(model == CameraModel::Cylindrical || model == CameraModel::Equirectangular) {
         roi &= cv::Rect(-halfTurn, roi.y, 2 * halfTurn + 1, roi.height);
     }
