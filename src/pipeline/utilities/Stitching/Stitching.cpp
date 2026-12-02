@@ -489,8 +489,9 @@ void Stitching::run() {
             DAI_CHECK_V(frame != nullptr, "Stitching input {} did not receive an ImgFrame", name);
             if(first == nullptr) first = frame;
 
-            const auto image = (currentProperties.mode == Mode::PLANAR_PROJECTION || currentProperties.useInputCalibration) ? utility::getCvFrameView(*frame)
-                                                                                                                            : frame->getCvFrame();
+            auto image = (currentProperties.mode == Mode::PLANAR_PROJECTION || currentProperties.useInputCalibration) ? utility::getCvFrameView(*frame)
+                                                                                                                      : frame->getCvFrame();
+            if(image.depth() != CV_8U) image.convertTo(image, CV_8U);  // Saturates like the BGR888i output always did
             if(image.channels() == 1) {
                 cv::Mat bgr;
                 cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
@@ -711,7 +712,7 @@ void Stitching::run() {
                         impl->transformFixed = true;
                         if(logger) {
                             const auto size = impl->fixedPanorama.getCanvasSize();
-                            logger->info("Panorama composition fixed at {}x{}; reusing warp maps, seams and exposure parameters", size.width, size.height);
+                            logger->info("Panorama composition fixed at {}x{}; reusing warp maps and seams", size.width, size.height);
                         }
                     }
                 }
