@@ -480,19 +480,15 @@ list(APPEND TARGET_CORE_SOURCES
     src/pipeline/node/ImgDetectionsFilter.cpp
 )
 
-# Direct device-to-device links: the host plans them on every platform, the sockets are used by the
-# device firmware and the on-host tests (POSIX only)
+# Direct device-to-device links: the host plans them, the device firmware and the on-host tests use the
+# XLink transport
 list(APPEND TARGET_CORE_SOURCES
     src/peerlink/PeerLinkProtocol.cpp
+    src/peerlink/PeerLinkXLink.cpp
+    src/peerlink/PeerLinkListener.cpp
+    src/peerlink/PeerLinkClient.cpp
     src/pipeline/CrossDeviceLinkPlanner.cpp
 )
-if(NOT WIN32)
-    list(APPEND TARGET_CORE_SOURCES
-        src/peerlink/PeerLinkSocket.cpp
-        src/peerlink/PeerLinkListener.cpp
-        src/peerlink/PeerLinkClient.cpp
-    )
-endif()
 
 if(DEPTHAI_BUILD_BETA)
     list(APPEND TARGET_CORE_SOURCES

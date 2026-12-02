@@ -813,7 +813,7 @@ class Pipeline {
      * DIRECT makes building the pipeline fail when a link cannot be direct. HOST_RELAY always relays through
      * the host. The environment variable DEPTHAI_CROSS_DEVICE_LINK (auto, direct or relay) overrides this setting.
      *
-     * Direct links need RVC4 devices whose firmware supports them; the producing device accepts them on TCP port 11494.
+     * Direct links need RVC4 devices whose firmware supports them; the consuming device connects to the producing one with XLink over TCP port 11494.
      *
      * @param mode How to carry links between devices
      */

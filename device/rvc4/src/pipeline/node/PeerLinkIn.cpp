@@ -49,12 +49,15 @@ void PeerLinkIn::run() {
     }
     logger->info("{} running on device, stream '{}' from {}", getName(), properties.streamName, endpoints);
 
+    auto& service = PeerLinkService::getInstance();
     peerlink::PeerLinkReceiver::Config config;
     config.client.endpoints = properties.producerEndpoints;
     config.client.streamName = properties.streamName;
     config.client.token = properties.token;
     // Skips an endpoint where another device answers, the producer may answer at its next address
     config.client.listenerId = properties.producerListenerId;
+    // For the producer's log
+    config.client.consumerId = service.getDeviceId();
     config.maxRetryInterval = milliseconds(std::max<std::uint32_t>(properties.reconnectIntervalMs, 100));
     config.logger = logger;
     auto current = std::make_shared<peerlink::PeerLinkReceiver>(config);
@@ -64,7 +67,6 @@ void PeerLinkIn::run() {
         if(stopping) current->stop();
     }
     // The host points the receiver at the producer's new addresses when the producer reconnects elsewhere
-    auto& service = PeerLinkService::getInstance();
     service.registerReceiver(properties.streamName, current);
     const UnregisterReceiverOnExit unregisterOnExit{[&]() { service.unregisterReceiver(properties.streamName, current); }};
 

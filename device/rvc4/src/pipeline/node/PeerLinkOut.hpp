@@ -32,15 +32,13 @@ class PeerLinkOut : public node::internal::PeerLinkOut {
     void onStop() override;
 
    private:
-    // Starts the listener if needed and registers the stream; nullptr when the listener cannot start (yet). The first
-    // attempt waits for a port that a previous session still holds and logs a failure, later ones try once.
-    std::shared_ptr<peerlink::PeerLinkStream> tryRegister(bool firstAttempt);
     // Unregisters the stream; a send in progress returns at once
     void unregister();
 
     std::mutex streamMutex;
     std::shared_ptr<peerlink::PeerLinkListener> listener;
     std::shared_ptr<peerlink::PeerLinkStream> stream;
+    bool stopping = false;
 };
 
 }  // namespace gate

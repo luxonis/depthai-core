@@ -1889,8 +1889,8 @@ ExternalFrameSyncRole DeviceBase::getExternalFrameSyncRole() {
 }
 
 nlohmann::json DeviceBase::getPeerLinkInfo() {
-    // The device starts its peer-link listener here and retries the port for up to 2 s; a device that does not answer
-    // much sooner is not worth waiting the default RPC timeout for, the link falls back to the relay
+    // The device starts its peer-link listener here; a device that does not answer within seconds is not worth waiting
+    // the default RPC timeout for, the link falls back to the relay
     return pimpl->rpcCallChecked<nlohmann::json>(std::chrono::milliseconds(5000), "getPeerLinkInfo");
 }
 

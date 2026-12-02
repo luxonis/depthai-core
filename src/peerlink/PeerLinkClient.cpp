@@ -1,65 +1,78 @@
 #include "peerlink/PeerLinkClient.hpp"
 
+#include <XLink/XLink.h>
+
 #include <algorithm>
-#include <array>
+#include <thread>
 #include <utility>
 
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
-#include "depthai/pipeline/datatype/StreamMessageParser.hpp"
+#include "peerlink/PeerLinkXLink.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
 namespace peerlink {
 
-namespace clientdetail {
+namespace {
 
-bool sendHello(const Socket& socket, const Hello& hello) {
-    auto bytes = encodeHello(hello);
-    iovec buffer{bytes.data(), bytes.size()};
-    return sendAll(socket, &buffer, 1) == IoResult::OK;
-}
+// How often a probe tries a refused connection again
+constexpr std::chrono::milliseconds PROBE_RETRY_INTERVAL{20};
+// Time for the XLink calls of a probe beyond its own time limit, before the probe's link is closed
+constexpr std::chrono::milliseconds PROBE_CLOSE_MARGIN{200};
 
-bool readReply(const Socket& socket, ReplyHeader& header, std::string& listenerId) {
-    std::array<std::uint8_t, PEERLINK_REPLY_HEADER_SIZE> bytes{};
-    if(receiveAll(socket, bytes.data(), bytes.size()) != IoResult::OK) {
-        return false;
+// Connects an XLink client to host:port within `timeout`. XLink takes numeric IPv4 addresses only.
+// @returns The link, or an invalid handle with the reason
+LinkHandle connectLink(const std::string& host, std::uint16_t port, std::chrono::milliseconds timeout, std::string& error) {
+    initializeXLink();
+    std::string devicePath = host + ":" + std::to_string(port);
+    XLinkHandler_t handler{};
+    handler.devicePath = devicePath.data();
+    handler.protocol = X_LINK_TCP_IP;
+    const auto status = XLinkConnectWithTimeout(&handler, static_cast<unsigned int>(std::max<std::int64_t>(timeout.count(), 1)));
+    if(status != X_LINK_SUCCESS) {
+        error = XLinkErrorToStr(status);
+        return LinkHandle{};
     }
-    header = decodeReplyHeader(bytes.data());
-    listenerId.assign(header.listenerIdLength, '\0');
-    return listenerId.empty() || receiveAll(socket, listenerId.data(), listenerId.size()) == IoResult::OK;
+    return linkOpened(static_cast<linkId_t>(handler.linkId));
 }
 
-}  // namespace clientdetail
+}  // namespace
 
 std::optional<std::string> probe(const std::string& host, std::uint16_t port, std::chrono::milliseconds timeout) {
-    // The whole probe fits in `timeout`: the device answers the probePeer RPC within it
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    // The whole probe fits in `timeout`, plus closing the link: the device answers the probePeer RPC within it
+    using std::chrono::steady_clock;
+    const auto deadline = steady_clock::now() + timeout;
     const auto remaining = [deadline]() {
-        return std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds(1));
+        return std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_clock::now()), std::chrono::milliseconds(1));
     };
-    Socket socket = connectTcp(host, port, timeout, nullptr, true);
-    if(!socket.valid()) {
-        return std::nullopt;
+    std::string error;
+    LinkHandle link;
+    while(true) {
+        link = connectLink(host, port, remaining(), error);
+        if(link.valid()) break;
+        // Between two connections the listener's port is closed for a moment: try again within the time limit
+        if(steady_clock::now() + PROBE_RETRY_INTERVAL >= deadline) return std::nullopt;
+        std::this_thread::sleep_for(PROBE_RETRY_INTERVAL);
     }
-    configureStreamSocket(socket);
-    setSendTimeout(socket, remaining());
-    Hello hello;
-    hello.flags = PEERLINK_HELLO_FLAG_PROBE;
-    if(!clientdetail::sendHello(socket, hello)) {
-        return std::nullopt;
+    std::optional<std::string> listenerId;
+    // A listener that stops answering mid-probe would hold the probe (and the RPC thread that runs it) in XLink
+    LinkDeadline probeDeadline(link, remaining() + PROBE_CLOSE_MARGIN);
+    // A listener that is gone mid-probe brings the link down, instead of the probe waiting for it
+    if(XLinkSetKeepAlive(link.id, 1000) == X_LINK_SUCCESS) {
+        const auto control = XLinkOpenStream(link.id, PEERLINK_CONTROL_STREAM, static_cast<int>(PEERLINK_MAX_CONTROL_MESSAGE_SIZE));
+        Hello hello;
+        hello.probe = true;
+        nlohmann::json replyJson;
+        if(control != INVALID_STREAM_ID && writeControl(control, toJson(hello)) && readControl(control, remaining(), replyJson) == ReadStatus::OK) {
+            try {
+                const auto reply = replyFromJson(replyJson);
+                if(reply.status == ReplyStatus::OK) listenerId = reply.listenerId;
+            } catch(const std::exception&) {
+                // Not a peer-link listener
+            }
+        }
     }
-    std::array<std::uint8_t, PEERLINK_REPLY_HEADER_SIZE> headerBytes{};
-    if(receiveAllUntil(socket, headerBytes.data(), headerBytes.size(), deadline) != IoResult::OK) {
-        return std::nullopt;
-    }
-    const auto header = decodeReplyHeader(headerBytes.data());
-    if(header.status != static_cast<std::uint8_t>(ReplyStatus::OK)) {
-        return std::nullopt;
-    }
-    std::string listenerId(header.listenerIdLength, '\0');
-    if(!listenerId.empty() && receiveAllUntil(socket, listenerId.data(), listenerId.size(), deadline) != IoResult::OK) {
-        return std::nullopt;
-    }
+    probeDeadline.cancel();
+    closeLink(link);
     return listenerId;
 }
 
@@ -85,13 +98,13 @@ const char* toString(ConnectStatus status) {
 
 PeerLinkClient::PeerLinkClient(Config config) : config(std::move(config)), endpoints(this->config.endpoints) {}
 
+PeerLinkClient::~PeerLinkClient() {
+    disconnect();
+}
+
 void PeerLinkClient::setEndpoints(std::vector<std::string> newEndpoints) {
     std::lock_guard<std::mutex> lock(endpointsMutex);
     endpoints = std::move(newEndpoints);
-}
-
-PeerLinkClient::~PeerLinkClient() {
-    disconnect();
 }
 
 ConnectStatus PeerLinkClient::connect(std::string* detail) {
@@ -131,144 +144,115 @@ ConnectStatus PeerLinkClient::connectEndpoint(const std::string& target, std::st
         return ConnectStatus::UNREACHABLE;
     }
     std::string error;
-    Socket candidate = connectTcp(parsed->host, parsed->port, config.connectTimeout, &error);
+    const auto candidate = connectLink(parsed->host, parsed->port, config.connectTimeout, error);
     if(!candidate.valid()) {
         detail = target + ": " + error;
         return ConnectStatus::UNREACHABLE;
     }
-    configureStreamSocket(candidate);
-    setSendTimeout(candidate, config.connectTimeout);
-    setReceiveTimeout(candidate, config.connectTimeout);
     {
-        // Make the handshake interruptible
-        std::lock_guard<std::mutex> lock(socketMutex);
+        // From here on interrupt() closes the link, which unblocks the handshake
+        std::lock_guard<std::mutex> lock(linkMutex);
         if(interrupted) {
+            closeLink(candidate);
             detail = "interrupted";
             return ConnectStatus::UNREACHABLE;
         }
-        socket = std::move(candidate);
+        link = candidate;
+        connected = true;
     }
+    auto fail = [&](ConnectStatus status, const std::string& reason) {
+        disconnect();
+        detail = target + ": " + reason;
+        return status;
+    };
 
+    // A producer that stops answering mid-handshake would hold this thread in an XLink call for good
+    LinkDeadline deadline(candidate, 3 * config.connectTimeout);
+    // A producer that is gone brings the link down, and a receive() returns, instead of waiting for good
+    if(XLinkSetKeepAlive(candidate.id, static_cast<unsigned int>(config.keepAliveTimeout.count())) != X_LINK_SUCCESS) {
+        return fail(ConnectStatus::PROTOCOL_ERROR, "cannot turn on keepalive");
+    }
+    const auto control = XLinkOpenStream(candidate.id, PEERLINK_CONTROL_STREAM, static_cast<int>(PEERLINK_MAX_CONTROL_MESSAGE_SIZE));
+    if(control == INVALID_STREAM_ID) {
+        return fail(ConnectStatus::PROTOCOL_ERROR, "no peer-link control stream");
+    }
     Hello hello;
     hello.token = config.token;
     hello.streamName = config.streamName;
-    ReplyHeader reply;
-    std::string listenerId;
-    if(!clientdetail::sendHello(socket, hello) || !clientdetail::readReply(socket, reply, listenerId)) {
-        disconnect();
-        detail = target + ": no peer-link reply";
-        return ConnectStatus::PROTOCOL_ERROR;
+    hello.consumerId = config.consumerId;
+    nlohmann::json replyJson;
+    if(!writeControl(control, toJson(hello)) || readControl(control, config.connectTimeout, replyJson) != ReadStatus::OK) {
+        return fail(ConnectStatus::PROTOCOL_ERROR, "no peer-link reply");
     }
-    if(!config.listenerId.empty() && listenerId != config.listenerId) {
+    Reply reply;
+    try {
+        reply = replyFromJson(replyJson);
+    } catch(const std::exception& ex) {
+        return fail(ConnectStatus::PROTOCOL_ERROR, ex.what());
+    }
+    if(!config.listenerId.empty() && reply.listenerId != config.listenerId) {
         // Another device has this address now (a DHCP lease changed hands, for example)
-        disconnect();
-        detail = target + ": listener '" + listenerId + "' is not the producer '" + config.listenerId + "'";
-        return ConnectStatus::UNREACHABLE;
+        return fail(ConnectStatus::UNREACHABLE, "listener '" + reply.listenerId + "' is not the producer '" + config.listenerId + "'");
     }
-    ConnectStatus status = ConnectStatus::PROTOCOL_ERROR;
-    switch(static_cast<ReplyStatus>(reply.status)) {
-        case ReplyStatus::OK:
-            setReceiveTimeout(socket, config.livenessTimeout);
+    switch(reply.status) {
+        case ReplyStatus::OK: {
+            // Size 1: this side only reads the stream, the producer sets the size it writes with
+            const auto stream = XLinkOpenStream(candidate.id, config.streamName.c_str(), 1);
+            if(stream == INVALID_STREAM_ID) {
+                return fail(ConnectStatus::PROTOCOL_ERROR, "cannot open stream '" + config.streamName + "'");
+            }
+            deadline.cancel();
+            if(deadline.expired()) {
+                return fail(ConnectStatus::PROTOCOL_ERROR, "no answer within the handshake time limit");
+            }
+            dataStream = stream;
             endpoint = target;
             lastError.clear();
             return ConnectStatus::CONNECTED;
+        }
         case ReplyStatus::RETRY_UNKNOWN_STREAM:
-            status = ConnectStatus::UNKNOWN_STREAM;
-            break;
+            return fail(ConnectStatus::UNKNOWN_STREAM, "(" + reply.listenerId + ") " + toString(ConnectStatus::UNKNOWN_STREAM));
         case ReplyStatus::BAD_TOKEN:
-            status = ConnectStatus::BAD_TOKEN;
-            break;
+            return fail(ConnectStatus::BAD_TOKEN, "(" + reply.listenerId + ") " + toString(ConnectStatus::BAD_TOKEN));
         case ReplyStatus::BAD_VERSION:
-            status = ConnectStatus::BAD_VERSION;
-            break;
+            return fail(ConnectStatus::BAD_VERSION,
+                        "(" + reply.listenerId + ") " + toString(ConnectStatus::BAD_VERSION) + ", producer version " + std::to_string(reply.version)
+                            + ", this version " + std::to_string(PEERLINK_PROTOCOL_VERSION));
     }
-    disconnect();
-    detail = target + " (" + listenerId + "): " + toString(status);
-    if(status == ConnectStatus::BAD_VERSION) {
-        detail += ", producer version " + std::to_string(reply.version) + ", this version " + std::to_string(PEERLINK_PROTOCOL_VERSION);
-    }
-    return status;
+    return fail(ConnectStatus::PROTOCOL_ERROR, "unknown reply status");
 }
 
 std::shared_ptr<ADatatype> PeerLinkClient::receive() {
-    if(!socket.valid()) {
+    if(!connected) {
         lastError = "not connected";
         return nullptr;
     }
-    auto message = receiveMessage();
+    auto message = readMessage(dataStream, lastError);
     if(message == nullptr) {
+        if(interrupted) lastError = "interrupted";
         disconnect();
     }
     return message;
 }
 
-std::shared_ptr<ADatatype> PeerLinkClient::receiveMessage() {
-    while(true) {
-        std::array<std::uint8_t, PEERLINK_FRAME_HEADER_SIZE> headerBytes{};
-        if(!receiveExact(headerBytes.data(), headerBytes.size())) {
-            return nullptr;
-        }
-        const auto header = decodeFrameHeader(headerBytes.data());
-        if(header.kind == static_cast<std::uint8_t>(FrameKind::HEARTBEAT) && header.payloadSize == 0) {
-            continue;
-        }
-        if(header.kind != static_cast<std::uint8_t>(FrameKind::MESSAGE)) {
-            lastError = "unknown frame kind " + std::to_string(header.kind);
-            return nullptr;
-        }
-        if(header.payloadSize > PEERLINK_MAX_PAYLOAD_SIZE) {
-            lastError = "message of " + std::to_string(header.payloadSize) + " bytes exceeds the limit";
-            return nullptr;
-        }
-        std::vector<std::uint8_t> payload(static_cast<std::size_t>(header.payloadSize));
-        if(!receiveExact(payload.data(), payload.size())) {
-            return nullptr;
-        }
-        std::shared_ptr<ADatatype> message;
-        try {
-            message = StreamMessageParser::parseMessage(std::move(payload));
-        } catch(const std::exception& ex) {
-            lastError = std::string("cannot parse message: ") + ex.what();
-            return nullptr;
-        }
-        if(auto group = std::dynamic_pointer_cast<MessageGroup>(message)) {
-            for(auto& part : group->group) {
-                part.second = receiveMessage();
-                if(part.second == nullptr) {
-                    return nullptr;
-                }
-            }
-        }
-        return message;
-    }
-}
-
-bool PeerLinkClient::receiveExact(void* data, std::size_t size) {
-    if(size == 0) return true;
-    const auto result = receiveAll(socket, data, size);
-    if(result == IoResult::OK) {
-        return true;
-    }
-    if(interrupted) {
-        lastError = "interrupted";
-    } else if(result == IoResult::TIMEOUT) {
-        lastError = "no data for " + std::to_string(config.livenessTimeout.count()) + " ms";
-    } else {
-        lastError = toString(result);
-    }
-    return false;
-}
-
 void PeerLinkClient::disconnect() {
-    std::lock_guard<std::mutex> lock(socketMutex);
-    socket.close();
+    std::lock_guard<std::mutex> lock(linkMutex);
+    const auto current = link;
+    link = LinkHandle{};
+    connected = false;
+    dataStream = INVALID_STREAM_ID;
     endpoint.clear();
+    closeLink(current);
 }
 
 void PeerLinkClient::interrupt() {
-    std::lock_guard<std::mutex> lock(socketMutex);
+    std::lock_guard<std::mutex> lock(linkMutex);
     interrupted = true;
-    socket.shutdown();
+    // A receive() in progress returns; it finds the link closed already
+    const auto current = link;
+    link = LinkHandle{};
+    connected = false;
+    closeLink(current);
 }
 
 // PeerLinkReceiver

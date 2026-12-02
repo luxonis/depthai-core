@@ -2,7 +2,6 @@
 
 // std
 #include <chrono>
-#include <cmath>
 #include <functional>
 
 // project
@@ -15,8 +14,6 @@ namespace gate {
 namespace {
 
 constexpr std::chrono::seconds STATS_INTERVAL{5};
-// How often a PeerLinkOut whose listener could not start tries again
-constexpr std::chrono::seconds REGISTER_RETRY_INTERVAL{2};
 
 // Unregisters the stream on any exit of run(), also when a closed input throws
 struct UnregisterOnExit {
@@ -32,37 +29,26 @@ struct UnregisterOnExit {
 
 }  // namespace
 
-std::shared_ptr<peerlink::PeerLinkStream> PeerLinkOut::tryRegister(bool firstAttempt) {
-    try {
-        // Outside streamMutex: starting the listener can retry for a while, onStop() must not wait for that. Later
-        // attempts try the port once, so the node thread does not block for long.
-        auto started = PeerLinkService::getInstance().getListener(firstAttempt);
-        std::lock_guard<std::mutex> lock(streamMutex);
-        listener = std::move(started);
-        stream = listener->registerStream(properties.streamName, properties.token);
-        logger->info("Serving stream '{}' on port {}", properties.streamName, listener->getPort());
-        return stream;
-    } catch(const std::exception& ex) {
-        // The port may still be held by a previous session. Failing the node would stop this device's whole
-        // pipeline, its other streams included: retry instead, the consuming device keeps retrying too.
-        if(firstAttempt) {
-            logger->warn("{} cannot serve stream '{}' yet, retrying every {} s: {}",
-                         getName(),
-                         properties.streamName,
-                         std::chrono::duration_cast<std::chrono::seconds>(REGISTER_RETRY_INTERVAL).count(),
-                         ex.what());
-        }
-        return nullptr;
-    }
-}
-
 void PeerLinkOut::run() {
     using namespace std::chrono;
     logger->info("{} running on device, stream '{}'", getName(), properties.streamName);
     const UnregisterOnExit unregisterOnExit{[this]() { unregister(); }};
 
-    std::shared_ptr<peerlink::PeerLinkStream> current = tryRegister(true);
-    auto tNextRegister = steady_clock::now() + REGISTER_RETRY_INTERVAL;
+    std::shared_ptr<peerlink::PeerLinkStream> current;
+    try {
+        auto started = PeerLinkService::getInstance().getListener();
+        std::lock_guard<std::mutex> lock(streamMutex);
+        if(!stopping) {
+            listener = std::move(started);
+            stream = listener->registerStream(properties.streamName, properties.token);
+            current = stream;
+            logger->info("Serving stream '{}' on port {}", properties.streamName, listener->getPort());
+        }
+    } catch(const std::exception& ex) {
+        // A stream name that is taken (the host makes them unique per pipeline). Failing the node would stop this
+        // device's whole pipeline, its other streams included: the messages are dropped instead.
+        logger->error("{} cannot serve stream '{}', its messages are dropped: {}", getName(), properties.streamName, ex.what());
+    }
 
     auto tPrevMessage = steady_clock::now();
     auto tPrevSecond = tPrevMessage;
@@ -76,20 +62,12 @@ void PeerLinkOut::run() {
             auto blockEvent = this->inputBlockEvent();
             message = input.get<ADatatype>();
         }
-        if(message == nullptr) continue;
-
-        if(current == nullptr) {
-            // Not serving the stream yet: drop the message, and retry now and then
-            if(steady_clock::now() < tNextRegister) continue;
-            current = tryRegister(false);
-            tNextRegister = steady_clock::now() + REGISTER_RETRY_INTERVAL;
-            if(current == nullptr) continue;
-        }
+        if(message == nullptr || current == nullptr) continue;
 
         if(skipForFpsLimit(properties.maxFpsLimit, tPrevMessage, tPrevSecond, messageCounter)) continue;
         const auto now = steady_clock::now();
-        // Without a consumer the message is dropped right away; a slow consumer back-pressures this node only,
-        // its non-blocking input queue then drops instead of stalling the producing nodes
+        // Without a consumer the message is dropped right away; a consumer that reads slowly holds up this node only
+        // (XLink flow control), its non-blocking input queue then drops instead of stalling the producing nodes
         bool sent = false;
         {
             auto blockEvent = this->outputBlockEvent();
@@ -115,15 +93,26 @@ void PeerLinkOut::run() {
 }
 
 void PeerLinkOut::onStop() {
+    {
+        std::lock_guard<std::mutex> lock(streamMutex);
+        stopping = true;
+    }
     unregister();
 }
 
 void PeerLinkOut::unregister() {
-    std::lock_guard<std::mutex> lock(streamMutex);
-    if(listener != nullptr && stream != nullptr) {
-        listener->unregisterStream(stream);
+    std::shared_ptr<peerlink::PeerLinkListener> currentListener;
+    std::shared_ptr<peerlink::PeerLinkStream> currentStream;
+    {
+        std::lock_guard<std::mutex> lock(streamMutex);
+        currentListener = listener;
+        currentStream = std::move(stream);
+        stream.reset();
     }
-    stream.reset();
+    // Outside streamMutex: unregistering closes the consumer's link, which waits for XLink
+    if(currentListener != nullptr && currentStream != nullptr) {
+        currentListener->unregisterStream(currentStream);
+    }
 }
 
 }  // namespace gate

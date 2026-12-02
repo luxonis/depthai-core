@@ -1,12 +1,13 @@
 #pragma once
 
-// Consumer side of the peer-link transport (see PeerLinkProtocol.hpp). POSIX only.
+// Consumer side of the peer-link transport (see PeerLinkProtocol.hpp)
+
+#include <XLink/XLinkPublicDefines.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,7 +16,7 @@
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
 #include "peerlink/PeerLinkProtocol.hpp"
-#include "peerlink/PeerLinkSocket.hpp"
+#include "peerlink/PeerLinkXLink.hpp"
 
 namespace spdlog {
 class logger;
@@ -32,19 +33,19 @@ std::optional<std::string> probe(const std::string& host, std::uint16_t port, st
 
 enum class ConnectStatus : std::uint8_t {
     CONNECTED,
-    /// No endpoint accepted a TCP connection
+    /// No endpoint accepted an XLink connection
     UNREACHABLE,
     /// The producer is reachable but has not registered the stream yet
     UNKNOWN_STREAM,
     BAD_TOKEN,
     BAD_VERSION,
-    /// The endpoint is not a peer-link listener, or it closed the connection during the handshake
+    /// The endpoint is not a peer-link listener, or the link broke during the handshake
     PROTOCOL_ERROR,
 };
 
 const char* toString(ConnectStatus status);
 
-/// One connection to a producer stream. Not thread safe, except interrupt().
+/// One connection to a producer stream. Not thread safe, except interrupt() and setEndpoints().
 class PeerLinkClient {
    public:
     struct Config {
@@ -54,9 +55,12 @@ class PeerLinkClient {
         Token token{};
         /// Listener id of the producer; an endpoint that answers with another id is skipped. Empty accepts any.
         std::string listenerId;
+        /// Who connects, for the producer's log
+        std::string consumerId;
+        /// For the XLink connection, and again for the reply to the Hello
         std::chrono::milliseconds connectTimeout{1000};
-        /// The link is dead when no byte arrives for this long (the producer sends heartbeats when idle)
-        std::chrono::milliseconds livenessTimeout{3000};
+        /// A producer that does not acknowledge for this long is gone (XLinkSetKeepAlive)
+        std::chrono::milliseconds keepAliveTimeout{3000};
     };
 
     explicit PeerLinkClient(Config config);
@@ -76,18 +80,18 @@ class PeerLinkClient {
 
     /**
      * Receives the next message, with all parts of a MessageGroup.
-     * @returns nullptr when the connection is lost or interrupted; connect() again to continue
+     * @returns nullptr when the link is lost or interrupted; connect() again to continue
      */
     std::shared_ptr<ADatatype> receive();
 
     void disconnect();
-    /// Unblocks a connect() or receive() in another thread. Thread safe.
+    /// Unblocks a connect() or receive() in another thread, and makes later ones fail. Thread safe.
     void interrupt();
     /// Replaces the producer endpoints for the next connect(), for a producer that came back at other addresses. Thread safe.
     void setEndpoints(std::vector<std::string> endpoints);
 
     bool isConnected() const {
-        return socket.valid();
+        return connected;
     }
     /// Endpoint of the current connection
     const std::string& getEndpoint() const {
@@ -101,18 +105,20 @@ class PeerLinkClient {
    private:
     // UNREACHABLE also for an endpoint where another device answers
     ConnectStatus connectEndpoint(const std::string& target, std::string& detail);
-    std::shared_ptr<ADatatype> receiveMessage();
-    bool receiveExact(void* data, std::size_t size);
 
     const Config config;
     // Guarded by endpointsMutex, see setEndpoints()
     std::vector<std::string> endpoints;
     std::mutex endpointsMutex;
-    Socket socket;
+    // The link, under linkMutex: interrupt() closes the link of a receive() in progress from another thread
+    LinkHandle link;
+    std::mutex linkMutex;
+    // Whether there is a link; written under linkMutex
+    std::atomic<bool> connected{false};
+    // Used by the thread that uses the client only
+    streamId_t dataStream = INVALID_STREAM_ID;
     std::string endpoint;
     std::string lastError;
-    // Guards the socket descriptor against interrupt() from another thread
-    std::mutex socketMutex;
     std::atomic<bool> interrupted{false};
 };
 

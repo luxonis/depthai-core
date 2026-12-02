@@ -1,52 +1,34 @@
 #include "peerlink/PeerLinkListener.hpp"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include <XLink/XLink.h>
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
-#include <cstring>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
-#include "depthai/pipeline/datatype/StreamMessageParser.hpp"
+#include "depthai/xlink/XLinkConstants.hpp"
+#include "peerlink/PeerLinkXLink.hpp"
+#include "spdlog/fmt/fmt.h"
 #include "utility/Logging.hpp"
 
 namespace dai {
 namespace peerlink {
 
-namespace listenerdetail {
+namespace {
 
-constexpr std::chrono::milliseconds ACCEPT_POLL_INTERVAL{200};
 // Connections beyond this many unfinished handshakes are closed right away
 constexpr std::size_t MAX_PENDING_HANDSHAKES = 16;
+// How often the listener tries a port that is taken
+constexpr std::chrono::milliseconds ACCEPT_RETRY_INTERVAL{200};
+// What the stream of a consumer can hold at first, as XLinkOut's stream; it grows for a larger packet
+constexpr std::size_t INITIAL_STREAM_SIZE = device::XLINK_USB_BUFFER_MAX_SIZE;
 
-std::string formatPeer(const sockaddr_storage& address) {
-    std::array<char, INET6_ADDRSTRLEN> buffer{};
-    if(address.ss_family == AF_INET) {
-        const auto* in = reinterpret_cast<const sockaddr_in*>(&address);
-        inet_ntop(AF_INET, &in->sin_addr, buffer.data(), buffer.size());
-        return formatEndpoint(buffer.data(), ntohs(in->sin_port));
-    }
-    if(address.ss_family == AF_INET6) {
-        const auto* in6 = reinterpret_cast<const sockaddr_in6*>(&address);
-        inet_ntop(AF_INET6, &in6->sin6_addr, buffer.data(), buffer.size());
-        return formatEndpoint(buffer.data(), ntohs(in6->sin6_port));
-    }
-    return "unknown peer";
-}
-
-}  // namespace listenerdetail
+}  // namespace
 
 // PeerLinkStream
 
-PeerLinkStream::PeerLinkStream(std::string name, const Token& token, std::chrono::milliseconds sendTimeout, std::shared_ptr<spdlog::logger> logger)
-    : name(std::move(name)), token(token), sendTimeout(sendTimeout), logger(std::move(logger)) {}
+PeerLinkStream::PeerLinkStream(std::string name, const Token& token, std::shared_ptr<spdlog::logger> logger)
+    : name(std::move(name)), token(token), logger(std::move(logger)) {}
 
 PeerLinkStream::~PeerLinkStream() = default;
 
@@ -54,63 +36,51 @@ spdlog::logger& PeerLinkStream::log() const {
     return logger ? *logger : Logging::getInstance().logger;
 }
 
-std::shared_ptr<Socket> PeerLinkStream::currentConsumer() const {
+std::shared_ptr<PeerLinkStream::Consumer> PeerLinkStream::currentConsumer() const {
     std::lock_guard<std::mutex> lock(consumerMutex);
     return consumer;
 }
 
-bool PeerLinkStream::toFrames(const std::shared_ptr<ADatatype>& message, std::vector<MessageFrame>& frames, std::string& problem) {
-    if(message == nullptr) {
-        problem = "an empty message or MessageGroup part";
-        return false;
-    }
-    const auto group = std::dynamic_pointer_cast<MessageGroup>(message);
-    MessageFrame frame;
-    // Like XLinkOut: a group frame carries only the group's metadata, the parts follow as their own frames
-    if(group == nullptr && message->data != nullptr) {
-        frame.data = message->data->getData();
-    }
-    frame.metadata = StreamMessageParser::serializeMetadata(message);
-    const auto size = static_cast<std::uint64_t>(frame.data.size()) + frame.metadata.size();
-    if(size > PEERLINK_MAX_PAYLOAD_SIZE) {
-        problem = fmt::format("a message of {} bytes, above the limit of {} bytes", size, PEERLINK_MAX_PAYLOAD_SIZE);
-        return false;
-    }
-    frames.push_back(std::move(frame));
-    if(group != nullptr) {
-        for(const auto& part : group->group) {
-            if(!toFrames(part.second, frames, problem)) return false;
-        }
-    }
-    return true;
-}
-
 bool PeerLinkStream::send(const std::shared_ptr<ADatatype>& message) {
     std::lock_guard<std::mutex> sendLock(sendMutex);
-    const auto socket = currentConsumer();
-    if(socket == nullptr) {
+    const auto current = currentConsumer();
+    if(current == nullptr) {
         dropped++;
         return false;
     }
-    // Checked before any byte goes out: a group frame announces its parts, so a part that cannot be sent would leave
-    // the consumer waiting for it, and a frame the consumer cannot take would make it drop the connection
-    std::vector<MessageFrame> frames;
+    std::vector<MessagePacket> packets;
     std::string problem;
-    if(!toFrames(message, frames, problem)) {
+    if(!toPackets(message, packets, problem)) {
         dropped++;
         log().warn("Peer-link stream '{}': dropped {}", name, problem);
         return false;
     }
-    for(auto& frame : frames) {
-        const std::array<iovec, 2> payload{iovec{frame.data.data(), frame.data.size()}, iovec{frame.metadata.data(), frame.metadata.size()}};
-        const auto result = sendFrame(*socket, FrameKind::MESSAGE, payload.data(), static_cast<int>(payload.size()), frame.data.size() + frame.metadata.size());
-        if(result != IoResult::OK) {
+    std::size_t largest = 0;
+    std::uint64_t total = 0;
+    for(const auto& packet : packets) {
+        largest = std::max(largest, packet.size());
+        total += packet.size();
+    }
+    // As XLinkOut: the stream grows when a packet does not fit
+    if(current->stream == INVALID_STREAM_ID || largest > current->streamSize) {
+        const auto size = std::max(largest, INITIAL_STREAM_SIZE);
+        const auto stream = XLinkOpenStream(current->link.id, name.c_str(), static_cast<int>(size));
+        if(stream == INVALID_STREAM_ID) {
             dropped++;
-            disconnect(socket, toString(result));
+            disconnect(current, "cannot open the stream");
             return false;
         }
+        current->stream = stream;
+        current->streamSize = size;
+    }
+    const auto status = writePackets(current->stream, packets);
+    if(status != X_LINK_SUCCESS) {
+        dropped++;
+        disconnect(current, XLinkErrorToStr(status));
+        return false;
     }
     sent++;
+    bytesSent += total;
     return true;
 }
 
@@ -127,84 +97,57 @@ PeerLinkStream::Stats PeerLinkStream::getStats() const {
     return stats;
 }
 
-void PeerLinkStream::attach(Socket socket, const std::vector<std::uint8_t>& reply, const std::string& peer) {
-    // Abort a send to the previous consumer, which may be stuck on a dead connection, so it releases sendMutex
-    if(const auto previous = currentConsumer()) {
-        log().info("Peer-link stream '{}': consumer {} replaces the previous one", name, peer);
-        disconnect(previous, "replaced by a new consumer");
-    }
-    std::lock_guard<std::mutex> sendLock(sendMutex);
-    auto attached = std::make_shared<Socket>(std::move(socket));
-    setSendTimeout(*attached, sendTimeout);
-    std::vector<std::uint8_t> replyBytes = reply;
-    iovec buffer{replyBytes.data(), replyBytes.size()};
-    const auto result = sendAll(*attached, &buffer, 1);
-    if(result != IoResult::OK) {
-        log().info("Peer-link stream '{}': reply to consumer {} failed: {}", name, peer, toString(result));
-        return;
-    }
+void PeerLinkStream::attach(const LinkHandle& link, const std::string& description) {
+    auto attached = std::make_shared<Consumer>();
+    attached->link = link;
+    attached->description = description;
+    std::shared_ptr<Consumer> previous;
     {
         std::lock_guard<std::mutex> lock(consumerMutex);
+        previous = std::move(consumer);
         consumer = attached;
-        consumerPeer = peer;
     }
-    lastSend = std::chrono::steady_clock::now();
     connections++;
-    log().info("Peer-link stream '{}': consumer {} connected", name, peer);
+    if(previous != nullptr) {
+        log().info("Peer-link stream '{}': consumer {} replaces {}", name, description, previous->description);
+        // Unblocks a send to the previous consumer, which may be stuck on a link that is not down yet
+        closeLink(previous->link);
+    }
+    log().info("Peer-link stream '{}': consumer {} connected", name, description);
 }
 
 void PeerLinkStream::detach(const char* reason) {
-    if(const auto current = currentConsumer()) {
-        disconnect(current, reason);
-    }
-}
-
-void PeerLinkStream::heartbeatIfIdle(std::chrono::steady_clock::time_point now, std::chrono::milliseconds interval) {
-    std::unique_lock<std::mutex> sendLock(sendMutex, std::try_to_lock);
-    // A send in progress keeps the link alive by itself
-    if(!sendLock.owns_lock() || now - lastSend < interval) {
-        return;
-    }
-    const auto socket = currentConsumer();
-    // A full send buffer means the consumer has data to read, and a 9-byte heartbeat fits whenever the socket
-    // is writable, so the heartbeat never blocks the other streams' heartbeats
-    if(socket == nullptr || !isWritable(*socket)) {
-        return;
-    }
-    const auto result = sendFrame(*socket, FrameKind::HEARTBEAT, nullptr, 0, 0);
-    if(result != IoResult::OK) {
-        disconnect(socket, toString(result));
-    }
-}
-
-IoResult PeerLinkStream::sendFrame(const Socket& socket, FrameKind kind, const iovec* payload, int payloadCount, std::uint64_t payloadSize) {
-    auto header = encodeFrameHeader(kind, payloadSize);
-    std::array<iovec, 3> buffers{};
-    buffers[0] = iovec{header.data(), header.size()};
-    int count = 1;
-    for(int i = 0; i < payloadCount && count < static_cast<int>(buffers.size()); i++) {
-        buffers[count++] = payload[i];
-    }
-    const auto result = sendAll(socket, buffers.data(), count);
-    if(result == IoResult::OK) {
-        lastSend = std::chrono::steady_clock::now();
-        bytesSent += PEERLINK_FRAME_HEADER_SIZE + payloadSize;
-    }
-    return result;
-}
-
-void PeerLinkStream::disconnect(const std::shared_ptr<Socket>& socket, const char* reason) {
-    std::string peer;
+    std::shared_ptr<Consumer> current;
     {
         std::lock_guard<std::mutex> lock(consumerMutex);
-        if(consumer != socket) return;
+        current = std::move(consumer);
         consumer.reset();
-        peer = std::move(consumerPeer);
-        consumerPeer.clear();
     }
-    // Unblocks a send in progress; the descriptor closes with the last reference
-    socket->shutdown();
-    log().info("Peer-link stream '{}': consumer {} disconnected ({})", name, peer, reason);
+    if(current != nullptr) {
+        log().info("Peer-link stream '{}': consumer {} disconnected ({})", name, current->description, reason);
+        closeLink(current->link);
+    }
+}
+
+void PeerLinkStream::linkDown(const LinkHandle& link) {
+    std::shared_ptr<Consumer> current;
+    {
+        std::lock_guard<std::mutex> lock(consumerMutex);
+        if(consumer == nullptr || consumer->link != link) return;
+        current = std::move(consumer);
+        consumer.reset();
+    }
+    log().info("Peer-link stream '{}': consumer {} disconnected (link down)", name, current->description);
+}
+
+void PeerLinkStream::disconnect(const std::shared_ptr<Consumer>& stale, const char* reason) {
+    {
+        std::lock_guard<std::mutex> lock(consumerMutex);
+        if(consumer != stale) return;
+        consumer.reset();
+    }
+    log().info("Peer-link stream '{}': consumer {} disconnected ({})", name, stale->description, reason);
+    closeLink(stale->link);
 }
 
 // PeerLinkListener
@@ -223,35 +166,56 @@ spdlog::logger& PeerLinkListener::log() const {
     return config.logger ? *config.logger : Logging::getInstance().logger;
 }
 
+std::vector<std::shared_ptr<PeerLinkStream>> PeerLinkListener::currentStreams() const {
+    std::lock_guard<std::mutex> lock(streamsMutex);
+    std::vector<std::shared_ptr<PeerLinkStream>> current;
+    current.reserve(streams.size());
+    for(const auto& entry : streams) current.push_back(entry.second);
+    return current;
+}
+
 void PeerLinkListener::start() {
     if(running) return;
-    listenSocket = listenTcp(config.bindAddress, config.port);
-    boundPort = localPort(listenSocket);
+    initializeXLink();
+    linkDownSubscription = onLinkDown([this](const LinkHandle& link) {
+        for(const auto& stream : currentStreams()) stream->linkDown(link);
+    });
     running = true;
     acceptThread = std::thread([this]() { acceptLoop(); });
-    heartbeatThread = std::thread([this]() { heartbeatLoop(); });
-    log().info("Peer-link listener '{}' listening on {}", config.listenerId, formatEndpoint(config.bindAddress, boundPort));
+    log().info("Peer-link listener '{}' accepting on {}", config.listenerId, formatEndpoint(config.bindAddress, config.port));
 }
 
 void PeerLinkListener::stop() {
-    {
-        std::lock_guard<std::mutex> lock(heartbeatMutex);
-        if(!running && !acceptThread.joinable() && !heartbeatThread.joinable()) return;
-        running = false;
+    if(!running && !acceptThread.joinable()) return;
+    running = false;
+    // The accept thread waits in accept(): a connection of our own wakes it, and the accept thread closes it
+    const std::string wakeHost = config.bindAddress == "0.0.0.0" ? "127.0.0.1" : config.bindAddress;
+    std::string devicePath = formatEndpoint(wakeHost, config.port);
+    std::atomic<bool> joined{false};
+    std::thread joiner([this, &joined]() {
+        acceptThread.join();
+        joined = true;
+    });
+    std::vector<LinkHandle> wakeLinks;
+    while(!joined) {
+        XLinkHandler_t handler{};
+        handler.devicePath = devicePath.data();
+        handler.protocol = X_LINK_TCP_IP;
+        if(XLinkConnectWithTimeout(&handler, 500) == X_LINK_SUCCESS) {
+            wakeLinks.push_back(linkOpened(static_cast<linkId_t>(handler.linkId)));
+        }
+        for(int i = 0; i < 10 && !joined; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    heartbeatCv.notify_all();
-    // The accept thread joins the handshakes in flight before it exits
-    if(acceptThread.joinable()) acceptThread.join();
-    if(heartbeatThread.joinable()) heartbeatThread.join();
-    listenSocket.close();
-    std::vector<std::shared_ptr<PeerLinkStream>> current;
-    {
-        std::lock_guard<std::mutex> lock(streamsMutex);
-        for(const auto& entry : streams) current.push_back(entry.second);
+    joiner.join();
+    for(const auto& link : wakeLinks) {
+        // Closed from the accept thread's end, normally down by now; closed here only when it is not
+        for(int i = 0; i < 50 && !isLinkDown(link); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        closeLink(link);
     }
-    for(const auto& stream : current) {
+    for(const auto& stream : currentStreams()) {
         stream->detach("listener stopped");
     }
+    linkDownSubscription.reset();
 }
 
 std::shared_ptr<PeerLinkStream> PeerLinkListener::registerStream(const std::string& name, const Token& token) {
@@ -262,7 +226,7 @@ std::shared_ptr<PeerLinkStream> PeerLinkListener::registerStream(const std::stri
     if(streams.count(name) > 0) {
         throw std::runtime_error("Peer-link stream '" + name + "' is already registered");
     }
-    auto stream = std::make_shared<PeerLinkStream>(name, token, config.sendTimeout, config.logger);
+    auto stream = std::make_shared<PeerLinkStream>(name, token, config.logger);
     streams.emplace(name, stream);
     return stream;
 }
@@ -280,42 +244,54 @@ void PeerLinkListener::unregisterStream(const std::shared_ptr<PeerLinkStream>& s
 }
 
 void PeerLinkListener::acceptLoop() {
-    using listenerdetail::ACCEPT_POLL_INTERVAL;
+    const auto address = formatEndpoint(config.bindAddress, config.port);
+    bool reportedFailure = false;
     while(running) {
         joinHandshakes(false);
-        pollfd pfd{listenSocket.get(), POLLIN, 0};
-        const int ready = ::poll(&pfd, 1, static_cast<int>(ACCEPT_POLL_INTERVAL.count()));
-        if(ready < 0 && errno != EINTR) {
-            log().debug("Peer-link listener: poll() failed: {}", std::strerror(errno));
-            std::this_thread::sleep_for(ACCEPT_POLL_INTERVAL);
-        }
-        if(ready <= 0 || !running) continue;
-        sockaddr_storage address{};
-        socklen_t length = sizeof(address);
-        Socket socket(::accept(listenSocket.get(), reinterpret_cast<sockaddr*>(&address), &length));
-        if(!socket.valid()) {
-            // Out of descriptors or buffers leaves the connection in the backlog: back off instead of spinning
-            if(errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNABORTED) {
-                log().debug("Peer-link listener: accept() failed: {}", std::strerror(errno));
-                std::this_thread::sleep_for(ACCEPT_POLL_INTERVAL);
+        std::string devicePath = address;
+        XLinkHandler_t handler{};
+        handler.devicePath = devicePath.data();
+        handler.protocol = X_LINK_TCP_IP;
+        // Waits for a connection; a client that connects and does not ping is closed after the handshake timeout
+        const auto status = XLinkServerOnlyWithTimeout(&handler, static_cast<unsigned int>(config.handshakeTimeout.count()));
+        if(status == X_LINK_SUCCESS) {
+            const auto link = linkOpened(static_cast<linkId_t>(handler.linkId));
+            if(!running) {
+                // stop()'s own connection, or a consumer that came just now: nobody serves it any more
+                closeLink(link);
+                break;
             }
+            reportedFailure = false;
+            if(handshakes.size() >= MAX_PENDING_HANDSHAKES) {
+                log().debug("Peer-link listener: too many handshakes in progress, closing link {}", link.id);
+                closeLink(link);
+                continue;
+            }
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            auto thread = std::thread([this, link, done]() {
+                try {
+                    handleConnection(link);
+                } catch(const std::exception& ex) {
+                    log().warn("Peer-link listener: handshake on link {} failed: {}", link.id, ex.what());
+                    closeLink(link);
+                }
+                *done = true;
+            });
+            handshakes.push_back(Handshake{std::move(thread), std::move(done)});
             continue;
         }
-        const auto peer = listenerdetail::formatPeer(address);
-        if(handshakes.size() >= listenerdetail::MAX_PENDING_HANDSHAKES) {
-            log().debug("Peer-link listener: too many handshakes in progress, closing the connection from {}", peer);
+        if(status == X_LINK_TIMEOUT) {
+            log().debug("Peer-link listener: a client connected and did not ping");
             continue;
         }
-        auto done = std::make_shared<std::atomic<bool>>(false);
-        auto thread = std::thread([this, connection = std::move(socket), peer, done]() mutable {
-            try {
-                handleConnection(std::move(connection), peer);
-            } catch(const std::exception& ex) {
-                log().warn("Peer-link listener: handshake with {} failed: {}", peer, ex.what());
-            }
-            *done = true;
-        });
-        handshakes.push_back(Handshake{std::move(thread), std::move(done)});
+        // The port is taken (a previous session that is still exiting), or XLink is out of links
+        if(!reportedFailure) {
+            log().warn("Peer-link listener cannot accept on {} ({}), retrying", address, XLinkErrorToStr(status));
+            reportedFailure = true;
+        }
+        for(auto waited = std::chrono::milliseconds(0); running && waited < ACCEPT_RETRY_INTERVAL; waited += std::chrono::milliseconds(20)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
     }
     joinHandshakes(true);
 }
@@ -331,82 +307,98 @@ void PeerLinkListener::joinHandshakes(bool all) {
     }
 }
 
-void PeerLinkListener::heartbeatLoop() {
-    const auto tick = std::max(config.heartbeatInterval / 4, std::chrono::milliseconds(10));
-    std::unique_lock<std::mutex> lock(heartbeatMutex);
-    while(running) {
-        heartbeatCv.wait_for(lock, tick, [this]() { return !running; });
-        if(!running) break;
-        lock.unlock();
-        std::vector<std::shared_ptr<PeerLinkStream>> current;
-        {
-            std::lock_guard<std::mutex> streamsLock(streamsMutex);
-            for(const auto& entry : streams) current.push_back(entry.second);
+void PeerLinkListener::handleConnection(const LinkHandle& link) {
+    // A consumer that stops answering mid-handshake would hold this thread in an XLink call for good
+    LinkDeadline deadline(link, 3 * config.handshakeTimeout);
+    // A consumer that is gone brings its link down, and a send to it fails, instead of the link staying open
+    if(XLinkSetKeepAlive(link.id, static_cast<unsigned int>(config.keepAliveTimeout.count())) != X_LINK_SUCCESS) {
+        log().debug("Peer-link listener: cannot turn on keepalive for link {}", link.id);
+        closeLink(link);
+        return;
+    }
+    const auto control = XLinkOpenStream(link.id, PEERLINK_CONTROL_STREAM, static_cast<int>(PEERLINK_MAX_CONTROL_MESSAGE_SIZE));
+    if(control == INVALID_STREAM_ID) {
+        closeLink(link);
+        return;
+    }
+    nlohmann::json helloJson;
+    const auto status = readControl(control, config.handshakeTimeout, helloJson);
+    if(status != ReadStatus::OK) {
+        log().debug("Peer-link listener: no hello on link {}", link.id);
+        closeLink(link);
+        return;
+    }
+    Hello hello;
+    try {
+        hello = helloFromJson(helloJson);
+    } catch(const std::exception& ex) {
+        log().debug("Peer-link listener: link {}: {}", link.id, ex.what());
+        closeLink(link);
+        return;
+    }
+    const auto peer = hello.consumerId.empty() ? fmt::format("on link {}", link.id) : fmt::format("{} (link {})", hello.consumerId, link.id);
+
+    auto reply = [&](ReplyStatus replyStatus) {
+        Reply message;
+        message.status = replyStatus;
+        message.listenerId = config.listenerId;
+        return writeControl(control, toJson(message));
+    };
+    // A reply that ends the handshake: the consumer reads it and closes the link. Closing it from this side right away
+    // could lose the reply, so this side waits for that, and closes the link only when the consumer does not.
+    auto replyAndClose = [&](ReplyStatus replyStatus) {
+        nlohmann::json ignored;
+        if(!reply(replyStatus) || readControl(control, config.handshakeTimeout, ignored) != ReadStatus::LINK_DOWN) {
+            closeLink(link);
         }
-        const auto now = std::chrono::steady_clock::now();
-        for(const auto& stream : current) {
-            stream->heartbeatIfIdle(now, config.heartbeatInterval);
-        }
-        lock.lock();
-    }
-}
-
-void PeerLinkListener::handleConnection(Socket socket, const std::string& peer) {
-    configureStreamSocket(socket);
-    setReceiveTimeout(socket, config.handshakeTimeout);
-    setSendTimeout(socket, config.handshakeTimeout);
-
-    std::array<std::uint8_t, PEERLINK_HELLO_HEADER_SIZE> headerBytes{};
-    if(receiveAll(socket, headerBytes.data(), headerBytes.size()) != IoResult::OK) {
-        log().debug("Peer-link listener: no hello from {}", peer);
-        return;
-    }
-    const auto hello = decodeHelloHeader(headerBytes.data());
-    if(!hello || hello->nameLength > PEERLINK_MAX_STREAM_NAME_LENGTH) {
-        log().debug("Peer-link listener: {} is not a peer-link consumer", peer);
-        return;
-    }
-    std::string name(hello->nameLength, '\0');
-    if(!name.empty() && receiveAll(socket, name.data(), name.size()) != IoResult::OK) {
-        log().debug("Peer-link listener: incomplete hello from {}", peer);
-        return;
-    }
-
-    auto reply = [&](ReplyStatus status) {
-        auto bytes = encodeReply(Reply{status, PEERLINK_PROTOCOL_VERSION, config.listenerId});
-        iovec buffer{bytes.data(), bytes.size()};
-        sendAll(socket, &buffer, 1);
     };
 
-    if(hello->version != PEERLINK_PROTOCOL_VERSION) {
-        log().warn("Peer-link listener: {} uses protocol version {}, this device uses {}", peer, hello->version, PEERLINK_PROTOCOL_VERSION);
-        reply(ReplyStatus::BAD_VERSION);
+    if(hello.version != PEERLINK_PROTOCOL_VERSION) {
+        log().warn("Peer-link listener: consumer {} uses protocol version {}, this device uses {}", peer, hello.version, PEERLINK_PROTOCOL_VERSION);
+        replyAndClose(ReplyStatus::BAD_VERSION);
         return;
     }
-    if((hello->flags & PEERLINK_HELLO_FLAG_PROBE) != 0) {
-        log().debug("Peer-link listener: probe from {}", peer);
-        reply(ReplyStatus::OK);
+    if(hello.probe) {
+        log().debug("Peer-link listener: probe {}", peer);
+        replyAndClose(ReplyStatus::OK);
         return;
     }
     std::shared_ptr<PeerLinkStream> stream;
     {
         std::lock_guard<std::mutex> lock(streamsMutex);
-        const auto it = streams.find(name);
+        const auto it = streams.find(hello.streamName);
         if(it != streams.end()) stream = it->second;
     }
     if(stream == nullptr) {
-        log().debug("Peer-link listener: {} asked for unknown stream '{}'", peer, name);
-        reply(ReplyStatus::RETRY_UNKNOWN_STREAM);
+        log().debug("Peer-link listener: consumer {} asked for unknown stream '{}'", peer, hello.streamName);
+        replyAndClose(ReplyStatus::RETRY_UNKNOWN_STREAM);
         return;
     }
-    if(stream->getToken() != hello->token) {
-        log().warn("Peer-link listener: {} asked for stream '{}' with a token of another pipeline", peer, name);
-        reply(ReplyStatus::BAD_TOKEN);
+    if(stream->getToken() != hello.token) {
+        log().warn("Peer-link listener: consumer {} asked for stream '{}' with a token of another pipeline", peer, hello.streamName);
+        replyAndClose(ReplyStatus::BAD_TOKEN);
         return;
     }
-    // The consumer sends nothing after its hello; liveness on this side is the send timeout
-    setReceiveTimeout(socket, std::chrono::milliseconds(0));
-    stream->attach(std::move(socket), encodeReply(Reply{ReplyStatus::OK, PEERLINK_PROTOCOL_VERSION, config.listenerId}), peer);
+    if(!reply(ReplyStatus::OK)) {
+        closeLink(link);
+        return;
+    }
+    deadline.cancel();
+    if(deadline.expired()) return;
+    stream->attach(link, peer);
+    // unregisterStream() detaches the consumer, and XLink reports a link that goes down: one attached after either,
+    // in the meantime, is detached here
+    bool registered = false;
+    {
+        std::lock_guard<std::mutex> lock(streamsMutex);
+        const auto it = streams.find(hello.streamName);
+        registered = it != streams.end() && it->second == stream;
+    }
+    if(!registered) {
+        stream->detach("stream closed");
+    } else if(isLinkDown(link)) {
+        stream->linkDown(link);
+    }
 }
 
 }  // namespace peerlink

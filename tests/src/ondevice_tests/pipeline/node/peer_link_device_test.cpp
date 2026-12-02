@@ -61,6 +61,20 @@ std::string hostAddressTowards(const std::string& deviceIp) {
     return buffer;
 }
 
+// A free TCP port on all interfaces (bound and released; the listener binds it again right away)
+std::uint16_t freePort() {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(fd >= 0);
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0);
+    socklen_t length = sizeof(local);
+    REQUIRE(::getsockname(fd, reinterpret_cast<sockaddr*>(&local), &length) == 0);
+    ::close(fd);
+    return ntohs(local.sin_port);
+}
+
 std::shared_ptr<dai::ImgFrame> makeNv12Frame(std::int64_t sequenceNum) {
     auto frame = std::make_shared<dai::ImgFrame>();
     std::vector<std::uint8_t> data(WIDTH * HEIGHT * 3 / 2);
@@ -157,7 +171,7 @@ TEST_CASE("Device PeerLinkIn feeds frames from a peer-link producer into ImageMa
     if(!address) SKIP("Needs an RVC4 device connected over Ethernet");
 
     dai::peerlink::PeerLinkListener::Config listenerConfig;
-    listenerConfig.port = 0;
+    listenerConfig.port = freePort();
     listenerConfig.listenerId = "host";
     auto listener = std::make_unique<dai::peerlink::PeerLinkListener>(listenerConfig);
     listener->start();
@@ -220,12 +234,12 @@ TEST_CASE("Device PeerLinkIn skips an address where another device answers") {
     // The producer's first address now belongs to another device, which runs another pipeline: it answers that it
     // does not know the stream, and without the listener id check the device would retry it for good
     dai::peerlink::PeerLinkListener::Config otherConfig;
-    otherConfig.port = 0;
+    otherConfig.port = freePort();
     otherConfig.listenerId = "other-device";
     dai::peerlink::PeerLinkListener other(otherConfig);
     other.start();
     dai::peerlink::PeerLinkListener::Config producerConfig;
-    producerConfig.port = 0;
+    producerConfig.port = freePort();
     producerConfig.listenerId = "host";
     dai::peerlink::PeerLinkListener producer(producerConfig);
     producer.start();

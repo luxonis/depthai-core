@@ -1,8 +1,12 @@
-// Peer-link transport (direct device-to-device links) over real loopback sockets: the producer listener and
-// streams, the consumer client and the reconnecting receiver that the device firmware runs.
+// Peer-link transport (direct device-to-device links) over XLink on the loopback interface: the producer listener and
+// streams, the consumer client and the reconnecting receiver that the device firmware runs, in one process. Raw
+// POSIX sockets play peers that do not speak XLink.
 
-#include <poll.h>
+#include <XLink/XLink.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -10,6 +14,7 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -23,7 +28,7 @@
 #include "peerlink/PeerLinkClient.hpp"
 #include "peerlink/PeerLinkListener.hpp"
 #include "peerlink/PeerLinkProtocol.hpp"
-#include "peerlink/PeerLinkSocket.hpp"
+#include "peerlink/PeerLinkXLink.hpp"
 
 using namespace std::chrono_literals;
 using dai::peerlink::ConnectStatus;
@@ -42,14 +47,26 @@ Token makeToken(std::uint8_t seed) {
     return token;
 }
 
+// A port that nothing listens on right now (bound and released; the test binds it again right away)
+std::uint16_t freePort() {
+    const int sock = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ::bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    socklen_t length = sizeof(addr);
+    ::getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &length);
+    ::close(sock);
+    return ntohs(addr.sin_port);
+}
+
 PeerLinkListener::Config listenerConfig(std::uint16_t port = 0) {
     PeerLinkListener::Config config;
     config.bindAddress = "127.0.0.1";
-    config.port = port;
+    config.port = port != 0 ? port : freePort();
     config.listenerId = LISTENER_ID;
-    config.heartbeatInterval = 200ms;
-    config.sendTimeout = 500ms;
     config.handshakeTimeout = 500ms;
+    config.keepAliveTimeout = 2000ms;
     return config;
 }
 
@@ -58,15 +75,36 @@ PeerLinkClient::Config clientConfig(std::uint16_t port, const std::string& strea
     config.endpoints = {dai::peerlink::formatEndpoint("127.0.0.1", port)};
     config.streamName = stream;
     config.token = token;
+    config.consumerId = "consumer-device";
     config.connectTimeout = 500ms;
-    config.livenessTimeout = 1000ms;
+    config.keepAliveTimeout = 2000ms;
     return config;
+}
+
+// The listener accepts on its own thread and between two connections its port is closed for a moment: a consumer
+// retries a refused connection, as PeerLinkReceiver does
+ConnectStatus connectRetrying(PeerLinkClient& client, std::string* detail = nullptr, std::chrono::milliseconds timeout = 3000ms) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while(true) {
+        const auto status = client.connect(detail);
+        if(status != ConnectStatus::UNREACHABLE || std::chrono::steady_clock::now() > deadline) return status;
+        std::this_thread::sleep_for(20ms);
+    }
+}
+
+std::optional<std::string> probeRetrying(std::uint16_t port, std::chrono::milliseconds probeTimeout = 500ms) {
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while(true) {
+        auto listenerId = dai::peerlink::probe("127.0.0.1", port, probeTimeout);
+        if(listenerId || std::chrono::steady_clock::now() > deadline) return listenerId;
+        std::this_thread::sleep_for(20ms);
+    }
 }
 
 std::shared_ptr<dai::Buffer> makeBuffer(std::size_t size, std::int64_t sequenceNum) {
     auto buffer = std::make_shared<dai::Buffer>();
     std::vector<std::uint8_t> data(size);
-    for(std::size_t i = 0; i < size; i++) data[i] = static_cast<std::uint8_t>((i * 31 + sequenceNum) & 0xFF);
+    for(std::size_t i = 0; i < size; i++) data[i] = static_cast<std::uint8_t>(((i * 31) + sequenceNum) & 0xFF);
     buffer->setData(std::move(data));
     buffer->setSequenceNum(sequenceNum);
     return buffer;
@@ -76,50 +114,116 @@ bool sameBytes(dai::span<const std::uint8_t> a, dai::span<const std::uint8_t> b)
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
 }
 
-// Waits until the stream has a consumer (the reply is sent before the consumer is attached on the producer side)
-bool waitForConsumer(const std::shared_ptr<dai::peerlink::PeerLinkStream>& stream, std::chrono::milliseconds timeout = 2000ms) {
+bool waitFor(const std::function<bool()>& condition, std::chrono::milliseconds timeout = 2000ms) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while(std::chrono::steady_clock::now() < deadline) {
-        if(stream->hasConsumer()) return true;
+        if(condition()) return true;
         std::this_thread::sleep_for(5ms);
     }
-    return false;
+    return condition();
+}
+
+// Waits until the stream has a consumer (the reply goes out before the producer attaches the consumer)
+bool waitForConsumer(const std::shared_ptr<dai::peerlink::PeerLinkStream>& stream, std::chrono::milliseconds timeout = 2000ms) {
+    return waitFor([&]() { return stream->hasConsumer(); }, timeout);
+}
+
+// An XLink server that is not a PeerLinkListener: accepts clients on `port` and hands each link to `serve`, which
+// owns it, until stopped
+class FakeProducer {
+   public:
+    FakeProducer(std::uint16_t port, std::function<void(const dai::peerlink::LinkHandle&)> serve) : port(port), serve(std::move(serve)) {
+        dai::peerlink::initializeXLink();
+        thread = std::thread([this]() { run(); });
+    }
+    ~FakeProducer() {
+        running = false;
+        // Wakes the accept with a connection of its own
+        while(!finished) {
+            std::string path = dai::peerlink::formatEndpoint("127.0.0.1", this->port);
+            XLinkHandler_t handler{};
+            handler.devicePath = path.data();
+            handler.protocol = X_LINK_TCP_IP;
+            if(XLinkConnectWithTimeout(&handler, 500) == X_LINK_SUCCESS) {
+                dai::peerlink::closeLink(dai::peerlink::linkOpened(static_cast<linkId_t>(handler.linkId)));
+            }
+            std::this_thread::sleep_for(20ms);
+        }
+        thread.join();
+    }
+    FakeProducer(const FakeProducer&) = delete;
+    FakeProducer& operator=(const FakeProducer&) = delete;
+    FakeProducer(FakeProducer&&) = delete;
+    FakeProducer& operator=(FakeProducer&&) = delete;
+
+    std::atomic<int> accepted{0};
+
+   private:
+    void run() {
+        while(running) {
+            std::string path = dai::peerlink::formatEndpoint("127.0.0.1", port);
+            XLinkHandler_t handler{};
+            handler.devicePath = path.data();
+            handler.protocol = X_LINK_TCP_IP;
+            if(XLinkServerOnlyWithTimeout(&handler, 500) != X_LINK_SUCCESS) continue;
+            const auto link = dai::peerlink::linkOpened(static_cast<linkId_t>(handler.linkId));
+            if(!running) {
+                dai::peerlink::closeLink(link);
+                break;
+            }
+            accepted++;
+            serve(link);
+        }
+        finished = true;
+    }
+
+    const std::uint16_t port;
+    const std::function<void(const dai::peerlink::LinkHandle&)> serve;
+    std::atomic<bool> running{true};
+    std::atomic<bool> finished{false};
+    std::thread thread;
+};
+
+// Reads the consumer's Hello on a new link and answers it; returns the control stream, INVALID_STREAM_ID on failure
+streamId_t answerHello(const dai::peerlink::LinkHandle& link, const dai::peerlink::Reply& reply) {
+    XLinkSetKeepAlive(link.id, 2000);
+    const auto control = XLinkOpenStream(link.id, dai::peerlink::PEERLINK_CONTROL_STREAM, 4096);
+    nlohmann::json hello;
+    if(control == INVALID_STREAM_ID || dai::peerlink::readControl(control, 1000ms, hello) != dai::peerlink::ReadStatus::OK) return INVALID_STREAM_ID;
+    return dai::peerlink::writeControl(control, dai::peerlink::toJson(reply)) ? control : INVALID_STREAM_ID;
 }
 
 }  // namespace
 
-TEST_CASE("Peer-link wire encoding round trips") {
+TEST_CASE("Peer-link control messages round trip") {
     dai::peerlink::Hello hello;
-    hello.flags = dai::peerlink::PEERLINK_HELLO_FLAG_PROBE;
+    hello.probe = true;
     hello.token = makeToken(7);
     hello.streamName = "__p_12";
-    const auto helloBytes = dai::peerlink::encodeHello(hello);
-    REQUIRE(helloBytes.size() == dai::peerlink::PEERLINK_HELLO_HEADER_SIZE + hello.streamName.size());
-    const auto header = dai::peerlink::decodeHelloHeader(helloBytes.data());
-    REQUIRE(header.has_value());
-    REQUIRE(header->version == dai::peerlink::PEERLINK_PROTOCOL_VERSION);
-    REQUIRE(header->flags == dai::peerlink::PEERLINK_HELLO_FLAG_PROBE);
-    REQUIRE(header->token == hello.token);
-    REQUIRE(header->nameLength == hello.streamName.size());
+    hello.consumerId = "consumer";
+    const auto parsedHello = dai::peerlink::helloFromJson(dai::peerlink::toJson(hello));
+    REQUIRE(parsedHello.version == dai::peerlink::PEERLINK_PROTOCOL_VERSION);
+    REQUIRE(parsedHello.probe);
+    REQUIRE(parsedHello.token == hello.token);
+    REQUIRE(parsedHello.streamName == hello.streamName);
+    REQUIRE(parsedHello.consumerId == hello.consumerId);
 
-    auto corrupted = helloBytes;
-    corrupted[0] = 'X';
-    REQUIRE_FALSE(dai::peerlink::decodeHelloHeader(corrupted.data()).has_value());
+    dai::peerlink::Reply reply;
+    reply.status = dai::peerlink::ReplyStatus::BAD_TOKEN;
+    reply.listenerId = "abc";
+    const auto parsedReply = dai::peerlink::replyFromJson(dai::peerlink::toJson(reply));
+    REQUIRE(parsedReply.status == dai::peerlink::ReplyStatus::BAD_TOKEN);
+    REQUIRE(parsedReply.version == dai::peerlink::PEERLINK_PROTOCOL_VERSION);
+    REQUIRE(parsedReply.listenerId == "abc");
 
-    const auto replyBytes = dai::peerlink::encodeReply({dai::peerlink::ReplyStatus::BAD_TOKEN, 3, "abc"});
-    const auto reply = dai::peerlink::decodeReplyHeader(replyBytes.data());
-    REQUIRE(reply.status == static_cast<std::uint8_t>(dai::peerlink::ReplyStatus::BAD_TOKEN));
-    REQUIRE(reply.version == 3);
-    REQUIRE(reply.listenerIdLength == 3);
-
-    const auto frame = dai::peerlink::encodeFrameHeader(dai::peerlink::FrameKind::MESSAGE, 0x0102030405060708ULL);
-    const auto frameHeader = dai::peerlink::decodeFrameHeader(frame.data());
-    REQUIRE(frameHeader.kind == static_cast<std::uint8_t>(dai::peerlink::FrameKind::MESSAGE));
-    REQUIRE(frameHeader.payloadSize == 0x0102030405060708ULL);
-
-    dai::peerlink::Hello longName;
-    longName.streamName = std::string(dai::peerlink::PEERLINK_MAX_STREAM_NAME_LENGTH + 1, 'a');
-    REQUIRE_THROWS_AS(dai::peerlink::encodeHello(longName), std::invalid_argument);
+    REQUIRE(dai::peerlink::tokenFromHex(dai::peerlink::tokenToHex(hello.token)) == hello.token);
+    REQUIRE_THROWS_AS(dai::peerlink::tokenFromHex("00ff"), std::runtime_error);
+    REQUIRE_THROWS_AS(dai::peerlink::tokenFromHex(std::string(32, 'x')), std::runtime_error);
+    REQUIRE_THROWS_AS(dai::peerlink::helloFromJson(nlohmann::json{{"version", dai::peerlink::PEERLINK_PROTOCOL_VERSION}}), std::runtime_error);
+    REQUIRE_THROWS_AS(dai::peerlink::replyFromJson(nlohmann::json{{"status", 9}, {"version", 2}, {"listenerId", ""}}), std::runtime_error);
+    // A Hello of another version is read for its version only, so the producer can answer BAD_VERSION
+    const auto otherVersion = dai::peerlink::helloFromJson(nlohmann::json{{"version", 99}});
+    REQUIRE(otherVersion.version == 99);
 }
 
 TEST_CASE("Peer-link handshake connects a consumer to a registered stream") {
@@ -129,7 +233,7 @@ TEST_CASE("Peer-link handshake connects a consumer to a registered stream") {
 
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
     std::string detail;
-    REQUIRE(client.connect(&detail) == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client, &detail) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
     auto sent = makeBuffer(1000, 42);
@@ -149,7 +253,7 @@ TEST_CASE("Peer-link rejects a consumer with another pipeline's token") {
 
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(99)));
     std::string detail;
-    REQUIRE(client.connect(&detail) == ConnectStatus::BAD_TOKEN);
+    REQUIRE(connectRetrying(client, &detail) == ConnectStatus::BAD_TOKEN);
     REQUIRE_FALSE(client.isConnected());
     std::this_thread::sleep_for(100ms);
     REQUIRE_FALSE(stream->hasConsumer());
@@ -159,50 +263,117 @@ TEST_CASE("Peer-link rejects another protocol version") {
     PeerLinkListener listener(listenerConfig());
     listener.start();
     listener.registerStream("__p_1", makeToken(1));
+    REQUIRE(probeRetrying(listener.getPort()).has_value());
 
-    auto socket = dai::peerlink::connectTcp("127.0.0.1", listener.getPort(), 500ms);
-    REQUIRE(socket.valid());
-    dai::peerlink::setReceiveTimeout(socket, 1000ms);
-    dai::peerlink::Hello hello;
-    hello.version = dai::peerlink::PEERLINK_PROTOCOL_VERSION + 1;
-    hello.token = makeToken(1);
-    hello.streamName = "__p_1";
-    auto bytes = dai::peerlink::encodeHello(hello);
-    iovec buffer{bytes.data(), bytes.size()};
-    REQUIRE(dai::peerlink::sendAll(socket, &buffer, 1) == dai::peerlink::IoResult::OK);
-    std::array<std::uint8_t, dai::peerlink::PEERLINK_REPLY_HEADER_SIZE> replyBytes{};
-    REQUIRE(dai::peerlink::receiveAll(socket, replyBytes.data(), replyBytes.size()) == dai::peerlink::IoResult::OK);
-    const auto reply = dai::peerlink::decodeReplyHeader(replyBytes.data());
-    REQUIRE(reply.status == static_cast<std::uint8_t>(dai::peerlink::ReplyStatus::BAD_VERSION));
+    std::string path = dai::peerlink::formatEndpoint("127.0.0.1", listener.getPort());
+    XLinkHandler_t handler{};
+    handler.devicePath = path.data();
+    handler.protocol = X_LINK_TCP_IP;
+    REQUIRE(XLinkConnectWithTimeout(&handler, 1000) == X_LINK_SUCCESS);
+    const auto link = dai::peerlink::linkOpened(static_cast<linkId_t>(handler.linkId));
+    const auto control = XLinkOpenStream(link.id, dai::peerlink::PEERLINK_CONTROL_STREAM, 4096);
+    REQUIRE(control != INVALID_STREAM_ID);
+    REQUIRE(dai::peerlink::writeControl(control, nlohmann::json{{"version", dai::peerlink::PEERLINK_PROTOCOL_VERSION + 1}}));
+    nlohmann::json replyJson;
+    REQUIRE(dai::peerlink::readControl(control, 1000ms, replyJson) == dai::peerlink::ReadStatus::OK);
+    const auto reply = dai::peerlink::replyFromJson(replyJson);
+    REQUIRE(reply.status == dai::peerlink::ReplyStatus::BAD_VERSION);
     REQUIRE(reply.version == dai::peerlink::PEERLINK_PROTOCOL_VERSION);
+    dai::peerlink::closeLink(link);
 }
 
-TEST_CASE("Peer-link listener ignores a peer that is not a consumer") {
+TEST_CASE("Peer-link listener closes a client that does not speak XLink and keeps serving") {
     PeerLinkListener listener(listenerConfig());
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
-    {
-        auto socket = dai::peerlink::connectTcp("127.0.0.1", listener.getPort(), 500ms);
-        REQUIRE(socket.valid());
-        std::vector<std::uint8_t> garbage(dai::peerlink::PEERLINK_HELLO_HEADER_SIZE, 0x55);
-        iovec buffer{garbage.data(), garbage.size()};
-        REQUIRE(dai::peerlink::sendAll(socket, &buffer, 1) == dai::peerlink::IoResult::OK);
+    REQUIRE(probeRetrying(listener.getPort()).has_value());
+
+    // Connects over TCP and stays silent: the listener gives up on it after the handshake timeout (500 ms)
+    const int silent = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(listener.getPort());
+    bool silentConnected = false;
+    for(int attempt = 0; attempt < 100 && !silentConnected; attempt++) {
+        silentConnected = ::connect(silent, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+        if(!silentConnected) std::this_thread::sleep_for(10ms);
     }
-    // The listener still serves real consumers
+    REQUIRE(silentConnected);
+
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
+    REQUIRE(std::chrono::steady_clock::now() - start < 2s);
+    REQUIRE(waitForConsumer(stream));
+    REQUIRE(stream->send(makeBuffer(10, 1)));
+    REQUIRE(client.receive() != nullptr);
+    ::close(silent);
+}
+
+TEST_CASE("Peer-link listener serves probes while a consumer stays silent in the handshake") {
+    PeerLinkListener listener(listenerConfig());
+    listener.start();
+    REQUIRE(probeRetrying(listener.getPort()).has_value());
+    // Connects over XLink and never sends a Hello: its handshake waits 500 ms on its own thread
+    std::string path = dai::peerlink::formatEndpoint("127.0.0.1", listener.getPort());
+    XLinkHandler_t handler{};
+    handler.devicePath = path.data();
+    handler.protocol = X_LINK_TCP_IP;
+    REQUIRE(XLinkConnectWithTimeout(&handler, 1000) == X_LINK_SUCCESS);
+    const auto link = dai::peerlink::linkOpened(static_cast<linkId_t>(handler.linkId));
+
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(probeRetrying(listener.getPort(), 300ms).has_value());
+    REQUIRE(std::chrono::steady_clock::now() - start < 450ms);
+    dai::peerlink::closeLink(link);
 }
 
 TEST_CASE("Peer-link probe returns the listener id") {
-    PeerLinkListener listener(listenerConfig());
+    auto config = listenerConfig();
+    PeerLinkListener listener(config);
     listener.start();
-    const auto listenerId = dai::peerlink::probe("127.0.0.1", listener.getPort(), 500ms);
+    const auto listenerId = probeRetrying(listener.getPort());
     REQUIRE(listenerId.has_value());
     REQUIRE(*listenerId == LISTENER_ID);
 
-    const auto port = listener.getPort();
     listener.stop();
-    REQUIRE_FALSE(dai::peerlink::probe("127.0.0.1", port, 300ms).has_value());
+    REQUIRE_FALSE(dai::peerlink::probe("127.0.0.1", config.port, 300ms).has_value());
+}
+
+TEST_CASE("Peer-link probe retries within its time limit while the listener's port is closed") {
+    PeerLinkListener listener(listenerConfig());
+    listener.start();
+    REQUIRE(probeRetrying(listener.getPort()).has_value());
+
+    // A client that connects and never pings: the listener waits 500 ms for its ping, and its port is closed meanwhile
+    const int silent = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(listener.getPort());
+    bool silentConnected = false;
+    for(int attempt = 0; attempt < 100 && !silentConnected; attempt++) {
+        silentConnected = ::connect(silent, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+        if(!silentConnected) std::this_thread::sleep_for(10ms);
+    }
+    REQUIRE(silentConnected);
+    std::this_thread::sleep_for(50ms);
+
+    // One probe, as the host plans a link: it tries again until the listener accepts
+    const auto listenerId = dai::peerlink::probe("127.0.0.1", listener.getPort(), 1500ms);
+    REQUIRE(listenerId.has_value());
+    REQUIRE(*listenerId == LISTENER_ID);
+    ::close(silent);
+}
+
+TEST_CASE("Peer-link probe gives up within its timeout") {
+    // An address that routes nowhere (TEST-NET-1): the probe must not take longer than its timeout
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE_FALSE(dai::peerlink::probe("192.0.2.1", dai::peerlink::PEERLINK_DEFAULT_PORT, 300ms).has_value());
+    REQUIRE(std::chrono::steady_clock::now() - start < 600ms);
+    // A name is never looked up (a lookup has no time limit)
+    REQUIRE_FALSE(dai::peerlink::probe("localhost", dai::peerlink::PEERLINK_DEFAULT_PORT, 300ms).has_value());
 }
 
 TEST_CASE("Peer-link consumer retries an unknown stream until the producer registers it") {
@@ -210,7 +381,7 @@ TEST_CASE("Peer-link consumer retries an unknown stream until the producer regis
     listener.start();
 
     PeerLinkClient probeClient(clientConfig(listener.getPort(), "__p_late", makeToken(3)));
-    REQUIRE(probeClient.connect() == ConnectStatus::UNKNOWN_STREAM);
+    REQUIRE(connectRetrying(probeClient) == ConnectStatus::UNKNOWN_STREAM);
 
     PeerLinkReceiver::Config config;
     config.client = clientConfig(listener.getPort(), "__p_late", makeToken(3));
@@ -235,10 +406,10 @@ TEST_CASE("Peer-link carries a large ImgFrame and NNData byte exact") {
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
-    // 4032x3056 NV12 is about 18.5 MB; use 20 MB of data
+    // 4032x3056 NV12 is about 18.5 MB; 20 MB of data also grows the stream beyond its first 5 MiB
     constexpr std::size_t FRAME_SIZE = 20 * 1024 * 1024;
     auto frame = std::make_shared<dai::ImgFrame>();
     std::vector<std::uint8_t> pixels(FRAME_SIZE);
@@ -248,8 +419,7 @@ TEST_CASE("Peer-link carries a large ImgFrame and NNData byte exact") {
     frame->setHeight(3413);
     frame->setType(dai::ImgFrame::Type::NV12);
     frame->setSequenceNum(7);
-    const auto timestamp = std::chrono::steady_clock::now();
-    frame->setTimestamp(timestamp);
+    frame->setTimestamp(std::chrono::steady_clock::now());
 
     auto nnData = std::make_shared<dai::NNData>();
 #ifdef DEPTHAI_XTENSOR_SUPPORT
@@ -259,13 +429,12 @@ TEST_CASE("Peer-link carries a large ImgFrame and NNData byte exact") {
 #endif
     nnData->setSequenceNum(8);
 
-    std::thread sender([&]() {
-        REQUIRE(stream->send(frame));
-        REQUIRE(stream->send(nnData));
-    });
+    std::atomic<bool> sentBoth{false};
+    std::thread sender([&]() { sentBoth = stream->send(frame) && stream->send(nnData); });
     auto receivedFrame = std::dynamic_pointer_cast<dai::ImgFrame>(client.receive());
     auto receivedNNData = std::dynamic_pointer_cast<dai::NNData>(client.receive());
     sender.join();
+    REQUIRE(sentBoth);
 
     REQUIRE(receivedFrame != nullptr);
     REQUIRE(receivedFrame->getWidth() == 4096);
@@ -286,7 +455,7 @@ TEST_CASE("Peer-link carries a MessageGroup with its parts") {
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
     auto group = std::make_shared<dai::MessageGroup>();
@@ -327,42 +496,17 @@ TEST_CASE("Peer-link producer drops messages without a consumer and never waits 
     REQUIRE(stream->getStats().sent == 0);
 }
 
-TEST_CASE("Peer-link producer disconnects a consumer that stops reading") {
-    PeerLinkListener listener(listenerConfig());
-    listener.start();
-    auto stream = listener.registerStream("__p_1", makeToken(1));
-    // Connected, but never reads
-    PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
-    REQUIRE(waitForConsumer(stream));
-
-    // Kernel buffers absorb a few MB, then sends stall; the send timeout (500 ms) disconnects the consumer
-    const auto start = std::chrono::steady_clock::now();
-    bool dropped = false;
-    for(int i = 0; i < 200 && !dropped; i++) {
-        dropped = !stream->send(makeBuffer(1024 * 1024, i));
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    REQUIRE(dropped);
-    REQUIRE_FALSE(stream->hasConsumer());
-    REQUIRE(elapsed < 5s);
-    // Later messages are dropped without waiting for the send timeout (500 ms)
-    const auto afterDisconnect = std::chrono::steady_clock::now();
-    REQUIRE_FALSE(stream->send(makeBuffer(1024 * 1024, 1000)));
-    REQUIRE(std::chrono::steady_clock::now() - afterDisconnect < 400ms);
-}
-
-TEST_CASE("Peer-link heartbeats keep an idle link alive") {
+TEST_CASE("Peer-link idle link stays connected") {
     PeerLinkListener listener(listenerConfig());
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
     std::thread sender([&]() {
-        // Idle for 2.5x the consumer's liveness timeout; heartbeats (every 200 ms) keep it connected
-        std::this_thread::sleep_for(2500ms);
+        // Idle for longer than the keepalive timeout (2 s): keepalive probes are answered, the link stays
+        std::this_thread::sleep_for(3000ms);
         stream->send(makeBuffer(10, 5));
     });
     auto received = client.receive();
@@ -371,34 +515,22 @@ TEST_CASE("Peer-link heartbeats keep an idle link alive") {
     REQUIRE(stream->getStats().connections == 1);
 }
 
-TEST_CASE("Peer-link consumer detects a silent producer within the liveness timeout") {
-    // A fake producer that accepts the consumer and then sends nothing, not even heartbeats
-    auto listenSocket = dai::peerlink::listenTcp("127.0.0.1", 0);
-    const auto port = dai::peerlink::localPort(listenSocket);
-    std::atomic<bool> done{false};
-    std::thread producer([&]() {
-        dai::peerlink::Socket socket(::accept(listenSocket.get(), nullptr, nullptr));
-        std::array<std::uint8_t, dai::peerlink::PEERLINK_HELLO_HEADER_SIZE> header{};
-        dai::peerlink::receiveAll(socket, header.data(), header.size());
-        std::string name(dai::peerlink::decodeHelloHeader(header.data())->nameLength, '\0');
-        dai::peerlink::receiveAll(socket, name.data(), name.size());
-        auto reply = dai::peerlink::encodeReply({dai::peerlink::ReplyStatus::OK, dai::peerlink::PEERLINK_PROTOCOL_VERSION, "silent"});
-        iovec buffer{reply.data(), reply.size()};
-        dai::peerlink::sendAll(socket, &buffer, 1);
-        while(!done) std::this_thread::sleep_for(10ms);
-    });
+TEST_CASE("Peer-link consumer returns when the producer goes away") {
+    auto listener = std::make_unique<PeerLinkListener>(listenerConfig());
+    listener->start();
+    auto stream = listener->registerStream("__p_1", makeToken(1));
+    PeerLinkClient client(clientConfig(listener->getPort(), "__p_1", makeToken(1)));
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
+    REQUIRE(waitForConsumer(stream));
 
-    auto config = clientConfig(port, "__p_1", makeToken(1));
-    config.livenessTimeout = 1000ms;
-    PeerLinkClient client(config);
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    std::thread stopper([&]() {
+        std::this_thread::sleep_for(300ms);
+        listener.reset();
+    });
     const auto start = std::chrono::steady_clock::now();
     REQUIRE(client.receive() == nullptr);
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    done = true;
-    producer.join();
-    REQUIRE(elapsed >= 900ms);
-    REQUIRE(elapsed < 3s);
+    stopper.join();
+    REQUIRE(std::chrono::steady_clock::now() - start < 2s);
     REQUIRE_FALSE(client.isConnected());
 }
 
@@ -408,14 +540,12 @@ TEST_CASE("Peer-link newest consumer replaces the previous one") {
     auto stream = listener.registerStream("__p_1", makeToken(1));
 
     PeerLinkClient first(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(first.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(first) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
     PeerLinkClient second(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(second.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(second) == ConnectStatus::CONNECTED);
     // The second consumer is attached once the stream counted it
-    const auto deadline = std::chrono::steady_clock::now() + 2s;
-    while(stream->getStats().connections < 2 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(5ms);
-    REQUIRE(stream->getStats().connections == 2);
+    REQUIRE(waitFor([&]() { return stream->getStats().connections == 2; }));
 
     REQUIRE(stream->send(makeBuffer(10, 1)));
     auto received = second.receive();
@@ -424,16 +554,16 @@ TEST_CASE("Peer-link newest consumer replaces the previous one") {
 }
 
 TEST_CASE("Peer-link receiver reconnects after the producer restarts") {
-    auto listener = std::make_unique<PeerLinkListener>(listenerConfig());
+    auto config = listenerConfig();
+    auto listener = std::make_unique<PeerLinkListener>(config);
     listener->start();
-    const auto port = listener->getPort();
     auto stream = listener->registerStream("__p_1", makeToken(1));
 
-    PeerLinkReceiver::Config config;
-    config.client = clientConfig(port, "__p_1", makeToken(1));
-    config.minRetryInterval = 20ms;
-    config.maxRetryInterval = 100ms;
-    PeerLinkReceiver receiver(config);
+    PeerLinkReceiver::Config receiverConfig;
+    receiverConfig.client = clientConfig(config.port, "__p_1", makeToken(1));
+    receiverConfig.minRetryInterval = 20ms;
+    receiverConfig.maxRetryInterval = 100ms;
+    PeerLinkReceiver receiver(receiverConfig);
 
     std::atomic<int> receivedCount{0};
     std::thread consumer([&]() {
@@ -442,16 +572,16 @@ TEST_CASE("Peer-link receiver reconnects after the producer restarts") {
 
     REQUIRE(waitForConsumer(stream));
     REQUIRE(stream->send(makeBuffer(10, 1)));
-    // Producer process restarts on the same port, with the same pipeline (token)
+    REQUIRE(waitFor([&]() { return receivedCount == 1; }));
+    // The producer process restarts on the same port, with the same pipeline (token)
     listener.reset();
-    listener = std::make_unique<PeerLinkListener>(listenerConfig(port));
+    listener = std::make_unique<PeerLinkListener>(config);
     listener->start();
     stream = listener->registerStream("__p_1", makeToken(1));
     REQUIRE(waitForConsumer(stream, 5s));
     REQUIRE(stream->send(makeBuffer(10, 2)));
 
-    const auto deadline = std::chrono::steady_clock::now() + 2s;
-    while(receivedCount < 2 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(5ms);
+    REQUIRE(waitFor([&]() { return receivedCount == 2; }));
     receiver.stop();
     consumer.join();
     REQUIRE(receivedCount == 2);
@@ -472,7 +602,6 @@ TEST_CASE("Peer-link receiver stops promptly while waiting") {
     receiver.stop();
     consumer.join();
     REQUIRE(result == nullptr);
-    // Before the liveness timeout (1 s) would have ended the receive
     REQUIRE(std::chrono::steady_clock::now() - start < 900ms);
 }
 
@@ -482,11 +611,12 @@ TEST_CASE("Peer-link serves two streams at once") {
     auto streamA = listener.registerStream("__p_a", makeToken(1));
     auto streamB = listener.registerStream("__p_b", makeToken(1));
     REQUIRE_THROWS_AS(listener.registerStream("__p_a", makeToken(1)), std::runtime_error);
+    REQUIRE_THROWS_AS(listener.registerStream(std::string(dai::peerlink::PEERLINK_MAX_STREAM_NAME_LENGTH + 1, 'a'), makeToken(1)), std::invalid_argument);
 
     PeerLinkClient clientA(clientConfig(listener.getPort(), "__p_a", makeToken(1)));
     PeerLinkClient clientB(clientConfig(listener.getPort(), "__p_b", makeToken(1)));
-    REQUIRE(clientA.connect() == ConnectStatus::CONNECTED);
-    REQUIRE(clientB.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(clientA) == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(clientB) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(streamA));
     REQUIRE(waitForConsumer(streamB));
 
@@ -513,7 +643,7 @@ TEST_CASE("Peer-link serves two streams at once") {
     listener.unregisterStream(streamA);
     REQUIRE(clientA.receive() == nullptr);
     PeerLinkClient again(clientConfig(listener.getPort(), "__p_a", makeToken(1)));
-    REQUIRE(again.connect() == ConnectStatus::UNKNOWN_STREAM);
+    REQUIRE(connectRetrying(again) == ConnectStatus::UNKNOWN_STREAM);
 }
 
 TEST_CASE("Peer-link endpoints format and parse") {
@@ -533,108 +663,98 @@ TEST_CASE("Peer-link endpoints format and parse") {
     }
 }
 
-TEST_CASE("Peer-link listener serves probes while a peer stays silent") {
+TEST_CASE("Peer-link stalled consumer holds up neither another stream nor a new consumer") {
     PeerLinkListener listener(listenerConfig());
     listener.start();
-    // Connects and never sends a hello; the handshake timeout is 500 ms
-    auto silent = dai::peerlink::connectTcp("127.0.0.1", listener.getPort(), 500ms);
-    REQUIRE(silent.valid());
-    std::this_thread::sleep_for(50ms);
-    // Answered within 300 ms, while the silent peer holds its handshake for 500 ms
-    const auto listenerId = dai::peerlink::probe("127.0.0.1", listener.getPort(), 300ms);
-    REQUIRE(listenerId.has_value());
-}
-
-TEST_CASE("Peer-link stalled consumer does not delay heartbeats of another stream") {
-    auto config = listenerConfig();
-    config.sendTimeout = 3000ms;
-    PeerLinkListener listener(config);
-    listener.start();
     auto stalled = listener.registerStream("__p_stalled", makeToken(1));
-    auto idle = listener.registerStream("__p_idle", makeToken(1));
+    auto other = listener.registerStream("__p_other", makeToken(1));
 
+    // Connected, never reads: XLink lets the producer write a stream's size (5 MiB) ahead, then a send waits
     PeerLinkClient stalledClient(clientConfig(listener.getPort(), "__p_stalled", makeToken(1)));
-    REQUIRE(stalledClient.connect() == ConnectStatus::CONNECTED);
-    PeerLinkClient idleClient(clientConfig(listener.getPort(), "__p_idle", makeToken(1)));
-    REQUIRE(idleClient.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(stalledClient) == ConnectStatus::CONNECTED);
+    PeerLinkClient otherClient(clientConfig(listener.getPort(), "__p_other", makeToken(1)));
+    REQUIRE(connectRetrying(otherClient) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stalled));
-    REQUIRE(waitForConsumer(idle));
-
-    // Fill the stalled consumer's socket: the sender then blocks for up to 3 s per attempt
-    std::atomic<bool> stop{false};
-    std::thread sender([&]() {
-        while(!stop && stalled->send(makeBuffer(1024 * 1024, 0))) {
-        }
-    });
-    // The idle consumer (liveness 1 s) must keep getting heartbeats meanwhile
-    std::thread idleSender([&]() {
-        std::this_thread::sleep_for(2500ms);
-        idle->send(makeBuffer(10, 7));
-    });
-    auto received = std::dynamic_pointer_cast<dai::Buffer>(idleClient.receive());
-    idleSender.join();
-    stop = true;
-    stalledClient.disconnect();
-    sender.join();
-    REQUIRE(received != nullptr);
-    REQUIRE(received->getSequenceNum() == 7);
-    REQUIRE(idle->getStats().connections == 1);
-}
-
-TEST_CASE("Peer-link new consumer takes over while a send to a stalled one is in progress") {
-    auto config = listenerConfig();
-    config.sendTimeout = 10000ms;
-    PeerLinkListener listener(config);
-    listener.start();
-    auto stream = listener.registerStream("__p_1", makeToken(1));
-    PeerLinkClient stalledClient(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(stalledClient.connect() == ConnectStatus::CONNECTED);
-    REQUIRE(waitForConsumer(stream));
+    REQUIRE(waitForConsumer(other));
 
     std::atomic<bool> stop{false};
-    std::atomic<int> sentToNew{0};
+    std::atomic<int> sends{0};
     std::thread sender([&]() {
         int i = 0;
         while(!stop) {
-            if(stream->send(makeBuffer(256 * 1024, i++)) && stream->getStats().connections == 2) sentToNew++;
+            stalled->send(makeBuffer(1024 * 1024, i++));
+            sends++;
         }
     });
-    // Let the sender block on the stalled consumer's full socket
+    // Let the sender block on the consumer that does not read
     std::this_thread::sleep_for(500ms);
+    const int sendsWhileStalled = sends;
+    std::this_thread::sleep_for(300ms);
+    REQUIRE(sends == sendsWhileStalled);
+
+    // The other stream flows meanwhile
+    REQUIRE(other->send(makeBuffer(10, 7)));
+    auto received = std::dynamic_pointer_cast<dai::Buffer>(otherClient.receive());
+    REQUIRE(received != nullptr);
+    REQUIRE(received->getSequenceNum() == 7);
+
+    // A new consumer of the stalled stream takes over at once, and gets messages
     const auto start = std::chrono::steady_clock::now();
-    PeerLinkClient newClient(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(newClient.connect() == ConnectStatus::CONNECTED);
-    auto received = newClient.receive();
-    const auto elapsed = std::chrono::steady_clock::now() - start;
+    PeerLinkClient newClient(clientConfig(listener.getPort(), "__p_stalled", makeToken(1)));
+    REQUIRE(connectRetrying(newClient) == ConnectStatus::CONNECTED);
+    REQUIRE(newClient.receive() != nullptr);
+    REQUIRE(std::chrono::steady_clock::now() - start < 2s);
     stop = true;
     newClient.disconnect();
     sender.join();
-    REQUIRE(received != nullptr);
-    // Far below the 10 s send timeout that the stalled send would otherwise take
-    REQUIRE(elapsed < 2s);
+}
+
+TEST_CASE("Peer-link unregistering a stream unblocks a send to a stalled consumer") {
+    PeerLinkListener listener(listenerConfig());
+    listener.start();
+    auto stream = listener.registerStream("__p_1", makeToken(1));
+    // Connected, never reads
+    PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
+    REQUIRE(waitForConsumer(stream));
+
+    std::atomic<bool> blocked{false};
+    std::atomic<bool> finished{false};
+    std::thread sender([&]() {
+        while(stream->send(makeBuffer(1024 * 1024, 0))) {
+            blocked = true;
+        }
+        finished = true;
+    });
+    std::this_thread::sleep_for(1s);
+    REQUIRE_FALSE(finished);
+    const auto start = std::chrono::steady_clock::now();
+    listener.unregisterStream(stream);  // what PeerLinkOut does when the node stops
+    sender.join();
+    REQUIRE(std::chrono::steady_clock::now() - start < 1s);
+    REQUIRE(blocked);
 }
 
 TEST_CASE("Peer-link consumer skips an address that another device took over") {
-    // Another device's listener now answers at the producer's first address, even with a stream of the same
-    // name and token (a stale session of the same pipeline)
+    // Another device's listener now answers at the producer's first address, even with a stream of the same name and
+    // token (a stale session of the same pipeline)
     auto otherConfig = listenerConfig();
     otherConfig.listenerId = "other-device";
     PeerLinkListener other(otherConfig);
     other.start();
     auto otherStream = other.registerStream("__p_1", makeToken(1));
-    // A server that accepts and closes without a reply (handshake broken)
-    auto brokenSocket = dai::peerlink::listenTcp("127.0.0.1", 0);
-    const auto brokenPort = dai::peerlink::localPort(brokenSocket);
-    std::atomic<bool> done{false};
-    std::thread broken([&]() {
-        while(!done) {
-            pollfd pfd{brokenSocket.get(), POLLIN, 0};
-            if(::poll(&pfd, 1, 50) > 0) dai::peerlink::Socket accepted(::accept(brokenSocket.get(), nullptr, nullptr));
-        }
+    // An XLink server that closes every link without a reply (a broken handshake)
+    const auto brokenPort = freePort();
+    FakeProducer broken(brokenPort, [](const dai::peerlink::LinkHandle& link) {
+        // Keepalive also makes the link stop when the consumer closes it first
+        XLinkSetKeepAlive(link.id, 2000);
+        dai::peerlink::closeLink(link);
     });
     PeerLinkListener producer(listenerConfig());
     producer.start();
     auto stream = producer.registerStream("__p_1", makeToken(1));
+    REQUIRE(probeRetrying(other.getPort()).has_value());
+    REQUIRE(probeRetrying(producer.getPort()).has_value());
 
     auto config = clientConfig(producer.getPort(), "__p_1", makeToken(1));
     config.endpoints = {dai::peerlink::formatEndpoint("127.0.0.1", other.getPort()),
@@ -644,25 +764,14 @@ TEST_CASE("Peer-link consumer skips an address that another device took over") {
         config.listenerId = LISTENER_ID;
         PeerLinkClient client(config);
         std::string detail;
-        REQUIRE(client.connect(&detail) == ConnectStatus::CONNECTED);
+        REQUIRE(connectRetrying(client, &detail) == ConnectStatus::CONNECTED);
         REQUIRE(client.getEndpoint() == config.endpoints[2]);
     }
     SECTION("without it the first listener that answers decides") {
         PeerLinkClient client(config);
-        REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+        REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
         REQUIRE(client.getEndpoint() == config.endpoints[0]);
     }
-    done = true;
-    broken.join();
-}
-
-TEST_CASE("Peer-link probe gives up within its timeout") {
-    // An address that routes nowhere: the probe must not take longer than its timeout
-    const auto start = std::chrono::steady_clock::now();
-    REQUIRE_FALSE(dai::peerlink::probe("10.255.255.1", dai::peerlink::PEERLINK_DEFAULT_PORT, 300ms).has_value());
-    REQUIRE(std::chrono::steady_clock::now() - start < 600ms);
-    // A name is never looked up (a lookup has no time limit)
-    REQUIRE_FALSE(dai::peerlink::probe("localhost", dai::peerlink::PEERLINK_DEFAULT_PORT, 300ms).has_value());
 }
 
 TEST_CASE("Peer-link producer drops a MessageGroup with an empty part and keeps the consumer") {
@@ -670,7 +779,7 @@ TEST_CASE("Peer-link producer drops a MessageGroup with an empty part and keeps 
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
     auto group = std::make_shared<dai::MessageGroup>();
@@ -686,8 +795,8 @@ TEST_CASE("Peer-link producer drops a MessageGroup with an empty part and keeps 
 
 namespace {
 
-// Claims more bytes than one peer-link message may carry, without holding them: the producer has to drop the
-// message before it reads a single byte
+// Claims more bytes than one peer-link packet may carry, without holding them: the producer has to drop the message
+// before it reads a single byte
 class OversizedMemory : public dai::Memory {
    public:
     dai::span<std::uint8_t> getData() override {
@@ -716,7 +825,7 @@ TEST_CASE("Peer-link producer drops a message above the size limit and keeps the
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
     PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
+    REQUIRE(connectRetrying(client) == ConnectStatus::CONNECTED);
     REQUIRE(waitForConsumer(stream));
 
     auto oversized = std::make_shared<dai::Buffer>();
@@ -730,7 +839,7 @@ TEST_CASE("Peer-link producer drops a message above the size limit and keeps the
         group->add("b", oversized);
         REQUIRE_FALSE(stream->send(group));
     }
-    // The consumer would drop the connection on such a frame; nothing of it was sent, the link carries on
+    // Nothing of it was sent, the link carries on
     REQUIRE(stream->hasConsumer());
     REQUIRE(stream->getStats().dropped == 1);
     REQUIRE(stream->send(makeBuffer(10, 2)));
@@ -740,32 +849,18 @@ TEST_CASE("Peer-link producer drops a message above the size limit and keeps the
 }
 
 TEST_CASE("Peer-link receiver backs off when connections break before the first message") {
-    // A producer that accepts every consumer, then sends a frame that does not parse and closes the connection
-    auto listenSocket = dai::peerlink::listenTcp("127.0.0.1", 0);
-    const auto port = dai::peerlink::localPort(listenSocket);
-    std::atomic<int> accepted{0};
-    std::atomic<bool> running{true};
-    std::thread producer([&]() {
-        while(running) {
-            pollfd pfd{listenSocket.get(), POLLIN, 0};
-            if(::poll(&pfd, 1, 20) <= 0) continue;
-            dai::peerlink::Socket socket(::accept(listenSocket.get(), nullptr, nullptr));
-            if(!socket.valid()) continue;
-            accepted++;
-            dai::peerlink::setReceiveTimeout(socket, 500ms);
-            std::array<std::uint8_t, dai::peerlink::PEERLINK_HELLO_HEADER_SIZE> hello{};
-            if(dai::peerlink::receiveAll(socket, hello.data(), hello.size()) != dai::peerlink::IoResult::OK) continue;
-            const auto header = dai::peerlink::decodeHelloHeader(hello.data());
-            if(!header) continue;
-            std::string name(header->nameLength, '\0');
-            if(dai::peerlink::receiveAll(socket, name.data(), name.size()) != dai::peerlink::IoResult::OK) continue;
-            auto reply =
-                dai::peerlink::encodeReply(dai::peerlink::Reply{dai::peerlink::ReplyStatus::OK, dai::peerlink::PEERLINK_PROTOCOL_VERSION, LISTENER_ID});
-            std::array<std::uint8_t, 4> garbage{1, 2, 3, 4};
-            auto frame = dai::peerlink::encodeFrameHeader(dai::peerlink::FrameKind::MESSAGE, garbage.size());
-            std::array<iovec, 3> buffers{iovec{reply.data(), reply.size()}, iovec{frame.data(), frame.size()}, iovec{garbage.data(), garbage.size()}};
-            dai::peerlink::sendAll(socket, buffers.data(), static_cast<int>(buffers.size()));
+    // A producer that accepts every consumer, then writes a packet that does not parse
+    const auto port = freePort();
+    FakeProducer producer(port, [](const dai::peerlink::LinkHandle& link) {
+        dai::peerlink::Reply reply;
+        reply.listenerId = LISTENER_ID;
+        if(answerHello(link, reply) != INVALID_STREAM_ID) {
+            const auto data = XLinkOpenStream(link.id, "__p_1", 1024);
+            const std::array<std::uint8_t, 4> garbage{1, 2, 3, 4};
+            if(data != INVALID_STREAM_ID) XLinkWriteData(data, garbage.data(), static_cast<int>(garbage.size()));
         }
+        // The consumer closes the link when it cannot parse the packet; wait for that, then make sure
+        dai::peerlink::closeLink(link);
     });
 
     PeerLinkReceiver::Config config;
@@ -778,25 +873,23 @@ TEST_CASE("Peer-link receiver backs off when connections break before the first 
     std::this_thread::sleep_for(1500ms);
     receiver.stop();
     consumer.join();
-    running = false;
-    producer.join();
 
     REQUIRE(result == nullptr);
     // Back-off of 100, 200, 400, 400 ms... gives about 6 connections in 1.5 s; without it there would be hundreds
-    CAPTURE(accepted.load());
-    REQUIRE(accepted >= 2);
-    REQUIRE(accepted <= 10);
+    CAPTURE(producer.accepted.load());
+    REQUIRE(producer.accepted >= 2);
+    REQUIRE(producer.accepted <= 10);
 }
 
 TEST_CASE("Peer-link receiver follows a producer that comes back at another address") {
     PeerLinkListener listener(listenerConfig());
     listener.start();
     auto stream = listener.registerStream("__p_1", makeToken(1));
+    REQUIRE(probeRetrying(listener.getPort()).has_value());
 
     // Built for an address that is gone; long retry intervals, so only the endpoint update can make it quick
     PeerLinkReceiver::Config config;
-    config.client = clientConfig(1, "__p_1", makeToken(1));
-    config.client.endpoints = {"127.0.0.1:1"};
+    config.client = clientConfig(freePort(), "__p_1", makeToken(1));
     config.minRetryInterval = 2000ms;
     config.maxRetryInterval = 5000ms;
     PeerLinkReceiver receiver(config);
@@ -812,33 +905,4 @@ TEST_CASE("Peer-link receiver follows a producer that comes back at another addr
     REQUIRE(stream->send(makeBuffer(10, 1)));
     consumer.join();
     REQUIRE(received != nullptr);
-}
-
-TEST_CASE("Peer-link unregistering a stream unblocks a send to a stalled consumer") {
-    auto config = listenerConfig();
-    config.sendTimeout = 10000ms;
-    PeerLinkListener listener(config);
-    listener.start();
-    auto stream = listener.registerStream("__p_1", makeToken(1));
-    // Connected, never reads
-    PeerLinkClient client(clientConfig(listener.getPort(), "__p_1", makeToken(1)));
-    REQUIRE(client.connect() == ConnectStatus::CONNECTED);
-    REQUIRE(waitForConsumer(stream));
-
-    std::atomic<bool> blocked{false};
-    std::atomic<bool> finished{false};
-    std::thread sender([&]() {
-        while(stream->send(makeBuffer(1024 * 1024, 0))) {
-            blocked = true;
-        }
-        finished = true;
-    });
-    // The socket buffers fill within a few MB; then a send blocks for up to the 10 s send timeout
-    std::this_thread::sleep_for(1s);
-    REQUIRE_FALSE(finished);
-    const auto start = std::chrono::steady_clock::now();
-    listener.unregisterStream(stream);  // what PeerLinkOut does when the node stops
-    sender.join();
-    REQUIRE(std::chrono::steady_clock::now() - start < 1s);
-    REQUIRE(blocked);
 }

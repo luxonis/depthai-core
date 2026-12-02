@@ -10,8 +10,6 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
-#include <stdexcept>
-#include <thread>
 
 #include "OSUtils.hpp"
 #include "peerlink/PeerLinkClient.hpp"
@@ -24,10 +22,6 @@ namespace gate {
 namespace {
 
 constexpr const char* PEER_LINK_PORT_ENV = "DEPTHAI_PEER_LINK_PORT";
-constexpr int BIND_ATTEMPTS = 20;
-constexpr std::chrono::milliseconds BIND_RETRY_INTERVAL{100};
-// After a failed start, callers fail fast for this long
-constexpr std::chrono::seconds BIND_FAILURE_HOLD{2};
 constexpr std::uint32_t MIN_PROBE_TIMEOUT_MS = 50;
 constexpr std::uint32_t MAX_PROBE_TIMEOUT_MS = 1000;
 
@@ -66,35 +60,23 @@ void PeerLinkService::configure(const std::string& id, std::shared_ptr<spdlog::l
     logger = std::move(log);
 }
 
-std::shared_ptr<peerlink::PeerLinkListener> PeerLinkService::getListener(bool waitForPort) {
+std::shared_ptr<peerlink::PeerLinkListener> PeerLinkService::getListener() {
     std::lock_guard<std::mutex> lock(mutex);
     if(listener) return listener;
-    if(!lastStartError.empty() && std::chrono::steady_clock::now() - lastStartFailure < BIND_FAILURE_HOLD) {
-        throw std::runtime_error(lastStartError);
-    }
     auto& log = logger ? *logger : Logging::getInstance().logger;
     peerlink::PeerLinkListener::Config config;
     config.port = peerLinkPort(log);
     config.listenerId = listenerId.empty() ? getSerialNumber() : listenerId;
     config.logger = logger;
-    auto candidate = std::make_shared<peerlink::PeerLinkListener>(config);
-    for(int attempt = 1;; attempt++) {
-        try {
-            candidate->start();
-            listener = std::move(candidate);
-            return listener;
-        } catch(const std::exception& ex) {
-            if(!waitForPort) throw;
-            // A previous session may still be exiting and hold the port
-            if(attempt >= BIND_ATTEMPTS) {
-                log.warn("Direct device links are not available: {}", ex.what());
-                lastStartFailure = std::chrono::steady_clock::now();
-                lastStartError = ex.what();
-                throw;
-            }
-        }
-        std::this_thread::sleep_for(BIND_RETRY_INTERVAL);
-    }
+    listener = std::make_shared<peerlink::PeerLinkListener>(config);
+    // Accepts on its own thread; a port that a previous session still holds is retried there
+    listener->start();
+    return listener;
+}
+
+std::string PeerLinkService::getDeviceId() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return listenerId.empty() ? getSerialNumber() : listenerId;
 }
 
 nlohmann::json PeerLinkService::getPeerLinkInfo() {
@@ -108,8 +90,8 @@ nlohmann::json PeerLinkService::getPeerLinkInfo() {
 }
 
 std::string PeerLinkService::probePeer(const std::string& host, std::uint16_t port, std::uint32_t timeoutMs) const {
-    // The probe fits in its timeout and accepts only numeric addresses, so the RPC thread is held for at most
-    // MAX_PROBE_TIMEOUT_MS; the host waits a little longer than the timeout it asks for
+    // The probe fits in its timeout (plus closing its link) and accepts only numeric addresses, so the RPC thread is
+    // held for about MAX_PROBE_TIMEOUT_MS at most; the host waits a little longer than the timeout it asks for
     const auto timeout = std::chrono::milliseconds(std::clamp(timeoutMs, MIN_PROBE_TIMEOUT_MS, MAX_PROBE_TIMEOUT_MS));
     return peerlink::probe(host, port, timeout).value_or("");
 }

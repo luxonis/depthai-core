@@ -3,7 +3,6 @@
 // Direct device-to-device links (peer links): the process-wide listener that PeerLinkOut nodes register their
 // streams with and that other devices connect to, plus the RPC backends the host uses to plan the links.
 
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -26,19 +25,17 @@ class PeerLinkService {
    public:
     static PeerLinkService& getInstance();
 
-    /// Sets the listener id and logger. Opens no port: the listener starts on first use, see getListener().
+    /// Sets the listener id (the device's serial number) and logger. Opens no port: the listener starts on first use.
     void configure(const std::string& listenerId, std::shared_ptr<spdlog::logger> logger);
 
-    /**
-     * The listener, started on DEPTHAI_PEER_LINK_PORT (default 11494) on the first call, so a session without
-     * cross-device links never opens the port. Retries for a short while when the port is still held by a
-     * previous session, and again on the next call.
-     * @param waitForPort False tries the port once, for a caller that retries by itself
-     * @throws std::runtime_error when the listener cannot be started
-     */
-    std::shared_ptr<peerlink::PeerLinkListener> getListener(bool waitForPort = true);
+    /// The listener, started on DEPTHAI_PEER_LINK_PORT (default 11494) on the first call, so a session without
+    /// cross-device links never opens the port. While a previous session still holds the port, it retries by itself.
+    std::shared_ptr<peerlink::PeerLinkListener> getListener();
 
-    /// RPC getPeerLinkInfo; starts the listener. @throws std::runtime_error when it cannot be started
+    /// This device in peer links: the listener id it answers with, and the consumer id it connects with
+    std::string getDeviceId();
+
+    /// RPC getPeerLinkInfo; starts the listener
     nlohmann::json getPeerLinkInfo();
 
     /// RPC probePeer: listener id of the peer-link listener at host:port, empty when none answers or the host is not an IP address
@@ -58,9 +55,6 @@ class PeerLinkService {
     std::string listenerId;
     std::shared_ptr<spdlog::logger> logger;
     std::shared_ptr<peerlink::PeerLinkListener> listener;
-    // When the last start failed and why: callers within a short time fail fast instead of each retrying the bind
-    std::chrono::steady_clock::time_point lastStartFailure;
-    std::string lastStartError;
 
     std::mutex receiversMutex;
     std::unordered_map<std::string, std::weak_ptr<peerlink::PeerLinkReceiver>> receivers;

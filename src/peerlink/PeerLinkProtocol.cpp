@@ -1,98 +1,106 @@
 #include "peerlink/PeerLinkProtocol.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <stdexcept>
+#include <string_view>
 
 namespace dai {
 namespace peerlink {
 
-namespace wire {
+namespace {
 
-template <typename T>
-void appendLE(std::vector<std::uint8_t>& out, T value) {
-    for(std::size_t i = 0; i < sizeof(T); i++) {
-        out.push_back(static_cast<std::uint8_t>((static_cast<std::uint64_t>(value) >> (8 * i)) & 0xFFU));
+// Runs `parse`, turning a JSON error into std::runtime_error with `what` in front
+template <typename Parse>
+auto parseJson(const char* what, Parse parse) -> decltype(parse()) {
+    try {
+        return parse();
+    } catch(const nlohmann::json::exception& ex) {
+        throw std::runtime_error(std::string("Malformed peer-link ") + what + ": " + ex.what());
     }
 }
 
-template <typename T>
-T readLE(const std::uint8_t* data) {
-    std::uint64_t value = 0;
-    for(std::size_t i = 0; i < sizeof(T); i++) {
-        value |= static_cast<std::uint64_t>(data[i]) << (8 * i);
+int hexDigit(char c) {
+    if(c >= '0' && c <= '9') return c - '0';
+    if(c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if(c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+}  // namespace
+
+std::string tokenToHex(const Token& token) {
+    static constexpr std::string_view DIGITS = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(token.size() * 2);
+    for(const auto byte : token) {
+        hex.push_back(DIGITS[byte >> 4U]);
+        hex.push_back(DIGITS[byte & 0x0FU]);
     }
-    return static_cast<T>(value);
+    return hex;
 }
 
-}  // namespace wire
-
-std::vector<std::uint8_t> encodeHello(const Hello& hello) {
-    if(hello.streamName.size() > PEERLINK_MAX_STREAM_NAME_LENGTH) {
-        throw std::invalid_argument("Peer-link stream name is too long: " + hello.streamName);
+Token tokenFromHex(const std::string& hex) {
+    Token token{};
+    if(hex.size() != token.size() * 2) {
+        throw std::runtime_error("Malformed peer-link token");
     }
-    std::vector<std::uint8_t> out;
-    out.reserve(PEERLINK_HELLO_HEADER_SIZE + hello.streamName.size());
-    out.insert(out.end(), PEERLINK_HELLO_MAGIC.begin(), PEERLINK_HELLO_MAGIC.end());
-    wire::appendLE<std::uint16_t>(out, hello.version);
-    wire::appendLE<std::uint16_t>(out, hello.flags);
-    out.insert(out.end(), hello.token.begin(), hello.token.end());
-    wire::appendLE<std::uint16_t>(out, static_cast<std::uint16_t>(hello.streamName.size()));
-    out.insert(out.end(), hello.streamName.begin(), hello.streamName.end());
-    return out;
-}
-
-std::optional<HelloHeader> decodeHelloHeader(const std::uint8_t* data) {
-    if(std::memcmp(data, PEERLINK_HELLO_MAGIC.data(), PEERLINK_HELLO_MAGIC.size()) != 0) {
-        return std::nullopt;
+    for(std::size_t i = 0; i < token.size(); i++) {
+        const int high = hexDigit(hex[2 * i]);
+        const int low = hexDigit(hex[(2 * i) + 1]);
+        if(high < 0 || low < 0) {
+            throw std::runtime_error("Malformed peer-link token");
+        }
+        token[i] = static_cast<std::uint8_t>((high << 4) | low);
     }
-    const std::uint8_t* p = data + PEERLINK_HELLO_MAGIC.size();
-    HelloHeader header;
-    header.version = wire::readLE<std::uint16_t>(p);
-    p += 2;
-    header.flags = wire::readLE<std::uint16_t>(p);
-    p += 2;
-    std::copy(p, p + PEERLINK_TOKEN_SIZE, header.token.begin());
-    p += PEERLINK_TOKEN_SIZE;
-    header.nameLength = wire::readLE<std::uint16_t>(p);
-    return header;
+    return token;
 }
 
-std::vector<std::uint8_t> encodeReply(const Reply& reply) {
-    if(reply.listenerId.size() > PEERLINK_MAX_LISTENER_ID_LENGTH) {
-        throw std::invalid_argument("Peer-link listener id is too long: " + reply.listenerId);
-    }
-    std::vector<std::uint8_t> out;
-    out.reserve(PEERLINK_REPLY_HEADER_SIZE + reply.listenerId.size());
-    out.push_back(static_cast<std::uint8_t>(reply.status));
-    wire::appendLE<std::uint16_t>(out, reply.version);
-    out.push_back(static_cast<std::uint8_t>(reply.listenerId.size()));
-    out.insert(out.end(), reply.listenerId.begin(), reply.listenerId.end());
-    return out;
+nlohmann::json toJson(const Hello& hello) {
+    return nlohmann::json{
+        {"version", hello.version},
+        {"probe", hello.probe},
+        {"token", tokenToHex(hello.token)},
+        {"stream", hello.streamName},
+        {"consumerId", hello.consumerId},
+    };
 }
 
-ReplyHeader decodeReplyHeader(const std::uint8_t* data) {
-    ReplyHeader header;
-    header.status = data[0];
-    header.version = wire::readLE<std::uint16_t>(data + 1);
-    header.listenerIdLength = data[3];
-    return header;
+Hello helloFromJson(const nlohmann::json& json) {
+    return parseJson("hello", [&json]() {
+        Hello hello;
+        // The version first: a consumer of another version gets a BAD_VERSION reply, whatever else it sends
+        hello.version = json.at("version").get<std::uint16_t>();
+        if(hello.version != PEERLINK_PROTOCOL_VERSION) {
+            return hello;
+        }
+        hello.probe = json.at("probe").get<bool>();
+        hello.token = tokenFromHex(json.at("token").get<std::string>());
+        hello.streamName = json.at("stream").get<std::string>();
+        hello.consumerId = json.value("consumerId", std::string());
+        return hello;
+    });
 }
 
-std::array<std::uint8_t, PEERLINK_FRAME_HEADER_SIZE> encodeFrameHeader(FrameKind kind, std::uint64_t payloadSize) {
-    std::array<std::uint8_t, PEERLINK_FRAME_HEADER_SIZE> out{};
-    out[0] = static_cast<std::uint8_t>(kind);
-    for(std::size_t i = 0; i < 8; i++) {
-        out[1 + i] = static_cast<std::uint8_t>((payloadSize >> (8 * i)) & 0xFFU);
-    }
-    return out;
+nlohmann::json toJson(const Reply& reply) {
+    return nlohmann::json{
+        {"status", static_cast<int>(reply.status)},
+        {"version", reply.version},
+        {"listenerId", reply.listenerId},
+    };
 }
 
-FrameHeader decodeFrameHeader(const std::uint8_t* data) {
-    FrameHeader header;
-    header.kind = data[0];
-    header.payloadSize = wire::readLE<std::uint64_t>(data + 1);
-    return header;
+Reply replyFromJson(const nlohmann::json& json) {
+    return parseJson("reply", [&json]() {
+        Reply reply;
+        const auto status = json.at("status").get<int>();
+        if(status < static_cast<int>(ReplyStatus::OK) || status > static_cast<int>(ReplyStatus::BAD_VERSION)) {
+            throw std::runtime_error("Malformed peer-link reply: unknown status " + std::to_string(status));
+        }
+        reply.status = static_cast<ReplyStatus>(status);
+        reply.version = json.at("version").get<std::uint16_t>();
+        reply.listenerId = json.at("listenerId").get<std::string>();
+        return reply;
+    });
 }
 
 const char* toString(ReplyStatus status) {
@@ -119,16 +127,14 @@ nlohmann::json toJson(const PeerLinkInfo& info) {
 }
 
 PeerLinkInfo peerLinkInfoFromJson(const nlohmann::json& json) {
-    try {
+    return parseJson("info", [&json]() {
         PeerLinkInfo info;
         info.protocolVersion = json.at("protocolVersion").get<std::uint16_t>();
         info.port = json.at("port").get<std::uint16_t>();
         info.addresses = json.at("addresses").get<std::vector<std::string>>();
         info.listenerId = json.at("listenerId").get<std::string>();
         return info;
-    } catch(const nlohmann::json::exception& ex) {
-        throw std::runtime_error(std::string("Malformed peer-link info: ") + ex.what());
-    }
+    });
 }
 
 std::string formatEndpoint(const std::string& host, std::uint16_t port) {

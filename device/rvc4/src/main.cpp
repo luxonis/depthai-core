@@ -770,8 +770,15 @@ std::atomic<bool> isRunning{true};
 static std::string appFullPath = "";
 static std::string appParentFolderFullPath = "";
 
+// The XLink link of the host. Other links are direct links to other devices (peer links), which go down and come back
+// while the host stays.
+std::atomic<int> hostLinkId{0};
+
 // RESET / SHUTDOWN mechanism if host requests it
 void onLinkDownCallback(linkId_t linkId) {
+    if(static_cast<int>(linkId) != hostLinkId) {
+        return;
+    }
     printf("onLinkDownCallback!\n");
 
     // Host is gone, disable crash dumps to prevent large core files from filling up RAM tmpfs
@@ -1048,6 +1055,7 @@ int main(int argc, char** args) {
             if(X_LINK_SUCCESS != status) {
                 return 0;
             }
+            hostLinkId = handler.linkId;
 
             printf("Done!\n");
         }

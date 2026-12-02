@@ -533,7 +533,8 @@ dai_set_test_labels(multi_device_pipeline_test onhost)
 dai_add_test(cross_device_link_planner_test src/onhost_tests/pipeline/cross_device_link_planner_test.cpp)
 dai_set_test_labels(cross_device_link_planner_test onhost ci)
 
-# Direct device-to-device links: transport over loopback sockets (POSIX only, like the transport)
+# Direct device-to-device links: the XLink transport on the loopback interface (POSIX only: raw sockets play
+# peers that do not speak XLink)
 if(NOT WIN32)
     dai_add_test(peer_link_transport_test src/onhost_tests/peerlink/peer_link_transport_test.cpp)
     dai_set_test_labels(peer_link_transport_test onhost ci)
