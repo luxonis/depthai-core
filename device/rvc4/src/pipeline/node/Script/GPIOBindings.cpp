@@ -204,6 +204,11 @@ void bind(py::module_ m) {
                 requestConnectorLine(name, acquired, bias, direction);
                 return 0;
             }
+            if(held != connectorLineMap.end()) {
+                if(auto error = dai::aux::checkGpioPull(held->second.acquired.label, held->second.acquired.gpioPullCaps, bias)) {
+                    throw std::runtime_error(*error);
+                }
+            }
             releaseConnectorLine(name);
             auto acquired = connectorPins.acquire(name, bias);
             if(const auto* error = std::get_if<std::string>(&acquired)) {

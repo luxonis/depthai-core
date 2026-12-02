@@ -108,6 +108,13 @@ std::optional<std::string> checkGpioRequest(const std::string& name, Bias bias) 
     return std::nullopt;
 }
 
+std::optional<std::string> checkGpioPull(const std::string& label, uint32_t gpioPullCaps, Bias bias) {
+    if(bias == Bias::PullUp && !(gpioPullCaps & PULL_CAP_UP)) {
+        return gpioSetupError(linePrefix + label, "pin " + label + " has no pull-up as gpio");
+    }
+    return std::nullopt;
+}
+
 std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias, const std::variant<Connector, int>& connector) {
     if(auto error = checkGpioRequest(name, bias)) {
         return *error;
@@ -134,11 +141,11 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias,
         return refuse("pin " + label + " has no function gpio, its functions are " + functions);
     }
 
+    if(auto error = checkGpioPull(label, pin->gpioPullCaps, bias)) {
+        return *error;
+    }
     uint32_t pull = PULL_DEFAULT;
     if(bias == Bias::PullUp) {
-        if(!(pin->gpioPullCaps & PULL_CAP_UP)) {
-            return refuse("pin " + label + " has no pull-up as gpio");
-        }
         pull = PULL_UP;
     } else if(bias == Bias::Disabled && (pin->gpioPullCaps & PULL_CAP_OFF)) {
         pull = PULL_OFF;

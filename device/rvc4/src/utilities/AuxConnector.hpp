@@ -117,6 +117,8 @@ struct GpioPlan {
 
 std::optional<std::string> checkGpioRequest(const std::string& name, Bias bias);  // Needs no connector state, so setup runs it before any release
 
+std::optional<std::string> checkGpioPull(const std::string& label, uint32_t gpioPullCaps, Bias bias);
+
 std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias, const std::variant<Connector, int>& connector);
 
 std::string gpioSetupError(const std::string& name, const std::string& reason);
@@ -126,6 +128,7 @@ struct AcquiredLine {
     std::string label;
     std::filesystem::path chip;
     uint32_t offset;
+    uint32_t gpioPullCaps;
 };
 
 class GpioPins {

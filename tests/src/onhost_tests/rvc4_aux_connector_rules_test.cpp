@@ -253,6 +253,35 @@ TEST_CASE("A held pin names its holder", "[rvc4][aux_connector]") {
           == "Cannot set up \"aux-6\": pin 6 is held by process 1234 (python3)");
 }
 
+TEST_CASE("The pull check of a held pin refuses what planGpio refuses for its pulls", "[rvc4][aux_connector]") {
+    CHECK(checkGpioPull("1", PULL_CAP_OFF, Bias::PullUp) == "Cannot set up \"aux-1\": pin 1 has no pull-up as gpio");
+    CHECK(checkGpioPull("M", PULL_CAP_OFF, Bias::PullUp) == "Cannot set up \"aux-M\": pin M has no pull-up as gpio");
+    CHECK(checkGpioPull("X", 0, Bias::PullUp) == "Cannot set up \"aux-X\": pin X has no pull-up as gpio");
+    CHECK(checkGpioPull("L", PULL_CAP_OFF | PULL_CAP_UP, Bias::PullUp) == std::nullopt);
+    CHECK(checkGpioPull("7", PULL_CAP_UP, Bias::PullUp) == std::nullopt);
+    CHECK(checkGpioPull("1", PULL_CAP_OFF, Bias::Disabled) == std::nullopt);
+    CHECK(checkGpioPull("7", PULL_CAP_UP, Bias::Disabled) == std::nullopt);
+    CHECK(checkGpioPull("X", 0, Bias::Disabled) == std::nullopt);
+
+    for(const auto& pins : {devKit, oak4S, pa9496R1, m16}) {
+        for(const Pin& pin : pins) {
+            if(!pin.gpio) {
+                continue;
+            }
+            for(Bias bias : {Bias::Disabled, Bias::PullUp}) {
+                INFO("aux-" + pin.label + (bias == Bias::PullUp ? " PULL_UP" : " PULL_NONE"));
+                auto planned = planGpio("aux-" + pin.label, bias, connector(pins));
+                auto checked = checkGpioPull(pin.label, pin.gpioPullCaps, bias);
+                if(checked) {
+                    CHECK(outcome(planned) == *checked);
+                } else {
+                    CHECK(std::holds_alternative<GpioPlan>(planned));
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("A missing pull-up is refused before the holder is named", "[rvc4][aux_connector]") {
     CHECK(plan("aux-1", Bias::PullUp, connector(with(pa9496R1, "1", python))) == "Cannot set up \"aux-1\": pin 1 has no pull-up as gpio");
 }

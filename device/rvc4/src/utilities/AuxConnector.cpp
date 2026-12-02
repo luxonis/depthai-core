@@ -162,11 +162,14 @@ GpioPins::~GpioPins() {
 }
 
 std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& name, Bias bias) {
-    auto plan = planGpio(name, bias, readConnector());
+    auto connector = readConnector();
+    auto plan = planGpio(name, bias, connector);
     if(const auto* error = std::get_if<std::string>(&plan)) {
         return *error;
     }
     const auto& request = std::get<GpioPlan>(plan);
+    const auto& pins = std::get<Connector>(connector).pins;
+    auto planned = std::find_if(pins.begin(), pins.end(), [&request](const Pin& candidate) { return candidate.index == request.pin; });
     const std::string label = *connectorLabel(name);
     const std::string pin = "pin " + label;
     auto chip = findChip(request.line.chip);
@@ -197,7 +200,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         }
         return gpioSetupError(name, pin + ": " + std::strerror(err));
     }
-    return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset};
+    return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset, planned->gpioPullCaps};
 }
 
 std::error_code GpioPins::release(uint32_t pin) {
