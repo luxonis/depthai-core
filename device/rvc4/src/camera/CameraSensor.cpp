@@ -1048,9 +1048,6 @@ uint32_t CameraSensor::readHfrBatchSize(uint32_t width, uint32_t height) const {
     return 1;
 }
 
-// The region comes in the device's default orientation (the frames' transformation source). The camera HAL applies it to the sensor
-// readout, which a requested orientation mirrors and/or flips, so the region is mirrored and/or flipped the same way, around
-// the active array's centre (the readout window's centre for a centred sensor mode).
 std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::RegionParams& region, const char* name) const {  // [xmin, ymin, xmax, ymax, weight]
     constexpr int32_t weight = 1000;  // Max priority; CameraControl does not expose the region priority.
     const int32_t right = region.x + region.width, bottom = region.y + region.height;

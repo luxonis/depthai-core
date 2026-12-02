@@ -70,8 +70,6 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void build(dai::CameraSensorType sensorType);  // Must be called before run()
 
-    // (flip, mirror) the sensor applies on top of the socket's orientation from the OS camera config, which the device
-    // is calibrated in. Empty for AUTO and on an OS without sidechannel 2.3.
     static std::optional<std::pair<bool, bool>> appliedFlipMirror(dai::CameraImageOrientation orientation);
 
     void run();  // Blocks the calling thread until stop() is called

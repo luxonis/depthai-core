@@ -142,9 +142,6 @@ dai::ImgTransformation adjustTransformationSize(dai::ImgTransformation transform
     return transformation;
 }
 
-// The calibration is for the socket's orientation from the OS camera config, so it stays and the sensor's flip goes into
-// the transformation, after the mode's crop. Not included: the shift of a sensor whose output window isn't centred in
-// its readout (measured on the OAK4-FFC sensors: up to 3 px).
 void addImageOrientation(dai::ImgTransformation& transformation, dai::CameraImageOrientation orientation) {
     const auto flipMirror = CameraSensor::appliedFlipMirror(orientation);
     if(!flipMirror.has_value()) {
@@ -158,9 +155,6 @@ void addImageOrientation(dai::ImgTransformation& transformation, dai::CameraImag
     }
 }
 
-// A flipping sensor reads the same pixels in reverse, and scaling keeps that, so pixel x of an upright frame is pixel
-// width - 1 - x of the mirrored one. addFlipHorizontal()/addFlipVertical() mirror around width / 2, so the frame's
-// transformation is shifted back by one of its own pixels. Call it after the frame's last scale.
 void addImageOrientationShift(dai::ImgTransformation& transformation, dai::CameraImageOrientation orientation) {
     const auto flipMirror = CameraSensor::appliedFlipMirror(orientation);
     if(!flipMirror.has_value() || (!flipMirror->first && !flipMirror->second)) {
