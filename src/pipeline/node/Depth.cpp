@@ -457,29 +457,23 @@ std::vector<DeviceModelZoo> fetchSupportedModels(const std::shared_ptr<Device>& 
 }
 
 // Supported algorithms for a device, given its model catalog from fetchSupportedModels().
-std::vector<Depth::Algorithm> supportedAlgorithmsFor(const std::shared_ptr<Device>& device, std::vector<DeviceModelZoo> supportedModels) {
+std::vector<Depth::Algorithm> supportedAlgorithmsFor(const std::shared_ptr<Device>& device, const std::vector<DeviceModelZoo>& supportedModels) {
     const bool hasStereoPair = !device->getStereoPairs().empty();
     const bool hasTof = cameraFeaturesIncludeTof(device->getConnectedCameraFeatures());
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
     const bool hasNasModel = isModelSupportedByDevice(DEFAULT_NAS_NEURAL_MODEL, supportedModels);
     const bool hasFusionModels = isModelSupportedByDevice(DeviceModelZoo::NEURAL_DEPTH_MEDIUM, supportedModels)
                                  && isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_672X804, supportedModels);
-    // Keep only models accepted by NeuralDepth after checking the composite backends' requirements.
-    supportedModels.erase(std::remove_if(supportedModels.begin(),
-                                         supportedModels.end(),
-                                         [](DeviceModelZoo model) {
-                                             return !findBackendProfile([model](const BackendProfile& profile) {
-                                                 return profile.algorithm == Depth::Algorithm::NEURAL && std::get<DeviceModelZoo>(profile.config) == model;
-                                             });
-                                         }),
-                          supportedModels.end());
+    const bool hasNeuralModel = std::any_of(BACKEND_PROFILES.begin(), BACKEND_PROFILES.end(), [&](const BackendProfile& profile) {
+        return profile.algorithm == Depth::Algorithm::NEURAL && isModelSupportedByDevice(std::get<DeviceModelZoo>(profile.config), supportedModels);
+    });
 
     std::vector<Depth::Algorithm> supported;
     if(hasStereoPair) {
         supported.push_back(Depth::Algorithm::STEREO);
     }
     if(hasStereoPair && isRvc4 && device->isNeuralDepthSupported()) {
-        if(!supportedModels.empty()) {
+        if(hasNeuralModel) {
             supported.push_back(Depth::Algorithm::NEURAL);
         }
         if(hasNasModel) {
@@ -859,7 +853,7 @@ void Depth::buildInternal() {
     const auto stereoPair = active == Algorithm::TOF ? std::nullopt : std::make_optional(selectStereoPair(device->getStereoPairs(), stereoPairOverride_));
 
     if(active == Algorithm::NEURAL) {
-        const auto osVersion = device->getDeviceOSVersion();
+        const auto osVersion = device->getCachedOSVersion();
         if(!osVersion || *osVersion < MIN_FAST_NEURAL_OS) {
             pimpl->logger->warn("Depth: NeuralDepth FPS limits were verified on OS {} or newer; OS {} may not reach the requested FPS.",
                                 MIN_FAST_NEURAL_OS.toStringSemver(),

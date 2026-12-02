@@ -23,9 +23,12 @@ models reached the camera's 60 FPS input rate; their true maximum may be higher.
 These measurements do not establish sustained performance after thermal soak.
 
 When a Depth node resolves to NeuralDepth on OS older than 1.47.0 (or an unknown version),
-it logs a warning. Version 1.47 is the earliest verified version for the faster neural
-models; this is a recommendation, not a compatibility gate. Selection and camera FPS
-stay the same. Actual throughput on older software may be lower.
+it logs a warning. OS 1.47 is the earliest OS covered by these measurements with
+DepthAI 3.12.1 and its bundled firmware; the OS version alone does not establish
+model throughput. This warning is not a compatibility gate. Selection and camera
+FPS stay the same, including on older or unknown versions. Performance for other
+firmware, model variants and power profiles remains unverified. Device-reported
+performance metadata and a conservative fallback remain follow-up work.
 
 AUTO and explicit NEURAL selection, default prediction, and fallback ranking all use
 the same FPS limits. Existing resolution/model filters and the 10% selection
