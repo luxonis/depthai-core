@@ -2,7 +2,9 @@
 
 Focused depth runs NeuralDepth on selected regions of a stereo pair, then places
 those results in a full-size depth image in **rectified-left coordinates**. It is
-exposed through `Depth`; the internal `FocusedDepth` graph reuses its stereo cameras.
+exposed through `Depth`: the internal `FocusedDepth` subnode takes the same stereo
+camera outputs as the regular `Depth.depth` backend but has its own rectification,
+so focused and regular depth are separate branches of the graph.
 The Python examples require RVC4. They use one neural model by default; the budget
 example also supports two or three models via `--depth-models`.
 
@@ -10,19 +12,31 @@ example also supports two or three models via `--depth-models`.
 
 ```mermaid
 flowchart TD
-    subgraph Device["RVC4 device"]
-        Cameras["Stereo cameras"] --> Rectify["Rectification"]
-        Source["Camera"] --> Detections["DetectionNetwork or fixed-ROI Script"]
-        Crop["Left/right ImageManip: crop + resize"] --> Neural["NeuralDepth: selected model"]
-        Rectify --> Downscale["Hybrid only: resize stereo pair"]
-        Downscale --> EVA["StereoDepth / EVA"]
+    subgraph User["User pipeline (outside Depth)"]
+        Detections["DetectionNetwork or fixed-ROI Script"]
     end
-    subgraph Host["Host: FocusController"]
-        Select["Synchronize, transform ROIs, hold if enabled, select and merge"]
-        Assemble["Correct depth scale, resize and copy ROI pixels; optionally overlay EVA"]
+    subgraph DepthNode["Depth node"]
+        Cameras["Stereo cameras: first stereo pair, full resolution"]
+        Regular["Regular backend: StereoDepth / NeuralDepth / ... (own rectification)"]
+        subgraph Focused["FocusedDepth subnode"]
+            subgraph Device["RVC4 device"]
+                Rectify["Rectification"]
+                subgraph Tiers["One per configured model (1-3)"]
+                    Crop["Left/right ImageManip: crop + resize"] --> Neural["NeuralDepth: tier model"]
+                end
+                Downscale["Hybrid only: resize stereo pair"] --> EVA["StereoDepth / EVA"]
+            end
+            subgraph Host["Host: FocusController"]
+                Select["Synchronize, transform ROIs, hold if enabled, select and merge"]
+                Assemble["Correct depth scale, resize and copy ROI pixels; optionally overlay EVA"]
+            end
+        end
     end
+    Cameras --> Regular --> RegularOut["depth / confidence"]
+    Cameras --> Rectify
     Rectify -->|"rectified left/right frames"| Select
-    Detections -->|"timestamped ImgDetections"| Select
+    Rectify --> Downscale
+    Detections -->|"inputDetections: timestamped ImgDetections"| Select
     Select -->|"selected stereo frames + crop configs"| Crop
     Select -->|"frame metadata + ROI geometry"| Assemble
     Neural -->|"crop depth + confidence"| Assemble
@@ -30,7 +44,9 @@ flowchart TD
     Assemble --> Output["focusedDepth / focusedConfidence / focusDebug"]
 ```
 
-Rectification, cropping, neural inference and EVA run on the device.
+The detection source is built by the user and linked to `Depth.inputDetections`,
+which feeds the host controller directly. Rectification, cropping, neural inference
+and EVA run on the device.
 Each configured model has its own NeuralDepth node and crop ImageManip pair.
 The controller selects a backend by sending its crop configs to that pair.
 Synchronization, crop scheduling and reassembly run on the host, so stereo frames
