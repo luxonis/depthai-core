@@ -512,6 +512,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
     src/pipeline/node/GstPipelineInterface.cpp
     src/pipeline/node/rvc4/GstVaapiEncRvc4.cpp
+    src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
