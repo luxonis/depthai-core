@@ -1197,6 +1197,7 @@ dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 de
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
+    target_include_directories(object_tracker_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     dai_set_test_labels(object_tracker_host_test onhost ci)
 endif()
 if(DEPTHAI_FETCH_ARTIFACTS)

@@ -1293,7 +1293,7 @@ void OCSTracker::State::KalmanFilterNew::unfreeze(const Eigen::VectorXf& observa
         const auto& box1 = attr_saved.z;
         const auto& box2 = observation;
         const std::uint64_t reconstructionSteps = missedObservations + 1;
-        const double time_gap = static_cast<double>(reconstructionSteps);
+        const double timeGap = static_cast<double>(reconstructionSteps);
 
         double x1 = (double)box1[0];
         double x2 = (double)box2[0];
@@ -1304,10 +1304,10 @@ void OCSTracker::State::KalmanFilterNew::unfreeze(const Eigen::VectorXf& observa
         double w2 = (double)std::sqrt(box2[2] * box2[3]);
         double h2 = (double)std::sqrt(box2[2] / box2[3]);
 
-        double dx = (x2 - x1) / time_gap;
-        double dy = (y1 - y2) / time_gap;
-        double dw = (w2 - w1) / time_gap;
-        double dh = (h2 - h1) / time_gap;
+        double dx = (x2 - x1) / timeGap;
+        double dy = (y2 - y1) / timeGap;
+        double dw = (w2 - w1) / timeGap;
+        double dh = (h2 - h1) / timeGap;
 
         for(std::uint64_t i = 0; i < reconstructionSteps; i++) {
             double x = x1 + (i + 1) * dx;
