@@ -51,8 +51,6 @@ bool isIdentityIntrinsics(const std::array<std::array<float, 3>, 3>& matrix, flo
     return true;
 }
 
-// Calibrated: the source intrinsics aren't the identity placeholder of a frame without calibration. A flip changes only the
-// frame's intrinsics, whose focal lengths are then negative (Camera image orientation).
 bool hasValidIntrinsics(const ImgTransformation& transformation) {
     const auto matrix = transformation.getIntrinsicMatrix();
     return !isIdentityIntrinsics(transformation.getSourceIntrinsicMatrix()) && std::isfinite(matrix[0][0]) && std::isfinite(matrix[1][1])
