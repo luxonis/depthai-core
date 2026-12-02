@@ -398,22 +398,24 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     }
 
     const auto [outputWidth, outputHeight] = alignOutputSize();
+    const auto rectifiedK = detail::rectifiedCameraMatrix(cv_M1);
     const auto bounds =
-        detail::rectifiedBounds({inputWidth, inputHeight}, cv_M1, cv_d1, cv_R1, {outputWidth, outputHeight}, cv_M2, cv_R_back.t(), logger.get());
+        detail::rectifiedBounds({inputWidth, inputHeight}, cv_M1, cv_d1, cv_R1, {outputWidth, outputHeight}, cv_M2, cv_R_back.t(), logger.get(), rectifiedK);
     auto cv_meshSize = bounds.size();
     if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
         cv_meshSize.width += cv_meshSize.width % 2;
         cv_meshSize.height += cv_meshSize.height % 2;
     }
-    auto cv_targetCamMatrix = cv_M1.clone();
+    auto cv_targetCamMatrix = rectifiedK.clone();
     cv_targetCamMatrix.at<float>(0, 2) -= bounds.x;
     cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
+    depthSourceIntrinsics = matrix::cvMatToMatrix3x3(cv_targetCamMatrix);  // The depth shift (DSP) works on the rectified image
     auto shiftedProjection = cv_targetCamMatrix.clone();  // Shift the projection, not map_x_1: after rotation rectified X/Y can map to both source axes
     if(staticDepthPlane != 0) {                           // No rounding: it is magnified at the output resolution
         shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / staticDepthPlane;
         shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / staticDepthPlane;
     }
-    cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+    detail::initRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, map_x_1, map_y_1);
 
     if(inputFrameType == ImgFrame::Type::RAW16) {
         auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, cv_meshSize, cv_R, cv_M2, cv_T, {outputWidth, outputHeight});
