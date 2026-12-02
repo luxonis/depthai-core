@@ -120,22 +120,8 @@ float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
 }
 
 dai::Point3f calculateSpatialCoordinates(float z, const dai::ImgTransformation& transformation, dai::Point2f center) {
-    const auto intrinsicMatrix = transformation.getIntrinsicMatrix();
-    const bool pinhole = intrinsicMatrix[0][1] == 0.0f && intrinsicMatrix[1][0] == 0.0f && intrinsicMatrix[2][0] == 0.0f && intrinsicMatrix[2][1] == 0.0f
-                         && intrinsicMatrix[2][2] == 1.0f;
-    if(!pinhole) {  // A turned or sheared image (ImageManip): fx, fy, cx and cy do not describe it
-        const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x, center.y, 1.0f});
-        return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);
-    }
-    float fx = intrinsicMatrix[0][0];
-    float fy = intrinsicMatrix[1][1];
-    float cx = intrinsicMatrix[0][2];
-    float cy = intrinsicMatrix[1][2];
-
-    float x = (center.x - cx) * z / fx;
-    float y = (center.y - cy) * z / fy;
-
-    return dai::Point3f(x, y, z);
+    const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x, center.y, 1.0f});
+    return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);  // Full inverse: a turned or sheared image has more than fx, fy, cx and cy
 }
 
 static inline dai::Point2f clampPoint(dai::Point2f point, int width, int height) {
@@ -260,8 +246,8 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
 
         SpatialLocations spatialData = {};
         spatialData.depthAverage = depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::AVERAGE);
-        spatialData.depthMin = depthStats.counter == 0 ? 0 : depthStats.min;  // No valid pixel: 0, as the other depth values
-        spatialData.depthMax = depthStats.max;
+        spatialData.depthMin = static_cast<std::uint16_t>(depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::MIN));
+        spatialData.depthMax = static_cast<std::uint16_t>(depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::MAX));
         spatialData.config = cfg;
         spatialData.depthAveragePixelCount = depthStats.counter;
 
