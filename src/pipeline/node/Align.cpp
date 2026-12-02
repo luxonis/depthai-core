@@ -252,7 +252,6 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
     const auto source = input.getFrame();
     auto destination = output.getFrame();
     const bool shiftPositive = state.inputToAlignExtrinsics[0][3] > 0;
-    // Rows are independent; keep small frames on the calling thread.
     cv::parallel_for_(
         cv::Range(0, height),
         [&](const cv::Range& rows) {
@@ -729,8 +728,7 @@ void Align::run() {
             }
             updateShiftFactor(runState, latestConfig->staticDepthPlane);
         } else if(transformChanged) {
-            // Non-frame messages do not use the maps, but the new transforms are stored below; rebuild for the next frame.
-            runStateValid = false;
+            runStateValid = false;  // Non-frame messages do not use the maps; the next frame rebuilds them from the transforms stored below.
         }
 
         alignToTransform = newAlignToTransform;

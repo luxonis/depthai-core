@@ -394,8 +394,6 @@ void ImageAlign::run() {
 
     int previousShiftFactor = 0;
 
-    // AUTO uses the fused CPU path for depth: it beats the DSP path everywhere and the GPU
-    // path at low frame rates, where the GPU pays a wake-up cost per frame. GPU is opt-in.
     if(properties.backend != Backend::GPU) logger->info("ImageAlign CPU backend enabled (fused RAW16: 2 threads)");
     ImageAlignCpuExecutor cpuExecutor;
     cv::Mat cpuShifted;
@@ -479,7 +477,6 @@ void ImageAlign::run() {
         if(currentInputs.differsFrom(previousInputs)) {
             gpuConfigurationDirty = true;
             cpuConfigurationDirty = true;
-            // The backend preference applies to RAW16 depth. 8-bit frames always use the EVA warp when supported.
             hwSupportedFrameType = hwSupportedFrameTypes.count(inputFrameType);
             initialize(inputImg, inputAlignToImg, inputAlignToTransform, hwSupportedFrameType, warpInited);
             previousInputs = currentInputs;
@@ -517,13 +514,11 @@ void ImageAlign::run() {
 
         const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
         const bool gpuEligible = fusedDepth && map_x_1.cols <= ImageAlignGPU::kMaxWidth && inputImg->getFrame().isContinuous();
-        // RVC4 has no hardware path for RAW16 depth (EVA only warps 8-bit frames), so HW depth runs on CPU like on host.
         if(properties.backend == Backend::HW && inputIsDepth && !hwFallbackLogged) {
             hwFallbackLogged = true;
             logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
         }
 
-        // Create the GPU on the first frame that can use it, so pipelines that never can skip the OpenCL setup.
         if(properties.backend == Backend::GPU && gpuEligible && !gpuAttempted) {
             gpuAttempted = true;
             if(dai::utils::hasGPU()) {
@@ -547,7 +542,6 @@ void ImageAlign::run() {
 
         bool useGpu = gpu && gpuEligible;
         std::shared_ptr<ImgFrame> warp2Input;
-        // First fused CPU stage: remap and shift into cpuShifted. Also the fallback when the GPU fails.
         const auto fusedCpuShift = [&]() {
             auto inputFrame = inputImg->getFrame();
             if(cpuConfigurationDirty || cpuInputStride != inputFrame.step1()) {
@@ -682,8 +676,8 @@ void ImageAlign::run() {
         alignedImg->transformation = inputAlignToTransform;
 
         auto tProcessed = steady_clock::now();
-        // Keep this wording: image_align_node_test.cpp parses the trailing "cpu"/"gpu" word to check the backend used.
-        logger->debug("ImageAlign processing {} ms, backend {}", duration<double, std::milli>(tProcessed - tGotInput).count(), useGpu ? "gpu" : "cpu");
+        const char* backendName = useGpu ? "gpu" : "cpu";  // image_align_node_test.cpp parses this last word of the log line.
+        logger->debug("ImageAlign processing {} ms, backend {}", duration<double, std::milli>(tProcessed - tGotInput).count(), backendName);
         auto alignedDistortion = alignedImg->transformation.getDistortionCoefficients();
         alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignedDistortion.size(), 0.0f));
         {

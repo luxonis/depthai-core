@@ -8,7 +8,7 @@
 namespace dai {
 namespace impl {
 
-// Evaluate z = row . [x, y, 1] per pixel and store f(z); non-finite or non-positive z stores 0.
+/// Evaluate z = row . [x, y, 1] per pixel and store f(z); non-finite or non-positive z stores 0.
 template <typename F>
 inline std::vector<float> imageAlignPerPixelZ(int width, int height, const std::array<float, 3>& row, F f) {
     std::vector<float> values(static_cast<size_t>(width) * height);
@@ -21,23 +21,21 @@ inline std::vector<float> imageAlignPerPixelZ(int width, int height, const std::
     return values;
 }
 
-// Source-camera ray Z per destination pixel: (R_destination_to_source * K_destination^-1 * [u,v,1]).z.
-// Used for the disparity shift, which needs the source/rectified Z ratio itself.
+/// Source-camera ray Z per destination pixel: (R_destination_to_source * K_destination^-1 * [u,v,1]).z.
+/// Used for the disparity shift, which needs the source/rectified Z ratio itself.
 inline std::vector<float> imageAlignRayZ(int width, int height, const std::array<float, 3>& sourceZFromDestinationPixel) {
     return imageAlignPerPixelZ(width, height, sourceZFromDestinationPixel, [](float z) { return z; });
 }
 
-// A remap changes pixel rays, but RAW16 still contains the old camera's axial Z.
-// Cache 1 / ray Z (see imageAlignRayZ) to rescale depth into the destination camera.
+/// A remap changes pixel rays, but RAW16 still contains the old camera's axial Z.
+/// Cache 1 / ray Z (see imageAlignRayZ) to rescale depth into the destination camera.
 inline std::vector<float> imageAlignDepthScales(int width, int height, const std::array<float, 3>& sourceZFromDestinationPixel) {
     return imageAlignPerPixelZ(width, height, sourceZFromDestinationPixel, [](float z) { return 1.0f / z; });
 }
 
 inline uint16_t imageAlignScaleDepth(uint16_t depth, float scale, float offset = 0.0f) {
     if(depth == 0) return 0;
-    // Z_target = (Z_source + (R^T * t).z) / (R^T * ray_target).z.
-    const float z = (depth + offset) * scale;
-    // Preserve invalid depth and discard points behind the camera or outside RAW16.
+    const float z = (depth + offset) * scale;  // Z_target = (Z_source + (R^T * t).z) / (R^T * ray_target).z
     return z >= 0.5f && z < 65535.5f ? static_cast<uint16_t>(z + 0.5f) : 0;
 }
 

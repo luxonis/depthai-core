@@ -466,8 +466,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         t1 = steady_clock::now();
     }
 
-    // Depth with a real baseline takes the fused CPU path shared with ImageAlign. Static depth planes
-    // and degenerate (translation-free) transforms only remap, as on host.
     const bool fusedDepth = inputIsDepth && staticDepthPlane == 0 && !degenerateStereoTransform;
     std::shared_ptr<ImgFrame> warp2Input;
     if(fusedDepth) {
@@ -561,7 +559,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
 
     auto alignedImgFrame = alignedImg->getFrame();
 
-    // Align runs on the CPU only: no DSP, EVA or GPU.
     if(fusedDepth) {
         detail::remapAndConvertDepth(shiftedDepth, alignedImgFrame, alignedOffsets, alignedDepthScales, alignedDepthOffset, cpuExecutor);
     } else if(frameType == ImgFrame::Type::NV12 || frameType == ImgFrame::Type::YUV420p) {
@@ -763,8 +760,7 @@ void Align::refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared
 
 void Align::setupRemappingParameters(std::shared_ptr<Buffer>& inputMsg) {
     auto frameForWarp = extractFrameForWarp(inputMsg);
-    // Non-frame messages do not use the maps, but the new transforms are already stored; leave calibrationSet false so the next frame rebuilds.
-    if(!frameForWarp) return;
+    if(!frameForWarp) return;  // calibrationSet stays false, so the next frame rebuilds the maps from the stored transforms.
 
     if(mapsBuilt) {
         logger->info("Input or alignTo transformation, frame type or static depth plane changed, updating rectification maps.");

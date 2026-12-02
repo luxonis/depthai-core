@@ -10,10 +10,8 @@
 namespace dai {
 namespace gate {
 
-// Bound a node's fused depth-alignment CPU passes to two threads (including the caller)
-// without changing process-wide OpenCV/TBB settings. Shared by ImageAlign and Align.
 class ImageAlignCpuExecutor {
-    tbb::task_arena arena{2};
+    tbb::task_arena arena{2};  // Caller plus one worker, without touching process-wide OpenCV/TBB settings.
 
    public:
     template <typename Body>

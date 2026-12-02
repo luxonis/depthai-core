@@ -85,7 +85,6 @@ class Align : public ::dai::node::Align {
 
     uint16_t staticDepthPlane = 0;
 
-    // Fused CPU depth path, shared with ImageAlign. Caches are rebuilt when the maps or input stride change.
     ImageAlignCpuExecutor cpuExecutor;
     std::array<float, detail::kDepthShiftLutSize> depthShiftLut{};  // Class member, so it lives on the heap with the node.
     std::vector<std::ptrdiff_t> rectifiedOffsets, alignedOffsets;

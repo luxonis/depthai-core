@@ -14,10 +14,9 @@
 
 namespace dai::detail {
 
-// Cache element offsets, including the source stride; -1 denotes the constant-zero border.
 inline std::vector<std::ptrdiff_t> nearestDepthOffsets(const cv::Mat& mapX, const cv::Mat& mapY, cv::Size sourceSize, size_t sourceStride) {
     CV_Assert(mapX.type() == CV_32FC1 && mapY.type() == CV_32FC1 && mapX.size() == mapY.size());
-    std::vector<std::ptrdiff_t> offsets(mapX.total(), -1);
+    std::vector<std::ptrdiff_t> offsets(mapX.total(), -1);  // -1 marks the constant-zero border.
     for(int y = 0; y < mapX.rows; ++y) {
         for(int x = 0; x < mapX.cols; ++x) {
             const float u = mapX.at<float>(y, x), v = mapY.at<float>(y, x);
@@ -36,8 +35,6 @@ struct ImageAlignCpuParallelFor {
     }
 };
 
-// Produce the frame with gpu if there is one. If runGpu throws, report the error, release the GPU
-// (so later frames stay on the CPU) and produce this frame with runCpu. Returns whether the GPU produced it.
 template <typename Gpu, typename GpuRun, typename CpuRun, typename OnError>
 inline bool runGpuWithCpuFallback(std::unique_ptr<Gpu>& gpu, GpuRun&& runGpu, CpuRun&& runCpu, OnError&& onError) {
     if(gpu) {
@@ -53,10 +50,8 @@ inline bool runGpuWithCpuFallback(std::unique_ptr<Gpu>& gpu, GpuRun&& runGpu, Cp
     return false;
 }
 
-// Number of entries in a depth-shift table: one per RAW16 depth value.
 inline constexpr size_t kDepthShiftLutSize = 65536;
 
-// Fill lut[d] = shift / d for every RAW16 depth d; lut[0] stays 0 for invalid depth.
 template <typename DepthLut>
 inline void fillDepthShiftLut(DepthLut& lut, float shift) {
     CV_Assert(std::size(lut) == kDepthShiftLutSize);
@@ -70,8 +65,6 @@ struct DepthAlignTables {
     float alignedDepthOffset = 0.0f;        // (R^T T).z
 };
 
-// Per-pixel tables that convert rectified source depth to target-camera axial Z.
-// R1 is the rectification rotation, R/T (T as a 1x3 row) the source-to-target extrinsics; all CV_32F.
 inline DepthAlignTables depthAlignTables(
     const cv::Mat& R1, const cv::Mat& rectifiedK, cv::Size rectifiedSize, const cv::Mat& R, const cv::Mat& alignK, const cv::Mat& T, cv::Size alignSize) {
     const cv::Mat sourceZFromRectifiedPixel = R1.t() * rectifiedK.inv();
@@ -85,8 +78,6 @@ inline DepthAlignTables depthAlignTables(
     return tables;
 }
 
-// DepthLut is any contiguous float table with kDepthShiftLutSize entries. Callers should keep
-// it off the stack: at 256 KB it overflows small thread stacks (e.g. 512 KB on macOS).
 template <typename DepthLut, typename ParallelFor = ImageAlignCpuParallelFor>
 inline void remapAndShiftDepth(const cv::Mat& input,
                                cv::Mat& output,
@@ -96,12 +87,11 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                                bool shiftPositive,
                                const std::vector<float>& rectifiedRayZ,
                                ParallelFor&& parallelFor = ParallelFor{}) {
-    CV_Assert(std::size(depthLut) == kDepthShiftLutSize);
+    CV_Assert(std::size(depthLut) == kDepthShiftLutSize);  // 256 KB: callers keep it off small thread stacks (512 KB on macOS).
     CV_Assert(input.type() == CV_16UC1 && offsets.size() == static_cast<size_t>(rectifiedSize.area()) && rectifiedRayZ.size() == offsets.size());
     output.create(rectifiedSize, CV_16UC1);
     const int width = output.cols;
     const auto* source = input.ptr<uint16_t>();
-    // Keep enough row chunks to balance work across heterogeneous CPU cores.
     parallelFor(
         cv::Range(0, output.rows),
         [&](const cv::Range& rows) {
@@ -110,7 +100,6 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                 const auto* map = offsets.data() + static_cast<size_t>(y) * width;
                 const auto* rays = rectifiedRayZ.data() + static_cast<size_t>(y) * width;
                 std::fill_n(aligned, width, 0);
-                // Preserve the ordered overwrite and one-pixel fill of the original shift.
                 for(int x = shiftPositive ? width - 1 : 0; x >= 0 && x < width; x += shiftPositive ? -1 : 1) {
                     if(map[x] < 0) continue;
                     const uint16_t depth = source[map[x]];
