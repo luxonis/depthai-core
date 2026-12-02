@@ -17,18 +17,6 @@ class FixedPanoramaCompositor {
    public:
     enum class Composition { BLENDED, DIRECT };
 
-    struct Config {
-        CameraModel cameraModel = CameraModel::Equirectangular;
-        Stitching::SeamFinder seamFinder = Stitching::SeamFinder::GRAPHCUT_COLOR;
-        double compositingResolution = -1.0;
-        double seamEstimationResolution = 0.1;
-        Composition composition = Composition::BLENDED;
-    };
-
-    void setConfig(const Config& config);
-    void reset();
-    bool isPrepared() const;
-
     struct Ground {                 // Plane out to wallDistance from the eye, a vertical wall beyond; panorama frame, centimeters
         cv::Vec3d point;            ///< A point on the ground
         cv::Vec3d up;               ///< Unit normal of the ground, on the side of the cameras
@@ -36,16 +24,22 @@ class FixedPanoramaCompositor {
         cv::Vec3d eye;              ///< Center the panorama is seen from
     };
 
-    static cv::Rect groundRoi(CameraModel model,
-                              double scale,
-                              const Ground& ground,
-                              const cv::detail::CameraParams& camera,
-                              const cv::Size& imageSize);  // Region of the surface, in pixels of a surface of radius scale, that one camera covers
+    struct Config {
+        CameraModel cameraModel = CameraModel::Equirectangular;
+        Stitching::SeamFinder seamFinder = Stitching::SeamFinder::GRAPHCUT_COLOR;
+        double compositingResolution = -1.0;
+        double seamEstimationResolution = 0.1;
+        Composition composition = Composition::BLENDED;
+        std::optional<Ground> ground;  // Projects onto the ground using the camera centers; without it they share one center
+    };
 
-    void prepare(const std::vector<cv::Mat>& images,  // Without a ground the cameras share one center and the surface is at infinity
-                 const std::vector<cv::detail::CameraParams>& cameras,
-                 double registrationScale,
-                 const std::optional<Ground>& ground);
+    void setConfig(const Config& config);
+    void reset();
+    bool isPrepared() const;
+
+    static cv::Rect groundRoi(CameraModel model, double scale, const Ground& ground, const cv::detail::CameraParams& camera, const cv::Size& imageSize);
+
+    void prepare(const std::vector<cv::Mat>& images, const std::vector<cv::detail::CameraParams>& cameras, double registrationScale);
 
     cv::Mat compose(const std::vector<cv::Mat>& images);
 

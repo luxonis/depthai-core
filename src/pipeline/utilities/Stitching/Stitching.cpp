@@ -98,9 +98,9 @@ cv::Matx33d alignCamerasToYAxis(std::vector<cv::detail::CameraParams>& cameras,
     return applied;
 }
 
-cv::Vec3d meanCameraCenter(const std::vector<cv::detail::CameraParams>& cameras) {  // Where the panorama's virtual camera is placed
+cv::Vec3d meanCameraCenter(const std::vector<cv::detail::CameraParams>& cameras) {
     cv::Vec3d center(0.0, 0.0, 0.0);
-    for(const auto& camera : cameras) center += cv::Vec3d(camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2));
+    for(const auto& camera : cameras) center += cv::Vec3d(camera.t);
     return center / static_cast<double>(cameras.size());
 }
 
@@ -118,8 +118,7 @@ std::pair<cv::Matx33d, std::optional<FixedPanoramaCompositor::Ground>> alignCali
     if(up.dot(eye - point) < 0.0) up = -up;
     DAI_CHECK_V(up.dot(eye - point) > 0.0, "The panorama ground plane must lie below the cameras");
     for(size_t i = 0; i < cameras.size(); ++i) {
-        const auto& camera = cameras[i];
-        const cv::Vec3d center(camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2));
+        const cv::Vec3d center = cameras[i].t;
         DAI_CHECK_V(up.dot(center - point) > 0.0,
                     "Calibrated panorama input {} is not on the same side of the ground plane as the mean camera center, check the plane of setPlane()",
                     i);
@@ -144,9 +143,7 @@ Extrinsics toExtrinsics(const std::array<std::array<float, 4>, 4>& pose, CameraB
     return extrinsics;
 }
 
-Extrinsics calibratedPanoramaExtrinsics(const std::vector<cv::detail::CameraParams>& cameras,
-                                        const cv::Matx33d& alignment,
-                                        const Extrinsics& destination) {  // Placed at the mean camera center, where a ground panorama is seen from
+Extrinsics calibratedPanoramaExtrinsics(const std::vector<cv::detail::CameraParams>& cameras, const cv::Matx33d& alignment, const Extrinsics& destination) {
     return toExtrinsics(toPose(alignment.t(), alignment.t() * meanCameraCenter(cameras)), destination.toCameraSocket, destination.toDeviceId);
 }
 
@@ -400,15 +397,16 @@ class Stitching::Impl {
                               FixedPanoramaCompositor::Composition composition,
                               const StitchingProperties& properties,
                               const Extrinsics& extrinsics,
-                              const std::optional<FixedPanoramaCompositor::Ground>& ground) {
+                              const std::optional<FixedPanoramaCompositor::Ground>& ground = std::nullopt) {
         FixedPanoramaCompositor::Config config;
         config.cameraModel = properties.cameraModel;
         config.seamFinder = properties.seamFinder;
         config.compositingResolution = stitching::COMPOSITING_RESOLUTION;
         config.seamEstimationResolution = stitching::SEAM_ESTIMATION_RESOLUTION;
         config.composition = composition;
+        config.ground = ground;
         fixedPanorama.setConfig(config);
-        fixedPanorama.prepare(images, cameras, registrationScale, ground);
+        fixedPanorama.prepare(images, cameras, registrationScale);
         fixedPanoramaView = panoramaTransformation(fixedPanorama.getCanvas(), fixedPanorama.getWarperScale(), properties.cameraModel, extrinsics);
     }
 
@@ -419,8 +417,7 @@ class Stitching::Impl {
                              stitcher->workScale(),
                              FixedPanoramaCompositor::Composition::BLENDED,
                              properties,
-                             estimatedPanoramaExtrinsics(cameras.front(), referenceInput),
-                             std::nullopt);
+                             estimatedPanoramaExtrinsics(cameras.front(), referenceInput));
     }
 
     PanoramaGeometry panoramaGeometry(const std::vector<cv::Mat>& images,  // Derived as cv::Stitcher and FixedPanoramaCompositor do

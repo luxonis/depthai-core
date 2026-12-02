@@ -63,11 +63,7 @@ cv::Vec3d surfaceHit(const FixedPanoramaCompositor::Ground& ground,
     return std::isinf(distance) ? ray : origin + distance * ray - from;
 }
 
-cv::Vec3d cameraCenter(const cv::detail::CameraParams& camera) {
-    return {camera.t.at<double>(0), camera.t.at<double>(1), camera.t.at<double>(2)};
-}
-
-cv::Rect buildGroundMaps(CameraModel model,  // Region of the surface the camera covers; scale is the surface radius in pixels
+cv::Rect buildGroundMaps(CameraModel model,  // scale: surface radius in pixels
                          double scale,
                          const FixedPanoramaCompositor::Ground& ground,
                          const cv::detail::CameraParams& camera,
@@ -80,7 +76,7 @@ cv::Rect buildGroundMaps(CameraModel model,  // Region of the surface the camera
     cv::Matx33d toCamera;
     camera.R.convertTo(toCamera, CV_64F);
     toCamera = toCamera.t();
-    const cv::Vec3d center = cameraCenter(camera);
+    const cv::Vec3d center = camera.t;
 
     mapX.create(roi.size(), CV_32F);
     mapY.create(roi.size(), CV_32F);
@@ -110,28 +106,30 @@ cv::Rect FixedPanoramaCompositor::groundRoi(
     camera.K().convertTo(intrinsics, CV_64F);
     cv::Matx33d rotation;
     camera.R.convertTo(rotation, CV_64F);
-    const cv::Vec3d center = cameraCenter(camera);
+    const cv::Vec3d center = camera.t;
 
     constexpr int STEP = 8;
+    const int halfTurn = static_cast<int>(std::floor(CV_PI * scale));
+    const auto clampToTwoTurns = [&](double coordinate) {
+        return static_cast<float>(std::clamp(coordinate * scale, -4.0 * halfTurn, 4.0 * halfTurn));
+    };  // A cylinder or a flat surface sends samples near its axis or horizon arbitrarily far
     const cv::Matx33d pixelToRay = rotation * intrinsics.inv();
     std::vector<cv::Point2f> landed;
     for(int y = 0; y < imageSize.height + STEP; y += STEP) {
         for(int x = 0; x < imageSize.width + STEP; x += STEP) {
             const cv::Vec3d ray = pixelToRay * cv::Vec3d(std::min(x, imageSize.width - 1), std::min(y, imageSize.height - 1), 1.0);
             const auto point = surfacePoint(model, surfaceHit(ground, center, ray, ground.eye));
-            if(point) landed.emplace_back(static_cast<float>(point->x * scale), static_cast<float>(point->y * scale));
+            if(point) landed.emplace_back(clampToTwoTurns(point->x), clampToTwoTurns(point->y));
         }
     }
     DAI_CHECK_V(!landed.empty(), "A panorama input does not see the projection surface");
     const cv::Rect grid = cv::boundingRect(landed);
     cv::Rect roi(grid.x - STEP, grid.y - STEP, grid.width + 2 * STEP, grid.height + 2 * STEP);
-    const int halfTurn =
-        static_cast<int>(std::floor(CV_PI * scale));  // An angular surface repeats after one turn: a camera across the wrap already spans all of it
-    if(model == CameraModel::Cylindrical || model == CameraModel::Equirectangular) {
-        roi &= cv::Rect(-halfTurn, roi.y, 2 * halfTurn + 1, roi.height);
+    if(model == CameraModel::Cylindrical) {  // An angular surface repeats after one turn: a camera across the wrap already spans all of it
+        roi &= cv::Rect(-halfTurn, -halfTurn, 2 * halfTurn + 1, 2 * halfTurn + 1);
     }
     if(model == CameraModel::Equirectangular) {
-        roi &= cv::Rect(roi.x, 0, roi.width, halfTurn + 1);
+        roi &= cv::Rect(-halfTurn, 0, 2 * halfTurn + 1, halfTurn + 1);
     }
     return roi;
 }
@@ -176,10 +174,7 @@ cv::Mat FixedPanoramaCompositor::getSourceMask(size_t sourceIndex) const {
     return mask;
 }
 
-void FixedPanoramaCompositor::prepare(const std::vector<cv::Mat>& images,
-                                      const std::vector<cv::detail::CameraParams>& cameras,
-                                      double registrationScale,
-                                      const std::optional<Ground>& ground) {
+void FixedPanoramaCompositor::prepare(const std::vector<cv::Mat>& images, const std::vector<cv::detail::CameraParams>& cameras, double registrationScale) {
     reset();
     DAI_CHECK_V(!images.empty(), "A fixed panorama needs at least one image");
     DAI_CHECK_V(images.size() == cameras.size(), "Got {} panorama images but {} registered cameras", images.size(), cameras.size());
@@ -218,8 +213,8 @@ void FixedPanoramaCompositor::prepare(const std::vector<cv::Mat>& images,
 
         cv::Mat mapX;
         cv::Mat mapY;
-        if(ground) {
-            source.roi = buildGroundMaps(config.cameraModel, warperScale, *ground, camera, source.composeInputSize, mapX, mapY);
+        if(config.ground) {
+            source.roi = buildGroundMaps(config.cameraModel, warperScale, *config.ground, camera, source.composeInputSize, mapX, mapY);
         } else {
             source.roi = warper->buildMaps(source.composeInputSize, intrinsics, camera.R, mapX, mapY);
             source.roi.width = mapX.cols;

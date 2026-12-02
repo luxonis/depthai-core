@@ -560,7 +560,7 @@ TEST_CASE("Stitching keeps the planar geometry across frames and rebuilds it on 
 TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounted apart", "[Stitching]") {
     // The rig's cameras are 70 cm apart and 1 m above the markers, far from sharing one center
     const auto dataset = renderDataset(RIG);
-    for(const auto model : {dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical}) {
+    for(const auto model : {dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical, dai::CameraModel::Perspective}) {
         dai::Pipeline pipeline(false);
         auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
         stitching->setUseInputCalibration(true);
@@ -654,26 +654,31 @@ TEST_CASE("A plane set for the planar projection turns a calibrated panorama int
     }
 }
 
-TEST_CASE("Calibrated panorama projected onto the ground rejects a camera on the other side of the plane", "[Stitching]") {
-    // The third camera hangs below the plane the other two stand on
-    auto cameras = RIG;
-    cameras[2].center[2] = -20.0;
-    const auto dataset = renderDataset(cameras);
+TEST_CASE("Calibrated panorama projected onto the ground rejects a camera below the plane or beyond the wall", "[Stitching]") {
+    auto below = RIG;
+    below[2].center[2] = -20.0;
+    const std::vector<std::pair<std::vector<SyntheticCamera>, float>> rejected = {
+        {below, 400.0f},  // The third camera hangs below the plane the other two stand on
+        {RIG, 10.0f},     // The cameras are 70 cm apart, so a wall 10 cm from their mean center passes between them
+    };
+    for(const auto& [cameras, maxRange] : rejected) {
+        const auto dataset = renderDataset(cameras);
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
+        stitching->setMaxRange(maxRange);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
 
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
-    stitching->setUseInputCalibration(true);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
-    for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
-    auto output = stitching->out.createOutputQueue();
-    pipeline.start();
-    for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
-    bool timedOut = false;
-    output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    REQUIRE(timedOut);
-    pipeline.stop();
+        std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
+        for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
+        auto output = stitching->out.createOutputQueue();
+        pipeline.start();
+        for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
+        bool timedOut = false;
+        output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        REQUIRE(timedOut);
+        pipeline.stop();
+    }
 }
