@@ -100,7 +100,7 @@ const char* GstVaapiEnc::get_encoder_name_by_video_prop(dai::VideoEncoderPropert
     }
 }
 
-GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) {
+GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) : inputPts(props.frameRate) {
     this->logger = logger;
     this->props = props;
 
@@ -347,15 +347,7 @@ std::tuple<bool, std::string> GstVaapiEnc::push_to_encoder(std::shared_ptr<dai::
             }
         }
 
-        GstClockTime frame_ts_ns = frame->getTimestampDevice().time_since_epoch().count();
-
-        if(vencFrameBaseNs == GST_CLOCK_TIME_NONE) {
-            vencFrameBaseNs = frame_ts_ns;
-        }
-
-        frame_ts_ns -= vencFrameBaseNs;
-
-        buffer->pts = frame_ts_ns;
+        buffer->pts = inputPts.next(*frame);
         buffer->dts = GST_CLOCK_TIME_NONE;
         buffer->offset_end = GST_CLOCK_TIME_NONE;
         buffer->offset = GST_CLOCK_TIME_NONE;

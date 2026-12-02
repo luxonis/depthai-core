@@ -62,7 +62,6 @@ class VideoEncoder : public node::VideoEncoder {
     OfflineJpegEncoder jpegEncoder{[this](void* jobTag, uint32_t encodedSize) { notifyJpegData(static_cast<JpegJob*>(jobTag), encodedSize); }};
     GstBufferPool* outpool{nullptr};
     GstBufferPool* fdMemoryPool{nullptr};
-    GstClockTime vencFrameBaseNs{GST_CLOCK_TIME_NONE};
     void initialize(const int width, const int height, const int fps, dai::ImgFrame::Type type);
     std::tuple<bool, std::string> copyFrame(std::shared_ptr<dai::ImgFrame> frame, GstBuffer** bufferPtr);
 };
