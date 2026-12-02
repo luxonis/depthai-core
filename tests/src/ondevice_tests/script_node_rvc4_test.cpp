@@ -143,6 +143,9 @@ TEST_CASE("Script GPIO sets up connector pins by name and refuses with reasons")
     dai::Pipeline pipeline;
     const auto productName = pipeline.getDefaultDevice()->getProductName();
     INFO(productName);
+    const auto [isolated, reason] = pipeline.getDefaultDevice()->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::ISOLATED);
+    CAPTURE(reason);
+    REQUIRE(isolated);
     const auto& pins = pinsByConnectorType.at(connectorTypeOf(productName));
     auto script = pipeline.create<dai::node::Script>();
     script->setScript("usb_dp_pin = \"aux-" + pins.usbDp + "\"\ndet_pin = \"aux-" + pins.det + "\"\n" + R"(
