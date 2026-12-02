@@ -1022,22 +1022,28 @@ TEST_CASE("Spatial coordinates of a turned image use its full intrinsic matrix")
     const float expectedX = (plainX - 80.0F) * depthMm / 100.0F;
     const float expectedY = (plainY - 60.0F) * depthMm / 100.0F;
 
+    // AVERAGE: on RVC2, MEDIAN and MODE need depth from StereoDepth
+    dai::SpatialLocationCalculatorConfig config;
+    config.setCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm::AVERAGE);
     dai::SpatialLocationCalculatorConfigData roi;
     roi.roi = dai::Rect(dai::Point2f(u - 5.0F, v - 5.0F, false), dai::Point2f(u + 5.0F, v + 5.0F, false));
+    roi.calculationAlgorithm = dai::SpatialLocationCalculatorAlgorithm::AVERAGE;
     auto detectionMsg = std::make_shared<dai::ImgDetections>();
     detectionMsg->detections.resize(1);
     detectionMsg->detections.front().setBoundingBox(
         dai::RotatedRect(dai::Point2f(u / width, v / height, true), dai::Size2f(10.0F / width, 10.0F / height, true), 0.0F));
     detectionMsg->transformation = depthFrame->transformation;
 
-    auto [data, unusedPassthrough, spatialDetections] =
-        processDepthFrame(dai::SpatialLocationCalculatorConfig{}, depthFrame, std::nullopt, detectionMsg, std::vector{roi}, true);
-    REQUIRE(data.spatialLocations.size() == 1);
-    REQUIRE(spatialDetections.detections.size() == 1);
-    for(const auto& coordinates : {data.spatialLocations.front().spatialCoordinates, spatialDetections.detections.front().spatialCoordinates}) {
-        CHECK(coordinates.z == Approx(depthMm));
-        CHECK(coordinates.x == Approx(expectedX).margin(0.5F));
-        CHECK(coordinates.y == Approx(expectedY).margin(0.5F));
+    for(const bool runOnHost : {true, false}) {
+        CAPTURE(runOnHost);
+        auto [data, unusedPassthrough, spatialDetections] = processDepthFrame(config, depthFrame, std::nullopt, detectionMsg, std::vector{roi}, runOnHost);
+        REQUIRE(data.spatialLocations.size() == 1);
+        REQUIRE(spatialDetections.detections.size() == 1);
+        for(const auto& coordinates : {data.spatialLocations.front().spatialCoordinates, spatialDetections.detections.front().spatialCoordinates}) {
+            CHECK(coordinates.z == Approx(depthMm));
+            CHECK(coordinates.x == Approx(expectedX).margin(0.5F));
+            CHECK(coordinates.y == Approx(expectedY).margin(0.5F));
+        }
     }
 }
 
