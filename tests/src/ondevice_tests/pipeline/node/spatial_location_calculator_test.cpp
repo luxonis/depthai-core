@@ -20,6 +20,7 @@
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorData.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
 using Catch::Approx;
@@ -83,10 +84,14 @@ std::tuple<dai::SpatialLocationCalculatorData, dai::ImgFrame, dai::SpatialImgDet
     std::shared_ptr<dai::ImgFrame> depthMat,
     std::optional<dai::DeviceInfo> deviceInfo = std::nullopt,
     std::shared_ptr<dai::ImgDetections> detectionMsg = nullptr,
-    std::optional<std::vector<dai::SpatialLocationCalculatorConfigData>> configData = std::nullopt) {
-    dai::Pipeline pipeline = deviceInfo.has_value() ? dai::Pipeline{std::make_shared<dai::Device>(*deviceInfo)} : dai::Pipeline{};
+    std::optional<std::vector<dai::SpatialLocationCalculatorConfigData>> configData = std::nullopt,
+    bool runOnHost = false) {  // runOnHost: no device
+    dai::Pipeline pipeline = runOnHost                ? dai::Pipeline(false)
+                             : deviceInfo.has_value() ? dai::Pipeline{std::make_shared<dai::Device>(*deviceInfo)}
+                                                      : dai::Pipeline{};
 
     auto spatial = pipeline.create<dai::node::SpatialLocationCalculator>();
+    if(runOnHost) spatial->setRunOnHost(true);
 
     spatial->initialConfig = std::make_shared<dai::SpatialLocationCalculatorConfig>(initialConfig);
     if(configData.has_value()) {
@@ -749,16 +754,12 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     INFO("RGB transformation matrix: " << formatMatrix(detectionTransformation.getMatrix()));
 
     const auto& spatialDetection = spatialDetections.detections.front();
-    const auto intrinsicMatrix = detectionTransformation.getIntrinsicMatrix();
-    const float fx = intrinsicMatrix[0][0];
-    const float fy = intrinsicMatrix[1][1];
-    const float cx = intrinsicMatrix[0][2];
-    const float cy = intrinsicMatrix[1][2];
-    const dai::RotatedRect denormalizedBBox = detection.getBoundingBox().denormalize(width, height);
+    // The detections image is turned and sheared: fx, fy, cx and cy alone do not give the ray of a pixel
+    const auto ray = dai::matrix::matVecMul(detectionTransformation.getIntrinsicMatrixInv(), {denormGtBbox.center.x, denormGtBbox.center.y, 1.0F});
 
     const float expectedDepth = static_cast<float>(nearDepth);
-    const float expectedX = (denormGtBbox.center.x - cx) * expectedDepth / fx;
-    const float expectedY = (denormGtBbox.center.y - cy) * expectedDepth / fy;
+    const float expectedX = ray[0] / ray[2] * expectedDepth;
+    const float expectedY = ray[1] / ray[2] * expectedDepth;
 
     // Check bounding box mapping
     const auto outputBox = spatialDetection.getBoundingBox();
@@ -998,4 +999,150 @@ TEST_CASE("Spatial detections handle segmentation and keypoints together") {
     const auto keypoints = spatialDetection.getKeypoints();
     const auto& kp = keypoints.at(0);
     REQUIRE(kp.spatialCoordinates.z == Approx(0).margin(1.0F));
+}
+
+TEST_CASE("Spatial coordinates of a turned image use its full intrinsic matrix") {
+    constexpr unsigned width = 160;
+    constexpr unsigned height = 120;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{
+        {{100.0F, 0.0F, 80.0F}},
+        {{0.0F, 100.0F, 60.0F}},
+        {{0.0F, 0.0F, 1.0F}},
+    }};
+    constexpr float depthMm = 2000.0F;
+    constexpr float angleDeg = 30.0F;
+    auto depthFrame = createDepthFrame(cv::Mat(height, width, CV_16UC1, cv::Scalar(depthMm)), intrinsics);
+    depthFrame->transformation.addRotation(angleDeg, dai::Point2f(80.0F, 60.0F, false));  // As depth that Align moved to a turned NN input
+
+    // Undo the turn by hand to find the pixel in the image before the turn
+    constexpr float u = 110.0F, v = 40.0F;
+    const float angle = angleDeg * static_cast<float>(M_PI) / 180.0F;
+    const float plainX = std::cos(angle) * (u - 80.0F) + std::sin(angle) * (v - 60.0F) + 80.0F;
+    const float plainY = -std::sin(angle) * (u - 80.0F) + std::cos(angle) * (v - 60.0F) + 60.0F;
+    const float expectedX = (plainX - 80.0F) * depthMm / 100.0F;
+    const float expectedY = (plainY - 60.0F) * depthMm / 100.0F;
+
+    dai::SpatialLocationCalculatorConfigData roi;
+    roi.roi = dai::Rect(dai::Point2f(u - 5.0F, v - 5.0F, false), dai::Point2f(u + 5.0F, v + 5.0F, false));
+    auto detectionMsg = std::make_shared<dai::ImgDetections>();
+    detectionMsg->detections.resize(1);
+    detectionMsg->detections.front().setBoundingBox(
+        dai::RotatedRect(dai::Point2f(u / width, v / height, true), dai::Size2f(10.0F / width, 10.0F / height, true), 0.0F));
+    detectionMsg->transformation = depthFrame->transformation;
+
+    auto [data, unusedPassthrough, spatialDetections] =
+        processDepthFrame(dai::SpatialLocationCalculatorConfig{}, depthFrame, std::nullopt, detectionMsg, std::vector{roi}, true);
+    REQUIRE(data.spatialLocations.size() == 1);
+    REQUIRE(spatialDetections.detections.size() == 1);
+    for(const auto& coordinates : {data.spatialLocations.front().spatialCoordinates, spatialDetections.detections.front().spatialCoordinates}) {
+        CHECK(coordinates.z == Approx(depthMm));
+        CHECK(coordinates.x == Approx(expectedX).margin(0.5F));
+        CHECK(coordinates.y == Approx(expectedY).margin(0.5F));
+    }
+}
+
+TEST_CASE("Keypoints and the segmentation mask are moved to depth that is not aligned") {
+    constexpr unsigned width = 160;
+    constexpr unsigned height = 120;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{
+        {{100.0F, 0.0F, 80.0F}},
+        {{0.0F, 100.0F, 60.0F}},
+        {{0.0F, 0.0F, 1.0F}},
+    }};
+    // The NN input (120x90) is the top-left quarter of the depth image, scaled 1.5x: NN pixel = 1.5 x depth pixel
+    constexpr int nnWidth = 120;
+    constexpr int nnHeight = 90;
+    cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(3000));
+    setDepthValue(depthMat, 40, 15, 60, 45, 1000);  // The object, under the mask
+    setDepthValue(depthMat, 47, 17, 53, 23, 1500);  // A small part of the object, under the keypoint
+    auto depthFrame = createDepthFrame(depthMat, intrinsics);
+    auto nnTransformation = depthFrame->transformation;
+    nnTransformation.addCrop(0, 0, width / 2, height / 2);
+    nnTransformation.addScale(1.5F, 1.5F);
+    REQUIRE(nnTransformation.getSize() == std::pair<size_t, size_t>(nnWidth, nnHeight));
+
+    dai::SpatialLocationCalculatorConfig config;
+    config.setCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm::MEDIAN);
+    config.setDepthThresholds(0, 10000);
+    config.setCalculateSpatialKeypoints(true);
+    config.setKeypointRadius(2);
+
+    auto detectionMsg = std::make_shared<dai::ImgDetections>();
+    detectionMsg->detections.resize(1);
+    auto& detection = detectionMsg->detections.front();
+    detection.setBoundingBox(dai::RotatedRect(dai::Point2f(0.5F, 0.5F, true), dai::Size2f(0.5F, 0.5F, true), 0.0F));           // Depth [20, 60) x [15, 45)
+    detection.setKeypoints(std::vector<dai::Keypoint>{dai::Keypoint(dai::Point2f(75.0F / nnWidth, 30.0F / nnHeight, true))});  // Depth pixel (50, 20)
+    std::vector<std::uint8_t> mask(nnWidth * nnHeight, 255);
+    for(int y = 23; y < 67; ++y) {
+        for(int x = 60; x < 90; ++x) {
+            mask[y * nnWidth + x] = 0;  // The right half of the box: depth columns [40, 60), rows [16, 45)
+        }
+    }
+    detectionMsg->setSegmentationMask(mask, nnWidth, nnHeight);
+    detectionMsg->transformation = nnTransformation;
+
+    for(const bool useSegmentation : {true, false}) {
+        CAPTURE(useSegmentation);
+        config.setUseSegmentation(useSegmentation);
+        auto [unusedData, unusedPassthrough, spatialDetections] = processDepthFrame(config, depthFrame, std::nullopt, detectionMsg, std::nullopt, true);
+        REQUIRE(spatialDetections.detections.size() == 1);
+        const auto& spatialDetection = spatialDetections.detections.front();
+        if(useSegmentation) {  // Without the mask, half of the box is background
+            CHECK(spatialDetection.spatialCoordinates.z == Approx(1000.0F));
+            CHECK(spatialDetection.spatialCoordinates.x == Approx((40.0F - 80.0F) * 1000.0F / 100.0F).margin(0.5F));  // Box center: depth pixel (40, 30)
+            CHECK(spatialDetection.spatialCoordinates.y == Approx((30.0F - 60.0F) * 1000.0F / 100.0F).margin(0.5F));
+        }
+        const auto keypoints = spatialDetection.getKeypoints();
+        REQUIRE(keypoints.size() == 1);
+        CHECK(keypoints.front().spatialCoordinates.z == Approx(1500.0F));
+        CHECK(keypoints.front().spatialCoordinates.x == Approx((50.0F - 80.0F) * 1500.0F / 100.0F).margin(0.5F));
+        CHECK(keypoints.front().spatialCoordinates.y == Approx((20.0F - 60.0F) * 1500.0F / 100.0F).margin(0.5F));
+    }
+}
+
+TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
+    constexpr unsigned width = 160;
+    constexpr unsigned height = 120;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{
+        {{100.0F, 0.0F, 80.0F}},
+        {{0.0F, 100.0F, 60.0F}},
+        {{0.0F, 0.0F, 1.0F}},
+    }};
+    cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(1000));  // Rows [0, 48): 1000, the mode
+    setDepthValue(depthMat, 0, 48, width, 84, 2000);              // Rows [48, 84): 2000, the median
+    setDepthValue(depthMat, 0, 84, width, height, 3000);
+    auto depthFrame = createDepthFrame(depthMat, intrinsics);
+
+    std::vector<dai::SpatialLocationCalculatorConfigData> rois;
+    for(auto algorithm :
+        {dai::SpatialLocationCalculatorAlgorithm::MEDIAN, dai::SpatialLocationCalculatorAlgorithm::MODE, dai::SpatialLocationCalculatorAlgorithm::AVERAGE}) {
+        dai::SpatialLocationCalculatorConfigData roi;
+        roi.roi = dai::Rect(0.0F, 0.0F, 1.0F, 1.0F, true);
+        roi.depthThresholds.lowerThreshold = 0;
+        roi.depthThresholds.upperThreshold = 10000;
+        roi.calculationAlgorithm = algorithm;
+        rois.push_back(roi);
+    }
+    dai::SpatialLocationCalculatorConfigData emptyRoi = rois.front();  // No pixel is inside the thresholds
+    emptyRoi.depthThresholds.lowerThreshold = 5000;
+    rois.push_back(emptyRoi);
+
+    auto [data, unusedPassthrough, unusedDetections] = processDepthFrame(dai::SpatialLocationCalculatorConfig{}, depthFrame, std::nullopt, nullptr, rois, true);
+    REQUIRE(data.spatialLocations.size() == 4);
+    const auto& median = data.spatialLocations[0];
+    const auto& mode = data.spatialLocations[1];
+    const auto& average = data.spatialLocations[2];
+    const auto& empty = data.spatialLocations[3];
+    CHECK(median.spatialCoordinates.z == Approx(2000.0F));
+    CHECK(median.depthMedian == Approx(2000.0F));
+    CHECK(median.depthMode == 0.0F);  // Only the selected algorithm runs
+    CHECK(mode.spatialCoordinates.z == Approx(1000.0F));
+    CHECK(mode.depthMode == Approx(1000.0F));
+    CHECK(mode.depthMedian == 0.0F);
+    CHECK(average.depthMedian == 0.0F);
+    CHECK(average.depthMode == 0.0F);
+    CHECK(empty.depthAveragePixelCount == 0);
+    CHECK(empty.spatialCoordinates.z == 0.0F);
+    CHECK(empty.depthMin == 0);
+    CHECK(empty.depthMax == 0);
 }
