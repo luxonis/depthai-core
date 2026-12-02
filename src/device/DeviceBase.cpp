@@ -49,7 +49,6 @@
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
-#include "utility/DeviceOSVersion.hpp"
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -164,6 +163,24 @@ std::optional<std::chrono::milliseconds> waitForDestroyedSessionExit(dai::Device
 }  // namespace
 
 namespace dai {
+
+namespace detail {
+
+// OS release strings may include an image revision prefix, for example "r851-1.44.0".
+std::optional<Version> parseDeviceOSVersion(std::string version) {
+    if(version.size() > 1 && version.front() == 'r') {
+        const auto separator = version.find('-');
+        if(separator == std::string::npos || separator == 1 || version.find_first_not_of("0123456789", 1) != separator) return std::nullopt;
+        version = version.substr(separator + 1);
+    }
+    try {
+        return Version(version);
+    } catch(const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace detail
 
 const std::string MAGIC_PROTECTED_FLASHING_VALUE = "235539980";
 const std::string MAGIC_FACTORY_FLASHING_VALUE = "413424129";
@@ -387,6 +404,7 @@ class DeviceBase::Impl {
     mutable std::mutex osVersionMtx;
     std::string osVersionString;
     std::optional<Version> osVersion;
+    std::function<std::string()> osVersionReaderForTest;
 
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
@@ -1365,16 +1383,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             std::string osVersion;
             if(getPlatform() == Platform::RVC4) {
                 try {
-                    osVersion = pimpl->rpcCallChecked<std::string>("getOSVersion");
+                    osVersion = pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion");
                 } catch(const std::exception& ex) {
                     pimpl->logger.debug("Could not read device OS version: {}", ex.what());
                 }
             }
-            {
-                std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-                pimpl->osVersion = utility::parseDeviceOSVersion(osVersion);
-                pimpl->osVersionString = std::move(osVersion);
-            }
+            setCachedOSVersion(std::move(osVersion));
             startTelemetryLifecycle(reconnect);
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1388,17 +1402,17 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                 if(disableNotificationsEnv != "1" && disableNotificationsEnv != "true") {
                     pimpl->startupNotificationsThread =
                         std::thread([this, platform = getPlatform(), protocol = getProtocol(), osVersion = pimpl->getOSVersionString()]() {
-                        try {
-                            if(isClosing) return;
-                            const auto deviceSKU = getProductName();
-                            if(isClosing) return;
-                            utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
-                        } catch(const std::exception& ex) {
-                            if(!isClosing) {
-                                pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                            try {
+                                if(isClosing) return;
+                                const auto deviceSKU = getProductName();
+                                if(isClosing) return;
+                                utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
+                            } catch(const std::exception& ex) {
+                                if(!isClosing) {
+                                    pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                                }
                             }
-                        }
-                    });
+                        });
                 }
             } catch(const std::exception& ex) {
                 pimpl->logger.debug("Startup notification print failed: {}", ex.what());
@@ -1782,7 +1796,18 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
     return bootloaderVersion;
 }
 
-std::optional<Version> DeviceBase::getDeviceOSVersion() const {
+void DeviceBase::setOSVersionReaderForTest(std::function<std::string()> reader) {
+    pimpl->osVersionReaderForTest = std::move(reader);
+}
+
+void DeviceBase::setCachedOSVersion(std::string version) {
+    auto parsed = detail::parseDeviceOSVersion(version);
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    pimpl->osVersion = std::move(parsed);
+    pimpl->osVersionString = std::move(version);
+}
+
+std::optional<Version> DeviceBase::getCachedOSVersion() const {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
     return pimpl->osVersion;
 }
