@@ -166,7 +166,6 @@ namespace dai {
 
 namespace detail {
 
-// OS release strings may include an image revision prefix, for example "r851-1.44.0".
 std::optional<Version> parseDeviceOSVersion(std::string version) {
     if(version.size() > 1 && version.front() == 'r') {
         const auto separator = version.find('-');
