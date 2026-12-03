@@ -26,24 +26,6 @@ permissions:
 env:
   WARM_REF: ${{ inputs.ref || 'develop' }}
   CMAKE_WINDOWS_SDK_VERSION: '10.0.26100.0'
-  # The wheel jobs build with `pip wheel`: it installs the build requirements of pyproject.toml, with its cmake
-  # pin, and puts them first on PATH. vcpkg takes the first CMake on PATH. On Windows the version of that CMake
-  # is part of every package ABI hash (CMake 4.2.7 of get-cmake gave other hashes than 4.2.3 of pip). With
-  # VCPKG_FORCE_SYSTEM_BINARIES (arm64) the hash has no CMake version, so another CMake builds archives with
-  # the same hashes (the CMake 4.4 of the manylinux image stops in the rtabmap configure). So this script
-  # installs the same build requirements and makes sure that their cmake is the first one on PATH.
-  INSTALL_WHEEL_BUILD_REQUIRES: |
-    import importlib.metadata, shutil, subprocess, sys, tomllib
-    with open("bindings/python/pyproject.toml", "rb") as f:
-        requires = tomllib.load(f)["build-system"]["requires"]
-    subprocess.check_call([sys.executable, "-m", "pip", "install", *requires])
-    want = importlib.metadata.version("cmake")
-    cmake = shutil.which("cmake")
-    have = subprocess.check_output([cmake, "--version"], text=True).split()[2]
-    if have != want:
-        print(f"::error::The first cmake on PATH is {cmake} ({have}); pyproject.toml gives cmake {want}.")
-        sys.exit(1)
-    print(f"cmake {have} from the build requirements: {cmake}")
 
 jobs:
   rvc4-fwp:
@@ -222,7 +204,8 @@ jobs:
         with:
           vcpkg-installed-dir: C:/depthai-core/build/vcpkg_installed
 
-  # python-main.yml: build-docstrings, pytest, build-windows-x86_64 and build-macos.
+  # python-main.yml: build-docstrings, pytest, vcpkg-configure-windows-x86_64, vcpkg-configure-macos-arm64 and
+  # vcpkg-configure-macos-x86_64 (the vcpkg ports of build-windows-x86_64, build-macos-arm64 and build-macos-x86_64).
   python:
     needs: rvc4-fwp
     strategy:
@@ -323,18 +306,14 @@ jobs:
         shell: bash
         env:
           DEPTHAI_BUILD_BASALT: ${{ runner.os == 'Windows' && 'OFF' || 'ON' }}
-          DEPTHAI_CONFIGURE_ONLY: "1"
-        run: |
-          python -m pip install --upgrade pip
-          python -c "$INSTALL_WHEEL_BUILD_REQUIRES"
-          cd bindings/python && python setup.py build_py build_ext
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh
 
       - name: Save vcpkg binary cache
         uses: ./.github/actions/vcpkg-cache/save
         with:
           vcpkg-installed-dir: ${{ startsWith(matrix.family, 'wheel') && 'bindings/python/build/temp.*/vcpkg_installed bindings/python/build/temp.*/Release/vcpkg_installed' || 'build/vcpkg_installed' }}
 
-  # python-main.yml: build-linux-x86_64 and build-linux-arm64 (manylinux containers).
+  # python-main.yml: vcpkg-configure-linux-x86_64 and vcpkg-configure-linux-arm64 (manylinux containers).
   manylinux:
     needs: rvc4-fwp
     strategy:
@@ -355,7 +334,6 @@ jobs:
       DEPTHAI_BUILD_PCL: ON
       DEPTHAI_BUILD_RTABMAP: ON
       DEPTHAI_BUILD_KOMPUTE: ON
-      DEPTHAI_CONFIGURE_ONLY: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -390,12 +368,7 @@ jobs:
           cmake --build build-cmake --target install
 
       - name: Configure (wheel, through setup.py)
-        run: |
-          # This Python first on PATH, as the pip build environment of the real job (then its cmake is first too).
-          export PATH="/opt/python/cp312-cp312/bin:$PATH"
-          python -m pip install --upgrade pip
-          python -c "$INSTALL_WHEEL_BUILD_REQUIRES"
-          cd bindings/python && python setup.py build_py build_ext
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh /opt/python/cp312-cp312/bin/python
 
       - name: Save vcpkg binary cache
         uses: ./.github/actions/vcpkg-cache/save
