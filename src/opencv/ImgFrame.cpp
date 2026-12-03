@@ -406,7 +406,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
             if(mat.channels() == 2) {
-                // Already packed YUYV (the layout getFrame() returns): copy the bytes as they are
                 CV_Assert(mat.depth() == CV_8U);
                 setFrame(mat);
                 break;
