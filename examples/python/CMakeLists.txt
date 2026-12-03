@@ -407,6 +407,10 @@ dai_example_test_relax_fail_regex(imu_gyroscope_accelerometer)
 add_python_example(imu_rotation_vector IMU/imu_rotation_vector.py)
 dai_set_example_test_labels(imu_rotation_vector ondevice rvc2_all rvc4 rvc4rgb ci)
 
+## Rectification
+add_python_example(rectification Rectification/rectification.py)
+dai_set_example_test_labels(rectification ondevice rvc2_all rvc4 ci)
+
 # Warp node
 add_python_example(warp_mesh Warp/warp_mesh.py)
 dai_set_example_test_labels(warp_mesh rvc2_all rvc4 rvc4rgb ci)

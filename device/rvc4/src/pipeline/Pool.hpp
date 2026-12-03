@@ -94,7 +94,17 @@ class Pool : public std::enable_shared_from_this<Pool<T>> {
         if(!pool.waitAndPop(msg)) {
             throw std::runtime_error("Failed to retrieve object from pool");
         }
+        return wrap(std::move(msg));
+    }
 
+    std::shared_ptr<T> tryGet() {
+        std::unique_ptr<T> msg;
+        if(!pool.tryPop(msg)) return nullptr;
+        return wrap(std::move(msg));
+    }
+
+   private:
+    std::shared_ptr<T> wrap(std::unique_ptr<T> msg) {
         std::weak_ptr<Pool<T>> weak_this = this->shared_from_this();
 
         return std::shared_ptr<T>(msg.release(), [weak_this](T* msg) {

@@ -2,6 +2,9 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include "common/Extrinsics.hpp"
@@ -9,15 +12,27 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
+#include "utility/RectificationAlpha.hpp"
 #include "utility/matrixOps.hpp"
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
     #include <opencv2/calib3d.hpp>
     #include <opencv2/core.hpp>
+
+    #include "pipeline/node/RectificationRemapFrame.hpp"
 #endif
 
 namespace dai {
 namespace node {
+
+namespace {
+
+float validAlphaScaling(float alpha) {
+    if(!std::isfinite(alpha)) throw std::invalid_argument("Rectification alphaScaling must be finite");
+    return alpha;
+}
+
+}  // namespace
 
 Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
     properties.outputWidth = width;
@@ -29,11 +44,30 @@ void Rectification::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
 }
 
+Rectification& Rectification::setBackend(Backend backend) {
+    properties.backend = backend;
+    return *this;
+}
+
+Rectification& Rectification::setAlphaScaling(float alpha) {
+    properties.alphaScaling = validAlphaScaling(alpha);
+    return *this;
+}
+
 bool Rectification::runOnHost() const {
     return runOnHostVar;
 }
 
+void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, bool) {
+    remapFrame(left);
+    remapFrame(right);
+}
+
 #if !defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
+void Rectification::remapFrame(const RemapFrame&) {
+    throw std::runtime_error("Rectification node requires OpenCV support");
+}
+
 void Rectification::run() {
     throw std::runtime_error("Rectification node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
@@ -65,7 +99,7 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1,
     _cv_T = _cv_T.t();
 
     cv::stereoRectify(
-        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // todo expose alpha param to user for increased fov, maybe flags?
+        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // Alpha scaling is applied to the target matrix in computeMaps
 
     cv::Mat cv_R1, cv_R2;
     R1.convertTo(cv_R1, CV_32FC1);
@@ -104,27 +138,175 @@ dai::ImgTransformation createRectifiedImgTransformation(const dai::Extrinsics& e
     return outputImgTransformation;
 }
 
+void Rectification::remapFrame(const RemapFrame& frame) {
+    const auto& input = frame.input;
+    const auto& output = frame.output;
+    auto image = utility::getCvFrameView(*input);
+    const cv::Rect area(0, 0, output->getWidth(), output->getHeight());
+    if(image.channels() == 3 || image.depth() != CV_8U) {
+        cv::Mat remapped;
+        cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+        output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
+        // setCvFrame cannot encode packed YUV422, so publish its decoded BGR instead
+        const auto type = input->getType() == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input->getType();
+        output->setCvFrame(remapped, type);
+        return;
+    }
+    output->setData(std::vector<uint8_t>(static_cast<size_t>(output->getWidth()) * output->getHeight()));
+    cv::remap(image, output->getFrame(), frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+}
+
+namespace {
+
+struct OutputSize {
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+OutputSize outputSize(const RectificationProperties& properties, const ImgFrame& input) {
+    if(properties.outputWidth.has_value() && properties.outputHeight.has_value()) return {*properties.outputWidth, *properties.outputHeight};
+    return {input.getWidth(), input.getHeight()};
+}
+
+struct RectificationMaps {
+    bool bypass = false;  // Already rectified at the output size: forward the inputs unchanged
+    cv::Mat map1X, map1Y, map2X, map2Y;
+    ImgTransformation output1Transformation, output2Transformation;
+};
+
+template <typename Logger>
+RectificationMaps computeMaps(
+    const ImgFrame& input1, const ImgFrame& input2, OutputSize size1, OutputSize size2, const RectificationProperties& properties, const Logger& logger) {
+    RectificationMaps maps;
+    ImgTransformation input1ImgTransformation = input1.transformation;
+    ImgTransformation input2ImgTransformation = input2.transformation;
+
+    auto M1 = input1.transformation.getIntrinsicMatrix();
+    auto M2 = input2.transformation.getIntrinsicMatrix();
+
+    auto cv_M1 = arrayToCvMat(3, 3, CV_32FC1, M1);
+    auto cv_M2 = arrayToCvMat(3, 3, CV_32FC1, M2);
+
+    auto d1 = input1.transformation.getDistortionCoefficients();
+    auto d2 = input2.transformation.getDistortionCoefficients();
+
+    auto cv_d1 = vecToCvMat(1, d1.size(), CV_32FC1, d1);
+    auto cv_d2 = vecToCvMat(1, d2.size(), CV_32FC1, d2);
+
+    const auto extrinsics = input1.transformation.getExtrinsicsTransformationMatrixTo(input2.transformation);
+    const auto R = dai::matrix::getRotationMatrixFromProjection4x4(extrinsics);
+    const auto cv_R = arrayToCvMat(3, 3, CV_32FC1, R);
+    const std::vector<float> T = {extrinsics[0][3], extrinsics[1][3], extrinsics[2][3]};
+    const auto cv_T = vecToCvMat(1, 3, CV_32FC1, T);
+
+    cv::Mat cv_R1, cv_R2;
+    cv::Size imageSize = cv::Size(input1.getWidth(), input1.getHeight());
+    std::tie(cv_R1, cv_R2) = computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_d2, imageSize, cv_R, cv_T);
+
+    auto targetM1 = M1;
+    auto targetM2 = M2;
+
+    if(properties.outputWidth.has_value() && properties.outputHeight.has_value()) {
+        input1ImgTransformation.addScale(static_cast<float>(size1.width) / static_cast<float>(input1.getWidth()),
+                                         static_cast<float>(size1.height) / static_cast<float>(input1.getHeight()));
+        input2ImgTransformation.addScale(static_cast<float>(size2.width) / static_cast<float>(input2.getWidth()),
+                                         static_cast<float>(size2.height) / static_cast<float>(input2.getHeight()));
+
+        targetM1 = input1ImgTransformation.getIntrinsicMatrix();
+        targetM2 = input2ImgTransformation.getIntrinsicMatrix();
+    }
+
+    if(properties.alphaScaling && properties.enableRectification) {
+        if(input1ImgTransformation.getDistortionModel() != CameraModel::Perspective
+           || input2ImgTransformation.getDistortionModel() != CameraModel::Perspective) {
+            throw std::invalid_argument("Rectification alphaScaling requires perspective cameras");
+        }
+        const auto camera = impl::rectificationAlphaCameraMatrix(M1,
+                                                                 d1,
+                                                                 dai::matrix::cvMatToMatrix3x3(cv_R1),
+                                                                 input1.getWidth(),
+                                                                 input1.getHeight(),
+                                                                 M2,
+                                                                 d2,
+                                                                 dai::matrix::cvMatToMatrix3x3(cv_R2),
+                                                                 input2.getWidth(),
+                                                                 input2.getHeight(),
+                                                                 *properties.alphaScaling);
+        cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
+        // Alpha bounds span pixel centers 0..size-1; map them onto the output's pixel-center extent
+        target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
+        target.row(1) *= static_cast<float>(size1.height - 1) / static_cast<float>(input1.getHeight() - 1);
+        targetM1 = dai::matrix::cvMatToMatrix3x3(target);
+    }
+
+    targetM2 = targetM1;  // TODO alignment target
+
+    auto cv_targetCameraMatrix1 = arrayToCvMat(3, 3, CV_32FC1, targetM1);
+    auto cv_targetCameraMatrix2 = arrayToCvMat(3, 3, CV_32FC1, targetM2);
+
+    if(properties.enableRectification == false) {
+        cv_R1 = cv::Mat::eye(3, 3, CV_32FC1);
+        cv_R2 = cv::Mat::eye(3, 3, CV_32FC1);
+        cv_d1 = cv::Mat::zeros(1, d1.size(), CV_32FC1);
+        cv_d2 = cv::Mat::zeros(1, d2.size(), CV_32FC1);
+    }
+
+    dai::Extrinsics output1Extrinsics = input1ImgTransformation.getExtrinsics();
+    dai::Extrinsics output2Extrinsics = input2ImgTransformation.getExtrinsics();
+    output1Extrinsics.rotationMatrix = applyRectificationMatrix(output1Extrinsics, cv_R1);
+    output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, cv_R2);
+
+    const auto identity = cv::Mat::eye(3, 3, CV_32FC1);
+    maps.bypass = input1.transformation.getDistortionModel() == dai::CameraModel::Perspective
+                  && input2.transformation.getDistortionModel() == dai::CameraModel::Perspective && size1.width == input1.getWidth()
+                  && size1.height == input1.getHeight() && size2.width == input2.getWidth() && size2.height == input2.getHeight()
+                  && cv::norm(cv_d1, cv::NORM_INF) == 0 && cv::norm(cv_d2, cv::NORM_INF) == 0 && cv::norm(cv_R1, identity, cv::NORM_INF) < 1e-6
+                  && cv::norm(cv_R2, identity, cv::NORM_INF) < 1e-6 && cv::norm(cv_M1, cv_targetCameraMatrix1, cv::NORM_INF) == 0
+                  && cv::norm(cv_M2, cv_targetCameraMatrix2, cv::NORM_INF) == 0;
+
+    if(!maps.bypass) {
+        cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
+        cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
+    }
+
+    maps.output1Transformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, size1.width, size1.height);
+    maps.output2Transformation = createRectifiedImgTransformation(output2Extrinsics, cv_targetCameraMatrix2, size2.width, size2.height);
+
+    logger->debug("R = {}", matToString(cv_R));
+    logger->debug("T = {}", matToString(cv_T));
+    logger->debug("M1 = {}", matToString(cv_M1));
+    logger->debug("M2 = {}", matToString(cv_M2));
+    logger->debug("R1 = {}", matToString(cv_R1));
+    logger->debug("R2 = {}", matToString(cv_R2));
+    logger->debug("TARGET_MATRIX1 = {}", matToString(cv_targetCameraMatrix1));
+    logger->debug("TARGET_MATRIX2 = {}", matToString(cv_targetCameraMatrix2));
+    return maps;
+}
+
+std::shared_ptr<ImgFrame> makeOutputFrame(const ImgFrame& input, OutputSize size) {
+    auto output = std::make_shared<ImgFrame>();
+    output->setMetadata(input);
+    output->setWidth(size.width);
+    output->setHeight(size.height);
+    output->sourceFb.width = size.width;
+    output->sourceFb.height = size.height;
+    output->setType(ImgFrame::Type::RAW8);
+    output->fb.stride = output->fb.width * output->getBytesPerPixel();
+    return output;
+}
+
+}  // namespace
+
 void Rectification::run() {
     auto& logger = pimpl->logger;
     using namespace std::chrono;
-    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    if(runOnHost()) {
-        auto platformDevice = device ? device : getParentPipeline().getDefaultDevice();
-        if(platformDevice && platformDevice->getPlatform() != Platform::RVC4) {
-            throw std::runtime_error("Rectification node is only supported on RVC4 platform");
-        }
+    if(properties.alphaScaling) validAlphaScaling(*properties.alphaScaling);
+    if(runOnHostVar && (properties.backend == Backend::GPU || properties.backend == Backend::HW)) {
+        logger->warn("Rectification: {} backend is not available on host. Using AUTO instead.", properties.backend == Backend::GPU ? "GPU" : "HW");
     }
-
-    bool initialized = false;
-    cv::Mat cv_rectificationMap1X, cv_rectificationMap1Y;
-    cv::Mat cv_rectificationMap2X, cv_rectificationMap2Y;
-
-    cv::Mat cv_targetCameraMatrix1, cv_targetCameraMatrix2;
-    std::array<std::array<float, 3>, 3> targetM1, targetM2;
-    dai::ImgTransformation output1ImgTransformation;
-    dai::ImgTransformation output2ImgTransformation;
-    dai::ImgTransformation previousInput1Transformation;
-    dai::ImgTransformation previousInput2Transformation;
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+    std::optional<RectificationMaps> maps;
+    ImgTransformation previousInput1Transformation, previousInput2Transformation;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
@@ -135,161 +317,31 @@ void Rectification::run() {
             input2Frame = input2.get<dai::ImgFrame>();
         }
         auto tGotInput = steady_clock::now();
-        uint32_t output1FrameWidth;
-        uint32_t output1FrameHeight;
-        uint32_t output2FrameWidth;
-        uint32_t output2FrameHeight;
+        const auto size1 = outputSize(properties, *input1Frame);
+        const auto size2 = outputSize(properties, *input2Frame);
 
-        if(properties.outputWidth.has_value() && properties.outputHeight.has_value()) {
-            output1FrameWidth = properties.outputWidth.value();
-            output1FrameHeight = properties.outputHeight.value();
-            output2FrameWidth = properties.outputWidth.value();
-            output2FrameHeight = properties.outputHeight.value();
-        } else {
-            output1FrameWidth = input1Frame->getWidth();
-            output1FrameHeight = input1Frame->getHeight();
-            output2FrameWidth = input2Frame->getWidth();
-            output2FrameHeight = input2Frame->getHeight();
-        }
-
-        if(!previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
-           || !previousInput2Transformation.isEqualTransformation(input2Frame->transformation)) {
-            initialized = false;
-        }
-
-        if(!initialized) {
-            dai::ImgTransformation input1ImgTransformation = input1Frame->transformation;
-            dai::ImgTransformation input2ImgTransformation = input2Frame->transformation;
-
-            auto M1 = input1Frame->transformation.getIntrinsicMatrix();
-            auto M2 = input2Frame->transformation.getIntrinsicMatrix();
-
-            auto cv_M1 = arrayToCvMat(3, 3, CV_32FC1, M1);
-            auto cv_M2 = arrayToCvMat(3, 3, CV_32FC1, M2);
-
-            auto d1 = input1Frame->transformation.getDistortionCoefficients();
-            auto d2 = input2Frame->transformation.getDistortionCoefficients();
-
-            auto cv_d1 = vecToCvMat(1, d1.size(), CV_32FC1, d1);
-            auto cv_d2 = vecToCvMat(1, d2.size(), CV_32FC1, d2);
-
-            const auto extrinsics = input1Frame->transformation.getExtrinsicsTransformationMatrixTo(input2Frame->transformation);
-            const auto R = dai::matrix::getRotationMatrixFromProjection4x4(extrinsics);
-            const auto cv_R = arrayToCvMat(3, 3, CV_32FC1, R);
-            const std::vector<float> T = {extrinsics[0][3], extrinsics[1][3], extrinsics[2][3]};
-            const auto cv_T = vecToCvMat(1, 3, CV_32FC1, T);
-
-            cv::Mat cv_R1, cv_R2;
-            cv::Size imageSize = cv::Size(input1Frame->getWidth(), input1Frame->getHeight());
-            std::tie(cv_R1, cv_R2) = computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_d2, imageSize, cv_R, cv_T);
-
-            targetM1 = M1;
-            targetM2 = M2;
-
-            if(properties.outputWidth.has_value() && properties.outputHeight.has_value()) {
-                auto scale1X = static_cast<float>(output1FrameWidth) / static_cast<float>(input1Frame->getWidth());
-                auto scale1Y = static_cast<float>(output1FrameHeight) / static_cast<float>(input1Frame->getHeight());
-                auto scale2X = static_cast<float>(output2FrameWidth) / static_cast<float>(input2Frame->getWidth());
-                auto scale2Y = static_cast<float>(output2FrameHeight) / static_cast<float>(input2Frame->getHeight());
-                input1ImgTransformation.addScale(scale1X, scale1Y);
-                input2ImgTransformation.addScale(scale2X, scale2Y);
-
-                targetM1 = input1ImgTransformation.getIntrinsicMatrix();
-                targetM2 = input2ImgTransformation.getIntrinsicMatrix();
-            }
-
-            targetM2 = targetM1;  // TODO alignment target
-
-            auto cv_targetCameraMatrix1 = arrayToCvMat(3, 3, CV_32FC1, targetM1);
-            auto cv_targetCameraMatrix2 = arrayToCvMat(3, 3, CV_32FC1, targetM2);
-
-            if(properties.enableRectification == false) {
-                cv_R1 = cv::Mat::eye(3, 3, CV_32FC1);
-                cv_R2 = cv::Mat::eye(3, 3, CV_32FC1);
-                cv_d1 = cv::Mat::zeros(1, d1.size(), CV_32FC1);
-                cv_d2 = cv::Mat::zeros(1, d2.size(), CV_32FC1);
-            }
-
-            dai::Extrinsics output1Extrinsics = input1ImgTransformation.getExtrinsics();
-            dai::Extrinsics output2Extrinsics = input2ImgTransformation.getExtrinsics();
-            output1Extrinsics.rotationMatrix = applyRectificationMatrix(output1Extrinsics, cv_R1);
-            output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, cv_R2);
-
-            cv::initUndistortRectifyMap(cv_M1,
-                                        cv_d1,
-                                        cv_R1,
-                                        cv_targetCameraMatrix1,
-                                        cv::Size(output1FrameWidth, output1FrameHeight),
-                                        CV_32FC1,
-                                        cv_rectificationMap1X,
-                                        cv_rectificationMap1Y);
-            cv::initUndistortRectifyMap(cv_M2,
-                                        cv_d2,
-                                        cv_R2,
-                                        cv_targetCameraMatrix2,
-                                        cv::Size(output2FrameWidth, output2FrameHeight),
-                                        CV_32FC1,
-                                        cv_rectificationMap2X,
-                                        cv_rectificationMap2Y);
-
-            output1ImgTransformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, output1FrameWidth, output1FrameHeight);
-            output2ImgTransformation = createRectifiedImgTransformation(output2Extrinsics, cv_targetCameraMatrix2, output2FrameWidth, output2FrameHeight);
-
-            logger->debug("R = {}", matToString(cv_R));
-            logger->debug("T = {}", matToString(cv_T));
-            logger->debug("M1 = {}", matToString(cv_M1));
-            logger->debug("M2 = {}", matToString(cv_M2));
-            logger->debug("R1 = {}", matToString(cv_R1));
-            logger->debug("R2 = {}", matToString(cv_R2));
-            logger->debug("TARGET_MATRIX1 = {}", matToString(cv_targetCameraMatrix1));
-            logger->debug("TARGET_MATRIX2 = {}", matToString(cv_targetCameraMatrix2));
-
-            initialized = true;
+        const bool mapsChanged = !maps || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
+                                 || !previousInput2Transformation.isEqualTransformation(input2Frame->transformation);
+        if(mapsChanged) {
+            maps = computeMaps(*input1Frame, *input2Frame, size1, size2, properties, logger);
             previousInput1Transformation = input1Frame->transformation;
             previousInput2Transformation = input2Frame->transformation;
         }
 
-        std::shared_ptr<dai::ImgFrame> rectifiedFrame1 = std::make_shared<dai::ImgFrame>();
-        size_t frameSize1 = output1FrameWidth * output1FrameHeight;
-        rectifiedFrame1->setData(std::vector<uint8_t>(frameSize1));
+        if(maps->bypass) {
+            auto blockEvent = this->outputBlockEvent();
+            output1.send(input1Frame);
+            output2.send(input2Frame);
+            passthrough1.send(input1Frame);
+            passthrough2.send(input2Frame);
+            continue;
+        }
 
-        rectifiedFrame1->setMetadata(*input1Frame);
-        rectifiedFrame1->setWidth(output1FrameWidth);
-        rectifiedFrame1->setHeight(output1FrameHeight);
-        rectifiedFrame1->sourceFb.width = output1FrameWidth;
-        rectifiedFrame1->sourceFb.height = output1FrameHeight;
-        rectifiedFrame1->setType(dai::ImgFrame::Type::RAW8);
-        rectifiedFrame1->fb.stride = rectifiedFrame1->fb.width * rectifiedFrame1->getBytesPerPixel();
-
-        std::shared_ptr<dai::ImgFrame> rectifiedFrame2 = std::make_shared<dai::ImgFrame>();
-
-        size_t frameSize2 = output2FrameWidth * output2FrameHeight;
-        rectifiedFrame2->setData(std::vector<uint8_t>(frameSize2));
-
-        rectifiedFrame2->setMetadata(*input2Frame);
-        rectifiedFrame2->setWidth(output2FrameWidth);
-        rectifiedFrame2->setHeight(output2FrameHeight);
-        rectifiedFrame2->sourceFb.width = output2FrameWidth;
-        rectifiedFrame2->sourceFb.height = output2FrameHeight;
-        rectifiedFrame2->setType(dai::ImgFrame::Type::RAW8);
-        rectifiedFrame2->fb.stride = rectifiedFrame2->fb.width * rectifiedFrame2->getBytesPerPixel();
-
-        const auto grayInput = [](const cv::Mat& input) {
-            if(input.channels() != 3) return input;
-            cv::Mat gray;
-            cv::cvtColor(input, gray, cv::COLOR_BGR2GRAY);
-            return gray;
-        };
-        const cv::Mat cv_input1 = grayInput(utility::getCvFrameView(*input1Frame));
-        const cv::Mat cv_input2 = grayInput(utility::getCvFrameView(*input2Frame));
-
-        cv::remap(
-            cv_input1, rectifiedFrame1->getFrame(), cv_rectificationMap1X, cv_rectificationMap1Y, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-        cv::remap(
-            cv_input2, rectifiedFrame2->getFrame(), cv_rectificationMap2X, cv_rectificationMap2Y, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-
-        rectifiedFrame1->transformation = output1ImgTransformation;
-        rectifiedFrame2->transformation = output2ImgTransformation;
+        auto rectifiedFrame1 = makeOutputFrame(*input1Frame, size1);
+        auto rectifiedFrame2 = makeOutputFrame(*input2Frame, size2);
+        remapPair({input1Frame, rectifiedFrame1, maps->map1X, maps->map1Y}, {input2Frame, rectifiedFrame2, maps->map2X, maps->map2Y}, mapsChanged);
+        rectifiedFrame1->transformation = maps->output1Transformation;
+        rectifiedFrame2->transformation = maps->output2Transformation;
 
         auto tProcessed = steady_clock::now();
         {

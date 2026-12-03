@@ -13,6 +13,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
    public:
     constexpr static const char* NAME = "Rectification";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    using Backend = RectificationProperties::Backend;
 
     /**
      * Input images to be rectified
@@ -27,7 +28,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Output passthrough2{*this, {"passthrough2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, true}}}}};
 
     /**
-     * Send outputs
+     * Rectified outputs. On host and RVC4, color inputs retain their color format, including RGB/BGR channel order and planar layout.
      */
     Output output1{*this, {"output1", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
     Output output2{*this, {"output2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
@@ -39,12 +40,39 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void setRunOnHost(bool runOnHost);
 
     /**
-     * Set output size
+     * Set backend preference:
+     *  - CPU: OpenCV remapping on the CPU.
+     *  - HW: Prefer the hardware warp. On RVC4, layouts that it does not support use the CPU.
+     *  - GPU: Dense OpenCL remapping on the GPU.
+     *  - AUTO (default): RVC2 uses the hardware warp of StereoDepth; RVC4 uses the hardware warp (EVA), then the GPU, then the CPU; the host uses the CPU.
+     *
+     * A backend that is not available falls back to AUTO with a warning: CPU and GPU on RVC2, HW on RVC4 when the
+     * hardware warp fails, GPU on RVC4 without a usable GPU or for inputs that it does not support (not 8-bit),
+     * and HW and GPU on the host. The requested backend stays in the node's properties.
+     *
+     * @param backend Backend preference
+     * @returns This node for chaining.
+     */
+    Rectification& setBackend(Backend backend);
+
+    /**
+     * Set undistortion scaling for perspective cameras using both rectified image bounds.
+     * Applied before output-size scaling. Negative values allow extra cropping.
+     * By default no alpha scaling is applied. Ignored when rectification is disabled.
+     * Configure before starting the pipeline.
+     * @param alpha Finite scaling value: 0 crops to valid pixels in both rotated views; 1 retains their full field of view.
+     * Uses the same camera matrix for both outputs.
+     * @returns This node for chaining.
+     */
+    Rectification& setAlphaScaling(float alpha);
+
+    /**
+     * Set output size. On RVC2 this must match the input size; use ImageManip to resize.
      */
     Rectification& setOutputSize(uint32_t width, uint32_t height);
 
     /**
-     * Set output size
+     * Set output size. On RVC2 this must match the input size; use ImageManip to resize.
      */
     Rectification& setOutputSize(std::pair<uint32_t, uint32_t> size) {
         return setOutputSize(size.first, size.second);
@@ -63,6 +91,14 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     bool runOnHost() const override;
 
     void run() override;
+
+   protected:
+    /// Internal implementation hook, not part of the public API: RemapFrame is defined in an internal header.
+    struct RemapFrame;
+
+    /// Both outputs must be complete when this method returns.
+    virtual void remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged);
+    void remapFrame(const RemapFrame& frame);
 
    private:
     bool runOnHostVar = false;
