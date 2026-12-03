@@ -56,3 +56,35 @@ TEST_CASE("Camera: undistorted output uses the GPU, or falls back to the CPU") {
         REQUIRE(backend == expectedBackend);
     }
 }
+
+TEST_CASE("Camera: starts at 3 fps with a 2000x2000 and a 640x640 output") {
+    constexpr float kFps = 3.0f;
+    constexpr int kFrames = 4;
+    constexpr auto kFrameTimeout = std::chrono::seconds(10);
+    const std::vector<std::pair<uint32_t, uint32_t>> kSizes{{2000, 2000}, {640, 640}};
+
+    dai::Pipeline p;
+    REQUIRE(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4);
+    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    std::vector<std::shared_ptr<dai::MessageQueue>> queues;
+    for(const auto& size : kSizes) {
+        auto* output = camera->requestOutput(size, dai::ImgFrame::Type::BGR888i, dai::ImgResizeMode::CROP, kFps);
+        REQUIRE(output != nullptr);
+        queues.push_back(output->createOutputQueue());
+    }
+    p.start();
+
+    for(int i = 0; i < kFrames; i++) {
+        for(size_t q = 0; q < queues.size(); q++) {
+            bool timedOut = false;
+            auto frame = queues[q]->get<dai::ImgFrame>(kFrameTimeout, timedOut);
+            if(timedOut) FAIL("Frame timeout: no frame " << i << " of output " << q << " in " << kFrameTimeout.count() << " s");
+            REQUIRE(frame != nullptr);
+            REQUIRE(frame->getWidth() == kSizes[q].first);
+            REQUIRE(frame->getHeight() == kSizes[q].second);
+        }
+    }
+    REQUIRE(p.isRunning());
+    p.stop();
+    p.wait();
+}

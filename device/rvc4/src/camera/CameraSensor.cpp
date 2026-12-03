@@ -98,6 +98,7 @@ bool readRawExposureTimeNs(
 
 constexpr int kDefaultStreamBufferCount = 14;
 constexpr int kHfrStreamBufferCount = 48;
+constexpr int32_t kMinFpsForSessionFpsRange = 5;
 constexpr unsigned int SENSOR_ERROR_GPIO_CHIP = 0;
 
 std::optional<int32_t> encodeExplicitIspRoute(const dai::CameraProperties& properties) {  // Keys match the strings of the ISP route allocator
@@ -933,8 +934,10 @@ void CameraSensor::run() {
     config->num_streams = curStreamsPtrs.size();
     config->streams = curStreamsPtrs.data();
     int32_t fpsRange[2] = {static_cast<int32_t>(std::lround(curFps)), static_cast<int32_t>(std::lround(curFps))};  // Without it, 3A runs at the mode's max fps
-    res = sessionParameters.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
-    DAI_CHECK_IN(res == 0);
+    if(fpsRange[1] >= kMinFpsForSessionFpsRange) {
+        res = sessionParameters.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
+        DAI_CHECK_IN(res == 0);
+    }
     const auto socket = cameraDescription.camera.socket;
     const bool useRealtimeBPS = explicitIspRoute.has_value() && dai::ispRouteUsesBps(*explicitIspRoute);
     const bool useOfflineIFE = explicitIspRoute.has_value() && !useRealtimeBPS && !dai::ispRouteHasDedicatedFullIfe(*explicitIspRoute);
