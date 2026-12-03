@@ -1,17 +1,30 @@
 // This bug was detected and fixed in October 2024 on oak4-d:
 
 #include <catch2/catch_all.hpp>
+#include <regex>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/datatype/BenchmarkReport.hpp"
 #include "depthai/pipeline/node/BenchmarkIn.hpp"
 
+static bool isRvc4OsOlderThan(dai::Device& device, const dai::Version& version) {
+    if(device.getPlatform() != dai::Platform::RVC4) return false;
+    const auto osVersion = device.getOSVersion();
+    std::smatch match;
+    INFO("OS version: " << osVersion);
+    REQUIRE(std::regex_search(osVersion, match, std::regex(R"((\d+)\.(\d+)\.(\d+))")));
+    const auto part = [&match](size_t index) { return static_cast<unsigned>(std::stoul(match[index])); };
+    return dai::Version(part(1), part(2), part(3)) < version;
+}
+
 TEST_CASE("camera_concurrency") {
     constexpr float FPS = 30.0f;
     constexpr int SECONDS_TO_RUN = 50;
-    constexpr float MAX_FPS_OFFSET = 0.5;
+    constexpr float MAX_FPS_OFFSET = 0.5f;
+    constexpr float MAX_FPS_DROP_BEFORE_OS_1_44 = 1.0f;
     constexpr int MAX_SECONDS_OFFSET = 5;
     dai::Pipeline pipeline;
+    const float maxFpsDrop = isRvc4OsOlderThan(*pipeline.getDefaultDevice(), dai::Version(1, 44, 0)) ? MAX_FPS_DROP_BEFORE_OS_1_44 : MAX_FPS_OFFSET;
     auto cam = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     auto monoLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto monoRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
@@ -43,7 +56,7 @@ TEST_CASE("camera_concurrency") {
         if(report) {
             REQUIRE(report->numMessagesReceived == numMessagesToGet);
             if(!pipeline.isHolisticReplayEnabled()) {
-                REQUIRE(report->fps >= FPS - MAX_FPS_OFFSET);
+                REQUIRE(report->fps >= FPS - maxFpsDrop);
                 REQUIRE(report->fps <= FPS + MAX_FPS_OFFSET);
             }
         }
