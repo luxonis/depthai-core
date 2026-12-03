@@ -46,7 +46,6 @@ constexpr BackendProfile noConfig(Depth::Algorithm algorithm, uint32_t width, ui
     return {algorithm, std::monostate{}, {width, height}, maxFps};
 }
 
-// Neural FPS: measured on OS 1.47 / DepthAI 3.12 (live 1280x800 input at 60 FPS; rows at 60 are input-capped).
 inline constexpr std::array BACKEND_PROFILES = {
     neural(DeviceModelZoo::NEURAL_DEPTH_1248X780, 1248, 780, 20.f),
     neural(DeviceModelZoo::NEURAL_DEPTH_1056X660, 1056, 660, 30.f),
@@ -70,7 +69,6 @@ inline constexpr std::array BACKEND_PROFILES = {
     noConfig(Depth::Algorithm::GPU_STEREO, 640, 400, 55.f),
 };
 
-// Earliest OS version verified to reach these NeuralDepth limits.
 const Version MIN_FAST_NEURAL_OS{1, 47, 0};
 
 bool modelPassesOptionalFilter(DeviceModelZoo model, const std::vector<DeviceModelZoo>& modelFilter) {
@@ -451,12 +449,10 @@ StereoDepth::PresetMode resolveStereoPreset(float targetFps, std::optional<std::
     return StereoDepth::PresetMode::FAST_ACCURACY;
 }
 
-// getSupportedDeviceModels() is an RVC4-only RPC; on other platforms there is no model catalog.
 std::vector<DeviceModelZoo> fetchSupportedModels(const std::shared_ptr<Device>& device) {
     return device->getPlatform() == Platform::RVC4 ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
 }
 
-// Supported algorithms for a device, given its model catalog from fetchSupportedModels().
 std::vector<Depth::Algorithm> supportedAlgorithmsFor(const std::shared_ptr<Device>& device, const std::vector<DeviceModelZoo>& supportedModels) {
     const bool hasStereoPair = !device->getStereoPairs().empty();
     const bool hasTof = cameraFeaturesIncludeTof(device->getConnectedCameraFeatures());
