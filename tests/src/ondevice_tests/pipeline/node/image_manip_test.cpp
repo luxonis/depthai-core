@@ -417,7 +417,7 @@ TEST_CASE("Test ImageManip with u16 frames") {
 namespace {
 
 /// ImageManip fed from the host, one config per frame. Skips the test unless the device is an RVC4: the RVC4 firmware
-/// converts colours with impl::colorConvert() of src/utility/ImageManipImpl.cpp. RVC2 has its own ImageManip.
+/// converts colours with the colorConvertTo*() functions of src/utility/ImageManipImpl.cpp. RVC2 has its own ImageManip.
 class HostFedManip {
    public:
     HostFedManip(int width, int height) {
