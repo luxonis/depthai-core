@@ -180,9 +180,9 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires RVC4 EVA");
-    std::array<std::shared_ptr<dai::InputQueue>, 4> inputs;
-    std::array<std::shared_ptr<dai::MessageQueue>, 4> outputs;
-    const std::array<dai::Backend, 2> backends = {dai::Backend::AUTO, dai::Backend::HW};
+    std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
+    std::array<std::shared_ptr<dai::MessageQueue>, 6> outputs;
+    const std::array<dai::Backend, 3> backends = {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU};
     for(size_t node = 0; node < backends.size(); ++node) {
         auto rectify = pipeline.create<dai::node::Rectification>();
         rectify->setBackend(backends[node]);
@@ -203,12 +203,15 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
         auto frame = std::make_shared<dai::ImgFrame>();
         frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
         frame->setTransformation(transformation);
-        inputs[side]->send(frame);
-        inputs[2 + side]->send(frame);
+        for(size_t node = 0; node < backends.size(); ++node) inputs[node * 2 + side]->send(frame);
     }
-    // The CPU result differs from EVA, so identical output means AUTO ran EVA.
+    // HW must differ from CPU (so it ran EVA, not a fallback), and AUTO must match HW.
     for(int side = 0; side < 2; ++side) {
-        REQUIRE(cv::norm(receive(outputs[side])->getCvFrame(), receive(outputs[2 + side])->getCvFrame(), cv::NORM_INF) == 0);
+        const auto automatic = receive(outputs[side])->getCvFrame();
+        const auto hardware = receive(outputs[2 + side])->getCvFrame();
+        const auto cpu = receive(outputs[4 + side])->getCvFrame();
+        REQUIRE(cv::norm(automatic, hardware, cv::NORM_INF) == 0);
+        REQUIRE(cv::norm(hardware, cpu, cv::NORM_INF) > 0);
     }
 }
 
