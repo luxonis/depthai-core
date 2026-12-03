@@ -228,8 +228,8 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
         cv::Mat target = cv::Mat(3, 3, CV_32F, const_cast<float*>(targetCamera[0].data())).clone();
         target.convertTo(target, CV_32F);
         if(resize) {
-            target.row(0) *= 0.5f;
-            target.row(1) *= 0.5f;
+            target.row(0) *= alpha ? 31.f / 63.f : 0.5f;  // Alpha fits bounds to the output pixel-center extent
+            target.row(1) *= alpha ? 23.f / 47.f : 0.5f;
         }
         const cv::Size outputSize = resize ? cv::Size(32, 24) : pixels.size();
         cv::Mat mapX, mapY, expected;

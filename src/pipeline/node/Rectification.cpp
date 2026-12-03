@@ -233,8 +233,9 @@ RectificationMaps computeMaps(
                                                                  input2.getHeight(),
                                                                  *properties.alphaScaling);
         cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
-        target.row(0) *= static_cast<float>(size1.width) / input1.getWidth();
-        target.row(1) *= static_cast<float>(size1.height) / input1.getHeight();
+        // Alpha bounds span pixel centers 0..size-1; map them onto the output's pixel-center extent
+        target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
+        target.row(1) *= static_cast<float>(size1.height - 1) / static_cast<float>(input1.getHeight() - 1);
         targetM1 = dai::matrix::cvMatToMatrix3x3(target);
     }
 
