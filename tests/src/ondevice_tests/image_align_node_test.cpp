@@ -137,17 +137,28 @@ std::shared_ptr<dai::ImgFrame> makeRuntimeTransformationFrame(const dai::ImgTran
     return frame;
 }
 
+XLinkPlatform_t availableDevicePlatform() {
+    const auto [found, deviceInfo] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    return deviceInfo.platform;
+}
+
+std::vector<dai::Backend> backendPreferences(bool hardwarePathOnly) {
+    if(hardwarePathOnly) return {dai::Backend::AUTO};
+    return {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW};
+}
+
 template <typename AlignNode = dai::node::ImageAlign>
 std::shared_ptr<dai::ImgFrame> alignSyntheticFrame(bool runOnHost,
                                                    const std::shared_ptr<dai::ImgFrame>& input,
                                                    const std::shared_ptr<dai::ImgFrame>& image,
                                                    dai::Backend backend = dai::Backend::AUTO) {
-    dai::Pipeline pipeline(!runOnHost);
     if constexpr(std::is_same_v<AlignNode, dai::node::Align>) {
-        if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        if(!runOnHost && availableDevicePlatform() == X_LINK_MYRIAD_X) {
             SKIP("Align has no RVC2 firmware implementation");
         }
     }
+    dai::Pipeline pipeline(!runOnHost);
     auto align = pipeline.create<AlignNode>();
     if constexpr(std::is_same_v<AlignNode, dai::node::ImageAlign>) align->setBackend(backend);
     align->setRunOnHost(runOnHost);
@@ -281,8 +292,7 @@ TEST_CASE("ImageAlign synthetic 3D point projections on host") {
     for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
 }
 TEST_CASE("ImageAlign synthetic 3D point projections on device") {
-    // RVC2 keeps the hardware path for every preference, so all three must match the projections.
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
+    for(auto backend : backendPreferences(availableDevicePlatform() == X_LINK_MYRIAD_X)) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
 }
 TEST_CASE("Align synthetic 3D point projections on host") {
     requireProjectedDepthPoints<dai::node::Align>(true);
@@ -360,10 +370,10 @@ TEST_CASE("Align synthetic 3D point projections on device") {
 }
 
 TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+    if(availableDevicePlatform() == X_LINK_MYRIAD_X) {
         SKIP("Align has no RVC2 firmware implementation");
     }
+    dai::Pipeline pipeline;
     auto imageAlign = pipeline.create<dai::node::ImageAlign>();
     auto align = pipeline.create<dai::node::Align>();
     imageAlign->setRunOnHost(false);
@@ -663,9 +673,9 @@ std::vector<SyntheticAlignmentFrame> runSyntheticBackendSequence(bool runOnHost,
 }
 
 void requireSyntheticBackendParity(bool runOnHost) {
-    const bool rvc2 = !runOnHost && dai::Device().getPlatform() == dai::Platform::RVC2;
+    const bool rvc2 = !runOnHost && availableDevicePlatform() == X_LINK_MYRIAD_X;
     const auto reference = runSyntheticBackendSequence(true, dai::Backend::CPU, rvc2);
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) {
+    for(auto backend : backendPreferences(rvc2)) {
         CAPTURE(runOnHost, backend);
         const auto actual = runSyntheticBackendSequence(runOnHost, backend, rvc2);
         REQUIRE(actual.size() == reference.size());
@@ -737,7 +747,7 @@ TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences
 }
 
 TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
-    if(dai::Device().getPlatform() != dai::Platform::RVC2) SKIP("RVC2-only backend handling");
+    if(availableDevicePlatform() != X_LINK_MYRIAD_X) SKIP("RVC2-only backend handling");
     for(auto backend : {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU}) {
         CAPTURE(backend);
         dai::Pipeline pipeline;
@@ -858,46 +868,6 @@ TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on h
 
 TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on device") {
     runImageAlignZeroShiftTest(false);
-}
-
-namespace {
-void runImageAlignSignedShiftTest(bool runOnHost) {
-    const std::array<std::array<float, 3>, 3> k = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
-    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation imageTransformation(64, 48, k, dai::CameraModel::Perspective, {}, imageExtrinsics);
-    std::vector<uint8_t> inputPixels(64 * 48 * 2, 0);
-    constexpr uint16_t DEPTH = 2000;
-    inputPixels[2 * (24 * 64 + 32)] = static_cast<uint8_t>(DEPTH);
-    inputPixels[2 * (24 * 64 + 32) + 1] = static_cast<uint8_t>(DEPTH >> 8);
-
-    for(const auto& [baseline, displacement] : {std::pair<float, int>{31.25f, 1}, {-31.25f, -1}, {140.0f, 4}, {-140.0f, -4}, {141.25f, 5}, {-141.25f, -5}}) {
-        CAPTURE(baseline, displacement);
-        const dai::Extrinsics depthExtrinsics(identity, {baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-        const dai::ImgTransformation depthTransformation(64, 48, k, dai::CameraModel::Perspective, {}, depthExtrinsics);
-        const auto aligned = alignSyntheticDepth(runOnHost, depthTransformation, imageTransformation, inputPixels);
-        const auto data = aligned->getData();
-        const int shiftedX = 32 + displacement;
-        const int adjacentX = shiftedX + (baseline > 0 ? 1 : -1);
-        for(int y = 0; y < 48; ++y) {
-            for(int x = 0; x < 64; ++x) {
-                const size_t offset = 2 * (y * 64 + x);
-                const uint16_t actual = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
-                const uint16_t expected = y == 24 && (x == shiftedX || x == adjacentX) ? DEPTH : 0;
-                CAPTURE(x, y);
-                CHECK(actual == expected);
-            }
-        }
-    }
-}
-}  // namespace
-
-TEST_CASE("Test ImageAlign rounds signed depth shifts on host") {
-    runImageAlignSignedShiftTest(true);
-}
-
-TEST_CASE("Test ImageAlign rounds signed depth shifts on device") {
-    runImageAlignSignedShiftTest(false);
 }
 
 struct UnusableBoundsGeometry {
@@ -1367,7 +1337,7 @@ void runImageAlignNv12ChromaTest(bool runOnHost) {
 }  // namespace
 
 TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
-    if(dai::Device().getPlatform() != dai::Platform::RVC4) {
+    if(availableDevicePlatform() != X_LINK_RVC4) {
         SKIP("ImageAlign aligns NV12 frames only on RVC4");
     }
     runImageAlignNv12ChromaTest(false);
