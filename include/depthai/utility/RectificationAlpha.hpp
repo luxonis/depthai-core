@@ -103,11 +103,12 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(const Re
     if(!std::isfinite(alpha)) throw std::invalid_argument("Invalid Rectification alpha geometry");
     const auto& inner = bounds.inner;
     const auto& outer = bounds.outer;
-    if(inner[2] <= inner[0] || inner[3] <= inner[1] || outer[2] <= outer[0] || outer[3] <= outer[1]) {
+    const bool useInner = alpha != 1.0F;
+    if(outer[2] <= outer[0] || outer[3] <= outer[1] || (useInner && (inner[2] <= inner[0] || inner[3] <= inner[1]))) {
         throw std::invalid_argument("Rectification alpha requires overlapping image bounds");
     }
-    const double fx0 = (width - 1) / (inner[2] - inner[0]);
-    const double fy0 = (height - 1) / (inner[3] - inner[1]);
+    const double fx0 = useInner ? (width - 1) / (inner[2] - inner[0]) : 0;
+    const double fy0 = useInner ? (height - 1) / (inner[3] - inner[1]) : 0;
     const double fx1 = (width - 1) / (outer[2] - outer[0]);
     const double fy1 = (height - 1) / (outer[3] - outer[1]);
     const double a = alpha;
