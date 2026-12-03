@@ -857,6 +857,19 @@ int main(int argc, char** args) {
     printf("=== DepthAI Device RVC4 ===\n");
 
     {
+        const auto memory = dai::gate::downloadMoreRAMdotCom();  // The OS can boot with RAM blocks offline: set them online before GStreamer and camx allocate
+        constexpr std::uint64_t MiB = 1024 * 1024;
+        printf("Memory blocks: %zu total, %zu offline, %zu set online (%llu MiB)\n",
+               memory.totalBlocks,
+               memory.offlineBlocks,
+               memory.onlinedBlocks,
+               static_cast<unsigned long long>(memory.onlinedBlocks * memory.blockSizeBytes / MiB));
+        for(const auto& error : memory.errors) {
+            printf("Memory block online failed: %s\n", error.c_str());
+        }
+    }
+
+    {
         gst_init(0, NULL);
 
         g_log_set_handler("GStreamer", G_LOG_LEVEL_CRITICAL, (GLogFunc)custom_log_handler, NULL);
