@@ -106,6 +106,7 @@ function(dai_add_example example_name example_src enable_test use_pcl)
             ${CMAKE_COMMAND}
             -DTIMEOUT_SECONDS=300
             -P ${TOP_CPP_EXAMPLES_CMAKE_DIR}/cmake/ExecuteTestTimeout.cmake
+            --
             $<TARGET_FILE:test_wrapper>
             40 # Set test timeout
             $<TARGET_FILE:${example_name}>
