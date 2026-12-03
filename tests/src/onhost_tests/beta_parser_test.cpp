@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,8 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
 constexpr std::chrono::seconds OUTPUT_TIMEOUT{6};
+constexpr int ZOO_ATTEMPTS = 3;
+constexpr std::chrono::seconds ZOO_RETRY_DELAY{5};
 
 struct Fixture {
     fs::path directory;
@@ -240,7 +243,17 @@ fs::path resolveArchive(const Fixture& fixture, const std::string& platform) {
     dai::NNModelDescription description;
     description.model = fixture.json.at("archive").at("model").get<std::string>();
     description.platform = platform;
-    return dai::getModelFromZoo(description);
+    for(int attempt = 1;; ++attempt) {
+        try {
+            return dai::getModelFromZoo(description);
+        } catch(const std::exception& error) {
+            if(attempt == ZOO_ATTEMPTS) {
+                throw;
+            }
+            WARN("Model zoo attempt " << attempt << " of " << ZOO_ATTEMPTS << " failed: " << error.what());
+            std::this_thread::sleep_for(ZOO_RETRY_DELAY);
+        }
+    }
 }
 
 template <typename Parser, typename Output, typename Configure>
