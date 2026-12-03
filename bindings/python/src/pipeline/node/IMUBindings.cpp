@@ -44,17 +44,17 @@ void bind_imu(pybind11::module& m, void* pCallstack) {
             "ARVR_STABILIZED_GAME_ROTATION_VECTOR", IMUSensor::ARVR_STABILIZED_GAME_ROTATION_VECTOR, DOC(dai, IMUSensor, ARVR_STABILIZED_GAME_ROTATION_VECTOR))
         .def_property_readonly_static("ACCELEROMETER",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "ACCELEROMETER is deprecated, use ACCELEROMETER_CALIBRATED instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "ACCELEROMETER is deprecated, use ACCELEROMETER_CALIBRATED instead.", 1);
                                           return IMUSensor::ACCELEROMETER_CALIBRATED;
                                       })
         .def_property_readonly_static(
             "LINEAR_ACCELERATION",
             [](py::object) {
-                PyErr_WarnEx(PyExc_DeprecationWarning, "LINEAR_ACCELERATION is deprecated; use ACCELEROMETER_CALIBRATED and subtract gravity on the host.", 1);
+                PyErr_WarnEx(PyExc_FutureWarning, "LINEAR_ACCELERATION is deprecated; use ACCELEROMETER_CALIBRATED and subtract gravity on the host.", 1);
                 return IMUSensor::LINEAR_ACCELERATION;
             })
         .def_property_readonly_static("GRAVITY", [](py::object) {
-            PyErr_WarnEx(PyExc_DeprecationWarning, "GRAVITY is deprecated; use ACCELEROMETER_CALIBRATED and estimate gravity on the host.", 1);
+            PyErr_WarnEx(PyExc_FutureWarning, "GRAVITY is deprecated; use ACCELEROMETER_CALIBRATED and estimate gravity on the host.", 1);
             return IMUSensor::GRAVITY;
         });
     DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING

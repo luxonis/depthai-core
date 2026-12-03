@@ -478,21 +478,21 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
 
         .def_property_readonly_static("RGB",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("CENTER",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("LEFT",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_B;
                                       })
         .def_property_readonly_static("RIGHT", [](py::object) {
-            PyErr_WarnEx(PyExc_DeprecationWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
+            PyErr_WarnEx(PyExc_FutureWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
             return CameraBoardSocket::CAM_C;
         });
     HEDLEY_DIAGNOSTIC_POP

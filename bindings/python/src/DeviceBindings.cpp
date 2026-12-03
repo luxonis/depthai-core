@@ -762,7 +762,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def(
             "getMxId",
             [](DeviceBase& d) {
-                PyErr_WarnEx(PyExc_DeprecationWarning, "Use getDeviceId() instead.", 1);
+                PyErr_WarnEx(PyExc_FutureWarning, "Use getDeviceId() instead.", 1);
                 py::gil_scoped_release release;
                 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
                 return d.getMxId();
