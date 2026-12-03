@@ -51,12 +51,12 @@ node = pipeline.create(dai.beta.node.ClassificationParser)
 On-device execution of Beta nodes is supported only on RVC4. If running Beta nodes on RVC2, DepthAI
 automatically configures beta nodes to run on the host.
 
-## Multiple devices in one pipeline
+## Multi-device pipelines
 
-A single `dai::Pipeline` can drive several devices. Devices become part of the pipeline
-explicitly with `addDevice(...)` or implicitly when a node is created with an explicit
-device; the first device becomes the master (default device) used by nodes created
-without one.
+Add multiple devices to a single pipeline by calling `addDevice(...)`. The first device
+that you add becomes the master (default device): nodes created without an explicit
+device run on it. Creating a node with an explicit device also adds that device to the
+pipeline.
 
 ```python
 pipeline = dai.Pipeline(False)                    # no implicit device
@@ -93,8 +93,8 @@ Key behaviors:
   `(device, ...)` overload; the form without a device targets the master.
 - Holistic record/replay is not supported with more than one device yet.
 
-See `examples/{cpp,python}/.../MultiDevice/` for frame sync, a device-to-device relay
-and a multi-device host node.
+For a basic example, see [multi_device_frame_sync.py](./examples/python/MultiDevice/multi_device_frame_sync.py).
+For more information, see the [multi-device documentation](https://docs.luxonis.com/software-v3/depthai/depthai-components/multi-device/).
 
 ### Running on the device (standalone)
 
@@ -115,6 +115,7 @@ leave them unset (`any`) when mixing local and remote devices.
 - CMake >= 3.20
 - C/C++17 compiler
 - [Linux] libudev >= 1.0.0
+- Docker engine on an x86-64 host with bash, to build the RVC4 firmware (see [Building the FW](#building-the-fw) to skip it)
 - [optional] OpenCV 4 (required if building examples and for record and replay)
 - [optional] PCL (required for point cloud example)
 
@@ -180,7 +181,6 @@ that folder and embeds it, so the firmware always matches the host library of th
 
 * The firmware compiles in the public build container
   [`ghcr.io/luxonis/depthai-device-sdk`](https://github.com/luxonis/depthai-core/pkgs/container/depthai-device-sdk).
-  The build pulls it: you need an x86-64 host with bash and a running Docker engine.
 * The firmware links a prebuilt vendor module. Read its End User License Agreement first
   ([device/rvc4](device/rvc4/README.md#building)), then accept it and the license terms of the Qualcomm AI Runtime SDK:
 
@@ -374,46 +374,6 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_PIPELINE_DEBUGGING           | Enables pipeline debugging with state dumps. DEPTHAI_LEVEL=trace is required to print the state dumps.                                                                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_AUTOCALIBRATION              | Runs recalibration of the stereo pair and, by default, flashes successful calibration to non-volatile memory (EEPROM). `CONTINUOUS`: runs check repetitively; `ON_START`: runs calibration only at the start of the pipeline; `OFF`: no recalibration. The same mode can be configured from code with `pipeline.setAutoCalibrationMode(...)`. If this environment variable is set, it overrides the pipeline-set value. AutoCalibration currently initializes only for stereo inputs at 1280x800. |
 
-
-## Running tests
-
-For pull requests targeting `main` or `develop`, expand the successful checks
-in the PR merge panel and open **Details** beside **Run C++ tests** or
-**Run Python tests**. The check summary links to its
-workflow run; select **Re-run all jobs** there to run the full suite.
-You can also open the latest workflow run directly from GitHub Actions.
-No `testable` label is needed for a manual rerun of these suites.
-HIL tests do not run when a PR is opened. Adding the `testable` label runs them,
-and each later push runs them again while the label is on the PR. A new push
-cancels a HIL run that is still in progress. Without the label, open
-**Details** beside **Run HIL tests** after a push and select **Re-run all jobs**
-to run them on the new commit. To rerun failed HIL tests, select
-**Re-run all jobs** in that run.
-Adding the `testable` label also starts the full C++ and Python suites. PR
-updates and approvals do not start them, even while the label remains on the PR.
-After pushing new commits, select the new run; rerunning an older run tests
-its original commit. Lightweight style and binding checks still run on PR updates.
-
-To run the tests build the library with the following options
-```
-cmake -S. -Bbuild -D'DEPTHAI_TEST_EXAMPLES=ON' -D'DEPTHAI_BUILD_TESTS=ON' -D'DEPTHAI_BUILD_EXAMPLES=ON'
-cmake --build build
-```
-
-Then navigate to `build` folder and run `ctest` with specified labels that denote device type to test on.
-Currently available labels:
- - usb
- - poe
- - rvc2
- - rvc4
-
-```
-cd build
-# Run tests on RVC2 devices
-ctest -L rvc2
-# Run tests on RVC4 devices
-ctest -L rvc4
-```
 
 ## Style check
 
