@@ -2,6 +2,8 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "common/Extrinsics.hpp"
@@ -9,6 +11,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
+#include "utility/RectificationAlpha.hpp"
 #include "utility/matrixOps.hpp"
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
@@ -19,6 +22,15 @@
 namespace dai {
 namespace node {
 
+namespace {
+
+float validAlphaScaling(float alpha) {
+    if(!std::isfinite(alpha)) throw std::invalid_argument("Rectification alphaScaling must be finite");
+    return alpha;
+}
+
+}  // namespace
+
 Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
     properties.outputWidth = width;
     properties.outputHeight = height;
@@ -27,6 +39,11 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
 
 void Rectification::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
+}
+
+Rectification& Rectification::setAlphaScaling(float alpha) {
+    properties.alphaScaling = validAlphaScaling(alpha);
+    return *this;
 }
 
 bool Rectification::runOnHost() const {
@@ -64,8 +81,7 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1,
     T.convertTo(_cv_T, CV_64FC1);
     _cv_T = _cv_T.t();
 
-    cv::stereoRectify(
-        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // todo expose alpha param to user for increased fov, maybe flags?
+    cv::stereoRectify(_cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // Alpha scaling is applied to the target matrix
 
     cv::Mat cv_R1, cv_R2;
     R1.convertTo(cv_R1, CV_32FC1);
@@ -107,6 +123,7 @@ dai::ImgTransformation createRectifiedImgTransformation(const dai::Extrinsics& e
 void Rectification::run() {
     auto& logger = pimpl->logger;
     using namespace std::chrono;
+    if(properties.alphaScaling) validAlphaScaling(*properties.alphaScaling);
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     if(runOnHost()) {
         auto platformDevice = device ? device : getParentPipeline().getDefaultDevice();
@@ -196,6 +213,28 @@ void Rectification::run() {
 
                 targetM1 = input1ImgTransformation.getIntrinsicMatrix();
                 targetM2 = input2ImgTransformation.getIntrinsicMatrix();
+            }
+
+            if(properties.alphaScaling && properties.enableRectification) {
+                if(input1ImgTransformation.getDistortionModel() != CameraModel::Perspective
+                   || input2ImgTransformation.getDistortionModel() != CameraModel::Perspective) {
+                    throw std::invalid_argument("Rectification alphaScaling requires perspective cameras");
+                }
+                const auto camera = impl::rectificationAlphaCameraMatrix(M1,
+                                                                         d1,
+                                                                         dai::matrix::cvMatToMatrix3x3(cv_R1),
+                                                                         input1Frame->getWidth(),
+                                                                         input1Frame->getHeight(),
+                                                                         M2,
+                                                                         d2,
+                                                                         dai::matrix::cvMatToMatrix3x3(cv_R2),
+                                                                         input2Frame->getWidth(),
+                                                                         input2Frame->getHeight(),
+                                                                         *properties.alphaScaling);
+                cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
+                target.row(0) *= static_cast<float>(output1FrameWidth) / input1Frame->getWidth();
+                target.row(1) *= static_cast<float>(output1FrameHeight) / input1Frame->getHeight();
+                targetM1 = dai::matrix::cvMatToMatrix3x3(target);
             }
 
             targetM2 = targetM1;  // TODO alignment target

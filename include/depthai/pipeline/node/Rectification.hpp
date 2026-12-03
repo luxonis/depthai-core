@@ -39,6 +39,17 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void setRunOnHost(bool runOnHost);
 
     /**
+     * Set undistortion scaling for perspective cameras using both rectified image bounds.
+     * Applied before output-size scaling. Negative values allow extra cropping.
+     * By default no alpha scaling is applied. Ignored when rectification is disabled.
+     * Configure before starting the pipeline.
+     * @param alpha Finite scaling value: 0 crops to valid pixels in both rotated views; 1 retains their full field of view.
+     * Uses the same camera matrix for both outputs.
+     * @returns This node for chaining.
+     */
+    Rectification& setAlphaScaling(float alpha);
+
+    /**
      * Set output size
      */
     Rectification& setOutputSize(uint32_t width, uint32_t height);
