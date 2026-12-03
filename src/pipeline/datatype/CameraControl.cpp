@@ -1,10 +1,47 @@
 #include "depthai/pipeline/datatype/CameraControl.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#include "depthai/common/RotatedRect.hpp"
+
 namespace dai {
 
-// Functions to set properties
+namespace {
+CameraControl::RegionParams sourceRegion(const Rect& rect, const ImgTransformation& transformation) {
+    if(rect.empty()) {
+        throw std::invalid_argument("Cannot map an empty region");
+    }
+    const auto [width, height] = transformation.getSize();
+    const auto [sourceWidth, sourceHeight] = transformation.getSourceSize();
+    if(width == 0 || height == 0 || sourceWidth == 0 || sourceHeight == 0) {
+        throw std::invalid_argument("Cannot map a region through a transformation without a frame and source size");
+    }
+    const RotatedRect inFrame = RotatedRect(rect).denormalize(static_cast<unsigned int>(width), static_cast<unsigned int>(height));
+    const auto [minX, minY, maxX, maxY] = transformation.invTransformRect(inFrame).getOuterRect();
+    constexpr float slack = 1e-3f;  // Mapped corners land a rounding error off whole pixels; do not widen the region for it
+    const auto clampTo = [](float value, size_t size) {
+        return std::clamp(value, 0.0f, static_cast<float>(std::min<size_t>(size, std::numeric_limits<uint16_t>::max())));
+    };
+    const float x0 = clampTo(std::floor(minX + slack), sourceWidth);
+    const float y0 = clampTo(std::floor(minY + slack), sourceHeight);
+    const float x1 = clampTo(std::ceil(maxX - slack), sourceWidth);
+    const float y1 = clampTo(std::ceil(maxY - slack), sourceHeight);
+    if(x1 <= x0 || y1 <= y0) {
+        throw std::invalid_argument("Region lies outside the source frame of its transformation");
+    }
+    CameraControl::RegionParams region{};
+    region.x = static_cast<uint16_t>(x0);
+    region.y = static_cast<uint16_t>(y0);
+    region.width = static_cast<uint16_t>(x1 - x0);
+    region.height = static_cast<uint16_t>(y1 - y0);
+    return region;
+}
+}  // namespace
+
 CameraControl& CameraControl::setCaptureStill(bool capture) {
-    // Enable capture
     setCommand(Command::STILL_CAPTURE, capture);
     return *this;
 }
@@ -52,7 +89,6 @@ CameraControl& CameraControl::setStrobeDisable() {
     return *this;
 }
 
-// Focus
 CameraControl& CameraControl::setAutoFocusMode(AutoFocusMode mode) {
     setCommand(Command::AF_MODE);
     autoFocusMode = mode;
@@ -77,6 +113,10 @@ CameraControl& CameraControl::setAutoFocusRegion(uint16_t startX, uint16_t start
     afRegion.priority = 1;  // TODO
     return *this;
 }
+CameraControl& CameraControl::setAutoFocusRegion(const Rect& rect, const ImgTransformation& transformation) {
+    const auto region = sourceRegion(rect, transformation);
+    return setAutoFocusRegion(region.x, region.y, region.width, region.height);
+}
 
 CameraControl& CameraControl::setManualFocus(uint8_t lensPosition) {
     setCommand(Command::MOVE_LENS);
@@ -90,7 +130,6 @@ CameraControl& CameraControl::setManualFocusRaw(float lensPositionRaw) {
     return *this;
 }
 
-// Exposure
 CameraControl& CameraControl::setAutoExposureEnable() {
     setCommand(Command::AE_AUTO);
     return *this;
@@ -108,6 +147,10 @@ CameraControl& CameraControl::setAutoExposureRegion(uint16_t startX, uint16_t st
     aeRegion.height = height;
     aeRegion.priority = 1;  // TODO
     return *this;
+}
+CameraControl& CameraControl::setAutoExposureRegion(const Rect& rect, const ImgTransformation& transformation) {
+    const auto region = sourceRegion(rect, transformation);
+    return setAutoExposureRegion(region.x, region.y, region.width, region.height);
 }
 CameraControl& CameraControl::setAutoExposureCompensation(int compensation) {
     setCommand(Command::EXPOSURE_COMPENSATION);
@@ -144,7 +187,6 @@ CameraControl& CameraControl::setManualExposure(std::chrono::microseconds exposu
     return setManualExposure(exposureTime.count(), sensitivityIso);
 }
 
-// White Balance
 CameraControl& CameraControl::setAutoWhiteBalanceMode(AutoWhiteBalanceMode mode) {
     setCommand(Command::AWB_MODE);
     awbMode = mode;
@@ -161,7 +203,6 @@ CameraControl& CameraControl::setManualWhiteBalance(int colorTemperatureK) {
     return *this;
 }
 
-// Other image controls
 CameraControl& CameraControl::setBrightness(int value) {
     setCommand(Command::BRIGHTNESS);
     brightness = value;

@@ -2,15 +2,14 @@
 
 #include <pybind11/detail/common.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl/filesystem.h>
 #include <pybind11/stl_bind.h>
 
 #include <array>
 #include <vector>
 
-// Libraries
 #include "hedley/hedley.h"
 
-// depthai/
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
@@ -46,9 +45,9 @@
 #include "depthai/common/StereoPair.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/common/UsbSpeed.hpp"
+#include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
 
-// depthai
 #include "depthai/common/CameraExposureOffset.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/StereoPair.hpp"
@@ -113,6 +112,15 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<RotatedRect> rotatedRect(m, "RotatedRect", DOC(dai, RotatedRect));
     py::class_<Rect> rect(m, "Rect", DOC(dai, Rect));
     py::class_<StereoPair> stereoPair(m, "StereoPair", DOC(dai, StereoPair));
+    py::enum_<ArucoDictionary> arucoDictionary(m, "ArucoDictionary", DOC(dai, ArucoDictionary));
+    py::enum_<MarkerType> markerType(m, "MarkerType", DOC(dai, MarkerType));
+    py::class_<WorldConstraints> worldConstraints(m, "WorldConstraints", DOC(dai, WorldConstraints));
+    py::class_<WorldConstraints::MarkerDistance> markerDistance(worldConstraints, "MarkerDistance", DOC(dai, WorldConstraints, MarkerDistance));
+    py::class_<WorldConstraints::MarkerSocketDistance> markerSocketDistance(
+        worldConstraints, "MarkerSocketDistance", DOC(dai, WorldConstraints, MarkerSocketDistance));
+    py::class_<WorldConstraints::MarkerSize> markerSize(worldConstraints, "MarkerSize", DOC(dai, WorldConstraints, MarkerSize));
+    py::class_<MarkerOutline> markerOutline(m, "MarkerOutline", DOC(dai, MarkerOutline));
+    py::class_<MarkerObservationSet> markerObservationSet(m, "MarkerObservationSet", DOC(dai, MarkerObservationSet));
     py::enum_<CameraExposureOffset> cameraExposureOffset(m, "CameraExposureOffset");
     py::class_<Color> color(m, "Color", DOC(dai, Color));
     py::enum_<Colormap> colormap(m, "Colormap", DOC(dai, Colormap));
@@ -125,19 +133,11 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<SpatialKeypoint> spatialKeypoint(m, "SpatialKeypoint", DOC(dai, SpatialKeypoint));
     py::class_<SpatialKeypointsList> spatialKeypointsList(m, "SpatialKeypointsList", DOC(dai, SpatialKeypointsList));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
     m.attr("ConnectionInterface") = connectionInterface;
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     keypoint.def(py::init<>())
         .def(py::init<Point3f, float, uint32_t, std::string>(),
@@ -314,6 +314,79 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("width", &Rect::width)
         .def_readwrite("height", &Rect::height);
 
+    markerType.value("ARUCO", MarkerType::ARUCO).value("LUXONIS", MarkerType::LUXONIS);
+    m.attr("LUXONIS_MARKER_ID_MAX") = kLuxonisMarkerIdMax;
+
+    arucoDictionary.value("DICT_4X4_50", ArucoDictionary::DICT_4X4_50)
+        .value("DICT_4X4_100", ArucoDictionary::DICT_4X4_100)
+        .value("DICT_4X4_250", ArucoDictionary::DICT_4X4_250)
+        .value("DICT_4X4_1000", ArucoDictionary::DICT_4X4_1000)
+        .value("DICT_5X5_50", ArucoDictionary::DICT_5X5_50)
+        .value("DICT_5X5_100", ArucoDictionary::DICT_5X5_100)
+        .value("DICT_5X5_250", ArucoDictionary::DICT_5X5_250)
+        .value("DICT_5X5_1000", ArucoDictionary::DICT_5X5_1000)
+        .value("DICT_6X6_50", ArucoDictionary::DICT_6X6_50)
+        .value("DICT_6X6_100", ArucoDictionary::DICT_6X6_100)
+        .value("DICT_6X6_250", ArucoDictionary::DICT_6X6_250)
+        .value("DICT_6X6_1000", ArucoDictionary::DICT_6X6_1000)
+        .value("DICT_7X7_50", ArucoDictionary::DICT_7X7_50)
+        .value("DICT_7X7_100", ArucoDictionary::DICT_7X7_100)
+        .value("DICT_7X7_250", ArucoDictionary::DICT_7X7_250)
+        .value("DICT_7X7_1000", ArucoDictionary::DICT_7X7_1000)
+        .value("DICT_ARUCO_ORIGINAL", ArucoDictionary::DICT_ARUCO_ORIGINAL)
+        .value("DICT_APRILTAG_16h5", ArucoDictionary::DICT_APRILTAG_16h5)
+        .value("DICT_APRILTAG_25h9", ArucoDictionary::DICT_APRILTAG_25h9)
+        .value("DICT_APRILTAG_36h10", ArucoDictionary::DICT_APRILTAG_36h10)
+        .value("DICT_APRILTAG_36h11", ArucoDictionary::DICT_APRILTAG_36h11);
+
+    markerDistance.def(py::init<>())
+        .def(py::init<int32_t, int32_t, float, LengthUnit>(),
+             py::arg("markerA"),
+             py::arg("markerB"),
+             py::arg("distance"),
+             py::arg("unit") = LengthUnit::METER,
+             "The distance between two markers, given in unit (meters by default) and stored in meters.")
+        .def_readwrite("markerA", &WorldConstraints::MarkerDistance::markerA)
+        .def_readwrite("markerB", &WorldConstraints::MarkerDistance::markerB)
+        .def_readwrite("distance", &WorldConstraints::MarkerDistance::distance, "Meters");
+    markerSocketDistance.def(py::init<>())
+        .def(py::init<int32_t, CameraBoardSocket, float, LengthUnit>(),
+             py::arg("marker"),
+             py::arg("socket"),
+             py::arg("distance"),
+             py::arg("unit") = LengthUnit::METER,
+             "The distance between a marker and a camera socket, given in unit (meters by default) and stored in meters.")
+        .def_readwrite("marker", &WorldConstraints::MarkerSocketDistance::marker)
+        .def_readwrite("socket", &WorldConstraints::MarkerSocketDistance::socket)
+        .def_readwrite("distance", &WorldConstraints::MarkerSocketDistance::distance, "Meters");
+    markerSize.def(py::init<>())
+        .def(py::init<int32_t, float, LengthUnit>(),
+             py::arg("marker"),
+             py::arg("size"),
+             py::arg("unit") = LengthUnit::METER,
+             "The printed size of a marker, given in unit (meters by default) and stored in meters.")
+        .def_readwrite("marker", &WorldConstraints::MarkerSize::marker)
+        .def_readwrite("size", &WorldConstraints::MarkerSize::size, "Meters");
+    worldConstraints.def(py::init<>())
+        .def_readwrite("markerType", &WorldConstraints::markerType, DOC(dai, WorldConstraints, markerType))
+        .def_readwrite("arucoDictionary", &WorldConstraints::arucoDictionary, DOC(dai, WorldConstraints, arucoDictionary))
+        .def_readwrite("markerDistances", &WorldConstraints::markerDistances, DOC(dai, WorldConstraints, markerDistances))
+        .def_readwrite("socketDistances", &WorldConstraints::socketDistances, DOC(dai, WorldConstraints, socketDistances))
+        .def_readwrite("markerSizes", &WorldConstraints::markerSizes, DOC(dai, WorldConstraints, markerSizes))
+        .def_static("fromJson", &WorldConstraints::fromJsonString, py::arg("json"), DOC(dai, WorldConstraints, fromJsonString))
+        .def_static("fromFile", &WorldConstraints::fromFile, py::arg("path"), DOC(dai, WorldConstraints, fromFile))
+        .def(
+            "toJson", [](const WorldConstraints& constraints) { return constraints.toJson().dump(); }, DOC(dai, WorldConstraints, toJson))
+        .def("empty", &WorldConstraints::empty, DOC(dai, WorldConstraints, empty))
+        .def("validate", &WorldConstraints::validate, DOC(dai, WorldConstraints, validate));
+    markerOutline.def(py::init<>())
+        .def_readwrite("corners", &MarkerOutline::corners, DOC(dai, MarkerOutline, corners))
+        .def_readwrite("outerEdge", &MarkerOutline::outerEdge, DOC(dai, MarkerOutline, outerEdge))
+        .def_readwrite("innerEdge", &MarkerOutline::innerEdge, DOC(dai, MarkerOutline, innerEdge));
+    markerObservationSet.def(py::init<>())
+        .def_readwrite("centers", &MarkerObservationSet::centers, DOC(dai, MarkerObservationSet, centers))
+        .def_readwrite("outlines", &MarkerObservationSet::outlines, DOC(dai, MarkerObservationSet, outlines));
+
     stereoPair.def(py::init<>())
         .def_readwrite("left", &StereoPair::left)
         .def_readwrite("right", &StereoPair::right)
@@ -382,9 +455,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("height", &Size2f::height)
         .def("isNormalized", &Size2f::isNormalized);
 
-    // CameraBoardSocket enum bindings
-
-    // Deprecated
     HEDLEY_DIAGNOSTIC_PUSH
     HEDLEY_DIAGNOSTIC_DISABLE_DEPRECATED
     cameraBoardSocket.value("CAM_I", dai::CameraBoardSocket::CAM_I)
@@ -406,29 +476,27 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("RIGHT", CameraBoardSocket::RIGHT, "**Deprecated:** Use CAM_C or address camera by name instead")
         .value("CENTER", CameraBoardSocket::CENTER, "**Deprecated:** Use CAM_A or address camera by name instead")
 
-        // Deprecated overridden
         .def_property_readonly_static("RGB",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("CENTER",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("LEFT",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_B;
                                       })
         .def_property_readonly_static("RIGHT", [](py::object) {
-            PyErr_WarnEx(PyExc_DeprecationWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
+            PyErr_WarnEx(PyExc_FutureWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
             return CameraBoardSocket::CAM_C;
         });
     HEDLEY_DIAGNOSTIC_POP
 
-    // HousingCoordinateSystem enum bindings
     housingCoordinateSystem.value("AUTO", dai::HousingCoordinateSystem::AUTO)
         .value("CAM_A", HousingCoordinateSystem::CAM_A)
         .value("CAM_B", HousingCoordinateSystem::CAM_B)
@@ -462,27 +530,23 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("VESA_J", HousingCoordinateSystem::VESA_J)
         .value("IMU", HousingCoordinateSystem::IMU);
 
-    // ExternalFrameSyncRole enum bindings
     externalFrameSyncRole.value("AUTO_DETECT", ExternalFrameSyncRole::AUTO_DETECT)
         .value("MASTER", ExternalFrameSyncRole::MASTER)
-        .value("SLAVE", ExternalFrameSyncRole::SLAVE);
+        .value("SLAVE", ExternalFrameSyncRole::SLAVE)
+        .value("ISOLATED", ExternalFrameSyncRole::ISOLATED);
 
-    // CameraSensorType enum bindings
     cameraSensorType.value("AUTO", dai::CameraSensorType::AUTO)
         .value("COLOR", CameraSensorType::COLOR)
         .value("MONO", CameraSensorType::MONO)
         .value("TOF", CameraSensorType::TOF)
         .value("THERMAL", CameraSensorType::THERMAL);
-    // ConnectionInterface enum bindings
     connectionInterface.value("USB", ConnectionInterface::USB).value("ETHERNET", ConnectionInterface::ETHERNET).value("WIFI", ConnectionInterface::WIFI);
-    // CameraImageOrientation enum bindings
     cameraImageOrientation.value("AUTO", CameraImageOrientation::AUTO)
         .value("NORMAL", CameraImageOrientation::NORMAL)
         .value("HORIZONTAL_MIRROR", CameraImageOrientation::HORIZONTAL_MIRROR)
         .value("VERTICAL_FLIP", CameraImageOrientation::VERTICAL_FLIP)
         .value("ROTATE_180_DEG", CameraImageOrientation::ROTATE_180_DEG);
 
-    // CameraFeatures
     cameraFeatures.def(py::init<>())
         .def_readwrite("additionalNames", &dai::CameraFeatures::additionalNames, DOC(dai, CameraFeatures, additionalNames))
         .def_readwrite("socket", &CameraFeatures::socket)
@@ -503,7 +567,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         });
     ;
 
-    // CameraSensorConfig
     cameraSensorConfig.def(py::init<>())
         .def_readwrite("hdr", &dai::CameraSensorConfig::hdr, DOC(dai, CameraSensorConfig, hdr))
         .def_readwrite("hfr", &dai::CameraSensorConfig::hfr, DOC(dai, CameraSensorConfig, hfr))
@@ -519,13 +582,11 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
             return stream.str();
         });
 
-    // MemoryInfo
     memoryInfo.def(py::init<>())
         .def_readwrite("remaining", &MemoryInfo::remaining)
         .def_readwrite("used", &MemoryInfo::used)
         .def_readwrite("total", &MemoryInfo::total);
 
-    // ChipTemperature
     chipTemperature.def(py::init<>())
         .def_readwrite("css", &ChipTemperature::css)
         .def_readwrite("mss", &ChipTemperature::mss)
@@ -533,7 +594,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("dss", &ChipTemperature::dss)
         .def_readwrite("average", &ChipTemperature::average);
 
-    // ChipTemperatureRVC4
     chipTemperatureRVC4.def(py::init<>())
         .def_readwrite("cpuss", &ChipTemperatureRVC4::cpuss)
         .def_readwrite("gpuss", &ChipTemperatureRVC4::gpuss)
@@ -543,23 +603,19 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("camera", &ChipTemperatureRVC4::camera)
         .def_readwrite("average", &ChipTemperatureRVC4::average);
 
-    // CpuUsage
     cpuUsage.def(py::init<>()).def_readwrite("average", &CpuUsage::average).def_readwrite("msTime", &CpuUsage::msTime);
-    // CameraModel enum bindings
     cameraModel.value("Perspective", CameraModel::Perspective)
         .value("Fisheye", CameraModel::Fisheye)
         .value("Equirectangular", CameraModel::Equirectangular)
         .value("RadialDivision", CameraModel::RadialDivision)
         .value("Cylindrical", CameraModel::Cylindrical);
 
-    // StereoRectification
     stereoRectification.def(py::init<>())
         .def_readwrite("rectifiedRotationLeft", &StereoRectification::rectifiedRotationLeft)
         .def_readwrite("rectifiedRotationRight", &StereoRectification::rectifiedRotationRight)
         .def_readwrite("leftCameraSocket", &StereoRectification::leftCameraSocket)
         .def_readwrite("rightCameraSocket", &StereoRectification::rightCameraSocket);
 
-    // Extrinsics
     extrinsics.def(py::init<>())
         .def(py::init<std::vector<std::vector<float>>, Point3f, CameraBoardSocket, LengthUnit>(),
              py::arg("rotationMatrix"),
@@ -615,13 +671,11 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("unit") = LengthUnit::CENTIMETER,
              DOC(dai, Extrinsics, getExtrinsicsTransformationTo));
 
-    // MultiDeviceExtrinsics
     multiDeviceExtrinsics.def(py::init<>())
         .def_readwrite("fromDeviceId", &MultiDeviceExtrinsics::fromDeviceId)
         .def_readwrite("fromSocket", &MultiDeviceExtrinsics::fromSocket)
         .def_readwrite("extrinsics", &MultiDeviceExtrinsics::extrinsics);
 
-    // CameraInfo
     cameraInfo.def(py::init<>())
         .def_readwrite("lensPosition", &dai::CameraInfo::lensPosition, DOC(dai, CameraInfo, lensPosition))
         .def_readwrite("width", &CameraInfo::width)
@@ -632,43 +686,36 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("cameraType", &CameraInfo::cameraType)
         .def_readwrite("specHfovDeg", &CameraInfo::specHfovDeg);
 
-    // AccelAxisNoiseParams
     accelAxisNoiseParams.def(py::init<>())
         .def_readwrite("noiseDensity", &AccelAxisNoiseParams::noiseDensity)
         .def_readwrite("randomWalk", &AccelAxisNoiseParams::randomWalk)
         .def_readwrite("biasStability", &AccelAxisNoiseParams::biasStability);
 
-    // GyroAxisNoiseParams
     gyroAxisNoiseParams.def(py::init<>())
         .def_readwrite("noiseDensity", &GyroAxisNoiseParams::noiseDensity)
         .def_readwrite("randomWalk", &GyroAxisNoiseParams::randomWalk)
         .def_readwrite("biasStability", &GyroAxisNoiseParams::biasStability);
 
-    // AccelerometerNoiseParams
     accelerometerNoiseParams.def(py::init<>())
         .def_readwrite("x", &AccelerometerNoiseParams::x)
         .def_readwrite("y", &AccelerometerNoiseParams::y)
         .def_readwrite("z", &AccelerometerNoiseParams::z);
 
-    // GyroscopeNoiseParams
     gyroscopeNoiseParams.def(py::init<>())
         .def_readwrite("x", &GyroscopeNoiseParams::x)
         .def_readwrite("y", &GyroscopeNoiseParams::y)
         .def_readwrite("z", &GyroscopeNoiseParams::z);
 
-    // ImuNoiseParameters
     imuNoiseParameters.def(py::init<>())
         .def_readwrite("name", &ImuNoiseParameters::name)
         .def_readwrite("accelerometer", &ImuNoiseParameters::accelerometer)
         .def_readwrite("gyroscope", &ImuNoiseParameters::gyroscope);
 
-    // ImuCalibrationParams
     imuCalibrationParams.def(py::init<>())
         .def_readwrite("noise", &ImuCalibrationParams::noise)
         .def_readwrite("accelerometer", &ImuCalibrationParams::accelerometer)
         .def_readwrite("gyroscope", &ImuCalibrationParams::gyroscope);
 
-    // EepromData
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)
         .def_readwrite("boardCustom", &EepromData::boardCustom)
@@ -677,14 +724,14 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("boardConf", &EepromData::boardConf)
         .def_readwrite("hardwareConf", &EepromData::hardwareConf)
         .def_readwrite("productName", &EepromData::productName)
-        .def_readwrite("batchName", &EepromData::batchName)
+        .def_readwrite("batchName", &EepromData::batchName, DOC(dai, EepromData, batchName))
         .def_readwrite("deviceName", &EepromData::deviceName)
         .def_readwrite("batchTime", &EepromData::batchTime)
         .def_readwrite("boardOptions", &EepromData::boardOptions)
         .def_readwrite("cameraData", &EepromData::cameraData)
         .def_readwrite("stereoRectificationData", &EepromData::stereoRectificationData)
         .def_readwrite("imuExtrinsics", &EepromData::imuExtrinsics)
-        .def_readwrite("miscellaneousData", &EepromData::miscellaneousData)
+        .def_readwrite("miscellaneousData", &EepromData::miscellaneousData, DOC(dai, EepromData, miscellaneousData))
         .def_readwrite("housingExtrinsics", &EepromData::housingExtrinsics)
         .def_readwrite("stereoUseSpecTranslation", &EepromData::stereoUseSpecTranslation)
         .def_readwrite("stereoEnableDistortionCorrection", &EepromData::stereoEnableDistortionCorrection)
@@ -693,7 +740,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
 
     m.attr("ImuParameters") = m.attr("ImuCalibrationParams");
     m.attr("ImuModelParams") = m.attr("ImuNoiseParameters");
-    // UsbSpeed
     usbSpeed.value("UNKNOWN", UsbSpeed::UNKNOWN)
         .value("LOW", UsbSpeed::LOW)
         .value("FULL", UsbSpeed::FULL)
@@ -701,7 +747,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("SUPER", UsbSpeed::SUPER)
         .value("SUPER_PLUS", UsbSpeed::SUPER_PLUS);
 
-    // ProcessorType
     processorType.value("LEON_CSS", ProcessorType::LEON_CSS)
         .value("LEON_MSS", ProcessorType::LEON_MSS)
         .value("CPU", ProcessorType::CPU)
@@ -750,28 +795,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("JET", Colormap::JET)
         .value("TURBO", Colormap::TURBO)
         .value("STEREO_JET", Colormap::STEREO_JET)
-        .value("STEREO_TURBO", Colormap::STEREO_TURBO)
-        // .value("AUTUMN", Colormap::AUTUMN)
-        // .value("BONE", Colormap::BONE)
-        // .value("WINTER", Colormap::WINTER)
-        // .value("RAINBOW", Colormap::RAINBOW)
-        // .value("OCEAN", Colormap::OCEAN)
-        // .value("SUMMER", Colormap::SUMMER)
-        // .value("SPRING", Colormap::SPRING)
-        // .value("COOL", Colormap::COOL)
-        // .value("HSV", Colormap::HSV)
-        // .value("PINK", Colormap::PINK)
-        // .value("HOT", Colormap::HOT)
-        // .value("PARULA", Colormap::PARULA)
-        // .value("MAGMA", Colormap::MAGMA)
-        // .value("INFERNO", Colormap::INFERNO)
-        // .value("PLASMA", Colormap::PLASMA)
-        // .value("VIRIDIS", Colormap::VIRIDIS)
-        // .value("CIVIDIS", Colormap::CIVIDIS)
-        // .value("TWILIGHT", Colormap::TWILIGHT)
-        // .value("TWILIGHT_SHIFTED", Colormap::TWILIGHT_SHIFTED)
-        // .value("DEEPGREEN", Colormap::DEEPGREEN)
-        ;
+        .value("STEREO_TURBO", Colormap::STEREO_TURBO);
 
     frameEvent.value("NONE", FrameEvent::NONE).value("READOUT_START", FrameEvent::READOUT_START).value("READOUT_END", FrameEvent::READOUT_END);
 
@@ -782,9 +806,6 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("BYPASS", Interpolation::BYPASS)
         .value("DEFAULT", Interpolation::DEFAULT)
         .value("DEFAULT_DISPARITY_DEPTH", Interpolation::DEFAULT_DISPARITY_DEPTH);
-
-    // backward compatibility
-    // m.attr("node").attr("Warp").attr("Properties").attr("Interpolation") = interpolation;
 
     profilingData.def_readwrite("numBytesWritten", &ProfilingData::numBytesWritten, DOC(dai, ProfilingData, numBytesWritten))
         .def_readwrite("numBytesRead", &ProfilingData::numBytesRead, DOC(dai, ProfilingData, numBytesRead));

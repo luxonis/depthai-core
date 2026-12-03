@@ -6,11 +6,11 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/Point3fRGBA.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
-// optional
 #ifdef DEPTHAI_HAVE_PCL_SUPPORT
     #include <pcl/point_cloud.h>
     #include <pcl/point_types.h>
@@ -306,7 +306,7 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
         return DatatypeEnum::PointCloudData;
     }
 
-    DEPTHAI_SERIALIZE(
+    DEPTHAI_SERIALIZE_DECL(
         PointCloudData, width, height, minx, miny, minz, maxx, maxy, maxz, instanceNum, color, transformation, ts, tsDevice, tsSystem, sequenceNum);
 };
 

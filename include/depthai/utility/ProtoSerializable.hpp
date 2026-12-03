@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "depthai/config/config.hpp"
+
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <filesystem>
 #endif
@@ -51,7 +53,6 @@ class ProtoSerializable {
     void load(const std::filesystem::path& path);
 
 #else
-    // Helper struct for compile-time check
     template <typename... T>
     struct dependent_false {
         static constexpr bool value = false;

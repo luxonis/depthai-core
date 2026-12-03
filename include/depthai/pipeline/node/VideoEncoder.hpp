@@ -1,8 +1,6 @@
 #pragma once
 
 #include <depthai/pipeline/DeviceNode.hpp>
-
-// shared
 #include <depthai/properties/VideoEncoderProperties.hpp>
 
 namespace dai {
@@ -33,7 +31,6 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
      * Mutually exclusive with bitstream.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::EncodedFrame, false}}}}};
-    // Sets default options for a specified size and profile
     /**
      * Sets a default preset based on specified frame rate and profile
      * @param fps Frame rate in frames per second
@@ -41,7 +38,6 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
      */
     void setDefaultProfilePreset(float fps, Properties::Profile profile);
 
-    // node properties
     /**
      * Set number of frames in pool
      * @param frames Number of pool frames
@@ -54,7 +50,6 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
      */
     int getNumFramesPool() const;
 
-    // encoder properties
     /// Set rate control mode
     void setRateControlMode(Properties::RateControlMode mode);
     /// Set encoding profile
@@ -96,6 +91,13 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
 
     /**
      * Sets expected frame rate
+     *
+     * On RVC4 the H.264 and H.265 rate control uses the time between the device timestamps (getTimestampDevice()) of
+     * consecutive input frames. It uses one frame interval of this frame rate instead when the frame or the frame
+     * before it has no device timestamp, or when the device timestamp does not advance or advances by more than one
+     * hour. Host timestamps (getTimestamp()) are not used. Camera frames have correct device timestamps. On a frame
+     * made on the host, set the device timestamp only when it is the presentation time of the frame; otherwise leave
+     * it unset and set this frame rate to the rate of the frames.
      * @param frameRate Frame rate in frames per second
      */
     void setFrameRate(float frameRate);
@@ -115,7 +117,6 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     int getBitrateKbps() const;
     /// Get keyframe frequency
     int getKeyframeFrequency() const;
-    // int getMaxBitrate() const;
     /// Get number of B frames
     int getNumBFrames() const;
     /// Get quality

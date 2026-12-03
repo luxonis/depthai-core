@@ -3,25 +3,23 @@
 #include <XLink/XLink.h>
 #include <XLink/XLinkPublicDefines.h>
 
-// std
+#include <algorithm>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 
-// project
 #include "build/version.hpp"
 #include "device/Device.hpp"
-#include "utility/Environment.hpp"
-#include "utility/PimplImpl.hpp"
-#include "utility/Platform.hpp"
-#include "utility/Resources.hpp"
-
-// libraries
 #include "httplib.h"
 #include "nlohmann/json.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "spdlog/spdlog.h"
+#include "utility/Environment.hpp"
+#include "utility/PimplImpl.hpp"
+#include "utility/Platform.hpp"
+#include "utility/Resources.hpp"
 
 namespace dai {
 
@@ -36,6 +34,9 @@ const std::string API_ROOT{"/api/v1"};
 const auto sessionsEndpoint = API_ROOT + "/sessions";
 const int DEFAULT_PORT{11492};
 const int gateTimeout = 2000;
+const int gateFileTimeout = 60000;               // The gate compresses the crash dump before it answers GET_FILE; an unread response blocks the next requests
+const uint32_t gateReadChunkSize = 1024 * 1024;  // Below the Linux usbfs_memory_mb limit (16 MB); a multiple of every bulk max packet size
+const auto gateSessionEndTimeout = std::chrono::seconds(30);  // Lets the gate stop an unresponsive firmware; without a limit close() hangs
 
 enum USBRequestID_t {
     RESPONSE_OK,
@@ -61,7 +62,6 @@ class DeviceGate::HTTPImpl::Impl {
    public:
     Impl() = default;
 
-    // Default Gate connection
     std::unique_ptr<httplib::Client> cli;
 };
 DeviceGate::~DeviceGate() {}
@@ -91,14 +91,10 @@ DeviceGate::DeviceGate(const DeviceInfo& deviceInfo) : deviceInfo(deviceInfo) {
 }
 
 DeviceGate::HTTPImpl::HTTPImpl(DeviceInfo deviceInfo) {
-    // Discover and connect
     pimpl->cli = std::make_unique<httplib::Client>(deviceInfo.name, DEFAULT_PORT);
     pimpl->cli->set_read_timeout(60);  // 60 seconds timeout to allow for compressing the crash dumps without async
-    // pimpl->cli->set_connection_timeout(2);
 #ifdef SO_NOSIGPIPE
-    // cpp-httplib sends with flags 0. On macOS, a send on a gate connection that the peer reset raises SIGPIPE,
-    // which ends the process. With SO_NOSIGPIPE the send fails with EPIPE and the request gets no response.
-    pimpl->cli->set_socket_options([](socket_t sock) {
+    pimpl->cli->set_socket_options([](socket_t sock) {  // cpp-httplib sends with flags 0: on macOS a send on a reset connection raises SIGPIPE
         int enable = 1;
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &enable, sizeof(enable));
     });
@@ -106,43 +102,6 @@ DeviceGate::HTTPImpl::HTTPImpl(DeviceInfo deviceInfo) {
 }
 
 DeviceGate::USBImpl::USBImpl(const DeviceInfo& deviceInfo, int timeout) : deviceInfo(deviceInfo), timeout(timeout) {}
-
-bool DeviceGate::isOkay() {
-    return impl->isOkay();
-}
-
-bool DeviceGate::HTTPImpl::isOkay() {
-    auto res = pimpl->cli->Get("/api/v1/status");
-    return nlohmann::json::parse(res->body)["status"].get<bool>();
-}
-
-bool DeviceGate::USBImpl::isOkay() {
-    USBRequest_t request;
-    request.RequestNum = IS_OKAY;
-    request.RequestSize = 0;
-    if(XLinkGateWrite(deviceInfo.name.c_str(), &request, sizeof(USBRequest_t), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-
-    if(XLinkGateRead(deviceInfo.name.c_str(), &request, sizeof(request), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-
-    if(request.RequestNum == RESPONSE_ERROR) {
-        return false;
-    }
-
-    std::vector<uint8_t> respBuffer;
-    respBuffer.resize(request.RequestSize + 1);
-    if(XLinkGateRead(deviceInfo.name.c_str(), &respBuffer[0], request.RequestSize, timeout) == X_LINK_ERROR) {
-        return {};
-    }
-    respBuffer[request.RequestSize] = '\0';
-
-    bool result = nlohmann::json::parse(respBuffer)["status"].get<bool>();
-
-    return result;
-}
 
 Version DeviceGate::getVersion() {
     return impl->getVersion();
@@ -158,6 +117,7 @@ Version DeviceGate::HTTPImpl::getVersion() {
 }
 
 Version DeviceGate::USBImpl::getVersion() {
+    std::lock_guard<std::mutex> lock(mtx);
     USBRequest_t request;
     request.RequestNum = GET_VERSION;
     request.RequestSize = 0;
@@ -202,6 +162,7 @@ DeviceGate::VersionInfo DeviceGate::HTTPImpl::getAllVersion() {
 }
 
 DeviceGate::VersionInfo DeviceGate::USBImpl::getAllVersion() {
+    std::lock_guard<std::mutex> lock(mtx);
     USBRequest_t request;
     request.RequestNum = GET_VERSION;
     request.RequestSize = 0;
@@ -238,17 +199,12 @@ bool DeviceGate::HTTPImpl::createSession(
     std::string version, bool exclusive, XLinkPlatform_t platform, std::string& sessionId, std::atomic_bool& sessionCreated) {
     lastError.clear();
 
-    nlohmann::json createSessionBody = {{"name", "depthai_session"},
-                                        // {"fwp_checksum", fwpChecksum},
-                                        {"fwp_version", version},
-                                        {"library_version", build::VERSION},
-                                        {"protected", exclusive},
-                                        {"stop_qmmf_server", true}};
+    nlohmann::json createSessionBody = {
+        {"name", "depthai_session"}, {"fwp_version", version}, {"library_version", build::VERSION}, {"protected", exclusive}, {"stop_qmmf_server", true}};
 
     spdlog::debug("DeviceGate createSession: {}", createSessionBody.dump());
 
     if(auto res = pimpl->cli->Post(sessionsEndpoint.c_str(), createSessionBody.dump(), "application/json")) {
-        // Parse response
         if(res->status != 200) {
             lastError = fmt::format("DeviceGate createSession not successful - status: {}, error: {}", res->status, trimTrailing(res->body));
             spdlog::warn(lastError);
@@ -257,7 +213,6 @@ bool DeviceGate::HTTPImpl::createSession(
         auto resp = nlohmann::json::parse(res->body);
         spdlog::debug("DeviceGate createSession response: {}", resp.dump());
 
-        // Retrieve sessionId
         sessionId = resp["id"];
         bool fwpExists = resp["fwp_exists"].get<bool>();
 
@@ -306,13 +261,10 @@ bool DeviceGate::HTTPImpl::createSession(
 
 bool DeviceGate::USBImpl::createSession(
     std::string version, bool exclusive, XLinkPlatform_t platform, std::string& sessionId, std::atomic_bool& sessionCreated) {
+    std::lock_guard<std::mutex> lock(mtx);
     lastError.clear();
 
-    nlohmann::json createSessionBody = {{"name", "depthai_session"},
-                                        // {"fwp_checksum", fwpChecksum},
-                                        {"fwp_version", version},
-                                        {"library_version", build::VERSION},
-                                        {"protected", exclusive}};
+    nlohmann::json createSessionBody = {{"name", "depthai_session"}, {"fwp_version", version}, {"library_version", build::VERSION}, {"protected", exclusive}};
 
     auto createSessionBodyStr = createSessionBody.dump();
     spdlog::debug("DeviceGate createSession: {}", createSessionBodyStr);
@@ -344,7 +296,6 @@ bool DeviceGate::USBImpl::createSession(
     auto resp = nlohmann::json::parse(respBuffer);
     spdlog::debug("DeviceGate createSession response: {}", resp.dump());
 
-    // Retrieve sessionId
     sessionId = resp["id"];
     bool fwpExists = resp["fwp_exists"].get<bool>();
 
@@ -427,6 +378,7 @@ bool DeviceGate::HTTPImpl::startSession(std::string sessionId) {
 }
 
 bool DeviceGate::USBImpl::startSession(std::string sessionId) {
+    std::lock_guard<std::mutex> lock(mtx);
     USBRequest_t request;
     request.RequestNum = START_SESSION;
     request.RequestSize = sessionId.size();
@@ -446,58 +398,6 @@ bool DeviceGate::USBImpl::startSession(std::string sessionId) {
         return false;
     }
     spdlog::debug("DeviceGate start fwp successful");
-    return true;
-}
-
-bool DeviceGate::stopSession() {
-    auto sessionState = getState();
-    if(sessionState == SessionState::STOPPED || sessionState == SessionState::DESTROYED) {
-        spdlog::warn("DeviceGate trying to stop already stopped session");
-        return true;
-    }
-
-    if(sessionState == SessionState::NOT_CREATED) {
-        spdlog::debug("No need to stop a session that wasn't created.");
-        return true;
-    }
-    return impl->stopSession(sessionId);
-}
-
-bool DeviceGate::HTTPImpl::stopSession(std::string sessionId) {
-    std::string url = fmt::format("{}/{}/stop", sessionsEndpoint, sessionId);
-    if(auto res = pimpl->cli->Post(url.c_str())) {
-        if(res->status != 200) {
-            spdlog::warn("DeviceGate stopSession not successful - status: {}, error: {}", res->status, res->body);
-            return false;
-        }
-        spdlog::debug("DeviceGate stopSession successful");
-        return true;
-    } else {
-        spdlog::error("DeviceGate stopSession not successful - got no response");
-    }
-
-    return false;
-}
-
-bool DeviceGate::USBImpl::stopSession(std::string sessionId) {
-    USBRequest_t request;
-    request.RequestNum = STOP_SESSION;
-    request.RequestSize = sessionId.size();
-    if(XLinkGateWrite(deviceInfo.name.c_str(), &request, sizeof(USBRequest_t), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-    if(XLinkGateWrite(deviceInfo.name.c_str(), (void*)sessionId.c_str(), sessionId.size(), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-
-    if(XLinkGateRead(deviceInfo.name.c_str(), &request, sizeof(request), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-    if(request.RequestNum == RESPONSE_ERROR) {
-        spdlog::error("DeviceGate stopSession not successful - got no response");
-        return false;
-    }
-    spdlog::debug("DeviceGate stopSession successful");
     return true;
 }
 
@@ -530,6 +430,7 @@ bool DeviceGate::HTTPImpl::destroySession(std::string sessionId) {
 }
 
 bool DeviceGate::USBImpl::destroySession(std::string sessionId) {
+    std::lock_guard<std::mutex> lock(mtx);
     USBRequest_t request;
     request.RequestNum = DESTROY_SESSION;
     request.RequestSize = sessionId.size();
@@ -548,51 +449,6 @@ bool DeviceGate::USBImpl::destroySession(std::string sessionId) {
         return false;
     }
     spdlog::debug("DeviceGate destroySession successful");
-    return true;
-}
-
-bool DeviceGate::deleteSession() {
-    if(getState() == SessionState::NOT_CREATED) {
-        spdlog::debug("No need to delete a session that wasn't created.");
-        return true;
-    }
-    return impl->deleteSession(sessionId);
-}
-
-bool DeviceGate::HTTPImpl::deleteSession(std::string sessionId) {
-    std::string url = fmt::format("{}/{}", sessionsEndpoint, sessionId);
-    if(auto res = pimpl->cli->Delete(url.c_str())) {
-        if(res->status != 200) {
-            spdlog::warn("DeviceGate deleteSession not successful - status: {}, error: {}", res->status, res->body);
-            return false;
-        }
-        spdlog::debug("DeviceGate deleteSession successful");
-        return true;
-    } else {
-        spdlog::error("DeviceGate deleteSession not successful - got no response");
-    }
-    return false;
-}
-
-bool DeviceGate::USBImpl::deleteSession(std::string sessionId) {
-    USBRequest_t request;
-    request.RequestNum = DELETE_SESSION;
-    request.RequestSize = sessionId.size();
-    if(XLinkGateWrite(deviceInfo.name.c_str(), &request, sizeof(USBRequest_t), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-    if(XLinkGateWrite(deviceInfo.name.c_str(), (void*)sessionId.c_str(), sessionId.size(), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-
-    if(XLinkGateRead(deviceInfo.name.c_str(), &request, sizeof(request), timeout) == X_LINK_ERROR) {
-        return false;
-    }
-    if(request.RequestNum == RESPONSE_ERROR) {
-        spdlog::error("DeviceGate deleteSession not successful - got no response");
-        return false;
-    }
-    spdlog::debug("DeviceGate deleteSession successful");
     return true;
 }
 
@@ -640,6 +496,7 @@ DeviceGate::SessionState DeviceGate::HTTPImpl::getState(std::string sessionId) {
 }
 
 DeviceGate::SessionState DeviceGate::USBImpl::getState(std::string sessionId) {
+    std::lock_guard<std::mutex> lock(mtx);
     auto sessionState = SessionState::CREATED;
     USBRequest_t request;
     request.RequestNum = GET_STATE;
@@ -694,11 +551,9 @@ std::optional<std::vector<uint8_t>> DeviceGate::getFile(const std::string& fileU
 }
 
 std::optional<std::vector<uint8_t>> DeviceGate::HTTPImpl::getFile(const std::string& fileUrl, std::string& filename) {
-    // Send a GET request to the server
     if(auto res = pimpl->cli->Get(fileUrl.c_str())) {
         if(res->status == 200) {
             filename = res->get_header_value("X-Filename");
-            // Convert the response body to a vector of uint8_t
             std::vector<uint8_t> fileData(res->body.begin(), res->body.end());
 
             spdlog::debug("File download successful. Filename: {}", filename);
@@ -714,6 +569,7 @@ std::optional<std::vector<uint8_t>> DeviceGate::HTTPImpl::getFile(const std::str
 }
 
 std::optional<std::vector<uint8_t>> DeviceGate::USBImpl::getFile(const std::string& fileUrl, std::string& filename) {
+    std::lock_guard<std::mutex> lock(mtx);
     USBRequest_t request;
     request.RequestNum = GET_FILE;
     request.RequestSize = fileUrl.size();
@@ -724,7 +580,8 @@ std::optional<std::vector<uint8_t>> DeviceGate::USBImpl::getFile(const std::stri
         return std::nullopt;
     }
 
-    if(XLinkGateRead(deviceInfo.name.c_str(), &request, sizeof(request), timeout) == X_LINK_ERROR) {
+    if(XLinkGateRead(deviceInfo.name.c_str(), &request, sizeof(request), gateFileTimeout) == X_LINK_ERROR) {
+        spdlog::warn("File download not successful - no response within {}ms", gateFileTimeout);
         return std::nullopt;
     }
     if(request.RequestNum == RESPONSE_ERROR) {
@@ -734,8 +591,12 @@ std::optional<std::vector<uint8_t>> DeviceGate::USBImpl::getFile(const std::stri
 
     std::vector<uint8_t> respBuffer;
     respBuffer.resize(request.RequestSize + 1);
-    if(XLinkGateRead(deviceInfo.name.c_str(), &respBuffer[0], request.RequestSize, timeout) == X_LINK_ERROR) {
-        return std::nullopt;
+    for(uint32_t offset = 0; offset < request.RequestSize; offset += gateReadChunkSize) {
+        const uint32_t chunkSize = std::min(gateReadChunkSize, request.RequestSize - offset);
+        if(XLinkGateRead(deviceInfo.name.c_str(), &respBuffer[offset], static_cast<int>(chunkSize), timeout) == X_LINK_ERROR) {
+            spdlog::warn("File download not successful - transfer stopped after {} of {} bytes", offset, request.RequestSize);
+            return std::nullopt;
+        }
     }
     respBuffer[request.RequestSize] = '\0';
     auto resp = nlohmann::json::parse(respBuffer);
@@ -748,6 +609,7 @@ std::optional<std::vector<uint8_t>> DeviceGate::USBImpl::getFile(const std::stri
 }
 
 void DeviceGate::waitForSessionEnd() {
+    const auto deadline = std::chrono::steady_clock::now() + gateSessionEndTimeout;
     while(true) {
         switch(this->getState()) {
             case SessionState::NOT_CREATED:
@@ -762,6 +624,10 @@ void DeviceGate::waitForSessionEnd() {
             case SessionState::CRASHED:
             case SessionState::DESTROYED:
                 return;  // Session is destroyed, we can exit
+        }
+        if(std::chrono::steady_clock::now() >= deadline) {
+            spdlog::warn("DeviceGate session did not end within {} s - continuing", gateSessionEndTimeout.count());
+            return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     }
