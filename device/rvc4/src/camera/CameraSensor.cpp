@@ -586,7 +586,7 @@ void CameraSensor::build(dai::CameraSensorType type) {
             }
         } else {
             if(imageOrientation != dai::CameraImageOrientation::AUTO && imageOrientation != dai::CameraImageOrientation::NORMAL) {
-                logger->warn("Image orientation on socket {} needs a newer OS (sidechannel 2.3), ignoring it", toString(cameraDescription.camera.socket));
+                logger->warn("Image orientation on socket {} needs a newer OS, ignoring it", toString(cameraDescription.camera.socket));
             }
             sidechannel.setCameraMode(mode);
         }
