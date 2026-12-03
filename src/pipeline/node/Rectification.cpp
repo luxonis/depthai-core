@@ -147,7 +147,9 @@ void Rectification::remapFrame(const RemapFrame& frame) {
         cv::Mat remapped;
         cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
         output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
-        output->setCvFrame(remapped, input->getType());
+        // setCvFrame cannot encode packed YUV422, so publish its decoded BGR instead
+        const auto type = input->getType() == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input->getType();
+        output->setCvFrame(remapped, type);
         return;
     }
     output->setData(std::vector<uint8_t>(static_cast<size_t>(output->getWidth()) * output->getHeight()));
