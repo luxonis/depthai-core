@@ -401,6 +401,31 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             setData(std::move(dataVec));
         } break;
 
+        case Type::YUV422i: {
+            CV_Assert(mat.channels() == 3 && mat.cols % 2 == 0);
+            fb.stride = mat.cols * 2;
+            fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
+            const cv::Mat input = convertInputDepth(CV_8U);
+            // Pack BGR into YUYV with BT.601 limited-range coefficients (inverse of COLOR_YUV2BGR_YUYV)
+            std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
+            for(int y = 0; y < input.rows; ++y) {
+                const auto* src = input.ptr<cv::Vec3b>(y);
+                uint8_t* dst = dataVec.data() + static_cast<size_t>(y) * fb.stride;
+                for(int x = 0; x < input.cols; x += 2) {
+                    int u = 0, v = 0;
+                    for(int i = 0; i < 2; ++i) {
+                        const int b = src[x + i][0], g = src[x + i][1], r = src[x + i][2];
+                        dst[2 * (x + i)] = cv::saturate_cast<uint8_t>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                        u += -38 * r - 74 * g + 112 * b;
+                        v += 112 * r - 94 * g - 18 * b;
+                    }
+                    dst[2 * x + 1] = cv::saturate_cast<uint8_t>(((u / 2 + 128) >> 8) + 128);
+                    dst[2 * x + 3] = cv::saturate_cast<uint8_t>(((v / 2 + 128) >> 8) + 128);
+                }
+            }
+            setData(std::move(dataVec));
+        } break;
+
         case Type::RAW8:
         case Type::GRAY8: {
             fb.stride = mat.cols;
