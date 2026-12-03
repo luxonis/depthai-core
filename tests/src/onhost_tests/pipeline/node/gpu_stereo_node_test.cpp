@@ -251,6 +251,93 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
     pipeline.stop();
 }
 
+TEST_CASE("Rectification publishes remapped YUV422i input as BGR888i", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto outputLeft = rectify->output1.createOutputQueue();
+    auto outputRight = rectify->output2.createOutputQueue();
+    std::vector<uint8_t> yuyv(64 * 48 * 2);
+    for(int y = 0; y < 48; ++y)
+        for(int x = 0; x < 64; ++x) {
+            yuyv[(y * 64 + x) * 2] = static_cast<uint8_t>(40 + x * 2 + y);
+            yuyv[(y * 64 + x) * 2 + 1] = static_cast<uint8_t>(x % 2 ? 150 : 100);  // Alternating U and V
+        }
+    std::shared_ptr<dai::ImgFrame> inputFrame;
+    pipeline.start();
+    for(int side = 0; side < 2; ++side) {
+        const std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
+        dai::ImgTransformation transformation(64, 48, intrinsic);
+        transformation.setDistortionCoefficients({-0.1f, 0, 0, 0, 0});
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(dai::ImgFrame::Type::YUV422i);
+        frame->setSize(64, 48);
+        frame->fb.stride = 64 * 2;
+        frame->setData(yuyv);
+        frame->setTransformation(transformation);
+        inputFrame = frame;
+        (side == 0 ? left : right)->send(frame);
+    }
+    const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
+    const std::vector<float> distortion = {-0.1f, 0, 0, 0, 0};
+    cv::Mat mapX, mapY, expected;
+    cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, cv::Size(64, 48), CV_32FC1, mapX, mapY);
+    cv::remap(inputFrame->getCvFrame(), expected, mapX, mapY, cv::INTER_LINEAR);
+    for(auto& queue : {outputLeft, outputRight}) {
+        bool timedOut = false;
+        auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::BGR888i);
+        REQUIRE(output->getStride() == 64 * 3);
+        REQUIRE(output->getData().size() == static_cast<size_t>(64 * 48 * 3));
+        REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("Rectification remaps RAW16 input without truncating it to RAW8", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto outputLeft = rectify->output1.createOutputQueue();
+    auto outputRight = rectify->output2.createOutputQueue();
+    cv::Mat pixels(48, 64, CV_16UC1);
+    for(int y = 0; y < pixels.rows; ++y)
+        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint16_t>(y, x) = static_cast<uint16_t>(1000 + x * 400 + y * 300);
+    const std::vector<float> distortion = {-0.1f, 0, 0, 0, 0};
+    pipeline.start();
+    for(int side = 0; side < 2; ++side) {
+        dai::ImgTransformation transformation(64, 48, {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}});
+        transformation.setDistortionCoefficients(distortion);
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(pixels, dai::ImgFrame::Type::RAW16);
+        frame->setTransformation(transformation);
+        (side == 0 ? left : right)->send(frame);
+    }
+    const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
+    cv::Mat mapX, mapY, expected;
+    cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
+    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    for(auto& queue : {outputLeft, outputRight}) {
+        bool timedOut = false;
+        auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(output->getStride() == 64 * 2);
+        REQUIRE(output->getData().size() == static_cast<size_t>(64 * 48 * 2));
+        REQUIRE(cv::norm(output->getFrame(), expected, cv::NORM_INF) == 0);
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("Rectification forwards already rectified frames and resumes remapping when geometry changes", "[Rectification]") {
     const auto change = GENERATE(1, 2, 3);
     const auto resize = GENERATE(false, true);

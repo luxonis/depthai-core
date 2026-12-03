@@ -143,7 +143,7 @@ void Rectification::remapFrame(const RemapFrame& frame) {
     const auto& output = frame.output;
     auto image = utility::getCvFrameView(*input);
     const cv::Rect area(0, 0, output->getWidth(), output->getHeight());
-    if(image.channels() == 3) {
+    if(image.channels() == 3 || image.depth() != CV_8U) {
         cv::Mat remapped;
         cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
         output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
