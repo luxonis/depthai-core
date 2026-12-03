@@ -1585,13 +1585,16 @@ with pipeline:
             cv2.imshow(q.getName(), frame)
 
         if disparity is not None and gt_disparity is not None:
-            subpixel_bits = 1 << currentConfig.algorithmControl.subpixelFractionalBits
-            subpixel_enabled = currentConfig.algorithmControl.enableSubpixel
+            algorithm, matching = currentConfig.algorithmControl, currentConfig.costMatching
+            invalid = disparity == matching.invalidDisparityValue
+            # getMaxDisparity() is the published value of the largest disparity searched, in pixels below. Subpixel bits
+            # and the filters other than the median change the published scale.
+            searched = 175 if matching.enableCompanding else 63 if matching.disparityWidth == dai.StereoDepthConfig.CostMatching.DisparityWidth.DISPARITY_64 else 95
+            max_pixels = (searched + algorithm.disparityShift) * (2 if algorithm.enableExtended else 1)
             width_scale = float(gt_disparity.shape[1]) / float(disparity.shape[1])
 
-            disparity = disparity.astype(np.float32)
-            if subpixel_enabled:
-                disparity = disparity / subpixel_bits
+            disparity = disparity.astype(np.float32) * max_pixels / currentConfig.getMaxDisparity()
+            disparity[invalid] = 0
             disparity = disparity * width_scale
             disparity = cv2.resize(disparity, (gt_disparity.shape[1], gt_disparity.shape[0]), interpolation = cv2.INTER_LINEAR)
 
