@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "utilities/DmaHeapMemory.hpp"
+#include "utilities/GpuAvailability.hpp"
 
 namespace dai {
 namespace gate {
@@ -137,14 +141,123 @@ void Rectification::WarpState::runAsync(const RemapFrame& frame, const std::shar
     pending = true;
 }
 
+void Rectification::markGpuUnavailable(const std::string& reason) {
+    gpuUnavailable = true;
+    gpu.warp.reset();
+    if(properties.backend == Backend::GPU) {
+        logger->warn("Rectification: GPU backend is selected but the GPU is not available ({}). Using AUTO instead.", reason);
+    } else {
+        logger->warn("Rectification: GPU unavailable ({}), using CPU", reason);
+    }
+}
+
 void Rectification::markHardwareUnavailable(const std::string& reason) {
     hardwareUnavailable = true;
     warp.reset();
     if(properties.backend == Backend::HW) {
         logger->warn("Rectification: HW backend is selected but the hardware warp is not available ({}). Using AUTO instead.", reason);
     } else {
-        logger->warn("Rectification: hardware warp unavailable ({}), using CPU", reason);
+        logger->warn("Rectification: hardware warp unavailable ({}), using GPU or CPU", reason);
     }
+}
+
+bool Rectification::gpuReady() {
+    if(gpuUnavailable) return false;
+    if(gpu.warp) return true;
+    if(!utils::hasGPU()) {
+        markGpuUnavailable("Adreno GPU driver unavailable; check that KGSL is enabled in the device OS");
+        return false;
+    }
+    auto warp = std::make_unique<WarpGPUMesh>();
+    warp->setLogger(logger);
+    if(!warp->init(2)) {
+        markGpuUnavailable("OpenCL initialization failed");
+        return false;
+    }
+    gpu.warp = std::move(warp);
+    logger->debug("Rectification using OpenCL GPU with dense maps");
+    return true;
+}
+
+std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertInputs(const RemapFrame& left, const RemapFrame& right) {
+    const std::array<const RemapFrame*, 2> frames = {&left, &right};
+    Inputs inputs;
+    for(size_t side = 0; side < frames.size(); ++side) {
+        const auto& frame = *frames[side];
+        const auto width = frame.output->getWidth();
+        const auto height = frame.output->getHeight();
+        if(frame.mapX.type() != CV_32FC1 || frame.mapY.type() != CV_32FC1 || frame.mapX.size() != frame.mapY.size() || frame.mapX.cols < static_cast<int>(width)
+           || frame.mapX.rows < static_cast<int>(height)) {
+            throw std::invalid_argument("Rectification: invalid GPU remapping maps");
+        }
+        inputs.frames[side] = frame.input;
+        if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
+        auto image = frame.input->getCvFrame();
+        if(image.type() != CV_8UC1 && image.type() != CV_8UC3) return std::nullopt;
+        inputs.color[side] = image.channels() == 3;
+        inputs.frames[side] = std::make_shared<ImgFrame>();
+        inputs.frames[side]->setCvFrame(image, inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::GRAY8);
+    }
+    return inputs;
+}
+
+void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
+    const std::array<const RemapFrame*, 2> frames = {&left, &right};
+    std::array<std::shared_ptr<OffsetMemory>, 2> sources, destinations;
+    try {
+        for(size_t side = 0; side < frames.size(); ++side) {
+            const auto& frame = *frames[side];
+            const auto& input = inputs.frames[side];
+            const auto width = frame.output->getWidth();
+            const auto height = frame.output->getHeight();
+            const uint32_t channels = inputs.color[side] ? 3 : 1;
+            sources[side] = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
+            frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height * channels);
+            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::RAW8);
+            frame.output->setStride(width * channels);
+            frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
+            destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);
+
+            DenseMapConfig config;
+            config.srcWidth = input->getWidth();
+            config.srcHeight = input->getHeight();
+            config.srcStrideBytes = input->getStride();
+            config.dstWidth = width;
+            config.dstHeight = height;
+            config.dstStrideBytes = width * channels;
+            config.channels = channels;
+            if(!warp->setDenseMap(static_cast<int>(side), config, frame.mapX.ptr<float>(), frame.mapY.ptr<float>(), frame.mapX.step1(), mapVersion)) {
+                throw std::runtime_error("failed to build GPU maps");
+            }
+            warp->enqueueWarpPlane(static_cast<int>(side), sources[side], destinations[side]);
+        }
+        warp->warp();
+    } catch(...) {
+        try {
+            warp->warp();
+        } catch(...) {
+        }
+        throw;
+    }
+    for(size_t side = 0; side < frames.size(); ++side) {
+        if(inputs.color[side]) {
+            auto& frame = *frames[side];
+            frame.output->setCvFrame(frame.output->getCvFrame(), frame.input->getType());
+        }
+    }
+}
+
+bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right) {
+    if(!gpuReady()) return false;
+    const auto inputs = GpuState::convertInputs(left, right);
+    if(!inputs) return false;
+    try {
+        gpu.remap(left, right, *inputs);
+    } catch(const std::runtime_error& error) {
+        markGpuUnavailable(error.what());
+        return false;
+    }
+    return true;
 }
 
 bool Rectification::hardwareSupportsPair(const RemapFrame& left, const RemapFrame& right) {
@@ -204,16 +317,24 @@ void Rectification::remapPairCpu(const RemapFrame& left, const RemapFrame& right
 }
 
 void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) {
-    if(mapsChanged) warp.reset();
+    if(mapsChanged) {
+        warp.reset();
+        ++gpu.mapVersion;
+    }
     switch(properties.backend) {
         case Backend::CPU:
             break;
         case Backend::HW:
             if(tryRemapPairHardware(left, right, true)) return;
+            if(tryRemapPairGpu(left, right)) return;
             break;
         case Backend::GPU:
+            if(tryRemapPairGpu(left, right)) return;
+            if(tryRemapPairHardware(left, right, false)) return;
+            break;
         case Backend::AUTO:
             if(tryRemapPairHardware(left, right, false)) return;
+            if(tryRemapPairGpu(left, right)) return;
             break;
         default:
             throw std::invalid_argument("Rectification: unknown backend");

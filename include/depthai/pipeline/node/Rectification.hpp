@@ -43,12 +43,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
      * Set backend preference:
      *  - CPU: OpenCV remapping on the CPU.
      *  - HW: Prefer the hardware warp. On RVC4, layouts that it does not support use the CPU.
-     *  - GPU: Not available yet; uses AUTO.
-     *  - AUTO (default): RVC2 uses the hardware warp of StereoDepth; RVC4 uses the hardware warp (EVA), then the CPU; the host uses the CPU.
+     *  - GPU: Dense OpenCL remapping on the GPU.
+     *  - AUTO (default): RVC2 uses the hardware warp of StereoDepth; RVC4 uses the hardware warp (EVA), then the GPU, then the CPU; the host uses the CPU.
      *
-     * A backend that is not available falls back to AUTO: CPU and GPU on RVC2, HW on RVC4 when the hardware warp
-     * fails (with a warning), GPU on RVC4, and HW and GPU on the host (with a warning). The requested backend stays
-     * in the node's properties.
+     * A backend that is not available falls back to AUTO with a warning: CPU and GPU on RVC2, HW on RVC4 when the
+     * hardware warp fails, GPU on RVC4 without a usable GPU or for inputs that it does not support (not 8-bit),
+     * and HW and GPU on the host. The requested backend stays in the node's properties.
      *
      * @param backend Backend preference
      * @returns This node for chaining.

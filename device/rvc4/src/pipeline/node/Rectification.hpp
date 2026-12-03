@@ -3,11 +3,13 @@
 #include <tbb/task_arena.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.hpp"
 #include "pipeline/node/RectificationRemapFrame.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 #include "utilities/AcceleratorMemory.hpp"
@@ -37,8 +39,23 @@ class Rectification : public dai::node::Rectification {
         std::array<bool, 2> meshesLoaded{};
     };
 
+    struct GpuState {
+        struct Inputs {
+            std::array<std::shared_ptr<ImgFrame>, 2> frames;
+            std::array<bool, 2> color{};
+        };
+
+        std::unique_ptr<WarpGPUMesh> warp;
+        uint64_t mapVersion = 1;
+
+        static std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
+        void remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
+    };
+
     WarpState warp;
+    GpuState gpu;
     bool hardwareUnavailable = false;
+    bool gpuUnavailable = false;
     static constexpr uint64_t CPU_ALL_THREADS_PIXELS = 2'000'000;
     tbb::task_arena cpuArena{4};
 
@@ -52,10 +69,13 @@ class Rectification : public dai::node::Rectification {
     }
     static bool hardwareSupportsPair(const RemapFrame& left, const RemapFrame& right);
     void markHardwareUnavailable(const std::string& reason);
+    void markGpuUnavailable(const std::string& reason);
+    bool gpuReady();
 
     void remapPairCpu(const RemapFrame& left, const RemapFrame& right, bool mapsChanged);
     void remapPairHardware(const RemapFrame& left, const RemapFrame& right);
     bool tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right, bool cpuForUnsupportedFrames);
+    bool tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right);
     void remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) override;
 
    public:

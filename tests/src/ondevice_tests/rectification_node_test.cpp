@@ -129,6 +129,54 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         REQUIRE(cv::norm(output->getCvFrame()(center), expected(center), cv::NORM_INF) <= 2);
     }
 }
+TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectification][ondevice]") {
+    // 2560 -> 1280 moves sources more than 1023 px, past the 16-bit GPU maps, so the GPU uses float maps.
+    // EVA does not resize, so AUTO then falls back to the GPU and must match the CPU too.
+    const int inputWidth = GENERATE(640, 2560);
+    const int inputHeight = inputWidth * 5 / 8;
+    const int outputWidth = std::min(inputWidth, 1280);
+    const int outputHeight = outputWidth * 5 / 8;
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
+    std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
+    std::array<std::shared_ptr<dai::MessageQueue>, 6> outputs;
+    const std::array<dai::Backend, 3> backends = {dai::Backend::GPU, dai::Backend::CPU, dai::Backend::AUTO};
+    for(size_t node = 0; node < backends.size(); ++node) {
+        auto rectify = pipeline.create<dai::node::Rectification>();
+        rectify->setBackend(backends[node]).setOutputSize(outputWidth, outputHeight);
+        inputs[node * 2] = rectify->input1.createInputQueue();
+        inputs[node * 2 + 1] = rectify->input2.createInputQueue();
+        outputs[node * 2] = rectify->output1.createOutputQueue();
+        outputs[node * 2 + 1] = rectify->output2.createOutputQueue();
+    }
+    pipeline.start();
+    cv::Mat pixels(inputHeight, inputWidth, CV_8UC1);
+    for(int y = 0; y < pixels.rows; ++y)
+        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x * 7 + y * 13) % 256);
+    // The second focal length changes the maps, so the GPU uploads a new mesh.
+    for(const float focalScale : {1.25f, 1.4f}) {
+        const float focal = focalScale * static_cast<float>(inputWidth);
+        const std::array<std::array<float, 3>, 3> intrinsic = {{{focal, 0, inputWidth / 2.f + 3}, {0, focal, inputHeight / 2.f - 2}, {0, 0, 1}}};
+        for(int side = 0; side < 2; ++side) {
+            dai::ImgTransformation transformation(inputWidth, inputHeight, intrinsic);
+            transformation.setDistortionCoefficients({-0.25f, 0.08f, 0.001f, -0.001f, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0.01f}, {0, 1, 0}, {-0.01f, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            for(int node = 0; node < 3; ++node) inputs[node * 2 + side]->send(frame);
+        }
+        for(int side = 0; side < 2; ++side) {
+            const auto gpu = receive(outputs[side])->getCvFrame();
+            const auto cpu = receive(outputs[2 + side])->getCvFrame();
+            const auto automatic = receive(outputs[4 + side])->getCvFrame();
+            REQUIRE(gpu.size() == cv::Size(outputWidth, outputHeight));
+            REQUIRE(cv::norm(gpu, cpu, cv::NORM_INF) == 0);
+            if(inputWidth != outputWidth) REQUIRE(cv::norm(automatic, cpu, cv::NORM_INF) == 0);
+        }
+    }
+}
+
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires RVC4 EVA");
