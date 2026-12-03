@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 
@@ -17,7 +16,6 @@ using namespace dai::impl;
 namespace {
 
 using Manip = ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpH>;
-using PixelFn = std::function<uint8_t(uint32_t x, uint32_t y, uint32_t c)>;
 
 struct Image {
     ImgFrame::Type type;
@@ -35,33 +33,27 @@ uint8_t pattern(uint32_t x, uint32_t y, uint32_t c) {
 }
 
 /// Packed RGB888i / BGR888i / GRAY8 / RAW8 image. A stride larger than the row size leaves padding filled with 0xEE.
-Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height, const PixelFn& value = pattern, uint32_t stride = 0) {
+Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height, uint32_t stride = 0) {
     const uint32_t channels = type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i ? 3 : 1;
     if(stride == 0) stride = width * channels;
     Image img{type, FrameSpecs{width, height, 0, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(stride * height)};
     std::fill(img.bytes(), img.bytes() + stride * height, 0xEE);
     for(uint32_t y = 0; y < height; ++y) {
         for(uint32_t x = 0; x < width; ++x) {
-            for(uint32_t c = 0; c < channels; ++c) img.bytes()[y * stride + x * channels + c] = value(x, y, c);
+            for(uint32_t c = 0; c < channels; ++c) img.bytes()[y * stride + x * channels + c] = pattern(x, y, c);
         }
     }
     return img;
 }
 
 /// Builds the operations for cfg and processes `in`. Returns nullopt if processing failed.
-std::optional<Image> run(Manip& manip, const ImageManipConfig& cfg, const Image& in) {
+std::optional<Image> run(const ImageManipConfig& cfg, const Image& in) {
+    Manip manip({});
     manip.build(cfg.base, cfg.outputFrameType, in.specs, in.type);
-    const size_t outputSize = manip.getOutputSize();
-    if(outputSize == 0) return in;  // Passthrough: the node forwards the input frame
-    auto out = std::make_shared<_ImageManipMemory>(outputSize);
+    auto out = std::make_shared<_ImageManipMemory>(manip.getOutputSize());
     if(!manip.apply(in.data, out)) return std::nullopt;
     const auto type = manip.getOutputFrameType();
     return Image{type, manip.getOutputFrameSpecs(type), out};
-}
-
-std::optional<Image> run(const ImageManipConfig& cfg, const Image& in) {
-    Manip manip({});
-    return run(manip, cfg, in);
 }
 
 }  // namespace
@@ -71,7 +63,7 @@ TEST_CASE("ImageManip converts single channel images to full range YUV", "[Image
     // 80: padded input rows, so that the conversion has to respect the strides of input and output
     const auto inputStride = GENERATE(64u, 80u);
     CAPTURE(target, inputStride);
-    const auto gray = makePacked(ImgFrame::Type::GRAY8, 64, 48, pattern, inputStride);
+    const auto gray = makePacked(ImgFrame::Type::GRAY8, 64, 48, inputStride);
 
     ImageManipConfig convert;
     convert.setFrameType(target);
