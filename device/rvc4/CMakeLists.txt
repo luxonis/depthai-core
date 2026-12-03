@@ -512,6 +512,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
     src/pipeline/node/GstPipelineInterface.cpp
     src/pipeline/node/rvc4/GstVaapiEncRvc4.cpp
+    src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
@@ -542,6 +543,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     # FeatureTracker / ObjectTracker / ImageAlign / GST
     src/pipeline/node/FeatureTracker/FeatureTrackerRvc4.cpp
     src/pipeline/node/Align/Align.cpp
+    src/pipeline/node/ImageAlign/ImageAlignGPU.cpp
     src/pipeline/node/ImageAlign/ImageAlign.cpp
     src/pipeline/node/ToF/ToF.cpp
     src/pipeline/node/ToF/BleedingFilter.cpp

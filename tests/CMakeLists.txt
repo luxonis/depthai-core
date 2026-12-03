@@ -622,6 +622,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
+dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
+target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
+target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
@@ -764,6 +770,8 @@ endif()
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     dai_add_test(planar_stitching_node_test src/onhost_tests/pipeline/node/planar_stitching_node_test.cpp)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
+    dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
+    dai_set_test_labels(fixed_blender_test onhost ci)
 endif()
 
 # Remote connection tests
@@ -1138,7 +1146,16 @@ dai_add_test(bridge_large_messages src/ondevice_tests/bridge_large_messages.cpp)
 dai_set_test_labels(bridge_large_messages ondevice rvc4 rvc4ffc rvc4rgb ci)
 # ImageAlign test
 dai_add_test(image_align_node_test src/ondevice_tests/image_align_node_test.cpp)
+target_include_directories(image_align_node_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 dai_set_test_labels(image_align_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
+# Serialization and depth-helper cases need no OpenCV; host pipeline runs and the fused CPU helpers do.
+set(image_align_host_test_filter "ImageAlign axial depth*,ImageAlign backend preferences*")
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    string(PREPEND image_align_host_test_filter
+           "ImageAlign synthetic depth comparison across host backend preferences,ImageAlign synthetic 3D point projections on host,Align synthetic 3D point projections on host,ImageAlign refreshes stride and static-depth caches on host,Align rebuilds depth maps after a non-frame message changes the transformation on host,Fused ImageAlign*,")
+endif()
+add_test(NAME image_align_host_test COMMAND image_align_node_test "${image_align_host_test_filter}")
+set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRONMENT "${test_env}")
 
 # MDK hardware warp regression tests (camera-independent synthetic frames)
 dai_add_test(warp_node_test src/ondevice_tests/warp_node_test.cpp)
@@ -1212,6 +1229,7 @@ set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
+    target_include_directories(object_tracker_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     dai_set_test_labels(object_tracker_host_test onhost ci)
 endif()
 if(DEPTHAI_FETCH_ARTIFACTS)

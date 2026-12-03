@@ -125,16 +125,8 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
         return {false, "Failed to write to memory!"};
     }
 
-    GstClockTime frame_ts_ns = frame->getTimestampDevice().time_since_epoch().count();
-
-    if(vencFrameBaseNs == GST_CLOCK_TIME_NONE) {
-        vencFrameBaseNs = frame_ts_ns;
-    }
-
-    frame_ts_ns -= vencFrameBaseNs;
-
     auto buffer = *bufferPtr;
-    buffer->pts = frame_ts_ns;
+    buffer->pts = GST_CLOCK_TIME_NONE;
     buffer->dts = GST_CLOCK_TIME_NONE;
     buffer->offset_end = GST_CLOCK_TIME_NONE;
     buffer->offset = GST_CLOCK_TIME_NONE;
