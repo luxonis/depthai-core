@@ -402,9 +402,16 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         } break;
 
         case Type::YUV422i: {
-            CV_Assert(mat.channels() == 3 && mat.cols % 2 == 0);
+            CV_Assert(mat.cols % 2 == 0);
             fb.stride = mat.cols * 2;
             fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
+            if(mat.channels() == 2) {
+                // Already packed YUYV (the layout getFrame() returns): copy the bytes as they are
+                CV_Assert(mat.depth() == CV_8U);
+                setFrame(mat);
+                break;
+            }
+            CV_Assert(mat.channels() == 3);
             const cv::Mat input = convertInputDepth(CV_8U);
             std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
             for(int y = 0; y < input.rows; ++y) {
