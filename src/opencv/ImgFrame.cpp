@@ -406,7 +406,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
             const cv::Mat input = convertInputDepth(CV_8U);
-            // Pack BGR into YUYV with BT.601 limited-range coefficients (inverse of COLOR_YUV2BGR_YUYV)
             std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
             for(int y = 0; y < input.rows; ++y) {
                 const auto* src = input.ptr<cv::Vec3b>(y);

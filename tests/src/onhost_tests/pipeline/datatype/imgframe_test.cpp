@@ -526,6 +526,39 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
         }
     }
 
+    SECTION("YUV422i packs BGR as YUYV") {
+        for(const auto& src : {contiguousBgr, nonContiguousBgr}) {
+            ImgFrame frame;
+            auto srcCopy = src.clone();
+            frame.setCvFrame(src, ImgFrame::Type::YUV422i).setSourceSize(cols, rows);
+            REQUIRE(matsClose(src, srcCopy, 0.0));
+            REQUIRE(frame.getType() == ImgFrame::Type::YUV422i);
+            REQUIRE(frame.getStride() == static_cast<unsigned int>(cols * 2));
+            REQUIRE(frame.getData().size() == static_cast<size_t>(cols * rows * 2));
+
+            auto raw = frame.getFrame();
+            REQUIRE(raw.type() == CV_8UC2);
+            REQUIRE(raw.cols == cols);
+            REQUIRE(raw.rows == rows);
+
+            auto restored = frame.getCvFrame();
+            REQUIRE(restored.type() == CV_8UC3);
+            REQUIRE(matsClose(restored, src.clone(), 3.0));
+        }
+
+        // White and mid-gray map to BT.601 limited-range Y with neutral chroma: Y0 U Y1 V
+        cv::Mat known(1, 4, CV_8UC3);
+        known.at<cv::Vec3b>(0, 0) = known.at<cv::Vec3b>(0, 1) = cv::Vec3b(255, 255, 255);
+        known.at<cv::Vec3b>(0, 2) = known.at<cv::Vec3b>(0, 3) = cv::Vec3b(128, 128, 128);
+        ImgFrame knownFrame;
+        knownFrame.setCvFrame(known, ImgFrame::Type::YUV422i);
+        const auto knownData = knownFrame.getData();
+        REQUIRE(std::vector<uint8_t>(knownData.begin(), knownData.end()) == std::vector<uint8_t>{235, 128, 235, 128, 126, 128, 126, 128});
+
+        REQUIRE_THROWS_AS(ImgFrame().setCvFrame(cv::Mat(2, 3, CV_8UC3, cv::Scalar::all(0)), ImgFrame::Type::YUV422i), cv::Exception);
+        REQUIRE_THROWS_AS(ImgFrame().setCvFrame(cv::Mat(2, 4, CV_8UC1, cv::Scalar::all(0)), ImgFrame::Type::YUV422i), cv::Exception);
+    }
+
     SECTION("Grayscale and raw depths") {
         auto gray8Cont = makePattern(CV_8UC1, true);
         auto gray8Roi = makePattern(CV_8UC1, false);
