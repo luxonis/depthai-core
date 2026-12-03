@@ -346,6 +346,10 @@ class StereoConfigHandlerRVC2:
         for tr in StereoConfigHandlerRVC2.trInvalidateEdgePixels:
             tr.set(value)
 
+    def trackbarSetting(settings, field, value):
+        setattr(settings, field, value)
+        StereoConfigHandlerRVC2.newConfig = True
+
     def handleKeypress(key, stereoDepthConfigInQueue):
         if key == ord("m"):
             StereoConfigHandlerRVC2.newConfig = True
@@ -405,7 +409,7 @@ class StereoConfigHandlerRVC2:
             nextAlignment = alignmentSettings[(alignmentSettings.index(currentAlignment)+1) % len(alignmentSettings)]
             print(f"Changing alignment mode to {nextAlignment.name} from {currentAlignment.name}")
             StereoConfigHandlerRVC2.config.algorithmControl.depthAlign = nextAlignment
-        elif key == ord("c"):
+        elif key == ord("c") and platform != dai.Platform.RVC2NG:
             StereoConfigHandlerRVC2.newConfig = True
             censusSettings = [dai.StereoDepthConfig.CensusTransform.KernelSize.AUTO, dai.StereoDepthConfig.CensusTransform.KernelSize.KERNEL_5x5, dai.StereoDepthConfig.CensusTransform.KernelSize.KERNEL_7x7, dai.StereoDepthConfig.CensusTransform.KernelSize.KERNEL_7x9]
             currentCensus = StereoConfigHandlerRVC2.config.censusTransform.kernelSize
@@ -423,19 +427,19 @@ class StereoConfigHandlerRVC2:
                 StereoConfigHandlerRVC2.censusMaskHandler.destroyWindow()
             print(f"Changing census transform to {nextCensus.name} from {currentCensus.name}")
             StereoConfigHandlerRVC2.config.censusTransform.kernelSize = nextCensus
-        elif key == ord("d"):
+        elif key == ord("d") and platform != dai.Platform.RVC2NG:
             StereoConfigHandlerRVC2.newConfig = True
             dispRangeSettings = [dai.StereoDepthConfig.CostMatching.DisparityWidth.DISPARITY_64, dai.StereoDepthConfig.CostMatching.DisparityWidth.DISPARITY_96]
             currentDispRange = StereoConfigHandlerRVC2.config.costMatching.disparityWidth
             nextDispRange = dispRangeSettings[(dispRangeSettings.index(currentDispRange)+1) % len(dispRangeSettings)]
             print(f"Changing disparity range to {nextDispRange.name} from {currentDispRange.name}")
             StereoConfigHandlerRVC2.config.costMatching.disparityWidth = nextDispRange
-        elif key == ord("f"):
+        elif key == ord("f") and platform != dai.Platform.RVC2NG:
             StereoConfigHandlerRVC2.newConfig = True
             StereoConfigHandlerRVC2.config.costMatching.enableCompanding = not StereoConfigHandlerRVC2.config.costMatching.enableCompanding
             state = "on" if StereoConfigHandlerRVC2.config.costMatching.enableCompanding else "off"
             print(f"Companding {state}")
-        elif key == ord("v"):
+        elif key == ord("v") and platform != dai.Platform.RVC2NG:
             StereoConfigHandlerRVC2.newConfig = True
             StereoConfigHandlerRVC2.config.censusTransform.enableMeanMode = not StereoConfigHandlerRVC2.config.censusTransform.enableMeanMode
             state = "on" if StereoConfigHandlerRVC2.config.censusTransform.enableMeanMode else "off"
@@ -478,16 +482,19 @@ class StereoConfigHandlerRVC2:
     def registerWindow(stream):
         cv2.namedWindow(stream, cv2.WINDOW_NORMAL)
 
-        StereoConfigHandlerRVC2.trConfidence.append(StereoConfigHandlerRVC2.Trackbar("Disparity confidence", stream, 0, 255, StereoConfigHandlerRVC2.config.costMatching.confidenceThreshold, StereoConfigHandlerRVC2.trackbarConfidence))
-        StereoConfigHandlerRVC2.trSigma.append(StereoConfigHandlerRVC2.Trackbar("Bilateral sigma", stream, 0, 100, StereoConfigHandlerRVC2.config.postProcessing.bilateralSigmaValue, StereoConfigHandlerRVC2.trackbarSigma))
+        # RVC2NG has no confidence, bilateral filter, linear equation or speckle range, and rejects them.
+        if platform != dai.Platform.RVC2NG:
+            StereoConfigHandlerRVC2.trConfidence.append(StereoConfigHandlerRVC2.Trackbar("Disparity confidence", stream, 0, 255, StereoConfigHandlerRVC2.config.costMatching.confidenceThreshold, StereoConfigHandlerRVC2.trackbarConfidence))
+            StereoConfigHandlerRVC2.trSigma.append(StereoConfigHandlerRVC2.Trackbar("Bilateral sigma", stream, 0, 100, StereoConfigHandlerRVC2.config.postProcessing.bilateralSigmaValue, StereoConfigHandlerRVC2.trackbarSigma))
         StereoConfigHandlerRVC2.trLrCheck.append(StereoConfigHandlerRVC2.Trackbar("LR-check threshold", stream, 0, 16, StereoConfigHandlerRVC2.config.algorithmControl.leftRightCheckThreshold, StereoConfigHandlerRVC2.trackbarLrCheckThreshold))
         StereoConfigHandlerRVC2.trFractionalBits.append(StereoConfigHandlerRVC2.Trackbar("Subpixel fractional bits", stream, 3, 5, StereoConfigHandlerRVC2.config.algorithmControl.subpixelFractionalBits, StereoConfigHandlerRVC2.trackbarFractionalBits))
         StereoConfigHandlerRVC2.trDisparityShift.append(StereoConfigHandlerRVC2.Trackbar("Disparity shift", stream, 0, 100, StereoConfigHandlerRVC2.config.algorithmControl.disparityShift, StereoConfigHandlerRVC2.trackbarDisparityShift))
         StereoConfigHandlerRVC2.trCenterAlignmentShift.append(StereoConfigHandlerRVC2.Trackbar("Center alignment shift factor", stream, 0, 100, StereoConfigHandlerRVC2.config.algorithmControl.centerAlignmentShiftFactor, StereoConfigHandlerRVC2.trackbarCenterAlignmentShift))
         StereoConfigHandlerRVC2.trInvalidateEdgePixels.append(StereoConfigHandlerRVC2.Trackbar("Invalidate edge pixels", stream, 0, 100, StereoConfigHandlerRVC2.config.algorithmControl.numInvalidateEdgePixels, StereoConfigHandlerRVC2.trackbarInvalidateEdgePixels))
-        StereoConfigHandlerRVC2.trLineqAlpha.append(StereoConfigHandlerRVC2.Trackbar("Linear equation alpha", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.alpha, StereoConfigHandlerRVC2.trackbarLineqAlpha))
-        StereoConfigHandlerRVC2.trLineqBeta.append(StereoConfigHandlerRVC2.Trackbar("Linear equation beta", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.beta, StereoConfigHandlerRVC2.trackbarLineqBeta))
-        StereoConfigHandlerRVC2.trLineqThreshold.append(StereoConfigHandlerRVC2.Trackbar("Linear equation threshold", stream, 0, 255, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.threshold, StereoConfigHandlerRVC2.trackbarLineqThreshold))
+        if platform != dai.Platform.RVC2NG:
+            StereoConfigHandlerRVC2.trLineqAlpha.append(StereoConfigHandlerRVC2.Trackbar("Linear equation alpha", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.alpha, StereoConfigHandlerRVC2.trackbarLineqAlpha))
+            StereoConfigHandlerRVC2.trLineqBeta.append(StereoConfigHandlerRVC2.Trackbar("Linear equation beta", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.beta, StereoConfigHandlerRVC2.trackbarLineqBeta))
+            StereoConfigHandlerRVC2.trLineqThreshold.append(StereoConfigHandlerRVC2.Trackbar("Linear equation threshold", stream, 0, 255, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.threshold, StereoConfigHandlerRVC2.trackbarLineqThreshold))
         StereoConfigHandlerRVC2.trCostAggregationP1.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P1", stream, 0, 500, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP1, StereoConfigHandlerRVC2.trackbarCostAggregationP1))
         StereoConfigHandlerRVC2.trCostAggregationP2.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P2", stream, 0, 500, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP2, StereoConfigHandlerRVC2.trackbarCostAggregationP2))
         StereoConfigHandlerRVC2.trTemporalAlpha.append(StereoConfigHandlerRVC2.Trackbar("Temporal filter alpha", stream, 0, 100, int(StereoConfigHandlerRVC2.config.postProcessing.temporalFilter.alpha*100), StereoConfigHandlerRVC2.trackbarTemporalFilterAlpha))
@@ -498,15 +505,29 @@ class StereoConfigHandlerRVC2:
         StereoConfigHandlerRVC2.trSpatialNumIterations.append(StereoConfigHandlerRVC2.Trackbar("Spatial filter number of iterations", stream, 0, 4, StereoConfigHandlerRVC2.config.postProcessing.spatialFilter.numIterations, StereoConfigHandlerRVC2.trackbarSpatialFilterNumIterations))
         StereoConfigHandlerRVC2.trThresholdMinRange.append(StereoConfigHandlerRVC2.Trackbar("Threshold filter min range", stream, 0, 65, StereoConfigHandlerRVC2.config.postProcessing.thresholdFilter.minRange, StereoConfigHandlerRVC2.trackbarThresholdMinRange))
         StereoConfigHandlerRVC2.trThresholdMaxRange.append(StereoConfigHandlerRVC2.Trackbar("Threshold filter max range", stream, 0, 65, StereoConfigHandlerRVC2.config.postProcessing.thresholdFilter.maxRange, StereoConfigHandlerRVC2.trackbarThresholdMaxRange))
-        StereoConfigHandlerRVC2.trSpeckleRange.append(StereoConfigHandlerRVC2.Trackbar("Speckle filter range", stream, 0, 240, StereoConfigHandlerRVC2.config.postProcessing.speckleFilter.speckleRange, StereoConfigHandlerRVC2.trackbarSpeckleRange))
+        if platform != dai.Platform.RVC2NG:
+            StereoConfigHandlerRVC2.trSpeckleRange.append(StereoConfigHandlerRVC2.Trackbar("Speckle filter range", stream, 0, 240, StereoConfigHandlerRVC2.config.postProcessing.speckleFilter.speckleRange, StereoConfigHandlerRVC2.trackbarSpeckleRange))
         StereoConfigHandlerRVC2.trDecimationFactor.append(StereoConfigHandlerRVC2.Trackbar("Decimation factor", stream, 1, 4, StereoConfigHandlerRVC2.config.postProcessing.decimationFilter.decimationFactor, StereoConfigHandlerRVC2.trackbarDecimationFactor))
+        if platform == dai.Platform.RVC2NG:
+            # RVC2NG's matcher filters, and the difference threshold its speckle filter takes in place of a range.
+            config = StereoConfigHandlerRVC2.config
+            for name, settings, field, minValue, maxValue in [("Texture threshold", config.matcherFilters, "textureThreshold", 0, 255),
+                                                              ("Uniqueness ratio", config.matcherFilters, "uniquenessRatio", 0, 511),
+                                                              ("Consistency check threshold", config.matcherFilters, "consistencyCheckThreshold", 0, 255),
+                                                              ("Speckle filter intensity", config.matcherFilters, "speckleFilterIntensity", 1, 9),
+                                                              ("Speckle filter difference threshold", config.postProcessing.speckleFilter, "differenceThreshold", 0, 15)]:
+                cv2.createTrackbar(name, stream, getattr(settings, field), maxValue,
+                                   lambda value, settings=settings, field=field: StereoConfigHandlerRVC2.trackbarSetting(settings, field, value))
+                cv2.setTrackbarMin(name, stream, minValue)
 
     def __init__(self, config):
         print("Control median filter using the 'm' key.")
-        print("Control census transform kernel size using the 'c' key.")
-        print("Control disparity search range using the 'd' key.")
-        print("Control disparity companding using the 'f' key.")
-        print("Control census transform mean mode using the 'v' key.")
+        # RVC2NG's matcher has no census transform, search range or companding settings.
+        if platform != dai.Platform.RVC2NG:
+            print("Control census transform kernel size using the 'c' key.")
+            print("Control disparity search range using the 'd' key.")
+            print("Control disparity companding using the 'f' key.")
+            print("Control census transform mean mode using the 'v' key.")
         print("Control depth alignment using the 'a' key.")
         print("Control decimation algorithm using the 'a' key.")
         print("Control temporal persistency mode using the 'r' key.")
@@ -530,7 +551,7 @@ class StereoConfigHandlerRVC2:
                 censusMask = censusDefaultMask[StereoConfigHandlerRVC2.config.censusTransform.kernelSize]
             StereoConfigHandlerRVC2.censusMaskHandler = StereoConfigHandlerRVC2.CensusMaskHandler("Census mask", censusGrid)
             StereoConfigHandlerRVC2.censusMaskHandler.setMask(censusMask)
-        else:
+        elif platform != dai.Platform.RVC2NG:
             print("Census mask config is not available in AUTO Census kernel mode. Change using the 'c' key")
 class StereoConfigHandlerRVC4:
 
@@ -1017,136 +1038,6 @@ class StereoConfigHandlerRVC4:
         StereoConfigHandlerRVC4.config = config
 
 
-class StereoConfigHandlerRVC2NG:
-    """Controls for exactly the settings RVC2NG runs, in its ranges. RVC2NG rejects a config that changes any other
-    setting, and this example sends its whole config on every change, so the others have no control here."""
-
-    config = None
-    newConfig = False
-    window = None
-
-    # Trackbar, the config fields it sets, its range, and the config value of one step.
-    sliders = [
-        ("LR-check threshold", ["algorithmControl.leftRightCheckThreshold"], 0, 255, 1),
-        ("Subpixel fractional bits", ["algorithmControl.subpixelFractionalBits"], 3, 5, 1),
-        ("Disparity shift", ["algorithmControl.disparityShift"], 0, 255, 1),
-        ("Center alignment shift factor", ["algorithmControl.centerAlignmentShiftFactor"], 0, 100, 0.01),
-        ("Invalidate edge pixels", ["algorithmControl.numInvalidateEdgePixels"], 0, 100, 1),
-        # One P1 and one P2 for both directions, with P1 < P2.
-        ("Cost aggregation P1", ["costAggregation.horizontalPenaltyCostP1", "costAggregation.verticalPenaltyCostP1"], 0, 254, 1),
-        ("Cost aggregation P2", ["costAggregation.horizontalPenaltyCostP2", "costAggregation.verticalPenaltyCostP2"], 1, 255, 1),
-        ("Speckle filter difference threshold", ["postProcessing.speckleFilter.differenceThreshold"], 0, 15, 1),
-        ("Temporal filter alpha", ["postProcessing.temporalFilter.alpha"], 0, 100, 0.01),
-        ("Temporal filter delta", ["postProcessing.temporalFilter.delta"], 0, 100, 1),
-        ("Spatial filter alpha", ["postProcessing.spatialFilter.alpha"], 0, 100, 0.01),
-        ("Spatial filter delta", ["postProcessing.spatialFilter.delta"], 0, 100, 1),
-        ("Spatial filter hole filling radius", ["postProcessing.spatialFilter.holeFillingRadius"], 0, 16, 1),
-        ("Spatial filter number of iterations", ["postProcessing.spatialFilter.numIterations"], 0, 4, 1),
-        ("Threshold filter min range", ["postProcessing.thresholdFilter.minRange"], 0, 65, 1000),
-        ("Threshold filter max range", ["postProcessing.thresholdFilter.maxRange"], 0, 65, 1000),
-        ("Decimation factor", ["postProcessing.decimationFilter.decimationFactor"], 1, 4, 1),
-    ]
-
-    # Key, what it changes, the config field, and the values it steps through. A 7x7 median runs as 5x5, so it has no
-    # entry.
-    keys = {
-        "m": ("median filter", "postProcessing.median", [dai.MedianFilter.MEDIAN_OFF, dai.MedianFilter.KERNEL_3x3, dai.MedianFilter.KERNEL_5x5]),
-        "w": ("spatial filter", "postProcessing.spatialFilter.enable", [False, True]),
-        "t": ("temporal filter", "postProcessing.temporalFilter.enable", [False, True]),
-        "r": ("temporal persistency", "postProcessing.temporalFilter.persistencyMode",
-              list(dai.StereoDepthConfig.PostProcessing.TemporalFilter.PersistencyMode.__members__.values())),
-        "s": ("speckle filter", "postProcessing.speckleFilter.enable", [False, True]),
-        "n": ("decimation mode", "postProcessing.decimationFilter.decimationMode",
-              list(dai.StereoDepthConfig.PostProcessing.DecimationFilter.DecimationMode.__members__.values())),
-        "a": ("depth alignment", "algorithmControl.depthAlign",
-              [dai.StereoDepthConfig.AlgorithmControl.DepthAlign.RECTIFIED_RIGHT,
-               dai.StereoDepthConfig.AlgorithmControl.DepthAlign.RECTIFIED_LEFT,
-               dai.StereoDepthConfig.AlgorithmControl.DepthAlign.CENTER]),
-        "1": ("left-right check", "algorithmControl.enableLeftRightCheck", [False, True]),
-        "2": ("subpixel", "algorithmControl.enableSubpixel", [False, True]),
-        "3": ("extended disparity", "algorithmControl.enableExtended", [False, True]),
-    }
-
-    def get(field):
-        value = StereoConfigHandlerRVC2NG.config
-        for name in field.split("."):
-            value = getattr(value, name)
-        return value
-
-    def set(field, value):
-        *parents, name = field.split(".")
-        owner = StereoConfigHandlerRVC2NG.config
-        for parent in parents:
-            owner = getattr(owner, parent)
-        setattr(owner, name, value)
-        StereoConfigHandlerRVC2NG.newConfig = True
-
-    def position(slider):
-        name, fields, low, high, step = slider
-        return min(max(round(StereoConfigHandlerRVC2NG.get(fields[0]) / step), low), high)
-
-    def setTrackbar(name, position):
-        cv2.setTrackbarPos(name, StereoConfigHandlerRVC2NG.window, position)
-
-    def trackbarChanged(slider, position):
-        name, fields, low, high, step = slider
-        if position == StereoConfigHandlerRVC2NG.position(slider):
-            return
-        for field in fields:
-            StereoConfigHandlerRVC2NG.set(field, position * step)
-        get = StereoConfigHandlerRVC2NG.get
-        if name == "Cost aggregation P1" and position >= get("costAggregation.horizontalPenaltyCostP2"):
-            StereoConfigHandlerRVC2NG.setTrackbar("Cost aggregation P2", position + 1)
-        if name == "Cost aggregation P2" and position <= get("costAggregation.horizontalPenaltyCostP1"):
-            StereoConfigHandlerRVC2NG.setTrackbar("Cost aggregation P1", position - 1)
-        # RVC2NG does not combine extended disparity with a disparity shift.
-        if name == "Disparity shift" and position > 0 and get("algorithmControl.enableExtended"):
-            print("Extended disparity off, as it does not combine with a disparity shift")
-            StereoConfigHandlerRVC2NG.set("algorithmControl.enableExtended", False)
-
-    def handleKeypress(key, stereoDepthConfigInQueue):
-        if key >= 0 and chr(key & 0xFF) in StereoConfigHandlerRVC2NG.keys:
-            what, field, values = StereoConfigHandlerRVC2NG.keys[chr(key & 0xFF)]
-            current = StereoConfigHandlerRVC2NG.get(field)
-            value = values[(values.index(current) + 1) % len(values) if current in values else 0]
-            print(f"Changing {what} to {getattr(value, 'name', value)} from {getattr(current, 'name', current)}")
-            StereoConfigHandlerRVC2NG.set(field, value)
-            if field == "algorithmControl.enableExtended" and value and StereoConfigHandlerRVC2NG.get("algorithmControl.disparityShift"):
-                print("Disparity shift 0, as it does not combine with extended disparity")
-                StereoConfigHandlerRVC2NG.setTrackbar("Disparity shift", 0)
-        StereoConfigHandlerRVC2NG.sendConfig(stereoDepthConfigInQueue)
-
-    def sendConfig(stereoDepthConfigInQueue):
-        if StereoConfigHandlerRVC2NG.newConfig:
-            StereoConfigHandlerRVC2NG.newConfig = False
-            stereoDepthConfigInQueue.send(StereoConfigHandlerRVC2NG.config)
-
-    def registerWindow(stream):
-        StereoConfigHandlerRVC2NG.window = stream
-        cv2.namedWindow(stream, cv2.WINDOW_NORMAL)
-        for slider in StereoConfigHandlerRVC2NG.sliders:
-            name, fields, low, high, step = slider
-            cv2.createTrackbar(name, stream, StereoConfigHandlerRVC2NG.position(slider), high,
-                               lambda position, slider=slider: StereoConfigHandlerRVC2NG.trackbarChanged(slider, position))
-            cv2.setTrackbarMin(name, stream, low)
-
-    def __init__(self, config):
-        for key, (what, field, values) in StereoConfigHandlerRVC2NG.keys.items():
-            print(f"Control {what} using the '{key}' key.")
-        if evaluation_mode:
-            print("Switch between images using '[' and ']' keys.")
-        StereoConfigHandlerRVC2NG.config = config
-        # Core's default penalties, 250 and 500, are outside RVC2NG's range and select its matcher's own, 24 and 96.
-        # The sliders start from those, and so does the config, which matches the same.
-        defaults = dai.StereoDepthConfig().costAggregation
-        if config.costAggregation.horizontalPenaltyCostP2 == defaults.horizontalPenaltyCostP2:
-            config.costAggregation.horizontalPenaltyCostP1 = config.costAggregation.verticalPenaltyCostP1 = 24
-            config.costAggregation.horizontalPenaltyCostP2 = config.costAggregation.verticalPenaltyCostP2 = 96
-        # CENTER alignment shifts by half the disparity while the factor is unset.
-        if config.algorithmControl.centerAlignmentShiftFactor is None:
-            config.algorithmControl.centerAlignmentShiftFactor = 0.5
-
-
 # StereoDepth initial config options.
 outDepth = True  # Disparity by default
 outConfidenceMap = False  # Output disparity confidence map
@@ -1219,6 +1110,10 @@ if platform != dai.Platform.RVC2NG:
     stereo.initialConfig.costMatching.disparityWidth = dai.StereoDepthConfig.CostMatching.DisparityWidth.DISPARITY_64
 
     stereo.initialConfig.setConfidenceThreshold(127)
+else:
+    # Core's default penalties select the matcher's own, 24 and 96, which the P1 and P2 sliders start from.
+    stereo.initialConfig.costAggregation.horizontalPenaltyCostP1 = stereo.initialConfig.costAggregation.verticalPenaltyCostP1 = 24
+    stereo.initialConfig.costAggregation.horizontalPenaltyCostP2 = stereo.initialConfig.costAggregation.verticalPenaltyCostP2 = 96
 stereo.initialConfig.setLeftRightCheckThreshold(4)
 
 # Switching depthAlign mode at runtime is not supported while aligning to a specific camera is enabled
@@ -1235,8 +1130,6 @@ if platform == dai.Platform.RVC2:
 elif platform == dai.Platform.RVC4:
     StereoConfigHandler = StereoConfigHandlerRVC4
     currentConfig.confidenceMetrics = stereo.initialConfig.confidenceMetrics
-elif platform == dai.Platform.RVC2NG:
-    StereoConfigHandler = StereoConfigHandlerRVC2NG
 else:
     StereoConfigHandler = StereoConfigHandlerRVC2
 
