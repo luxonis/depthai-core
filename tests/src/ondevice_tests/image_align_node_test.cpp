@@ -143,21 +143,11 @@ XLinkPlatform_t availableDevicePlatform() {
     return deviceInfo.platform;
 }
 
-std::vector<dai::Backend> backendPreferences(bool hardwarePathOnly) {
-    if(hardwarePathOnly) return {dai::Backend::AUTO};
-    return {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW};
-}
-
 template <typename AlignNode = dai::node::ImageAlign>
 std::shared_ptr<dai::ImgFrame> alignSyntheticFrame(bool runOnHost,
                                                    const std::shared_ptr<dai::ImgFrame>& input,
                                                    const std::shared_ptr<dai::ImgFrame>& image,
                                                    dai::Backend backend = dai::Backend::AUTO) {
-    if constexpr(std::is_same_v<AlignNode, dai::node::Align>) {
-        if(!runOnHost && availableDevicePlatform() == X_LINK_MYRIAD_X) {
-            SKIP("Align has no RVC2 firmware implementation");
-        }
-    }
     dai::Pipeline pipeline(!runOnHost);
     auto align = pipeline.create<AlignNode>();
     if constexpr(std::is_same_v<AlignNode, dai::node::ImageAlign>) align->setBackend(backend);
@@ -292,7 +282,10 @@ TEST_CASE("ImageAlign synthetic 3D point projections on host") {
     for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
 }
 TEST_CASE("ImageAlign synthetic 3D point projections on device") {
-    for(auto backend : backendPreferences(availableDevicePlatform() == X_LINK_MYRIAD_X)) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
+    requireProjectedDepthPoints<dai::node::ImageAlign>(false, dai::Backend::AUTO);
+}
+TEST_CASE("ImageAlign synthetic 3D point projections on device per backend preference", "[.rvc4]") {
+    for(auto backend : {dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
 }
 TEST_CASE("Align synthetic 3D point projections on host") {
     requireProjectedDepthPoints<dai::node::Align>(true);
@@ -362,17 +355,14 @@ void requireAlignRebuildsAfterNonFrameMessage(bool runOnHost) {
 TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on host") {
     requireAlignRebuildsAfterNonFrameMessage(true);
 }
-TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on device") {
+TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on device", "[.rvc4]") {
     requireAlignRebuildsAfterNonFrameMessage(false);
 }
-TEST_CASE("Align synthetic 3D point projections on device") {
+TEST_CASE("Align synthetic 3D point projections on device", "[.rvc4]") {
     requireProjectedDepthPoints<dai::node::Align>(false);
 }
 
-TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
-    if(availableDevicePlatform() == X_LINK_MYRIAD_X) {
-        SKIP("Align has no RVC2 firmware implementation");
-    }
+TEST_CASE("ImageAlign and Align keep independent depth caches on device", "[.rvc4]") {
     dai::Pipeline pipeline;
     auto imageAlign = pipeline.create<dai::node::ImageAlign>();
     auto align = pipeline.create<dai::node::Align>();
@@ -672,10 +662,10 @@ std::vector<SyntheticAlignmentFrame> runSyntheticBackendSequence(bool runOnHost,
     return result;
 }
 
-void requireSyntheticBackendParity(bool runOnHost) {
+void requireSyntheticBackendParity(bool runOnHost, const std::vector<dai::Backend>& backends) {
     const bool rvc2 = !runOnHost && availableDevicePlatform() == X_LINK_MYRIAD_X;
     const auto reference = runSyntheticBackendSequence(true, dai::Backend::CPU, rvc2);
-    for(auto backend : backendPreferences(rvc2)) {
+    for(auto backend : backends) {
         CAPTURE(runOnHost, backend);
         const auto actual = runSyntheticBackendSequence(runOnHost, backend, rvc2);
         REQUIRE(actual.size() == reference.size());
@@ -697,12 +687,16 @@ void requireSyntheticBackendParity(bool runOnHost) {
 }  // namespace
 
 TEST_CASE("Test ImageAlign synthetic depth to image host device parity") {
-    requireSyntheticBackendParity(false);
+    requireSyntheticBackendParity(false, {dai::Backend::AUTO});
+}
+
+TEST_CASE("Test ImageAlign synthetic depth to image host device parity per backend preference", "[.rvc4]") {
+    requireSyntheticBackendParity(false, {dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW});
 }
 
 TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences") {
     SECTION("Backend parity") {
-        requireSyntheticBackendParity(true);
+        requireSyntheticBackendParity(true, {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW});
     }
     SECTION("Rounded occlusion winners use the output ray") {
         constexpr int width = 320, height = 240, stride = (width + 8) * 2;
@@ -746,8 +740,7 @@ TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences
     }
 }
 
-TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
-    if(availableDevicePlatform() != X_LINK_MYRIAD_X) SKIP("RVC2-only backend handling");
+TEST_CASE("ImageAlign starts with every device backend preference") {
     for(auto backend : {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU}) {
         CAPTURE(backend);
         dai::Pipeline pipeline;
@@ -756,7 +749,6 @@ TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
         align->input.createInputQueue();
         align->inputAlignTo.createInputQueue();
         align->outputAligned.createOutputQueue();
-        // RVC2 always uses the hardware path; CPU/GPU only log an ImageManip-style warning instead of failing start.
         REQUIRE_NOTHROW(pipeline.start());
         REQUIRE(align->getBackend() == backend);
         pipeline.stop();
@@ -1336,9 +1328,6 @@ void runImageAlignNv12ChromaTest(bool runOnHost) {
 }
 }  // namespace
 
-TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
-    if(availableDevicePlatform() != X_LINK_RVC4) {
-        SKIP("ImageAlign aligns NV12 frames only on RVC4");
-    }
+TEST_CASE("Test ImageAlign keeps NV12 chroma on device", "[.rvc4]") {
     runImageAlignNv12ChromaTest(false);
 }
