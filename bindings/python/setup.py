@@ -341,9 +341,7 @@ class CMakeBuild(build_ext):
         if ("free-threading build" in sys.version):
             cmake_args += ["-DDEPTHAI_PYTHON_GIL_FREE=ON"]
         if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
-            # Only the dependencies: no RVC4 firmware package needed. CMake reads the option after the vcpkg install,
-            # so the package ABIs are the same as in the wheel build.
-            cmake_args += ['-DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF']
+            cmake_args += ['-DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF']  # Read after the vcpkg install: the package ABIs do not change
 
         if not os.path.exists(self.build_temp):
             os.makedirs(self.build_temp)
