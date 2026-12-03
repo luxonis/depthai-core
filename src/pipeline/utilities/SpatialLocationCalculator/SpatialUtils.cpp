@@ -17,6 +17,7 @@
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/SpatialKeypoint.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "pipeline/datatype/SpatialImgDetections.hpp"
 
 namespace dai {
@@ -118,16 +119,9 @@ float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
     return z;
 }
 
-dai::Point3f calculateSpatialCoordinates(float z, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, dai::Point2f center) {
-    float fx = intrinsicMatrix[0][0];
-    float fy = intrinsicMatrix[1][1];
-    float cx = intrinsicMatrix[0][2];
-    float cy = intrinsicMatrix[1][2];
-
-    float x = (center.x - cx) * z / fx;
-    float y = (center.y - cy) * z / fy;
-
-    return dai::Point3f(x, y, z);
+dai::Point3f calculateSpatialCoordinates(float z, const dai::ImgTransformation& transformation, dai::Point2f center) {
+    const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x, center.y, 1.0f});
+    return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);  // Full inverse: a turned or sheared image has more than fx, fy, cx and cy
 }
 
 static inline dai::Point2f clampPoint(dai::Point2f point, int width, int height) {
@@ -252,17 +246,19 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
 
         SpatialLocations spatialData = {};
         spatialData.depthAverage = depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::AVERAGE);
-        spatialData.depthMin = depthStats.min;
-        spatialData.depthMax = depthStats.max;
+        spatialData.depthMin = static_cast<std::uint16_t>(depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::MIN));
+        spatialData.depthMax = static_cast<std::uint16_t>(depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::MAX));
         spatialData.config = cfg;
         spatialData.depthAveragePixelCount = depthStats.counter;
 
         float z = depthStats.calculateDepth(calcAlgo);
+        if(calcAlgo == SpatialLocationCalculatorAlgorithm::MEDIAN) spatialData.depthMedian = z;  // Only for the selected algorithm, as the field docs say
+        if(calcAlgo == SpatialLocationCalculatorAlgorithm::MODE) spatialData.depthMode = z;
 
         float roiCx = denormRoi.x + denormRoi.width / 2.0f;
         float roiCy = denormRoi.y + denormRoi.height / 2.0f;
 
-        dai::Point3f spatialCoordinates = calculateSpatialCoordinates(z, depthFrame->transformation.getIntrinsicMatrix(), dai::Point2f(roiCx, roiCy));
+        dai::Point3f spatialCoordinates = calculateSpatialCoordinates(z, depthFrame->transformation, dai::Point2f(roiCx, roiCy));
         logger->trace("Calculated spatial coordinates: {} {} {}", spatialCoordinates.x, spatialCoordinates.y, spatialCoordinates.z);
 
         spatialData.spatialCoordinates = spatialCoordinates;
@@ -333,13 +329,11 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
         assert(maskSpan.size() == static_cast<size_t>(segMaskWidth * segMaskHeight));  // should never happen
     }
 
-    auto usePixelSeg = [&](int x, int y) -> bool {
+    auto usePixelSeg = [&](int x, int y) -> bool {  // x, y: a depth pixel
         if(maskSpan.empty()) return true;
-        dai::Point2f pt{static_cast<float>(x), static_cast<float>(y)};
-        if(!areAligned) {
-            pt = detectionsTransformation.remapPointTo(*depthTransformation, pt);
-            pt = clampPoint(pt, segMaskWidth - 1, segMaskHeight - 1);
-        }
+        dai::Point2f pt{static_cast<float>(x), static_cast<float>(y), false};
+        if(!areAligned) pt = depthTransformation->remapPointTo(detectionsTransformation, pt);  // The mask has the pixels of the detections image
+        if(!(pt.x >= 0.0f && pt.y >= 0.0f && pt.x < static_cast<float>(segMaskWidth) && pt.y < static_cast<float>(segMaskHeight))) return false;
         int maskIndex = static_cast<int>(pt.y) * segMaskWidth + static_cast<int>(pt.x);
         return maskSpan[maskIndex] == instanceIndex;
     };
@@ -350,18 +344,20 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
 
     dai::Point2f centerPoint = denormalizedRect.center;
     if(!areAligned) centerPoint = depthTransformation->remapPointTo(detectionsTransformation, centerPoint);
-    dai::Point3f spatialCoordinates =
-        calculateSpatialCoordinates(depthStats.calculateDepth(calculationAlgorithm), detectionsTransformation.getIntrinsicMatrix(), centerPoint);
+    dai::Point3f spatialCoordinates = calculateSpatialCoordinates(depthStats.calculateDepth(calculationAlgorithm), detectionsTransformation, centerPoint);
 
     dai::SpatialImgDetection spatialDetection = createSpatialDetection(detection, spatialCoordinates, detectionsTransformation);
 
     if(config.calculateSpatialKeypoints) {  // keypoint depths
         std::vector<dai::SpatialKeypoint> spatialKeypoints;
         for(auto kp : detection.getKeypoints()) {
-            dai::Point2f mappedKp = dai::Point2f{kp.imageCoordinates.x, kp.imageCoordinates.y};
+            const dai::Point2f kpInDetections{kp.imageCoordinates.x * static_cast<float>(detectionsSize.first),  // Normalized to the detections image
+                                              kp.imageCoordinates.y * static_cast<float>(detectionsSize.second),
+                                              false};
+            const dai::Point2f kpInDepth = areAligned ? kpInDetections : detectionsTransformation.remapPointTo(*depthTransformation, kpInDetections);
 
-            float kpx = mappedKp.x * depthWidth;
-            float kpy = mappedKp.y * depthHeight;
+            float kpx = kpInDepth.x;
+            float kpy = kpInDepth.y;
             dai::RotatedRect keypointRect{
                 dai::Point2f{kpx, kpy, false},
                 dai::Size2f{static_cast<float>(keypointRadius * 2), static_cast<float>(keypointRadius * 2), false},
@@ -377,9 +373,7 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
             populateDepthStats(kpDepthStats, keypointRect, 1, depthWidth, depthFrame, useKpPixel);
 
             float kpz = kpDepthStats.calculateDepth(calculationAlgorithm);
-            dai::Point2f kpCenter{kpx, kpy};
-            if(!areAligned) kpCenter = depthTransformation->remapPointTo(detectionsTransformation, kpCenter);
-            dai::Point3f spatialCoordinates = calculateSpatialCoordinates(kpz, detectionsTransformation.getIntrinsicMatrix(), kpCenter);
+            dai::Point3f spatialCoordinates = calculateSpatialCoordinates(kpz, detectionsTransformation, kpInDetections);
 
             spatialKeypoints.push_back(createSpatialKeypoint(kp, spatialCoordinates));
         }
