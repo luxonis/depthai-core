@@ -1,12 +1,63 @@
 #pragma once
 
+#include <tbb/task_arena.h>
+
+#include <cstdint>
+#include <string>
+
 #include "depthai/pipeline/node/Rectification.hpp"
+#include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/RectificationRemapFrame.hpp"
+#include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
+#include "utilities/AcceleratorMemory.hpp"
 
 namespace dai {
 namespace gate {
 
 class Rectification : public dai::node::Rectification {
+    class WarpState {
+       public:
+        ~WarpState();
+        int wait();
+        void reset();
+        static bool supports(const RemapFrame& frame);
+        bool matches(const RemapFrame& frame) const;
+        bool prepare(const RemapFrame& frame, size_t inputIndex);
+        std::shared_ptr<ImgFrame> prepareBuffers(const RemapFrame& frame, size_t inputIndex);
+        void runAsync(const RemapFrame& frame, const std::shared_ptr<ImgFrame>& input, size_t inputIndex);
+
+       private:
+        std::unique_ptr<WarpDispatcher> warp;
+        std::shared_ptr<ImgFrame> outputInFlight;
+        std::array<std::shared_ptr<Pool<ImgFrame>>, 2> outputPools;
+        std::array<std::shared_ptr<AcceleratorMemory>, 2> inputStaging;
+        uint32_t width = 0, height = 0;  // Input and output size of the initialized warp
+        bool pending = false;
+        std::array<bool, 2> meshesLoaded{};
+    };
+
+    WarpState warp;
+    bool hardwareUnavailable = false;
+    static constexpr uint64_t CPU_ALL_THREADS_PIXELS = 2'000'000;
+    tbb::task_arena cpuArena{4};
+
+    template <typename Function>
+    void runOnCpu(uint64_t pixels, Function&& function) {
+        if(pixels > CPU_ALL_THREADS_PIXELS) {
+            function();
+        } else {
+            cpuArena.execute(function);
+        }
+    }
+    static bool hardwareSupportsPair(const RemapFrame& left, const RemapFrame& right);
+    void markHardwareUnavailable(const std::string& reason);
+
+    void remapPairCpu(const RemapFrame& left, const RemapFrame& right, bool mapsChanged);
+    void remapPairHardware(const RemapFrame& left, const RemapFrame& right);
+    bool tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right, bool cpuForUnsupportedFrames);
+    void remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) override;
+
    public:
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
 
@@ -17,7 +68,6 @@ class Rectification : public dai::node::Rectification {
         return true;
     }
 };
-
 
 }  // namespace gate
 }  // namespace dai

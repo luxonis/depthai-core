@@ -30,6 +30,7 @@ class WarpDispatcher {
     uint32_t Close();
 
     uint32_t getMinOutImgSize() const;  // Minimum output frame buffer size in bytes; valid after Init
+    uint32_t getMinInImgSize() const;   // Minimum size of a copied input frame buffer in bytes; valid after Init
 
     void SetWarpMesh(std::vector<double>& rawGridX, std::vector<double>& rawGridY, size_t inputIndex = 0);
     void SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex = 0);
