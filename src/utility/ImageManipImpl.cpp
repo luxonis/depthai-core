@@ -2156,7 +2156,12 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
 namespace {
 /// Single channel (GRAY8 / RAW8) -> YUV: the input is the luma plane and the chroma is neutral (128). Full range, so that
 /// the conversion back to single channel gives the input back. Row by row: the strides of input and output generally differ.
-void singleChannelToYuv(const uint8_t* src, const FrameSpecs& srcSpecs, uint8_t* dst, const FrameSpecs& dstSpecs, bool interleavedChroma) {
+/// Returns false, without writing, if the source view (srcSize bytes) is shorter than the luma rows that are read.
+bool singleChannelToYuv(const uint8_t* src, size_t srcSize, const FrameSpecs& srcSpecs, uint8_t* dst, const FrameSpecs& dstSpecs, bool interleavedChroma) {
+    if(dstSpecs.height > 0) {
+        const size_t lastRowEnd = static_cast<size_t>(srcSpecs.p1Offset) + static_cast<size_t>(dstSpecs.height - 1) * srcSpecs.p1Stride + dstSpecs.width;
+        if(srcSize < lastRowEnd) return false;
+    }
     for(uint32_t y = 0; y < dstSpecs.height; ++y) {
         std::memcpy(dst + dstSpecs.p1Offset + y * dstSpecs.p1Stride, src + srcSpecs.p1Offset + y * srcSpecs.p1Stride, dstSpecs.width);
     }
@@ -2171,6 +2176,7 @@ void singleChannelToYuv(const uint8_t* src, const FrameSpecs& srcSpecs, uint8_t*
             std::memset(dst + dstSpecs.p3Offset + y * dstSpecs.p3Stride, 128, dstSpecs.width / 2);
         }
     }
+    return true;
 }
 }  // namespace
 
@@ -2394,8 +2400,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
         }
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8:
-            singleChannelToYuv(src, srcSpecs, outputFrame->getOffsetData().data(), dstSpecs, true);
-            done = true;
+            done = singleChannelToYuv(src, inputSize, srcSpecs, outputFrame->getOffsetData().data(), dstSpecs, true);
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:
@@ -2673,8 +2678,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
             break;
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8:
-            singleChannelToYuv(src, srcSpecs, outputFrame->getOffsetData().data(), dstSpecs, false);
-            done = true;
+            done = singleChannelToYuv(src, inputSize, srcSpecs, outputFrame->getOffsetData().data(), dstSpecs, false);
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:

@@ -108,6 +108,29 @@ TEST_CASE("ImageManip converts single channel images to full range YUV", "[Image
     CHECK(chromaMismatches == 0);
 }
 
+TEST_CASE("ImageManip rejects a single channel source view shorter than its rows", "[ImageManip][ColorConversion]") {
+    const auto target = GENERATE(ImgFrame::Type::NV12, ImgFrame::Type::YUV420p);
+    CAPTURE(target);
+    // 80 byte stride: the last row ends at 47 * 80 + 64. ImageManipOperations::apply() rejects such a view before the
+    // conversion, so call the conversion directly.
+    constexpr size_t required = 47 * 80 + 64;
+    const auto full = makePacked(ImgFrame::Type::GRAY8, 64, 48, pattern, 80);
+    const auto dstSpecs = getDstFrameSpecs(64, 48, target);
+    ColorChangeH conversion;
+    conversion.build(full.specs, dstSpecs, ImgFrame::Type::GRAY8, target);
+    auto dst = std::make_shared<_ImageManipMemory>(getFrameSize(target, dstSpecs));
+
+    // Exactly the bytes that are read: still converted
+    auto exact = std::make_shared<_ImageManipMemory>(required);
+    std::copy(full.bytes(), full.bytes() + required, exact->getOffsetData().data());
+    CHECK(conversion.apply(exact, dst));
+
+    // One byte short: the conversion fails instead of reading past the view
+    auto truncated = std::make_shared<_ImageManipMemory>(required - 1);
+    std::copy(full.bytes(), full.bytes() + required - 1, truncated->getOffsetData().data());
+    CHECK_FALSE(conversion.apply(truncated, dst));
+}
+
 TEST_CASE("ImageManip reports unsupported conversions instead of producing a frame", "[ImageManip][ColorConversion]") {
     const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
     ImageManipConfig convert;
