@@ -126,12 +126,14 @@ uint32_t toDeviceFormat(ImgFrame::Type type) {
 
 uint32_t toDeviceInterpolation(Interpolation interpolation) {
     switch(interpolation) {
+        case Interpolation::AUTO:
         case Interpolation::BILINEAR:
             return DAI_INTERPOLATION_BILINEAR;
         case Interpolation::BICUBIC:
             return DAI_INTERPOLATION_BICUBIC;
         default:
-            throw std::runtime_error("Unsupported interpolation type: " + std::to_string(static_cast<int>(interpolation)));
+            throw std::runtime_error("Unsupported interpolation " + std::to_string(static_cast<int>(interpolation))
+                                     + ": RVC4 supports AUTO, BILINEAR and BICUBIC");
     }
 }
 

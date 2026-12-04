@@ -1162,6 +1162,8 @@ set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRON
 # MDK hardware warp regression tests (camera-independent synthetic frames)
 dai_add_test(warp_node_test src/ondevice_tests/warp_node_test.cpp)
 dai_set_test_labels(warp_node_test ondevice rvc2_all ci noreplayci)
+dai_add_test(warp_node_interpolation_test src/ondevice_tests/warp_node_interpolation_test.cpp)
+dai_set_test_labels(warp_node_interpolation_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # Align test
 dai_add_test(align_node_test src/ondevice_tests/align_node_test.cpp)
