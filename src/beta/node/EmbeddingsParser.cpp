@@ -92,7 +92,7 @@ void EmbeddingsParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an EmbeddingsParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Embeddings head should have only one output layer, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Embeddings head should have only one output layer, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 }
 

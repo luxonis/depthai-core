@@ -97,7 +97,7 @@ void KeypointParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not a KeypointParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Only one output layer supported for KeypointParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Only one output layer supported for KeypointParser, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
     const auto& extraParams = head.metadata.extraParams;
@@ -211,8 +211,9 @@ void KeypointParser::run() {
         auto coordinates = utilities::KeypointsUtils::computeKeypoints(std::move(values), *properties.nKeypoints, properties.scaleFactor);
 
         auto message = utilities::KeypointsUtils::createKeypointsMessage(coordinates, std::nullopt, std::nullopt, properties.labelNames, properties.edges);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

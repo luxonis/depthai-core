@@ -859,6 +859,7 @@ void Depth::buildInternal() {
 #endif
             break;
         case Algorithm::TOF_STEREO_FUSION: {
+            DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             const auto& pair = *stereoPair;
             auto [left, right] = findCamerasForPair(pipeline, pair, device);
             float fps = gatherWiringInputs(device, pair, left, right, stereoOutputFps_, sizeOverride_).targetFps;
@@ -892,6 +893,7 @@ void Depth::buildInternal() {
             break;
         }
         case Algorithm::NEURAL_ASSISTED_STEREO: {
+            DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);
             add(nasBackend_);
             const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, sizeOverride_, stereoOutputFps_);
@@ -911,6 +913,7 @@ void Depth::buildInternal() {
             break;
         }
         case Algorithm::GPU_STEREO: {
+            DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             gpuStereoBackend_ = std::make_unique<Subnode<GPUStereo>>(*this, "gpuStereo");
             const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, sizeOverride_, stereoOutputFps_);
             (*gpuStereoBackend_)->setRectification(true).build(*stereo.left, *stereo.right);
@@ -926,6 +929,7 @@ void Depth::buildInternal() {
             break;
         }
         case Algorithm::NEURAL: {
+            DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             const auto model = neuralModelFromConfig(resolved_.config);
             const auto is = NeuralDepth::getInputSize(model);
             const std::pair<uint32_t, uint32_t> monoSize{static_cast<uint32_t>(is.first), static_cast<uint32_t>(is.second)};
@@ -943,6 +947,7 @@ void Depth::buildInternal() {
             break;
         }
         case Algorithm::STEREO: {
+            DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             stereoBackend_ = std::make_unique<Subnode<StereoDepth>>(*this, "stereoDepth");
             const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, sizeOverride_, stereoOutputFps_);
             validateStereoDepthResolution(stereo.resolution.first, stereo.resolution.second);
