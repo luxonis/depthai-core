@@ -178,9 +178,9 @@ void configureDepth(const std::shared_ptr<dai::node::Depth>& depth, const CliOpt
     } else if(algorithm) {
         depth->build(*algorithm, fps, size);
     } else if(fps && size) {
-        depth->build(dai::node::Depth::Algorithm::AUTO, *fps, size);
+        depth->build(dai::node::Depth::Algorithm::AUTO, fps, size);
     } else if(fps) {
-        depth->build(*fps);
+        depth->build(fps);
     } else if(size) {
         depth->build(dai::node::Depth::Algorithm::AUTO, std::nullopt, size);
     }

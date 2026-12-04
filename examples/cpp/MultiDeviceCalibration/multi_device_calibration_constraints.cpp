@@ -251,7 +251,8 @@ int main(int argc, char** argv) {
     bool hasTimedOut = false;
     auto result = resultQueue->get<dai::beta::MultiDeviceCalibrationResult>(std::chrono::minutes(3), hasTimedOut);
     if(result == nullptr) throw std::runtime_error("Calibration timed out");
-    if(!result->passed || !result->graph.has_value()) throw std::runtime_error(result->info);
+    const auto& graph = result->graph;
+    if(!result->passed || !graph.has_value()) throw std::runtime_error(result->info);
 
     const auto handler = result->getHandler();
     if(!handler.has_value() || !handler->toJsonFile(parsed->output)) {
@@ -261,7 +262,7 @@ int main(int argc, char** argv) {
     std::cout << "Calibration saved to " << parsed->output.string() << std::endl;
     std::cout << std::fixed << std::setprecision(3) << "Confidence: " << result->dataConfidence << std::endl;
     std::cout << std::defaultfloat << std::setprecision(6) << "Sampson error: " << result->sampsonError << std::endl;
-    for(const auto& edge : *result->graph) {  // meter-normalized edges towards the reference device
+    for(const auto& edge : *graph) {  // meter-normalized edges towards the reference device
         const auto& t = edge.extrinsics.translation;
         const double distanceCm = 100.0 * std::sqrt(static_cast<double>(t.x * t.x + t.y * t.y + t.z * t.z));
         std::cout << std::fixed << std::setprecision(1) << edge.fromDeviceId << "/" << dai::toString(edge.fromSocket) << " -> " << edge.extrinsics.toDeviceId

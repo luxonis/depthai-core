@@ -125,12 +125,13 @@ ImgTransformation extractTransformationFromBuffer(const std::shared_ptr<Buffer>&
     ImgTransformation transform;
     if(isTransformableDatatype(datatype)) {
         auto transformable = std::dynamic_pointer_cast<Transformable>(buffer);
-        if(!transformable || !transformable->getTransformation().has_value()) {
+        const auto inputTransformation = transformable ? transformable->getTransformation() : std::nullopt;
+        if(!inputTransformation.has_value()) {
             logger.error("Input message does not have an ImgTransformation set, cannot align it.");
             throw std::runtime_error("Missing ImgTransformation on Align input");
         }
 
-        transform = *transformable->getTransformation();
+        transform = *inputTransformation;
     } else if(datatype == DatatypeEnum::ImgFrame) {
         auto alignToImg = castInput<ImgFrame>(buffer);
         transform = alignToImg->transformation;

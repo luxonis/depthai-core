@@ -265,7 +265,7 @@ TEST_CASE("SegmentationParser argmax backends produce expected mask") {
     constexpr int kChannels = 3;
 
     const auto values = makeArgmaxTestValues();
-    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h * kWidth + w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
+    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
 
     dai::SegmentationParserConfig config;
     config.setConfidenceThreshold(0.5f);
@@ -336,7 +336,7 @@ TEST_CASE("SegmentationParser background class ignores channel 0") {
         0.9f  // (0,1)
     };
 
-    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h * kWidth + w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
+    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
 
     dai::SegmentationParserConfig config;
     config.setConfidenceThreshold(0.3f);
@@ -364,7 +364,7 @@ TEST_CASE("SegmentationParser single-channel foreground scores use an implicit 0
         -1.2f,
         0.5f  // (1,0) - (1,2)
     };
-    auto valueFn = [&](int, int h, int w) { return values[static_cast<size_t>(h * kWidth + w)]; };
+    auto valueFn = [&](int, int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; };
 
     auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP32, 1, kHeight, kWidth);
     auto nnData = createSyntheticNNData<float>(info, valueFn);
@@ -376,7 +376,7 @@ TEST_CASE("SegmentationParser single-channel foreground scores use an implicit 0
         config.setStepSize(1);
 
         const auto expected =
-            computeExpectedMaskSingleChScore(kWidth, kHeight, 0.0f, [&](int h, int w) { return values[static_cast<size_t>(h * kWidth + w)]; });
+            computeExpectedMaskSingleChScore(kWidth, kHeight, 0.0f, [&](int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; });
         auto outputs = processSegmentationFrames(config, {nnData}, false, false);
         checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
     }
@@ -387,7 +387,7 @@ TEST_CASE("SegmentationParser single-channel foreground scores use an implicit 0
         config.setStepSize(1);
 
         const auto expected = computeExpectedMaskSingleChScore(
-            kWidth, kHeight, config.getConfidenceThreshold(), [&](int h, int w) { return values[static_cast<size_t>(h * kWidth + w)]; });
+            kWidth, kHeight, config.getConfidenceThreshold(), [&](int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; });
         auto outputs = processSegmentationFrames(config, {nnData}, false, false);
         checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
     }
@@ -398,7 +398,7 @@ TEST_CASE("SegmentationParser classes-in-one-layer passes through mask") {
     constexpr int kHeight = 2;
 
     const std::vector<uint8_t> expected = {0, 1, 2, 255, 1, 0};
-    auto valueFn = [&](int, int h, int w) { return static_cast<int32_t>(expected[static_cast<size_t>(h * kWidth + w)]); };
+    auto valueFn = [&](int, int h, int w) { return static_cast<int32_t>(expected[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]); };
 
     dai::SegmentationParserConfig config;
     config.setStepSize(1);
@@ -417,7 +417,7 @@ TEST_CASE("SegmentationParser runtime config update changes thresholding") {
     constexpr int kChannels = 3;
 
     const auto values = makeArgmaxTestValues();
-    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h * kWidth + w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
+    auto valueFn = [&](int c, int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w) * static_cast<size_t>(kChannels) + static_cast<size_t>(c)]; };
 
     auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP32, kChannels, kHeight, kWidth);
     auto nnData = createSyntheticNNData<float>(info, valueFn);

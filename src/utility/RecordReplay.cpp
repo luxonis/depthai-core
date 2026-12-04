@@ -32,7 +32,6 @@ void fdSetInternal(google::protobuf::FileDescriptorSet& fd_set, std::unordered_s
 }
 
 std::string fdSet(const google::protobuf::Descriptor* d) {
-    std::string res;
     std::unordered_set<std::string> files;
     google::protobuf::FileDescriptorSet fd_set;
     fdSetInternal(fd_set, files, d->file());

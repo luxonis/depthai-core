@@ -68,6 +68,9 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
           pipelineEventDispatcher(m.pipelineEventDispatcher){};
 
     MessageQueue& operator=(const MessageQueue& c) {
+        if(this == &c) {
+            return *this;
+        }
         queue = c.queue;
         name = c.name;
         callbacks = c.callbacks;

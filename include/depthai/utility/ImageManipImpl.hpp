@@ -30,13 +30,13 @@
     #define DEPTHAI_HEIGHT_ALIGNMENT 32
 #endif
 #ifndef DEPTHAI_PLANE_ALIGNMENT
-    #define DEPTHAI_PLANE_ALIGNMENT 128 * 32
+    #define DEPTHAI_PLANE_ALIGNMENT (128 * 32)
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
-    #define _RESTRICT
+    #define DEPTHAI_RESTRICT
 #else
-    #define _RESTRICT __restrict__
+    #define DEPTHAI_RESTRICT __restrict__
 #endif
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -156,7 +156,7 @@ void loop(N& node,
     }
 }
 
-class _ImageManipMemory : public OffsetMemory {
+class ImageManipMemory : public OffsetMemory {
     std::shared_ptr<std::vector<uint8_t>> _data;
     span<uint8_t> _span;
     size_t _offset = 0;
@@ -172,12 +172,12 @@ class _ImageManipMemory : public OffsetMemory {
     }
 
    public:
-    _ImageManipMemory() = default;
-    _ImageManipMemory(size_t size) {
+    ImageManipMemory() = default;
+    ImageManipMemory(size_t size) {
         _data = std::make_shared<std::vector<uint8_t>>(size);
         _span = span(*_data);
     }
-    _ImageManipMemory(span<uint8_t> data) : _span(data) {}
+    ImageManipMemory(span<uint8_t> data) : _span(data) {}
     span<uint8_t> getData() override {
         return _span;
     }
@@ -209,13 +209,13 @@ class _ImageManipMemory : public OffsetMemory {
     void setOffset(size_t offset) override {
         _offset = std::min(_offset + offset, _span.size());
     }
-    void shallowCopyFrom(_ImageManipMemory& other) {
+    void shallowCopyFrom(ImageManipMemory& other) {
         _data = other._data;
         _span = other._span;
         _offset = other._offset;
     }
     std::shared_ptr<OffsetMemory> offset(size_t offset) override {
-        auto mem = std::make_shared<_ImageManipMemory>();
+        auto mem = std::make_shared<ImageManipMemory>();
         mem->shallowCopyFrom(*this);
         mem->setOffset(offset);
         return mem;
@@ -223,12 +223,12 @@ class _ImageManipMemory : public OffsetMemory {
 };
 
 template <typename T>
-class _ImageManipBuffer {
+class ImageManipBuffer {
     std::vector<T> _data;
 
    public:
-    _ImageManipBuffer() = default;
-    _ImageManipBuffer(size_t size) : _data(size) {}
+    ImageManipBuffer() = default;
+    ImageManipBuffer(size_t size) : _data(size) {}
     T* data() {
         return _data.data();
     }
@@ -386,8 +386,8 @@ class Warp {
 };
 
 class WarpH : public Warp {
-    std::shared_ptr<_ImageManipBuffer<uint32_t>> fastCvBorder;
-    std::shared_ptr<_ImageManipMemory> auxFrame;
+    std::shared_ptr<ImageManipBuffer<uint32_t>> fastCvBorder;
+    std::shared_ptr<ImageManipMemory> auxFrame;
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     std::unique_ptr<UndistortOpenCvImpl> undistortImpl;
@@ -453,7 +453,7 @@ class ColorChange {
 };
 
 class ColorChangeH : public ColorChange {
-    std::shared_ptr<_ImageManipMemory> ccAuxFrame;
+    std::shared_ptr<ImageManipMemory> ccAuxFrame;
 
    public:
     void build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFrameSpecs, const ImgFrame::Type typeFrom, const ImgFrame::Type typeTo);
@@ -1103,4 +1103,4 @@ std::string ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend
 }  // namespace impl
 }  // namespace dai
 
-#undef _RESTRICT
+#undef DEPTHAI_RESTRICT

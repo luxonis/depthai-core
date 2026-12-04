@@ -24,10 +24,11 @@ void Lines::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatyp
 }
 
 void Lines::transformToInternal(const ImgTransformation& target) {
-    if(!getTransformation().has_value()) {
+    const auto transformation = getTransformation();
+    if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform lines.");
     }
-    ImgTransformation source = *getTransformation();
+    ImgTransformation source = *transformation;
     for(auto& line : lines) {
         line.startPoint = source.remapPointTo(target, line.startPoint);
         line.endPoint = source.remapPointTo(target, line.endPoint);

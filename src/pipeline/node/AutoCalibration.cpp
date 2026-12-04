@@ -450,23 +450,24 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
                           dynCalibrationResult->info,
                           coverage ? coverage->coverageAcquired : 0.0f,
                           coverage ? coverage->dataAcquired : 0.0f);
-            if(dynCalibrationResult->calibrationData) {
-                if(dynCalibrationResult->calibrationData.value().dataConfidence > initialConfig->dataConfidenceThreshold) {
+            const auto& calibrationData = dynCalibrationResult->calibrationData;
+            if(calibrationData) {
+                if(calibrationData->dataConfidence > initialConfig->dataConfidenceThreshold) {
                     gateControlQueue.send(dai::GateControl::closeGate());
                     discardQueuedFrames();
                     dynamicCalibrationCommandQueue.send(DCC::resetData());
                     report.numIterationPerRecalibration = i + 1;
                     report.numImagesLoadedForSuccessfulRecalibration = numLoadedImages + 1;
-                    report.dataQualityAfterRecalibration = dynCalibrationResult->calibrationData.value().dataConfidence;
+                    report.dataQualityAfterRecalibration = calibrationData->dataConfidence;
                     report.recalibrationPassed = true;
-                    report.pairwiseRotationDifference = dynCalibrationResult->calibrationData.value().calibrationDifference.pairwiseRotationDifference;
+                    report.pairwiseRotationDifference = calibrationData->calibrationDifference.pairwiseRotationDifference;
                     auto endTime = std::chrono::steady_clock::now();
                     std::chrono::duration<double> elapsed = endTime - startTime;
                     report.elapsedRecalibrationSeconds = elapsed.count();
                     report.coveragesAcquired.push_back({coverage->coverageAcquired, coverage->dataAcquired});
                     recordAggregateRecalibration(true, report.elapsedRecalibrationSeconds);
                     recordAggregateRotationDifference(report.pairwiseRotationDifference);
-                    return std::make_shared<dai::CalibrationHandler>(dynCalibrationResult->calibrationData.value().newCalibration);
+                    return std::make_shared<dai::CalibrationHandler>(calibrationData->newCalibration);
                 }
                 dynamicCalibrationCommandQueue.send(DCC::resetData());
                 break;

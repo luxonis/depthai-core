@@ -249,7 +249,6 @@ void Sync::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    const auto inputsName = inputs.name;
 
     auto timestampSource = properties.timestampSource;
     if(timestampSource == TimestampSource::DEFAULT) {

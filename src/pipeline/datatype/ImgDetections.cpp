@@ -187,10 +187,11 @@ void ImgDetections::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum&
 }
 
 void ImgDetections::transformToInternal(const ImgTransformation& target) {
-    if(!this->getTransformation().has_value()) {
+    const auto sourceTransformation = this->getTransformation();
+    if(!sourceTransformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform detections.");
     }
-    ImgTransformation source = *this->getTransformation();
+    ImgTransformation source = *sourceTransformation;
     for(auto& detection : detections) {
         detection.transform(source, target);
     }

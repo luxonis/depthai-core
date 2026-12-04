@@ -259,8 +259,8 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
             }
             uint ctbLog2SizeY = log2MinLumaCodingBlockSizeMinus3 + 3 + log2DiffMaxMinLumaCodingBlockSize;
             uint ctbSizeY = 1 << ctbLog2SizeY;
-            uint picWidthInCtbsY = ceil(picWidthInLumaSamples / ctbSizeY);
-            uint picHeightInCtbsY = ceil(picHeightInLumaSamples / ctbSizeY);
+            uint picWidthInCtbsY = (picWidthInLumaSamples + ctbSizeY - 1) / ctbSizeY;
+            uint picHeightInCtbsY = (picHeightInLumaSamples + ctbSizeY - 1) / ctbSizeY;
             uint picSizeInCtbsY = picWidthInCtbsY * picHeightInCtbsY;
             uint vlen = ceil(log2(picSizeInCtbsY));
             bpos2 += vlen;

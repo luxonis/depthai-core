@@ -124,7 +124,7 @@ void SegmentationParser::setConfig(const dai::NNArchiveVersionedConfig& config) 
 void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == "SegmentationParser", "The provided head is not a SegmentationParser head.");
 
-    if(head.outputs->empty()) {
+    if(!head.outputs.has_value() || head.outputs->empty()) {
         properties.networkOutputName = "";
     } else {
         std::vector<std::string> networkOutputs = *head.outputs;
@@ -248,6 +248,7 @@ void SegmentationParser::run() {
 
         std::string networkOutputName = checkTensorName(*sharedNNData, preferredTensorName, logger);
         auto tensorInfo = sharedNNData->getTensorInfo(networkOutputName);
+        DAI_CHECK_V(tensorInfo.has_value(), "Tensor info for output layer is null.");
         validateTensor(tensorInfo);
 
         if(properties.backgroundClass && tensorInfo->getChannels() <= 1) {
@@ -273,8 +274,11 @@ void SegmentationParser::run() {
         outMask->setBufferMetadataFrom(sharedNNData);
         outMask->transformation = sharedNNData->transformation;
         const float invStep = 1.0f / static_cast<float>(inConfig->stepSize);
-        outMask->transformation->addScale(invStep, invStep);
-        outMask->transformation->setSize(outMask->getWidth(), outMask->getHeight());
+        auto& maskTransformation = outMask->transformation;
+        if(maskTransformation.has_value()) {
+            maskTransformation->addScale(invStep, invStep);
+            maskTransformation->setSize(outMask->getWidth(), outMask->getHeight());
+        }
 
         {
             auto blockEvent = this->outputBlockEvent();

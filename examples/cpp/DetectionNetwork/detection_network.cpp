@@ -77,7 +77,9 @@ int main() {
                 auto bbox = frameNorm(frame, dai::Point2f(detection.xmin, detection.ymin), dai::Point2f(detection.xmax, detection.ymax));
 
                 // Draw label
-                cv::putText(frame, labelMap.value()[detection.label], cv::Point(bbox.x + 10, bbox.y + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
+                std::string label = std::to_string(detection.label);
+                if(labelMap && detection.label < labelMap->size()) label = (*labelMap)[detection.label];
+                cv::putText(frame, label, cv::Point(bbox.x + 10, bbox.y + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
 
                 // Draw confidence
                 cv::putText(frame,

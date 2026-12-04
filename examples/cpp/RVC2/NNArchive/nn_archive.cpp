@@ -42,7 +42,8 @@ void displayFrame(const std::string& name, cv::Mat& frame, const std::vector<dai
         auto normBbox = frameNorm(frame, bbox);
 
         // Draw label
-        cv::putText(frame, labelMap[detection.label], cv::Point(normBbox[0] + 10, normBbox[1] + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
+        const std::string label = detection.label < labelMap.size() ? labelMap[detection.label] : std::to_string(detection.label);
+        cv::putText(frame, label, cv::Point(normBbox[0] + 10, normBbox[1] + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
 
         // Draw confidence
         cv::putText(frame,
@@ -94,7 +95,7 @@ int main() {
         auto qDet = detectionNetwork->out.createOutputQueue();
 
         // Get label map
-        auto labelMap = detectionNetwork->getClasses().value();
+        auto labelMap = detectionNetwork->getClasses().value_or(std::vector<std::string>{});
 
         // Start pipeline
         pipeline.start();

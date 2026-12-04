@@ -39,6 +39,7 @@ void fromJsonOptional(const nlohmann::json& j, T& t, std::index_sequence<I...>) 
 }  // namespace utility
 }  // namespace dai
 
+// NOLINTBEGIN(bugprone-macro-parentheses): Type is a type name, and C++ does not allow a type name in parentheses here
 #define DEPTHAI_SERIALIZE_JSON_DEFINE(Scope, Type, Members, toJsonFn, fromJsonFn)                             \
     void Scope to_json(nlohmann::json& j, const Type& t) {                                                    \
         ::dai::utility::serialization::toJsonFn<Members>(j, t, std::make_index_sequence<Members::Count>{});   \
@@ -46,6 +47,7 @@ void fromJsonOptional(const nlohmann::json& j, T& t, std::index_sequence<I...>) 
     void Scope from_json(const nlohmann::json& j, Type& t) {                                                  \
         ::dai::utility::serialization::fromJsonFn<Members>(j, t, std::make_index_sequence<Members::Count>{}); \
     }
+// NOLINTEND(bugprone-macro-parentheses)
 
 #define DEPTHAI_SERIALIZE_EXT_DEFINE(Type) DEPTHAI_SERIALIZE_JSON_DEFINE(, Type, ::nop::ExternalMemberTraits<Type>::MemberList, toJson, fromJson)
 

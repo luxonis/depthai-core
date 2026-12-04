@@ -23,8 +23,6 @@ class XLinkInHostTestable : public XLinkInHost {
 }  // namespace node
 }  // namespace dai
 
-using trompeloeil::_;  // for wildcard matching if needed
-
 dai::StreamPacketDesc getRawBuffer(std::shared_ptr<dai::ImgFrame> frame) {
     auto span = frame->getData();
     std::vector<std::uint8_t> pixelData(span.begin(), span.end());

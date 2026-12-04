@@ -207,7 +207,10 @@ void SpatialImgDetections::serialize(std::vector<std::uint8_t>& metadata, Dataty
 }
 
 void SpatialImgDetection::transformKeypointsFallback(const ImgTransformation& source, const ImgTransformation& target, const Point3f& spatialCoordinates) {
-    SpatialKeypointsList kpCopy = keypoints.value();
+    if(!keypoints.has_value()) {
+        throw std::runtime_error("Spatial keypoints are not set, cannot transform them.");
+    }
+    SpatialKeypointsList kpCopy = *keypoints;
     std::vector<Point3f> originalCoordinates = kpCopy.getSpatialCoordinates();
     std::vector<size_t> changedIndices;
     changedIndices.reserve(kpCopy.keypoints.size());
@@ -251,10 +254,11 @@ void SpatialImgDetection::transform(const ImgTransformation& source, const ImgTr
 }
 
 void SpatialImgDetections::transformToInternal(const ImgTransformation& target) {
-    if(!this->getTransformation().has_value()) {
+    const auto sourceTransformation = this->getTransformation();
+    if(!sourceTransformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform spatial image detections.");
     }
-    ImgTransformation source = *this->getTransformation();
+    ImgTransformation source = *sourceTransformation;
 
     for(auto& detection : detections) {
         detection.transform(source, target, unit);

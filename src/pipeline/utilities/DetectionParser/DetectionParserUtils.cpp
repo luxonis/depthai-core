@@ -37,6 +37,15 @@ namespace dai {
 namespace utilities {
 namespace DetectionParserUtils {
 
+namespace {
+
+std::pair<size_t, size_t> getInputSize(const dai::NNData& nnData) {
+    DAI_CHECK(nnData.transformation.has_value(), "NNData has no transformation, so the detection parser cannot get the input image size.");
+    return nnData.transformation->getSize();
+}
+
+}  // namespace
+
 void decodeR1AF(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -56,7 +65,7 @@ void decodeR1AF(const dai::NNData& nnData,
 
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(inputHeight > 0 && inputWidth > 0, "Invalid input dimensions: width={}, height={}", inputWidth, inputHeight);
     std::vector<DetectionCandidate> detectionCandidates;
@@ -182,7 +191,7 @@ void decodeV3AB(const dai::NNData& nnData,
     const int numClasses = properties.parser.classes;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
 
@@ -323,7 +332,7 @@ void decodeV5AB(const dai::NNData& nnData,
     const int numClasses = properties.parser.classes;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
@@ -464,7 +473,7 @@ void decodeTLBR(const dai::NNData& nnData,
     int channelSize = numClasses + properties.parser.coordinates + 1;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
 
@@ -572,7 +581,7 @@ void decodeEndToEnd(const dai::NNData& nnData,
     int channelSize = numClasses + properties.parser.coordinates + 1;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation.");
 
@@ -834,7 +843,7 @@ void segmentationDecode(const dai::NNData& nnData,
                         dai::ImgDetections& outDetections,
                         DetectionParserProperties& properties,
                         std::shared_ptr<spdlog::async_logger>& logger) {
-    std::pair<int, int> inputSize = nnData.transformation->getSize();
+    std::pair<int, int> inputSize = getInputSize(nnData);
     int inputWidth = inputSize.first;
     int inputHeight = inputSize.second;
 
@@ -858,13 +867,18 @@ void segmentationDecode(const dai::NNData& nnData,
         return;
     }
 
-    NNDataViewer protoValues = NNDataViewer(*nnData.getTensorInfo(protoLayerNames[0]), nnData.data, logger);
+    const std::optional<TensorInfo> protoTensorInfo = nnData.getTensorInfo(protoLayerNames[0]);
+    if(!protoTensorInfo.has_value()) {
+        logger->error("Proto output layer {} has no tensor info. Skipping segmentation decoding.", protoLayerNames[0]);
+        return;
+    }
+    NNDataViewer protoValues = NNDataViewer(*protoTensorInfo, nnData.data, logger);
     if(!protoValues.build()) {
         logger->error("Failed to build NNDataViewer for proto layer {}. Skipping segmentation decoding.", protoLayerNames[0]);
         return;
     }
 
-    TensorInfo protoInfo = *nnData.getTensorInfo(protoLayerNames[0]);
+    TensorInfo protoInfo = *protoTensorInfo;
     int protoWidth = protoInfo.getWidth();
     int protoHeight = protoInfo.getHeight();
     int protoChannels = protoInfo.getChannels();
@@ -897,7 +911,12 @@ void segmentationDecode(const dai::NNData& nnData,
 
     std::map<int, NNDataViewer> maskValues;
     for(int strideIdx = 0; strideIdx < static_cast<int>(maskLayerNames.size()); ++strideIdx) {
-        auto tensorInfo = *nnData.getTensorInfo(maskLayerNames[strideIdx]);
+        const std::optional<TensorInfo> maskTensorInfo = nnData.getTensorInfo(maskLayerNames[strideIdx]);
+        if(!maskTensorInfo.has_value()) {
+            logger->error("Mask output layer {} has no tensor info. Skipping segmentation decoding.", maskLayerNames[strideIdx]);
+            return;
+        }
+        auto tensorInfo = *maskTensorInfo;
         if(!isTensorOrderValid(tensorInfo, protoChannels, logger)) {
             logger->error(
                 "Mask output layer channels ({}) do not match proto channels ({}). Skipping segmentation decoding.", tensorInfo.getChannels(), protoChannels);
@@ -966,7 +985,7 @@ void keypointDecode(const dai::NNData& nnData,
 
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     auto yoloLayerNames = resolveLayerNames(nnData, properties.parser.outputNamesToUse, "_yolo");
 
