@@ -1091,6 +1091,9 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
 endif()
 
+dai_add_test(neural_network_input_quantization_test src/ondevice_tests/pipeline/node/neural_network_input_quantization_test.cpp)
+dai_set_test_labels(neural_network_input_quantization_test ondevice rvc4 ci)
+
 # ImgTransformations tests
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(img_transformation_test src/ondevice_tests/img_transformation_test.cpp CXX_STANDARD 17)
