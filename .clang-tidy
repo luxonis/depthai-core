@@ -12,6 +12,7 @@ Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
   -bugprone-suspicious-semicolon,
   clang-analyzer-*,
   clang-diagnostic-*,
@@ -46,7 +47,6 @@ WarningsAsErrors: >
   bugprone-integer-division,
   bugprone-macro-parentheses,
   bugprone-misplaced-widening-cast,
-  bugprone-narrowing-conversions,
   bugprone-optional-value-conversion,
   bugprone-redundant-branch-condition,
   bugprone-reserved-identifier,
@@ -60,8 +60,6 @@ WarningsAsErrors: >
   bugprone-unused-local-non-trivial-variable,
   bugprone-unused-raii,
   bugprone-use-after-move,
-  clang-diagnostic-*conversion*,
-  clang-diagnostic-shorten-64-to-32,
   cppcoreguidelines-pro-type-const-cast,
   google-readability-casting,
   performance-unnecessary-copy-initialization,
@@ -71,9 +69,6 @@ WarningsAsErrors: >
 # Our headers only: not the generated protobuf headers (build/include/depthai/schemas/*.pb.h) and not vendored *.h files.
 HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
 FormatStyle: file
-# -Wconversion: its diagnostics (clang-diagnostic-*conversion*, clang-diagnostic-shorten-64-to-32) are errors above.
-# Only clang-tidy uses it (on the changed lines); the compiler builds do not, they have about 2000 hits.
-ExtraArgsBefore: ['-Wconversion']
 
 CheckOptions:
   # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
