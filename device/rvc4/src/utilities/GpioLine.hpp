@@ -14,11 +14,12 @@ enum class Bias {
     Disabled,
     PullDown,
     PullUp,
+    AsIs,
 };
 
 class Line {
    public:
-    Line(const std::string& chipPath, unsigned int offset, Direction direction, Bias bias, const std::string& consumer);
+    Line(const std::string& chipPath, unsigned int offset, const std::string& lineName, Direction direction, Bias bias, const std::string& consumer);
     ~Line();
 
     Line(const Line&) = delete;
