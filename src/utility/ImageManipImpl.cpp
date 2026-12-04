@@ -2154,8 +2154,9 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
 }
 
 namespace {
-/// Single channel (GRAY8 / RAW8) -> YUV: the input is the luma plane and the chroma is neutral (128). Full range, so that
-/// the conversion back to single channel gives the input back. Row by row: the strides of input and output generally differ.
+/// Single channel (GRAY8 / RAW8) -> YUV: the input is the luma plane as it is (full range) and the chroma is neutral (128).
+/// The frame does not carry the range: the YUV -> RGB / GRAY8 conversions read limited range luma, so they stretch the
+/// contrast of this output. Row by row: the strides of input and output generally differ.
 /// Returns false, without writing, if the source view (srcSize bytes) is shorter than the luma rows that are read.
 bool singleChannelToYuv(const uint8_t* src, size_t srcSize, const FrameSpecs& srcSpecs, uint8_t* dst, const FrameSpecs& dstSpecs, bool interleavedChroma) {
     if(dstSpecs.height > 0) {
