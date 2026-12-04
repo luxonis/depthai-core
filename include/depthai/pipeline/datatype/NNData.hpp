@@ -410,16 +410,20 @@ class NNData : public Buffer, public ProtoSerializable {
                     tensor.data()[i] = reinterpret_cast<int8_t*>(data->getData().data())[it->offset + i];
                 }
                 break;
-            case TensorInfo::DataType::U16F:
+            case TensorInfo::DataType::U16F: {
+                const size_t firstIndex = it->offset / sizeof(uint16_t);
                 for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<uint16_t*>(data->getData().data())[it->offset / sizeof(uint16_t) + i];
+                    tensor.data()[i] = reinterpret_cast<uint16_t*>(data->getData().data())[firstIndex + i];
                 }
                 break;
-            case TensorInfo::DataType::INT:
+            }
+            case TensorInfo::DataType::INT: {
+                const size_t firstIndex = it->offset / sizeof(int32_t);
                 for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<int32_t*>(data->getData().data())[it->offset / sizeof(int32_t) + i];
+                    tensor.data()[i] = reinterpret_cast<int32_t*>(data->getData().data())[firstIndex + i];
                 }
                 break;
+            }
             case TensorInfo::DataType::FP16:
                 for(uint32_t i = 0; i < tensor.size(); i++) {
                     tensor.data()[i] = fp16_to_fp32(reinterpret_cast<uint16_t*>(data->getData().data())[it->offset / sizeof(uint16_t) + i]);

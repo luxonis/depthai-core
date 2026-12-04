@@ -43,7 +43,10 @@ TEST_CASE("Fixed blender samples a source that contributes at both ends of the c
     const cv::Mat middleSeam = 255 - endsSeam;
 
     cv::Mat ramp(size, CV_8UC3);
-    for(int x = 0; x < size.width; ++x) ramp.col(x).setTo(cv::Scalar::all(x * 255 / (size.width - 1)));
+    for(int x = 0; x < size.width; ++x) {
+        const int value = x * 255 / (size.width - 1);
+        ramp.col(x).setTo(cv::Scalar::all(value));
+    }
 
     dai::utilities::FixedBlender blender;
     blender.prepare(cv::Rect(0, 0, 300, 8), {flatSource({0, 0}, endsSeam), flatSource({0, 0}, middleSeam)}, 5, cv::BORDER_REFLECT);
