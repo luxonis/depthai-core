@@ -755,7 +755,6 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         throw std::runtime_error("Input image is one dimensional");
     }
 
-    // Reset all state derived from a previous configuration
     mode = 0;
     outputOps.clear();
     convertInput = false;
@@ -769,7 +768,6 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     assert(inFrameType != ImgFrame::Type::NONE);
     base = newBase;
     if(!(mode & MODE_WARP)) {
-        // Without warp the output keeps the input size. The warp path reads base.outputWidth/outputHeight as the requested size.
         base.outputWidth = srcFrameSpecs.width;
         base.outputHeight = srcFrameSpecs.height;
     }
