@@ -46,7 +46,10 @@ with dai.Pipeline() as p:
 
     p.start()
     while p.isRunning() and isRunning:
-        inPointCloud = pclQueue.tryGet()
+        try:
+            inPointCloud = pclQueue.tryGet()
+        except dai.MessageQueue.QueueException:
+            break
         if inPointCloud is not None:
             points, colors = inPointCloud.getPointsRGB()
             pcd.points = o3d.utility.Vector3dVector(points.astype(np.float64))
