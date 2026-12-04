@@ -35,7 +35,10 @@ inline std::array<float, 9> flatten(std::array<std::array<float, 3>, 3> mat) {
     return {mat[0][0], mat[0][1], mat[0][2], mat[1][0], mat[1][1], mat[1][2], mat[2][0], mat[2][1], mat[2][2]};
 }
 
-std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation, size_t width, size_t height, std::optional<float> alpha) {
+std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation,
+                                                               size_t width,
+                                                               size_t height,
+                                                               std::optional<float> alpha) {
     const auto intrinsics = transformation.getIntrinsicMatrix();
     const auto distortionCoefficients = transformation.getDistortionCoefficients();
     if(!alpha.has_value() || distortionCoefficients.empty() || transformation.getDistortionModel() != CameraModel::Perspective) {
@@ -45,8 +48,7 @@ std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransfor
     auto cameraMatrix = matrix::matrix3x3ToCvMat(intrinsics);
     cv::Mat distCoeffs(1, static_cast<int>(distortionCoefficients.size()), CV_32FC1);
     std::memcpy(distCoeffs.data, distortionCoefficients.data(), distortionCoefficients.size() * sizeof(float));
-    auto newCameraMatrix =
-        cv::getOptimalNewCameraMatrix(cameraMatrix, distCoeffs, cv::Size(static_cast<int>(width), static_cast<int>(height)), alpha.value());
+    auto newCameraMatrix = cv::getOptimalNewCameraMatrix(cameraMatrix, distCoeffs, cv::Size(static_cast<int>(width), static_cast<int>(height)), alpha.value());
     return matrix::cvMatToMatrix3x3(newCameraMatrix);
 }
 
@@ -568,8 +570,7 @@ void ImageManip::run() {
                                  frame.getHeight(),
                                  manip.getOutputWidth(),
                                  manip.getOutputHeight());
-            logger->trace("ImageManip took '{}' ms",
-                          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+            logger->trace("ImageManip took '{}' ms", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return manip.getOutputSize();
         },
         [&](size_t outputSize) {
@@ -584,7 +585,8 @@ void ImageManip::run() {
                 auto newPoolSize = std::min(properties.maxPoolSize / (unsigned int)outputSize, 30u);
                 if(newPoolSize > pool->getCapacity()) {
                     pool = DmaFramePool::create(newPoolSize, outputSize);
-                    logger->info("ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
+                    logger->info(
+                        "ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
                 }
                 // NOTE: At this point, more memory is used than maxPoolSize (maxPoolSize + live frames from previous pool). This should be revisited.
                 frame = pool->get();
@@ -646,8 +648,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics =
-                        getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
                     auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
                     manip.buildUndistort(cfg.base.undistort,
                                          flatten(msg->transformation.getIntrinsicMatrix()),
@@ -675,9 +676,9 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     auto t2 = std::chrono::steady_clock::now();
                 }
                 if(!manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data))) {
-                    // dst is a reused pool frame: sending it would send an old image with the metadata of this one
-                    logger->error("Resizer processing failed, potentially unsupported config - skipping frame");
-                    continue;
+                    // dst is a reused pool frame: sending it would send an old image with the metadata of this one.
+                    // The config is fixed, so every frame would fail: stop the resizer (the catch below logs the error)
+                    throw std::runtime_error("Resizer processing failed, potentially unsupported config");
                 }
                 setDstMetadata(manip, *msg, *dst);
 
@@ -882,8 +883,8 @@ void simpleSetBackground(uint8_t* dst,
                          const std::vector<uint32_t>& _background,
                          spdlog::logger& logger) {
     const size_t elWidth = numChannels * bpp;
-    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop
-       || elWidth == 0 || dstWidth > dstStride / elWidth) {
+    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop || elWidth == 0
+       || dstWidth > dstStride / elWidth) {
         logger.error("Invalid background geometry: output {}x{} (stride {}), offsets l{} r{} t{} b{}",
                      dstWidth,
                      dstHeight,
@@ -1745,7 +1746,7 @@ bool WarpQ::enqueueGpuTransform(int plane,
 
     try {
         std::get<WarpGPUMat>(warpGpu).enqueueWarpPlane(plane, srcData->offset(srcOffset), dstData);
-    } catch (const std::runtime_error& e) {
+    } catch(const std::runtime_error& e) {
         // Enqueue can fail after submitting work, before gpuWarpPending is set.
         // Drain while srcData and dstData still own the buffers, before CPU fallback.
         try {

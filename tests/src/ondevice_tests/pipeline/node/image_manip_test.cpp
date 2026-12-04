@@ -456,6 +456,16 @@ class HostFedManip {
         return output;
     }
 
+    /// The next output frame, or nullptr if none arrives in time or the pipeline stopped
+    std::shared_ptr<dai::ImgFrame> tryReceive() {
+        try {
+            bool timedOut = false;
+            return outputQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        } catch(const dai::MessageQueue::QueueException&) {
+            return nullptr;
+        }
+    }
+
    private:
     dai::Pipeline pipeline;
     std::shared_ptr<dai::InputQueue> inputQueue, configQueue;
@@ -513,26 +523,22 @@ TEST_CASE("ImageManip converts single channel images to full range YUV", "[image
     }
 }
 
-TEST_CASE("ImageManip drops frames whose conversion failed", "[imagemanip][color-conversion][rvc4]") {
+TEST_CASE("ImageManip does not send a frame whose conversion failed", "[imagemanip][color-conversion][rvc4]") {
     constexpr int width = 64, height = 48;
     cv::Mat image(height, width, CV_8UC3);
     cv::RNG(7061).fill(image, cv::RNG::UNIFORM, 0, 256);
     HostFedManip manip(width, height);
 
-    // Several rounds: a dropped frame must not leave anything behind that a later frame picks up
-    for(int round = 0; round < 3; ++round) {
-        CAPTURE(round);
-        // RGB888i -> RAW16 is not supported: the node must drop the frame instead of sending the input bytes as RAW16
-        manip.send(image, dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::RAW16);
-        // A supported conversion right after it goes through, and is the next frame that the node sends
-        const int sent = manip.send(image, dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::BGR888i);
-        auto out = manip.receive();
-        REQUIRE(out->getSequenceNum() == sent);
-        REQUIRE(out->getType() == dai::ImgFrame::Type::BGR888i);
-        // setCvFrame() stored the BGR image as RGB888i, so the BGR888i output is the image itself
-        const cv::Mat actual(height, width, CV_8UC3, out->getData().data(), out->getStride());
-        CHECK(cv::norm(actual, image, cv::NORM_INF) == 0.0);
+    // RGB888i -> RAW16 is not supported: the node throws. It must not send the input bytes as RAW16, and it must not
+    // drop the frame and go on either, so nothing comes out of it any more.
+    manip.send(image, dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::RAW16);
+    CHECK(manip.tryReceive() == nullptr);
+    try {
+        manip.send(image, dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::BGR888i);
+    } catch(const dai::MessageQueue::QueueException&) {
+        // The pipeline stopped already
     }
+    CHECK(manip.tryReceive() == nullptr);
 }
 
 TEST_CASE("ImageManip rebuild on cfg change") {

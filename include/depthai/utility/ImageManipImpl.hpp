@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <sstream>
+#include <stdexcept>
 
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
@@ -131,9 +132,9 @@ void loop(N& node,
 
             bool success = apply(ConvertedOffsetMemory::convert(inImage->data), ConvertedOffsetMemory::convert(outImage->data));
             if(!success) {
-                // Never forward a frame whose content was not produced: the output buffer holds stale or uninitialized data.
-                logger->error("Processing failed, potentially unsupported config - skipping frame");
-                continue;
+                // The output buffer holds stale or uninitialized data, so it must not be sent. The frame is not dropped
+                // either: downstream nodes wait for one output per input. Stop the node instead.
+                throw std::runtime_error("ImageManip processing failed, potentially unsupported config");
             }
             setFrame(*inImage, *outImage);
             auto tProcessed = steady_clock::now();

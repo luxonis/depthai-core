@@ -1,13 +1,18 @@
 // Regression tests for the ImageManip implementation shared by the host node and the RVC4 firmware.
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <thread>
+#include <vector>
 
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
 
 using dai::ImageManipConfig;
@@ -113,4 +118,33 @@ TEST_CASE("ImageManip reports unsupported conversions instead of producing a fra
     cropAndConvert.addCrop(8, 4, 32, 24);
     cropAndConvert.setFrameType(ImgFrame::Type::RAW16);
     CHECK_FALSE(run(cropAndConvert, input));
+}
+
+TEST_CASE("ImageManip node stops instead of sending or dropping a frame whose conversion failed", "[ImageManip][ColorConversion]") {
+    dai::Pipeline pipeline(false);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(true);
+    manip->initialConfig->setFrameType(ImgFrame::Type::RAW16);  // RGB888i -> RAW16 is not supported
+    auto input = manip->inputImage.createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+
+    auto frame = std::make_shared<ImgFrame>();
+    frame->setWidth(64);
+    frame->setHeight(48);
+    frame->setType(ImgFrame::Type::RGB888i);
+    frame->setData(std::vector<uint8_t>(64 * 48 * 3, 0x55));
+    input->send(frame);
+
+    // The node throws: the pipeline stops, and no frame comes out
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while(pipeline.isRunning() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK_FALSE(pipeline.isRunning());
+    std::shared_ptr<ImgFrame> sent;
+    try {
+        sent = output->tryGet<ImgFrame>();
+    } catch(const dai::MessageQueue::QueueException&) {
+        // Closed queue: nothing was sent
+    }
+    CHECK(sent == nullptr);
 }
