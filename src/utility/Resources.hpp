@@ -44,6 +44,9 @@ class Resources {
     std::unordered_map<std::string, std::vector<std::uint8_t>> resourceMapBootloader;
     std::vector<std::uint8_t> getDeviceFwp(const std::string& fwPath, const std::string& envPath) const;
 
+    // Waits for the unpack threads; also called before fork(), since the threads do not exist in the child.
+    void joinLazyThreads();
+
    public:
     static Resources& getInstance();
     Resources(Resources const&) = delete;

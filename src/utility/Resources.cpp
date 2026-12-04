@@ -3,6 +3,7 @@
 #include <fmt/std.h>
 
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <condition_variable>
 #include <exception>
@@ -29,6 +30,10 @@
 extern "C" {
 #include "bspatch/bspatch.h"
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
 
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
     #include "cmrc/cmrc.hpp"
@@ -351,6 +356,11 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
     }
 }
 
+namespace {
+// The live instance, for the fork handler: it must not touch the instance after its destructor ran.
+std::atomic<Resources*> forkTarget{nullptr};
+}  // namespace
+
 Resources& Resources::getInstance() {
     static Resources instance;  // Guaranteed to be destroyed, instantiated on first use.
     return instance;
@@ -423,15 +433,31 @@ Resources::Resources() {
     lazyThreadBootloader = std::thread(
         getLazyTarXzFunction(mtxBootloader, cvBootloader, readyBootloader, CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, RESOURCE_LIST_BOOTLOADER, resourceMapBootloader));
 #endif
+
+#if defined(__unix__) || defined(__APPLE__)
+    // fork() copies only the calling thread: finishing the unpack first leaves neither process with firmware that never
+    // becomes ready or a thread handle it cannot join.
+    forkTarget = this;
+    pthread_atfork(
+        [] {
+            if(auto* resources = forkTarget.load()) resources->joinLazyThreads();
+        },
+        nullptr,
+        nullptr);
+#endif
 }
 
 Resources::~Resources() {
-#ifdef DEPTHAI_ENABLE_DEVICE_FW
+    forkTarget = nullptr;
+    joinLazyThreads();
+}
+
+void Resources::joinLazyThreads() {
+    // Threads that fork at the same time, or a fork during exit, would otherwise join the same thread twice.
+    static std::mutex joinMutex;
+    std::lock_guard<std::mutex> lock(joinMutex);
     if(lazyThreadDevice.joinable()) lazyThreadDevice.join();
-#endif
-#ifdef DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW
     if(lazyThreadBootloader.joinable()) lazyThreadBootloader.join();
-#endif
 }
 
 std::vector<std::uint8_t> Resources::getDeviceFirmware(bool usb2Mode, OpenVINO::Version version) const {

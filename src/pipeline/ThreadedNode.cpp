@@ -5,6 +5,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -14,7 +15,26 @@
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
+
 namespace dai {
+
+std::shared_ptr<spdlog::details::thread_pool> ThreadedNode::Impl::makeThreadPool() {
+#if defined(__unix__) || defined(__APPLE__)
+    // The pool's thread exists only in the process that started it. A fork child leaks the inherited pool, whose
+    // destructor would wait for that thread at exit, and starts its own for the nodes it creates.
+    // shortcut: a node created before fork() keeps the inherited pool, so in the child its logs are lost and it blocks
+    // once 8192 are queued; give each logger the pool of its current process if pipelines must cross a fork.
+    static const int forkHandlerInstalled =
+        pthread_atfork(nullptr, nullptr, [] { new(&threadPool) std::shared_ptr<spdlog::details::thread_pool>(makeThreadPool()); });
+    (void)forkHandlerInstalled;
+#endif
+    return std::make_shared<spdlog::details::thread_pool>(8192, 1);
+}
+
+std::shared_ptr<spdlog::details::thread_pool> ThreadedNode::Impl::threadPool = ThreadedNode::Impl::makeThreadPool();
 
 ThreadedNode::ThreadedNode() {
     pimpl = std::make_unique<Impl>();

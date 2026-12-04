@@ -654,6 +654,10 @@ endif()
 # Telemetry fork safety test
 dai_add_test(telemetry_fork_test src/onhost_tests/utility/telemetry_fork_test.cpp)
 dai_set_test_labels(telemetry_fork_test onhost ci nowindows)
+if(NOT WIN32)
+    dai_add_test(fork_child_test src/onhost_tests/utility/fork_child_test.cpp)
+    dai_set_test_labels(fork_child_test onhost ci nowindows)
+endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     add_executable(telemetry_exit_test_child src/onhost_tests/utility/telemetry_exit_test_child.cpp)
