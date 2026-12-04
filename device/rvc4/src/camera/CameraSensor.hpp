@@ -76,7 +76,7 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void stop();  // Can only be called once; makes run() return
 
-    void applyCameraControl(dai::CameraControl control);
+    void applyCameraControl(dai::CameraControl control) noexcept;
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
 
@@ -152,7 +152,7 @@ class CameraSensor : public camera3_callback_ops_t {
     std::atomic<bool> sensorTemperatureRead{false};
 
     std::optional<MetaCacheItem> popMetaCache(uint64_t sequenceNumber, const std::string& output);
-    void processCaptureResult(const camera3_capture_result_t* result);
+    void processCaptureResult(const camera3_capture_result_t* result) noexcept;
     void handleNotify(const camera3_notify_msg_t* msg);
     std::mutex streamsToCallbacksLock;
     std::map<camera3_stream_t*, std::function<void(const camera3_stream_buffer_t*, const camera3_capture_result_t*)>> streamsToCallbacks;

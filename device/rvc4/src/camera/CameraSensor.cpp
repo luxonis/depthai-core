@@ -661,7 +661,7 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
     {
         std::lock_guard lock(streamsToCallbacksLock);
         logger->trace("streamsToCallback[{:p}] = XXX", static_cast<void*>(newStream));
-        streamsToCallbacks[newStream] = [this, outputName](const camera3_stream_buffer_t* buffer, const camera3_capture_result_t* result) {
+        streamsToCallbacks[newStream] = [this, outputName](const camera3_stream_buffer_t* buffer, const camera3_capture_result_t* result) noexcept {
 #ifdef ENABLE_TIMING_DEBUG
             uint64_t nekStartTime;
             asm volatile("mrs %0, cntvct_el0" : "=r"(nekStartTime));
@@ -1103,7 +1103,7 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
     return {std::min<int32_t>(region.x, width), std::min<int32_t>(region.y, height), std::min(right, width), std::min(bottom, height), weight};
 }
 
-void CameraSensor::applyCameraControl(dai::CameraControl control) {
+void CameraSensor::applyCameraControl(dai::CameraControl control) noexcept {
     logger->trace("applyCameraControl() called");
     std::lock_guard lock(curSettingsNextLock);
     if(!curSettingsNextChanged) {
@@ -1270,9 +1270,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         lux_sc_camera_lens_pos_set_t msg;
                         msg.camera_id = cameraId;
                         msg.lens_pos = rawLensPosition;
-                        auto cb = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
-                        if(cb) {
-                            cb(msg);
+                        auto setLensPosition = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
+                        if(setLensPosition) {
+                            setLensPosition(msg);
                         } else {
                             LuxonisSidechannel::getInstance().sendMessage(msg);
                         }
@@ -1323,9 +1323,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                             lux_sc_camera_lens_pos_set_t msg;
                             msg.camera_id = cameraId;
                             msg.lens_pos = -1.0f;
-                            auto cb = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
-                            if(cb) {
-                                cb(msg);
+                            auto setLensPosition = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
+                            if(setLensPosition) {
+                                setLensPosition(msg);
                             } else {
                                 LuxonisSidechannel::getInstance().sendMessage(msg);
                             }
@@ -1440,9 +1440,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
         lux_sc_sensor_register_control_t msg;
         msg.camera_id = cameraId;
         std::memcpy(msg.sensor_register_control, sensor_register_control, sizeof(msg.sensor_register_control));
-        auto cb = LuxonisSidechannel::getInstance().ops.sensor_register_control;
-        if(cb) {
-            cb(msg);
+        auto setSensorRegisters = LuxonisSidechannel::getInstance().ops.sensor_register_control;
+        if(setSensorRegisters) {
+            setSensorRegisters(msg);
         } else {
             LuxonisSidechannel::getInstance().sendMessage(msg);
         }
@@ -1480,7 +1480,7 @@ void CameraSensor::returnStreamBuffersCb(const struct camera3_callback_ops* ops,
     printf("ERROR: HAL return_stream_buffers() called!!!\n");
 }
 
-void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) {
+void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) noexcept {
 #ifdef ENABLE_TIMING_DEBUG
     const auto startTime = std::chrono::high_resolution_clock::now();
 #endif
@@ -1620,8 +1620,12 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
             {
                 std::lock_guard lock(streamsToCallbacksLock);
                 auto it = streamsToCallbacks.find(outBuf->stream);
-                DAI_CHECK_IN(it != streamsToCallbacks.end());
-                cb = it->second;
+                if(it != streamsToCallbacks.end()) cb = it->second;
+            }
+            if(!cb) {
+                logger->error("Buffer for frame {} has no stream callback, dropping", result->frame_number);
+                cameraPool->returnBuffer(outBuf);
+                continue;
             }
             cb(outBuf, result);
         }

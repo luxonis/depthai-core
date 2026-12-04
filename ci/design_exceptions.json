@@ -1,3 +1,11 @@
 {
-  "src/pipeline/MessageQueue.cpp|MessageQueue::callCallbacks|callback-under-lock": "callbacksMtx is a recursive mutex, so a callback can add or remove callbacks. removeCallback() on another thread waits until the running callbacks have finished (#2592)."
+  "device/rvc4/src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp|WarpQ::apply|catch-all-without-rethrow": "Cleanup after an error. The cleanup must not replace the first error, which the outer catch(...) rethrows.",
+  "device/rvc4/src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp|WarpQ::enqueueGpuTransform|catch-all-without-rethrow": "Cleanup after an enqueue error. The function then falls back to the CPU path and reports the first error.",
+  "device/rvc4/src/utilities/DeviceTelemetry.cpp|DeviceTelemetry::applyAggregateMetrics|catch-all-without-rethrow": "A failing aggregate-metrics callback must not stop the other callbacks or the telemetry thread. The error is logged.",
+  "src/pipeline/MessageQueue.cpp|MessageQueue::callCallbacks|callback-under-lock": "callbacksMtx is a recursive mutex, so a callback can add or remove callbacks. removeCallback() on another thread waits until the running callbacks have finished (#2592).",
+  "src/pipeline/Pipeline.cpp|PipelineImpl::start|catch-all-without-rethrow": "Rollback after a failed start. An error from closing a device must not replace the start error, which is rethrown.",
+  "src/pipeline/Pipeline.cpp|PipelineImpl::stop|catch-all-without-rethrow": "stop() must stop every host node. A node that throws is logged and skipped, or run() and wait() never return.",
+  "src/utility/Logging.cpp|LogCallbackSink::log|catch-all-without-rethrow": "A log callback, also a Python one, that throws must not stop the other log callbacks or leave the log call of the library. The error cannot be logged here: that would call this sink again.",
+  "src/utility/ReplayPlayback.cpp|playToEnd|catch-all-without-rethrow": "Cleanup after an error. An error from the cleanup must not replace the first error, which the outer catch(...) rethrows.",
+  "src/utility/Telemetry.cpp|TelemetrySharedState::applyAggregateMetrics|catch-all-without-rethrow": "A failing aggregate-metrics callback, also a Python one, must not stop the other callbacks or the telemetry thread. The error is logged."
 }
