@@ -37,7 +37,7 @@
 namespace {
 
     double calculate_mean(std::vector<std::uint64_t> values) {
-        std::uint64_t sum = std::accumulate(values.begin(), values.end(), 0);
+        std::uint64_t sum = std::accumulate(values.begin(), values.end(), std::uint64_t{0});
         return double(sum) / double(values.size());
     }
 
