@@ -1228,6 +1228,10 @@ dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera
 dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
 set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
 
+# IMU start-up and streaming under load (nightly only)
+dai_add_test(imu_stress_test src/ondevice_tests/pipeline/node/imu_stress_test.cpp)
+dai_set_test_labels(imu_stress_test ondevice rvc2_all rvc4 ci_nightly noreplayci)
+
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
