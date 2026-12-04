@@ -37,6 +37,7 @@ Checks: >
   -readability-uppercase-literal-suffix
 
 WarningsAsErrors: >
+  bugprone-dangling-handle,
   bugprone-empty-catch,
   bugprone-fold-init-type,
   bugprone-implicit-widening-of-multiplication-result,
