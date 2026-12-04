@@ -414,8 +414,6 @@ TEST_CASE("Test ImageManip with u16 frames") {
 
 TEST_CASE("ImageManip resets the operations of the previous configuration", "[imagemanip][reset-state][rvc4]") {
     dai::Pipeline pipeline;
-    // The RVC4 firmware runs the ImageManipOperations of include/depthai/utility/ImageManipImpl.hpp and rebuilds one instance on
-    // every configuration change. RVC2 has its own ImageManip implementation.
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 runs the shared ImageManip implementation");
 
     constexpr int inputWidth = 64, inputHeight = 48;
@@ -452,7 +450,6 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
         return output;
     };
 
-    // Every configuration must give the same result, whatever configuration ran before it
     for(int round = 0; round < 2; ++round) {
         CAPTURE(round);
         auto cropped = process(crop);
@@ -465,9 +462,7 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
         REQUIRE(converted->getType() == dai::ImgFrame::Type::RGB888i);
         REQUIRE(converted->getWidth() == inputWidth);
         REQUIRE(converted->getHeight() == inputHeight);
-        // getCvFrame() converts RGB888i back to BGR: a stale crop or channel order shows as a pixel mismatch
         CHECK(cv::norm(converted->getCvFrame(), image, cv::NORM_INF) == 0.0);
-        // The crop of the previous configuration must not leak into the output transformation
         CHECK(converted->transformation.getSrcCrops().empty());
 
         auto passed = process(passthrough);

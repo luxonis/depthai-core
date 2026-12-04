@@ -1,4 +1,3 @@
-// Regression tests for the ImageManip implementation shared by the host node and the RVC4 firmware.
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <functional>
@@ -19,7 +18,6 @@ namespace {
 using Manip = ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpH>;
 using PixelFn = std::function<uint8_t(uint32_t x, uint32_t y, uint32_t c)>;
 
-/// Channels of a packed (interleaved / single channel) type
 uint32_t packedChannels(ImgFrame::Type type) {
     return type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i ? 3 : 1;
 }
@@ -32,18 +30,15 @@ struct Image {
     uint8_t* bytes() const {
         return data->getOffsetData().data();
     }
-    /// Packed (interleaved / single channel) pixel
     uint8_t at(uint32_t x, uint32_t y, uint32_t c = 0) const {
         return bytes()[specs.p1Offset + y * specs.p1Stride + x * packedChannels(type) + c];
     }
 };
 
-/// A pattern without any symmetry, so that misplaced pixels always show
 uint8_t pattern(uint32_t x, uint32_t y, uint32_t c) {
     return static_cast<uint8_t>((x * 7 + y * 13 + c * 61 + (x * y) % 17) & 0xFF);
 }
 
-/// Packed RGB888i / BGR888i / GRAY8 / RAW8 image without row padding, filled with pattern()
 Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height) {
     const uint32_t channels = packedChannels(type);
     const uint32_t stride = width * channels;
@@ -56,18 +51,16 @@ Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height) {
     return img;
 }
 
-/// Builds the operations for cfg and processes `in`. Returns nullopt if processing failed.
 std::optional<Image> run(Manip& manip, const ImageManipConfig& cfg, const Image& in) {
     manip.build(cfg.base, cfg.outputFrameType, in.specs, in.type);
     const size_t outputSize = manip.getOutputSize();
-    if(outputSize == 0) return in;  // Passthrough: the node forwards the input frame
+    if(outputSize == 0) return in;
     auto out = std::make_shared<_ImageManipMemory>(outputSize);
     if(!manip.apply(in.data, out)) return std::nullopt;
     const auto type = manip.getOutputFrameType();
     return Image{type, manip.getOutputFrameSpecs(type), out};
 }
 
-/// Number of pixels (of a packed w x h region) where out(x, y) != expected(x, y)
 size_t countMismatches(const Image& out, uint32_t width, uint32_t height, uint32_t channels, const PixelFn& expected) {
     size_t mismatches = 0;
     for(uint32_t y = 0; y < height; ++y) {
@@ -90,7 +83,6 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
     crop.addCrop(8, 4, 32, 24);
     ImageManipConfig passthrough;
 
-    // Every configuration must give the same result, whatever ran before it
     for(int round = 0; round < 2; ++round) {
         auto cropped = run(manip, crop, input);
         REQUIRE(cropped);
@@ -105,14 +97,10 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         REQUIRE(converted->specs.width == 64);
         REQUIRE(converted->specs.height == 48);
         CHECK(countMismatches(*converted, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x, y, 2 - c); }) == 0);
-        // The node writes the source crops into ImgTransformations: the crop of the previous configuration must not leak
         CHECK(manip.getSrcCrops().empty());
-        // The node writes the matrix into ImgTransformations: the crop's translation must not leak either
         CHECK(manip.getMatrix() == std::array<std::array<float, 3>, 3>{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
 
-        // run() hands back the input on passthrough, so check the manipulator's own state
         run(manip, passthrough, input);
-        // The node forwards the input frame when the output size is 0
         CHECK(manip.getOutputSize() == 0);
         CHECK(manip.getOutputWidth() == 64);
         CHECK(manip.getOutputHeight() == 48);
