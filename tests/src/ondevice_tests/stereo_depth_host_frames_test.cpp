@@ -208,3 +208,57 @@ TEST_CASE("StereoDepth keeps running after rejecting a runtime config", "[stereo
     REQUIRE(pipeline.isRunning());
     pipeline.stop();
 }
+
+TEST_CASE("StereoDepth applies the matcher filters sent from the host", "[stereo-host-frames]") {
+    dai::Pipeline pipeline;
+    if(!rvc2ng(pipeline)) SKIP("Only RVC2NG reads matcherFilters");
+    pipeline.setCalibrationData(calibration());
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    stereo->setDefaultProfilePreset(Preset::DEFAULT);
+    auto left = stereo->left.createInputQueue(), right = stereo->right.createInputQueue();
+    auto configs = stereo->inputConfig.createInputQueue();
+    auto disparities = stereo->disparity.createOutputQueue(), depths = stereo->depth.createOutputQueue();
+    auto applied = stereo->outConfig.createOutputQueue();
+    const auto used = [&] {
+        bool timedOut = false;
+        const auto config = applied->get<dai::StereoDepthConfig>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(config != nullptr);
+        return config;
+    };
+    pipeline.start();
+    // A texture spanning three gray levels, which the default texture threshold keeps and 16 rejects.
+    Scene scene(pipeline);
+    for(auto* pixels : {&scene.left, &scene.right})
+        for(auto& pixel : *pixels) pixel = 127 + pixel % 3;
+    const auto first = process(*left, *right, *disparities, *depths, scene, 1);
+    REQUIRE(used()->matcherFilters.textureThreshold == stereo->initialConfig->matcherFilters.textureThreshold);
+    REQUIRE(depthAccuracy(*first.depth).second > 0.5);
+
+    // Every field differs from its default, so outConfig shows that each one arrived.
+    auto strict = std::make_shared<dai::StereoDepthConfig>(*stereo->initialConfig);
+    strict->matcherFilters.textureThreshold = 16;
+    strict->matcherFilters.uniquenessRatio = 300;
+    strict->matcherFilters.consistencyCheckThreshold = 200;
+    strict->matcherFilters.speckleFilterIntensity = 5;
+    configs->send(strict);
+    bool appliedStrict = false;
+    for(int sequence = 2; sequence <= 40 && !appliedStrict; ++sequence) {
+        CAPTURE(sequence);
+        const auto outputs = process(*left, *right, *disparities, *depths, scene, sequence);
+        const auto filters = used()->matcherFilters;
+        appliedStrict = filters.textureThreshold == 16;
+        const double valid = depthAccuracy(*outputs.depth).second;
+        CAPTURE(valid, appliedStrict);
+        if(appliedStrict) {
+            REQUIRE(filters.uniquenessRatio == 300);
+            REQUIRE(filters.consistencyCheckThreshold == 200);
+            REQUIRE(filters.speckleFilterIntensity == 5);
+            REQUIRE(valid < 0.01);
+        } else {
+            REQUIRE(valid > 0.5);
+        }
+    }
+    REQUIRE(appliedStrict);
+    pipeline.stop();
+}

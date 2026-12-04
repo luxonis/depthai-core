@@ -21,6 +21,7 @@ void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
     py::class_<StereoDepthConfig, Py<StereoDepthConfig>, Buffer, py::smart_holder> stereoDepthConfig(
         m, "StereoDepthConfig", DOC(dai, StereoDepthConfig));
     py::class_<StereoDepthConfig::ConfidenceMetrics> _ConfidenceMetrics(stereoDepthConfig, "ConfidenceMetrics", DOC(dai, StereoDepthConfig, ConfidenceMetrics));
+    py::class_<StereoDepthConfig::MatcherFilters> matcherFilters(stereoDepthConfig, "MatcherFilters", DOC(dai, StereoDepthConfig, MatcherFilters));
     py::class_<StereoDepthConfig::AlgorithmControl> algorithmControl(stereoDepthConfig, "AlgorithmControl", DOC(dai, StereoDepthConfig, AlgorithmControl));
     py::enum_<StereoDepthConfig::AlgorithmControl::DepthAlign> depthAlign(
         algorithmControl, "DepthAlign", DOC(dai, StereoDepthConfig, AlgorithmControl, DepthAlign));
@@ -128,6 +129,18 @@ void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
                        DOC(dai, StereoDepthConfig, ConfidenceMetrics, flatnessConfidenceThreshold))
         .def_readwrite(
             "flatnessOverride", &StereoDepthConfig::ConfidenceMetrics::flatnessOverride, DOC(dai, StereoDepthConfig, ConfidenceMetrics, flatnessOverride));
+
+    matcherFilters.def(py::init<>())
+        .def_readwrite(
+            "textureThreshold", &StereoDepthConfig::MatcherFilters::textureThreshold, DOC(dai, StereoDepthConfig, MatcherFilters, textureThreshold))
+        .def_readwrite(
+            "uniquenessRatio", &StereoDepthConfig::MatcherFilters::uniquenessRatio, DOC(dai, StereoDepthConfig, MatcherFilters, uniquenessRatio))
+        .def_readwrite("consistencyCheckThreshold",
+                       &StereoDepthConfig::MatcherFilters::consistencyCheckThreshold,
+                       DOC(dai, StereoDepthConfig, MatcherFilters, consistencyCheckThreshold))
+        .def_readwrite("speckleFilterIntensity",
+                       &StereoDepthConfig::MatcherFilters::speckleFilterIntensity,
+                       DOC(dai, StereoDepthConfig, MatcherFilters, speckleFilterIntensity));
 
     brightnessFilter.def(py::init<>())
         .def_readwrite("minBrightness",
@@ -296,7 +309,8 @@ void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("censusTransform", &StereoDepthConfig::censusTransform, DOC(dai, StereoDepthConfig, censusTransform))
         .def_readwrite("costMatching", &StereoDepthConfig::costMatching, DOC(dai, StereoDepthConfig, costMatching))
         .def_readwrite("costAggregation", &StereoDepthConfig::costAggregation, DOC(dai, StereoDepthConfig, costAggregation))
-        .def_readwrite("confidenceMetrics", &StereoDepthConfig::confidenceMetrics, DOC(dai, StereoDepthConfig, confidenceMetrics));
+        .def_readwrite("confidenceMetrics", &StereoDepthConfig::confidenceMetrics, DOC(dai, StereoDepthConfig, confidenceMetrics))
+        .def_readwrite("matcherFilters", &StereoDepthConfig::matcherFilters, DOC(dai, StereoDepthConfig, matcherFilters));
 
     // Message
     stereoDepthConfig.def("__repr__", &StereoDepthConfig::str)
