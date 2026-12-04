@@ -30,7 +30,7 @@
     #define DEPTHAI_HEIGHT_ALIGNMENT 32
 #endif
 #ifndef DEPTHAI_PLANE_ALIGNMENT
-    #define DEPTHAI_PLANE_ALIGNMENT 128 * 32
+    #define DEPTHAI_PLANE_ALIGNMENT (128 * 32)
 #endif
 
 #if defined(WIN32) || defined(_WIN32)

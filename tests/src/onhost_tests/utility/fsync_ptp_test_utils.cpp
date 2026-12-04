@@ -26,11 +26,13 @@
 #include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): msg is a chain of << operands, not one expression
 #define REQUIRE_MSG(x, msg)                                         \
     if(!(x)) {                                                      \
         std::cout << "\x1B[1;31m" << msg << "\x1B[0m" << std::endl; \
         REQUIRE((x));                                               \
     }
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace {
 
