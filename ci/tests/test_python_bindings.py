@@ -56,6 +56,14 @@ class SourceParsingTests(unittest.TestCase):
         self.assertEqual(set(before), set(after))
         self.assertEqual(set(after), {"dai::f(constX&,int)"})
 
+    def test_template_parameter_names_do_not_change_identity(self):
+        before, _ = checker.public_api(
+            "namespace dai { struct S { template <typename _Ty, int N> void f(const std::vector<_Ty>& v, _Ty x, std::array<int, N> a); }; }", "x.hpp")
+        after, _ = checker.public_api(
+            "namespace dai { struct S { template <typename T, int Size> void f(const std::vector<T>& v, T x, std::array<int, Size> a); }; }", "x.hpp")
+        self.assertEqual(set(before), set(after))
+        self.assertIn("dai::S::f(conststd::vector<$T0>&,$T0,std::array<int,$T1>)", after)
+
     def test_unnamed_enum_values_and_void_parameters(self):
         api, errors = checker.public_api("namespace dai { enum { A, B }; void f(void); }", "x.hpp")
         self.assertFalse(errors)
