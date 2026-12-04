@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -85,7 +86,22 @@ class RemoteConnection {
      * @param delayMs The delay in milliseconds to wait for a key press.
      * @return The key code of the pressed key.
      */
-    int waitKey(int delayMs);
+    [[deprecated("Use the std::chrono overload")]] int waitKey(int delayMs);
+
+    /**
+     * @brief Waits for a key event, without a time limit.
+     *
+     * @return The key code of the pressed key.
+     */
+    int waitKey();
+
+    /**
+     * @brief Waits for a key event.
+     *
+     * @param delay The maximum time to wait for a key press. Zero or less does not wait.
+     * @return The key code of the pressed key, or -1 if no key was pressed.
+     */
+    int waitKey(std::chrono::milliseconds delay);
 
     /**
      * @brief Registers a service with a callback function.

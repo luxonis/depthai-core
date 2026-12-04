@@ -96,14 +96,14 @@ TEST_CASE("MessageGroup interval uses the timestamp source the group was synced 
     SECTION("DEVICE source (default, matches device-produced groups)") {
         REQUIRE(group.getTimestampSource() == Source::DEVICE);
         REQUIRE(group.getIntervalNs() == duration_cast<nanoseconds>(milliseconds(20)).count());
-        REQUIRE(group.isSynced(duration_cast<nanoseconds>(milliseconds(20)).count()));
-        REQUIRE(!group.isSynced(duration_cast<nanoseconds>(milliseconds(19)).count()));
+        REQUIRE(group.isSynced(milliseconds(20)));
+        REQUIRE(!group.isSynced(milliseconds(19)));
     }
 
     SECTION("HOST source measures host timestamps") {
         group.setTimestampSource(Source::HOST);
         REQUIRE(group.getIntervalNs() == duration_cast<nanoseconds>(milliseconds(3)).count());
-        REQUIRE(group.isSynced(duration_cast<nanoseconds>(milliseconds(3)).count()));
+        REQUIRE(group.isSynced(milliseconds(3)));
     }
 
     SECTION("SYSTEM source skips entries without a system timestamp") {

@@ -45,7 +45,7 @@ TEST_CASE("Camera sensor configs configurations") {
 
                 auto disappearStart = steady_clock::now();
                 while(steady_clock::now() - disappearStart < RESET_REMOTE_TIMEOUT_MS) {
-                    std::vector<dai::DeviceInfo> devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
+                    std::vector<dai::DeviceInfo> devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, std::chrono::milliseconds(50));
                     bool found = false;
                     for(const auto& dev : devices) {
                         if(dev.deviceId == connectedDeviceInfo.deviceId) {

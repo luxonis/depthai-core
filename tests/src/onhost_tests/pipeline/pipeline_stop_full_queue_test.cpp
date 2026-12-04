@@ -178,7 +178,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getMaxSize() == 16u);
 
     for(int segment = 0; segment < 8; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
@@ -190,7 +190,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getSize() == 16u);
     REQUIRE(status->getMaxSize() == 16u);
 
-    control->send(dai::RecordControl::start(1, -1));
+    control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < blockDeadline) {
         const auto blocked = record->getStatus();
@@ -230,7 +230,7 @@ TEST_CASE("pipeline stop returns when a full status queue has a queued stop then
     REQUIRE(status->getMaxSize() == 16u);
 
     for(int segment = 0; segment < 8; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
@@ -327,7 +327,7 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
     REQUIRE(sink->input.getMaxSize() == 4u);
 
     for(int segment = 0; segment < 2; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
@@ -338,7 +338,7 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
     }
     REQUIRE(sink->input.getSize() == 4u);
 
-    control->send(dai::RecordControl::start(1, -1));
+    control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < blockDeadline) {
         const auto blocked = record->getStatus();
@@ -390,7 +390,7 @@ TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue wi
     });
     bool written = true;
     for(int segment = 0; segment < segments && written; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         written = waitForStarted(*record, segment);
         if(!written) break;
         input->send(makeFrame(segment));

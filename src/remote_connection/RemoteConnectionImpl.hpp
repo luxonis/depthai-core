@@ -2,6 +2,7 @@
 
 #include <httplib.h>
 
+#include <chrono>
 #include <condition_variable>
 #include <depthai/pipeline/Node.hpp>
 #include <depthai/utility/Pimpl.hpp>
@@ -10,6 +11,7 @@
 #include <foxglove/websocket/websocket_server.hpp>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -31,7 +33,7 @@ class RemoteConnectionImpl {
     void registerPipeline(const Pipeline& pipeline);
     void registerService(const std::string& serviceName, std::function<nlohmann::json(const nlohmann::json&)> callback);
     void registerBinaryService(const std::string& serviceName, std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> callback);
-    int waitKey(int delayMs);
+    int waitKey(std::optional<std::chrono::milliseconds> timeout);
 
    private:
     bool initWebsocketServer(const std::string& address, uint16_t port);

@@ -200,7 +200,12 @@ std::vector<DeviceInfo> filterDevices(const std::vector<DeviceInfo>& deviceInfos
 }
 
 std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t state, bool skipInvalidDevices, int timeoutMs) {
+    return getAllConnectedDevices(state, skipInvalidDevices, std::chrono::milliseconds(timeoutMs));
+}
+
+std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t state, bool skipInvalidDevices, std::chrono::milliseconds timeout) {
     initialize();
+    const auto timeoutMs = static_cast<int>(timeout.count());
 
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;

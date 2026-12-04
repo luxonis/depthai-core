@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -48,12 +49,24 @@ class RecordControl : public Buffer {
      * START that stops the segment when either limit is reached. Below 0 means that limit is off.
      * maxSizeKb stays off.
      */
-    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::int32_t maxDurationMs);
+    [[deprecated("Use the std::chrono overload")]] static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::int32_t maxDurationMs);
+    /**
+     * START that stops the segment when either limit is reached. Below 0 means that limit is off.
+     * maxSizeKb stays off.
+     */
+    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration);
     /**
      * START that stops the segment when any limit is reached. Below 0 means that limit is off.
      * maxSizeKb is 1024-byte units of written frame payload.
      */
-    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::int32_t maxDurationMs, std::int32_t maxSizeKb);
+    [[deprecated("Use the std::chrono overload")]] static std::shared_ptr<RecordControl> start(std::int32_t maxFrames,
+                                                                                               std::int32_t maxDurationMs,
+                                                                                               std::int32_t maxSizeKb);
+    /**
+     * START that stops the segment when any limit is reached. Below 0 means that limit is off.
+     * maxSizeKb is 1024-byte units of written frame payload.
+     */
+    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration, std::int32_t maxSizeKb);
     /**
      * STOP the current segment. maxFrames, maxDurationMs, and maxSizeKb are ignored.
      */

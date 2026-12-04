@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <depthai/common/ProcessorType.hpp>
 #include <depthai/common/optional.hpp>
 #include <depthai/common/variant.hpp>
@@ -88,8 +89,27 @@ class DynamicCalibrationControl : public Buffer {
          * @param calibrationPeriod How often calibration should run (seconds)
          */
         struct StartCalibration {
-            explicit StartCalibration(float loadImagePeriod = 0.5f, float calibrationPeriod = 5.0f, bool keepCameraCenters = true)
-                : loadImagePeriod(loadImagePeriod), calibrationPeriod(calibrationPeriod), keepCameraCenters(keepCameraCenters) {}
+            /**
+             * @brief Command with the default periods: 0.5 s between image loads, 5 s between calibration cycles.
+             */
+            explicit StartCalibration() = default;
+
+            /**
+             * @brief Command with the given periods.
+             *
+             * @param loadImagePeriod How often image loading should occur
+             * @param calibrationPeriod How often calibration should run
+             * @param keepCameraCenters Keep the position of the cameras
+             */
+            explicit StartCalibration(std::chrono::duration<float> loadImagePeriod,
+                                      std::chrono::duration<float> calibrationPeriod = std::chrono::duration<float>(5.0f),
+                                      bool keepCameraCenters = true)
+                : loadImagePeriod(loadImagePeriod.count()), calibrationPeriod(calibrationPeriod.count()), keepCameraCenters(keepCameraCenters) {}
+
+            [[deprecated("Use the std::chrono overload")]] explicit StartCalibration(float loadImagePeriod,
+                                                                                     float calibrationPeriod = 5.0f,
+                                                                                     bool keepCameraCenters = true)
+                : StartCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters) {}
 
             float loadImagePeriod = 0.5f;    ///< Seconds between image loads.
             float calibrationPeriod = 5.0f;  ///< Seconds between calibration cycles.
@@ -213,9 +233,32 @@ class DynamicCalibrationControl : public Buffer {
      * @param calibrationPeriod How often a new calibration should be executed, in seconds.
      * @return Shared pointer to a DynamicCalibrationControl command.
      */
-    [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration(float loadImagePeriod = 0.5f,
-                                                                                     float calibrationPeriod = 5.0f,
-                                                                                     bool keepCameraCenters = true) {
+    [[deprecated("Use the std::chrono overload")]] [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration(
+        float loadImagePeriod, float calibrationPeriod = 5.0f, bool keepCameraCenters = true) {
+        return startCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters);
+    }
+
+    /**
+     * @brief Start periodic dynamic calibration with the default periods: 0.5 s between image loads, 5 s between calibrations.
+     *
+     * @return Shared pointer to a DynamicCalibrationControl command.
+     */
+    [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration() {
+        return std::make_shared<DynamicCalibrationControl>(Commands::StartCalibration{});
+    }
+
+    /**
+     * @brief Start periodic dynamic calibration.
+     *
+     * @param loadImagePeriod How often images should be loaded.
+     * @param calibrationPeriod How often a new calibration should be executed.
+     * @param keepCameraCenters Keep the position of the cameras.
+     * @return Shared pointer to a DynamicCalibrationControl command.
+     */
+    [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration(
+        std::chrono::duration<float> loadImagePeriod,
+        std::chrono::duration<float> calibrationPeriod = std::chrono::duration<float>(5.0f),
+        bool keepCameraCenters = true) {
         return std::make_shared<DynamicCalibrationControl>(Commands::StartCalibration{loadImagePeriod, calibrationPeriod, keepCameraCenters});
     }
 

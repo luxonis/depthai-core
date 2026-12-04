@@ -308,14 +308,14 @@ TEST_CASE("DynamicCalibration - Commands", "[DynamicCalibrationControl]") {
     }
 
     SECTION("StartCalibration command with custom periods") {
-        auto cmd = DCC::startCalibration(1.0f, 10.0f);
+        auto cmd = DCC::startCalibration(std::chrono::seconds(1), std::chrono::seconds(10));
         REQUIRE(std::holds_alternative<DCC::Commands::StartCalibration>(cmd->command));
         auto& c = std::get<DCC::Commands::StartCalibration>(cmd->command);
         REQUIRE(c.loadImagePeriod == Catch::Approx(1.0f));
         REQUIRE(c.calibrationPeriod == Catch::Approx(10.0f));
         REQUIRE(c.keepCameraCenters == true);
 
-        auto movableCentersCmd = DCC::startCalibration(1.0f, 10.0f, false);
+        auto movableCentersCmd = DCC::startCalibration(std::chrono::seconds(1), std::chrono::seconds(10), false);
         auto& movableCenters = std::get<DCC::Commands::StartCalibration>(movableCentersCmd->command);
         REQUIRE(movableCenters.keepCameraCenters == false);
     }
@@ -374,7 +374,7 @@ void requireControlRoundTrips() {
     using Commands = DCC::Commands;
 
     // Device-run nodes receive the message over the link, so every command has to survive serialization.
-    const auto start = roundTrip<Type>(*DCC::startCalibration(0.25f, 7.5f, false));
+    const auto start = roundTrip<Type>(*DCC::startCalibration(std::chrono::milliseconds(250), std::chrono::milliseconds(7500), false));
     REQUIRE(std::holds_alternative<Commands::StartCalibration>(start.command));
     REQUIRE(std::get<Commands::StartCalibration>(start.command).loadImagePeriod == Catch::Approx(0.25f));
     REQUIRE(std::get<Commands::StartCalibration>(start.command).calibrationPeriod == Catch::Approx(7.5f));

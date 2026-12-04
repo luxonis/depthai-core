@@ -1467,7 +1467,7 @@ void Camera::setToFExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso) {
     if(cameraSensor && isRunning() && tofExposureEnabled && !tofExposureLocked) {
         CameraControl control;
         if(tofExposureLimitUs) exposureTimeUs = std::min(exposureTimeUs, *tofExposureLimitUs);
-        cameraSensor->applyCameraControl(control.setManualExposure(exposureTimeUs, sensitivityIso));
+        cameraSensor->applyCameraControl(control.setManualExposure(std::chrono::microseconds(exposureTimeUs), sensitivityIso));
     }
 }
 

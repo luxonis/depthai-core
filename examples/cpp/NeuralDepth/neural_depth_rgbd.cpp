@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
         // Main loop to keep the application running
         while(isRunning && pipeline.isRunning()) {
             // Check for a 'q' key press from the remote connection to quit
-            int key = remoteConnector.waitKey(1);
+            int key = remoteConnector.waitKey(std::chrono::milliseconds(1));
             if(key == 'q') {
                 std::cout << "Received 'q' key from the remote connection. Stopping." << std::endl;
                 break;
