@@ -12,14 +12,6 @@
 
 void checkBlob(dai::OpenVINO::Blob& blob) {
     printf("Blob: ");
-    for(const auto& in : blob.networkInputs) {
-        std::string name = in.first;
-        auto tensor = in.second;
-    }
-    for(const auto& out : blob.networkOutputs) {
-        std::string name = out.first;
-        auto tensor = out.second;
-    }
 
     REQUIRE(blob.networkInputs.size() == 1);
     REQUIRE(blob.networkInputs.at("0").numDimensions == 4);
