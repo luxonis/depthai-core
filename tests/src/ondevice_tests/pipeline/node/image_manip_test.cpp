@@ -721,7 +721,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 1400, 700);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -733,7 +733,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -745,7 +745,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -758,7 +758,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -770,7 +770,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -782,7 +782,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -794,7 +794,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -807,7 +807,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -819,7 +819,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -831,7 +831,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 600, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -844,7 +844,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 100, 100);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
@@ -857,7 +857,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         if(undistort) {
             cfg->setUndistort(true);
             auto outFrame2 = getFrame(cfg, 400, 400);
-            if(undistort && useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
         }
     }
 
