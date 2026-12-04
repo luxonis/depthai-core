@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
+#include "utility/Logging.hpp"
 
 namespace dai {
 
@@ -143,7 +145,15 @@ std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMaskByClass(
     }
     cv::Mat classMask = cv::Mat::zeros((*mask).size(), CV_8UC1) + 255;
 
-    for(uint8_t idx = 0; idx < detections.size(); idx++) {
+    constexpr size_t maxIndexCount = std::numeric_limits<uint8_t>::max();
+    if(detections.size() > maxIndexCount) {
+        logger::warn(
+            "getCvSegmentationMaskByClass: {} detections, but the segmentation mask has indices for only the first {}. The other detections are ignored.",
+            detections.size(),
+            maxIndexCount);
+    }
+    const auto detectionCount = static_cast<uint8_t>(std::min(detections.size(), maxIndexCount));
+    for(uint8_t idx = 0; idx < detectionCount; idx++) {
         if(detections[idx].label == semanticClass) {
             std::optional<cv::Mat> indexMask = getCvSegmentationMaskByIndex(idx, allocator);
             if(!indexMask.has_value()) {
