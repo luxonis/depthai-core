@@ -1,18 +1,14 @@
 #pragma once
 
-// std
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <vector>
 
-// project
 #include "depthai/common/ProcessorType.hpp"
 #include "depthai/device/Platform.hpp"
 #include "depthai/utility/Serialization.hpp"
-
-// third party
-#include <nlohmann/json.hpp>
 
 namespace dai {
 
@@ -87,7 +83,6 @@ class CrashDump {
      */
     static std::unique_ptr<CrashDump> load(const std::filesystem::path& tarPath);
 
-    /* Common metadata - from version.hpp */
     std::string depthaiVersion;
     std::string depthaiVersionMajor;
     std::string depthaiVersionMinor;
@@ -104,18 +99,14 @@ class CrashDump {
     std::string depthaiDeviceRVC4Version;
     std::string osPlatform;
 
-    /* Device ID and timestamp of crashdump creation */
     std::string crashdumpTimestamp;
     std::string deviceId;
 
-    /* Extra information - user-specified additional information */
     nlohmann::json extra = nlohmann::json::object();
 
    protected:
-    // Writers
     void writeMetadata(nlohmann::json& json) const;
 
-    // Readers
     void readMetadata(const nlohmann::json& json);
 };
 
@@ -131,7 +122,7 @@ class CrashDumpRVC2 final : public CrashDump {
                 std::string fileName;
                 std::string functionName;
                 uint32_t line = 0;
-                DEPTHAI_SERIALIZE(AssertContext, fileName, functionName, line);
+                DEPTHAI_SERIALIZE_DECL(AssertContext, fileName, functionName, line);
             };
 
             AssertContext assertContext;
@@ -140,14 +131,14 @@ class CrashDumpRVC2 final : public CrashDump {
                 uint32_t trapNumber = 0;
                 uint32_t trapAddress = 0;
                 std::string trapName;
-                DEPTHAI_SERIALIZE(TrapContext, trapNumber, trapAddress, trapName);
+                DEPTHAI_SERIALIZE_DECL(TrapContext, trapNumber, trapAddress, trapName);
             };
 
             TrapContext trapContext;
 
             uint32_t errorId = 0;
 
-            DEPTHAI_SERIALIZE(ErrorSourceInfo, assertContext, trapContext, errorId);
+            DEPTHAI_SERIALIZE_DECL(ErrorSourceInfo, assertContext, trapContext, errorId);
         };
 
         ErrorSourceInfo errorSourceInfo;
@@ -166,12 +157,12 @@ class CrashDumpRVC2 final : public CrashDump {
                 uint32_t calledTarget = 0;
                 uint32_t framePointer = 0;
                 std::string context;
-                DEPTHAI_SERIALIZE(CallstackContext, callSite, calledTarget, framePointer, context);
+                DEPTHAI_SERIALIZE_DECL(CallstackContext, callSite, calledTarget, framePointer, context);
             };
 
             std::vector<CallstackContext> callStack;
 
-            DEPTHAI_SERIALIZE(ThreadCallstack, threadId, threadName, threadStatus, stackBottom, stackTop, stackPointer, instructionPointer, callStack);
+            DEPTHAI_SERIALIZE_DECL(ThreadCallstack, threadId, threadName, threadStatus, stackBottom, stackTop, stackPointer, instructionPointer, callStack);
         };
 
         std::vector<ThreadCallstack> threadCallstack;
@@ -183,14 +174,14 @@ class CrashDumpRVC2 final : public CrashDump {
         uint64_t timerRaw = 0;
         /// Platform-specific crash/status flags captured with the report.
         uint64_t statusFlags = 0;
-        DEPTHAI_SERIALIZE(CrashReport, processor, errorSource, crashedThreadId, errorSourceInfo, threadCallstack, prints, uptimeNs, timerRaw, statusFlags);
+        DEPTHAI_SERIALIZE_DECL(CrashReport, processor, errorSource, crashedThreadId, errorSourceInfo, threadCallstack, prints, uptimeNs, timerRaw, statusFlags);
     };
 
     struct CrashReportCollection {
         std::vector<CrashReport> crashReports;
         std::string depthaiCommitHash;
         std::string deviceId;
-        DEPTHAI_SERIALIZE(CrashReportCollection, crashReports, depthaiCommitHash, deviceId);
+        DEPTHAI_SERIALIZE_DECL(CrashReportCollection, crashReports, depthaiCommitHash, deviceId);
     };
 
     CrashDumpRVC2() = default;

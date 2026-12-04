@@ -1,11 +1,11 @@
-#include <optional>
-#include <variant>
-#include <vector>
+#pragma once
 
-// depthai public
 #include <depthai/common/optional.hpp>
 #include <depthai/common/variant.hpp>
 #include <depthai/utility/Serialization.hpp>
+#include <optional>
+#include <variant>
+#include <vector>
 
 namespace dai {
 

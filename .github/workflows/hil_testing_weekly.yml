@@ -34,8 +34,18 @@ jobs:
       - id: selection
         run: echo "test_all=${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers }}" >> "$GITHUB_OUTPUT"
 
+  rvc4-fwp:
+    uses: ./.github/workflows/rvc4_fwp.yml
+    secrets: inherit
+
+  rvc4-fwp-asan-ubsan:
+    uses: ./.github/workflows/rvc4_fwp.yml
+    with:
+      target: rvc4-asan-ubsan
+    secrets: inherit
+
   run_vanilla_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp]
     if: inputs.test_os || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child.yml
     with:
@@ -54,7 +64,7 @@ jobs:
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
 
   run_tsan_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp]
     if: inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child.yml
     with:
@@ -71,7 +81,7 @@ jobs:
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
 
   run_asan-ubsan_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp-asan-ubsan]
     if: inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child.yml
     with:
@@ -88,7 +98,7 @@ jobs:
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
 
   run_windows_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp]
     if: inputs.test_os || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child_windows.yml
     with:
@@ -105,7 +115,7 @@ jobs:
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
 
   run_replay_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp]
     if: inputs.test_replay || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child.yml
     with:
@@ -125,7 +135,7 @@ jobs:
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
 
   run_vanilla_mac_tests:
-    needs: select_tests
+    needs: [select_tests, rvc4-fwp]
     if: inputs.test_os || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child_mac.yml
     with:
@@ -140,6 +150,47 @@ jobs:
       HIL_PAT_TOKEN: ${{ secrets.HIL_PAT_TOKEN }}
       CI_TELEMETRY_URL: ${{ secrets.CI_TELEMETRY_URL }}
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
+
+  # A program that uses the installed library with only -I/-L/-l flags must get the compile definitions of
+  # depthai::core from the installed include/depthai/build/definitions.hpp.
+  build_without_cmake:
+    needs: select_tests
+    if: inputs.test_os || needs.select_tests.outputs.test_all == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+
+      - name: Restore vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache/restore
+        with:
+          family: core
+          fallback-families: core-tests
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install libopencv-dev libudev-dev libusb-1.0-0-dev
+
+      - name: Setup cmake
+        uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+        with:
+          cmakeVersion: '3.29.x'
+          useCloudCache: false
+
+      - name: Build and install
+        run: |
+          cmake -S . -B build -D BUILD_SHARED_LIBS=ON -D CMAKE_BUILD_TYPE=Release -D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF -D CMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/depthai_install"
+          cmake --build build --target install --parallel 4
+
+      - name: Build and test without CMake (installed)
+        shell: bash
+        run: |
+          prefix="$GITHUB_WORKSPACE/depthai_install"
+          g++ -std=c++17 tests/integration/src/main.cpp -o integration-test-no-cmake -I"$prefix/include" $(pkg-config --cflags opencv4) -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -ldepthai-core $(pkg-config --libs opencv4)
+          ./integration-test-no-cmake | tee integration-test-no-cmake.log
+          grep -q "Frame cols: 2 rows: 2" integration-test-no-cmake.log
 
   notify_slack:
     needs:

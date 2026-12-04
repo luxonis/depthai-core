@@ -190,7 +190,7 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        def3760e05dba906b40326fa4d94291e5a4fb929
+        GIT_TAG        a5b18b12aeb6b8f3dce8f6395bf91d0db1856f28
     )
 
     FetchContent_MakeAvailable(
@@ -301,9 +301,11 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
         endif()
     else()
         # On non-Windows platforms, search for the release version of the library
+        # NO_CMAKE_FIND_ROOT_PATH: the extracted package lives in the build tree, not in a cross-compile sysroot
         find_library(DYNAMIC_CALIBRATION_RELEASE dynamic_calibration
             PATHS ${DYNAMIC_CALIBRATION_DIR}/lib
             NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH
         )
         if(NOT DYNAMIC_CALIBRATION_RELEASE)
             message(FATAL_ERROR "Dynamic Calibration library not found, disable support by setting DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT to OFF")

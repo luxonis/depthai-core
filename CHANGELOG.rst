@@ -2,6 +2,107 @@
 Changelog for package depthai
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.13.0 (2026-12-04)
+-------------------
+## Features
+
+* [**RVC4**] **Open-source firmware**
+  * The RVC4 firmware source is now public, in [`device/rvc4`](https://github.com/luxonis/depthai-core/tree/main/device/rvc4). The host library and the firmware of one commit always use the same message definitions
+  * Build the firmware on an x86-64 host in a public Docker image: `./create_deployment_artifacts.sh rvc4` in `device/rvc4`.  See the [build instructions](https://github.com/luxonis/depthai-core/blob/main/device/rvc4/README.md#building)
+  * Run your own build with `DEPTHAI_DEVICE_RVC4_FWP=<path to depthai-device-rvc4-fwp.tar.xz>`, or embed it in the library with `-D DEPTHAI_DEVICE_RVC4_FWP_PATH=<path>`. See [Running a custom build](https://github.com/luxonis/depthai-core/blob/main/device/rvc4/README.md#running-a-custom-build-with-depthai-core)
+  * A source build now also builds the RVC4 firmware. This needs Docker and the acceptance of the firmware licenses (`DEPTHAI_ACCEPT_VENDOR_EULA=yes`, `DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes`). To skip it, set `-D DEPTHAI_DEVICE_RVC4_VERSION=<version>` (download a released package) or `-D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF`
+* [RVC4] **DynamicCalibration and AutoCalibration**
+  * Both nodes can now run on the device
+  * New `dai.WorldConstraints` gives the calibration a metric reference from ArUco or Luxonis markers (marker distances and sizes). Set them with `setWorldConstraints*` on the node or `Pipeline.setAutoCalibrationWorldConstraints*`. Examples in [Python](https://github.com/luxonis/depthai-core/blob/main/examples/python/DynamicCalibration/calibration_dynamic_world_constraints.py) and [C++](https://github.com/luxonis/depthai-core/blob/main/examples/cpp/DynamicCalibration/calibration_dynamic_world_constraints.cpp)
+  * `setThreadPolicy()` sets the thread count, nice value and CPU affinity of the calibration. On RVC4, the default keeps one fast CPU core free for the other nodes
+* **Stitching ground plane**: in calibrated `PANORAMA` mode, `setPlane()` now projects the panorama onto the ground plane, so the ground lines up across cameras that are mounted apart
+* **[RVC4] NNArchives** now accept User Defined Operations (UDO) and apply them to the model at inference time
+* `CameraControl.setAutoFocusRegion()` and `setAutoExposureRegion()` accept a region in any received frame together with its `ImgTransformation`, and map it to the sensor
+* `ImageAlign.setBackend()` selects `CPU`, `GPU` or `AUTO`. GPU is available on RVC4
+* ImageManip converts GRAY8/RAW8 frames to RGB/BGR (RVC4 and host), for example to send mono frames to a color model
+* [RVC4] New `ExternalFrameSyncRole.ISOLATED` ignores the FSYNC pin so it stays free for M8 external use
+
+* [RVC2] Support for the OG01A1B (mono) and OG01A10 (color) sensors: 1280x1024 at up to 120 FPS, 640x512 (binned) at up to 240 FPS
+* New `ToFConfig.enableIntermediateDepth` (default `True`) for S5K63D ToF sensors with phase unwrapping. `False` publishes only the depth of the full four-frame stack
+
+## Bug fixes
+
+* **ImageAlign and Align node**
+  * Aligned depth is now the Z distance in the target camera. Before, the depth was wrong when the cameras were rotated or at different positions along Z
+  * Holes stay holes, and depth values that are out of range are removed
+  * [RVC2] ImageAlign no longer sends a black first frame, and Warp no longer sends invalid frames
+* **ImageManip**
+  * The valid image region (`ImgTransformation`) is now correct for crops of scaled frames
+  * A colormap on GRAY8/RAW8 frames no longer crashes. The colormap output is now RGB, as the frame type says (before: BGR)
+* **Camera**
+  * Intrinsics are now correct for sensor modes that crop or bin the sensor (for example RVC2 4K and OAK-D Lite binned modes). On RVC4, also after runtime calibration updates
+  * [RVC4] `getSensorTemperature()` now gives degrees Celsius for all sensors, and no value when the sensor has no reading
+  * [RVC4] Above 121 FPS, all frames now report exposure, ISO, lens position and color temperature, and the timestamps have even steps. Before, 3 of 4 frames reported exposure 0
+  * [RVC2] Cameras no longer stay overexposed after many `readCalibration()` calls
+* **[RVC4] VideoEncoder H.264/H.265**
+  * The encoder no longer freezes on noisy keyframes (for example a dark scene with high gain at 4000x3000)
+  * Frames from the host now get the full bitrate. Timestamps that go back no longer stop the output
+* **[RVC4]  NeuralNetwork**: a model that the selected runtime cannot build now makes `pipeline.start()` throw an error. Before, the firmware crashed
+* [RVC4] NeuralDepth now follows runtime calibration updates
+* [RVC4] Fixed a memory leak in ObjectTracker for long-lived tracks
+* `NNData.addTensor()` now writes correct strides for tensors with dimensions of size 1
+* **DynamicCalibration**
+  * Housing extrinsics that point to a camera without calibration no longer stop the pipeline
+  * Flat scenes no longer give a baseline turned by about 90 degrees. The calibration now fails instead
+* **BasaltVIO and RTABMapVIO**
+  * BasaltVIO no longer crashes in `stop()` when it did not start, and drops IMU samples that go back in time instead of stopping the process
+  * The odometry outputs now have timestamps
+* **Python**
+  * A pipeline that is freed while it runs no longer hangs, and running pipelines are stopped at exit (no SIGSEGV)
+  * An exception in `ThreadedHostNode.run()` is now logged and stops the pipeline. Before, it aborted the process
+  * Dropping a `RemoteConnection` no longer hangs
+  * [Windows] Python no longer hangs at exit
+* **RemoteConnection**: the HTTP port can be used again right after it closes, and a port that is in use raises `RuntimeError` instead of an abort.
+* [RVC4] Over USB, the visualizer link no longer shows a `169.254.x.x` address
+* **Connection and lifecycle**
+  * The host no longer hangs when it closes a USB device after a firmware crash, or when the link drops while several threads send data
+  * [RVC4] Over USB, `close()` no longer hangs when the device does not end the session, and large crash dumps are read in parts
+  * [RVC2 PoE] In certain cases, after the host process is killed, the device would take up to 80s to be available again, now it takes about 9 s
+  * `Pipeline.run()` and `wait()` now return only after a stop that a node requested is complete. This removes a C++ crash at exit
+  * Fixed a rare race at pipeline start that would cause a leak or a crash
+  * [macOS 26] USB devices now get correct names (before: `0.`)
+* [RVC4] `setExternalFrameSyncRole(MASTER / SLAVE)` now returns `false` with the reason when the device cannot use the FSYNC pin. Before, it returned success and the pipeline failed later. A role change while a pipeline runs is refused
+* [RVC4] GPUStereo now throws an error on devices without a GPU. Before, the output was all zero
+* [RVC4] StereoDepth with decimation factor 3 no longer reads past the end of the input frame, and its output no longer has extra rows. Before, a 1280x800 input gave 268 output rows, not 266
+* [RVC2] An invalid GPIO in `setStrobeSensor()` / `setStrobeExternal()` no longer crashes the device.
+* [RVC2 FFC] Setups with 2 or 3 ToF sensors no longer fail with memory errors at start
+* [RVC2] On OAK-D-SR-PoE R3, the dot projector and the flood light now share one intensity budget, so the device does not draw too much power
+
+## Performance
+
+* **Stitching**: the seams and warp maps are now computed only once
+  * Host, 5 × 1280x960 (graph-cut): 98 → 9.5 ms per frame group (**-90%**)
+  * [RVC4] On the device, 3 × 1280x800: 11.8 → 28.6 FPS (**+142%**)
+  * [RVC4] On the device, 4 × 1280x800: 7.0 → 19.9 FPS (**+184%**)
+* **ImageAlign RAW16 depth** (processing time for each frame)
+  * [RVC4] 640x400: 19.4 → 0.9 ms with the CPU, the default (**-95%**), or 1.2 ms with the GPU (**-94%**)
+  * [RVC4] 1280x800: 55.1 → 2.9 ms with the CPU (**-95%**), or 2.5 ms with the GPU (**-95%**)
+  * [RVC2] 640x400: 25.6 → 11.2 ms (**-56%**)
+  * [RVC2] 1280x800: 92.8 → 38.5 ms (**-59%**)
+  * Host: 2 to 6 times faster (**-50% to -83%**)
+* [RVC4] Faster input conversion for models with 16-bit quantized inputs. 640x640 BGR: 0.92 → 0.22 ms (**-76%**)
+* [RVC4] When the camera FPS is below the maximum of the sensor mode, autofocus, auto exposure and auto white balance run more often (up to 30 Hz). At 120 FPS, autofocus takes about 1.0 s. Before, 1.9 to 3.6 s (**-47% to -72%**)
+
+## Misc
+
+* [RVC2] New `Device.getEthernetLinkSpeed()` and `getEthernetLinkDuplex()`
+* Breakpoints in Python host nodes (`run()`, `process()`) now work in VS Code and PyCharm, and profilers see the node threads
+* [C++] Removed unused API: `Pipeline::getConnectionMap()`, `Properties::clone()`, helper methods of `XLinkStream`, `LockingQueue` and `DeviceGate`, and the headers `copyable_unique_ptr.hpp`, `HostPipeline.hpp`, `node/test/MyConsumer.hpp` and `node/test/MyProducer.hpp`
+* [RVC4] `SystemLogger` now reports GPU utilization, DSP activity and the power of each supply rail
+* Python bindings now use pybind11 v3. A Python host node and its C++ node now have the same lifetime
+* The installed library can be used without CMake: `depthai/build/definitions.hpp` holds the public compile definitions
+* Added experimental free-threaded Python 3.15t wheels
+* Python deprecation warnings are now `FutureWarning`, so Python shows them in all modules. Before, only calls from `__main__` showed a warning
+
+## [**RVC4**] Luxonis OS compatibility
+
+Integration tested with Luxonis OS 1.35.0, 1.44.0 and 1.49.1
+
 3.12.0 (2026-11-04)
 -------------------
 ## Features

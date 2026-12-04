@@ -26,7 +26,6 @@ enum class ImageFiltersPresetMode : std::uint32_t {
     TOF_HIGH_RANGE,
 };
 
-// union of all filter params
 typedef std::variant<MedianFilterParams, SpatialFilterParams, SpeckleFilterParams, TemporalFilterParams> FilterParams;
 
 class ImageFiltersConfig : public Buffer {
@@ -67,7 +66,7 @@ class ImageFiltersConfig : public Buffer {
      */
     void setProfilePreset(ImageFiltersPresetMode presetMode);
 
-    DEPTHAI_SERIALIZE(ImageFiltersConfig, filterIndices, filterParams);
+    DEPTHAI_SERIALIZE_DECL(ImageFiltersConfig, filterIndices, filterParams);
 };
 
 class ToFDepthConfidenceFilterConfig : public Buffer {
@@ -90,7 +89,7 @@ class ToFDepthConfidenceFilterConfig : public Buffer {
      */
     void setProfilePreset(ImageFiltersPresetMode presetMode);
 
-    DEPTHAI_SERIALIZE(ToFDepthConfidenceFilterConfig, confidenceThreshold);
+    DEPTHAI_SERIALIZE_DECL(ToFDepthConfidenceFilterConfig, confidenceThreshold);
 };
 
 }  // namespace dai

@@ -5,6 +5,7 @@
 
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
@@ -13,8 +14,6 @@
     #include <opencv2/core/mat.hpp>
     #include <opencv2/opencv.hpp>
 #endif
-
-// Template for ImgDetections
 
 namespace dai {
 
@@ -29,10 +28,6 @@ class ImgDetectionsT : public Buffer {
 
     ImgDetectionsT() = default;
     ~ImgDetectionsT() override = default;
-
-    /*
-     * Common API
-     */
 
     /**
      * Returns the width of the segmentation mask.
@@ -66,7 +61,6 @@ class ImgDetectionsT : public Buffer {
      */
     std::optional<dai::ImgFrame> getSegmentationMask() const;
 
-// Optional - OpenCV support
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     /**
      * @note This API only available if OpenCV support is enabled

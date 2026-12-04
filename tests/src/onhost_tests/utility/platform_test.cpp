@@ -196,3 +196,16 @@ TEST_CASE("isIPv4Address accepts strict dotted quads only", "[platform]") {
     for(auto bad : {"", "01.2.3.4", "1.2.3.04", "1.2.3", "1.2.3.4.5", "999.1.1.1", "256.1.1.1", "2.1.usb", "oak-1.local", " 1.2.3.4", "1.2.3.4 "})
         REQUIRE_FALSE(isIPv4Address(bad));
 }
+
+TEST_CASE("selectLocalIpAddress uses a link-local address only as a fallback", "[platform]") {
+    using dai::platform::selectLocalIpAddress;
+    REQUIRE(selectLocalIpAddress({"169.254.10.20", "172.21.10.2"}) == "172.21.10.2");  // OAK4: eth0 without DHCP, then usb0
+    REQUIRE(selectLocalIpAddress({"192.168.1.10", "172.21.10.2"}) == "192.168.1.10");
+    REQUIRE(selectLocalIpAddress({"169.254.10.20", "169.254.1.2"}) == "169.254.10.20");
+    REQUIRE(selectLocalIpAddress({"169.25.4.1"}) == "169.25.4.1");
+    REQUIRE(selectLocalIpAddress({}) == "127.0.0.1");
+}
+
+TEST_CASE("getLocalIpAddress returns an IPv4 address", "[platform]") {
+    REQUIRE(dai::platform::isIPv4Address(dai::platform::getLocalIpAddress()));
+}

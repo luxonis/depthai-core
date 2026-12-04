@@ -5,47 +5,32 @@
 #include "depthai/common/Point2f.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, std::shared_ptr<ImageManipConfig>> imageManipConfig(
+    py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, py::smart_holder> imageManipConfig(
         m, "ImageManipConfig", DOC(dai, ImageManipConfig));
     py::enum_<ImageManipConfig::ResizeMode> resizeMode(imageManipConfig, "ResizeMode");
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     resizeMode.value("NONE", ImageManipConfig::ResizeMode::NONE)
         .value("LETTERBOX", ImageManipConfig::ResizeMode::LETTERBOX)
         .value("CENTER_CROP", ImageManipConfig::ResizeMode::CENTER_CROP)
         .value("STRETCH", ImageManipConfig::ResizeMode::STRETCH);
 
-    // Message
-
     imageManipConfig.def(py::init<>())
         .def("getReusePreviousImage", &dai::ImageManipConfig::getReusePreviousImage, DOC(dai, ImageManipConfig, getReusePreviousImage))
         .def("getSkipCurrentImage", &dai::ImageManipConfig::getSkipCurrentImage, DOC(dai, ImageManipConfig, getSkipCurrentImage))
         .def("__repr__", &ImageManipConfig::str)
-        // New API Setters
         .def("clearOps", &ImageManipConfig::clearOps, DOC(dai, ImageManipConfig, clearOps))
         .def("addCrop",
              static_cast<ImageManipConfig& (ImageManipConfig::*)(uint32_t, uint32_t, uint32_t, uint32_t)>(&ImageManipConfig::addCrop),
@@ -112,6 +97,12 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
         .def("setReusePreviousImage", &ImageManipConfig::setReusePreviousImage, py::arg("reuse"), DOC(dai, ImageManipConfig, setReusePreviousImage))
         .def("setSkipCurrentImage", &ImageManipConfig::setSkipCurrentImage, py::arg("skip"), DOC(dai, ImageManipConfig, setSkipCurrentImage))
         .def("setFrameType", &ImageManipConfig::setFrameType, py::arg("type"), DOC(dai, ImageManipConfig, setFrameType))
+        .def("getOutputSize", &ImageManipConfig::getOutputSize, DOC(dai, ImageManipConfig, getOutputSize))
+        .def("getResizeMode", &ImageManipConfig::getResizeMode, DOC(dai, ImageManipConfig, getResizeMode))
+        .def("getOutputCenter", &ImageManipConfig::getOutputCenter, DOC(dai, ImageManipConfig, getOutputCenter))
+        .def("getColormap", &ImageManipConfig::getColormap, DOC(dai, ImageManipConfig, getColormap))
+        .def("getBackgroundColor", &ImageManipConfig::getBackgroundColor, DOC(dai, ImageManipConfig, getBackgroundColor))
+        .def("getFrameType", &ImageManipConfig::getFrameType, DOC(dai, ImageManipConfig, getFrameType))
         .def("setUndistort", &ImageManipConfig::setUndistort, py::arg("undistort"), DOC(dai, ImageManipConfig, setUndistort))
         .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort))
         .def("setColormap",
