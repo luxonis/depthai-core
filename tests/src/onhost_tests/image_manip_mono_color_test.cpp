@@ -24,8 +24,8 @@ TEST_CASE("ImageManip converts full-range mono to RGB and BGR without touching p
     constexpr size_t memoryOffset = 7;
     constexpr uint8_t sentinel = 0xA5;
     const size_t sourceSize = srcSpecs.p1Offset + (srcSpecs.height - 1) * srcSpecs.p1Stride + srcSpecs.width;
-    auto src = std::make_shared<_ImageManipMemory>(memoryOffset + sourceSize);
-    auto dst = std::make_shared<_ImageManipMemory>(100);
+    auto src = std::make_shared<ImageManipMemory>(memoryOffset + sourceSize);
+    auto dst = std::make_shared<ImageManipMemory>(100);
     std::fill(src->getData().begin(), src->getData().end(), sentinel);
     std::fill(dst->getData().begin(), dst->getData().end(), sentinel);
     src->setOffset(memoryOffset);
@@ -90,10 +90,10 @@ TEST_CASE("ImageManip rejects invalid mono source views before writing color out
     constexpr size_t memoryOffset = 7;
     // Keep backing storage larger than the logical view so the pre-fix truncated-view
     // regression can fail without accessing memory outside the allocation.
-    auto src = std::make_shared<_ImageManipMemory>(100);
+    auto src = std::make_shared<ImageManipMemory>(100);
     src->setSize(memoryOffset + viewSize);
     src->setOffset(memoryOffset);
-    auto dst = std::make_shared<_ImageManipMemory>(30);
+    auto dst = std::make_shared<ImageManipMemory>(30);
     constexpr uint8_t sentinel = 0xA5;
     std::fill(dst->getData().begin(), dst->getData().end(), sentinel);
     ColorChangeH conversion;

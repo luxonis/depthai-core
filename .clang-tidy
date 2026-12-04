@@ -50,6 +50,9 @@ HeaderFilterRegex: 'core/.*\.hpp'
 FormatStyle:     .clang-format
 User:            user
 CheckOptions:
+  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
+  - key:             bugprone-reserved-identifier.AllowedIdentifiers
+    value:           '_USE_MATH_DEFINES;__asan_default_options'
   - key:             bugprone-argument-comment.StrictMode
     value:           '0'
   - key:             bugprone-assert-side-effect.AssertMacros

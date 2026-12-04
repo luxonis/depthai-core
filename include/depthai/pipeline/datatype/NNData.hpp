@@ -147,23 +147,23 @@ class NNData : public Buffer, public ProtoSerializable {
      * @param data: array
      * @return NNData&: reference to this object
      */
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const std::vector<_Ty>& data, dai::TensorInfo::DataType dataType) {
-        return addTensor<_Ty>(name, xt::adapt(data, std::vector<size_t>{1, data.size()}), dataType);
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const std::vector<T>& data, dai::TensorInfo::DataType dataType) {
+        return addTensor<T>(name, xt::adapt(data, std::vector<size_t>{1, data.size()}), dataType);
     };
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const std::vector<_Ty>& tensor) {
-        if constexpr(std::is_same<_Ty, int>::value) {
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const std::vector<T>& tensor) {
+        if constexpr(std::is_same<T, int>::value) {
             return addTensor<int>(name, tensor, dai::TensorInfo::DataType::INT);
-        } else if constexpr(std::is_same<_Ty, uint16_t>::value) {
+        } else if constexpr(std::is_same<T, uint16_t>::value) {
             return addTensor<uint16_t>(name, tensor, dai::TensorInfo::DataType::FP16);
-        } else if constexpr(std::is_same<_Ty, float>::value) {
+        } else if constexpr(std::is_same<T, float>::value) {
             return addTensor<float>(name, tensor, dai::TensorInfo::DataType::FP32);
-        } else if constexpr(std::is_same<_Ty, double>::value) {
+        } else if constexpr(std::is_same<T, double>::value) {
             return addTensor<double>(name, tensor, dai::TensorInfo::DataType::FP64);
-        } else if constexpr(std::is_same<_Ty, std::int8_t>::value) {
+        } else if constexpr(std::is_same<T, std::int8_t>::value) {
             return addTensor<std::int8_t>(name, tensor, dai::TensorInfo::DataType::I8);
-        } else if constexpr(std::is_same<_Ty, std::uint8_t>::value) {
+        } else if constexpr(std::is_same<T, std::uint8_t>::value) {
             return addTensor<std::uint8_t>(name, tensor, dai::TensorInfo::DataType::U8F);
         } else {
             throw std::runtime_error("Unsupported datatype");
@@ -177,19 +177,19 @@ class NNData : public Buffer, public ProtoSerializable {
     NNData& addTensor(const std::string& name, const std::vector<std::int8_t>& tensor);
     NNData& addTensor(const std::string& name, const std::vector<std::uint8_t>& tensor);
 
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const xt::xarray<_Ty>& tensor) {
-        if constexpr(std::is_same<_Ty, int>::value) {
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const xt::xarray<T>& tensor) {
+        if constexpr(std::is_same<T, int>::value) {
             return addTensor<int>(name, tensor, dai::TensorInfo::DataType::INT);
-        } else if(std::is_same<_Ty, uint16_t>::value) {
+        } else if(std::is_same<T, uint16_t>::value) {
             return addTensor<uint16_t>(name, tensor, dai::TensorInfo::DataType::FP16);
-        } else if constexpr(std::is_same<_Ty, float>::value) {
+        } else if constexpr(std::is_same<T, float>::value) {
             return addTensor<float>(name, tensor, dai::TensorInfo::DataType::FP32);
-        } else if constexpr(std::is_same<_Ty, double>::value) {
+        } else if constexpr(std::is_same<T, double>::value) {
             return addTensor<double>(name, tensor, dai::TensorInfo::DataType::FP64);
-        } else if constexpr(std::is_same<_Ty, std::int8_t>::value) {
+        } else if constexpr(std::is_same<T, std::int8_t>::value) {
             return addTensor<std::int8_t>(name, tensor, dai::TensorInfo::DataType::I8);
-        } else if constexpr(std::is_same<_Ty, std::uint8_t>::value) {
+        } else if constexpr(std::is_same<T, std::uint8_t>::value) {
             return addTensor<std::uint8_t>(name, tensor, dai::TensorInfo::DataType::U8F);
         } else {
             throw std::runtime_error("Unsupported datatype");
@@ -224,9 +224,9 @@ class NNData : public Buffer, public ProtoSerializable {
      * @param order: Storage order of the tensor
      * @return NNData&: reference to this object
      */
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const std::vector<_Ty>& data, TensorInfo::StorageOrder order) {
-        return addTensor<_Ty>(name, xt::adapt(data, std::vector<size_t>{1, data.size()}), order);
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const std::vector<T>& data, TensorInfo::StorageOrder order) {
+        return addTensor<T>(name, xt::adapt(data, std::vector<size_t>{1, data.size()}), order);
     };
 
     /**
@@ -239,10 +239,10 @@ class NNData : public Buffer, public ProtoSerializable {
      * @return NNData&: reference to this object
      */
 
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const xt::xarray<_Ty>& data, TensorInfo::StorageOrder order) {
-        auto dataType = std::is_integral<_Ty>::value ? dai::TensorInfo::DataType::U8F : dai::TensorInfo::DataType::FP16;
-        return addTensor<_Ty>(name, data, dataType, order);
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const xt::xarray<T>& data, TensorInfo::StorageOrder order) {
+        auto dataType = std::is_integral<T>::value ? dai::TensorInfo::DataType::U8F : dai::TensorInfo::DataType::FP16;
+        return addTensor<T>(name, data, dataType, order);
     };
 
     /**
@@ -253,8 +253,8 @@ class NNData : public Buffer, public ProtoSerializable {
      * @param tensor: tensor
      * @return NNData&: reference to this object
      */
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const xt::xarray<_Ty>& tensor, dai::TensorInfo::DataType dataType) {
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const xt::xarray<T>& tensor, dai::TensorInfo::DataType dataType) {
         TensorInfo::StorageOrder order;
         switch(tensor.shape().size()) {
             case 1:
@@ -284,9 +284,9 @@ class NNData : public Buffer, public ProtoSerializable {
      * @param order: Storage order of the tensor
      * @return NNData&: reference to this object
      */
-    template <typename _Ty = double>
-    NNData& addTensor(const std::string& name, const xt::xarray<_Ty>& tensor, dai::TensorInfo::DataType dataType, const TensorInfo::StorageOrder order) {
-        static_assert(std::is_integral<_Ty>::value || std::is_floating_point<_Ty>::value, "Tensor type needs to be integral or floating point");
+    template <typename T = double>
+    NNData& addTensor(const std::string& name, const xt::xarray<T>& tensor, dai::TensorInfo::DataType dataType, const TensorInfo::StorageOrder order) {
+        static_assert(std::is_integral<T>::value || std::is_floating_point<T>::value, "Tensor type needs to be integral or floating point");
         TensorInfo info;
         info.name = name;
         info.dataType = dataType;
@@ -369,7 +369,7 @@ class NNData : public Buffer, public ProtoSerializable {
         if(xt::do_strides_match(tensor.shape(), tensor.strides(), xt::layout_type::row_major, true)) {  // A row-major layout tag can still carry custom strides
             copyValues(tensor.data());
         } else {
-            const auto source = xt::strided_view(tensor, tensor.shape(), typename xt::xarray<_Ty>::strides_type(tensor.strides()));
+            const auto source = xt::strided_view(tensor, tensor.shape(), typename xt::xarray<T>::strides_type(tensor.strides()));
             copyValues(source.template cbegin<xt::layout_type::row_major>());
         }
 
@@ -379,10 +379,10 @@ class NNData : public Buffer, public ProtoSerializable {
 
     /**
      * Convenience function to retrieve values from a tensor
-     * @returns xt::xarray<_Ty> tensor
+     * @returns xt::xarray<T> tensor
      */
-    template <typename _Ty>
-    xt::xarray<_Ty> getTensor(const std::string& name, bool dequantize = false) {
+    template <typename T>
+    xt::xarray<T> getTensor(const std::string& name, bool dequantize = false) {
         const auto it = std::find_if(tensors.begin(), tensors.end(), [&name](const TensorInfo& ti) { return ti.name == name; });
 
         if(it == tensors.end()) throw std::runtime_error("Tensor does not exist");
@@ -397,7 +397,7 @@ class NNData : public Buffer, public ProtoSerializable {
             strides.push_back(v);
         }
 
-        xt::xarray<_Ty, xt::layout_type::row_major> tensor(dims);
+        xt::xarray<T, xt::layout_type::row_major> tensor(dims);
 
         switch(it->dataType) {
             case TensorInfo::DataType::U8F:
@@ -446,11 +446,11 @@ class NNData : public Buffer, public ProtoSerializable {
 
     /**
      * Convenience function to retrieve values from a tensor
-     * @returns xt::xarray<_Ty> tensor
+     * @returns xt::xarray<T> tensor
      */
-    template <typename _Ty>
-    xt::xarray<_Ty> getTensor(const std::string& name, TensorInfo::StorageOrder order, bool dequantize = false) {
-        xt::xarray<_Ty> tensor = getTensor<_Ty>(name, dequantize);
+    template <typename T>
+    xt::xarray<T> getTensor(const std::string& name, TensorInfo::StorageOrder order, bool dequantize = false) {
+        xt::xarray<T> tensor = getTensor<T>(name, dequantize);
 
         const auto storageit = std::find_if(tensors.begin(), tensors.end(), [&name](const TensorInfo& ti) { return ti.name == name; });
         TensorInfo::StorageOrder from = storageit->order;
@@ -459,8 +459,8 @@ class NNData : public Buffer, public ProtoSerializable {
         return tensor;
     }
 
-    template <typename _Ty>
-    void changeStorageOrder(xt::xarray<_Ty>& array, TensorInfo::StorageOrder from, TensorInfo::StorageOrder to) {
+    template <typename T>
+    void changeStorageOrder(xt::xarray<T>& array, TensorInfo::StorageOrder from, TensorInfo::StorageOrder to) {
         auto order2vec = [](TensorInfo::StorageOrder order) {
             size_t ord = static_cast<size_t>(order);
             std::vector<size_t> vec;
@@ -547,12 +547,12 @@ class NNData : public Buffer, public ProtoSerializable {
 
     /**
      * Convenience function to retrieve values from the first tensor
-     * @returns xt::xarray<_Ty> tensor
+     * @returns xt::xarray<T> tensor
      */
-    template <typename _Ty>
-    xt::xarray<_Ty> getFirstTensor(bool dequantize = false) {
+    template <typename T>
+    xt::xarray<T> getFirstTensor(bool dequantize = false) {
         if(!tensors.empty()) {
-            return getTensor<_Ty>(tensors[0].name, dequantize);
+            return getTensor<T>(tensors[0].name, dequantize);
         }
 
         return {};
@@ -560,12 +560,12 @@ class NNData : public Buffer, public ProtoSerializable {
 
     /**
      * Convenience function to retrieve values from the first tensor
-     * @returns xt::xarray<_Ty> tensor
+     * @returns xt::xarray<T> tensor
      */
-    template <typename _Ty>
-    xt::xarray<_Ty> getFirstTensor(TensorInfo::StorageOrder order, bool dequantize = false) {
+    template <typename T>
+    xt::xarray<T> getFirstTensor(TensorInfo::StorageOrder order, bool dequantize = false) {
         if(!tensors.empty()) {
-            return getTensor<_Ty>(tensors[0].name, order, dequantize);
+            return getTensor<T>(tensors[0].name, order, dequantize);
         }
 
         return {};
