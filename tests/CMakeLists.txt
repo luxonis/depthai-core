@@ -1198,6 +1198,11 @@ dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_regression_test src/onhost_tests/image_manip_regression_test.cpp)
+    dai_set_test_labels(image_manip_regression_test onhost ci)
+endif()
+
 # ImageManip test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
