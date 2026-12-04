@@ -41,6 +41,7 @@ Checks: >
 # TODO(themarpe) - Gradually bring back errors
 #WarningsAsErrors: 'modernize-*,cppcoreguidelines-*,boost-*,performance-*,google-build-using-namespace,readability-else-after-return,google-readability-todo'
 WarningsAsErrors: >
+  bugprone-dangling-handle,
   bugprone-fold-init-type,
   bugprone-inc-dec-in-conditions,
   bugprone-integer-division,
@@ -53,11 +54,10 @@ WarningsAsErrors: >
   bugprone-sizeof-expression,
   bugprone-throw-keyword-missing,
   bugprone-too-small-loop-variable,
+  bugprone-unchecked-optional-access,
   bugprone-unhandled-self-assignment,
   bugprone-unused-local-non-trivial-variable,
   bugprone-use-after-move,
-# Bring back later once fixed
-# bugprone-unchecked-optional-access,
 
 # Our headers only. The old 'core/.*\.hpp' also matched 3rdparty/ and build/_deps/, which we cannot change.
 HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
