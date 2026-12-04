@@ -476,8 +476,14 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
             cachedInputStride = inputFrame.step1();
             depthCachesDirty = false;
         }
-        detail::remapAndShiftDepth(
-            inputFrame, shiftedDepth, map_x_1.size(), rectifiedOffsets, depthShiftLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ, cpuExecutor);
+        detail::remapAndShiftDepth(inputFrame,
+                                   shiftedDepth,
+                                   map_x_1.size(),
+                                   rectifiedOffsets,
+                                   depthShiftLut,
+                                   depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
+                                   rectifiedRayZ,
+                                   cpuExecutor);
     } else {
         auto depthImgRectified = up_plgWarpPool1->get();
         depthImgRectified->setWidth(map_x_1.cols);
