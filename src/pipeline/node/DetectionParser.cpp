@@ -195,7 +195,7 @@ void DetectionParser::configureYOLONetworkParser(DetectionParserOptions& parser,
         }
     }
 
-    parser.decodeSegmentation = decodeSegmentationResolver(*head.outputs);
+    parser.decodeSegmentation = head.outputs.has_value() && decodeSegmentationResolver(*head.outputs);
 
     if(metadata.nKeypoints) {
         parser.decodeKeypoints = true;
@@ -329,13 +329,17 @@ bool DetectionParser::decodeSegmentationResolver(const std::vector<std::string>&
 void DetectionParser::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
     setConfig(nnArchive.getVersionedConfig());
-    setBlob(nnArchive.getBlob().value());
+    const auto blob = nnArchive.getBlob();
+    DAI_CHECK(blob.has_value(), "NNArchive has no blob");
+    setBlob(*blob);
 }
 
 void DetectionParser::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
     setConfig(nnArchive.getVersionedConfig());
-    setBlob(nnArchive.getSuperBlob()->getBlobWithNumShaves(numShaves));
+    auto superBlob = nnArchive.getSuperBlob();
+    DAI_CHECK(superBlob.has_value(), "NNArchive has no superblob");
+    setBlob(superBlob->getBlobWithNumShaves(numShaves));
 }
 
 void DetectionParser::setNNArchiveOther(const NNArchive& nnArchive) {
@@ -548,14 +552,12 @@ void DetectionParser::run() {
         auto tAfterMessageBeginning = steady_clock::now();
         dai::NNData& inputData = *sharedInputData;
 
+        if(!inputData.transformation.has_value()) {
+            logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
+            continue;
+        }
         if(!imgSizesSet) {
-            const bool containsTransformation = inputData.transformation.has_value();
-            if(containsTransformation) {
-                std::tie(imgWidth, imgHeight) = inputData.transformation->getSize();
-            } else {
-                logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
-                continue;
-            }
+            std::tie(imgWidth, imgHeight) = inputData.transformation->getSize();
             imgSizesSet = true;
         }
 
