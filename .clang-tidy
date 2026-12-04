@@ -58,6 +58,7 @@ WarningsAsErrors: >
   bugprone-unchecked-optional-access,
   bugprone-unhandled-self-assignment,
   bugprone-unused-local-non-trivial-variable,
+  bugprone-unused-raii,
   bugprone-use-after-move,
 
 # Our headers only. The old 'core/.*\.hpp' also matched 3rdparty/ and build/_deps/, which we cannot change.
