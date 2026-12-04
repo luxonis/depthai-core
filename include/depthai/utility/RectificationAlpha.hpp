@@ -114,7 +114,6 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(const Re
     const double a = alpha;
     const double fx = fx0 * (1 - a) + fx1 * a;
     const double fy = fy0 * (1 - a) + fy1 * a;
-    // Alpha above 1 extrapolates past the full field of view; reject it once the projection would collapse or flip.
     if(!std::isfinite(fx) || !std::isfinite(fy) || float(fx) <= 0 || float(fy) <= 0) {
         throw std::invalid_argument("Rectification alpha extrapolation produces a degenerate projection");
     }

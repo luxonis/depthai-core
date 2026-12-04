@@ -147,7 +147,6 @@ void Rectification::remapFrame(const RemapFrame& frame) {
         cv::Mat remapped;
         cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
         output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
-        // setCvFrame cannot encode packed YUV422, so publish its decoded BGR instead
         const auto type = input->getType() == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input->getType();
         output->setCvFrame(remapped, type);
         return;
@@ -233,7 +232,6 @@ RectificationMaps computeMaps(
                                                                  input2.getHeight(),
                                                                  *properties.alphaScaling);
         cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
-        // Alpha bounds span pixel centers 0..size-1; map them onto the output's pixel-center extent
         target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
         target.row(1) *= static_cast<float>(size1.height - 1) / static_cast<float>(input1.getHeight() - 1);
         targetM1 = dai::matrix::cvMatToMatrix3x3(target);
