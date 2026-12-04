@@ -131,9 +131,10 @@ uint32_t toDeviceInterpolation(Interpolation interpolation) {
             return DAI_INTERPOLATION_BILINEAR;
         case Interpolation::BICUBIC:
             return DAI_INTERPOLATION_BICUBIC;
+        case Interpolation::NEAREST_NEIGHBOR:
+            throw std::runtime_error("Warp: interpolation NEAREST_NEIGHBOR (2) is not supported on RVC4; use AUTO, BILINEAR or BICUBIC");
         default:
-            throw std::runtime_error("Unsupported interpolation " + std::to_string(static_cast<int>(interpolation))
-                                     + ": RVC4 supports AUTO, BILINEAR and BICUBIC");
+            throw std::runtime_error("Warp: unknown interpolation " + std::to_string(static_cast<int>(interpolation)) + "; use AUTO, BILINEAR or BICUBIC");
     }
 }
 

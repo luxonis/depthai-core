@@ -17,7 +17,6 @@ class Warp : public ::dai::node::Warp {
     constexpr static const char* NAME = node::Warp::NAME;
     Warp() : Warp(std::make_unique<dai::node::Warp::Properties>()) {}
     Warp(std::unique_ptr<Properties> props) : dai::node::Warp(std::move(props)) {
-        // Fails the pipeline build on the host; a throw in run() only stops the node
         dai::device::toDeviceInterpolation(properties.interpolation);
     }
     bool runOnHost() const override {
