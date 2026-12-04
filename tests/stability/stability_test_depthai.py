@@ -43,6 +43,8 @@ BOOT_IMU_RATE_HZ = 200
 
 # IMU checks of the soak (RVC2: the IMU is checked on the host; RVC4 keeps its BenchmarkIn report)
 SOAK_IMU_RATE_HZ = 400
+# RVC2: samples per IMU message. One message per sample (400/s) saturates LeonCSS on a PoE device next to the pipeline
+SOAK_IMU_BATCH_REPORTS = 10
 # A loaded PoE device delivers about 97 % of the rate (XLink and LeonCSS are saturated); half the rate is the known failure mode
 IMU_MIN_RATE_FRACTION = 0.85
 IMU_MAX_GAP_SECONDS = 0.25
@@ -360,19 +362,21 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuS
     configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
     monoLeftOut.link(featureTracker.inputImage)
 
+    # Average latency only: the RVC2 firmware reuses the report objects of a pool without clearing their latency
+    # list, so with individual latencies a report outgrows the XLink metadata limit after about three hours
     benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
-    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5)
-    benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5)
-    benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5)
-    benchmarkReportQueues["Stereo"] = add_benchmark(p, stereo.depth, fps * 5)
-    benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5)
-    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5)
+    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Stereo"] = add_benchmark(p, stereo.depth, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5, attachLatencies=False)
 
     # IMU: every report goes to the host, where its rate, timestamps and latency are checked
     imu = p.create(dai.node.IMU)
     imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], SOAK_IMU_RATE_HZ)
-    imu.setBatchReportThreshold(1)
-    imu.setMaxBatchReports(10)
+    imu.setBatchReportThreshold(SOAK_IMU_BATCH_REPORTS)
+    imu.setMaxBatchReports(SOAK_IMU_BATCH_REPORTS)
     imu.out.createOutputQueue(maxSize=SOAK_IMU_RATE_HZ, blocking=False).addCallback(imuStats.onMessage)
     return benchmarkReportQueues
 
