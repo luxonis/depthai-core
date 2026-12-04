@@ -90,7 +90,7 @@ void bind_colorcamera(pybind11::module& m, void* pCallstack) {
         .def_readonly("frameEvent", &ColorCamera::frameEvent, DOC(dai, node, ColorCamera, frameEvent))
         .def("setCamId",
              [](ColorCamera& c, int64_t id) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "setCamId() is deprecated, use setBoardSocket() instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "setCamId() is deprecated, use setBoardSocket() instead.", 1);
                  HEDLEY_DIAGNOSTIC_PUSH
                  HEDLEY_DIAGNOSTIC_DISABLE_DEPRECATED
                  c.setCamId(id);
@@ -98,7 +98,7 @@ void bind_colorcamera(pybind11::module& m, void* pCallstack) {
              })
         .def("getCamId",
              [](ColorCamera& c) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "getCamId() is deprecated, use getBoardSocket() instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "getCamId() is deprecated, use getBoardSocket() instead.", 1);
                  HEDLEY_DIAGNOSTIC_PUSH
                  HEDLEY_DIAGNOSTIC_DISABLE_DEPRECATED
                  return c.getCamId();

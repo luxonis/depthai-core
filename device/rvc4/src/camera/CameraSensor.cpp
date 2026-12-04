@@ -98,6 +98,7 @@ bool readRawExposureTimeNs(
 
 constexpr int kDefaultStreamBufferCount = 14;
 constexpr int kHfrStreamBufferCount = 48;
+constexpr int32_t kExtraHalBuffers = 2;
 constexpr unsigned int SENSOR_ERROR_GPIO_CHIP = 0;
 
 std::optional<int32_t> encodeExplicitIspRoute(const dai::CameraProperties& properties) {  // Keys match the strings of the ISP route allocator
@@ -935,6 +936,11 @@ void CameraSensor::run() {
     int32_t fpsRange[2] = {static_cast<int32_t>(std::lround(curFps)), static_cast<int32_t>(std::lround(curFps))};  // Without it, 3A runs at the mode's max fps
     res = sessionParameters.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
     DAI_CHECK_IN(res == 0);
+    if(const auto extraHalBuffersTag = HalUtil::tryGetVendorTag("org.quic.camera.cvpMetaData.ExtraHALBuffers")) {
+        int32_t extraHalBuffers{kExtraHalBuffers};  // Below 60 fps the HAL takes fewer requests than the 7 pool buffers, and a 3 fps start then times out
+        res = sessionParameters.update(*extraHalBuffersTag, &extraHalBuffers, 1);
+        DAI_CHECK_IN(res == 0);
+    }
     const auto socket = cameraDescription.camera.socket;
     const bool useRealtimeBPS = explicitIspRoute.has_value() && dai::ispRouteUsesBps(*explicitIspRoute);
     const bool useOfflineIFE = explicitIspRoute.has_value() && !useRealtimeBPS && !dai::ispRouteHasDedicatedFullIfe(*explicitIspRoute);
