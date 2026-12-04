@@ -2,8 +2,8 @@
 Changelog for package depthai
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.13.0 (2026-12-04)
+-------------------
 ## Features
 
 * [**RVC4**] **Open-source firmware**
