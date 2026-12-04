@@ -50,6 +50,7 @@ WarningsAsErrors: >
   bugprone-reserved-identifier,
   bugprone-signed-char-misuse,
   bugprone-sizeof-expression,
+  bugprone-spuriously-wake-up-functions,
   bugprone-throw-keyword-missing,
   bugprone-too-small-loop-variable,
   bugprone-unchecked-optional-access,
