@@ -358,7 +358,7 @@ UserDepthCameraSetup wireUserStereoCamerasAndDepth(Pipeline& pipeline, const Ste
 
     setup.depth = pipeline.create<node::Depth>();
     if(depthRequestedFps.has_value()) {
-        setup.depth->build(*depthRequestedFps);
+        setup.depth->build(depthRequestedFps);
     }
 
     setup.depthFrameQueue = setup.depth->depth().createOutputQueue();
