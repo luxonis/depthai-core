@@ -15,7 +15,7 @@ on:
           required: false
           type: string
       luxonis_os:
-          description: 'Which RVC4 os version to install before starting tests'
+          description: 'Which RVC4 os version to install before starting tests (RVC4 only)'
           required: false
           type: string
       depthai:
@@ -23,6 +23,14 @@ on:
         type: string
         default: "latest"
         description: "Version for depthai"
+      platform:
+        required: false
+        type: choice
+        default: "rvc4"
+        options:
+          - rvc4
+          - rvc2
+        description: "Test an RVC4 (OAK4) or an RVC2 (OAK-D) device"
       protocol:
         required: false
         type: choice
@@ -34,7 +42,7 @@ on:
       timeout:
         required: false
         type: string
-        description: "Stop the stability test after this many hours; unlimited when omitted"
+        description: "Stop the stability test after this many hours; unlimited when omitted (the weekly runs use 168 for RVC4 and 72 for RVC2)"
       wheel_run_id:
         required: false
         type: string
@@ -72,6 +80,7 @@ jobs:
     - name: Test
       env:
         INPUT_DEPTHAI_VERSION: ${{ github.event.inputs.depthai }}
+        INPUT_PLATFORM: ${{ github.event.inputs.platform || 'rvc4' }}
         INPUT_PROTOCOL: ${{ github.event.inputs.protocol }}
         INPUT_TIMEOUT: ${{ github.event.inputs.timeout }}
       run: |
@@ -80,6 +89,14 @@ jobs:
             exit 1
           fi
 
+          # The testbed models of the platform and protocol. The RVC4 stability names are kept, so their history continues.
+          case "$INPUT_PLATFORM/$INPUT_PROTOCOL" in
+            rvc4/*) MODELS="oak4_pro or oak4_d"; STABILITY_NAME="depthai-stability-$INPUT_PROTOCOL" ;;
+            rvc2/usb) MODELS="oak_d_pro or oak_d_s2"; STABILITY_NAME="depthai-stability-rvc2-usb" ;;
+            rvc2/tcpip) MODELS="oak_d_pro_poe or oak_d_poe or oak_d_s2_poe"; STABILITY_NAME="depthai-stability-rvc2-tcpip" ;;
+            *) echo "::error::unsupported platform/protocol: $INPUT_PLATFORM/$INPUT_PROTOCOL"; exit 1 ;;
+          esac
+
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
           if [[ -n "${{ github.event.inputs.testbed }}" ]]; then
             TESTBED_OPTION="--testbed ${{ github.event.inputs.testbed }}"
@@ -87,13 +104,17 @@ jobs:
           if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
             RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
           else
-            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-depthai-stability-$INPUT_PROTOCOL"
+            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#$INPUT_PLATFORM-depthai-stability-$INPUT_PROTOCOL"
             RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
           fi
           if [[ -n  "${{ github.event.inputs.luxonis_os }}" ]]; then
-            UPDATE_LUXONIS_OS="--rvc4-os-version ${{ github.event.inputs.luxonis_os }}"
+            if [[ "$INPUT_PLATFORM" == rvc4 ]]; then
+              UPDATE_LUXONIS_OS="--rvc4-os-version ${{ github.event.inputs.luxonis_os }}"
+            else
+              echo "::warning::luxonis_os applies to RVC4 only; ignored for $INPUT_PLATFORM"
+            fi
           fi
 
           # HIL escapes quotes, so use a nonempty value for an unlimited timeout.
-          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels
-          exec hil $HOLD_RESERVATION --models "oak4_pro or oak4_d" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS --wait --sync-workspace --stability-test --stability-name "depthai-stability-$INPUT_PROTOCOL" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"
+          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels "$INPUT_PLATFORM"
+          exec hil $HOLD_RESERVATION --models "$MODELS" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS --wait --sync-workspace --stability-test --stability-name "$STABILITY_NAME" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"

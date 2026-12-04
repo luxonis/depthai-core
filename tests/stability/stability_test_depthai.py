@@ -1,14 +1,65 @@
 #!/usr/bin/env python3
-import depthai as dai
+"""Stability test: one device runs a heavy pipeline for hours or days.
+
+scripts/hil/run_hil_stability.sh runs it on a HIL testbed; DEPTHAI_PLATFORM and
+DEPTHAI_PROTOCOL select the device. The run has two phases:
+
+- Boot-cycle phase (RVC2 by default, see BOOT_CYCLE_HOURS_DEFAULT): the device is
+  opened, a camera + IMU pipeline is started, and the device is closed again, over
+  and over. Every boot must stream IMU data and camera frames within a few seconds,
+  with the same IMU detected and no IMU error logged. This is where the RVC2 IMU
+  startup races showed up ("IMU driver failed with error code 1", no IMU data).
+- Soak phase: the full pipeline (cameras, stereo, detection network, encoders,
+  feature and object trackers, IMU) streams until the timeout. Every stream must
+  keep its rate, the IMU must keep its report rate with monotonic timestamps, no
+  node may die, and the device memory must not grow after the warm-up.
+
+The run passes when it reaches the timeout; it fails at the first check that
+fails. The last line of the log says which.
+"""
 import argparse
-import time
-from typing import List, Dict
 import datetime
 import math
+import threading
+import time
+from typing import Dict, List, Optional, Tuple
+
+import depthai as dai
 
 LOG_INTERVAL_SECONDS = 60
 MEMORY_LEAK_WARMUP_SECONDS = 60 * 60
 MEMORY_LEAK_DETECTION_THRESHOLD = 1.05
+REPORT_TIMEOUT = datetime.timedelta(minutes=1)
+# A stream with no benchmark report for this many timeouts in a row fails the run: its node died
+MAX_CONSECUTIVE_REPORT_TIMEOUTS = 3
+# RVC2: this many memory samples in a row without a new SystemInformation message fail the run
+MAX_CONSECUTIVE_EMPTY_MEMORY_SAMPLES = 3
+
+# Hours of boot cycles before the soak; platforms that are not listed go straight to the soak
+BOOT_CYCLE_HOURS_DEFAULT = {dai.Platform.RVC2: 2.0}
+BOOT_FIRST_MESSAGE_TIMEOUT = datetime.timedelta(seconds=5)
+DEVICE_REOPEN_TIMEOUT_SECONDS = 60.0
+BOOT_IMU_RATE_HZ = 200
+
+# IMU checks of the soak (RVC2: the IMU is checked on the host; RVC4 keeps its BenchmarkIn report)
+SOAK_IMU_RATE_HZ = 400
+# RVC2: samples per IMU message. One message per sample (400/s) saturates LeonCSS on a PoE device next to the pipeline
+SOAK_IMU_BATCH_REPORTS = 10
+# A loaded PoE device delivers about 97 % of the rate (XLink and LeonCSS are saturated); half the rate is the known failure mode
+IMU_MIN_RATE_FRACTION = 0.85
+IMU_MAX_GAP_SECONDS = 0.25
+IMU_MAX_BACKWARDS_STEPS_PER_MINUTE = 1.0
+
+BOOT_SCRIPT = """
+while True:
+    frame = node.inputs['in'].get()
+    node.outputs['out'].send(frame)
+"""
+
+
+class StabilityFailure(RuntimeError):
+    pass
+
 
 def calculate_latency_jitter(latencies: List[float]) -> float:
     """
@@ -22,143 +73,437 @@ def calculate_latency_jitter(latencies: List[float]) -> float:
     return math.sqrt(variance)
 
 
-def stability_test(fps, timeoutHours=None):
-    # Creates the pipeline and a default device implicitly
-    with dai.Pipeline() as p:
-        # Define sources and outputs
-        camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-        monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
-        monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
-        neuralAssistedStereo = p.create(dai.node.NeuralAssistedStereo)
-        manip = p.create(dai.node.ImageManip)
-        manip.initialConfig.setFrameType(dai.ImgFrame.Type.GRAY8)
-        manip.initialConfig.setOutputSize(640,640)
-        featureTracker = p.create(dai.node.FeatureTracker)
-        objectTracker = p.create(dai.node.ObjectTracker)
-        spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, neuralAssistedStereo.stereoDepth, "yolov6-nano", fps=fps)
-        encoderMjpeg = p.create(dai.node.VideoEncoder)
-        fullResCameraOutput = camRgb.requestFullResolutionOutput()
-        encoderMjpeg.build(fullResCameraOutput, profile=dai.VideoEncoderProperties.Profile.MJPEG)
+def now_string() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
-        encoderH264 = p.create(dai.node.VideoEncoder)
-        encoderH264.build(fullResCameraOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
 
-        # Stereo settings
-        neuralAssistedStereo.stereoDepth.setExtendedDisparity(True)
-        neuralAssistedStereo.stereoDepth.setLeftRightCheck(True)
+class DeviceLogs:
+    """Collects the device's error logs. The callback runs on the device's log thread."""
 
-        # Feature Tracker settings
-        featureTracker.initialConfig.setMotionEstimator(True)
-        cornerDetector = dai.FeatureTrackerConfig.CornerDetector()
-        cornerDetector.numMaxFeatures = 256
-        cornerDetector.numTargetFeatures = cornerDetector.numMaxFeatures
-        thresholds = dai.FeatureTrackerConfig.CornerDetector.Thresholds()
-        thresholds.initialValue = 20000
-        cornerDetector.thresholds = thresholds
-        featureTracker.initialConfig.setCornerDetector(cornerDetector)
+    def __init__(self, device: dai.Device):
+        self._lock = threading.Lock()
+        self._errors: List[str] = []
+        device.setLogLevel(dai.LogLevel.WARN)
+        device.addLogCallback(self._onLog)
 
-        # Spatial Detection Network Settings
-        spatialDetectionNetwork.setConfidenceThreshold(0.6)
-        spatialDetectionNetwork.input.setBlocking(False)
-        spatialDetectionNetwork.setBoundingBoxScaleFactor(0.5)
-        spatialDetectionNetwork.setDepthLowerThreshold(100)
-        spatialDetectionNetwork.setDepthUpperThreshold(5000)
+    def _onLog(self, message: dai.LogMessage):
+        if message.level in (dai.LogLevel.ERR, dai.LogLevel.CRITICAL):
+            with self._lock:
+                self._errors.append(f"[{message.nodeIdName}] {message.payload}")
 
-        # Linking
-        fullResCameraOutput.link(manip.inputImage)
-        manip.out.link(featureTracker.inputImage)
-        
-        spatialDetectionNetwork.passthrough.link(objectTracker.inputTrackerFrame)
-        spatialDetectionNetwork.passthrough.link(objectTracker.inputDetectionFrame)
-        spatialDetectionNetwork.out.link(objectTracker.inputDetections)
+    def take(self) -> List[str]:
+        with self._lock:
+            errors, self._errors = self._errors, []
+        return errors
 
-        monoLeftOut = monoLeft.requestFullResolutionOutput(fps=fps)
-        monoRightOut = monoRight.requestFullResolutionOutput(fps=fps)
 
-        # Benchmark nodes
-        benchmarkReportQueues : Dict[str, dai.MessageQueue] = {}
-        spatialBenchmark = p.create(dai.node.BenchmarkIn)
-        spatialBenchmark.logReportsAsWarnings(False)
-        spatialBenchmark.measureIndividualLatencies(True)
-        spatialBenchmark.sendReportEveryNMessages(fps*5)
-        spatialDetectionNetwork.passthroughDepth.link(spatialBenchmark.input)
-        benchmarkReportQueues["spatial"] = spatialBenchmark.report.createOutputQueue(blocking=False)
+def check_device_errors(errors: List[str], context: str):
+    """An IMU error or a node that died fails the run; other errors are printed."""
+    for error in errors:
+        if "IMU" in error.split("]")[0]:
+            raise StabilityFailure(f"{context}: IMU error logged by the device: {error}")
+        if "threw exception" in error:
+            raise StabilityFailure(f"{context}: a node died: {error}")
+        print(f"Device error log ({context}): {error}", flush=True)
 
-        H264Benchmark = p.create(dai.node.BenchmarkIn)
-        H264Benchmark.logReportsAsWarnings(False)
-        H264Benchmark.measureIndividualLatencies(True)
-        H264Benchmark.sendReportEveryNMessages(fps*5)
-        benchmarkReportQueues["H264"] = H264Benchmark.report.createOutputQueue(blocking=False)
-        encoderH264.out.link(H264Benchmark.input)
 
-        MJPEGBenchmark = p.create(dai.node.BenchmarkIn)
-        MJPEGBenchmark.logReportsAsWarnings(False)
-        MJPEGBenchmark.measureIndividualLatencies(True)
-        MJPEGBenchmark.sendReportEveryNMessages(fps*5)
-        benchmarkReportQueues["MJPEG"] = MJPEGBenchmark.report.createOutputQueue(blocking=False)
-        encoderMjpeg.out.link(MJPEGBenchmark.input)
+class ImuStats:
+    """Counts IMU reports and checks their device timestamps. The callback runs on the queue's thread."""
 
-        # Neural assisted stereo
-        neuralAssistedStereo.build(monoLeftOut, monoRightOut, neuralModel=dai.DeviceModelZoo.NEURAL_DEPTH_NANO)
-        nasBenchmark = p.create(dai.node.BenchmarkIn)
-        nasBenchmark.logReportsAsWarnings(False)
-        nasBenchmark.measureIndividualLatencies(True)
-        nasBenchmark.sendReportEveryNMessages(fps*5)
-        benchmarkReportQueues["N.A.Stereo"] = nasBenchmark.report.createOutputQueue(blocking=False)
-        neuralAssistedStereo.depth.link(nasBenchmark.input)
+    SENSORS = ("accelerometer", "gyroscope")
 
-        # Feature Tracker
-        fTrackerBenchmark = p.create(dai.node.BenchmarkIn)
-        fTrackerBenchmark.logReportsAsWarnings(False)
-        fTrackerBenchmark.measureIndividualLatencies(True)
-        fTrackerBenchmark.sendReportEveryNMessages(fps*5)
-        benchmarkReportQueues["Feat.Tracker"] = fTrackerBenchmark.report.createOutputQueue(blocking=False)
-        featureTracker.outputFeatures.link(fTrackerBenchmark.input)
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._lastDeviceTimestamp: Dict[str, datetime.timedelta] = {}
+        self._resetInterval()
 
-        # Object Tracker
-        objTrackerBenchmark = p.create(dai.node.BenchmarkIn)
-        objTrackerBenchmark.logReportsAsWarnings(False)
-        objTrackerBenchmark.measureIndividualLatencies(True)
-        objTrackerBenchmark.sendReportEveryNMessages(fps*5)
-        benchmarkReportQueues["Obj.Tracker"] = objTrackerBenchmark.report.createOutputQueue(blocking=False)
-        objectTracker.out.link(objTrackerBenchmark.input)
+    def _resetInterval(self):
+        self.reports = {sensor: 0 for sensor in self.SENSORS}
+        self.maxGap = {sensor: 0.0 for sensor in self.SENSORS}
+        self.backwards = {sensor: 0 for sensor in self.SENSORS}
+        self.latencySum = 0.0
+        self.latencyMax = 0.0
+        self.latencyCount = 0
+        self.intervalStart = time.monotonic()
 
-        # IMU
-        imu = p.create(dai.node.IMU)
-        imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 480)
-        imu.enableIMUSensor(dai.IMUSensor.GYROSCOPE_RAW, 400)
-        imu.setBatchReportThreshold(1)
-        imu.setMaxBatchReports(10)
-        IMUBenchmark = p.create(dai.node.BenchmarkIn)
-        IMUBenchmark.logReportsAsWarnings(False)
-        IMUBenchmark.measureIndividualLatencies(True)
-        IMUBenchmark.sendReportEveryNMessages(30)
-        imu.out.link(IMUBenchmark.input)
-        benchmarkReportQueues["IMU"] = IMUBenchmark.report.createOutputQueue(blocking=False)
+    def onMessage(self, imuData: dai.ADatatype):
+        if not isinstance(imuData, dai.IMUData):
+            return
+        now = dai.Clock.now()
+        with self._lock:
+            for packet in imuData.packets:
+                for sensor, report in (("accelerometer", packet.acceleroMeter), ("gyroscope", packet.gyroscope)):
+                    timestamp = report.getTimestampDevice()
+                    last = self._lastDeviceTimestamp.get(sensor)
+                    if last is not None:
+                        gap = (timestamp - last).total_seconds()
+                        if gap < 0:
+                            self.backwards[sensor] += 1
+                        elif gap > self.maxGap[sensor]:
+                            self.maxGap[sensor] = gap
+                    self._lastDeviceTimestamp[sensor] = timestamp
+                    self.reports[sensor] += 1
+                latency = (now - packet.acceleroMeter.getTimestamp()).total_seconds()
+                self.latencySum += latency
+                self.latencyMax = max(self.latencyMax, latency)
+                self.latencyCount += 1
+
+    def reset(self):
+        with self._lock:
+            self._resetInterval()
+
+    def intervalSeconds(self) -> float:
+        return time.monotonic() - self.intervalStart
+
+    def evaluate(self, configuredRateHz: int) -> str:
+        """Returns the summary of the interval and resets it; raises when a check fails."""
+        with self._lock:
+            elapsed = max(time.monotonic() - self.intervalStart, 1e-3)
+            rates = {sensor: self.reports[sensor] / elapsed for sensor in self.SENSORS}
+            maxGap = dict(self.maxGap)
+            backwards = dict(self.backwards)
+            averageLatency = self.latencySum / self.latencyCount if self.latencyCount else float("nan")
+            maxLatency = self.latencyMax
+            self._resetInterval()
+
+        summary = (
+            f"IMU rate(accel/gyro): {rates['accelerometer']:.1f}/{rates['gyroscope']:.1f} Hz of {configuredRateHz} Hz, "
+            f"latency(avg/max): {averageLatency * 1000.0:.2f}/{maxLatency * 1000.0:.2f} ms, "
+            f"max timestamp gap(accel/gyro): {maxGap['accelerometer'] * 1000.0:.1f}/{maxGap['gyroscope'] * 1000.0:.1f} ms, "
+            f"backwards timestamps(accel/gyro): {backwards['accelerometer']}/{backwards['gyroscope']} in {elapsed:.0f} s"
+        )
+        for sensor in self.SENSORS:
+            if rates[sensor] < IMU_MIN_RATE_FRACTION * configuredRateHz:
+                raise StabilityFailure(f"IMU {sensor} rate dropped to {rates[sensor]:.1f} Hz ({configuredRateHz} Hz configured). {summary}")
+            if maxGap[sensor] > IMU_MAX_GAP_SECONDS:
+                raise StabilityFailure(f"IMU {sensor} timestamps have a gap of {maxGap[sensor] * 1000.0:.0f} ms. {summary}")
+            if backwards[sensor] > IMU_MAX_BACKWARDS_STEPS_PER_MINUTE * elapsed / 60.0:
+                raise StabilityFailure(f"IMU {sensor} timestamps went backwards {backwards[sensor]} times in {elapsed:.0f} s. {summary}")
+        return summary
+
+
+class MemorySampler:
+    """RVC4: the depthai-device process memory. RVC2: the device's memory through a SystemLogger node."""
+
+    def __init__(self, pipeline: dai.Pipeline, device: dai.Device, platform: dai.Platform):
+        self._device = device
+        self._platform = platform
+        self._queue = None
+        self._latest: Optional[dai.SystemInformation] = None
+        self._emptySamples = 0
+        if platform == dai.Platform.RVC2:
+            systemLogger = pipeline.create(dai.node.SystemLogger)
+            systemLogger.setRate(1)
+            self._queue = systemLogger.out.createOutputQueue(maxSize=4, blocking=False)
+
+    def sample(self) -> Tuple[Dict[str, int], str]:
+        """Returns the watched values in kB, and a line to print."""
+        if self._platform != dai.Platform.RVC2:
+            usage = self._device.getProcessMemoryUsage()
+            return {"depthai-device process": usage}, f"Memory used by depthai-device process: {usage} kB"
+        messages = [message for message in self._queue.tryGetAll() if isinstance(message, dai.SystemInformation)]
+        if messages:
+            self._latest = messages[-1]
+            self._emptySamples = 0
+        else:
+            self._emptySamples += 1
+            if self._emptySamples >= MAX_CONSECUTIVE_EMPTY_MEMORY_SAMPLES:
+                raise StabilityFailure(f"No SystemInformation message from the device for {self._emptySamples} samples: the SystemLogger node stopped")
+        info = self._latest
+        if info is None:
+            raise StabilityFailure("No SystemInformation message from the device")
+        values = {
+            "DDR": info.ddrMemoryUsage.used // 1024,
+            "CMX": info.cmxMemoryUsage.used // 1024,
+            "LeonCSS heap": info.leonCssMemoryUsage.used // 1024,
+            "LeonMSS heap": info.leonMssMemoryUsage.used // 1024,
+        }
+        line = (
+            f"Memory used: DDR {values['DDR']}/{info.ddrMemoryUsage.total // 1024} kB, CMX {values['CMX']}/{info.cmxMemoryUsage.total // 1024} kB, "
+            f"LeonCSS heap {values['LeonCSS heap']}/{info.leonCssMemoryUsage.total // 1024} kB, "
+            f"LeonMSS heap {values['LeonMSS heap']}/{info.leonMssMemoryUsage.total // 1024} kB, "
+            f"CPU(CSS/MSS): {info.leonCssCpuUsage.average * 100.0:.0f}/{info.leonMssCpuUsage.average * 100.0:.0f} %, "
+            f"chip temperature: {info.chipTemperature.average:.1f} C"
+        )
+        return values, line
+
+
+def open_device(deviceId: str) -> dai.Device:
+    """Opens the device again after it was closed. A PoE device is in use for a few seconds while it reboots."""
+    deadline = time.monotonic() + DEVICE_REOPEN_TIMEOUT_SECONDS
+    lastError = "device not found"
+    while True:
+        for info in dai.Device.getAllAvailableDevices():
+            if info.deviceId == deviceId and info.status == dai.XLinkError_t.X_LINK_SUCCESS:
+                try:
+                    return dai.Device(info)
+                except RuntimeError as e:
+                    lastError = str(e)
+        if time.monotonic() > deadline:
+            raise StabilityFailure(f"Device {deviceId} was not available again within {DEVICE_REOPEN_TIMEOUT_SECONDS:.0f} s ({lastError})")
+        time.sleep(0.5)
+
+
+def add_benchmark(pipeline: dai.Pipeline, output: dai.Node.Output, reportEveryNMessages: int, attachLatencies: bool = True) -> dai.MessageQueue:
+    benchmark = pipeline.create(dai.node.BenchmarkIn)
+    benchmark.logReportsAsWarnings(False)
+    benchmark.measureIndividualLatencies(attachLatencies)
+    benchmark.sendReportEveryNMessages(reportEveryNMessages)
+    output.link(benchmark.input)
+    return benchmark.report.createOutputQueue(blocking=False)
+
+
+def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
+    # Feature Tracker settings
+    featureTracker.initialConfig.setMotionEstimator(True)
+    cornerDetector = dai.FeatureTrackerConfig.CornerDetector()
+    cornerDetector.numMaxFeatures = 256
+    cornerDetector.numTargetFeatures = cornerDetector.numMaxFeatures
+    thresholds = dai.FeatureTrackerConfig.CornerDetector.Thresholds()
+    thresholds.initialValue = 20000
+    cornerDetector.thresholds = thresholds
+    featureTracker.initialConfig.setCornerDetector(cornerDetector)
+
+    # Spatial Detection Network Settings
+    spatialDetectionNetwork.setConfidenceThreshold(0.6)
+    spatialDetectionNetwork.input.setBlocking(False)
+    spatialDetectionNetwork.setBoundingBoxScaleFactor(0.5)
+    spatialDetectionNetwork.setDepthLowerThreshold(100)
+    spatialDetectionNetwork.setDepthUpperThreshold(5000)
+
+    spatialDetectionNetwork.passthrough.link(objectTracker.inputTrackerFrame)
+    spatialDetectionNetwork.passthrough.link(objectTracker.inputDetectionFrame)
+    spatialDetectionNetwork.out.link(objectTracker.inputDetections)
+
+
+def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.MessageQueue]:
+    """The RVC4 pipeline: neural-assisted stereo, full-resolution encoders, trackers and the IMU."""
+    # Define sources and outputs
+    camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+    monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+    monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+    neuralAssistedStereo = p.create(dai.node.NeuralAssistedStereo)
+    manip = p.create(dai.node.ImageManip)
+    manip.initialConfig.setFrameType(dai.ImgFrame.Type.GRAY8)
+    manip.initialConfig.setOutputSize(640, 640)
+    featureTracker = p.create(dai.node.FeatureTracker)
+    objectTracker = p.create(dai.node.ObjectTracker)
+    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, neuralAssistedStereo.stereoDepth, "yolov6-nano", fps=fps)
+    encoderMjpeg = p.create(dai.node.VideoEncoder)
+    fullResCameraOutput = camRgb.requestFullResolutionOutput()
+    encoderMjpeg.build(fullResCameraOutput, profile=dai.VideoEncoderProperties.Profile.MJPEG)
+
+    encoderH264 = p.create(dai.node.VideoEncoder)
+    encoderH264.build(fullResCameraOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
+
+    # Stereo settings
+    neuralAssistedStereo.stereoDepth.setExtendedDisparity(True)
+    neuralAssistedStereo.stereoDepth.setLeftRightCheck(True)
+
+    configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
+
+    # Linking
+    fullResCameraOutput.link(manip.inputImage)
+    manip.out.link(featureTracker.inputImage)
+
+    monoLeftOut = monoLeft.requestFullResolutionOutput(fps=fps)
+    monoRightOut = monoRight.requestFullResolutionOutput(fps=fps)
+
+    # Benchmark nodes
+    benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
+    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5)
+    benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5)
+    benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5)
+
+    # Neural assisted stereo
+    neuralAssistedStereo.build(monoLeftOut, monoRightOut, neuralModel=dai.DeviceModelZoo.NEURAL_DEPTH_NANO)
+    benchmarkReportQueues["N.A.Stereo"] = add_benchmark(p, neuralAssistedStereo.depth, fps * 5)
+    benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5)
+    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5)
+
+    # IMU
+    imu = p.create(dai.node.IMU)
+    imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 480)
+    imu.enableIMUSensor(dai.IMUSensor.GYROSCOPE_RAW, 400)
+    imu.setBatchReportThreshold(1)
+    imu.setMaxBatchReports(10)
+    benchmarkReportQueues["IMU"] = add_benchmark(p, imu.out, 30)
+    return benchmarkReportQueues
+
+
+def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats) -> Dict[str, dai.MessageQueue]:
+    """The RVC2 pipeline: stereo depth, 1080p encoders, trackers, and the IMU checked on the host."""
+    camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+    monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+    monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+    # Bound the color stream to 1080p, aligned for H.264 (a 1 MP wide color sensor gives 1280x800)
+    rgbSize = (min(1920, camRgb.getMaxWidth()) // 32 * 32, min(1080, camRgb.getMaxHeight()) // 2 * 2)
+    rgbOutput = camRgb.requestOutput(rgbSize, dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, fps)
+    monoLeftOut = monoLeft.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8, dai.ImgResizeMode.CROP, fps)
+    monoRightOut = monoRight.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8, dai.ImgResizeMode.CROP, fps)
+
+    stereo = p.create(dai.node.StereoDepth).build(monoLeftOut, monoRightOut)
+    stereo.setLeftRightCheck(True)
+    stereo.setSubpixel(True)
+
+    archive = dai.NNArchive(dai.getModelFromZoo(dai.NNModelDescription("yolov6-nano", platform=device.getPlatformAsString())))
+    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, stereo, archive, fps=fps)
+    # Stereo, the trackers, the spatial location calculator and the network's input ImageManip take 11 of the 16 SHAVEs
+    spatialDetectionNetwork.setNNArchive(archive, 5)
+    spatialDetectionNetwork.setNumInferenceThreads(1)
+
+    encoderMjpeg = p.create(dai.node.VideoEncoder)
+    encoderMjpeg.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.MJPEG)
+    encoderH264 = p.create(dai.node.VideoEncoder)
+    encoderH264.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
+
+    featureTracker = p.create(dai.node.FeatureTracker)
+    objectTracker = p.create(dai.node.ObjectTracker)
+    configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
+    monoLeftOut.link(featureTracker.inputImage)
+
+    # Average latency only: the RVC2 firmware reuses the report objects of a pool without clearing their latency
+    # list, so with individual latencies a report outgrows the XLink metadata limit after about three hours
+    benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
+    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Stereo"] = add_benchmark(p, stereo.depth, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5, attachLatencies=False)
+
+    # IMU: every report goes to the host, where its rate, timestamps and latency are checked
+    imu = p.create(dai.node.IMU)
+    imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], SOAK_IMU_RATE_HZ)
+    imu.setBatchReportThreshold(SOAK_IMU_BATCH_REPORTS)
+    imu.setMaxBatchReports(SOAK_IMU_BATCH_REPORTS)
+    imu.out.createOutputQueue(maxSize=SOAK_IMU_RATE_HZ, blocking=False).addCallback(imuStats.onMessage)
+    return benchmarkReportQueues
+
+
+def build_boot_pipeline(p: dai.Pipeline, device: dai.Device) -> Tuple[dai.MessageQueue, Dict[str, dai.MessageQueue]]:
+    """The camera + IMU pipeline of one boot cycle: the load that reproduced the RVC2 IMU startup race
+    (tests/src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)."""
+    imu = p.create(dai.node.IMU)
+    imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], BOOT_IMU_RATE_HZ)
+    imu.setBatchReportThreshold(1)
+    imu.setMaxBatchReports(10)
+    imuQueue = imu.out.createOutputQueue()
+
+    cameraQueues: Dict[str, dai.MessageQueue] = {}
+    for features in device.getConnectedCameraFeatures():
+        camera = p.create(dai.node.Camera).build(features.socket)
+        name = str(features.socket).split(".")[-1]
+        if features.socket == dai.CameraBoardSocket.CAM_A:
+            colorOutput = camera.requestOutput((1280, 800), dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, 10.0)
+            manip = p.create(dai.node.ImageManip)
+            manip.initialConfig.setOutputSize(416, 416)
+            manip.initialConfig.setFrameType(dai.ImgFrame.Type.BGR888p)
+            manip.setMaxOutputFrameSize(416 * 416 * 3)
+            colorOutput.link(manip.inputImage)
+            script = p.create(dai.node.Script)
+            script.setProcessor(dai.ProcessorType.LEON_MSS)
+            script.setScript(BOOT_SCRIPT)
+            manip.out.link(script.inputs["in"])
+            cameraQueues[name] = script.outputs["out"].createOutputQueue(maxSize=4, blocking=False)
+        else:
+            monoOutput = camera.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8, dai.ImgResizeMode.CROP, 15.0)
+            cameraQueues[name] = monoOutput.createOutputQueue(maxSize=4, blocking=False)
+    return imuQueue, cameraQueues
+
+
+def boot_cycle_phase(deviceId: str, imuName: str, seconds: float) -> int:
+    """Boots the device again and again until the time is up. Returns the number of boots."""
+    print(f"Starting the boot-cycle phase: {seconds / 3600.0:.2f} hours of camera + IMU pipeline starts on device {deviceId}", flush=True)
+    phaseEnd = time.monotonic() + seconds
+    boots = 0
+    slowestImu = 0.0
+    slowestCameras = 0.0
+    while time.monotonic() < phaseEnd:
+        boot = boots + 1
+        device = open_device(deviceId)
+        pipeline: Optional[dai.Pipeline] = None
+        try:
+            # The firmware detects the IMU at boot. A boot without it is a failure.
+            connectedImu = device.getConnectedIMU()
+            if connectedImu != imuName:
+                raise StabilityFailure(f"Boot {boot}: the device reports IMU '{connectedImu}', the first boot reported '{imuName}'")
+            logs = DeviceLogs(device)
+            pipeline = dai.Pipeline(device)
+            imuQueue, cameraQueues = build_boot_pipeline(pipeline, device)
+            pipeline.start()
+            tStart = time.monotonic()
+            imuData = imuQueue.get(timeout=BOOT_FIRST_MESSAGE_TIMEOUT)
+            firstImu = time.monotonic() - tStart
+            if not isinstance(imuData, dai.IMUData) or not imuData.packets:
+                errors = logs.take()
+                raise StabilityFailure(f"Boot {boot}: no IMU data within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {errors}")
+            # The cameras must keep running next to the IMU
+            for name, queue in cameraQueues.items():
+                if queue.get(timeout=BOOT_FIRST_MESSAGE_TIMEOUT) is None:
+                    raise StabilityFailure(f"Boot {boot}: no frame from {name} within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {logs.take()}")
+            firstCameras = time.monotonic() - tStart
+            # An IMU error fails the boot even when IMU data arrives
+            check_device_errors(logs.take(), f"Boot {boot}")
+        finally:
+            # Also after a failed check: the pipeline stops (and closes the device) before the device object goes
+            if pipeline is not None and pipeline.isRunning():
+                pipeline.stop()
+            device.close()
+        boots = boot
+        slowestImu = max(slowestImu, firstImu)
+        slowestCameras = max(slowestCameras, firstCameras)
+        print(
+            f"Boot {boot}: first IMU packet after {firstImu * 1000.0:.0f} ms, all cameras after {firstCameras * 1000.0:.0f} ms "
+            f"(slowest so far: IMU {slowestImu * 1000.0:.0f} ms, cameras {slowestCameras * 1000.0:.0f} ms). Current time: {now_string()}",
+            flush=True,
+        )
+    print(f"Boot-cycle phase passed: {boots} boots, slowest first IMU packet {slowestImu * 1000.0:.0f} ms, slowest cameras {slowestCameras * 1000.0:.0f} ms", flush=True)
+    return boots
+
+
+def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: Optional[float], memoryWarmupSeconds: float):
+    with dai.Pipeline(device) as p:
+        logs = DeviceLogs(device)
+        imuStats: Optional[ImuStats] = None
+        if platform == dai.Platform.RVC2:
+            imuStats = ImuStats()
+            benchmarkReportQueues = build_soak_pipeline_rvc2(p, device, fps, imuStats)
+        else:
+            benchmarkReportQueues = build_soak_pipeline_rvc4(p, fps)
+        memory = MemorySampler(p, device, platform)
 
         print(
-            f"Starting the stability test (logging every {LOG_INTERVAL_SECONDS} seconds; "
-            f"memory leak detection after {MEMORY_LEAK_WARMUP_SECONDS} seconds of warm-up)...",
+            f"Starting the soak phase (logging every {LOG_INTERVAL_SECONDS} seconds; "
+            f"memory leak detection after {memoryWarmupSeconds:.0f} seconds of warm-up)...",
             flush=True,
         )
         tStart = time.time()
         p.start()
-        warmupEnd = time.monotonic() + MEMORY_LEAK_WARMUP_SECONDS
+        warmupEnd = time.monotonic() + memoryWarmupSeconds
 
-        # Delay so the device process finishes starting up 
+        # Delay so the device process finishes starting up
         time.sleep(10)
-        processMemoryUsage = p.getDefaultDevice().getProcessMemoryUsage()
-        print(f"Initial depthai-device process memory usage is: {processMemoryUsage} kB")
-        baselineProcessMemoryUsage = None
+        memoryUsage, memoryLine = memory.sample()
+        print(f"Initial {memoryLine}", flush=True)
+        warmupMaximum: Dict[str, int] = dict(memoryUsage)
+        baselineMemoryUsage: Optional[Dict[str, int]] = None
+        consecutiveTimeouts = {name: 0 for name in benchmarkReportQueues}
         loopStart = time.monotonic()
         lastLogTime = loopStart - LOG_INTERVAL_SECONDS
-        while timeoutHours is None or time.monotonic() - loopStart < timeoutHours * 60 * 60:
+        if imuStats is not None:
+            imuStats.reset()  # The IMU starts a moment after the pipeline: the startup interval is not checked
+        while deadline is None or time.monotonic() < deadline:
             logMetrics = time.monotonic() - lastLogTime >= LOG_INTERVAL_SECONDS
             for name, queue in benchmarkReportQueues.items():
-                report = queue.get(timeout=datetime.timedelta(minutes=1)) # 1 minute timeout
+                report = queue.get(timeout=REPORT_TIMEOUT)
                 if report is None:
-                    print(f"Timeout reached for {name} benchmark report")
+                    consecutiveTimeouts[name] += 1
+                    print(f"Timeout reached for {name} benchmark report ({consecutiveTimeouts[name]} in a row). Current time: {now_string()}", flush=True)
+                    if consecutiveTimeouts[name] >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
+                        raise StabilityFailure(f"No {name} benchmark report for {consecutiveTimeouts[name]} minutes. Device errors: {logs.take()}")
                     continue
+                consecutiveTimeouts[name] = 0
 
                 if not isinstance(report, dai.BenchmarkReport):
                     print(f"{name} report is not an instance of dai.BenchmarkReport (got {type(report).__name__})")
@@ -178,26 +523,81 @@ def stability_test(fps, timeoutHours=None):
                         )
                     else:
                         latencySummary = f"latency(avg): {avgLatencyMs:.2f} ms, jitter(stddev): N/A (no individual latencies attached)"
-                    print(f"{name} FPS: {report.fps:.2f}, {latencySummary}. Current time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+                    print(f"{name} FPS: {report.fps:.2f}, {latencySummary}. Current time: {now_string()}")
                 if report.fps < (fps / 10):
-                    raise RuntimeError(f"FPS dropped below {fps / 10} (FPS is {report.fps}) for {name} benchmark report")
-                queue.tryGetAll() # Clear the queue
+                    raise StabilityFailure(f"FPS dropped below {fps / 10} (FPS is {report.fps}) for {name} benchmark report")
+                queue.tryGetAll()  # Clear the queue
+
+            check_device_errors(logs.take(), "soak")
 
             if logMetrics:
-                if baselineProcessMemoryUsage is None and time.monotonic() >= warmupEnd:
-                    baselineProcessMemoryUsage = processMemoryUsage
-                    print(f"Memory leak detection baseline frozen at the last warm-up sample: {baselineProcessMemoryUsage} kB")
-                processMemoryUsage = p.getDefaultDevice().getProcessMemoryUsage()
-                print(f"Memory used by depthai-device process: {processMemoryUsage} kB. Current time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+                # The IMU is checked over whole intervals; the first log comes right after the start
+                if imuStats is not None and imuStats.intervalSeconds() >= LOG_INTERVAL_SECONDS / 2:
+                    print(f"{imuStats.evaluate(SOAK_IMU_RATE_HZ)}. Current time: {now_string()}")
+                memoryUsage, memoryLine = memory.sample()
+                print(f"{memoryLine}. Current time: {now_string()}")
                 print(f"Running for {datetime.timedelta(seconds=time.time() - tStart)}", flush=True)
                 lastLogTime = time.monotonic()
-                if baselineProcessMemoryUsage is not None and processMemoryUsage > MEMORY_LEAK_DETECTION_THRESHOLD * baselineProcessMemoryUsage:
-                    raise RuntimeError("Memory used by depthai-device process increased above the given threshold - potential memory leak detected")
+                if baselineMemoryUsage is None:
+                    for key, value in memoryUsage.items():
+                        warmupMaximum[key] = max(warmupMaximum.get(key, 0), value)
+                    if time.monotonic() >= warmupEnd:
+                        baselineMemoryUsage = dict(warmupMaximum)
+                        print(f"Memory leak detection baseline frozen at the warm-up maximum: {baselineMemoryUsage} kB", flush=True)
+                else:
+                    for key, value in memoryUsage.items():
+                        if value > MEMORY_LEAK_DETECTION_THRESHOLD * baselineMemoryUsage[key]:
+                            raise StabilityFailure(
+                                f"{key} memory usage {value} kB is above {MEMORY_LEAK_DETECTION_THRESHOLD:.2f} x the warm-up maximum {baselineMemoryUsage[key]} kB - potential memory leak detected"
+                            )
+
+
+def stability_test(fps: int, timeoutHours: Optional[float], bootCycleHours: Optional[float], memoryWarmupSeconds: float, deviceName: Optional[str]):
+    tStart = time.monotonic()
+    device = dai.Device(deviceName) if deviceName else dai.Device()
+    platform = device.getPlatform()
+    deviceId = device.getDeviceId()
+    imuName = device.getConnectedIMU()
+    print(f"Device {deviceId}, platform {device.getPlatformAsString()}, IMU '{imuName}'", flush=True)
+
+    if bootCycleHours is None:
+        bootCycleHours = BOOT_CYCLE_HOURS_DEFAULT.get(platform, 0.0)
+    if timeoutHours is not None:
+        bootCycleHours = min(bootCycleHours, timeoutHours)
+    boots = 0
+    if bootCycleHours > 0:
+        if not imuName:
+            raise StabilityFailure("The device reports no IMU, so the boot-cycle phase cannot check it")
+        device.close()
+        boots = boot_cycle_phase(deviceId, imuName, bootCycleHours * 3600.0)
+        device = open_device(deviceId)
+
+    deadline = None if timeoutHours is None else tStart + timeoutHours * 3600.0
+    if deadline is None or time.monotonic() < deadline:
+        soak_phase(device, platform, fps, deadline, memoryWarmupSeconds)
+        phases = f"{boots} boot cycles, then the soak"
+    else:
+        print("The timeout is used up by the boot-cycle phase; skipping the soak phase", flush=True)
+        device.close()
+        phases = f"{boots} boot cycles, no soak"
+    print(f"STABILITY TEST PASSED after {datetime.timedelta(seconds=time.monotonic() - tStart)} ({phases})", flush=True)
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--timeout", type=float, help="Stop the stability-test loop after this many hours")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--timeout", type=float, help="Stop the test after this many hours (boot cycles and soak together); unlimited when omitted")
+    parser.add_argument("--boot-cycle-hours", type=float, help=f"Hours of boot cycles before the soak; default per platform: {{ {', '.join(f'{k.name}: {v}' for k, v in BOOT_CYCLE_HOURS_DEFAULT.items())} }}, other platforms 0")
+    parser.add_argument("--memory-warmup-hours", type=float, default=MEMORY_LEAK_WARMUP_SECONDS / 3600.0, help="Hours of soak before the memory leak detection starts")
+    parser.add_argument("--device", help="Device id, name or IP to use; the default device otherwise")
     args = parser.parse_args()
     if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
         parser.error("--timeout must be a positive finite number")
-    stability_test(30, args.timeout)
+    if args.boot_cycle_hours is not None and (not math.isfinite(args.boot_cycle_hours) or args.boot_cycle_hours < 0):
+        parser.error("--boot-cycle-hours must be a finite non-negative number")
+    if not math.isfinite(args.memory_warmup_hours) or args.memory_warmup_hours < 0:
+        parser.error("--memory-warmup-hours must be a finite non-negative number")
+    try:
+        stability_test(30, args.timeout, args.boot_cycle_hours, args.memory_warmup_hours * 3600.0, args.device)
+    except BaseException as e:
+        print(f"STABILITY TEST FAILED: {type(e).__name__}: {e}", flush=True)
+        raise
