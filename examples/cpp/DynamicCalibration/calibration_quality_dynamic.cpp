@@ -83,9 +83,9 @@ int main() {
         if(dynCalibrationResult) {
             std::cout << "Dynamic calibration status: " << dynCalibrationResult->info << std::endl;
 
-            if(dynCalibrationResult->calibrationData) {
+            if(const auto& calibrationData = dynCalibrationResult->calibrationData) {
                 std::cout << "Successfully evaluated metrics from calibration output." << std::endl;
-                printMetrics(dynCalibrationResult->calibrationData->calibrationDifference);
+                printMetrics(calibrationData->calibrationDifference);
             }
             const bool invalidTranslation =
                 dynCalibrationResult->info == "A multisensor pairwise recalibration changed the translation direction by 15 degrees or more";

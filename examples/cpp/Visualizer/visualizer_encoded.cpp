@@ -60,7 +60,7 @@ class ImgAnnotationsGenerator : public dai::NodeCRTP<dai::node::HostNode, ImgAnn
             // Get label text
             std::string labelText;
             try {
-                labelText = labelMap[detection.label];
+                labelText = labelMap.at(detection.label);
             } catch(...) {
                 labelText = std::to_string(detection.label);
             }
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         detectionNetwork->out.link(imageAnnotationsGenerator->inputDet);
 
         // Set label map
-        imageAnnotationsGenerator->labelMap = detectionNetwork->getClasses().value();
+        imageAnnotationsGenerator->labelMap = detectionNetwork->getClasses().value_or(std::vector<std::string>{});
 
         // Add remote connector topics
         remoteConnector.addTopic("encoded", encoder->out, "images");
