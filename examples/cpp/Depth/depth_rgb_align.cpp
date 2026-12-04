@@ -28,6 +28,8 @@ const char* algorithmName(dai::node::Depth::Algorithm algorithm) {
             return "tof";
         case dai::node::Depth::Algorithm::GPU_STEREO:
             return "gpu_stereo";
+        case dai::node::Depth::Algorithm::TOF_STEREO_FUSION:
+            return "tof_stereo_fusion";
     }
     return "unknown";
 }

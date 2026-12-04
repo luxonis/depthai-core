@@ -1041,10 +1041,12 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
             return matrix::extractTranslationVector(baseToCamera);
         };
         for(const auto& [sensorPair, rotationChange] : dclResult.value.pairwiseRotationDifference) {
+            const auto& sensorDclA = sensorPair.first;
+            const auto& sensorDclB = sensorPair.second;
             const auto sensorA =
-                std::find_if(connectedSensors.begin(), connectedSensors.end(), [&](const ConnectedSensor& s) { return s.sensorDcl == sensorPair.first; });
+                std::find_if(connectedSensors.begin(), connectedSensors.end(), [&](const ConnectedSensor& s) { return s.sensorDcl == sensorDclA; });
             const auto sensorB =
-                std::find_if(connectedSensors.begin(), connectedSensors.end(), [&](const ConnectedSensor& s) { return s.sensorDcl == sensorPair.second; });
+                std::find_if(connectedSensors.begin(), connectedSensors.end(), [&](const ConnectedSensor& s) { return s.sensorDcl == sensorDclB; });
             if(sensorA == connectedSensors.end() || sensorB == connectedSensors.end() || rotationChange.size() < 3) {
                 continue;
             }

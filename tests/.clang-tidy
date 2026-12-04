@@ -1,0 +1,7 @@
+---
+# Tests: the checks of ../.clang-tidy, without the checks that do not fit test code.
+# bugprone-unchecked-optional-access does not know that a Catch2 REQUIRE() stops the test.
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access,
+  -readability-function-size

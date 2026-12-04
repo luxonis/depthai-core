@@ -52,6 +52,8 @@ std::string toString(dai::CameraControl::FrameSyncMode mode) {
             return "OUTPUT";
         case dai::CameraControl::FrameSyncMode::INPUT:
             return "INPUT";
+        case dai::CameraControl::FrameSyncMode::TIME_PTP:
+            return "TIME_PTP";
     }
     return "UNKNOWN";
 }
