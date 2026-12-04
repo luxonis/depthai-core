@@ -2,7 +2,9 @@
 
 #include <spdlog/spdlog.h>
 
+#include <exception>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -28,18 +30,14 @@ ThreadedNode::ThreadedNode() {
 ThreadedNode::~ThreadedNode() = default;
 
 void ThreadedNode::start() {
-    // A node should not be started if it is already running
-    // We would be creating multiple threads for the same node
     DAI_CHECK_V(!isRunning(), "Node with id {} is already running. Cannot start it again. Node name: {}", id, getName());
 
     onStart();
-    // Start the thread
     running = true;
     thread = std::thread([this]() {
         try {
             run();
         } catch(const MessageQueue::QueueException& ex) {
-            // catch the exception and stop the node
             auto expStr = fmt::format("Node stopped with a queue exception: {}", ex.what());
             if(pimpl->logger) {
                 pimpl->logger->trace(expStr);
@@ -47,7 +45,7 @@ void ThreadedNode::start() {
                 spdlog::trace(expStr);
             }
             running = false;
-        } catch(const std::runtime_error& ex) {
+        } catch(const std::exception& ex) {  // also covers pybind11::error_already_set from Python run()
             auto expStr = fmt::format("Node threw exception, stopping the node. Exception message: {}", ex.what());
             if(pimpl->logger) {
                 pimpl->logger->error(expStr);
@@ -62,21 +60,24 @@ void ThreadedNode::start() {
 }
 
 void ThreadedNode::wait() {
+    std::lock_guard<std::mutex> lock(*pimpl->waitMtx);
     if(thread.joinable()) thread.join();
 }
 
 void ThreadedNode::stop() {
-    onStop();
-    // TBD
-    // Sets running to false
+    std::exception_ptr onStopError;  // onStop() is user code: on a throw, still stop the thread, or Pipeline::wait() blocks
+    try {
+        onStop();
+    } catch(...) {
+        onStopError = std::current_exception();
+    }
     running = false;
-    // closes all the queueus, then waits for the thread to join
     for(auto& in : getInputRefs()) {
         in->close();
     }
-    // for(auto& rout : getOutputRefs()) {
-    // }
-    // wait();
+    if(onStopError) {
+        std::rethrow_exception(onStopError);
+    }
 }
 
 void ThreadedNode::setLogLevel(dai::LogLevel level) {

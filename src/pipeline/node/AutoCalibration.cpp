@@ -8,9 +8,14 @@
 #include <pipeline/datatype/MessageGroup.hpp>
 #include <stdexcept>
 
+#include "depthai/device/Device.hpp"
+#include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
+#include "utility/ErrorMacros.hpp"
 #include "utility/Telemetry.hpp"
+#include "utility/WorldConstraintsUtils.hpp"
 
 namespace dai {
 namespace node {
@@ -63,8 +68,7 @@ constexpr int GATE_FPS_DEFAULT = 5;
 constexpr int BYTES_PER_SECOND_LIMIT_DEFAULT = GATE_FPS_DEFAULT * 1280 * 800 * 2;
 constexpr int PACKET_SIZE_DEFAULT = 100000;
 
-bool areLensesWide(const std::shared_ptr<Device>& device) {
-    auto handler = device->getCalibration();
+bool areLensesWide(const CalibrationHandler& handler) {
     auto eepromData = handler.getEepromData();
     const auto& hardwareConf = eepromData.hardwareConf;
     size_t start = 0;
@@ -136,6 +140,17 @@ void AutoCalibration::logConfig() const {
     logger->info("Max Images/Recalib:     {}", initialConfig->maxImagesPerRecalibration);
     logger->info("Validation Set Size:    {}", initialConfig->validationSetSize);
     logger->info("Flash Calibration:      {}", initialConfig->flashCalibration ? "Yes" : "No");
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // On the device, DynamicCalibration logs its own constraints
+    if(const auto constraints = dynamicCalibration->getWorldConstraints()) {
+        logger->info("Marker Constraints:     {} markers, {} marker distances, {} socket distances ({})",
+                     utility::referencedMarkerIds(*constraints).size(),
+                     constraints->markerDistances.size(),
+                     constraints->socketDistances.size(),
+                     constraints->markerType == MarkerType::ARUCO ? toString(constraints->arucoDictionary) : toString(constraints->markerType));
+    } else {
+        logger->info("Marker Constraints:     none");
+    }
+#endif
     logger->info("===========================================");
 }
 
@@ -147,6 +162,9 @@ AutoCalibration::~AutoCalibration() {
 }
 
 AutoCalibration::Properties& AutoCalibration::getProperties() {
+    if(!runOnHost()) {
+        properties.initialConfig = *initialConfig;  // A device node starts from this serialized copy
+    }
     return properties;
 }
 
@@ -183,6 +201,27 @@ void AutoCalibration::recordAggregateCycle(double elapsedSeconds) {
     telemetryAggregateState->cyclesCompleted += 1;
     telemetryAggregateState->cycleDurationSum += elapsedSeconds;
     telemetryAggregateState->latestCycleDuration = elapsedSeconds;
+}
+
+void AutoCalibration::recordAggregateRecalibrationTriggered() {
+    if(!telemetryAggregateState) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(telemetryAggregateState->mutex);
+    telemetryAggregateState->recalibrationTriggered += 1;
+}
+
+void AutoCalibration::recordAggregateOutput(bool calibrationUpdated) {
+    if(!telemetryAggregateState) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(telemetryAggregateState->mutex);
+    if(calibrationUpdated) {
+        telemetryAggregateState->calibrationUpdated += 1;
+    }
+    telemetryAggregateState->outputSent += 1;
 }
 
 void AutoCalibration::recordAggregateRecalibration(bool passed, double elapsedSeconds) {
@@ -227,8 +266,34 @@ void AutoCalibration::recordAggregateRotationDifference(
     }
 }
 
-void AutoCalibration::setRunOnHost(bool runOnHost) {
+void AutoCalibration::setRunOnHost(bool runOnHost) {  // The calibration library ships only in the RVC4 firmware
+    DAI_CHECK_V(runOnHost || !device || device->getPlatform() == Platform::RVC4, "AutoCalibration: running on device is supported only on RVC4");
     runOnHostVar = runOnHost;
+    dynamicCalibration->setRunOnHost(runOnHost);  // Else the gated frames still cross the link
+}
+
+void AutoCalibration::setThreadPolicy(const DynamicCalibrationThreadPolicy& policy) {
+    dynamicCalibration->setThreadPolicy(policy);
+}
+
+DynamicCalibrationThreadPolicy AutoCalibration::getThreadPolicy() const {
+    return dynamicCalibration->getThreadPolicy();
+}
+
+CalibrationHandler AutoCalibration::readCurrentCalibration() {
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    return getParentPipeline().getCalibrationData();  // Not cached: DynamicCalibration or setCalibration() can replace it
+#else
+    return device->getCalibration();
+#endif
+}
+
+int AutoCalibration::gateFps() const {
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    return GATE_FPS_DEFAULT;  // No gate subnode in the firmware; build() sets the host gate to this rate
+#else
+    return gate->initialConfig->fps;
+#endif
 }
 
 void addPoolsForAutoCalibration(const std::shared_ptr<Camera>& camera, int additionalPools) {
@@ -236,12 +301,16 @@ void addPoolsForAutoCalibration(const std::shared_ptr<Camera>& camera, int addit
     if(numIspPool > 0) {
         camera->setIspNumFramesPool(numIspPool + additionalPools);
     } else {
-        // If getIspNumFramesPool() is unavailable/non-positive, use a known-safe baseline via setIspNumFramesPool().
-        camera->setIspNumFramesPool(6);
+        camera->setIspNumFramesPool(6);  // 6 is a known-safe baseline pool size
     }
 }
 
 std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Camera>& cameraLeft, const std::shared_ptr<Camera>& cameraRight) {
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    (void)cameraLeft;
+    (void)cameraRight;
+    throw std::runtime_error("AutoCalibration::build is only available on the host");
+#else
     if(!cameraLeft || !cameraRight) {
         throw std::invalid_argument("AutoCalibration::build requires non-null camera pointers");
     }
@@ -271,16 +340,18 @@ std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Ca
     gate->initialConfig->fps = GATE_FPS_DEFAULT;
     dynamicCalibration->syncInput.setMaxSize(1);
     return std::static_pointer_cast<AutoCalibration>(shared_from_this());
+#endif
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool AutoCalibration::runOnHost() const {
     return runOnHostVar;
 }
 
 void AutoCalibration::postBuildStage() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!runOnHost()) {  // On the device, gated frames never cross the link
+        return;
+    }
     auto xlinkBridge = gate->output.getXLinkBridge();
     if(!xlinkBridge || !xlinkBridge->xLinkOut) {
         logger->warn("AutoCalibration: missing XLink bridge; skipping output throttling setup.");
@@ -290,17 +361,24 @@ void AutoCalibration::postBuildStage() {
     xlinkBridge->xLinkOut->setPacketSize(PACKET_SIZE_DEFAULT);
     xlinkBridge->xLinkOut->input.setMaxSize(1);
     xlinkBridge->xLinkOut->input.setBlocking(false);
+#endif
+}
+
+void AutoCalibration::discardQueuedFrames() {  // In the firmware the next ResetData drops them, so one frame can carry over after loadData()
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    dynamicCalibration->syncInput.tryGetAll<dai::MessageGroup>();
+#endif
 }
 
 void AutoCalibration::loadData(unsigned int numImages) {
-    gateControlQueue.send(dai::GateControl::openGate(-1, gate->initialConfig->fps));
+    gateControlQueue.send(dai::GateControl::openGate(-1, gateFps()));
     coverageQueue.tryGetAll<dai::CoverageData>();
     for(unsigned int i = 0; i < numImages; i++) {
         dynamicCalibrationCommandQueue.send(DCC::loadImage());
         coverageQueue.get<dai::CoverageData>();  // wait until the data are loaded
     }
     gateControlQueue.send(dai::GateControl::closeGate());
-    dynamicCalibration->syncInput.tryGetAll<dai::MessageGroup>();
+    discardQueuedFrames();
 }
 
 std::shared_ptr<dai::CalibrationMetrics> AutoCalibration::getMetrics(const std::shared_ptr<dai::CalibrationHandler>& calibration) {
@@ -309,6 +387,10 @@ std::shared_ptr<dai::CalibrationMetrics> AutoCalibration::getMetrics(const std::
 }
 
 void AutoCalibration::buildInternal() {
+    setUp();
+}
+
+void AutoCalibration::setUp() {
     logger = pimpl->logger;
     telemetryAggregateState = std::make_shared<TelemetryAggregateState>();
     auto telemetryState = telemetryAggregateState;
@@ -316,22 +398,42 @@ void AutoCalibration::buildInternal() {
         std::lock_guard<std::mutex> lock(telemetryState->mutex);
         appendTelemetryAggregateProperties(properties, *telemetryState);
     });
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!device) {
+        return;
+    }
+#endif
     if(initialConfig->dataConfidenceThreshold < 0.0) {
-        initialConfig->dataConfidenceThreshold = areLensesWide(device) ? 0.65 : 0.85;
+        initialConfig->dataConfidenceThreshold = areLensesWide(readCurrentCalibration()) ? 0.65 : 0.85;
     }
 }
 
-/**
-return calibration from DynamicCalibration node
-**/
+void AutoCalibration::setWorldConstraints(const WorldConstraints& constraints) {
+    dynamicCalibration->setWorldConstraints(constraints);
+}
+
+void AutoCalibration::setWorldConstraintsFromJson(const std::string& json) {
+    dynamicCalibration->setWorldConstraintsFromJson(json);
+}
+
+void AutoCalibration::setWorldConstraintsFromFile(const std::filesystem::path& path) {
+    dynamicCalibration->setWorldConstraintsFromFile(path);
+}
+
+void AutoCalibration::clearWorldConstraints() {
+    dynamicCalibration->clearWorldConstraints();
+}
+
+std::optional<WorldConstraints> AutoCalibration::getWorldConstraints() const {
+    return dynamicCalibration->getWorldConstraints();
+}
+
 std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsigned int maxNumIteration, Report& report) {
-    auto startTime = std::chrono::steady_clock::now();  // Start timer
-    gateControlQueue.send(dai::GateControl::openGate(-1, gate->initialConfig->fps));
-    {
-        auto& state = *telemetryAggregateState;
-        std::lock_guard<std::mutex> lock(state.mutex);
-        state.recalibrationTriggered += 1;
-    }
+    auto startTime = std::chrono::steady_clock::now();                   // Start timer
+    dynamicCalibrationQueue.tryGetAll<dai::DynamicCalibrationResult>();  // Drain: validation consumes only coverage, so stale results can stay queued
+    coverageQueue.tryGetAll<dai::CoverageData>();
+    gateControlQueue.send(dai::GateControl::openGate(-1, gateFps()));
+    recordAggregateRecalibrationTriggered();
     std::shared_ptr<CoverageData> coverage;
     for(unsigned int i = 0; i < maxNumIteration; i++) {
         logger->info("=== AutoCalibration: START recalib {}/{}", i + 1, maxNumIteration);
@@ -351,7 +453,7 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
             if(dynCalibrationResult->calibrationData) {
                 if(dynCalibrationResult->calibrationData.value().dataConfidence > initialConfig->dataConfidenceThreshold) {
                     gateControlQueue.send(dai::GateControl::closeGate());
-                    dynamicCalibration->syncInput.tryGetAll<dai::MessageGroup>();
+                    discardQueuedFrames();
                     dynamicCalibrationCommandQueue.send(DCC::resetData());
                     report.numIterationPerRecalibration = i + 1;
                     report.numImagesLoadedForSuccessfulRecalibration = numLoadedImages + 1;
@@ -371,8 +473,6 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
             }
         }
 
-        // One-shot command semantics: close and reset every attempt.
-
         if(coverage) {
             report.coveragesAcquired.push_back({coverage->coverageAcquired, coverage->dataAcquired});
         } else {
@@ -383,7 +483,7 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
     report.recalibrationPassed = false;
     report.numIterationPerRecalibration = maxNumIteration;
     gateControlQueue.send(dai::GateControl::closeGate());
-    dynamicCalibration->syncInput.tryGetAll<dai::MessageGroup>();
+    discardQueuedFrames();
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
     report.elapsedRecalibrationSeconds = elapsed.count();
@@ -391,13 +491,6 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
     return nullptr;
 }
 
-/**
-1. load data
-2. if data OK -> check calibration
-   if data not OK -> go to 1.
-3. if calibration not OK -> recalibrate; go to 1.
-   if calibration OK -> set calibration
-**/
 bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationHandler> calibration) {
     if(initialConfig->validationSetSize < 0) {
         throw std::invalid_argument("AutoCalibration: validationSetSize must be non-negative");
@@ -418,12 +511,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
                 dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*newCalibration, initialConfig->flashCalibration));
                 auto resultOutput = std::make_shared<AutoCalibrationResult>(0., 0., true, *newCalibration);
                 output.send(resultOutput);
-                {
-                    auto& state = *telemetryAggregateState;
-                    std::lock_guard<std::mutex> lock(state.mutex);
-                    state.calibrationUpdated += 1;
-                    state.outputSent += 1;
-                }
+                recordAggregateOutput(true);
                 report.calibrationUpdated = true;
                 auto endTime = std::chrono::steady_clock::now();
                 std::chrono::duration<double> elapsed = endTime - startTime;
@@ -443,12 +531,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
                     dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*calibration, initialConfig->flashCalibration));
                     auto resultOutput = std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *calibration);
                     output.send(resultOutput);
-                    {
-                        auto& state = *telemetryAggregateState;
-                        std::lock_guard<std::mutex> lock(state.mutex);
-                        state.calibrationUpdated += 1;
-                        state.outputSent += 1;
-                    }
+                    recordAggregateOutput(true);
                     report.calibrationUpdated = true;
                     auto endTime = std::chrono::steady_clock::now();
                     std::chrono::duration<double> elapsed = endTime - startTime;
@@ -473,11 +556,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
     if(mainLoop() && calibration) {
         auto resultOutput = std::make_shared<AutoCalibrationResult>(0., 0., false, *calibration);
         output.send(resultOutput);
-        {
-            auto& state = *telemetryAggregateState;
-            std::lock_guard<std::mutex> lock(state.mutex);
-            state.outputSent += 1;
-        }
+        recordAggregateOutput(false);
     }
     return false;
 }
@@ -485,7 +564,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
 void AutoCalibration::runContinuousMode() {
     while(mainLoop()) {
         auto startTime = std::chrono::steady_clock::now();
-        const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(device->getCalibration()));
+        const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
         auto endTime = std::chrono::steady_clock::now();
         std::chrono::duration<double> elapsed = endTime - startTime;
         recordAggregateCycle(elapsed.count());
@@ -494,7 +573,6 @@ void AutoCalibration::runContinuousMode() {
             nlohmann::json{{"mode", telemetryAutoCalibrationModeName(initialConfig->mode)}, {"passed", passed}, {"elapsed_seconds", elapsed.count()}});
         logger->info("AutoCalibration update took: {:.2f}s", elapsed.count());
         int elapsedSleeping = 0;
-        // Continue sleeping only if total time isn't met AND mainLoop is still true
         while(elapsedSleeping < initialConfig->sleepingTime && mainLoop()) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             elapsedSleeping += 1;
@@ -504,7 +582,7 @@ void AutoCalibration::runContinuousMode() {
 
 void AutoCalibration::runOnStartMode() {
     auto startTime = std::chrono::steady_clock::now();
-    const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(device->getCalibration()));
+    const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
     recordAggregateCycle(elapsed.count());
@@ -519,7 +597,7 @@ bool AutoCalibration::validateIncomingData() {
     bool timedout = true;
 
     while(mainLoop()) {
-        gateControlQueue.send(dai::GateControl::openGate(1, gate->initialConfig->fps));
+        gateControlQueue.send(dai::GateControl::openGate(1, gateFps()));
         auto messageGroup = gateOutput.get<MessageGroup>(waitingTime, timedout);
 
         if(!timedout && messageGroup) {
@@ -555,7 +633,12 @@ bool AutoCalibration::validateIncomingData() {
 }
 
 void AutoCalibration::run() {
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    setUp();  // The firmware constructs the node without buildInternal()
+    logger->info("{} running on device.", this->getName());
+#else
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+#endif
     logger->info("AutoCalibration started to work!");
     if(!validateIncomingData()) {
         return;

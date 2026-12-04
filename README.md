@@ -6,6 +6,10 @@
 
 DepthAI library for interfacing with Luxonis DepthAI hardware. It's written in C++ and offers Python bindings out of the box.
 
+<p align="center">
+  <img src="./images/oak_scan.gif" alt="OAK camera scanning an object" width="600">
+</p>
+
 >  **Important — You’re viewing the `v3.x.y` branch.**
 >
 > * For production projects that still rely on **v2**, check out the
@@ -23,16 +27,14 @@ cmake -S. -Bbuild -D'DEPTHAI_BUILD_EXAMPLES=ON'
 cmake --build build
 ```
 
-## Detection filtering and calibrated panoramas
-
-Use `dai::node::ImgDetectionsFilter` / `dai.node.ImgDetectionsFilter` to filter detections or combine synchronized camera detections on a calibrated panorama. See the [node guide and multi-device examples](docs/ImgDetectionsFilter.md).
+For the complete model-description YAML format, see [nn_model_description.yaml](./examples/models/nn_model_description.yaml).
 
 ## Beta features
 The `beta` namespace is a staging area for experimental DepthAI features. It
 allows new features to be developed and iterated on quickly before they are
 promoted to the main `depthai` namespace.
 
-Beta features are well-developed, but minor API and behavioral changes may occur between DepthAI releases without notice.
+The API and behavior of beta features can change between releases without notice.
 
 In C++, beta nodes are available under `dai::beta::node`:
 
@@ -49,12 +51,11 @@ node = pipeline.create(dai.beta.node.ClassificationParser)
 On-device execution of Beta nodes is supported only on RVC4. If running Beta nodes on RVC2, DepthAI
 automatically configures beta nodes to run on the host.
 
-## Multiple devices in one pipeline
+## Multi-device pipelines
 
-A single `dai::Pipeline` can drive several devices. Devices become part of the pipeline
-explicitly with `addDevice(...)` or implicitly when a node is created with an explicit
-device; the first device becomes the master (default device) used by nodes created
-without one.
+Add multiple devices to a single pipeline by calling `addDevice(...)`. The first device
+that you add becomes the master (default device): nodes created without an explicit
+device run on it. For more information, see the [multi-device documentation](https://docs.luxonis.com/software-v3/depthai/depthai-components/multi-device/). A code example can be found at [multi_device_frame_sync.py](./examples/python/MultiDevice/multi_device_frame_sync.py).
 
 ```python
 pipeline = dai.Pipeline(False)                    # no implicit device
@@ -69,30 +70,6 @@ sync.setRunOnHost(True)
 camA.requestOutput((640, 400)).link(sync.inputs["a"])
 camB.requestOutput((640, 400)).link(sync.inputs["b"])
 ```
-
-Key behaviors:
-
-- **Device-to-device links.** Linking an output on device A to an input on device B
-  inserts a host relay automatically at build time.
-- **Partial operation.** Losing one device leaves its streams idle while the rest of
-  the pipeline keeps running; the lost device reconnects on its own. Observe this via
-  `pipeline.getDeviceState(device)` and `pipeline.setDeviceStateCallback(...)`. The
-  pipeline stops itself only when the last device is gone or when a device that
-  consumes another device's streams is lost for good. Call
-  `pipeline.setStopOnDeviceLoss(True)` to stop when any device that runs a node is
-  lost for good (reconnection exhausted); with `device.setMaxReconnectionAttempts(0)`
-  it stops as soon as the disconnect is detected.
-- **Time.** `getTimestamp()` values are host-clock based and comparable across
-  devices; per-device `getTimestampDevice()` values are not (a host `Sync` node
-  rejects the DEVICE timestamp source across devices at build).
-- **Source devices.** After build, a host node can ask `input.getSourceDevice()` /
-  `inputs.getSourceDevices()` which device produces each of its inputs.
-- **Per-device configuration.** Every pipeline-level device setter/getter has a
-  `(device, ...)` overload; the form without a device targets the master.
-- Holistic record/replay is not supported with more than one device yet.
-
-See `examples/{cpp,python}/.../MultiDevice/` for frame sync, a device-to-device relay
-and a multi-device host node.
 
 ### Running on the device (standalone)
 
@@ -113,33 +90,31 @@ leave them unset (`any`) when mixing local and remote devices.
 - CMake >= 3.20
 - C/C++17 compiler
 - [Linux] libudev >= 1.0.0
+- Docker engine on an x86-64 host with bash, to build the RVC4 firmware (see [Building the FW](#building-the-fw) to skip it)
 - [optional] OpenCV 4 (required if building examples and for record and replay)
 - [optional] PCL (required for point cloud example)
 
-To install libudev on Debian based systems (Ubuntu, etc.): `sudo apt install libudev-dev`
-
-To install OpenCV:
-MacOS: `brew install opencv`
-Linux: `sudo apt install libopencv-dev`
-Windows: `choco install opencv`
-
-To install PCL:
-MacOS: `brew install pcl`
-Linux: `sudo apt install libpcl-dev`
+To install them:
+- libudev (Debian, Ubuntu): `sudo apt install libudev-dev`
+- OpenCV: `brew install opencv` (macOS), `sudo apt install libopencv-dev` (Linux), `choco install opencv` (Windows)
+- PCL: `brew install pcl` (macOS), `sudo apt install libpcl-dev` (Linux)
 
 ## Using Python bindings
-Installing the latest pre-released version of the library can be done with:
+
+Install the latest release from PyPI:
+```
+python3 -m pip install depthai
+```
+
+Install the latest pre-release:
 ```
 python3 -m pip install --extra-index-url https://artifacts.luxonis.com/artifactory/luxonis-python-release-local/ --pre -U depthai
 ```
 
-or by running:
-```
-python3 examples/python/install_requirements.py on the branch you want to install
-```
+To install the wheel of the checked-out commit and the requirements of the examples, run
+`python3 examples/python/install_requirements.py`.
 
-For more specific information about Python bindings, see [Python README](./bindings/python/README.md).
-
+For more information, see the [Python README](./bindings/python/README.md).
 
 ## Building
 
@@ -154,21 +129,29 @@ Then configure and build
 cmake -S . -B build
 cmake --build build --parallel [num CPU cores]
 ```
-On Windows it's often required to specify the location of the OpenCV installation. In case you used chocolatey to install OpenCV, you can use the following command:
 
-```
-cmake -S . -B build -DOpenCV_DIR=C:/tools/opencv/build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --parallel [num CPU cores]
-```
-> ℹ️ To speed up build times, use `cmake --build build --parallel [num CPU cores]`.
+To build a dynamic library, add `-D'BUILD_SHARED_LIBS=ON'` to the configure command.
 
-### Dynamic library
+## Building the FW
 
-To build a dynamic version of the library configure with the following option added
-```
-cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
-cmake --build build --parallel [num CPU cores]
-```
+The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
+that folder and embeds it, so the firmware always matches the host library of the same commit.
+
+* The firmware compiles in the public build container
+  [`ghcr.io/luxonis/depthai-device-sdk`](https://github.com/luxonis/depthai-core/pkgs/container/depthai-device-sdk).
+* The firmware links a prebuilt vendor module. Read its End User License Agreement first
+  ([device/rvc4](device/rvc4/README.md#building)), then accept it and the license terms of the Qualcomm AI Runtime SDK:
+
+  ```
+  cmake -S . -B build -D DEPTHAI_ACCEPT_VENDOR_EULA=yes -D DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes
+  cmake --build build --parallel [num CPU cores]
+  ```
+
+* To skip the firmware build, download a published package with `-D DEPTHAI_DEVICE_RVC4_VERSION=<version>`, use your
+  own with `-D DEPTHAI_DEVICE_RVC4_FWP_PATH=<path>/depthai-device-rvc4-fwp.tar.xz`, or build without the RVC4 firmware
+  with `-D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF`.
+* To run another firmware package without a new build, set `DEPTHAI_DEVICE_RVC4_FWP=<path>`
+  (see [Environment variables](#environment-variables)).
 
 ## Installation and Integration
 Installation of the DepthAI library is currently only available as a dynamic library. To install the library, use the following command:
@@ -185,7 +168,7 @@ To verify the installation works as expected, you can test if the integration pr
 This is done by running the following command:
 
 ```
-cmake -S tests/integration . -B build_integration -D'CMAKE_PREFIX_PATH=[path/to/install/dir]'
+cmake -S tests/integration -B build_integration -D'CMAKE_PREFIX_PATH=[path/to/install/dir]'
 cmake --build build_integration --target test --parallel [num CPU cores]
 ```
 
@@ -193,81 +176,36 @@ cmake --build build_integration --target test --parallel [num CPU cores]
 Under releases you may find prebuilt library for Windows, for use in either integration method. See [Releases](https://github.com/luxonis/depthai-core/releases)
 
 ### Using find_package for integration
-
-> ℹ️ Due to a non-trivial dependency tree, the integration with `add_subdirectory` is not supported. Use `find_package` instead.
-
-First install the library as described in [Installation and Integration](#installation-and-integration) section.
-
-Then in your CMake project, add the following lines to your `CMakeLists.txt` file:
+Integration with `add_subdirectory` is not supported. Add these lines to the `CMakeLists.txt` of your project:
 
 ```cmake
-
-# Add `find_package` and `target_link_libraries` to your project
-
 find_package(depthai CONFIG REQUIRED)
-...
 target_link_libraries([my-app] PRIVATE depthai::core)
 ```
 
-And point CMake to your install directory:
-```
--D'CMAKE_PREFIX_PATH=[path/to/install/dir]'
-```
-
-
-If library was installed to default search path like `/usr/local` on Linux, specifying `CMAKE_PREFIX_PATH` isn't necessary as CMake will find it automatically.
-
+If the install folder is not in a default search path (for example `/usr/local` on Linux), configure with
+`-D'CMAKE_PREFIX_PATH=[path/to/install/dir]'`.
 
 ### Vcpkg integration
-For VCPKG integration, check out the example [here](https://github.com/luxonis/depthai_vcpkg_example).
-Note that the VCPKG integration is using a custom branch of DepthAI and we plan to integrate the support for it into the main branch in the future and add it to the official VCPKG repository.
+For vcpkg integration, see the [example](https://github.com/luxonis/depthai_vcpkg_example). It uses a custom branch of DepthAI.
 
+### Using without CMake
+To use the library from another build system (Make, Meson, an IDE project), first [install](#installation-and-integration) it. Then compile with C++17 against the install:
 
-### Telemetry
+```
+g++ -std=c++17 main.cpp -o main \
+    -I[path/to/install/dir]/include -I/usr/include/opencv4 \
+    -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
+    -ldepthai-core -lopencv_core
+```
+
+You do not need `-D` flags: the install records them in `include/depthai/build/definitions.hpp`. The OpenCV flags are necessary only if the library has OpenCV support.
+
+## Telemetry
 We collect some anonymized telemetry to understand how users use the library so we can improve it. This mainly includes which nodes are used most often, how long sessions last, and similar usage information. If you prefer, you can disable telemetry by setting the environment variable `DEPTHAI_TELEMETRY=0`.
 
-
-### Android
-Android is not yet supported on the v3.x.y version of DepthAI. You can still use the v2.x.y version of DepthAI for RVC2 devices or open an issue on this repository to request Android support for v3.x.y.
-
-<!-- Steps:
-
- - Install Android NDK (for example via Android Studio).
- - Set the NDK path:
-```
-export ANDROID_HOME=$HOME/.local/lib/Android
-export PATH=$PATH:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools
-export NDK=$ANDROID_HOME/ndk/23.1.7779620/ # Check version
-```
- - Ensure a recent version of cmake (apt version is outdated, install snap install cmake --classic)
- - Run cmake, set your ABI and Platform as needed:
-
-```
-cmake -S. -Bbuild -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-25
-cmake --build build
-``` -->
-
-
-
-<!-- ### Non-CMake integration (Visual Studio, Xcode, CodeBlocks, ...)
-
-To integrate into a different build system than CMake, the preferred way is to compile as a dynamic library and set the correct build options.
-1. First build as dynamic library: [Building Dynamic library](#dynamic-library)
-2. Then install: [Installing](#installation-and-integration)
-
-In your non-CMake project (new Visual Studio project, ...)
-1. Set needed library directories:
-    - `build/install/lib` (for linking to either depthai-core or depthai-opencv)
-    - `build/install/bin` (for .dll's)
-2. And include directories
-    - `build/install/include` (library headers)
-    - `build/install/include/depthai-shared/3rdparty` (shared 3rdparty headers)
-    - `build/install/lib/cmake/depthai/dependencies/include` (dependency headers)
-
-> ℹ️ Threading library might need to be linked to explicitly.
-
-> ℹ️ Check `build/depthai-core-integration.txt` or `build/depthai-opencv-integration.txt` for up to date define options.
-The generated integration file also specifies include paths without requiring installation. -->
+## Android
+DepthAI v3 does not support Android yet. For RVC2 devices, use DepthAI v2, or open an issue to request Android support in v3.
 
 ## CMake options
 Many features of the library can be disabled or enabled using CMake options.
@@ -301,7 +239,7 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_DEVICE_ID_LIST               | Alias to MXID list. Lists filter results in an "AND" manner and not "OR"                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | DEPTHAI_DEVICE_NAME_LIST             | Restricts default search to the specified NAMEs. Accepts comma separated list of NAMEs. Lists filter results in an "AND" manner and not "OR". It also looks for NAMEs outside of the host's subnet in case of tcpip.                                                                                                                                                                                                                                                                              |
 | DEPTHAI_DEVICE_BINARY                | Overrides device Firmware binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| DEPTHAI_DEVICE_RVC4_FWP              | Overrides device RVC4 Firmware binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| DEPTHAI_DEVICE_RVC4_FWP              | Overrides device RVC4 Firmware binary at run time with the firmware package at this path. See also the CMake option `DEPTHAI_DEVICE_RVC4_FWP_PATH`.                                                                                                                                                                                                                                                                                                                                               |
 | DEPTHAI_BOOTLOADER_BINARY_USB        | Overrides device USB Bootloader binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | DEPTHAI_BOOTLOADER_BINARY_ETH        | Overrides device Network Bootloader binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | DEPTHAI_ALLOW_FACTORY_FLASHING       | Internal use only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -326,29 +264,6 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_PROFILING                    | Enables runtime profiling of data transfer between the host and connected devices. Set to 1 to enable. Requires DEPTHAI_LEVEL=debug or lower to print.                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_PIPELINE_DEBUGGING           | Enables pipeline debugging with state dumps. DEPTHAI_LEVEL=trace is required to print the state dumps.                                                                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_AUTOCALIBRATION              | Runs recalibration of the stereo pair and, by default, flashes successful calibration to non-volatile memory (EEPROM). `CONTINUOUS`: runs check repetitively; `ON_START`: runs calibration only at the start of the pipeline; `OFF`: no recalibration. The same mode can be configured from code with `pipeline.setAutoCalibrationMode(...)`. If this environment variable is set, it overrides the pipeline-set value. AutoCalibration currently initializes only for stereo inputs at 1280x800. |
-
-## Running tests
-
-To run the tests build the library with the following options
-```
-cmake -S. -Bbuild -D'DEPTHAI_TEST_EXAMPLES=ON' -D'DEPTHAI_BUILD_TESTS=ON' -D'DEPTHAI_BUILD_EXAMPLES=ON'
-cmake --build build
-```
-
-Then navigate to `build` folder and run `ctest` with specified labels that denote device type to test on.
-Currently available labels:
- - usb
- - poe
- - rvc2
- - rvc4
-
-```
-cd build
-# Run tests on RVC2 devices
-ctest -L rvc2
-# Run tests on RVC4 devices
-ctest -L rvc4
-```
 
 ## Style check
 
@@ -375,34 +290,20 @@ Doxygen is used to generate documentation. Follow [doxygen download](https://www
 
 After that specify CMake define `-D'DEPTHAI_BUILD_DOCS=ON'` and build the target `doxygen`
 
-## Debugging tips
-
-Debugging can be done using **Visual Studio Code** and either **GDB** or **LLDB** (extension 'CodeLLDB').
-LLDB in some cases was much faster to step with and resolved more `incomplete_type` variables than GDB. Your mileage may vary though.
-
-
 ## Troubleshooting
 
 ### Build fails with missing OpenCV dependency
-
-If your build process happen to fail due to OpenCV library not being found, but you have the OpenCV installed, please
-run build with additional `-D'OpenCV_DIR=...` flag (replacing default Ubuntu path `/usr/lib/x86_64-linux-gnu/cmake/opencv4` with yours)
+If CMake does not find an installed OpenCV, give its location with `OpenCV_DIR`:
 
 ```
-cmake -S. -Bbuild -D'OpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4'
+cmake -S . -B build -D'OpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4'   # Ubuntu
+cmake -S . -B build -D'OpenCV_DIR=C:/tools/opencv/build'                       # Windows, OpenCV from Chocolatey
 ```
-
-Now the build process should correctly discover your OpenCV installation
 
 ### Build fails due to out of memory killer
-If your build process is killed by the out of memory killer, you can try to reduce the number of parallel jobs used during the build process.
+If the build stops with `c++: fatal error: Killed signal terminated program cc1plus`, the system ran out of memory.
+Use fewer parallel jobs:
 
-The error usually looks something like this:
-```
-c++: fatal error: Killed signal terminated program cc1plus
-```
-
-You can do this by passing the `--parallel` flag with a lower number of jobs to the `cmake --build` command, for example:
 ```
 cmake --build build --parallel 2
 ```
