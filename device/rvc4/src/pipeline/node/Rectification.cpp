@@ -114,7 +114,7 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
     auto warpInput = std::make_shared<ImgFrame>();
     warpInput->setMetadata(*input);
     warpInput->data = AcceleratorMemory::convertZeroCopy(input->data);
-    if(!warpInput->data) {
+    if(!warpInput->data || warpInput->data->getMaxSize() < dispatcher.getMinInImgSize()) {
         const auto size = std::max<size_t>(input->data->getSize(), dispatcher.getMinInImgSize());
         auto& staging = inputStaging[inputIndex];
         if(!staging || staging->getMaxSize() < size) staging = AcceleratorMemory::create(size);

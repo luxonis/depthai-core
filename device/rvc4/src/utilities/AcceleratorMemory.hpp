@@ -34,7 +34,7 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
 
     static std::shared_ptr<AcceleratorMemory> convertZeroCopy(std::shared_ptr<Memory> data);  // nullptr when data is not DMA-BUF backed
 
-    static std::shared_ptr<AcceleratorMemory> convert(std::shared_ptr<Memory> data, std::size_t size = 0);  // size: copy buffer size, 0 = the source size
+    static std::shared_ptr<AcceleratorMemory> convert(std::shared_ptr<Memory> data, std::size_t size = 0);  // size: minimum buffer size; copied when not DMA-BUF backed or smaller
 
     span<std::uint8_t> getData() override;
     span<const std::uint8_t> getData() const override;
