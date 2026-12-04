@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
@@ -44,6 +45,10 @@ namespace utility {
 class Telemetry;
 }  // namespace utility
 
+namespace node {
+class HostNode;
+}  // namespace node
+
 class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class Pipeline;
     friend class Node;
@@ -51,6 +56,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class DeviceBase;
     friend class utility::PipelineImplHelper;
     friend class utility::Telemetry;  // reads telemetryPipelineId and defaultDevice
+    friend class node::HostNode;      // adds tasks without a pipeline reference
 
    public:
     PipelineImpl(bool createImplicitDevice = true) : assetManager("/pipeline/") {
@@ -231,6 +237,22 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
 
     void addTask(std::function<void()> task) {
         tasks.push(std::move(task));
+    }
+
+    void setTaskQueueMaxSize(unsigned int maxSize) {
+        if(maxSize == 0) {
+            throw std::invalid_argument("Task queue max size must be at least 1");  // A size of 0 would drop every task
+        }
+        tasks.setMaxSize(maxSize);
+    }
+    unsigned int getTaskQueueMaxSize() const {
+        return tasks.getMaxSize();
+    }
+    void setTaskQueueBlocking(bool blocking) {
+        tasks.setBlocking(blocking);
+    }
+    bool getTaskQueueBlocking() const {
+        return tasks.getBlocking();
     }
 
     void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
@@ -745,6 +767,34 @@ class Pipeline {
     }
     void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
         impl()->processTasks(waitForTasks, timeoutSeconds);
+    }
+
+    /**
+     * Set the maximum number of tasks that wait for run() or processTasks(), for example the processGroup() calls of
+     * host nodes with sendProcessingToPipeline(true). Default: no limit (the maximum value of unsigned int).
+     * When the queue is full, a blocking queue makes the sender wait, and a non-blocking queue drops the oldest task.
+     * With a blocking queue, a task must not wait for space in it (add a task, or make a blocking send to a host node that
+     * sends its processing to the pipeline): the thread that runs the tasks would wait until the pipeline stops.
+     * Set it before start(): a change does not wake a sender that already waits.
+     * @param maxSize Maximum number of queued tasks, at least 1
+     */
+    void setTaskQueueMaxSize(unsigned int maxSize) {
+        impl()->setTaskQueueMaxSize(maxSize);
+    }
+    /// Get the maximum number of queued tasks
+    unsigned int getTaskQueueMaxSize() const {
+        return impl()->getTaskQueueMaxSize();
+    }
+    /**
+     * Set what happens when the task queue is full: true (default) makes the sender wait, false drops the oldest task
+     * @param blocking Blocking behavior of the task queue
+     */
+    void setTaskQueueBlocking(bool blocking) {
+        impl()->setTaskQueueBlocking(blocking);
+    }
+    /// Get the blocking behavior of the task queue
+    bool getTaskQueueBlocking() const {
+        return impl()->getTaskQueueBlocking();
     }
     void run() {
         impl()->run();
