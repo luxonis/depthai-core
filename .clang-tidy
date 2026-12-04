@@ -38,9 +38,22 @@ Checks: >
 
 WarningsAsErrors: >
   bugprone-empty-catch,
+  bugprone-fold-init-type,
   bugprone-implicit-widening-of-multiplication-result,
+  bugprone-inc-dec-in-conditions,
+  bugprone-integer-division,
+  bugprone-macro-parentheses,
+  bugprone-misplaced-widening-cast,
+  bugprone-optional-value-conversion,
+  bugprone-redundant-branch-condition,
+  bugprone-reserved-identifier,
+  bugprone-signed-char-misuse,
+  bugprone-sizeof-expression,
   bugprone-throw-keyword-missing,
+  bugprone-too-small-loop-variable,
   bugprone-unchecked-optional-access,
+  bugprone-unhandled-self-assignment,
+  bugprone-unused-local-non-trivial-variable,
   bugprone-use-after-move,
   performance-unnecessary-copy-initialization,
   performance-unnecessary-value-param,
@@ -51,6 +64,8 @@ HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
 FormatStyle: file
 
 CheckOptions:
+  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
+  bugprone-reserved-identifier.AllowedIdentifiers: '_USE_MATH_DEFINES;__asan_default_options'
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.EnumCase: CamelCase
   readability-identifier-naming.UnionCase: CamelCase
