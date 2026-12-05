@@ -315,7 +315,7 @@ std::shared_ptr<dai::ImgFrame> runOnce(dai::Pipeline& pipeline, const std::share
         inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
     }
     bool timedOut = false;
-    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);  // A levelled perspective ground panorama is 45 MP
+    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
     REQUIRE_FALSE(timedOut);
     pipeline.stop();
     return projected;
@@ -570,6 +570,10 @@ TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounte
         stitching->setSeamFinder(dai::node::Stitching::SeamFinder::VORONOI);
         stitching->setSyncThreshold(std::chrono::seconds(1));
         const auto panorama = runOnce(pipeline, stitching, dataset);
+
+        const double turn = 2.0 * CV_PI * panorama->getTransformation().getIntrinsicMatrix()[0][0];
+        REQUIRE(panorama->getWidth() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
+        REQUIRE(panorama->getHeight() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
 
         // Every marker on the ground lands where the panorama's virtual camera sees it
         const cv::Mat image = panorama->getCvFrame();
