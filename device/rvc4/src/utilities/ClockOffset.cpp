@@ -110,6 +110,10 @@ std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::computeMedian(const std
     }
 }
 
+int64_t qtimerNowNs() {
+    return static_cast<int64_t>(qtimerTicksToNs(qtimerGetTicks()));
+}
+
 SteadyToRawOffset& SteadyToRawOffset::instance() {
     static SteadyToRawOffset inst;
     return inst;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -67,3 +68,5 @@ public:
 private:
     SystemToQTimerOffset();
 };
+
+int64_t qtimerNowNs();

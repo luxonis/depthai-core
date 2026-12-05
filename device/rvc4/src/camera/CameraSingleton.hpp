@@ -34,6 +34,7 @@ class CameraSingleton {
 
     void registerSensorConfig(dai::CameraBoardSocket socket, dai::CameraControl::FrameSyncMode frameSyncMode, const SensorConfigInfo& sensorConfig);
     bool isFsyncEnabled(dai::CameraBoardSocket socket);
+    std::vector<float> getRegisteredFps() const;
     static constexpr std::array<uint16_t, 2> CBA_EEPROM_ADDRESSES{0x56, 0x57};  // Sensor RESET drives EEPROM A0: 0x56 if low or floating, 0x57 if high
     struct CbaEeprom {
         int bus = -1;

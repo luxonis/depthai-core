@@ -1,11 +1,14 @@
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <thread>
 #include <string>
 #include <functional>
 #include <atomic>
 #include <condition_variable>
+#include <mutex>
 
 class Timesync {
     static const bool PRINT_DEBUG;
@@ -29,6 +32,11 @@ class Timesync {
 
     void updateSyncOffset(struct timespec);
     void updateSyncOffsetNanos(uint64_t offsetNanos);
+
+    std::atomic<uint64_t> udpToken{0};
+    bool runUdp();
+    std::atomic<uint64_t> usbToken{0};
+    bool runUsb();
 
     double time_offset;  // Ported from MAVLINK
     double time_skew;
@@ -75,7 +83,38 @@ public:
     struct timespec getSyncOffset() const;
     struct timespec getSyncTime() const;
 
+    void setUdpToken(uint64_t token);
+    static constexpr int TIMESYNC_UDP_PORT = 11493;
+    bool setUsbToken(uint64_t token);
+
     static struct timespec getDefaultSynchronizedOffset();
     static struct timespec getDefaultSynchronizedTimestamp();
+    static bool qtimerToHost(int64_t qtimerNs, int64_t& hostNs);
+
+    using RpcPayload = std::array<uint8_t, 32>;
+    static constexpr uint16_t RPC_UNKNOWN_METHOD = 0xffff;
+    static void addRpcHandler(std::function<uint16_t(uint16_t method, const RpcPayload& in, RpcPayload& out)> handler);
+    static bool callHost(uint16_t method, const RpcPayload& payload);
 
 };
+
+namespace sync_start {
+enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3 };
+enum Status : uint16_t { OK = 0, LATE = 1, STALE = 2, OLD_OS = 3 };
+#pragma pack(push, 1)
+struct Arm {  // host -> device before its pipeline starts: hold the cameras, the pipeline runs this many here
+    uint32_t generation;
+    uint16_t cameras;
+};
+struct Ready {  // device -> host: all cameras configured, stream-on held
+    uint32_t generation;
+    uint16_t cameras;
+    int64_t gridMilliFps;    // rate (mHz) whose frame grid boundaries all the cameras here share (gcd of their rates)
+    int64_t ptpMinusHostNs;  // TIME_PTP cameras here: PTP time - host time, for a start on the PTP grid; 0 = none
+};
+struct StartAt {  // host -> device: stream on at this host steady-clock time; a LATE reply carries int64_t lateNs
+    uint32_t generation;
+    int64_t startHostNs;
+};
+#pragma pack(pop)
+}  // namespace sync_start

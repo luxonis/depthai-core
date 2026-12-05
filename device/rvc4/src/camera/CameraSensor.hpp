@@ -106,6 +106,7 @@ class CameraSensor : public camera3_callback_ops_t {
     static void returnStreamBuffersCb(const struct camera3_callback_ops* ops, uint32_t num_buffers, const camera3_stream_buffer_t* const* buffers);
 
     bool onlyOnce{true};
+    bool syncStartHeld{false};  // stream-on held for a multi-device pipeline's start time (CameraSensor.cpp)
     int cameraId = -1;
     bool hasRaw{false};
     bool isToFSensor{false};

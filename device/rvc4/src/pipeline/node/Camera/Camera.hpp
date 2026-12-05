@@ -49,8 +49,13 @@ class Camera : public node::Camera {
     void setToFExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso);
     void sendBuffer(CameraSensor::FrameCallbackArgs);
     void setDeviceId(const std::string& deviceId);
-    std::shared_ptr<dai::ImgFrame> makeFrame(
-        CameraSensor::FrameCallbackArgs args, std::optional<dai::Timestamp> tsSystem, dai::ImgFrame::Type type, bool interleaved, dai::CameraBoardSocket socket, ImgTransformation transformation);
+    std::shared_ptr<dai::ImgFrame> makeFrame(CameraSensor::FrameCallbackArgs args,
+                                             std::optional<dai::Timestamp> tsSystem,
+                                             std::optional<dai::Timestamp> tsHost,
+                                             dai::ImgFrame::Type type,
+                                             bool interleaved,
+                                             dai::CameraBoardSocket socket,
+                                             ImgTransformation transformation);
 
    private:
     struct SensorConfig {
