@@ -212,12 +212,16 @@ int main(int argc, char* argv[]) {
             try {
                 bool found = false;
                 dai::DeviceInfo deviceInfo;
+                dai::DeviceInfo sweepTarget;
+                sweepTarget.deviceId = targetDeviceId;
+                sweepTarget.protocol = targetDeviceInfo.protocol;
                 auto startSweep = std::chrono::steady_clock::now();
                 while(!found && std::chrono::steady_clock::now() - startSweep < std::chrono::seconds(15)) {
                     if(!targetDeviceId.empty()) {
-                        std::tie(found, deviceInfo) = dai::Device::getDeviceById(targetDeviceId);
-                        if(!found) {
-                            std::tie(found, deviceInfo) = dai::XLinkConnection::getDeviceById(targetDeviceId, X_LINK_ANY_STATE, false);
+                        deviceDesc_t desc = {};
+                        found = dai::XLinkConnection::findFirstSuitableDevice(sweepTarget, desc) == X_LINK_SUCCESS;
+                        if(found) {
+                            deviceInfo = dai::DeviceInfo(desc);
                         }
                     } else {
                         break;
