@@ -32,6 +32,7 @@
 #include "LuxonisSidechannel.hpp"
 #include "eeprom.h"
 #include "utilities/CbaSensorDriver.hpp"
+#include "utilities/DeviceModel.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -730,6 +731,13 @@ void CameraSingleton::probeCbaEeproms() {
         std::lock_guard<std::mutex> lock(fromCamx.mtx);
         camxReadEeproms = fromCamx.called;
         csisWithEeprom = fromCamx.csisWithEeprom;
+    }
+    if(!camxReadEeproms) {
+        const auto model = dai::gate::DeviceModel::get();
+        if(model != dai::gate::DeviceModel::Model::OAK4_FFC && model != dai::gate::DeviceModel::Model::DEV_KIT) {  // The only boards with CBA connectors
+            DAI_LOG("Skipping optional CBA EEPROM probing: CamX read no socket EEPROMs, and this board has no CBA connectors");
+            return;
+        }
     }
 
     std::map<int, std::optional<uint16_t>> addressByBus;
