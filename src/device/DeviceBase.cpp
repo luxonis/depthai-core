@@ -164,6 +164,23 @@ std::optional<std::chrono::milliseconds> waitForDestroyedSessionExit(dai::Device
 
 namespace dai {
 
+namespace detail {
+
+std::optional<Version> parseDeviceOSVersion(std::string version) {
+    if(version.size() > 1 && version.front() == 'r') {
+        const auto separator = version.find('-');
+        if(separator == std::string::npos || separator == 1 || version.find_first_not_of("0123456789", 1) != separator) return std::nullopt;
+        version = version.substr(separator + 1);
+    }
+    try {
+        return Version(version);
+    } catch(const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace detail
+
 const std::string MAGIC_PROTECTED_FLASHING_VALUE = "235539980";
 const std::string MAGIC_FACTORY_FLASHING_VALUE = "413424129";
 const std::string MAGIC_FACTORY_PROTECTED_FLASHING_VALUE = "868632271";
@@ -383,9 +400,19 @@ class DeviceBase::Impl {
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
 
+    mutable std::mutex osVersionMtx;
+    std::string osVersionString;
+    std::optional<Version> osVersion;
+    std::function<std::string()> osVersionReaderForTest;
+
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+
+    std::string getOSVersionString() const {
+        std::lock_guard<std::mutex> lock(osVersionMtx);
+        return osVersionString;
+    }
 
     void setLogLevel(LogLevel level);
     LogLevel getLogLevel();
@@ -652,7 +679,7 @@ void DeviceBase::startTelemetryLifecycle(bool reconnect) {
             {"protocol_speed", telemetryProtocolSpeed(deviceInfo.protocol, getUsbSpeed())},
             {"standalone", isLoopbackDeviceName(deviceInfo.name) || deviceInfo.protocol == X_LINK_LOCAL_SHDMEM},
         };
-        properties["device_os_version"] = getOSVersion();
+        if(auto osVersion = pimpl->getOSVersionString(); !osVersion.empty()) properties["device_os_version"] = std::move(osVersion);
         dai::utility::Telemetry::getInstance().event(*this, "depthai_device_constructor", std::move(properties));
     } catch(const std::exception& ex) {
         pimpl->logger.debug("Failed to emit device constructor telemetry: {}", ex.what());
@@ -1352,6 +1379,15 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                     pimpl->logger.warn("Could not determine Ethernet link speed: {}", ex.what());
                 }
             }
+            std::string osVersion;
+            if(getPlatform() == Platform::RVC4) {
+                try {
+                    osVersion = pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion");
+                } catch(const std::exception& ex) {
+                    pimpl->logger.debug("Could not read device OS version: {}", ex.what());
+                }
+            }
+            setCachedOSVersion(std::move(osVersion));
             startTelemetryLifecycle(reconnect);
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1363,20 +1399,19 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             try {
                 const auto disableNotificationsEnv = utility::getEnvAs<std::string>("DEPTHAI_DISABLE_STARTUP_NOTIFICATIONS", "");
                 if(disableNotificationsEnv != "1" && disableNotificationsEnv != "true") {
-                    pimpl->startupNotificationsThread = std::thread([this, platform = getPlatform(), protocol = getProtocol()]() {
-                        try {
-                            if(isClosing) return;
-                            const auto osVersion = pimpl->rpcCallChecked<std::string>("getOSVersion");  // Locks closedMtx; close() holds it while joining us
-                            if(isClosing) return;
-                            const auto deviceSKU = getProductName();
-                            if(isClosing) return;
-                            utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
-                        } catch(const std::exception& ex) {
-                            if(!isClosing) {
-                                pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                    pimpl->startupNotificationsThread =
+                        std::thread([this, platform = getPlatform(), protocol = getProtocol(), osVersion = pimpl->getOSVersionString()]() {
+                            try {
+                                if(isClosing) return;
+                                const auto deviceSKU = getProductName();
+                                if(isClosing) return;
+                                utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
+                            } catch(const std::exception& ex) {
+                                if(!isClosing) {
+                                    pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                                }
                             }
-                        }
-                    });
+                        });
                 }
             } catch(const std::exception& ex) {
                 pimpl->logger.debug("Startup notification print failed: {}", ex.what());
@@ -1758,6 +1793,22 @@ std::vector<DeviceModelZoo> DeviceBase::getSupportedDeviceModels() {
 
 std::optional<Version> DeviceBase::getBootloaderVersion() {
     return bootloaderVersion;
+}
+
+void DeviceBase::setOSVersionReaderForTest(std::function<std::string()> reader) {
+    pimpl->osVersionReaderForTest = std::move(reader);
+}
+
+void DeviceBase::setCachedOSVersion(std::string version) {
+    auto parsed = detail::parseDeviceOSVersion(version);
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    pimpl->osVersion = std::move(parsed);
+    pimpl->osVersionString = std::move(version);
+}
+
+std::optional<Version> DeviceBase::getCachedOSVersion() const {
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    return pimpl->osVersion;
 }
 
 std::string DeviceBase::getOSVersion() {

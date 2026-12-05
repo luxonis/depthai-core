@@ -52,6 +52,7 @@ class CrashDumpManager;
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
+    friend struct DeviceOSVersionTestAccess;
     friend class PipelineImpl;      // Needed for reconnections
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
 
@@ -335,11 +336,20 @@ class DeviceBase {
     std::optional<Version> getBootloaderVersion();
 
     /**
-     * Gets device OS version if supported by the connected device.
+     * Queries the device OS version if supported by the connected device.
+     * Use getCachedOSVersion() for the cached, parsed value.
      *
      * @returns OS version string, for example "1.32.0"
      */
     std::string getOSVersion();
+
+    /**
+     * Gets the parsed device OS version read when the connection was established.
+     * Does not communicate with the device and remains available after close.
+     *
+     * @returns OS version, or nullopt for unsupported devices, failed reads or unrecognized versions
+     */
+    std::optional<Version> getCachedOSVersion() const;
 
     /**
      * Checks if devices pipeline is already running
@@ -1351,6 +1361,8 @@ class DeviceBase {
    private:
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
+    void setCachedOSVersion(std::string version);
+    void setOSVersionReaderForTest(std::function<std::string()> reader);
     void startTelemetryLifecycle(bool reconnect);
     void stopTelemetryLifecycle();
     void telemetryEventLoop();
