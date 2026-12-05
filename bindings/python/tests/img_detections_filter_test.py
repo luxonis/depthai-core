@@ -95,11 +95,11 @@ def test_p1_public_api(_case):
 def test_p2_beta_names_are_deprecated_aliases(_case):
     if not hasattr(dai, "beta"):
         pytest.skip("depthai is built without the beta API")
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
         assert dai.beta.node.ImgDetectionsFilter is dai.node.ImgDetectionsFilter
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
         assert dai.beta.ImgDetectionsFilterConfig is dai.ImgDetectionsFilterConfig
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
         assert dai.beta.ImgDetectionsFilterProperties is dai.ImgDetectionsFilterProperties
 
 

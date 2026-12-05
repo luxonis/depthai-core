@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+
+#include "depthai/config/config.hpp"
 #define _USE_MATH_DEFINES
 
 #include <spdlog/async_logger.h>
@@ -108,7 +110,6 @@ void loop(N& node,
                 }
             }
 
-            // if has new config, parse and check if any changes
             if(hasConfig) {
                 config = *pConfig;
             }
@@ -120,7 +121,6 @@ void loop(N& node,
 
         auto outputSize = build(config, *inImage);
 
-        // Check the output image size requirements, and check whether pool has the size required
         if(outputSize == 0) {
             auto tProcessed = steady_clock::now();
             node.out.send(inImage);
@@ -359,7 +359,7 @@ class Warp {
     Warp(std::shared_ptr<spdlog::async_logger> logger) : logger(logger) {}
     virtual ~Warp() = default;
 
-    virtual void init(ImageManipProperties& /* properties */) {}
+    virtual void init(ImageManipProperties&) {}
     virtual void build(const FrameSpecs srcFrameSpecs,
                        const FrameSpecs dstFrameSpecs,
                        const ImgFrame::Type type,
@@ -534,6 +534,8 @@ class ImageManipOperations {
         return outputFrameType;
     }
     std::vector<RotatedRect> getSrcCrops() const;
+    /// Source crops mapped to sensor pixels through `input`, the transformation of the input frame
+    std::vector<RotatedRect> getSrcCrops(const ImgTransformation& input) const;
     std::array<std::array<float, 3>, 3> getMatrix() const;
     bool undistortEnabled() const {
         return warpEngine.enableUndistort;
@@ -741,7 +743,7 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const ImageManipOpsBase<Container>& newBase, ImgFrame::Type outType, FrameSpecs srcFrameSpecs, ImgFrame::Type inFrameType) {
     const auto newCfgStr = newBase.str();
     if(outType == ImgFrame::Type::NONE) {
-        if(base.colormap != Colormap::NONE)
+        if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType))
             outType = VALID_TYPE_COLOR;
         else
             outType = inFrameType;
@@ -750,25 +752,34 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
        && inFrameType == inType)
         return *this;
     prevConfig = newCfgStr;
-    outputOps.clear();
 
     if(srcFrameSpecs.width <= 1 || srcFrameSpecs.height <= 1) {
         throw std::runtime_error("Input image is one dimensional");
     }
 
-    if(newBase.hasWarp(srcFrameSpecs.width, srcFrameSpecs.height)) mode = mode | MODE_WARP;
-    if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType)) mode = mode | MODE_COLORMAP;
-    if(outType != inFrameType) mode = mode | MODE_CONVERT;
+    mode = 0;
+    outputOps.clear();
+    convertInput = false;
+    srcCorners.clear();
+    matrix = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    matrixInv = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    if(newBase.hasWarp(srcFrameSpecs.width, srcFrameSpecs.height)) mode |= MODE_WARP;
+    if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType)) mode |= MODE_COLORMAP;
+    if(outType != inFrameType) mode |= MODE_CONVERT;
 
     assert(inFrameType != ImgFrame::Type::NONE);
     base = newBase;
+    if(!(mode & MODE_WARP)) {
+        base.outputWidth = srcFrameSpecs.width;
+        base.outputHeight = srcFrameSpecs.height;
+    }
     outputFrameType = outType;
     inType = inFrameType;
     type = inType;
     srcSpecs = srcFrameSpecs;
 
     if(!isSingleChannelu8(inType) && base.colormap != Colormap::NONE) {
-        if(logger) logger->warn("ImageManip | Colormap can only be applied to single channel images, ignoring colormap");
+        if(logger) logger->warn("ImageManip | Colormap can only be applied to GRAY8 and RAW8 images, ignoring colormap");
         base.colormap = Colormap::NONE;
     }
 
@@ -795,7 +806,6 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const uint32_t inputWidth = srcSpecs.width;
     const uint32_t inputHeight = srcSpecs.height;
     assert(inputWidth > 0 && inputHeight > 0);
-    matrix = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
     if(mode & MODE_WARP) {
         auto [matrix, imageCorners, _srcCorners] = getFullTransform<Container>(base, inputWidth, inputHeight, type, outputFrameType, outputOps);
@@ -826,9 +836,6 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
         clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
-    } else {
-        base.outputWidth = inputWidth;
-        base.outputHeight = inputHeight;
     }
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
@@ -881,8 +888,8 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
-            cv::Mat gray(base.outputWidth, base.outputHeight, CV_8UC1, colormapSrc, colormapSrcStride);
-            cv::Mat color(base.outputWidth, base.outputHeight, CV_8UC3, colormapDst, colormapDstStride);
+            cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
+            cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
             cv::ColormapTypes cvColormap = cv::COLORMAP_JET;
             switch(base.colormap) {  // TODO(asahtik): set correct stereo colormaps
                 case Colormap::TURBO:
@@ -895,10 +902,8 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                     break;
             }
             cv::applyColorMap(gray, color, cvColormap);
+            cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
         }
-        // Change color(format) if outputFrameType is not None / the same as the current frame type and not (frame type is single channel + colormap is
-        // applied
-        // + output frame type is RGBi)
         if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
             clrChange.apply(warpedFrame, dst);
         }
@@ -1014,7 +1019,7 @@ size_t ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::ge
             break;
         case ImgFrame::Type::YUV420p:
             size = getOutputPlaneSize(2);
-            // Fallthrough
+            [[fallthrough]];
         case ImgFrame::Type::NV12:
             size += getOutputPlaneSize(0) + getOutputPlaneSize(1);
             break;
@@ -1063,6 +1068,15 @@ std::vector<RotatedRect> ImageManipOperations<ImageManipData, ColorChangeBackend
     for(const auto& corners : srcCorners) {
         auto rect = getOuterRotatedRect({corners[0], corners[1], corners[2], corners[3]});
         crops.push_back(rect);
+    }
+    return crops;
+}
+
+template <typename ImageManipData, typename ColorChangeBackend, typename WarpBackend>
+std::vector<RotatedRect> ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::getSrcCrops(const ImgTransformation& input) const {
+    auto crops = getSrcCrops();
+    for(auto& crop : crops) {
+        crop = input.invTransformRect(crop);
     }
     return crops;
 }

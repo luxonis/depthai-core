@@ -10,8 +10,12 @@
 #include <depthai/pipeline/node/DynamicCalibrationNode.hpp>
 #include <depthai/pipeline/node/Gate.hpp>
 #include <depthai/properties/AutoCalibrationProperties.hpp>
+#include <filesystem>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
+
+#include "depthai/common/WorldConstraints.hpp"
 
 namespace spdlog {
 class async_logger;
@@ -21,13 +25,17 @@ namespace node {
 
 class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoCalibrationProperties>, public HostRunnable {
    private:
+    friend struct AutoCalibrationTestAccess;
+
     Subnode<node::DynamicCalibration> dynamicCalibration{*this, "dynamicCalibration"};
 
     Subnode<node::Sync> sync{*this, "sync"};
 
     Subnode<node::Gate> gate{*this, "gate"};
 
-    InputMap& inputs = sync->inputs;
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    InputMap& inputs = sync->inputs;  // Host only: the firmware makes Sync a separate pipeline node
+#endif
 
     std::string leftInputName = "left";
     std::string rightInputName = "right";
@@ -42,15 +50,48 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
 
     ~AutoCalibration() override;
 
-    std::shared_ptr<AutoCalibrationConfig> initialConfig = std::make_shared<AutoCalibrationConfig>();
+    std::shared_ptr<AutoCalibrationConfig> initialConfig = std::make_shared<AutoCalibrationConfig>(properties.initialConfig);
 
     void run() override;
 
+    /**
+     * Specify whether to run on host or device.
+     * By default, the node runs on the host. Running on the device is supported only on RVC4.
+     */
     void setRunOnHost(bool runOnHost);
 
+    /**
+     * Check if the node is set to run on host
+     */
     bool runOnHost() const override;
 
+    /**
+     * Thread policy of the dynamic calibration library, see DynamicCalibration::setThreadPolicy(). Forwarded to
+     * the DynamicCalibration subnode.
+     */
+    void setThreadPolicy(const DynamicCalibrationThreadPolicy& policy);
+
+    /**
+     * Thread policy set with setThreadPolicy(); all fields are empty unless set.
+     */
+    DynamicCalibrationThreadPolicy getThreadPolicy() const;
+
     void buildInternal() override;
+
+    /**
+     * Give the calibration a metric reference through fiducial markers in the scene, see
+     * DynamicCalibration::setWorldConstraints(). Forwarded to the DynamicCalibration subnode; set before the
+     * pipeline is built.
+     */
+    void setWorldConstraints(const WorldConstraints& constraints);
+    /// Same as setWorldConstraints() with the JSON form described in WorldConstraints.
+    void setWorldConstraintsFromJson(const std::string& json);
+    /// Same as setWorldConstraints() with the JSON form described in WorldConstraints read from a file.
+    void setWorldConstraintsFromFile(const std::filesystem::path& path);
+    /// Remove the marker constraints again. Takes effect before the pipeline is built.
+    void clearWorldConstraints();
+    /// The marker constraints set with setWorldConstraints(), or none.
+    std::optional<WorldConstraints> getWorldConstraints() const;
 
     Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::AutoCalibrationResult, false}}}}};
 
@@ -60,7 +101,6 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
    private:
     struct TelemetryAggregateState;
 
-    // report for logging purposes
     struct Report {
         double dataConfidence = 0.;
         double calibrationConfidence = 0.;
@@ -76,14 +116,8 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
         std::map<std::pair<CameraBoardSocket, CameraBoardSocket>, std::vector<float>> pairwiseRotationDifference;
     };
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    /**
-     * Input left image
-     */
     Input& left = inputs[leftInputName];
 
-    /**
-     * Input right image
-     */
     Input& right = inputs[rightInputName];
 
     InputMap& syncedInput = sync->inputs;
@@ -108,6 +142,10 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
     std::shared_ptr<dai::CalibrationHandler> getNewCalibration(unsigned int maxNumIteration, Report& report);
 
     void loadData(unsigned int numImages);
+    void discardQueuedFrames();
+    CalibrationHandler readCurrentCalibration();
+    int gateFps() const;
+    void setUp();
 
     std::shared_ptr<dai::CalibrationMetrics> getMetrics(const std::shared_ptr<dai::CalibrationHandler>& calibration);
 
@@ -115,15 +153,16 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
 
     void recordAggregateCycle(double elapsedSeconds);
 
+    void recordAggregateRecalibrationTriggered();
+
+    void recordAggregateOutput(bool calibrationUpdated);
+
     void recordAggregateRecalibration(bool passed, double elapsedSeconds);
 
     void recordAggregateValidationMetrics(double dataConfidence, double calibrationConfidence);
 
     void recordAggregateRotationDifference(const std::map<std::pair<CameraBoardSocket, CameraBoardSocket>, std::vector<float>>& pairwiseRotationDifference);
 
-    AutoCalibrationProperties properties;
-
-    // internal queues
     Output gateControlQueue{*this, {"gateControlQueue", DEFAULT_GROUP, {{{DatatypeEnum::GateControl, false}}}}};
 
     Output dynamicCalibrationCommandQueue{*this, {"dynamicCalibrationCommandQueue", DEFAULT_GROUP, {{{DatatypeEnum::DynamicCalibrationControl, false}}}}};
@@ -140,7 +179,6 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
     std::shared_ptr<TelemetryAggregateState> telemetryAggregateState;
     std::uint64_t telemetryAggregateMetricsHandle = 0;
 
-    // logger
     std::shared_ptr<::spdlog::async_logger> logger;
 };
 

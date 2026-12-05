@@ -366,7 +366,8 @@ def test_image_coordinate_remapping():
 def test_host_camera_and_display_connections():
     with dai.Pipeline(False) as pipeline:
         camera = pipeline.create(dai.node.HostCamera)
-        display = dai.node.Display("binding test")
+        display = pipeline.create(dai.node.Display)
+        display.setWindowName("binding test")
         camera.out.link(display.input)
         assert display.input.isConnected()
         assert len(pipeline.getConnections()) == 1
@@ -433,4 +434,15 @@ def test_camera_control_parameters():
     assert (control.afRegion.x, control.afRegion.y, control.afRegion.width, control.afRegion.height) == (1, 2, 30, 40)
     control.setAutoExposureRegion(5, 6, 70, 80)
     assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (5, 6, 70, 80)
+    binned = dai.ImgTransformation(8000, 6000)
+    binned.addScale(0.5, 0.5)
+    control.setAutoFocusRegion(dai.Rect(2179, 2096, 126, 226), binned)
+    assert (control.afRegion.x, control.afRegion.y, control.afRegion.width, control.afRegion.height) == (4358, 4192, 252, 452)
+    control.setAutoExposureRegion(dai.Rect(0.5, 0.5, 0.25, 0.25), binned)
+    assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (4000, 3000, 2000, 1500)
     control.setStrobeExternal(3, 1)
+
+
+def test_external_frame_sync_role_isolated():
+    assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
+    assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"

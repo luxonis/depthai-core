@@ -86,8 +86,7 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
     Subnode<dai::node::Sync> sync{*this, "sync"};
 
    private:
-    // Configure-mode nodes do not instantiate subnodes, so retain their deserialized dynamic input interface locally.
-    std::unique_ptr<InputMap> configuredInputs =
+    std::unique_ptr<InputMap> configuredInputs =  // Configure-mode nodes have no subnodes, so keep the input map here
         configureMode ? std::make_unique<InputMap>(
                             *this, "inputs", InputDescription{"", DEFAULT_GROUP, false, 10, {{{DatatypeEnum::Buffer, true}}}, DEFAULT_WAIT_FOR_MESSAGE})
                       : nullptr;
@@ -108,7 +107,7 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * Nonzero pixels identify each source's seam region, or the pixels retained after direct copying in input order.
      * Linked outputs emit once when the composition is prepared, and again after it is reset. Available on the host
      * in PANORAMA mode with input calibration. Link to ImgDetectionsFilter.inputSourceMasks using the detection key
-     * for the corresponding camera. Multiband blending can mix sources near seams beyond these regions.
+     * for the corresponding camera. Blending can mix sources near seams beyond these regions.
      */
     OutputMap outSourceMasks{*this, "outSourceMasks", {DEFAULT_NAME, DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -157,6 +156,12 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * The plane is expressed in the common origin frame of the incoming transformations, which is the camera socket
      * their extrinsics are relative to. A plane that all cameras look at from the same side gives the usual bird's-eye
      * view; the plane does not have to be horizontal.
+     *
+     * In `Mode::PANORAMA` with `setUseInputCalibration(true)`, the plane is the ground: the panorama is levelled with it
+     * and projected onto it out to `setMaxRange()` from the mean camera center, and onto a vertical wall beyond. The
+     * camera positions are then used, so that what lies on the ground lines up across cameras mounted apart. Every camera
+     * must be on the same side of the plane. Without a plane, the panorama treats the cameras as sharing one center and
+     * everything as far away.
      */
     void setPlane(const Plane& plane);
     void setPlane(const Point3f& point, const Point3f& normal, LengthUnit unit = LengthUnit::CENTIMETER);
@@ -182,6 +187,12 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * Distance from a camera center beyond which the plane is not painted anymore. Bounds the automatic view and cuts
      * off the region around the horizon, where a few pixels are stretched over a large part of the plane. Defaults to
      * 10 meters.
+     *
+     * In a panorama projected onto the ground (see `setPlane()`), it is the distance to the wall instead. Everything that
+     * does not lie on the ground is treated as standing at that distance, so set it to the typical distance of the
+     * background, not to the extent of the ground: what is farther than the wall is doubled at the seams by about the
+     * camera spacing divided by the wall distance, in radians. With cameras 70 cm apart, the 10 meter default misplaces
+     * a distant background by 4 degrees, which is worse than not setting a plane; a wall at 60 meters keeps it within 0.7.
      */
     void setMaxRange(float range, LengthUnit unit = LengthUnit::CENTIMETER);
     float getMaxRange(LengthUnit unit = LengthUnit::CENTIMETER) const;
@@ -217,7 +228,8 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * camera Y axis as the cylinder axis. When enabled, panorama composition starts from the first synchronized group
      * without feature matching or bundle adjustment. With `SeamFinder::NONE`, warped inputs are copied in order and
      * later inputs replace earlier ones in overlapping regions. Other seam finders enable seam estimation, exposure
-     * compensation, and multiband blending. The prepared composition is reused for subsequent groups. Only undistorted
+     * compensation, and blending. The prepared composition is reused for subsequent groups, while the exposure gains keep
+     * following the overlaps of the incoming groups. Only undistorted
      * inputs are accepted. Only used in `Mode::PANORAMA`.
      */
     void setUseInputCalibration(bool useInputCalibration);
@@ -267,7 +279,7 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
 
     /**
      * Set the panorama seam finder. In calibrated panorama mode, `NONE` selects direct composition; other values also
-     * enable exposure compensation and multiband blending.
+     * enable exposure compensation and blending.
      */
     void setSeamFinder(SeamFinder finder);
     SeamFinder getSeamFinder() const;

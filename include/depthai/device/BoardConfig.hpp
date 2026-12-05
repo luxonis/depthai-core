@@ -1,13 +1,12 @@
 #pragma once
 
-// std
 #include <cstdint>
 #include <unordered_map>
 
-// project
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
 #include "depthai/common/CameraSensorType.hpp"
+#include "depthai/common/EepromData.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/optional.hpp"
@@ -41,6 +40,9 @@ struct BoardConfig {
         /// Sets the `TCP_NODELAY` option for XLink TCP sockets (disable Nagle's algorithm),
         /// reducing latency at the expense of a small hit for max throughput. Default is `true`
         bool xlinkTcpNoDelay = true;
+        /// Initialize Ethernet hardware while the device communicates over USB.
+        /// Used by production tests to inspect the physical link.
+        bool forceEnable = false;
     };
 
     Network network;
@@ -76,12 +78,8 @@ struct BoardConfig {
     };
     std::unordered_map<std::int8_t, GPIO> gpio;
 
-    // Uart config
-
     /// UART instance config
     struct UART {
-        // TBD
-        // std::int8_t tx, rx;
         std::int8_t tmp;
     };
     /// UART instance map
@@ -131,8 +129,6 @@ struct BoardConfig {
         // TODO(themarpe) - add later when applicable
         // std::vector<std::string> sensorName;
         std::optional<CameraSensorType> sensorType = std::nullopt;
-        // std::vector<vector> vcm;
-        // std::optional<CameraBoardSocket> syncTo;
         std::optional<CameraImageOrientation> orientation = std::nullopt;
     };
     std::unordered_map<CameraBoardSocket, Camera> camera;
@@ -154,10 +150,14 @@ struct BoardConfig {
     };
     std::optional<UVC> uvc;
     std::unordered_map<std::string, Extrinsics> defaultImuExtr;
+
+    /// Override EEPROM data in memory before RVC2 board and camera initialization.
+    /// Does not write to the physical EEPROM.
+    std::optional<EepromData> eepromData;
 };
 
 DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::USB, vid, pid, flashBootedVid, flashBootedPid, maxSpeed, productName, manufacturer);
-DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::Network, mtu, xlinkTcpNoDelay);
+DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::Network, mtu, xlinkTcpNoDelay, forceEnable);
 DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::GPIO, mode, direction, level, pull, drive, schmitt, slewFast);
 DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::UART, tmp);
 DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig::Camera, name, sensorType, orientation);
@@ -182,6 +182,7 @@ DEPTHAI_SERIALIZE_EXT_DECL(BoardConfig,
                            camera,
                            imu,
                            uvc,
-                           defaultImuExtr);
+                           defaultImuExtr,
+                           eepromData);
 
 }  // namespace dai

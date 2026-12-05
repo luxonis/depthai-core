@@ -11,19 +11,12 @@
 void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 #ifdef DEPTHAI_ENABLE_REMOTE_CONNECTION
-    py::class_<RemoteConnection>(m, "RemoteConnection")
+    py::class_<RemoteConnection>(m, "RemoteConnection", py::release_gil_before_calling_cpp_dtor())
         .def(py::init<const std::string&, uint16_t, bool, uint16_t>(),
              py::arg("address") = RemoteConnection::DEFAULT_ADDRESS,
              py::arg("webSocketPort") = RemoteConnection::DEFAULT_WEBSOCKET_PORT,
@@ -45,7 +38,6 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("blocking") = false,
              py::arg("useVisualizationIfAvailable") = true,
              DOC(dai, RemoteConnection, addTopic))
-        // Release the GIL
         .def("removeTopic",
              &RemoteConnection::removeTopic,
              py::arg("topicName"),
@@ -55,7 +47,7 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("registerService", &RemoteConnection::registerService, py::arg("serviceName"), py::arg("callback"), DOC(dai, RemoteConnection, registerService))
         .def(
             "registerBinaryService",
-            [](RemoteConnection& self, const std::string& serviceName, py::object callback) {
+            [](RemoteConnection& self, const std::string& serviceName, std::function<py::object(py::bytes)> callback) {
                 self.registerBinaryService(serviceName, [callback](const std::vector<uint8_t>& data) -> std::vector<uint8_t> {
                     py::gil_scoped_acquire acquire;
                     py::object result = callback(py::bytes(reinterpret_cast<const char*>(data.data()), data.size()));
@@ -70,9 +62,8 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
             DOC(dai, RemoteConnection, registerBinaryService))
         .def("waitKey", &RemoteConnection::waitKey, py::arg("delay"), py::call_guard<py::gil_scoped_release>(), DOC(dai, RemoteConnection, waitKey));
 #else
-    // Define a placeholder class for RemoteConnection
     struct RemoteConnectionPlaceholder {
-        RemoteConnectionPlaceholder(const std::string& /*address*/, uint16_t /*port*/, bool /*serveFrontend*/, uint16_t /*httpPort*/) {
+        RemoteConnectionPlaceholder(const std::string&, uint16_t, bool, uint16_t) {
             throw std::runtime_error("Remote connection is not enabled in this build.");
         }
     };

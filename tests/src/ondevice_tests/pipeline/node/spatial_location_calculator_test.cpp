@@ -685,6 +685,7 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     dai::DeviceInfo connectedDeviceInfo;
     connectedDeviceInfo.deviceId = device->getDeviceId();
     connectedDeviceInfo.platform = device->getDeviceInfo().platform;
+    connectedDeviceInfo.protocol = device->getDeviceInfo().protocol;
     device->close();
 
     waitForDevice(connectedDeviceInfo);
