@@ -388,7 +388,6 @@ class DeviceBase::Impl {
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
 
-    // RVC4 UDP timesync responder (null: XLink timesync)
     std::unique_ptr<TimesyncUdpResponder> timesyncUdp;
 
     void setLogLevel(LogLevel level);
@@ -1339,15 +1338,11 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         }
 
         try {
-            // RVC4 / RVC2 over Ethernet: timesync on its own UDP socket with kernel timestamps instead of the XLink stream, which
-            // waits behind frames under load. The firmware falls back to XLink when the hello or the replies do not arrive;
-            // firmware without the setTimesyncUdp RPC stays on XLink.
             pimpl->timesyncUdp.reset();
             const auto tsInfo = connection->getDeviceInfo();
             if((tsInfo.platform == X_LINK_RVC4 || tsInfo.platform == X_LINK_MYRIAD_X) && tsInfo.protocol == X_LINK_TCP_IP && TimesyncUdpResponder::supported()
                && utility::getEnvAs<bool>("DEPTHAI_TIMESYNC_UDP", true)) {
                 try {
-                    // int64 on the RPC: a uint64 argument would select nanorpc's call(name, id) overload and become the id
                     std::random_device rd;
                     const int64_t token = static_cast<int64_t>(((static_cast<uint64_t>(rd()) << 32) | rd()) >> 1) | 1;
                     auto responder = std::make_unique<TimesyncUdpResponder>(tsInfo.name, static_cast<uint64_t>(token), static_cast<const DeviceBase*>(this));
@@ -1360,9 +1355,6 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                 }
             }
 #ifdef DEPTHAI_ENABLE_LIBUSB
-            // Over USB the same on the side channel, the second bulk pair of the interface XLink uses. Firmware with the
-            // setTimesyncUsb RPC opens its end first (RVC4: with an OS that has the pair), so the hellos find a read
-            // waiting; otherwise it stays on XLink.
             if((tsInfo.platform == X_LINK_RVC4 || tsInfo.platform == X_LINK_MYRIAD_X) && (tsInfo.protocol == X_LINK_USB_VSC || tsInfo.protocol == X_LINK_USB_EP)
                && TimesyncUdpResponder::supported() && utility::getEnvAs<bool>("DEPTHAI_TIMESYNC_USB", true)) {
                 try {

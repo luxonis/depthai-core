@@ -1639,12 +1639,6 @@ void PipelineImpl::start() {
         DAI_CHECK_V(!devices.empty(), "No devices are assigned to device nodes");
         DAI_CHECK_V(slaveDevices.size() + masterDevices.size() == devices.size(),
                     "Number of devices assigned to device nodes does not match the number of master and slave devices");
-        // A multi-device pipeline starts the cameras of all its devices at one time and aligns their frames on one time
-        // base. Cameras left at AUTO get TIME_PTP when every device with cameras is an RVC4 the host reaches over
-        // Ethernet, none is set to TIME_DAI and PTP runs on all of them (the OS's or depthai's own, see PtpGroup);
-        // otherwise TIME_DAI, the host-synced clock that every platform and link has. PTP runs on the devices' Ethernet
-        // ports, which a device on USB may not have on the others' network. The two align to different clocks, so the
-        // AUTO cameras never mix them.
         if(devices.size() > 1) {
             using Mode = CameraControl::FrameSyncMode;
             std::vector<const void*> autoPtpDevices, explicitPtpDevices;
@@ -1678,7 +1672,6 @@ void PipelineImpl::start() {
                     ++explicitDai;
                 }
             }
-            // PTP for the AUTO cameras only if it covers every device with cameras; cameras set to TIME_PTP get it anyway
             const bool autoPtp = !autoCameras.empty() && allRvc4 && noUsb && explicitDai == 0;
             const auto& ptpDevices = autoPtp ? autoPtpDevices : explicitPtpDevices;
             PtpGroup::Setup ptp;
@@ -1687,14 +1680,12 @@ void PipelineImpl::start() {
             for(const auto& camera : autoCameras) camera->initialControl.setFrameSyncMode(autoMode);
             if(!autoCameras.empty()) {
                 const char* why = autoMode == Mode::TIME_PTP ? "PTP runs on every device"
-                                  : !allRvc4                ? "not every device is an RVC4"
-                                  : !noUsb                  ? "a device is connected over USB"
-                                  : explicitDai > 0         ? "other cameras are set to TIME_DAI"
-                                                            : "PTP does not run on every device";
-                logger::info("Frame sync: {} camera(s) left at AUTO use {} ({})",
-                             autoCameras.size(),
-                             autoMode == Mode::TIME_PTP ? "TIME_PTP" : "TIME_DAI",
-                             why);
+                                  : !allRvc4                 ? "not every device is an RVC4"
+                                  : !noUsb                   ? "a device is connected over USB"
+                                  : explicitDai > 0          ? "other cameras are set to TIME_DAI"
+                                                             : "PTP does not run on every device";
+                logger::info(
+                    "Frame sync: {} camera(s) left at AUTO use {} ({})", autoCameras.size(), autoMode == Mode::TIME_PTP ? "TIME_PTP" : "TIME_DAI", why);
             }
             const size_t onPtp = explicitPtp + (autoMode == Mode::TIME_PTP ? autoCameras.size() : 0);
             const size_t onDai = explicitDai + (autoMode == Mode::TIME_DAI ? autoCameras.size() : 0);

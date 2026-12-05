@@ -39,7 +39,6 @@ namespace dai {
 #ifdef DAI_TIMESYNC_UDP_POSIX
 namespace {
 
-// Wire format, keep in sync with the firmware (Timesync.cpp)
 constexpr uint32_t UDP_MAGIC = 0x55535444;  // "DTSU"
 constexpr uint16_t UDP_VERSION = 3;
 enum UdpMsgType : uint16_t { UDP_HELLO = 1, UDP_REQ = 2, UDP_RESP = 3, UDP_FUP = 4, UDP_RPC_CALL = 5, UDP_RPC_REPLY = 6 };
@@ -72,7 +71,6 @@ struct UdpRpc {
 static_assert(sizeof(UdpMsg) == 56, "wire format");
 static_assert(sizeof(UdpRpc) == sizeof(UdpMsg), "one packet size on the socket");
 
-// Synchronized start of a multi-device pipeline, keep in sync with the firmware (Timesync.hpp, CameraSensor.cpp)
 namespace sync_start {
 enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3 };
 enum Status : uint16_t { OK = 0, LATE = 1, STALE = 2, OLD_OS = 3 };
@@ -94,19 +92,14 @@ struct StartAt {  // host -> device: stream on at this host steady-clock time; a
     #pragma pack(pop)
 }  // namespace sync_start
 
-// CamX's frame-time sync grid (luxframetimesync.cpp, firmware CameraSensor.cpp, keep in sync): slot k at
-// round(k * 1e12 / milliFps) ns of the clock. Rates that are whole multiples of each other share every boundary of the
-// slower one's grid.
 constexpr int64_t NS_PER_MILLIHZ_PERIOD = 1000000000000;  // period in ns = this / rate in mHz
 
-// First grid slot at or after timeNs (>= 0)
 int64_t gridBoundaryAtOrAfter(int64_t timeNs, int64_t milliFps) {
     const int64_t slot =
         timeNs / NS_PER_MILLIHZ_PERIOD * milliFps + (timeNs % NS_PER_MILLIHZ_PERIOD * milliFps + NS_PER_MILLIHZ_PERIOD - 1) / NS_PER_MILLIHZ_PERIOD;
     return slot / milliFps * NS_PER_MILLIHZ_PERIOD + (slot % milliFps * NS_PER_MILLIHZ_PERIOD + milliFps / 2) / milliFps;
 }
 
-// depthai's PTP instance for TIME_PTP when the OS runs no PTP, keep in sync with the firmware (DaiPtp.cpp)
 namespace dai_ptp {
 enum Method : uint16_t { QUERY = 16, START = 17 };
 enum Status : uint16_t { OK = 0, OS_PTP = 1, OLD_OS = 2 };
@@ -141,13 +134,11 @@ constexpr auto PTP_CALL_DEADLINE = std::chrono::milliseconds(300);
 constexpr auto PTP_LOCK_TIMEOUT = std::chrono::seconds(10);  // READY -> start at most
 constexpr auto PTP_LOCK_POLL = std::chrono::milliseconds(50);
 
-// Responders by owner (DeviceBase), sync-start groups by pipeline
 std::mutex registryMtx;
 std::map<const void*, TimesyncUdpResponder*> responders;
 std::map<const void*, std::shared_ptr<SyncStartGroup>> groups;
 std::atomic<uint32_t> lastGeneration{0};
 
-// Runs fn on the device's responder; it cannot stop meanwhile (it unregisters first). False: the device has none.
 template <typename F>
 bool withResponder(const void* device, F&& fn) {
     std::lock_guard<std::mutex> lock(registryMtx);
@@ -157,7 +148,6 @@ bool withResponder(const void* device, F&& fn) {
     return true;
 }
 
-// Calls every device at once and waits for all; a reply is (status, payload), nullopt when there was none
 std::vector<std::optional<std::pair<uint16_t, TimesyncUdpResponder::RpcPayload>>> callAll(const std::vector<const void*>& devices,
                                                                                           uint16_t method,
                                                                                           const std::vector<TimesyncUdpResponder::RpcPayload>& payloads,
@@ -195,7 +185,6 @@ std::string macString(const uint8_t* mac) {
     return s;
 }
 
-// Polls depthai's PTP slaves until each is locked to its master; false when some are not by the timeout (or on stop)
 bool waitPtpLocked(const std::vector<const void*>& slaves, std::chrono::nanoseconds timeout, const std::function<bool()>& stop) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::vector<const void*> waiting = slaves;
@@ -220,7 +209,6 @@ bool waitPtpLocked(const std::vector<const void*>& slaves, std::chrono::nanoseco
 }
 
 constexpr auto HELLO_FAST = std::chrono::milliseconds(2);  // until the first REQ, for the first few seconds: the firmware
-                                                           // opens its socket after setTimesync and waits for a HELLO
 constexpr auto HELLO_FAST_FOR = std::chrono::seconds(3);
 constexpr auto HELLO_SLOW = std::chrono::milliseconds(500);     // no REQ yet: the firmware may still pick the UDP path up
 constexpr auto USB_HELLO_FAST = std::chrono::milliseconds(20);  // USB: the firmware's read is waiting before the first one
@@ -237,8 +225,6 @@ int64_t clockNs(clockid_t id) {
     return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
 }
 
-// CLOCK_REALTIME (kernel stamps) - steady clock (CLOCK_MONOTONIC), from the tightest of three bracketed reads. Both are
-// slewed alike, so this changes only when the wall clock is stepped.
 int64_t realtimeMinusSteady() {
     int64_t best = INT64_MAX, off = 0;
     for(int i = 0; i < 3; i++) {
@@ -264,7 +250,6 @@ int64_t cmsgStamp(struct msghdr* mh) {
     return 0;
 }
 
-// TX timestamp with an OPT_ID key >= minKey from the error queue (waits up to timeoutMs, 0 on timeout)
 int64_t txStamp(int fd, uint32_t minKey, int timeoutMs, uint32_t& key) {
     const int64_t deadline = steadyNs() + timeoutMs * 1000000LL;
     for(;;) {
@@ -332,7 +317,6 @@ bool sendMsg(int fd, const UdpMsg& m, bool stamped) {
     return send(fd, &m, sizeof(m), 0) == static_cast<ssize_t>(sizeof(m));
 }
 
-// "10.0.0.2", "10.0.0.2:11490" or a host name -> IPv4 address
 bool resolve(const std::string& name, struct sockaddr_in& out) {
     std::string host = name;
     const auto colon = host.find(':');
@@ -395,7 +379,6 @@ TimesyncUdpResponder::TimesyncUdpResponder(int usbLinkId, uint64_t token, const 
         XLinkReleaseUsbDeviceHandle(lent);
         return;
     }
-    // XLink uses the interface's first bulk IN / OUT pair, the side channel is the second
     int ins = 0, outs = 0;
     for(int i = 0; i < config->bNumInterfaces; i++) {
         if(config->interface[i].num_altsetting < 1) continue;
@@ -481,7 +464,6 @@ void TimesyncUdpResponder::call(uint16_t method, const RpcPayload& payload, std:
     calls.push_back(std::move(c));
 }
 
-// Resends the calls that are due and ends the expired ones; when the next one is due (max() when none)
 std::chrono::steady_clock::time_point TimesyncUdpResponder::resendCalls() {
     const auto now = std::chrono::steady_clock::now();
     auto due = std::chrono::steady_clock::time_point::max();
@@ -509,7 +491,6 @@ std::chrono::steady_clock::time_point TimesyncUdpResponder::resendCalls() {
     return due;
 }
 
-// An RPC packet from the device: a reply ends our call, a call is answered (a repeated one from the cache)
 void TimesyncUdpResponder::receiveRpc(const void* packet) {
     UdpRpc m;
     memcpy(&m, packet, sizeof(m));
@@ -570,8 +551,6 @@ void TimesyncUdpResponder::run() {
     while(!stopRequested) {
         auto now = steady_clock::now();
         if(!gotReq && now >= nextHello) {
-            // Before the firmware opens its socket, a HELLO comes back as ICMP port unreachable, which the next send on
-            // this connected socket reports instead of sending: send that one again
             if(!sendMsg(fd, hello, false) && errno == ECONNREFUSED) sendMsg(fd, hello, false);
             nextHello =
                 now + (now - start < HELLO_FAST_FOR ? duration_cast<steady_clock::duration>(HELLO_FAST) : duration_cast<steady_clock::duration>(HELLO_SLOW));
@@ -641,7 +620,6 @@ void TimesyncUdpResponder::run() {
             uint32_t key = 0;
             const int64_t t3k = txStamp(fd, txKey, 20, key);
             txKey = t3k ? key + 1 : txKey + 1;
-            // a wall clock step between the two conversions would corrupt t2 or t3
             if(t3k && std::llabs(realtimeMinusSteady() - wall) < 1000) {
                 t3 = t3k - wall;
             } else {
@@ -659,8 +637,6 @@ void TimesyncUdpResponder::run() {
     }
 }
 
-// The same exchange on the USB side channel. A read is kept waiting on the IN endpoint, so the device's REQ goes out
-// as soon as it writes it; t2 / t3 are application stamps right after the read returns / before the RESP's write.
 void TimesyncUdpResponder::runUsb() {
     #ifdef DEPTHAI_ENABLE_LIBUSB
     using namespace std::chrono;
@@ -686,7 +662,6 @@ void TimesyncUdpResponder::runUsb() {
         int n = 0;
         const int r = libusb_bulk_transfer(handle, usbIn, buf, sizeof(buf), &n, static_cast<unsigned int>(std::max<int64_t>(timeoutMs, 1)));
         const int64_t t2 = steadyNs();
-        // a read that timed out can still have taken a packet in
         if(r != 0 && !(r == LIBUSB_ERROR_TIMEOUT && n > 0)) {
             if(r == LIBUSB_ERROR_TIMEOUT) continue;
             logger::debug("USB timesync side channel stops: {}", libusb_error_name(r));
@@ -745,7 +720,6 @@ PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices) {
                      devices.size());
         return setup;
     }
-    // The master stays where it already serves (its slaves stay locked), else the first device
     size_t master = 0;
     for(size_t i = 0; i < devices.size(); i++) {
         if(info[i].role == dai_ptp::MASTER && info[i].state != dai_ptp::FAILED) {
@@ -784,7 +758,6 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
     auto group = std::make_shared<SyncStartGroup>();
     group->generation = ++lastGeneration;
     group->ptpSlaves = ptpSlaves;
-    // Arm them; only the armed ones are waited for, the others start on their own
     std::mutex armMtx;
     std::condition_variable armCv;
     size_t pending = 0;
@@ -845,7 +818,6 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
     groups[pipeline] = std::move(group);
 }
 
-// Waits for every device's READY (SYNC_READY_TIMEOUT at most) and sends all of them the start time
 void SyncStartGroup::coordinate() {
     using namespace std::chrono;
     int64_t startNs = 0;
@@ -868,8 +840,6 @@ void SyncStartGroup::coordinate() {
         std::lock_guard<std::mutex> lock(mtx);
         if(stopping) return;
         int64_t milliFps = 0;  // rate whose grid boundaries every camera shares
-        // TIME_PTP: the start goes on the PTP clock's grid, with the PTP offset of a device that is no PTP slave if there is
-        // one (a slave's clock steps when it locks, maybe after its READY)
         const Member* ptpRef = nullptr;
         const auto isPtpSlave = [this](const Member& m) { return std::find(ptpSlaves.begin(), ptpSlaves.end(), m.device) != ptpSlaves.end(); };
         for(const auto& m : members) {
@@ -879,7 +849,6 @@ void SyncStartGroup::coordinate() {
         }
         startNs = steadyNs() + duration_cast<nanoseconds>(SYNC_START_MARGIN).count();
         if(milliFps >= 1000) {
-            // a frame boundary of the PTP clock, else of the host clock (TIME_DAI's grid)
             const int64_t ptpMinusHostNs = ptpRef != nullptr ? ptpRef->ptpMinusHostNs : 0;
             startNs = gridBoundaryAtOrAfter(startNs + ptpMinusHostNs, milliFps) - ptpMinusHostNs;
         } else if(milliFps > 0) {
