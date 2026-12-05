@@ -494,7 +494,7 @@ std::vector<std::uint8_t> mergeMasks(const std::vector<std::uint8_t>& masks, std
                 maskCount,
                 height,
                 width);
-    DAI_CHECK_V(maskCount <= 256, "FastSAM cannot merge {} masks; at most 256 instance indices fit into a uint8 segmentation mask.", maskCount);
+    DAI_CHECK_V(maskCount <= 255, "FastSAM cannot merge {} masks; at most 255 instance indices fit into a uint8 segmentation mask (255 is reserved for the background sentinel).", maskCount);
 
     std::vector<std::uint8_t> merged(height * width, 255);
     for(std::size_t i = 0; i < maskCount; ++i) {
