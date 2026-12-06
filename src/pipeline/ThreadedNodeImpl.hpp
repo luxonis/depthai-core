@@ -13,8 +13,7 @@ namespace dai {
 class ThreadedNode::Impl {
    public:
     static std::shared_ptr<spdlog::details::thread_pool> makeThreadPool();
-    // Defined once in the library, so that the Python module shares it; replaced in a fork child.
-    static std::shared_ptr<spdlog::details::thread_pool> threadPool;
+    static std::shared_ptr<spdlog::details::thread_pool> threadPool;  // defined once in the library, so the Python module shares it
     std::shared_ptr<spdlog::async_logger> logger =
         std::make_shared<spdlog::async_logger>("ThreadedNode", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), threadPool);
     std::shared_ptr<std::mutex> waitMtx = std::make_shared<std::mutex>();

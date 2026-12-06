@@ -357,8 +357,7 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
 }
 
 namespace {
-// The live instance, for the fork handler: it must not touch the instance after its destructor ran.
-std::atomic<Resources*> forkTarget{nullptr};
+std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so the fork handler never uses a destroyed instance
 }  // namespace
 
 Resources& Resources::getInstance() {
@@ -435,9 +434,7 @@ Resources::Resources() {
 #endif
 
 #if defined(__unix__) || defined(__APPLE__)
-    // fork() copies only the calling thread: finishing the unpack first leaves neither process with firmware that never
-    // becomes ready or a thread handle it cannot join.
-    forkTarget = this;
+    forkTarget = this;  // fork() copies only the calling thread, so the unpack finishes before it
     pthread_atfork(
         [] {
             if(auto* resources = forkTarget.load()) resources->joinLazyThreads();
@@ -453,8 +450,7 @@ Resources::~Resources() {
 }
 
 void Resources::joinLazyThreads() {
-    // Threads that fork at the same time, or a fork during exit, would otherwise join the same thread twice.
-    static std::mutex joinMutex;
+    static std::mutex joinMutex;  // concurrent forks, or a fork during exit, would join the same thread twice
     std::lock_guard<std::mutex> lock(joinMutex);
     if(lazyThreadDevice.joinable()) lazyThreadDevice.join();
     if(lazyThreadBootloader.joinable()) lazyThreadBootloader.join();
