@@ -1422,7 +1422,7 @@ class DeviceBase {
 
     int maxReconnectionAttempts = 1;
     std::weak_ptr<PipelineImpl> pipelinePtr;
-    void setActiveTelemetryPipelineId(std::string telemetryPipelineId);
+    void setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode);
     std::atomic<DeviceState> pipelineDeviceState{DeviceState::RUNNING};
     std::atomic<bool> crashDumpHandled{false};
     std::atomic<bool> isClosing{false};  // if true, don't attempt to reconnect
