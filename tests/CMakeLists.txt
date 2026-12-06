@@ -1003,6 +1003,9 @@ if(DEPTHAI_BUILD_BETA)
     dai_add_test(beta_parser_properties_test src/onhost_tests/beta_parser_properties_test.cpp)
     dai_set_test_labels(beta_parser_properties_test onhost ci)
 
+    dai_add_test(fastsam_utils_test src/onhost_tests/fastsam_utils_test.cpp)
+    dai_set_test_labels(fastsam_utils_test onhost ci)
+
     dai_add_test(beta_parser_test src/onhost_tests/beta_parser_test.cpp)
     dai_set_test_labels(beta_parser_test onhost ci)
     target_compile_definitions(beta_parser_test PRIVATE
