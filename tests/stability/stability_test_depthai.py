@@ -41,8 +41,11 @@ BOOT_FIRST_MESSAGE_TIMEOUT = datetime.timedelta(seconds=5)
 DEVICE_REOPEN_TIMEOUT_SECONDS = 60.0
 BOOT_IMU_RATE_HZ = 200
 
-# IMU checks of the soak (RVC2: the IMU is checked on the host; RVC4 keeps its BenchmarkIn report)
-SOAK_IMU_RATE_HZ = 400
+# IMU checks of the soak (RVC2: the IMU is checked on the host; RVC4 keeps its BenchmarkIn report).
+# The accelerometer + gyroscope rate by IMU name. The BMI270 driver of the RVC2 firmware reads one sample per
+# data-ready interrupt and drops the interrupts that queue up behind a read, so at 400 Hz it delivers about 250 Hz
+SOAK_IMU_RATE_HZ = {"BNO086": 400, "BMI270": 200}
+SOAK_IMU_RATE_HZ_DEFAULT = 400
 # RVC2: samples per IMU message. One message per sample (400/s) saturates LeonCSS on a PoE device next to the pipeline
 SOAK_IMU_BATCH_REPORTS = 10
 # A loaded PoE device delivers about 97 % of the rate (XLink and LeonCSS are saturated); half the rate is the known failure mode
@@ -228,6 +231,10 @@ class MemorySampler:
         return values, line
 
 
+def soak_imu_rate(imuName: str) -> int:
+    return SOAK_IMU_RATE_HZ.get(imuName, SOAK_IMU_RATE_HZ_DEFAULT)
+
+
 def open_device(deviceId: str) -> dai.Device:
     """Opens the device again after it was closed. A PoE device is in use for a few seconds while it reboots."""
     deadline = time.monotonic() + DEVICE_REOPEN_TIMEOUT_SECONDS
@@ -244,13 +251,25 @@ def open_device(deviceId: str) -> dai.Device:
         time.sleep(0.5)
 
 
+# BenchmarkIn node id -> the output it measures, so a device log line such as "[XLinkOut(37)] ..." can be attributed to a stream
+BENCHMARK_SOURCES: Dict[int, str] = {}
+
+
 def add_benchmark(pipeline: dai.Pipeline, output: dai.Node.Output, reportEveryNMessages: int, attachLatencies: bool = True) -> dai.MessageQueue:
     benchmark = pipeline.create(dai.node.BenchmarkIn)
+    source = output.getParent()
+    BENCHMARK_SOURCES[benchmark.id] = f"{source.getName()}({source.id}).{output.getName()}"
     benchmark.logReportsAsWarnings(False)
     benchmark.measureIndividualLatencies(attachLatencies)
     benchmark.sendReportEveryNMessages(reportEveryNMessages)
     output.link(benchmark.input)
     return benchmark.report.createOutputQueue(blocking=False)
+
+
+def benchmark_stream_map(p: dai.Pipeline) -> str:
+    """The BenchmarkIn node, its source and its XLinkOut node of every benchmark report stream of the built pipeline, in creation order"""
+    xlinkOutOfReport = {c.outputId: c.inputId for c in p.getConnections() if c.outputName == "report" and c.outputId in BENCHMARK_SOURCES}
+    return ", ".join(f"BenchmarkIn({nodeId}) <- {source} -> XLinkOut({xlinkOutOfReport.get(nodeId, '?')})" for nodeId, source in BENCHMARK_SOURCES.items())
 
 
 def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
@@ -331,7 +350,7 @@ def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.Message
     return benchmarkReportQueues
 
 
-def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats) -> Dict[str, dai.MessageQueue]:
+def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
     """The RVC2 pipeline: stereo depth, 1080p encoders, trackers, and the IMU checked on the host."""
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
@@ -374,10 +393,10 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuS
 
     # IMU: every report goes to the host, where its rate, timestamps and latency are checked
     imu = p.create(dai.node.IMU)
-    imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], SOAK_IMU_RATE_HZ)
+    imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], imuRateHz)
     imu.setBatchReportThreshold(SOAK_IMU_BATCH_REPORTS)
     imu.setMaxBatchReports(SOAK_IMU_BATCH_REPORTS)
-    imu.out.createOutputQueue(maxSize=SOAK_IMU_RATE_HZ, blocking=False).addCallback(imuStats.onMessage)
+    imu.out.createOutputQueue(maxSize=imuRateHz, blocking=False).addCallback(imuStats.onMessage)
     return benchmarkReportQueues
 
 
@@ -466,9 +485,11 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
     with dai.Pipeline(device) as p:
         logs = DeviceLogs(device)
         imuStats: Optional[ImuStats] = None
+        imuRateHz = soak_imu_rate(device.getConnectedIMU())
         if platform == dai.Platform.RVC2:
             imuStats = ImuStats()
-            benchmarkReportQueues = build_soak_pipeline_rvc2(p, device, fps, imuStats)
+            benchmarkReportQueues = build_soak_pipeline_rvc2(p, device, fps, imuStats, imuRateHz)
+            print(f"IMU '{device.getConnectedIMU()}' at {imuRateHz} Hz, {SOAK_IMU_BATCH_REPORTS} samples per message", flush=True)
         else:
             benchmarkReportQueues = build_soak_pipeline_rvc4(p, fps)
         memory = MemorySampler(p, device, platform)
@@ -480,6 +501,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         )
         tStart = time.time()
         p.start()
+        print(f"Benchmark streams: {benchmark_stream_map(p)}", flush=True)
         warmupEnd = time.monotonic() + memoryWarmupSeconds
 
         # Delay so the device process finishes starting up
@@ -500,6 +522,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
                 if report is None:
                     consecutiveTimeouts[name] += 1
                     print(f"Timeout reached for {name} benchmark report ({consecutiveTimeouts[name]} in a row). Current time: {now_string()}", flush=True)
+                    print(f"{memory.sample()[1]}. Current time: {now_string()}", flush=True)  # Is the device idle or busy while a stream is silent?
                     if consecutiveTimeouts[name] >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
                         raise StabilityFailure(f"No {name} benchmark report for {consecutiveTimeouts[name]} minutes. Device errors: {logs.take()}")
                     continue
@@ -533,7 +556,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
             if logMetrics:
                 # The IMU is checked over whole intervals; the first log comes right after the start
                 if imuStats is not None and imuStats.intervalSeconds() >= LOG_INTERVAL_SECONDS / 2:
-                    print(f"{imuStats.evaluate(SOAK_IMU_RATE_HZ)}. Current time: {now_string()}")
+                    print(f"{imuStats.evaluate(imuRateHz)}. Current time: {now_string()}")
                 memoryUsage, memoryLine = memory.sample()
                 print(f"{memoryLine}. Current time: {now_string()}")
                 print(f"Running for {datetime.timedelta(seconds=time.time() - tStart)}", flush=True)
