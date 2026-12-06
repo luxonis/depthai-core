@@ -1,2 +1,2 @@
 # "full commit hash of Dynamic calibration library"
-set(DEPTHAI_DYNAMIC_CALIBRATION_VERSION "23f7c4477eb9547204d65d7c62207f7d4854e649")
+set(DEPTHAI_DYNAMIC_CALIBRATION_VERSION "dddd10bf192fea7d630b0fa6a1a9d2cd8a11e084")
