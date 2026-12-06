@@ -48,8 +48,8 @@ TEST_CASE("Warp with the default interpolation outputs frames", "[warp]") {
 }
 
 TEST_CASE("RVC4 Warp rejects nearest-neighbor interpolation at start", "[warp]") {
-    // Checked without connecting: an RVC2 is still rebooting after the previous test closed it
-    auto [found, info] = dai::Device::getFirstAvailableDevice();
+    // Waits up to 10 s without connecting: an RVC2 is still rebooting after the previous test closed it
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
     REQUIRE(found);
     if(info.platform != X_LINK_RVC4) SKIP("Only RVC4 has no nearest-neighbor Warp");
     dai::Pipeline pipeline(std::make_shared<dai::Device>(info));
