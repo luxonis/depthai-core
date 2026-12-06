@@ -45,6 +45,7 @@ class Resources {
     std::vector<std::uint8_t> getDeviceFwp(const std::string& fwPath, const std::string& envPath) const;
 
     void joinLazyThreads();  // also before fork(): the unpack threads do not exist in the child
+    std::mutex joinMutex;    // concurrent forks, or a fork during exit, would join the same thread twice
 
    public:
     static Resources& getInstance();

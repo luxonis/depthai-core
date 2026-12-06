@@ -450,7 +450,6 @@ Resources::~Resources() {
 }
 
 void Resources::joinLazyThreads() {
-    static std::mutex joinMutex;  // concurrent forks, or a fork during exit, would join the same thread twice
     std::lock_guard<std::mutex> lock(joinMutex);
     if(lazyThreadDevice.joinable()) lazyThreadDevice.join();
     if(lazyThreadBootloader.joinable()) lazyThreadBootloader.join();
