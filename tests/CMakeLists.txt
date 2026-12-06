@@ -657,6 +657,9 @@ dai_set_test_labels(telemetry_fork_test onhost ci nowindows)
 if(NOT WIN32)
     dai_add_test(fork_child_test src/onhost_tests/utility/fork_child_test.cpp)
     dai_set_test_labels(fork_child_test onhost ci nowindows)
+    dai_add_test(fork_device_test src/ondevice_tests/fork_device_test.cpp)
+    # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
+    dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
 endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
