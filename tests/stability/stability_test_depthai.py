@@ -352,6 +352,10 @@ def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.Message
 
 def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
     """The RVC2 pipeline: stereo depth, 1080p encoders, trackers, and the IMU checked on the host."""
+    # The implicit AutoCalibration (ON_START by default) keeps a Sync and a Gate on the mono ISP outputs on the
+    # device for the whole run. Under this load that stalls the RVC2 camera path within minutes: all cameras stop
+    # and the device stays silent. Keep it off until that is fixed, so the run measures the pipeline itself.
+    p.setAutoCalibrationMode(dai.Pipeline.AutoCalibrationMode.OFF)
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
     monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
