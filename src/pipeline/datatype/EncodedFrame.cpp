@@ -64,20 +64,17 @@ EncodedFrame::FrameType EncodedFrame::getFrameType() {
     if(type == FrameType::Unknown) {
         utility::SliceType frameType = utility::SliceType::Unknown;
         std::vector<utility::SliceType> types;
-        try {
-            switch(profile) {
-                case EncodedFrame::Profile::JPEG:
-                    types = {utility::SliceType::I};
-                    break;
-                case EncodedFrame::Profile::AVC:
-                    // TODO(Morato) - change this to zero copy
-                    types = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
-                    break;
-                case EncodedFrame::Profile::HEVC:
-                    types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
-                    break;
-            }
-        } catch(const std::out_of_range&) {  // Malformed or truncated bitstream: leave the frame type Unknown
+        switch(profile) {
+            case EncodedFrame::Profile::JPEG:
+                frameType = utility::SliceType::I;
+                break;
+            case EncodedFrame::Profile::AVC:
+                // TODO(Morato) - change this to zero copy
+                types = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
+                break;
+            case EncodedFrame::Profile::HEVC:
+                types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
+                break;
         }
         if(!types.empty()) frameType = types[0];
         switch(frameType) {

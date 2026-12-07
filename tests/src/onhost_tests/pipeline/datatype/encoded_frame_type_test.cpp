@@ -54,4 +54,6 @@ TEST_CASE("EncodedFrame::getFrameType parses a minimal I slice") {
     CHECK(frameTypeOf(Profile::AVC, {0, 0, 0, 1, 0x65, 0x88, 0x80}) == FrameType::I);
     // IDR_W_RADL NAL (type 19), first_slice=1, no_output_of_prior_pics=0, pps_id ue=0 ('1'), slice_type ue=2 ('011')
     CHECK(frameTypeOf(Profile::HEVC, {0, 0, 0, 1, 0x26, 0x01, 0xAC, 0x80}) == FrameType::I);
+    // SPS for a 16x16 picture with 64x64 coding tree blocks (one CTB), then a non-first TRAIL_R slice segment, slice_type ue=2 ('011')
+    CHECK(frameTypeOf(Profile::HEVC, {0, 0, 0, 1, 0x42, 0x01, 0x01, 0xC2, 0x21, 0x17, 0x79, 0x20, 0, 0, 0, 1, 0x02, 0x01, 0x5C}) == FrameType::I);
 }

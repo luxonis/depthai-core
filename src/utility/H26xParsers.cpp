@@ -149,7 +149,11 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
 template <typename T>
 std::vector<SliceType> H26xParser<T>::getTypes(buf& buffer, bool breakOnFirst) {
     T p;
-    return p.parseBytestream(buffer, breakOnFirst);
+    try {
+        return p.parseBytestream(buffer, breakOnFirst);
+    } catch(const std::out_of_range&) {  // Malformed or truncated bitstream
+        return {};
+    }
 }
 
 template <typename T>
@@ -261,8 +265,8 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
             uint ctbLog2SizeY = log2MinLumaCodingBlockSizeMinus3 + 3 + log2DiffMaxMinLumaCodingBlockSize;
             if(ctbLog2SizeY > 31) throw std::out_of_range("H26x parser: invalid SPS coding block size");
             uint ctbSizeY = 1u << ctbLog2SizeY;
-            uint picWidthInCtbsY = ceil(picWidthInLumaSamples / ctbSizeY);
-            uint picHeightInCtbsY = ceil(picHeightInLumaSamples / ctbSizeY);
+            uint picWidthInCtbsY = (picWidthInLumaSamples + ctbSizeY - 1) / ctbSizeY;
+            uint picHeightInCtbsY = (picHeightInLumaSamples + ctbSizeY - 1) / ctbSizeY;
             uint picSizeInCtbsY = picWidthInCtbsY * picHeightInCtbsY;
             if(picSizeInCtbsY == 0) throw std::out_of_range("H26x parser: slice without a valid SPS");
             uint vlen = ceil(log2(picSizeInCtbsY));
