@@ -635,7 +635,7 @@ dai_set_test_labels(env_test onhost ci)
 # XLINK_LEVEL parsing test
 dai_add_test(xlink_level_test src/onhost_tests/utility/xlink_level_test.cpp)
 dai_set_test_labels(xlink_level_test onhost ci)
-set_property(TEST xlink_level_test APPEND PROPERTY ENVIRONMENT "XLINK_LEVEL=DEBUG")
+set_property(TEST xlink_level_test APPEND PROPERTY ENVIRONMENT "XLINK_LEVEL=INFO")
 
 ## Dummy filesystem lock process for `platform_test`
 add_executable(fslock_dummy src/onhost_tests/utility/fslock_dummy.cpp)
