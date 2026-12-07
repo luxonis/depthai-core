@@ -25,13 +25,12 @@ class Rectification : public dai::node::Rectification {
         void reset();
         static bool supports(const RemapFrame& frame);
         bool matches(const RemapFrame& frame) const;
-        bool prepare(const RemapFrame& frame, size_t inputIndex);
+        void prepare(const RemapFrame& frame, size_t inputIndex);
         std::shared_ptr<ImgFrame> prepareBuffers(const RemapFrame& frame, size_t inputIndex);
         void runAsync(const RemapFrame& frame, const std::shared_ptr<ImgFrame>& input, size_t inputIndex);
 
        private:
         std::unique_ptr<WarpDispatcher> warp;
-        std::shared_ptr<ImgFrame> outputInFlight;
         std::array<std::shared_ptr<Pool<ImgFrame>>, 2> outputPools;
         std::array<std::shared_ptr<AcceleratorMemory>, 2> inputStaging;
         uint32_t width = 0, height = 0;  // Input and output size of the initialized warp
@@ -75,7 +74,7 @@ class Rectification : public dai::node::Rectification {
 
     void remapPairCpu(const RemapFrame& left, const RemapFrame& right, bool mapsChanged);
     void remapPairHardware(const RemapFrame& left, const RemapFrame& right);
-    bool tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right, bool cpuForUnsupportedFrames);
+    bool tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right);
     bool tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right);
     void remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) override;
 

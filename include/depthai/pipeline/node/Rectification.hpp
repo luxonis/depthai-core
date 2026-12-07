@@ -42,7 +42,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     /**
      * Set backend preference:
      *  - CPU: OpenCV remapping on the CPU.
-     *  - HW: Prefer the hardware warp. On RVC4, layouts that it does not support use the CPU.
+     *  - HW: Prefer the hardware warp. On RVC4, pairs that it does not support use the GPU, then the CPU, as in AUTO.
      *  - GPU: Dense OpenCL remapping on the GPU.
      *  - AUTO (default): RVC2 uses the hardware warp of StereoDepth; RVC4 uses the hardware warp (EVA), then the GPU, then the CPU; the host uses the CPU.
      *

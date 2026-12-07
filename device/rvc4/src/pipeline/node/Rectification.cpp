@@ -21,7 +21,6 @@ int Rectification::WarpState::wait() {
     if(!pending) return 0;
     const auto status = warp->Wait();
     pending = false;
-    outputInFlight.reset();
     return status;
 }
 
@@ -47,7 +46,7 @@ bool Rectification::WarpState::matches(const RemapFrame& frame) const {
                && height == frame.output->getHeight());
 }
 
-bool Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputIndex) {
+void Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputIndex) {
     const auto& input = frame.input;
     const auto& output = frame.output;
     const auto& mapX = frame.mapX;
@@ -57,7 +56,6 @@ bool Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputInde
     constexpr uint32_t step = 8;
     const auto width = output->getWidth();
     const auto height = output->getHeight();
-    if(!supports(frame)) return false;
 
     if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1 || mapX.size() != mapY.size() || mapX.cols != static_cast<int>(width + 1)
        || mapX.rows != static_cast<int>(height + 1)) {
@@ -103,8 +101,6 @@ bool Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputInde
         warp->SetWarpMesh(gridX, gridY, inputIndex);
         meshesLoaded[inputIndex] = true;
     }
-
-    return true;
 }
 
 std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFrame& frame, size_t inputIndex) {
@@ -135,9 +131,7 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
 }
 
 void Rectification::WarpState::runAsync(const RemapFrame& frame, const std::shared_ptr<ImgFrame>& input, size_t inputIndex) {
-    warp->RunAsync(input, frame.output, inputIndex);
-    const auto& output = frame.output;
-    outputInFlight = output;
+    warp->RunAsync(input, frame.output, inputIndex);  // The dispatcher keeps both buffers until Wait
     pending = true;
 }
 
@@ -276,38 +270,23 @@ void Rectification::remapPairHardware(const RemapFrame& left, const RemapFrame& 
         const auto status = warp.wait();
         if(status != 0) throw std::runtime_error("Rectification: hardware warp failed: " + std::to_string(status));
     };
-    if(hardwareSupportsPair(left, right)) {
-        warp.prepare(left, 0);
-        warp.prepare(right, 1);
-        const auto leftInput = warp.prepareBuffers(left, 0);
-        warp.runAsync(left, leftInput, 0);
-        try {
-            const auto rightInput = warp.prepareBuffers(right, 1);
-            wait();
-            warp.runAsync(right, rightInput, 1);
-            wait();
-        } catch(...) {
-            warp.wait();
-            throw;
-        }
-        return;
-    }
-    const std::array<const RemapFrame*, 2> frames = {&left, &right};
-    for(size_t side = 0; side < frames.size(); ++side) {
-        const auto& frame = *frames[side];
-        if(warp.prepare(frame, side)) {
-            const auto input = warp.prepareBuffers(frame, side);
-            warp.runAsync(frame, input, side);
-            wait();
-        } else {
-            runOnCpu(static_cast<uint64_t>(frame.output->getWidth()) * frame.output->getHeight(), [&] { dai::node::Rectification::remapFrame(frame); });
-        }
+    warp.prepare(left, 0);
+    warp.prepare(right, 1);
+    const auto leftInput = warp.prepareBuffers(left, 0);
+    warp.runAsync(left, leftInput, 0);
+    try {
+        const auto rightInput = warp.prepareBuffers(right, 1);  // Copied while EVA warps the left image
+        wait();
+        warp.runAsync(right, rightInput, 1);
+        wait();
+    } catch(...) {
+        warp.wait();
+        throw;
     }
 }
 
-bool Rectification::tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right, bool cpuForUnsupportedFrames) {
-    if(hardwareUnavailable) return false;
-    if(!cpuForUnsupportedFrames && !hardwareSupportsPair(left, right)) return false;
+bool Rectification::tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right) {
+    if(hardwareUnavailable || !hardwareSupportsPair(left, right)) return false;
     try {
         remapPairHardware(left, right);
         return true;
@@ -330,16 +309,13 @@ void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, b
     switch(properties.backend) {
         case Backend::CPU:
             break;
-        case Backend::HW:
-            if(tryRemapPairHardware(left, right, true)) return;
-            if(tryRemapPairGpu(left, right)) return;
-            break;
         case Backend::GPU:
             if(tryRemapPairGpu(left, right)) return;
-            if(tryRemapPairHardware(left, right, false)) return;
+            if(tryRemapPairHardware(left, right)) return;
             break;
+        case Backend::HW:  // Pairs that EVA does not support fall back like AUTO
         case Backend::AUTO:
-            if(tryRemapPairHardware(left, right, false)) return;
+            if(tryRemapPairHardware(left, right)) return;
             if(tryRemapPairGpu(left, right)) return;
             break;
         default:
