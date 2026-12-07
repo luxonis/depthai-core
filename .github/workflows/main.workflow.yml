@@ -416,7 +416,7 @@ jobs:
   required_core_ci_report:
     name: ${{ (needs.precheck.result != 'success' || needs.precheck.outputs.should_run == 'true') && 'Required Core CI report' || 'Run C++ tests (open Details)' }}
     needs: [precheck, rvc4-fwp, consistency, style, tidy, minimal-build, device-manager-build, build, integration]
-    if: always()
+    if: ${{ !cancelled() }}  # a superseded run must not leave a red report on the PR
     runs-on: ubuntu-24.04
     steps:
     - name: Check required CI results

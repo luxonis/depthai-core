@@ -988,7 +988,7 @@ jobs:
   required_python_ci_report:
     name: ${{ (needs.precheck.result != 'success' || needs.precheck.outputs.should_run == 'true') && 'Required Python CI report' || 'Run Python tests (open Details)' }}
     needs: [precheck, rvc4-fwp, pytest, combine-macos-arm64-wheels, combine-macos-x86_64-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
-    if: always()
+    if: ${{ !cancelled() }}  # a superseded run must not leave a red report on the PR
     runs-on: ubuntu-24.04
     steps:
     - name: Check required CI results
