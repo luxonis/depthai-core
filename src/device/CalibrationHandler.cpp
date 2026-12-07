@@ -976,13 +976,13 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const s
 
     if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
         dai::CameraInfo camera_info;
-        camera_info.height = height;
-        camera_info.width = width;
+        camera_info.height = static_cast<uint16_t>(height);
+        camera_info.width = static_cast<uint16_t>(width);
         camera_info.intrinsicMatrix = intrinsics;
         eepromData.cameraData.emplace(cameraId, camera_info);
     } else {
-        eepromData.cameraData.at(cameraId).height = height;
-        eepromData.cameraData.at(cameraId).width = width;
+        eepromData.cameraData.at(cameraId).height = static_cast<uint16_t>(height);
+        eepromData.cameraData.at(cameraId).width = static_cast<uint16_t>(width);
         eepromData.cameraData.at(cameraId).intrinsicMatrix = intrinsics;
     }
     return;
