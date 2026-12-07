@@ -11,6 +11,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 #include "depthai/common/CameraInfo.hpp"
 #include "depthai/common/DepthUnit.hpp"
@@ -984,18 +985,10 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const s
         throw std::runtime_error("Invalid calibration resolution entered!!");
     }
 
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.height = height;
-        camera_info.width = width;
-        camera_info.intrinsicMatrix = intrinsics;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).height = height;
-        eepromData.cameraData.at(cameraId).width = width;
-        eepromData.cameraData.at(cameraId).intrinsicMatrix = intrinsics;
-    }
-    return;
+    auto& camera = eepromData.cameraData[cameraId];
+    camera.height = static_cast<uint16_t>(height);
+    camera.width = static_cast<uint16_t>(width);
+    camera.intrinsicMatrix = intrinsics;
 }
 
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, Size2f frameSize) {
@@ -1014,26 +1007,14 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId,
 }
 
 void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients) {
-    const size_t num = 14;
+    constexpr size_t num = 14;
 
     if(distortionCoefficients.size() > num) {
         throw std::runtime_error("Too many distortion coefficients! Max is 14.");
     }
 
-    if(num != 14) {
-        while(distortionCoefficients.size() != num) {
-            distortionCoefficients.push_back(0.0f);  // The device struct is a static PoD of 14 coefficients
-        }
-    }
-
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.distortionCoeff = distortionCoefficients;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).distortionCoeff = distortionCoefficients;
-    }
-    return;
+    distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
+    eepromData.cameraData[cameraId].distortionCoeff = std::move(distortionCoefficients);
 }
 
 void CalibrationHandler::setFov(CameraBoardSocket cameraId, float hfov) {
