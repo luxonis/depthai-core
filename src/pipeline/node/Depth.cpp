@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -15,6 +16,24 @@
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
+
+namespace detail {
+
+std::optional<Version> parseDeviceOSVersion(std::string version) {
+    if(version.size() > 1 && version.front() == 'r') {
+        const auto separator = version.find('-');
+        if(separator == std::string::npos || separator == 1 || version.find_first_not_of("0123456789", 1) != separator) return std::nullopt;
+        version = version.substr(separator + 1);
+    }
+    try {
+        return Version(version);
+    } catch(const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace detail
+
 namespace node {
 
 namespace {
@@ -849,7 +868,12 @@ void Depth::buildInternal() {
     const auto stereoPair = active == Algorithm::TOF ? std::nullopt : std::make_optional(selectStereoPair(device->getStereoPairs(), stereoPairOverride_));
 
     if(active == Algorithm::NEURAL) {
-        const auto osVersion = device->getCachedOSVersion();
+        std::optional<Version> osVersion;
+        try {
+            osVersion = detail::parseDeviceOSVersion(device->getOSVersion());
+        } catch(const std::exception& ex) {
+            pimpl->logger->debug("Depth: Could not read device OS version: {}", ex.what());
+        }
         if(!osVersion || *osVersion < MIN_FAST_NEURAL_OS) {
             pimpl->logger->warn("Depth: NeuralDepth FPS limits were verified on OS {} or newer; OS {} may not reach the requested FPS.",
                                 MIN_FAST_NEURAL_OS.toStringSemver(),
