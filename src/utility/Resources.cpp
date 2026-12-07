@@ -199,13 +199,14 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
             depthaiBinary = resourceMapDevice.at(MAIN_FW_PATH);
 
             int64_t patchedSize = bspatch_mem_get_newsize(depthaiPatch.data(), depthaiPatch.size());
+            if(patchedSize < 0) throw std::runtime_error("Invalid OpenVINO FW patch");
 
             std::vector<std::uint8_t> tmpDepthaiBinary{};
             tmpDepthaiBinary.resize(patchedSize);
 
             int error = bspatch_mem(depthaiBinary.data(), depthaiBinary.size(), depthaiPatch.data(), depthaiPatch.size(), tmpDepthaiBinary.data());
 
-            if(error > 0) {
+            if(error != 0) {
                 throw std::runtime_error(fmt::format(
                     "Error while patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version)));
             }
