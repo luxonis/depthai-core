@@ -23,11 +23,13 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
                                                     const std::array<std::array<float, 3>, 3>& rotation,
                                                     int width,
                                                     int height) {
-    if(width < 2 || height < 2 || camera[0][0] <= 0 || camera[1][1] <= 0) {
+    if(width < 2 || height < 2 || !(camera[0][0] > 0) || !(camera[1][1] > 0) || !std::isfinite(camera[0][2]) || !std::isfinite(camera[1][2])) {
         throw std::invalid_argument("Invalid Rectification alpha geometry");
     }
     std::array<double, 14> d{};
-    if(distortion.size() > d.size()) throw std::invalid_argument("Invalid Rectification distortion coefficients");
+    if(distortion.size() > d.size() || !std::all_of(distortion.begin(), distortion.end(), [](float value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Invalid Rectification distortion coefficients");
+    }
     std::copy(distortion.begin(), distortion.end(), d.begin());
     const double fx = camera[0][0], fy = camera[1][1];
     const double principalX = camera[0][2], principalY = camera[1][2];

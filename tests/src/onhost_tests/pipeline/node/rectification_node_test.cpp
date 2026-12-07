@@ -178,6 +178,22 @@ TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[
     REQUIRE(matrix[1][1] > 0);
 }
 
+TEST_CASE("Rectification alpha rejects non-finite intrinsics and distortion", "[Rectification]") {
+    const std::array<std::array<float, 3>, 3> camera = {{{500, 0, 320}, {0, 500, 200}, {0, 0, 1}}};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    REQUIRE_NOTHROW(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0.01F}, 640, 400, 0));
+    for(const float bad : {nan, inf}) {
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {bad, 0.01F}, 640, 400, 0), std::invalid_argument);
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0, 0, 0, bad}, 640, 400, 0), std::invalid_argument);
+        for(const auto& [row, col] : {std::pair<int, int>{0, 0}, {1, 1}, {0, 2}, {1, 2}}) {
+            auto badCamera = camera;
+            badCamera[row][col] = bad;
+            REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(badCamera, {}, 640, 400, 0), std::invalid_argument);
+        }
+    }
+}
+
 TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapping", "[Rectification]") {
     const auto type = GENERATE(dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::RGB888p, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888p);
     const auto alpha =
