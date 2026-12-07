@@ -670,6 +670,9 @@ target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
 dai_set_test_labels(archive_util_test onhost ci)
 
+dai_add_test(imu_failure_telemetry_test src/onhost_tests/utility/imu_failure_telemetry_test.cpp)
+dai_set_test_labels(imu_failure_telemetry_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
@@ -923,6 +926,10 @@ dai_set_test_labels(device_usbspeed_test_20 ondevice rvc2 usb ci)
 dai_add_test(bootloader_user_test src/ondevice_tests/bootloader_user_test.cpp)
 dai_set_test_labels(bootloader_user_test ondevice rvc2 usb ci)
 
+# Device ID test
+dai_add_test(device_id_test src/ondevice_tests/device_id_test.cpp)
+dai_set_test_labels(device_id_test ondevice rvc2_all rvc4 ci)
+
 # Device Properties test
 dai_add_test(device_properties_test src/ondevice_tests/device_properties_test.cpp)
 dai_set_test_labels(device_properties_test ondevice rvc2_all rvc4 ci)
@@ -1166,6 +1173,8 @@ set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRON
 # MDK hardware warp regression tests (camera-independent synthetic frames)
 dai_add_test(warp_node_test src/ondevice_tests/warp_node_test.cpp)
 dai_set_test_labels(warp_node_test ondevice rvc2_all ci noreplayci)
+dai_add_test(warp_node_interpolation_test src/ondevice_tests/warp_node_interpolation_test.cpp)
+dai_set_test_labels(warp_node_interpolation_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # Align test
 dai_add_test(align_node_test src/ondevice_tests/align_node_test.cpp)
