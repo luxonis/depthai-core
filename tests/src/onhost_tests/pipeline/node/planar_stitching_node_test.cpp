@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
 #include <cmath>
 #include <depthai/pipeline/Pipeline.hpp>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
+#include "pipeline/utilities/Stitching/FixedPanoramaCompositor.hpp"
 
 namespace {
 
@@ -583,6 +585,24 @@ TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounte
             REQUIRE(cv::norm(*found - projectToPanorama(panorama->getTransformation(), dataset.toReference(marker.position))) < MARKER_TOLERANCE);
         }
     }
+}
+
+TEST_CASE("Perspective ground panorama rejects a camera that sees the ground only more than 72 degrees off its axis", "[Stitching]") {
+    // A narrow camera at the eye, turned 88 degrees from the panorama axis: everything it sees is 76 to 100 degrees off it
+    const dai::utilities::FixedPanoramaCompositor::Ground ground{{0.0, 100.0, 0.0}, {0.0, -1.0, 0.0}, 400.0, {0.0, 0.0, 0.0}};
+    cv::detail::CameraParams camera;
+    camera.focal = 1500.0;
+    camera.ppx = 320.0;
+    camera.ppy = 240.0;
+    cv::Rodrigues(cv::Vec3d(0.0, 88.0 * CV_PI / 180.0, 0.0), camera.R);
+    camera.t = cv::Mat::zeros(3, 1, CV_64F);
+    const cv::Size imageSize(640, 480);
+    constexpr double SCALE = 380.0;
+
+    REQUIRE_THROWS_WITH(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Perspective, SCALE, ground, camera, imageSize),
+                        Catch::Matchers::ContainsSubstring("CameraModel::Equirectangular"));
+    // The model the error points to does show this camera
+    REQUIRE_FALSE(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Equirectangular, SCALE, ground, camera, imageSize).empty());
 }
 
 TEST_CASE("Calibrated panorama projected onto the ground lines up what stands at the wall distance", "[Stitching]") {
