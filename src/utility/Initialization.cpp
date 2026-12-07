@@ -2,10 +2,8 @@
 
 #include <spdlog/async.h>
 
-// std
 #include <memory>
 
-// project
 #include "build/version.hpp"
 #include "depthai/config/config.hpp"
 #include "utility/Environment.hpp"
@@ -14,45 +12,134 @@
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "utility/Telemetry.hpp"
 #endif  // DEPTHAI_DEVICE_MANAGER_ONLY
-#include "utility/XLinkGlobalProfilingLogger.hpp"
-
-// libraries
 #include "XLink/XLink.h"
 #include "spdlog/cfg/env.h"
 #include "spdlog/cfg/helpers.h"
 #include "spdlog/details/os.h"
 #include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
+#include "utility/XLinkGlobalProfilingLogger.hpp"
 extern "C" {
 #include "XLink/XLinkLog.h"
 }
 
 #ifdef DEPTHAI_ENABLE_BACKWARD
     #include "backward.hpp"
+    #ifdef _WIN32
+        #include <windows.h>
+
+        #include <atomic>
+        #include <csignal>
+        #include <cstdlib>
+        #include <exception>
+    #endif
 #endif
 
-// For easier access to dai namespaced symbols
 namespace dai {
 
-// Anonymous namespace to hide 'Preloader' symbol and variable as its not needed to be visible to other compilation units
+namespace {}  // namespace
+
+#ifdef DEPTHAI_ENABLE_BACKWARD
+    #ifdef _WIN32
 namespace {
 
-// Doing early static initialization hits this stage faster than some libraries initialize their global static members
+using ShutdownInProgressFunction = BOOLEAN(NTAPI*)();
+using AbortHandler = void(__cdecl*)(int);
 
-// Preloader uses static global object constructor (works only for shared libraries)
-// to execute some code upon final executable launch  or library import
-// Preloader
-// struct Preloader {
-//     Preloader(){
-//         initialize();
-//     }
-// } preloader;
+std::atomic<ShutdownInProgressFunction> isProcessShuttingDown{nullptr};
+std::atomic<bool> crashReporterStopped{false};
+std::atomic<bool> crashReporterUsed{false};
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> backwardExceptionFilter{nullptr};
+std::atomic<AbortHandler> backwardAbortHandler{nullptr};
+std::atomic<std::terminate_handler> backwardTerminateHandler{nullptr};
+std::atomic<_purecall_handler> backwardPurecallHandler{nullptr};
+std::atomic<_invalid_parameter_handler> backwardInvalidParameterHandler{nullptr};
+
+bool takeCrashReporter() {
+    const auto shuttingDown = isProcessShuttingDown.load();
+    if(crashReporterStopped.load() || (shuttingDown != nullptr && shuttingDown() != FALSE)) {
+        return false;
+    }
+    return !crashReporterUsed.exchange(true);
+}
+
+[[noreturn]] void terminateWithoutReport() {
+    TerminateProcess(GetCurrentProcess(), 3);
+    std::abort();
+}
+
+LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* info) {
+    const auto filter = backwardExceptionFilter.load();
+    if(filter == nullptr || !takeCrashReporter()) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return filter(info);
+}
+
+void __cdecl abortHandler(int signalNumber) {
+    const auto handler = backwardAbortHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler(signalNumber);
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl terminateHandler() {
+    const auto handler = backwardTerminateHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler();
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl purecallHandler() {
+    const auto handler = backwardPurecallHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler();
+    }
+    terminateWithoutReport();
+}
+
+void __cdecl invalidParameterHandler(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned int line, uintptr_t reserved) {
+    const auto handler = backwardInvalidParameterHandler.load();
+    if(handler != nullptr && takeCrashReporter()) {
+        handler(expression, function, file, line, reserved);
+    }
+    terminateWithoutReport();
+}
+
+struct CrashHandler {
+    backward::SignalHandling backwardHandling;
+
+    CrashHandler() {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if(ntdll != nullptr) {
+            isProcessShuttingDown = reinterpret_cast<ShutdownInProgressFunction>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
+        }
+        backwardExceptionFilter = SetUnhandledExceptionFilter(exceptionFilter);
+        const AbortHandler previousAbortHandler = std::signal(SIGABRT, abortHandler);
+        if(previousAbortHandler != SIG_ERR && previousAbortHandler != SIG_DFL && previousAbortHandler != SIG_IGN) {
+            backwardAbortHandler = previousAbortHandler;
+        }
+        backwardTerminateHandler = std::set_terminate(terminateHandler);
+        backwardPurecallHandler = _set_purecall_handler(purecallHandler);
+        backwardInvalidParameterHandler = _set_invalid_parameter_handler(invalidParameterHandler);
+    }
+    ~CrashHandler() {
+        crashReporterStopped = true;
+    }
+    CrashHandler(const CrashHandler&) = delete;
+    CrashHandler& operator=(const CrashHandler&) = delete;
+    CrashHandler(CrashHandler&&) = delete;
+    CrashHandler& operator=(CrashHandler&&) = delete;
+};
 
 }  // namespace
+    #else
+using CrashHandler = backward::SignalHandling;
+    #endif
 
-// Backward library stacktrace handling
-#ifdef DEPTHAI_ENABLE_BACKWARD
-static std::unique_ptr<backward::SignalHandling> signalHandler;
+static std::unique_ptr<CrashHandler> signalHandler;
 #endif
 
 bool initialize() {
@@ -68,31 +155,25 @@ bool initialize(const std::string& additionalInfo, bool installSignalHandler, vo
 }
 
 bool initialize(const char* additionalInfo, bool installSignalHandler, void* javavm) {
-    // singleton for checking whether depthai was already initialized
     static const bool initialized = [&]() {
-        // Initialize logging
         Logging::getInstance();
 
 #ifdef DEPTHAI_ENABLE_BACKWARD
-        // install backward if specified
         auto envSignalHandler = utility::getEnvAs<std::string>("DEPTHAI_INSTALL_SIGNAL_HANDLER", "");
         if(installSignalHandler && envSignalHandler != "0") {
-            signalHandler = std::make_unique<backward::SignalHandling>();
+            signalHandler = std::make_unique<CrashHandler>();
         }
 #else
         (void)installSignalHandler;
 #endif
 
-        // Read JavaVM pointer from env if present
         {
             auto javavmEnvStr = utility::getEnvAs<std::string>("DEPTHAI_LIBUSB_ANDROID_JAVAVM", "");
             if(javavm == nullptr && !javavmEnvStr.empty()) {
-                // Read the uintptr_t value from the decimal string
                 sscanf(javavmEnvStr.c_str(), "%" SCNuPTR, reinterpret_cast<uintptr_t*>(&javavm));
             }
         }
 
-        // Print core commit and build datetime
         if(additionalInfo != nullptr && additionalInfo[0] != '\0') {
             logger::debug("{}", additionalInfo);
         }
@@ -103,12 +184,8 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
                       build::BUILD_DATETIME,
                       build::HAVE_LIBUSB_SUPPORT);
 
-        // Executed at library load time
+        Resources::getInstance();  // getInstance() starts the lazy loading of the resources
 
-        // Preload Resources (getting instance causes some internal lazy loading to start)
-        Resources::getInstance();
-
-        // Static global handler
         static XLinkGlobalHandler_t xlinkGlobalHandler = {};
         xlinkGlobalHandler.protocol = X_LINK_USB_VSC;
         xlinkGlobalHandler.options = javavm;
@@ -124,14 +201,12 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
             throw std::runtime_error(errorMsg);
         }
 
-        // Check that USB protocol is available, IFF libusb is enabled
 #ifdef DEPTHAI_ENABLE_LIBUSB
         if(!XLinkIsProtocolInitialized(X_LINK_USB_VSC)) {
             logger::warn("USB protocol not available - {}", ERROR_MSG_USB_TIP);
         }
 #endif
 
-        // Enable Global XLink profiling
         XLinkProfStart();
         auto profilingEnvLevel = utility::getEnvAs<std::string>("DEPTHAI_PROFILING", "");
         if(profilingEnvLevel == "1") {
@@ -153,7 +228,6 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
         } else if(xlinkEnvLevel == "off") {
             mvLogDefaultLevelSet(MVLOG_LAST);
         } else {
-            // Suppress XLink related errors by default
             mvLogDefaultLevelSet(MVLOG_FATAL);
         }
 

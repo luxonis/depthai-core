@@ -57,6 +57,8 @@ constexpr std::chrono::seconds DEFAULT_FLUSH_INTERVAL{30};
 constexpr std::chrono::seconds DEFAULT_PING_INTERVAL{std::chrono::minutes(5)};
 constexpr std::chrono::seconds RETRY_DELAY{5};
 constexpr std::chrono::seconds MAX_RETRY_DELAY{30};
+constexpr std::chrono::milliseconds UPLOAD_TIMEOUT{10000};
+constexpr std::chrono::milliseconds SHUTDOWN_UPLOAD_BUDGET{2000};
 constexpr char DEFAULT_POSTHOG_HOST[] = "https://b.luxonis.com";
 constexpr char DEFAULT_POSTHOG_API_KEY[] = "phc_ojEByaCiZZ5eigzaM43PaEVbfLfFDF5NgkXEMPabrT9a";
 constexpr char DEFAULT_TELEMETRY_ROOT_DIR[] = "telemetry";
@@ -338,8 +340,7 @@ class TemporaryIdsManager {
    public:
     std::string getHostId() {
         std::lock_guard<std::mutex> guard(mutex);
-        // Keep a stable host distinct_id for the lifetime of the process.
-        if(cachedHost.has_value()) {
+        if(cachedHost.has_value()) {  // Keep a stable host distinct_id for the lifetime of the process
             return cachedHost->id;
         }
 
@@ -453,6 +454,7 @@ struct TelemetrySharedState {
     bool initialized{false};
     std::size_t retryCount{0};
     std::optional<Clock::time_point> pausedUntil;
+    std::optional<std::chrono::steady_clock::time_point> uploadDeadline;
 
     TelemetrySharedState();
     ~TelemetrySharedState();
@@ -465,6 +467,7 @@ struct TelemetrySharedState {
     void workerLoop();
     void pingWorkerLoop();
     void flushOneBatch();
+    std::chrono::milliseconds uploadTimeLeft();
     void cleanupRunDirectory();
     void removeFileFromQueueLocked(const std::string& filename);
     void deleteFilesLocked(const std::vector<std::string>& filenames);
@@ -502,10 +505,7 @@ TelemetrySharedState& telemetrySharedState() {
             return state->telemetry;
         }
 
-        // fork() copies the parent telemetry state but not its worker threads.
-        // Leave that inherited state untouched and install a fresh state for
-        // the child process on its first telemetry call.
-        auto* childState = new ProcessTelemetryState(processId);
+        auto* childState = new ProcessTelemetryState(processId);  // fork() copies the state but not its worker threads: the child gets a fresh one
         if(holder.current.compare_exchange_strong(state, childState, std::memory_order_acq_rel, std::memory_order_acquire)) {
             return childState->telemetry;
         }
@@ -560,13 +560,7 @@ TelemetrySharedState::TelemetrySharedState() {
         logger::debug("Telemetry curl global init failed: {}", curl_easy_strerror(curlInitResult));
     }
 
-    // Only the side effect is needed: create cpr's private, function-local static mutex that guards
-    // curl_easy_init(). Statics are destroyed in the reverse order of their construction. This constructor runs
-    // inside the construction of the static TelemetryStateHolder, so the mutex is constructed first and destroyed
-    // after this state. Without this, the mutex is first created by a later request and destroyed first at exit().
-    // The final flush in the destructor then locks a destroyed mutex: on macOS this throws "mutex lock failed:
-    // Invalid argument" and all queued events are lost. The braces release the curl handle at once.
-    { cpr::CurlHolder createInitMutex; }
+    { cpr::CurlHolder createInitMutex; }  // Creates cpr's static curl_easy_init mutex first, so it outlives this state at exit()
 
     worker = std::thread([this]() { workerLoop(); });
 #else
@@ -580,6 +574,7 @@ TelemetrySharedState::~TelemetrySharedState() {
         pingStopRequested = true;
         stopRequested = true;
         flushRequested = true;
+        uploadDeadline = std::chrono::steady_clock::now() + SHUTDOWN_UPLOAD_BUDGET;
     }
     condition.notify_all();
 
@@ -865,9 +860,7 @@ void TelemetrySharedState::workerLoop() {
     }
     lock.unlock();
 
-    // Best effort flush on shutdown. This intentionally mirrors the one-shot
-    // behavior of the iOS queue rather than draining the entire backlog.
-    flushOneBatch();
+    flushOneBatch();  // One batch only, as the iOS queue does; the backlog is not drained
 }
 
 void TelemetrySharedState::flushOneBatch() {
@@ -930,6 +923,13 @@ void TelemetrySharedState::flushOneBatch() {
 #ifdef DEPTHAI_ENABLE_CURL
     try {
         for(std::size_t index = 0; index < events.size(); ++index) {
+            const auto timeLeft = uploadTimeLeft();
+            if(timeLeft <= std::chrono::milliseconds::zero()) {
+                logger::debug("Telemetry shutdown budget spent, {} events not sent", events.size() - index);
+                shouldRetry = true;
+                break;
+            }
+
             const auto& queuedEvent = events[index];
             auto properties = queuedEvent.value("properties", nlohmann::json::object());
             if(!properties.is_object()) {
@@ -956,7 +956,10 @@ void TelemetrySharedState::flushOneBatch() {
             auto response = cpr::Post(cpr::Url{captureUrl},
                                       cpr::Body{requestBody.dump()},
                                       cpr::Header{{"Content-Type", "application/json"}, {"User-Agent", std::string("depthai-core/") + build::VERSION}},
-                                      cpr::Timeout{10000},
+                                      cpr::Timeout{timeLeft},
+                                      cpr::ProgressCallback{[this](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, std::intptr_t) {
+                                          return uploadTimeLeft() > std::chrono::milliseconds::zero();
+                                      }},
                                       cpr::VerifySsl(true));
 
             const auto statusCode = response.status_code;
@@ -997,6 +1000,15 @@ void TelemetrySharedState::flushOneBatch() {
     retryCount = 0;
     pausedUntil.reset();
     deleteFilesLocked(batchFiles);
+}
+
+std::chrono::milliseconds TelemetrySharedState::uploadTimeLeft() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!uploadDeadline) {
+        return UPLOAD_TIMEOUT;
+    }
+    const auto timeLeft = std::chrono::duration_cast<std::chrono::milliseconds>(*uploadDeadline - std::chrono::steady_clock::now());
+    return std::clamp(timeLeft, std::chrono::milliseconds::zero(), UPLOAD_TIMEOUT);
 }
 
 void TelemetrySharedState::removeFileFromQueueLocked(const std::string& filename) {

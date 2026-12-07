@@ -1,6 +1,5 @@
 #pragma once
 
-// libraries
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -8,14 +7,16 @@
 #include <opencv2/imgproc.hpp>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "../ImageAlign/ImageAlignCpuExecutor.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Align.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "utilities/AcceleratorMemory.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 
 namespace dai {
 namespace gate {
@@ -27,15 +28,12 @@ class Align : public ::dai::node::Align {
     constexpr static const char* NAME = node::Align::NAME;
     Align() : Align(std::make_unique<dai::node::Align::Properties>()) {}
     Align(std::unique_ptr<Properties> props) : dai::node::Align(std::move(props)) {
-        // Preserve deserialized settings when SDK getProperties() serializes
-        // initialConfig again during device-side pipeline construction.
-        initialConfig = std::make_shared<AlignConfig>(properties.initialConfig);
+        initialConfig = std::make_shared<AlignConfig>(properties.initialConfig);  // Keeps deserialized settings: getProperties() serializes initialConfig again
     }
     bool runOnHost() const override {
         return true;
     }
     void run() override;
-    void buildStage1() override;
 
    private:
     static const bool PRINT_DEBUG;
@@ -60,6 +58,7 @@ class Align : public ::dai::node::Align {
     void refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared_ptr<Buffer> alignToMsg);
 
     bool calibrationSet = false;
+    bool mapsBuilt = false;  // Maps were built at least once; later rebuilds are logged.
 
     std::array<std::array<float, 3>, 3> depthSourceIntrinsics;
     std::array<std::array<float, 3>, 3> alignSourceIntrinsics;
@@ -74,14 +73,24 @@ class Align : public ::dai::node::Align {
 
     ImgFrame::Type inputFrameType = ImgFrame::Type::NONE;
 
-    std::shared_ptr<Pool<ImgFrame>> up_plgPoolAlign, up_plgWarpPool1, up_plgWarpPool2;
+    std::shared_ptr<Pool<ImgFrame>> up_plgWarpPool1, up_plgWarpPool2;
 
     cv::Mat map_x_1, map_y_1;
     cv::Mat map_x_2, map_y_2;
 
+    std::vector<float> rectifiedRayZ;
+    std::vector<float> alignedDepthScales;
+    float alignedDepthOffset = 0.0f;
+    bool degenerateStereoTransform = false;
+
     uint16_t staticDepthPlane = 0;
-    bool dspOpened = false;  // the ImageAlign session of the DSP offload is open
-    std::shared_ptr<AcceleratorMemory> dspConfigData;
+
+    ImageAlignCpuExecutor cpuExecutor;
+    std::array<float, detail::kDepthShiftLutSize> depthShiftLut{};  // Class member, so it lives on the heap with the node.
+    std::vector<std::ptrdiff_t> rectifiedOffsets, alignedOffsets;
+    cv::Mat shiftedDepth;
+    size_t cachedInputStride = 0;
+    bool depthCachesDirty = true;
 };
 
 }  // namespace gate

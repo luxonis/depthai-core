@@ -1,10 +1,7 @@
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
-
-// #include "spdlog/spdlog.h"
 
 void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -31,18 +28,10 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         m, "ThermalHistEqPlateauRedistributionMode", DOC(dai, ThermalConfig, ThermalHistEqPlateauRedistributionMode));
     py::enum_<ThermalConfig::ThermalFSCAction> thermalFSCAction(m, "ThermalFSCAction", DOC(dai, ThermalConfig, ThermalFSCAction));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     thermalAmbientParams.def(py::init<>())
         .def_readwrite("distance", &ThermalConfig::ThermalAmbientParams::distance, DOC(dai, ThermalConfig, ThermalAmbientParams, distance))
@@ -168,7 +157,6 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
 
     thermalFSCAction.value("STORE", ThermalConfig::ThermalFSCAction::STORE).value("CLEAR", ThermalConfig::ThermalFSCAction::CLEAR);
 
-    // ThermalConfig bindings
     thermalConfig.def(py::init<>())
         .def("__repr__", &ThermalConfig::str)
         .def_readwrite("ambientParams", &ThermalConfig::ambientParams, DOC(dai, ThermalConfig, ambientParams))

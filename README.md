@@ -249,6 +249,27 @@ For VCPKG integration, check out the example [here](https://github.com/luxonis/d
 Note that the VCPKG integration is using a custom branch of DepthAI and we plan to integrate the support for it into the main branch in the future and add it to the official VCPKG repository.
 
 
+### Using without CMake
+You can use the installed library from other build systems (Make, Meson, Bazel, an IDE project, ...). First install the library as described in [Installation and Integration](#installation-and-integration) section.
+
+The install writes `include/depthai/build/definitions.hpp`. This header has the public compile definitions of `depthai::core`, for example OpenCV and protobuf support, and the DepthAI headers include it. You do not need to set `-D` flags. Use the headers and the library of the same install: the header records the definitions of that build.
+
+Compile with C++17 and add:
+- `-I[path/to/install/dir]/include`, and the include folder of OpenCV if the library has OpenCV support (for example `/usr/include/opencv4`). If the library has PCL, RTAB-Map or Basalt support, also add the include folders of those libraries.
+- `-L[path/to/install/dir]/lib -ldepthai-core`, and the OpenCV libraries that your program uses (for example `-lopencv_core`).
+
+```
+g++ -std=c++17 main.cpp -o main \
+    -I[path/to/install/dir]/include -I/usr/include/opencv4 \
+    -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
+    -ldepthai-core -lopencv_core
+```
+
+`definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
+
+The device manager library (`-ldepthai-device-manager`) does not use `definitions.hpp`. Set `-DDEPTHAI_DEVICE_MANAGER_ONLY` when you compile against it.
+
+
 ### Telemetry
 We collect some anonymized telemetry to understand how users use the library so we can improve it. This mainly includes which nodes are used most often, how long sessions last, and similar usage information. If you prefer, you can disable telemetry by setting the environment variable `DEPTHAI_TELEMETRY=0`.
 
