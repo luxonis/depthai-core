@@ -622,6 +622,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
+dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
+target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
+target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
@@ -1147,7 +1153,18 @@ dai_add_test(bridge_large_messages src/ondevice_tests/bridge_large_messages.cpp)
 dai_set_test_labels(bridge_large_messages ondevice rvc4 rvc4ffc rvc4rgb ci)
 # ImageAlign test
 dai_add_test(image_align_node_test src/ondevice_tests/image_align_node_test.cpp)
+target_include_directories(image_align_node_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 dai_set_test_labels(image_align_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
+dai_add_test(image_align_rvc4_test src/ondevice_tests/image_align_rvc4_test.cpp)
+dai_set_test_labels(image_align_rvc4_test ondevice rvc4 ci)
+# Serialization and depth-helper cases need no OpenCV; host pipeline runs and the fused CPU helpers do.
+set(image_align_host_test_filter "ImageAlign axial depth*,ImageAlign backend preferences*")
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    string(PREPEND image_align_host_test_filter
+           "ImageAlign synthetic depth comparison across host backend preferences,ImageAlign synthetic 3D point projections on host,Align synthetic 3D point projections on host,ImageAlign refreshes stride and static-depth caches on host,Align rebuilds depth maps after a non-frame message changes the transformation on host,Fused ImageAlign*,")
+endif()
+add_test(NAME image_align_host_test COMMAND image_align_node_test "${image_align_host_test_filter}")
+set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRONMENT "${test_env}")
 
 # MDK hardware warp regression tests (camera-independent synthetic frames)
 dai_add_test(warp_node_test src/ondevice_tests/warp_node_test.cpp)
@@ -1188,6 +1205,11 @@ dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_regression_test src/onhost_tests/image_manip_regression_test.cpp)
+    dai_set_test_labels(image_manip_regression_test onhost ci)
+endif()
+
 # ImageManip test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
@@ -1214,10 +1236,14 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)
+dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
+set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
 
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
+    target_include_directories(object_tracker_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     dai_set_test_labels(object_tracker_host_test onhost ci)
 endif()
 if(DEPTHAI_FETCH_ARTIFACTS)

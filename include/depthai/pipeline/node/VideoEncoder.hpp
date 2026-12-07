@@ -91,6 +91,13 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
 
     /**
      * Sets expected frame rate
+     *
+     * On RVC4 the H.264 and H.265 rate control uses the time between the device timestamps (getTimestampDevice()) of
+     * consecutive input frames. It uses one frame interval of this frame rate instead when the frame or the frame
+     * before it has no device timestamp, or when the device timestamp does not advance or advances by more than one
+     * hour. Host timestamps (getTimestamp()) are not used. Camera frames have correct device timestamps. On a frame
+     * made on the host, set the device timestamp only when it is the presentation time of the frame; otherwise leave
+     * it unset and set this frame rate to the rate of the frames.
      * @param frameRate Frame rate in frames per second
      */
     void setFrameRate(float frameRate);
