@@ -228,7 +228,7 @@ struct State {
     bool publishTemperature{false}, publishRaw{false};
     std::atomic<bool> fscBusy{false};  // a flat scene correction is being stored or cleared
     dai::ThermalConfig initialConfig;
-    std::vector<dai::ThermalConfig> pendingConfigs;
+    std::optional<dai::ThermalConfig> pendingConfig;  // the configs since the last SDK frame, merged
     std::set<std::string> warnedFields;  // ThermalConfig fields the Eagle does not support, warned about once
     void* camera{nullptr};
     uint32_t outWidth{320}, outHeight{240};
@@ -1344,18 +1344,38 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
 }
 
 // SDK callbacks; user = the Eagle
+// The non-null values of `from` over `to`, recursively
+void overlay(nlohmann::json& to, const nlohmann::json& from) {
+    for(auto it = from.begin(); it != from.end(); ++it) {
+        if(it.value().is_object() && to[it.key()].is_object())
+            overlay(to[it.key()], it.value());
+        else if(!it.value().is_null())
+            to[it.key()] = it.value();
+    }
+}
+// caller holds s.m: the set fields of config over those of the configs waiting for the next SDK frame, which applies them
+// once (a config burst, e.g. a UI slider, neither piles up nor runs all its SDK calls in one frame callback)
+void queueConfig(State& s, const dai::ThermalConfig& config) {
+    if(!s.pendingConfig) {
+        s.pendingConfig = config;
+        return;
+    }
+    nlohmann::json merged = *s.pendingConfig;
+    overlay(merged, config);
+    merged.get_to(*s.pendingConfig);
+}
 void onFrame(void* camera, void* cameraFrame, void* user) {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));
     auto& s = st();
-    std::vector<dai::ThermalConfig> configs;
+    std::optional<dai::ThermalConfig> config;
     Meta meta;
     {
         std::lock_guard<std::mutex> l(s.m);
-        std::swap(configs, s.pendingConfigs);
+        config = std::exchange(s.pendingConfig, std::nullopt);
         meta = s.lastDequeued;
         s.nOut++;
     }
-    for(const auto& c : configs) applyConfig(camera, c);
+    if(config) applyConfig(camera, *config);
     std::lock_guard<std::mutex> p(s.publishMtx);
     if(!s.cb) return;
     // 2 bytes per pixel: temperature FP16 (GRAYF16), color YUY2 (YUV422i), raw counts (RAW16)
@@ -2055,7 +2075,7 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
     if(formats != s.formats) SEEK_LOG(warn, "Seek Eagle: the Seek SDK streams formats {:#x} already, {:#x} not set", s.formats, formats);
     s.publishTemperature = temperature;
     s.publishRaw = raw && (s.formats & kFormatPreAgc);
-    s.pendingConfigs.push_back(initialConfig);
+    queueConfig(s, initialConfig);
 }
 
 void configure(CameraBoardSocket socket, const dai::ThermalConfig& config) {
@@ -2063,7 +2083,7 @@ void configure(CameraBoardSocket socket, const dai::ThermalConfig& config) {
     if(eagle < 0) return;
     AsEagle e(eagle);
     std::lock_guard<std::mutex> l(st().m);
-    st().pendingConfigs.push_back(config);
+    queueConfig(st(), config);
 }
 
 unsigned long clearLenientRx() {
