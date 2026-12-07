@@ -1,3 +1,6 @@
+# vcpkg.json lists default features for port users; this build requests exactly the features its options need
+set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON CACHE BOOL "Do not install the default features of vcpkg.json" FORCE)
+
 if(DEPTHAI_HAS_APRIL_TAG)
     list(APPEND VCPKG_MANIFEST_FEATURES "apriltag")
 endif()

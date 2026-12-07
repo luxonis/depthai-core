@@ -31,6 +31,9 @@
           "host": true
         }
     ],
+    "default-features": [
+        "usb"
+    ],
     "overrides": [
     {
         "name": "vcpkg-tool-meson",
