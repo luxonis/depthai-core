@@ -25,8 +25,12 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
 // start. Blocks until the SDK streams from the emulated capture device. A core the SDK has not calibrated before is
 // calibrated first: the SDK reads its tables as flash passthrough frames, captured by a camx session of their own on
 // camera cameraId (seconds), and over I2C where that fails (about 15 minutes). The wait goes on while the SDK talks to the
-// core and ends after timeoutMs without that traffic (30 minutes at most). false if the SDK is missing or does not start.
+// core and ends after timeoutMs without that traffic (30 minutes at most). false if cancelStart() ended the wait; throws
+// std::runtime_error if the SDK does not start.
 bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, CameraBoardSocket socket);
+
+// Ends the wait of a start() of the socket's Eagle (its node stops); a start() after the next setup() waits again
+void cancelStart(CameraBoardSocket socket);
 
 // The SDK's frames are published through cb (nullptr detaches): output "temperature" (GRAYF16, degrees Celsius), "color"
 // (YUV422i) and "raw" (RAW16 counts before the AGC), 320x240, all with the sequence number and timestamp of the wire frame

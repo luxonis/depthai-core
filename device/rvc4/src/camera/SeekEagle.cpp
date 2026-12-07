@@ -191,12 +191,13 @@ struct State {
     // emulated nodes; the fds are eventfds, so the SDK can poll() the capture node with the real libc
     std::vector<int> mediaFds, resetFds, videoFds;
     std::vector<FakeDir*> dirs;
-    // the SDK's fds on the real I2C bus and its traffic to the core, which shows a calibration in progress
+    // the SDK's fds on the real I2C bus and its transfers the core answered, which show a calibration in progress
     std::vector<int> i2cFds;
     std::chrono::steady_clock::time_point lastI2c{};
     uint64_t i2cReadBytes{0};
     int socket{-1};  // depthai socket of the Eagle
     int cameraId{-1};
+    bool startCancelled{false};  // cancelStart(): the node stopped while start() waits
     int csiPhy{-1};  // CSIPHY of the Eagle's socket (its "csi" in the camera configuration)
     bool flashCloseRequested{false};
     // flash read: the address in the core's read registers, the one of the read last started and when (QTimer ns), and
@@ -488,6 +489,7 @@ class FlashSession : public camera3_callback_ops_t {
         std::lock_guard<std::mutex> l(m);
         if(dev != nullptr) return true;
         if(failed) return false;
+        std::lock_guard<std::mutex> build(CameraSensor::buildMtx);  // camx sessions are set up one at a time
         eagle = tEagle;
         phy = csiPhy;
         const auto t0 = std::chrono::steady_clock::now();
@@ -841,9 +843,11 @@ bool noteI2cWrite(State& s, int fd, const uint8_t* d, size_t n) {
 }
 ssize_t hookRead(int fd, void* buf, size_t count) {
     const ssize_t n = ::read(fd, buf, count);
-    auto& s = st();
-    std::lock_guard<std::mutex> l(s.m);
-    noteI2c(s, fd, n > 0 ? static_cast<size_t>(n) : 0);
+    if(n > 0) {
+        auto& s = st();
+        std::lock_guard<std::mutex> l(s.m);
+        noteI2c(s, fd, static_cast<size_t>(n));
+    }
     return n;
 }
 ssize_t hookWrite(int fd, const void* buf, size_t count) {
@@ -853,8 +857,10 @@ ssize_t hookWrite(int fd, const void* buf, size_t count) {
     l.unlock();
     if(closeFlash) flashSession().close();
     const ssize_t n = ::write(fd, buf, count);
-    l.lock();
-    noteI2c(s, fd, 0);
+    if(n > 0) {
+        l.lock();
+        noteI2c(s, fd, 0);
+    }
     return n;
 }
 int hookClose(int fd) {
@@ -903,10 +909,14 @@ int hookIoctl(int fd, unsigned long req, void* arg) {
                 closeFlash |= noteI2cWrite(s, fd, rdwr->msgs[i].buf, rdwr->msgs[i].len);
         }
     }
-    noteI2c(s, fd, readBytes);
     l.unlock();
     if(closeFlash) flashSession().close();
-    return ::ioctl(fd, req, arg);
+    const int r = ::ioctl(fd, req, arg);
+    if(r >= 0) {
+        l.lock();
+        noteI2c(s, fd, readBytes);
+    }
+    return r;
 }
 void* hookMmap(void* addr, size_t len, int prot, int flags, int fd, off_t off) {
     auto& s = st();
@@ -1704,6 +1714,10 @@ bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs,
     const auto t0 = std::chrono::steady_clock::now();
     auto nextLog = t0 + kCalibrationLogInterval;
     while(!s.streaming) {
+        if(s.startCancelled) {
+            s.logger->info("Seek Eagle: start cancelled, the node stopped");
+            return false;
+        }
         const auto now = std::chrono::steady_clock::now();
         const auto lastActivity = std::max(s.lastI2c, t0);
         if(now - lastActivity >= idle || now - t0 >= kStartMaxWait) {
@@ -1969,6 +1983,16 @@ bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int came
     return ok;
 }
 
+void cancelStart(CameraBoardSocket socket) {
+    const int eagle = eagleOf(socket);
+    if(eagle < 0) return;
+    AsEagle e(eagle);
+    auto& s = st();
+    std::lock_guard<std::mutex> l(s.m);
+    s.startCancelled = true;
+    s.cv.notify_all();
+}
+
 void attach(CameraBoardSocket socket, CameraSensor::FrameCallback cb) {
     const int eagle = eagleOf(socket);
     if(eagle < 0) return;
@@ -2010,6 +2034,7 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
     AsEagle e(eagle);
     auto& s = st();
     std::lock_guard<std::mutex> l(s.m);
+    s.startCancelled = false;
     // the temperature frames are needed for the color output too (linear AGC)
     const uint32_t formats = kFormatThermographyFloat | (color ? kFormatColorYuy2 : 0) | (raw ? kFormatPreAgc : 0);
     if(s.camera == nullptr) {

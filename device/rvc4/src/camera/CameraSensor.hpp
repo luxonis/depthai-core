@@ -78,6 +78,9 @@ class CameraSensor : public camera3_callback_ops_t {
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
 
+    // Held while a camera is built and while its camx session is set up; the Seek Eagle's flash capture session takes it too
+    static std::mutex buildMtx;
+
    private:
     struct CallbackArgs {
         CameraSensor* instance;
@@ -95,7 +98,6 @@ class CameraSensor : public camera3_callback_ops_t {
         bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
     };
 
-    static std::mutex buildMtx;
     static void processCaptureResultCb(const struct camera3_callback_ops* ops, const camera3_capture_result_t* result);
     static void notifyCb(const struct camera3_callback_ops* ops, const camera3_notify_msg_t* msg);
     static camera3_buffer_request_status_t requestStreamBuffersCb(const struct camera3_callback_ops* ops,
@@ -131,6 +133,7 @@ class CameraSensor : public camera3_callback_ops_t {
     // Seek Eagle thermal core: raw wire frames go to the Seek SDK running in this process (SeekEagle.cpp)
     bool isEagleSensor{false};
     bool eagleRawLayoutLogged{false};
+    std::atomic<bool> stopRequested{false};  // stop() during the Seek SDK start: run() does not open the camera
     struct SensorErrorCallbackEntry {
         SensorErrorStateCallback cb;
     };

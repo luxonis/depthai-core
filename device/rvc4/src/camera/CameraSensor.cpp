@@ -855,6 +855,13 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 }  // namespace
 
 void CameraSensor::run() {
+    if(isEagleSensor && hasRaw) {
+        // Seek Eagle: the Seek SDK resets the module, loads its calibration and starts imaging (MIPI output) before camx
+        // opens the camera. Outside buildMtx: the other cameras do not wait for it (a new core's first calibration takes
+        // about 15 minutes).
+        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.camera.socket) || stopRequested) return;
+        seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
+    }
     std::unique_lock<std::mutex> lock(buildMtx);
     DAI_CHECK_IN(curFps > 0.0f);
     if(!onlyOnce) {
@@ -889,13 +896,6 @@ void CameraSensor::run() {
                      modeWidth,
                      modeHeight,
                      curFps);
-    }
-    if(isEagleSensor && hasRaw) {
-        // Seek Eagle: the Seek SDK resets the module, loads its calibration and starts imaging (MIPI output) before camx
-        // opens the camera
-        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.camera.socket))
-            logger->error("Seek Eagle: Seek SDK not running, no frames will be published");
-        seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
     }
     auto camM = CameraSingleton::getInstance().cameraModule;
     DAI_CHECK_IN(camM);
@@ -1028,6 +1028,8 @@ void CameraSensor::run() {
 
 void CameraSensor::stop() {
     logger->trace("CameraSensor stop called");
+    stopRequested = true;
+    if(isEagleSensor) seek_eagle::cancelStart(cameraDescription.camera.socket);
     CameraSingleton::getInstance().setCameraActive(cameraDescription.camera.socket, false);
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
