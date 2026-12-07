@@ -164,23 +164,6 @@ std::optional<std::chrono::milliseconds> waitForDestroyedSessionExit(dai::Device
 
 namespace dai {
 
-namespace detail {
-
-std::optional<Version> parseDeviceOSVersion(std::string version) {
-    if(version.size() > 1 && version.front() == 'r') {
-        const auto separator = version.find('-');
-        if(separator == std::string::npos || separator == 1 || version.find_first_not_of("0123456789", 1) != separator) return std::nullopt;
-        version = version.substr(separator + 1);
-    }
-    try {
-        return Version(version);
-    } catch(const std::invalid_argument&) {
-        return std::nullopt;
-    }
-}
-
-}  // namespace detail
-
 const std::string MAGIC_PROTECTED_FLASHING_VALUE = "235539980";
 const std::string MAGIC_FACTORY_FLASHING_VALUE = "413424129";
 const std::string MAGIC_FACTORY_PROTECTED_FLASHING_VALUE = "868632271";
@@ -401,8 +384,7 @@ class DeviceBase::Impl {
     std::string activeTelemetryPipelineId;
 
     mutable std::mutex osVersionMtx;
-    std::string osVersionString;
-    std::optional<Version> osVersion;
+    std::optional<std::string> osVersion;
     std::function<std::string()> osVersionReaderForTest;
 
     std::mutex rpcMutex;
@@ -411,7 +393,7 @@ class DeviceBase::Impl {
 
     std::string getOSVersionString() const {
         std::lock_guard<std::mutex> lock(osVersionMtx);
-        return osVersionString;
+        return osVersion.value_or("");
     }
 
     void setLogLevel(LogLevel level);
@@ -1379,15 +1361,11 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                     pimpl->logger.warn("Could not determine Ethernet link speed: {}", ex.what());
                 }
             }
-            std::string osVersion;
-            if(getPlatform() == Platform::RVC4) {
-                try {
-                    osVersion = pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion");
-                } catch(const std::exception& ex) {
-                    pimpl->logger.debug("Could not read device OS version: {}", ex.what());
-                }
+            try {
+                refreshOSVersion();
+            } catch(const std::exception& ex) {
+                pimpl->logger.debug("Could not read device OS version: {}", ex.what());
             }
-            setCachedOSVersion(std::move(osVersion));
             startTelemetryLifecycle(reconnect);
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1796,24 +1774,26 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 }
 
 void DeviceBase::setOSVersionReaderForTest(std::function<std::string()> reader) {
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
     pimpl->osVersionReaderForTest = std::move(reader);
 }
 
-void DeviceBase::setCachedOSVersion(std::string version) {
-    auto parsed = detail::parseDeviceOSVersion(version);
+void DeviceBase::refreshOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    pimpl->osVersion = std::move(parsed);
-    pimpl->osVersionString = std::move(version);
-}
-
-std::optional<Version> DeviceBase::getCachedOSVersion() const {
-    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    return pimpl->osVersion;
+    pimpl->osVersion.reset();
+    pimpl->osVersion = getPlatform() == Platform::RVC4
+                           ? (pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion"))
+                           : std::string{};
 }
 
 std::string DeviceBase::getOSVersion() {
-    isClosed();
-    return pimpl->rpcCallChecked<std::string>("getOSVersion");
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    if(!pimpl->osVersion) {
+        pimpl->osVersion = getPlatform() == Platform::RVC4
+                               ? (pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion"))
+                               : std::string{};
+    }
+    return *pimpl->osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {

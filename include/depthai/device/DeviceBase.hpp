@@ -336,20 +336,13 @@ class DeviceBase {
     std::optional<Version> getBootloaderVersion();
 
     /**
-     * Queries the device OS version if supported by the connected device.
-     * Use getCachedOSVersion() for the cached, parsed value.
+     * Gets the original OS version string cached when the connection was established.
+     * The cache is refreshed on reconnect and remains available after close.
+     * If the connection-time read failed, retries the read and propagates any error.
      *
-     * @returns OS version string, for example "1.32.0"
+     * @returns OS version string, or an empty string for unsupported devices
      */
     std::string getOSVersion();
-
-    /**
-     * Gets the parsed device OS version read when the connection was established.
-     * Does not communicate with the device and remains available after close.
-     *
-     * @returns OS version, or nullopt for unsupported devices, failed reads or unrecognized versions
-     */
-    std::optional<Version> getCachedOSVersion() const;
 
     /**
      * Checks if devices pipeline is already running
@@ -1335,7 +1328,7 @@ class DeviceBase {
    private:
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
-    void setCachedOSVersion(std::string version);
+    void refreshOSVersion();
     void setOSVersionReaderForTest(std::function<std::string()> reader);
     void startTelemetryLifecycle(bool reconnect);
     void stopTelemetryLifecycle();
