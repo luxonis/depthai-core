@@ -132,7 +132,7 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         REQUIRE(cv::norm(output->getCvFrame()(center), expected(center), cv::NORM_INF) <= 2);
     }
 }
-TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectification][ondevice]") {
+TEST_CASE("RVC4 GPU Rectification matches CPU Rectification", "[Rectification][ondevice]") {
     // 2560 -> 1280 moves sources more than 1023 px, past the 16-bit GPU maps, so the GPU uses float maps.
     // EVA does not resize, so AUTO then falls back to the GPU and must match the CPU too.
     const int inputWidth = GENERATE(640, 2560);
@@ -174,8 +174,13 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
             const auto cpu = receive(outputs[2 + side])->getCvFrame();
             const auto automatic = receive(outputs[4 + side])->getCvFrame();
             REQUIRE(gpu.size() == cv::Size(outputWidth, outputHeight));
-            REQUIRE(cv::norm(gpu, cpu, cv::NORM_INF) == 0);
-            if(inputWidth != outputWidth) REQUIRE(cv::norm(automatic, cpu, cv::NORM_INF) == 0);
+            // Not == 0: an OpenCV remap HAL on the device (KleidiCV, Carotene) is not bit-exact for float maps. The mean
+            // still catches a systematic rounding bias.
+            const auto matchesCpu = [&](const cv::Mat& image) {
+                return cv::norm(image, cpu, cv::NORM_INF) <= 1 && cv::norm(image, cpu, cv::NORM_L1) / static_cast<double>(cpu.total()) < 0.01;
+            };
+            REQUIRE(matchesCpu(gpu));
+            if(inputWidth != outputWidth) REQUIRE(matchesCpu(automatic));
         }
     }
 }
