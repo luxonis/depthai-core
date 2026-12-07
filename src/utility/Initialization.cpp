@@ -2,13 +2,13 @@
 
 #include <spdlog/async.h>
 
-#include <algorithm>
 #include <memory>
 
 #include "build/version.hpp"
 #include "depthai/config/config.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
+#include "utility/Platform.hpp"
 #include "utility/Resources.hpp"
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "utility/Telemetry.hpp"
@@ -215,8 +215,7 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
         }
 
         // TODO(themarpe), move into XLink library
-        auto xlinkEnvLevel = utility::getEnvAs<std::string>("XLINK_LEVEL", "");
-        std::transform(xlinkEnvLevel.begin(), xlinkEnvLevel.end(), xlinkEnvLevel.begin(), ::tolower);
+        const auto xlinkEnvLevel = platform::lowercase(utility::getEnvAs<std::string>("XLINK_LEVEL", ""));
         if(xlinkEnvLevel == "debug") {
             mvLogDefaultLevelSet(MVLOG_DEBUG);
         } else if(xlinkEnvLevel == "info") {
