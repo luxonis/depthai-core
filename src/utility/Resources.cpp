@@ -361,12 +361,10 @@ namespace {
 std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so the fork handler never uses a destroyed instance
 
 #if defined(__unix__) || defined(__APPLE__)
-// The library's fork handler, registered at load. fork() copies only the calling thread, so the unpack threads finish
-// first (they log), and then the console mutex every stdout sink shares is held, so the child cannot inherit it locked.
-[[maybe_unused]] const int forkHandlers = pthread_atfork(
+[[maybe_unused]] const int forkHandlers = pthread_atfork(  // the library's fork handler, registered at load
     [] {
-        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();
-        spdlog::details::console_mutex::mutex().lock();
+        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();  // first: the unpack threads log
+        spdlog::details::console_mutex::mutex().lock();                        // shared by every stdout sink
     },
     [] { spdlog::details::console_mutex::mutex().unlock(); },
     [] { spdlog::details::console_mutex::mutex().unlock(); });

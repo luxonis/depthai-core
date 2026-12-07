@@ -19,11 +19,8 @@ inline std::uint64_t currentProcessId() {
 #endif
 }
 
-// One T per process, made on first use. fork() copies T but not its threads, so a child makes its own and leaks the
-// inherited one, whose destructor would wait for the parent's threads. Call it from library sources only: each binary
-// that instantiates it gets its own copy.
 template <typename T>
-T& processLocal() {
+T& processLocal() {  // one T per process: a fork child makes its own and leaks the inherited one (library sources only)
     struct State {
         std::uint64_t processId = currentProcessId();
         T value;
@@ -31,7 +28,7 @@ T& processLocal() {
     struct Holder {
         ~Holder() {
             auto* state = current.load();
-            if(state != nullptr && state->processId == currentProcessId()) delete state;
+            if(state != nullptr && state->processId == currentProcessId()) delete state;  // an inherited T would wait for the parent's threads
         }
         std::atomic<State*> current{nullptr};
     };

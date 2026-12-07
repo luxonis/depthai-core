@@ -31,8 +31,7 @@ std::shared_ptr<spdlog::async_logger> ThreadedNode::Impl::makeLogger() {
 }
 
 void ThreadedNode::Impl::useProcessLogPool() {
-    if(loggerProcessId == utility::currentProcessId()) return;
-    // Made before fork(): the parent's log pool has no thread here, so post to this process's pool, keeping the sinks.
+    if(loggerProcessId == utility::currentProcessId()) return;  // else made before fork(): the parent's pool has no thread here
     auto moved = std::make_shared<spdlog::async_logger>(logger->name(), logger->sinks().begin(), logger->sinks().end(), utility::processLocal<LogPool>().pool);
     moved->set_level(logger->level());
     moved->flush_on(logger->flush_level());
