@@ -283,9 +283,7 @@ CameraSensor::CameraSensor(const CameraDescription cam,
                            std::shared_ptr<spdlog::async_logger> pLogger) {
     logger = pLogger;
     cameraDescription = cam;
-    std::string lowerSensorName = cam.camera.sensorName;
-    std::transform(lowerSensorName.begin(), lowerSensorName.end(), lowerSensorName.begin(), ::tolower);
-    isEagleSensor = lowerSensorName.find("eagle") != std::string::npos;
+    isEagleSensor = isThermalSensor(cam.camera);
     ensureSensorTelemetryMetricsRegistered();
     numFramesPoolOutputs = properties.numFramesPoolOutputs;
     maxSizePoolOutputs = properties.maxSizePoolOutputs;

@@ -61,6 +61,9 @@ class CameraDiscovery {
     void maybeInit();
 };
 
+// A thermal sensor, on RVC4 the Seek Eagle: only the Thermal node streams it
+bool isThermalSensor(const dai::CameraFeatures& features);
+
 }  // namespace gate
 
 }  // namespace dai

@@ -286,7 +286,7 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
         };
         std::vector<ModeKey> modeSeen;
         // Seek Eagle: the 648x492 sensor mode only captures the core's flash passthrough for the Seek SDK (SeekEagle.cpp)
-        const bool eagle = sensorName.find("EAGLE") != std::string::npos;
+        const bool eagle = isThermalSensor(desc.camera);
         const auto eagleFlashMode = [eagle](const cam_config_t& c) { return eagle && c.width == 648 && c.height == 492; };
         for(const auto& config : camera.configs) {
             if(!eagle || eagleFlashMode(config)) continue;
@@ -519,6 +519,10 @@ void CameraDiscovery::maybeInit() {
         forceEnumerateCameras();
         initialized = true;
     }
+}
+
+bool isThermalSensor(const dai::CameraFeatures& features) {
+    return std::find(features.supportedTypes.begin(), features.supportedTypes.end(), dai::CameraSensorType::THERMAL) != features.supportedTypes.end();
 }
 
 }  // namespace gate

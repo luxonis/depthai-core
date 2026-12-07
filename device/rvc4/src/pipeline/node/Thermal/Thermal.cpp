@@ -23,17 +23,11 @@ extern std::string getSerialNumber();
 namespace dai {
 namespace gate {
 
-namespace {
-bool isThermal(const dai::CameraFeatures& features) {
-    return std::find(features.supportedTypes.begin(), features.supportedTypes.end(), dai::CameraSensorType::THERMAL) != features.supportedTypes.end();
-}
-}  // namespace
-
 void Thermal::buildStage2() {
     socket = properties.boardSocket;
     if(socket == CameraBoardSocket::AUTO) {
         for(const auto& features : CameraDiscovery::getInstance().getConnectedCameraFeatures()) {
-            if(isThermal(features)) {
+            if(isThermalSensor(features)) {
                 socket = features.socket;
                 break;
             }
@@ -42,7 +36,7 @@ void Thermal::buildStage2() {
     }
     const auto cam = CameraDiscovery::getInstance().getCameraDescription("", socket);
     const auto features = CameraDiscovery::getInstance().getCameraFeatures("", socket);
-    if(cam.id == -1 || !isThermal(features) || features.configs.empty()) {
+    if(cam.id == -1 || !isThermalSensor(features) || features.configs.empty()) {
         throw std::invalid_argument(fmt::format("No thermal camera on socket {}", dai::toString(socket)));
     }
     const bool temperatureOut = !temperature.getConnections().empty();
