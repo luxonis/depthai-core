@@ -1119,6 +1119,13 @@ dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci norep
 dai_add_test(sync_test src/ondevice_tests/pipeline/node/sync_test.cpp)
 dai_set_test_labels(sync_test ondevice rvc2_all rvc4 ci)
 
+# Sync runtime config (SyncConfig on inputConfig): the same source runs the node on the host and on the device
+dai_add_test(sync_config_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+dai_set_test_labels(sync_config_test onhost ci)
+dai_add_test(sync_config_device_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+target_compile_definitions(sync_config_device_test PRIVATE SYNC_CONFIG_TEST_DEVICE)
+dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)  # No cameras: synthetic buffers only
+
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)
 dai_set_test_labels(fsync_test ondevice rvc2 usb rvc4 ci noreplayci)

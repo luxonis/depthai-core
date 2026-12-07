@@ -42,6 +42,7 @@
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorData.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
+#include "depthai/pipeline/datatype/SyncConfig.hpp"
 #include "depthai/pipeline/datatype/SystemInformation.hpp"
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
@@ -174,6 +175,7 @@ DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation::P1Config)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation::P2Config)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig)
+DEPTHAI_SERIALIZE_DEFINE(SyncConfig)
 DEPTHAI_SERIALIZE_DEFINE(SystemInformation)
 DEPTHAI_SERIALIZE_DEFINE(SystemInformationRVC4)
 DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalAmbientParams)

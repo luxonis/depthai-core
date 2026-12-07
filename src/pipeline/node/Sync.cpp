@@ -274,7 +274,23 @@ void Sync::run() {
     }
 
     auto syncThresholdNs = properties.syncThresholdNs;
+    auto syncAttempts = properties.syncAttempts;
     logger->trace("Sync threshold: {}", syncThresholdNs);
+    auto applyConfigs = [&]() {
+        for(const auto& config : inputConfig.tryGetAll<SyncConfig>()) {
+            if(config == nullptr) continue;
+            if(config->syncThresholdNs <= 0 || config->syncAttempts < -1) {  // A threshold of 0 never matches: "in sync" is a difference below it
+                logger->warn(
+                    "Ignoring SyncConfig with sync threshold {} ns and sync attempts {}: the threshold must be positive and the attempts must be -1 or more",
+                    config->syncThresholdNs,
+                    config->syncAttempts);
+                continue;
+            }
+            syncThresholdNs = config->syncThresholdNs;
+            syncAttempts = config->syncAttempts;
+            logger->debug("Applied SyncConfig: sync threshold {} ns, sync attempts {}", syncThresholdNs, syncAttempts);
+        }
+    };
 
     std::vector<std::weak_ptr<Device>> sourceDevices;  // Weak: owning the pipeline here could destruct it on a thread its destructor joins
     for(const auto& name : inputNames) {
@@ -337,6 +353,7 @@ void Sync::run() {
             tAfterMessageBeginning = steady_clock::now();
             int attempts = 0;
             while(true) {
+                applyConfigs();  // In the loop: a threshold that is too small keeps the node here, and a new config must still apply
                 logger->trace("There have been {} attempts to sync", attempts);
                 if(attempts > 50) {
                     logger->warn("Sync node has been trying to sync for {} messages, but the messages are still not in sync.", attempts);
@@ -345,15 +362,6 @@ void Sync::run() {
                     }
                     logger->warn("Current timestamp {} ms",
                                  static_cast<double>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count()) / 1e6);
-                }
-
-                if(attempts > properties.syncAttempts && properties.syncAttempts != -1) {
-                    if(properties.syncAttempts != 0)
-                        logger->warn(
-                            "Sync node has been trying to sync for {} messages, but the messages are still not in sync. "
-                            "The node will send the messages anyway.",
-                            attempts);
-                    break;
                 }
 
                 TimestampCompare tsCompare(timestampSource);
@@ -365,6 +373,15 @@ void Sync::run() {
                 logger->debug("Diff: {} ms", tsCompare.getDifference<milliseconds>().count());
 
                 if(tsCompare.getDifference<nanoseconds>().count() < syncThresholdNs) {
+                    break;
+                }
+
+                if(syncAttempts != -1 && attempts >= syncAttempts) {  // At most syncAttempts replacements, as on RVC2
+                    if(syncAttempts != 0)
+                        logger->warn(
+                            "Sync node has been trying to sync for {} messages, but the messages are still not in sync. "
+                            "The node will send the messages anyway.",
+                            attempts);
                     break;
                 }
 
