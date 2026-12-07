@@ -123,11 +123,10 @@ std::shared_ptr<AcceleratorMemory> AcceleratorMemory::convertZeroCopy(std::share
 
 std::shared_ptr<AcceleratorMemory> AcceleratorMemory::convert(std::shared_ptr<Memory> data, std::size_t size) {
     std::shared_ptr<AcceleratorMemory> accelBuf = convertZeroCopy(data);
-    if(accelBuf == nullptr || accelBuf->getMaxSize() < size) {
-        const auto srcSize = data->getData().size();
-        accelBuf = create(std::max(size, srcSize));
-        memcpy(accelBuf->getData().data(), data->getData().data(), srcSize);
-        accelBuf->setSize(srcSize);
+    if(accelBuf == nullptr) {
+        size = size ? size : data->getData().size();
+        accelBuf = create(size);
+        memcpy(accelBuf->getData().data(), data->getData().data(), std::min(size, data->getData().size()));
     }
     return accelBuf;
 }
