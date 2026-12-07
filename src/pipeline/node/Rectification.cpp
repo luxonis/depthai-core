@@ -229,7 +229,6 @@ RectificationMaps computeMaps(
                          std::sqrt(worstError));
         }
         cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
-        // (out - 1) / (in - 1), not addScale's out / in: equals evaluating the alpha bounds at the output size.
         target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
         target.row(1) *= static_cast<float>(size1.height - 1) / static_cast<float>(input1.getHeight() - 1);
         targetM1 = dai::matrix::cvMatToMatrix3x3(target);
@@ -260,7 +259,6 @@ RectificationMaps computeMaps(
                   && cv::norm(cv_R2, identity, cv::NORM_INF) < 1e-6 && cv::norm(cv_M1, cv_targetCameraMatrix1, cv::NORM_INF) == 0
                   && cv::norm(cv_M2, cv_targetCameraMatrix2, cv::NORM_INF) == 0;
 
-    // Built even for a bypass pair: an input whose output type differs (YUV422i) is remapped through these identity maps.
     cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
     cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
 
