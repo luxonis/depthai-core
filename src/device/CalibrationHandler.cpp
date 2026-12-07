@@ -22,6 +22,7 @@
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
+#include "utility/Platform.hpp"
 
 namespace dai {
 
@@ -172,12 +173,13 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std
     }
     nlohmann::json jsonData = nlohmann::json::parse(jsonStream);
     if(!jsonData.is_object()) {
-        throw std::runtime_error("File " + eepromDataPath.string() + " must contain a JSON object with calibration data");
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath) + " must contain a JSON object with calibration data");
     }
     const nlohmann::json knownFields = EepromData{};
     auto knownItems = knownFields.items();
     if(std::none_of(knownItems.begin(), knownItems.end(), [&](const auto& field) { return jsonData.contains(field.key()); })) {
-        throw std::runtime_error("File " + eepromDataPath.string() + " is valid JSON but not calibration data: it has none of the calibration fields");
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath)
+                                 + " is valid JSON but not calibration data: it has none of the calibration fields");
     }
     eepromData = jsonData;
     if(validateCalibration.value_or(false)) {
