@@ -1,6 +1,7 @@
 #include "H26xParsers.hpp"
 
 #include <cmath>
+#include <stdexcept>
 #include <tuple>
 
 #include "depthai/utility/Memory.hpp"
@@ -119,6 +120,7 @@ uint findEnd(buf& bs, uint pos) {
 }
 
 uint readUint(buf& bs, ulong start, ulong end) {
+    if(end > bs.size() * 8) throw std::out_of_range("H26x parser: read past end of bitstream");
     uint ret = 0;
     for(ulong i = start; i < end; ++i) {
         uint bit = (bs[(uint)(i / 8)] & (1 << (7 - i % 8))) > 0;
@@ -141,7 +143,6 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
     ++count;
     ulong start = pos;
     ulong end = pos + count;
-    if(end > size) exit(30);
     return std::make_tuple(readUint(bs, start, end) - 1, end);
 }
 
@@ -169,7 +170,7 @@ std::vector<SliceType> H26xParser<T>::parseBytestream(buf& bs, bool breakOnFirst
 
 void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
     uint pos = start;
-    uint nalUnitType = bs[pos++] & 31;
+    uint nalUnitType = bs.at(pos++) & 31;
     uint nalUnitHeaderBytes = 1;
     if(nalUnitType == 14 || nalUnitType == 20 || nalUnitType == 21) {
         uint avc3dExtensionFlag = 0;
@@ -191,10 +192,10 @@ void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
 }
 
 void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
-    nalUnitType = (bs[start] & 126) >> 1;
+    nalUnitType = (bs.at(start) & 126) >> 1;
     uint pos = start + 2;
     if(nalUnitType == 33) {  // 33 = sequence parameter set (SPS)
-        uint spsMaxSubLayersMinus1 = (bs[pos] & 14) >> 1;
+        uint spsMaxSubLayersMinus1 = (bs.at(pos) & 14) >> 1;
         ++pos;
         const auto bpos1 = std::get<1>(readGE(bs, pos * 8));  // We don't need this value
         uint chr;
