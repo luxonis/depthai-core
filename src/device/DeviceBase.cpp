@@ -409,6 +409,9 @@ class DeviceBase::Impl {
         }
     }
 
+    std::mutex deviceIdMtx;
+    std::string deviceId;  // Cached: the ID cannot change while connected
+
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
@@ -1589,11 +1592,15 @@ void DeviceBase::notifyPipelineDeviceState(DeviceState state) {
 }
 
 std::string DeviceBase::getMxId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    return getDeviceId();
 }
 
 std::string DeviceBase::getDeviceId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    std::lock_guard<std::mutex> lock(pimpl->deviceIdMtx);
+    if(pimpl->deviceId.empty()) {
+        pimpl->deviceId = pimpl->rpcCallChecked<std::string>("getMxId");
+    }
+    return pimpl->deviceId;
 }
 
 std::string DeviceBase::getTemporaryTelemetryDeviceId() const {

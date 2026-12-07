@@ -523,6 +523,9 @@ class DeviceBase {
     /**
      * Get DeviceId of device
      *
+     * The ID is read from the device on the first call and cached. After close(), the cached ID is returned if it
+     * was read before; otherwise the call throws. Use getDeviceInfo().getDeviceId() for an ID that does not need a connection.
+     *
      * @returns DeviceId of connected device
      */
     std::string getDeviceId();
