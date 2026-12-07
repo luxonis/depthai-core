@@ -12,6 +12,8 @@ parser.add_argument('-dr', "--dry_run", action="store_true", help="Print command
 parser.add_argument("--convert", nargs="?", default=convert_default, help="Convert the NN blobs using BlobConverter. Can be used as --convert 2021.4 to convert using OpenVINO 2021.4 or just --convert to use latest OpenVINO release")
 parser.add_argument('-irr', "--install_rerun", action="store_true", help="Install rerun library.")
 parser.add_argument('-io3dcpu', "--install_open3d_cpu", action="store_true", help="Install open3d with CPU support.")
+parser.add_argument("--proxy", help="Proxy in the form scheme://[user:passwd@]proxy.server:port, used by pip and by the model downloads.")
+parser.add_argument("--cert", help="Path to a PEM CA bundle, used by pip and by the model downloads.")
 
 def prettyPrint(command):
 
@@ -32,6 +34,16 @@ def prettyPrint(command):
 
 
 args = parser.parse_args()
+
+# pip gets the flags; requests-based downloads (downloader, blobconverter) read these environment variables
+pip_network_args = []
+if args.proxy:
+    pip_network_args += ["--proxy", args.proxy]
+    os.environ["HTTP_PROXY"] = os.environ["HTTPS_PROXY"] = args.proxy
+if args.cert:
+    args.cert = os.path.abspath(args.cert)  # the script changes directory below
+    pip_network_args += ["--cert", args.cert]
+    os.environ["REQUESTS_CA_BUNDLE"] = args.cert
 
 examples_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -75,7 +87,7 @@ ARTIFACTORY_URL = 'https://artifacts.luxonis.com/artifactory/luxonis-python-snap
 in_venv = getattr(sys, "real_prefix", getattr(sys, "base_prefix", sys.prefix)) != sys.prefix
 pip_call = [sys.executable, "-m", "pip"]
 pip_installed = True
-pip_install = pip_call + ["install", "-U"]
+pip_install = pip_call + ["install", "-U", *pip_network_args]
 pip_package_install = pip_install + ["--prefer-binary"]
 
 try:
