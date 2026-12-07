@@ -2,6 +2,7 @@
 
 // Include depthai library
 #include <depthai/depthai.hpp>
+#include <depthai/pipeline/datatype/StreamMessageParser.hpp>
 
 TEST_CASE("Roundtrip") {
     dai::Pipeline p;
@@ -117,4 +118,79 @@ TEST_CASE("Camera recovery enable command") {
     dai::RawCameraControl des;
     REQUIRE(dai::utility::deserialize<dai::SerializationType::LIBNOP>(ser, des));
     REQUIRE(des.cmdMask == raw.cmdMask);
+}
+
+TEST_CASE("Camera recovery event") {
+    dai::RawCameraRecoveryEvent raw;
+    raw.socket = dai::CameraBoardSocket::CAM_C;
+    raw.type = dai::RawCameraRecoveryEvent::Type::GAVE_UP;
+    raw.incident = 7;
+    raw.lastFrameAgeMs = 31234;
+    raw.attempts = 5;
+    raw.failures = 5;
+    raw.level = 2;
+    raw.error = 5;
+    raw.outcome = dai::RawCameraRecoveryEvent::Outcome::EXHAUSTED;
+    raw.recoveryEnabled = true;
+    raw.startedAgeMs = 31000;
+    raw.firstFrameDelayMs = 0;
+    raw.durationMs = 0;
+    raw.operationMs = 812;
+    raw.deferred = 2;
+    raw.corrections = 1;
+    raw.totalIncidents = 9;
+    raw.totalRecovered = 7;
+    raw.totalCancelled = 1;
+    raw.droppedEvents = 3;
+    raw.sequenceNum = 42;
+    raw.ts.sec = 100;
+    raw.ts.nsec = 5;
+
+    REQUIRE(dai::isDatatypeSubclassOf(dai::DatatypeEnum::Buffer, dai::DatatypeEnum::CameraRecoveryEvent));
+
+    // Same path as a message from the device: serialized stream packet, then the stream parser.
+    dai::CameraRecoveryEvent sent(std::make_shared<dai::RawCameraRecoveryEvent>(raw));
+    auto ser = dai::StreamMessageParser::serializeMessage(sent);
+    streamPacketDesc_t packet;
+    packet.data = ser.data();
+    packet.length = ser.size();
+    auto parsed = dai::StreamMessageParser::parseMessageToADatatype(&packet);
+    auto received = std::dynamic_pointer_cast<dai::CameraRecoveryEvent>(parsed);
+    REQUIRE(received != nullptr);
+    auto& event = *received;
+    REQUIRE(event.socket == dai::CameraBoardSocket::CAM_C);
+    REQUIRE(event.type == dai::CameraRecoveryEvent::Type::GAVE_UP);
+    REQUIRE(event.incident == 7);
+    REQUIRE(event.lastFrameAgeMs == 31234);
+    REQUIRE(event.attempts == 5);
+    REQUIRE(event.failures == 5);
+    REQUIRE(event.level == 2);
+    REQUIRE(event.error == 5);
+    REQUIRE(event.outcome == dai::CameraRecoveryEvent::Outcome::EXHAUSTED);
+    REQUIRE(event.recoveryEnabled);
+    REQUIRE(event.startedAgeMs == 31000);
+    REQUIRE(event.operationMs == 812);
+    REQUIRE(event.deferred == 2);
+    REQUIRE(event.corrections == 1);
+    REQUIRE(event.totalIncidents == 9);
+    REQUIRE(event.totalRecovered == 7);
+    REQUIRE(event.totalCancelled == 1);
+    REQUIRE(event.droppedEvents == 3);
+    REQUIRE(event.getSequenceNum() == 42);
+
+    // The status request is the misc control that the camera answers with SUMMARY and HISTORY.
+    dai::CameraControl status;
+    status.requestRecoveryStatus();
+    auto misc = status.getMiscControls();
+    REQUIRE(misc.size() == 1);
+    REQUIRE(misc[0].first == "recovery-status");
+
+    // The camera nodes have the output.
+    dai::Pipeline p;
+    auto mono = p.create<dai::node::MonoCamera>();
+    auto color = p.create<dai::node::ColorCamera>();
+    auto cam = p.create<dai::node::Camera>();
+    for(auto* out : {&mono->recoveryEvents, &color->recoveryEvents, &cam->recoveryEvents}) {
+        REQUIRE(out->name == "recoveryEvents");
+    }
 }

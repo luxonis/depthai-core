@@ -16,6 +16,7 @@
 #include "datatype/MessageGroup.hpp"
 #include "datatype/NNData.hpp"
 #include "datatype/ObjectTrackerConfig.hpp"
+#include "datatype/CameraRecoveryEvent.hpp"
 #include "datatype/PointCloudConfig.hpp"
 #include "datatype/PointCloudData.hpp"
 #include "datatype/SpatialImgDetections.hpp"

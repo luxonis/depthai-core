@@ -59,6 +59,10 @@ CameraControl& CameraControl::setStrobeDisable() {
     cfg.strobeConfig.enable = false;
     return *this;
 }
+CameraControl& CameraControl::requestRecoveryStatus() {
+    cfg.miscControls.push_back({"recovery-status", ""});
+    return *this;
+}
 CameraControl& CameraControl::setRecoveryEnabled(bool enable) {
     cfg.setCommand(RawCameraControl::Command::RECOVERY_ENABLE, enable);
     cfg.setCommand(RawCameraControl::Command::RECOVERY_DISABLE, !enable);

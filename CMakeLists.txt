@@ -277,6 +277,7 @@ add_library(${TARGET_CORE_NAME}
     src/pipeline/datatype/PointCloudData.cpp
     src/pipeline/datatype/MessageGroup.cpp
     src/pipeline/datatype/ObjectTrackerConfig.cpp
+    src/pipeline/datatype/CameraRecoveryEvent.cpp
     src/utility/H26xParsers.cpp
     src/utility/Initialization.cpp
     src/utility/Resources.cpp
