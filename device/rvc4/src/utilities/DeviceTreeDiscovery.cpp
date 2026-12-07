@@ -10,6 +10,7 @@
 #include <cassert>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 #include "FsyncController.hpp"
 #include "utilities/ErrorMacros.hpp"
@@ -35,81 +36,69 @@ DeviceTreeDiscovery::DeviceTreeDiscovery()
     EnumerateSTMFSync();
 }
 
+namespace {
+
+constexpr const char* kDeviceTree = "/proc/device-tree";
+
+struct CameraNode {
+    int alias;     // n of cam_<n>
+    uint32_t csi;  // csiphy-sd-index
+    std::filesystem::path path;
+};
+
+// Sensor nodes of the cam_<n> aliases
+std::vector<CameraNode> cameraNodes() {
+    namespace fs = std::filesystem;
+    std::vector<CameraNode> nodes;
+    std::error_code ec;
+    for(const auto& ep : fs::directory_iterator(fs::path(kDeviceTree) / "aliases", ec)) {
+        int index = -1;
+        if(sscanf(ep.path().filename().c_str(), "cam_%d", &index) != 1) continue;
+        const auto absPath = gate::readDeviceTreeString(ep.path());
+        if(!absPath) {
+            DAI_ERROR("DeviceTreeDiscovery: Error reading alias file for cam_{}!", index);
+            continue;
+        }
+        const fs::path node = std::string(kDeviceTree) + *absPath;
+        const auto csiIndex = DeviceTreeDiscovery::readCell(node / "csiphy-sd-index");
+        if(!csiIndex) {
+            DAI_ERROR("DeviceTreeDiscovery: csiphy-sd-index property not found for cam_{}!", index);
+            continue;
+        }
+        nodes.push_back({index, *csiIndex, node});
+    }
+    return nodes;
+}
+
+}  // namespace
+
 void DeviceTreeDiscovery::EnumerateCams()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
-    namespace fs = std::filesystem;
-
-    std::string deviceTreePath = "/proc/device-tree";
-    fs::path aliases{deviceTreePath + "/aliases"};
-    for(const auto& ep : fs::directory_iterator(aliases)) {
-        int index = -1;
-        std::string searchPath = aliases.string() + "/cam_";
-        std::string searchPathCondition = searchPath + "%d";
-
-        if(sscanf(ep.path().c_str(), searchPathCondition.c_str(), &index) == 1) {
-            std::string absPath;
-            try {
-                std::ifstream alias(ep.path().c_str(), std::ios::binary);
-                std::stringstream aliasPath;
-                aliasPath << alias.rdbuf();
-                alias.close();
-                absPath = std::string(aliasPath.str().c_str());  // DTS names end with \0; going through c_str() drops it
-            } catch(...) {
-                DAI_ERROR("DeviceTreeDiscovery: Error reading alias file for cam_{}!", index);
-                continue;
-            }
-
-            std::string fsyncOutputProperty = deviceTreePath + absPath + "/fsync-stm-output";
-
-            if (!fs::exists(fsyncOutputProperty)) {
-                DAI_ERROR("DeviceTreeDiscovery: fsync-stm-output property not found for cam_{}!", index);
-                continue;
-            }
-
-            uint32_t fsyncOutput = -1;
-            try {
-                std::ifstream(fsyncOutputProperty, std::ios::binary).read(reinterpret_cast<char*>(&fsyncOutput), sizeof(fsyncOutput));
-                fsyncOutput = __bswap_32(fsyncOutput);
-            } catch(...) {
-                DAI_ERROR("DeviceTreeDiscovery: Error reading fsync-stm-output property for cam_{}!", index);
-                continue;
-            }
-
-            std::string csiIndexProperty = deviceTreePath + absPath + "/csiphy-sd-index";
-
-            if (!fs::exists(csiIndexProperty)) {
-                DAI_ERROR("DeviceTreeDiscovery: csiphy-sd-index property not found for cam_{}!", index);
-                continue;
-            }
-
-            uint32_t csiIndex = -1;
-            try {
-                std::ifstream(csiIndexProperty, std::ios::binary).read(reinterpret_cast<char*>(&csiIndex), sizeof(csiIndex));
-                csiIndex = __bswap_32(csiIndex);
-            } catch(...) {
-                DAI_ERROR("DeviceTreeDiscovery: Error reading csiphy-sd-index property for cam_{}!", index);
-                continue;
-            }
-
-            auto cb = LuxonisSidechannel::getInstance().ops.camera_socket_for_csi_get;
-            lux_sc_camera_socket_for_csi_get_ret_t result;
-            if (cb) {
-                result = (lux_sc_camera_socket_for_csi_get_ret_t)cb(csiIndex);
-            } else {
-                DAI_INFO("DeviceTreeDiscovery: No camera_socket_for_csi_get callback found");
-                continue;
-            }
-
-            if (!result.found) {
-                DAI_ERROR("DeviceTreeDiscovery: Couldn't find socket for CSI index {}", csiIndex);
-                continue;
-            }
-
-            DAI_LOG("Found mapping for cam_{}: csiIndex CSI{}, fsyncOutput {}, socket {}", index, csiIndex, fsyncOutput, result.depthai_socket);
-
-            m_camFsyncMap.emplace(std::make_pair(result.depthai_socket, fsyncOutput));
+    for(const auto& cam : cameraNodes()) {
+        const auto fsyncOutput = readCell(cam.path / "fsync-stm-output");
+        if (!fsyncOutput) {
+            DAI_ERROR("DeviceTreeDiscovery: fsync-stm-output property not found for cam_{}!", cam.alias);
+            continue;
         }
+
+        auto cb = LuxonisSidechannel::getInstance().ops.camera_socket_for_csi_get;
+        lux_sc_camera_socket_for_csi_get_ret_t result;
+        if (cb) {
+            result = (lux_sc_camera_socket_for_csi_get_ret_t)cb(cam.csi);
+        } else {
+            DAI_INFO("DeviceTreeDiscovery: No camera_socket_for_csi_get callback found");
+            continue;
+        }
+
+        if (!result.found) {
+            DAI_ERROR("DeviceTreeDiscovery: Couldn't find socket for CSI index {}", cam.csi);
+            continue;
+        }
+
+        DAI_LOG("Found mapping for cam_{}: csiIndex CSI{}, fsyncOutput {}, socket {}", cam.alias, cam.csi, *fsyncOutput, result.depthai_socket);
+
+        m_camFsyncMap.emplace(std::make_pair(result.depthai_socket, *fsyncOutput));
     }
 }
 
@@ -169,6 +158,55 @@ std::optional<uint32_t> DeviceTreeDiscovery::getExternalFrameSyncPin()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
     return m_extFsyncOut;
+}
+
+std::filesystem::path DeviceTreeDiscovery::sensorNode(uint32_t csi)
+{
+    for(const auto& cam : cameraNodes()) {
+        if(cam.csi == csi) return cam.path;
+    }
+    return {};
+}
+
+std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNode)
+{
+    const auto cci = readCell(sensorNode.parent_path() / "cell-index");
+    const auto master = readCell(sensorNode / "cci-master");
+    if(!cci || !master) return {};
+    const std::string adapter = "cam-cci" + std::to_string(*cci) + "-m" + std::to_string(*master);
+    std::error_code ec;
+    for(const auto& e : std::filesystem::directory_iterator("/sys/bus/i2c/devices", ec)) {
+        std::ifstream f(e.path() / "name");
+        std::string name;
+        if(std::getline(f, name) && name == adapter) return "/dev/" + e.path().filename().string();
+    }
+    return {};
+}
+
+// The controller of the gpios entry is the gpiochip labelled like the platform device of the phandle's node
+// <name>@<unit address> under /soc: "<unit address>.<name>"
+std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(const std::filesystem::path& sensorNode)
+{
+    const auto index = readCell(sensorNode / "gpio-reset");
+    if(!index) return std::nullopt;
+    const auto phandle = readCell(sensorNode / "gpios", *index * 3);
+    const auto line = readCell(sensorNode / "gpios", *index * 3 + 1);
+    if(!phandle || !line) return std::nullopt;
+    std::error_code ec;
+    for(const auto& e : std::filesystem::directory_iterator(std::filesystem::path(kDeviceTree) / "soc", ec)) {
+        const std::string name = e.path().filename().string();
+        const auto at = name.find('@');
+        if(at != std::string::npos && readCell(e.path() / "phandle") == *phandle) return std::make_pair(name.substr(at + 1) + "." + name.substr(0, at), *line);
+    }
+    return std::nullopt;
+}
+
+std::optional<uint32_t> DeviceTreeDiscovery::readCell(const std::filesystem::path& property, unsigned index)
+{
+    std::ifstream f(property, std::ios::binary);
+    unsigned char c[4];
+    if(!f.seekg(index * sizeof c) || !f.read(reinterpret_cast<char*>(c), sizeof c)) return std::nullopt;
+    return uint32_t{c[0]} << 24 | uint32_t{c[1]} << 16 | uint32_t{c[2]} << 8 | uint32_t{c[3]};
 }
 
 }

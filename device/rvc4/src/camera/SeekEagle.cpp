@@ -45,12 +45,14 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 
 #include "camera/CameraSingleton.hpp"
 #include "camera/HalUtil.hpp"
 #include "camera/LuxonisSidechannel.hpp"
+#include "utilities/DeviceTreeDiscovery.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 
 namespace dai {
@@ -106,7 +108,6 @@ constexpr auto kCalibrationLogInterval = std::chrono::seconds(60);
 
 // Real hardware: the cam-sensor node of the Eagle's slot (cell-index = the socket's "csi") names its CCI master and reset
 // line, e.g. on the DEV-KIT R2 CSI-0: adapter cam-cci2-m1 and TLMM GPIO116, CSI-4: cam-cci1-m1 and TLMM GPIO120
-constexpr const char* kDeviceTreeSoc = "/proc/device-tree/soc";
 constexpr unsigned long kResetIoctl = _IOW('s', 0x01, uint32_t);  // seekfpa SEFPA_IOCTL_SET_RESET_GPIO
 constexpr const char* kSeekHome = "/home/root";                   // persistent calibration cache in $HOME/.seekthermal
 constexpr const char* kDacSweepFile = "/tmp/dac-sweep.bin";
@@ -1499,63 +1500,6 @@ int findCsiPhy(int daiSocket) {
     return -1;
 }
 
-// Cell `index` (big-endian u32) of a device tree property
-std::optional<uint32_t> dtCell(const std::filesystem::path& property, unsigned index = 0) {
-    std::ifstream f(property, std::ios::binary);
-    unsigned char c[4];
-    if(!f.seekg(index * sizeof c) || !f.read(reinterpret_cast<char*>(c), sizeof c)) return std::nullopt;
-    return uint32_t{c[0]} << 24 | uint32_t{c[1]} << 16 | uint32_t{c[2]} << 8 | uint32_t{c[3]};
-}
-
-// cam-sensor node of the slot (cell-index = csi) under its CCI controller node, empty if none
-std::filesystem::path findSensorNode(int csi) {
-    std::error_code ec;
-    for(const auto& cci : std::filesystem::directory_iterator(kDeviceTreeSoc, ec)) {
-        if(csi < 0 || cci.path().filename().string().rfind("qcom,cci", 0) != 0) continue;
-        for(const auto& node : std::filesystem::directory_iterator(cci.path(), ec)) {
-            if(node.path().filename().string().rfind("qcom,cam-sensor", 0) == 0 && dtCell(node.path() / "cell-index") == static_cast<uint32_t>(csi)) {
-                return node.path();
-            }
-        }
-    }
-    return {};
-}
-
-// I2C adapter of the slot's CCI master: cam-cci<cell-index of the CCI node>-m<cci-master>, empty if none
-std::string findI2cDevice(const std::filesystem::path& node) {
-    const auto cci = dtCell(node.parent_path() / "cell-index");
-    const auto master = dtCell(node / "cci-master");
-    const std::string adapter = cci && master ? "cam-cci" + std::to_string(*cci) + "-m" + std::to_string(*master) : "";
-    std::error_code ec;
-    for(const auto& e : std::filesystem::directory_iterator("/sys/bus/i2c/devices", ec)) {
-        std::ifstream f(e.path() / "name");
-        std::string name;
-        if(!adapter.empty() && std::getline(f, name) && name == adapter) return "/dev/" + e.path().filename().string();
-    }
-    return {};
-}
-
-// Reset line of the slot: the gpios entry <phandle line flags> that gpio-reset points to. Its controller is the gpiochip
-// labelled like the platform device of the phandle's node <name>@<unit address> under /soc, "<unit address>.<name>"
-bool findResetGpio(const std::filesystem::path& node, std::string& chipLabel, unsigned& line) {
-    const auto index = dtCell(node / "gpio-reset");
-    if(!index) return false;
-    const auto phandle = dtCell(node / "gpios", *index * 3);
-    const auto offset = dtCell(node / "gpios", *index * 3 + 1);
-    if(!phandle || !offset) return false;
-    std::error_code ec;
-    for(const auto& e : std::filesystem::directory_iterator(kDeviceTreeSoc, ec)) {
-        const std::string name = e.path().filename().string();
-        const auto at = name.find('@');
-        if(at != std::string::npos && dtCell(e.path() / "phandle") == *phandle) {
-            chipLabel = name.substr(at + 1) + "." + name.substr(0, at);
-            line = *offset;
-            return true;
-        }
-    }
-    return false;
-}
-
 // The hooks of SDK copy I run as Eagle I; variadic imports get trampolines of their own that unpack the arguments
 template <int I, auto Hook>
 struct AsEagleHook;
@@ -1656,11 +1600,13 @@ bool load() {
     const auto dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / kPackageSubdir;
     s.csiPhy = findCsiPhy(s.socket);
     if(s.csiPhy < 0) return failed(fmt::format("socket {} is not in the camera configuration", s.socket));
-    const auto node = findSensorNode(s.csiPhy);
+    const auto node = DeviceTreeDiscovery::sensorNode(static_cast<uint32_t>(s.csiPhy));
     if(node.empty()) return failed(fmt::format("no sensor node for CSI {} in the device tree", s.csiPhy));
-    s.i2cDevice = findI2cDevice(node);
+    s.i2cDevice = DeviceTreeDiscovery::i2cDevice(node);
     if(s.i2cDevice.empty()) return failed(fmt::format("no I2C adapter for the CCI master of {}", node.string()));
-    if(!findResetGpio(node, s.resetChipLabel, s.resetGpio)) return failed(fmt::format("no reset line for CSI {} in the device tree", s.csiPhy));
+    const auto reset = DeviceTreeDiscovery::resetGpio(node);
+    if(!reset) return failed(fmt::format("no reset line for CSI {} in the device tree", s.csiPhy));
+    std::tie(s.resetChipLabel, s.resetGpio) = *reset;
     s.entities = makeMediaGraph(s.i2cDevice);
     for(const char* stub : kStubLibs) {
         if(dlopen((dir / stub).c_str(), RTLD_NOW | RTLD_GLOBAL) == nullptr) {
@@ -1823,7 +1769,7 @@ std::optional<uint32_t> supplyMax(const std::filesystem::path& node, const std::
     std::ifstream f(node / "regulator-names", std::ios::binary);
     std::string name;
     for(unsigned i = 0; std::getline(f, name, '\0'); ++i) {
-        if(name == supply) return dtCell(node / "rgltr-max-voltage", i);
+        if(name == supply) return DeviceTreeDiscovery::readCell(node / "rgltr-max-voltage", i);
     }
     return std::nullopt;
 }
@@ -1911,15 +1857,14 @@ void supplyLog(fmt::format_string<Args...> format, Args&&... args) {
 // module in reset, release it and read the model ID until it is the Eagle's (the first read, ~2 ms after the release,
 // can still give 0x5eff); for an Eagle raise VIN, then PWR_EN (at most VIN) to 3.3 V
 bool prepareSlot(int csi) {
-    const auto node = findSensorNode(csi);
+    const auto node = DeviceTreeDiscovery::sensorNode(static_cast<uint32_t>(csi));
     if(node.empty() || supplyMax(node, "cam_vio").value_or(0) < kVinMicrovolts || supplyMax(node, "cam_vaf").value_or(0) < kVinMicrovolts) {
         return false;
     }
     const auto io = findSupplyRegulator(node, "cam_vio");
     const auto af = findSupplyRegulator(node, "cam_vaf");
-    std::string resetChip;
-    unsigned resetLine = 0;
-    if(io.empty() || af.empty() || !findResetGpio(node, resetChip, resetLine)) {
+    const auto resetGpio = DeviceTreeDiscovery::resetGpio(node);
+    if(io.empty() || af.empty() || !resetGpio) {
         supplyLog("CSI {}: no cam_vio or cam_vaf regulator in {} or no reset line", csi, kRegulatorDebugfs);
         return true;
     }
@@ -1937,7 +1882,8 @@ bool prepareSlot(int csi) {
         supplyLog("CSI {}: VIN ({}) already at {} mV{}", csi, ioName, vin.microvolts() / 1000, kept ? "" : ", but it could not be held");
         return true;
     }
-    const auto i2cDevice = findI2cDevice(node);
+    const auto i2cDevice = DeviceTreeDiscovery::i2cDevice(node);
+    const auto& [resetChip, resetLine] = *resetGpio;
     gpiod_chip* chip = gpiod_chip_open_by_label(resetChip.c_str());
     gpiod_line* reset = chip != nullptr ? gpiod_chip_get_line(chip, resetLine) : nullptr;
     const int i2c = open(i2cDevice.c_str(), O_RDWR);
