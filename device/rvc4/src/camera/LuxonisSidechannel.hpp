@@ -13,6 +13,10 @@ using lux_sc_sensor_get_fsync_falling_edge_fn = int32_t (*)(const uint32_t depth
 #ifdef LUX_SC_SENSOR_GET_FSYNC_FALLING_EDGE_SYMBOL
 static_assert(std::is_same_v<lux_sc_sensor_get_fsync_falling_edge_fn, lux_sc_sensor_get_fsync_falling_edge_cb_t>);
 #endif
+using lux_sc_sensor_get_fsync_slave_supported_fn = int32_t (*)(const uint32_t depthai_socket);  // 1 supported, 0 not, -1 no sensor
+#ifdef LUX_SC_SENSOR_GET_FSYNC_SLAVE_SUPPORTED_SYMBOL
+static_assert(std::is_same_v<lux_sc_sensor_get_fsync_slave_supported_fn, lux_sc_sensor_get_fsync_slave_supported_cb_t>);
+#endif
 #include "utilities/ErrorMacros.hpp"
 #include "camera/CameraSingleton.hpp"
 
@@ -29,7 +33,8 @@ class LuxonisSidechannel {
         lux_sc_sensor_get_error_gpio_cb_t sensor_get_error_gpio;
         lux_sc_sensor_err_cb_add_t sensor_err_cb_add;
         lux_sc_sensor_err_cb_rm_t sensor_err_cb_rm;
-        lux_sc_sensor_get_fsync_falling_edge_fn sensor_get_fsync_falling_edge;  // NULL on a CamX without it
+        lux_sc_sensor_get_fsync_falling_edge_fn sensor_get_fsync_falling_edge;        // NULL on a CamX without it
+        lux_sc_sensor_get_fsync_slave_supported_fn sensor_get_fsync_slave_supported;  // NULL on a CamX without it
     };
 
     operations ops{};
