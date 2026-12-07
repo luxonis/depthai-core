@@ -556,5 +556,13 @@ void ColorCamera::setRawOutputPacked(bool packed) {
     properties.rawPacked = packed;
 }
 
+void ColorCamera::setRecoveryConfig(const CameraRecoveryConfig& config) {
+    properties.recoveryConfig = config;
+}
+
+CameraRecoveryConfig ColorCamera::getRecoveryConfig() const {
+    return properties.recoveryConfig;
+}
+
 }  // namespace node
 }  // namespace dai

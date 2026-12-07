@@ -47,3 +47,56 @@ TEST_CASE("Roundtrip") {
         REQUIRE(des.numFramesPool == 42);
     }
 }
+
+template <typename NodeType>
+void checkRecoveryConfigRoundtrip() {
+    dai::Pipeline p;
+    auto camera = p.create<NodeType>();
+
+    // Defaults
+    auto defaults = camera->getRecoveryConfig();
+    REQUIRE(defaults.fullRecoveryLimit == 3);
+    REQUIRE(defaults.gaveUpFirstRetryMs == 10000);
+    REQUIRE(defaults.gaveUpRetryMs == 60000);
+    REQUIRE(defaults.phaseCorrectionLimit == 3);
+    REQUIRE(defaults.deferralLimit == 10);
+    REQUIRE(defaults.rateSustainMs == 2000);
+
+    dai::CameraRecoveryConfig config;
+    config.fullRecoveryLimit = 5;
+    config.gaveUpFirstRetryMs = 2500;
+    config.gaveUpRetryMs = 30000;
+    config.phaseCorrectionLimit = 1;
+    config.deferralLimit = 20;
+    config.rateSustainMs = 4000;
+    camera->setRecoveryConfig(config);
+
+    auto check = [](const dai::CameraRecoveryConfig& c) {
+        REQUIRE(c.fullRecoveryLimit == 5);
+        REQUIRE(c.gaveUpFirstRetryMs == 2500);
+        REQUIRE(c.gaveUpRetryMs == 30000);
+        REQUIRE(c.phaseCorrectionLimit == 1);
+        REQUIRE(c.deferralLimit == 20);
+        REQUIRE(c.rateSustainMs == 4000);
+    };
+    check(camera->getRecoveryConfig());
+
+    {
+        auto ser = dai::utility::serialize<dai::SerializationType::LIBNOP>(camera->properties);
+        typename NodeType::Properties des;
+        REQUIRE(dai::utility::deserialize<dai::SerializationType::LIBNOP>(ser, des));
+        check(des.recoveryConfig);
+    }
+    {
+        auto ser = dai::utility::serialize<dai::SerializationType::JSON>(camera->properties);
+        typename NodeType::Properties des;
+        REQUIRE(dai::utility::deserialize<dai::SerializationType::JSON>(ser, des));
+        check(des.recoveryConfig);
+    }
+}
+
+TEST_CASE("Camera recovery config roundtrip") {
+    checkRecoveryConfigRoundtrip<dai::node::MonoCamera>();
+    checkRecoveryConfigRoundtrip<dai::node::ColorCamera>();
+    checkRecoveryConfigRoundtrip<dai::node::Camera>();
+}

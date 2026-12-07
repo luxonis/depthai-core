@@ -345,6 +345,17 @@ class Camera : public NodeCRTP<Node, Camera, CameraProperties> {
      * with both packed/unpacked, but disabled for other cameras like ToF.
      */
     void setRawOutputPacked(bool packed);
+
+    /**
+     * Set the limits of the automatic recovery of this camera when it stops sending frames.
+     * Only cameras whose firmware supports stream recovery use these values.
+     */
+    void setRecoveryConfig(const CameraRecoveryConfig& config);
+
+    /**
+     * Get the limits of the automatic recovery of this camera.
+     */
+    CameraRecoveryConfig getRecoveryConfig() const;
 };
 
 }  // namespace node

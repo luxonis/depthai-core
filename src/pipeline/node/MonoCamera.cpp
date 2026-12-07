@@ -164,5 +164,13 @@ void MonoCamera::setRawOutputPacked(bool packed) {
     properties.rawPacked = packed;
 }
 
+void MonoCamera::setRecoveryConfig(const CameraRecoveryConfig& config) {
+    properties.recoveryConfig = config;
+}
+
+CameraRecoveryConfig MonoCamera::getRecoveryConfig() const {
+    return properties.recoveryConfig;
+}
+
 }  // namespace node
 }  // namespace dai

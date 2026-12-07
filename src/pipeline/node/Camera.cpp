@@ -279,5 +279,13 @@ void Camera::setRawOutputPacked(bool packed) {
     properties.rawPacked = packed;
 }
 
+void Camera::setRecoveryConfig(const CameraRecoveryConfig& config) {
+    properties.recoveryConfig = config;
+}
+
+CameraRecoveryConfig Camera::getRecoveryConfig() const {
+    return properties.recoveryConfig;
+}
+
 }  // namespace node
 }  // namespace dai
