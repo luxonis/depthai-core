@@ -9,7 +9,7 @@
 namespace dai {
 namespace node {
 
-/// Every backend publishes this type, so the output type does not depend on the backend or on bypass.
+/// Type of a remapped color frame on every backend. Remapped gray frames are RAW8, as on develop; bypass forwards them unchanged.
 inline ImgFrame::Type rectifiedOutputType(ImgFrame::Type input) {
     return input == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input;  // setCvFrame cannot encode YUV422i
 }
