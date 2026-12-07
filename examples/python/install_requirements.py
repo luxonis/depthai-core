@@ -35,15 +35,13 @@ def prettyPrint(command):
 
 args = parser.parse_args()
 
-# pip gets the flags; requests-based downloads (downloader, blobconverter) read these environment variables
-pip_network_args = []
+# Environment variables, not command-line flags, so a proxy password does not show in ps or --dry_run.
+# pip, git and the requests-based model downloads all read them.
 if args.proxy:
-    pip_network_args += ["--proxy", args.proxy]
     os.environ["HTTP_PROXY"] = os.environ["HTTPS_PROXY"] = args.proxy
 if args.cert:
     args.cert = os.path.abspath(args.cert)  # the script changes directory below
-    pip_network_args += ["--cert", args.cert]
-    os.environ["REQUESTS_CA_BUNDLE"] = args.cert
+    os.environ["PIP_CERT"] = os.environ["REQUESTS_CA_BUNDLE"] = os.environ["GIT_SSL_CAINFO"] = args.cert
 
 examples_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -87,7 +85,7 @@ ARTIFACTORY_URL = 'https://artifacts.luxonis.com/artifactory/luxonis-python-snap
 in_venv = getattr(sys, "real_prefix", getattr(sys, "base_prefix", sys.prefix)) != sys.prefix
 pip_call = [sys.executable, "-m", "pip"]
 pip_installed = True
-pip_install = pip_call + ["install", "-U", *pip_network_args]
+pip_install = pip_call + ["install", "-U"]
 pip_package_install = pip_install + ["--prefer-binary"]
 
 try:
