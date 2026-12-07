@@ -52,8 +52,8 @@
 #include "camera/CameraSingleton.hpp"
 #include "camera/HalUtil.hpp"
 #include "camera/LuxonisSidechannel.hpp"
-#include "utilities/DeviceTreeDiscovery.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "utilities/DeviceTreeDiscovery.hpp"
 
 namespace dai {
 namespace gate {
@@ -182,8 +182,8 @@ struct State {
     void* manager{nullptr};
     bool loaded{false};
     bool failed{false};
-    std::string failure;  // why the SDK could not be loaded
-    std::string i2cDevice;  // the slot's I2C adapter, from the device tree
+    std::string failure;                // why the SDK could not be loaded
+    std::string i2cDevice;              // the slot's I2C adapter, from the device tree
     std::vector<MediaEntity> entities;  // built once before the SDK is loaded, never changed afterwards
     std::string resetChipLabel;         // reset line of the slot: gpiochip label and line, from the device tree
     unsigned resetGpio{0};

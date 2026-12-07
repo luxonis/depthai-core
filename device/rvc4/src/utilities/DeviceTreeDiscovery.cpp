@@ -1,22 +1,22 @@
 #include "DeviceTreeDiscovery.hpp"
 
-#include <mutex>
+#include <luxonis_sidechannel_data.h>
+
+#include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <string>
 #include <map>
 #include <mutex>
-#include <cassert>
-#include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "FsyncController.hpp"
+#include "camera/LuxonisSidechannel.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
-#include "camera/LuxonisSidechannel.hpp"
-#include <luxonis_sidechannel_data.h>
 
 namespace dai {
 
@@ -77,21 +77,21 @@ void DeviceTreeDiscovery::EnumerateCams()
     std::unique_lock<std::mutex> lock(m_mutex);
     for(const auto& cam : cameraNodes()) {
         const auto fsyncOutput = readCell(cam.path / "fsync-stm-output");
-        if (!fsyncOutput) {
+        if(!fsyncOutput) {
             DAI_ERROR("DeviceTreeDiscovery: fsync-stm-output property not found for cam_{}!", cam.alias);
             continue;
         }
 
         auto cb = LuxonisSidechannel::getInstance().ops.camera_socket_for_csi_get;
         lux_sc_camera_socket_for_csi_get_ret_t result;
-        if (cb) {
+        if(cb) {
             result = (lux_sc_camera_socket_for_csi_get_ret_t)cb(cam.csi);
         } else {
             DAI_INFO("DeviceTreeDiscovery: No camera_socket_for_csi_get callback found");
             continue;
         }
 
-        if (!result.found) {
+        if(!result.found) {
             DAI_ERROR("DeviceTreeDiscovery: Couldn't find socket for CSI index {}", cam.csi);
             continue;
         }
@@ -160,16 +160,14 @@ std::optional<uint32_t> DeviceTreeDiscovery::getExternalFrameSyncPin()
     return m_extFsyncOut;
 }
 
-std::filesystem::path DeviceTreeDiscovery::sensorNode(uint32_t csi)
-{
+std::filesystem::path DeviceTreeDiscovery::sensorNode(uint32_t csi) {
     for(const auto& cam : cameraNodes()) {
         if(cam.csi == csi) return cam.path;
     }
     return {};
 }
 
-std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNode)
-{
+std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNode) {
     const auto cci = readCell(sensorNode.parent_path() / "cell-index");
     const auto master = readCell(sensorNode / "cci-master");
     if(!cci || !master) return {};
@@ -185,8 +183,7 @@ std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNo
 
 // The controller of the gpios entry is the gpiochip labelled like the platform device of the phandle's node
 // <name>@<unit address> under /soc: "<unit address>.<name>"
-std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(const std::filesystem::path& sensorNode)
-{
+std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(const std::filesystem::path& sensorNode) {
     const auto index = readCell(sensorNode / "gpio-reset");
     if(!index) return std::nullopt;
     const auto phandle = readCell(sensorNode / "gpios", *index * 3);
@@ -201,12 +198,10 @@ std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(c
     return std::nullopt;
 }
 
-std::optional<uint32_t> DeviceTreeDiscovery::readCell(const std::filesystem::path& property, unsigned index)
-{
+std::optional<uint32_t> DeviceTreeDiscovery::readCell(const std::filesystem::path& property, unsigned index) {
     std::ifstream f(property, std::ios::binary);
     unsigned char c[4];
     if(!f.seekg(index * sizeof c) || !f.read(reinterpret_cast<char*>(c), sizeof c)) return std::nullopt;
     return uint32_t{c[0]} << 24 | uint32_t{c[1]} << 16 | uint32_t{c[2]} << 8 | uint32_t{c[3]};
 }
-
 }

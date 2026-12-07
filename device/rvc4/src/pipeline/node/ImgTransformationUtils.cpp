@@ -7,11 +7,8 @@
 namespace dai {
 namespace gate {
 
-ImgTransformation getCalibratedTransformation(const CalibrationHandler& calib,
-                                              CameraBoardSocket socket,
-                                              size_t sourceWidth,
-                                              size_t sourceHeight,
-                                              const std::shared_ptr<spdlog::logger>& logger) {
+ImgTransformation getCalibratedTransformation(
+    const CalibrationHandler& calib, CameraBoardSocket socket, size_t sourceWidth, size_t sourceHeight, const std::shared_ptr<spdlog::logger>& logger) {
     const auto intrinsics = matrix::vectorMatrixToMatrix3x3(calib.getCameraIntrinsics(socket, static_cast<int>(sourceWidth), static_cast<int>(sourceHeight)));
     CameraBoardSocket originSocket = CameraBoardSocket::AUTO;  // getExtrinsicsToOrigin always writes a real socket here or throws
     Extrinsics extrinsics(calib.getExtrinsicsToOrigin(socket, false, originSocket), originSocket, LengthUnit::CENTIMETER);
