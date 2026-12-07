@@ -2,6 +2,9 @@
 
 #include <pybind11/attr.h>
 #include <pybind11/gil.h>
+#ifdef __GLIBCXX__
+    #include <cxxabi.h>
+#endif
 #include <pybind11/stl/filesystem.h>
 
 #include "DeviceBindings.hpp"
@@ -94,6 +97,10 @@ static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destruct
     PyThreadState* state = PyEval_SaveThread();
     try {
         f();
+#ifdef __GLIBCXX__
+    } catch(abi::__forced_unwind&) {  // A Python task in f() hit pthread_exit during finalization: taking the GIL again would exit twice
+        throw;
+#endif
     } catch(...) {
         PyEval_RestoreThread(state);
         throw;
