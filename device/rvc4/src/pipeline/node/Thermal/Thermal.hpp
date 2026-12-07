@@ -39,9 +39,13 @@ class Thermal : public node::Thermal {
     std::unique_ptr<CameraSensor> cameraSensor;
     CameraBoardSocket socket{CameraBoardSocket::AUTO};
     std::string deviceId;
-    // transformation of the output frames, made for the size of the first frame
+    // transformation of the output frames, as in the Camera node; rebuilt when the frame size, the calibration (EEPROM ID)
+    // or the multi-device calibration changes
     ImgTransformation transformation;
     std::pair<int, int> transformationSize{0, 0};
+    uint32_t transformationEepromId{0};
+    uint32_t multiDeviceGeneration{0};
+    bool warnedForMultiDeviceMismatch{false};
     // timestamps of the last SDK frame, the same for both of its outputs
     struct Timestamps {
         uint64_t seq{UINT64_MAX};

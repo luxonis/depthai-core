@@ -3,7 +3,6 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <optional>
 #include <stdexcept>
@@ -13,6 +12,8 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "pipeline/MultiDeviceCalibrationStore.hpp"
+#include "pipeline/node/ImgTransformationUtils.hpp"
 #include "utilities/CameraDiscovery.hpp"
 #include "utilities/ClockOffset.hpp"
 #include "utilities/OSUtils.hpp"
@@ -81,44 +82,28 @@ void Thermal::buildStage3() {
 
 void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
     using namespace std::chrono;
-    if(transformationSize != std::make_pair(args.width, args.height)) {
-        transformation = ImgTransformation(args.width, args.height);
-        auto pipeline = getParentPipeline();
+    auto pipeline = getParentPipeline();
+    auto& multiDevice = MultiDeviceCalibrationStore::getInstance();
+    const auto eepromId = pipeline.getEepromId();
+    if(transformationSize != std::make_pair(args.width, args.height) || eepromId != transformationEepromId
+       || multiDevice.getGeneration() != multiDeviceGeneration) {
+        const auto snapshot = multiDevice.get();
+        ImgTransformation local(args.width, args.height);
         if(pipeline.isCalibrationDataAvailable()) {
             const auto calib = pipeline.getCalibrationData();
             if(calib.getEepromData().cameraData.count(socket) > 0) {
-                const auto intrinsics = calib.getCameraIntrinsics(socket, args.width, args.height);
-                std::array<std::array<float, 3>, 3> matrix{};
-                for(size_t i = 0; i < 3; i++)
-                    for(size_t j = 0; j < 3; j++) matrix[i][j] = intrinsics[i][j];
-                transformation =
-                    ImgTransformation(args.width, args.height, matrix, calib.getDistortionModel(socket), calib.getDistortionCoefficients(socket));
-                // Extrinsics to the camera with the lowest socket, as in the Camera node: Align needs them
-                const auto lowestSocket = calib.getCameraWithLowestId();
                 try {
-                    Extrinsics extrinsics(calib.getCameraExtrinsics(socket, lowestSocket, false, LengthUnit::CENTIMETER), lowestSocket, LengthUnit::CENTIMETER);
-                    try {
-                        const auto specTranslation = calib.getCameraTranslationVector(socket, lowestSocket, true, LengthUnit::CENTIMETER);
-                        extrinsics.specTranslation = {specTranslation[0], specTranslation[1], specTranslation[2]};
-                    } catch(const std::exception& e) {
-                        logger->debug(
-                            "Thermal node on socket {}: no spec translation to socket {}: {}", dai::toString(socket), dai::toString(lowestSocket), e.what());
-                    }
-                    transformation.setExtrinsics(extrinsics);
+                    local = getCalibratedTransformation(calib, socket, args.width, args.height, logger);
                 } catch(const std::exception& e) {
-                    logger->warn("Thermal node on socket {}: no extrinsics to socket {} in the calibration, so Align can't align its frames: {}",
-                                 dai::toString(socket),
-                                 dai::toString(lowestSocket),
-                                 e.what());
+                    logger->warn("Thermal node on socket {}: invalid calibration data, so Align can't align its frames: {}", dai::toString(socket), e.what());
                 }
             }
         }
-        if(!deviceId.empty()) {
-            auto extrinsics = transformation.getExtrinsics();
-            extrinsics.toDeviceId = deviceId;
-            transformation.setExtrinsics(extrinsics);
-        }
+        warnedForMultiDeviceMismatch = false;
+        transformation = prepareMultiDeviceTransformation(std::move(local), deviceId, snapshot.handler.get(), warnedForMultiDeviceMismatch, logger);
         transformationSize = {args.width, args.height};
+        transformationEepromId = eepromId;
+        multiDeviceGeneration = snapshot.generation;
     }
 
     // Timestamps as in the Camera node: QTimer -> device steady clock, synchronized host clock and system clock; once per

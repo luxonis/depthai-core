@@ -6,7 +6,6 @@
 #include "depthai/common/DepthUnit.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
-#include "depthai/utility/matrixOps.hpp"
 
 extern "C" {
 #include <fastcv/fastcv.h>
@@ -96,29 +95,7 @@ dai::ImgTransformation getCameraTransformation(const CalibrationHandler& calibHa
         sourceWidth = cameraFeatures.width;
         sourceHeight = cameraFeatures.height;
     }
-
-    const auto intrinsics =
-        matrix::vectorMatrixToMatrix3x3(calibHandler.getCameraIntrinsics(boardSocket, static_cast<int>(sourceWidth), static_cast<int>(sourceHeight)));
-
-    std::vector<float> distortionCoefficients = calibHandler.getDistortionCoefficients(boardSocket);
-    dai::CameraModel distortionModel = calibHandler.getDistortionModel(boardSocket);
-    dai::CameraBoardSocket originSocket = dai::CameraBoardSocket::AUTO;  // getExtrinsicsToOrigin always writes a real socket here or throws
-    const auto cameraToOrigin = calibHandler.getExtrinsicsToOrigin(boardSocket, false, originSocket);
-
-    dai::Extrinsics extrinsics(cameraToOrigin, originSocket, dai::LengthUnit::CENTIMETER);
-    try {
-        const auto specTranslation = calibHandler.getCameraTranslationVector(boardSocket, originSocket, true, dai::LengthUnit::CENTIMETER);
-        extrinsics.specTranslation = {specTranslation[0], specTranslation[1], specTranslation[2]};
-    } catch(const std::exception& e) {
-        logger->debug("No spec translation available for camera on socket {} to origin socket {}: {}",
-                      static_cast<int>(boardSocket),
-                      static_cast<int>(originSocket),
-                      e.what());
-    }
-
-    dai::ImgTransformation transformation(sourceWidth, sourceHeight, intrinsics, distortionModel, distortionCoefficients, extrinsics);
-
-    return transformation;
+    return getCalibratedTransformation(calibHandler, boardSocket, sourceWidth, sourceHeight, logger);
 }
 
 dai::ImgTransformation adjustTransformationSize(dai::ImgTransformation transformation,
