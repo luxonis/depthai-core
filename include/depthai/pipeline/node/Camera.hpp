@@ -101,6 +101,13 @@ class Camera : public NodeCRTP<Node, Camera, CameraProperties> {
      */
     Output frameEvent{*this, "frameEvent", Output::Type::MSender, {{DatatypeEnum::ImgFrame, false}}};
 
+    /**
+     * Outputs CameraRecoveryEvent messages: one for each event of the automatic recovery of this camera,
+     * for example when the camera stops sending frames, and when it recovers. A healthy camera sends none.
+     * Only cameras whose firmware supports stream recovery send events.
+     */
+    Output recoveryEvents{*this, "recoveryEvents", Output::Type::MSender, {{DatatypeEnum::CameraRecoveryEvent, false}}};
+
     // /**
     //  * Input for mocking 'isp' functionality.
     //  *

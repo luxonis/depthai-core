@@ -15,7 +15,7 @@ MonoCamera::MonoCamera(const std::shared_ptr<PipelineImpl>& par, int64_t nodeId,
     properties.fps = 30.0;
 
     setInputRefs({&inputControl});
-    setOutputRefs({&out, &raw, &frameEvent});
+    setOutputRefs({&out, &raw, &frameEvent, &recoveryEvents});
 }
 
 MonoCamera::Properties& MonoCamera::getProperties() {

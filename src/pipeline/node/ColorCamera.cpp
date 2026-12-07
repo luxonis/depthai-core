@@ -23,7 +23,7 @@ ColorCamera::ColorCamera(const std::shared_ptr<PipelineImpl>& par, int64_t nodeI
     properties.previewKeepAspectRatio = true;
 
     setInputRefs({&inputConfig, &inputControl});
-    setOutputRefs({&video, &preview, &still, &isp, &raw, &frameEvent});
+    setOutputRefs({&video, &preview, &still, &isp, &raw, &frameEvent, &recoveryEvents});
 }
 
 ColorCamera::Properties& ColorCamera::getProperties() {

@@ -23,7 +23,7 @@ Camera::Camera(const std::shared_ptr<PipelineImpl>& par, int64_t nodeId, std::un
     properties.previewKeepAspectRatio = true;
 
     setInputRefs({&inputConfig, &inputControl});
-    setOutputRefs({&video, &preview, &still, &isp, &raw, &frameEvent});
+    setOutputRefs({&video, &preview, &still, &isp, &raw, &frameEvent, &recoveryEvents});
 }
 
 Camera::Properties& Camera::getProperties() {

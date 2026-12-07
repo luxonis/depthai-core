@@ -28,6 +28,7 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/ObjectTrackerConfig.hpp"
+#include "depthai/pipeline/datatype/CameraRecoveryEvent.hpp"
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
@@ -56,6 +57,7 @@
 #include "depthai-shared/datatype/RawMessageGroup.hpp"
 #include "depthai-shared/datatype/RawNNData.hpp"
 #include "depthai-shared/datatype/RawObjectTrackerConfig.hpp"
+#include "depthai-shared/datatype/RawCameraRecoveryEvent.hpp"
 #include "depthai-shared/datatype/RawPointCloudConfig.hpp"
 #include "depthai-shared/datatype/RawPointCloudData.hpp"
 #include "depthai-shared/datatype/RawSpatialImgDetections.hpp"
@@ -237,6 +239,9 @@ std::shared_ptr<RawBuffer> StreamMessageParser::parseMessage(streamPacketDesc_t*
         case DatatypeEnum::ObjectTrackerConfig:
             return parseDatatype<RawObjectTrackerConfig>(metadataStart, serializedObjectSize, data);
             break;
+        case DatatypeEnum::CameraRecoveryEvent:
+            return parseDatatype<RawCameraRecoveryEvent>(metadataStart, serializedObjectSize, data);
+            break;
     }
 
     throw std::runtime_error(
@@ -347,6 +352,9 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessageToADatatype(streamPa
             break;
         case DatatypeEnum::ObjectTrackerConfig:
             return std::make_shared<ObjectTrackerConfig>(parseDatatype<RawObjectTrackerConfig>(metadataStart, serializedObjectSize, data));
+            break;
+        case DatatypeEnum::CameraRecoveryEvent:
+            return std::make_shared<CameraRecoveryEvent>(parseDatatype<RawCameraRecoveryEvent>(metadataStart, serializedObjectSize, data));
             break;
     }
 

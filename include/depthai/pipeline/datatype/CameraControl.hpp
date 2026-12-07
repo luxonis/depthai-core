@@ -109,6 +109,13 @@ class CameraControl : public Buffer {
      */
     CameraControl& setRecoveryEnabled(bool enable);
 
+    /**
+     * Ask the camera for its recovery journal. The camera answers on its recoveryEvents output with one
+     * CameraRecoveryEvent SUMMARY, then one HISTORY for each of its last 8 incidents, oldest first.
+     * The camera also writes the same information to the device log.
+     */
+    CameraControl& requestRecoveryStatus();
+
     // Focus
     /**
      * Set a command to specify autofocus mode. Default `CONTINUOUS_VIDEO`
