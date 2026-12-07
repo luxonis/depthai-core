@@ -59,6 +59,11 @@ CameraControl& CameraControl::setStrobeDisable() {
     cfg.strobeConfig.enable = false;
     return *this;
 }
+CameraControl& CameraControl::setRecoveryEnabled(bool enable) {
+    cfg.setCommand(RawCameraControl::Command::RECOVERY_ENABLE, enable);
+    cfg.setCommand(RawCameraControl::Command::RECOVERY_DISABLE, !enable);
+    return *this;
+}
 
 // Focus
 CameraControl& CameraControl::setAutoFocusMode(AutoFocusMode mode) {
