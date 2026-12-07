@@ -257,8 +257,8 @@ void RTABMapSLAM::run() {
                     const std::map<int, rtabmap::Transform>& optimizedPoses = pimplRtabmap->rtabmap.getLocalOptimizedPoses();
 
                     const rtabmap::Signature& node = stats.getLastSignatureData();
-                    // gridCellSize() is 0 when the occupancy grid is disabled, and LocalGridCache::add() aborts on it
-                    if(node.sensorData().gridCellSize() > 0.0f && optimizedPoses.find(node.id()) != optimizedPoses.end()) {
+                    const bool hasOccupancyGrid = node.sensorData().gridCellSize() > 0.0f;
+                    if(hasOccupancyGrid && optimizedPoses.find(node.id()) != optimizedPoses.end()) {
                         pimplRtabmap->localMaps->add(node.id(),
                                                      node.sensorData().gridGroundCellsRaw(),
                                                      node.sensorData().gridObstacleCellsRaw(),
