@@ -574,7 +574,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      py::gil_scoped_release release;
                      p.start();
                  }
-                 constexpr double timeoutSeconds = 0.1;
+                 static constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
                      callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
