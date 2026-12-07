@@ -185,7 +185,11 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification", "[Rectification][o
     }
 }
 
-TEST_CASE("RVC4 GPU, HW and CPU Rectification publish YUV422i input as BGR888i", "[Rectification][ondevice]") {
+TEST_CASE("RVC4 GPU, HW and CPU Rectification agree on color inputs", "[Rectification][ondevice]") {
+    // YUV422i comes out as BGR888i (setCvFrame cannot encode it); BGR888i and NV12 keep their type.
+    const auto [inputType, outputType] = GENERATE(std::make_pair(dai::ImgFrame::Type::YUV422i, dai::ImgFrame::Type::BGR888i),
+                                                  std::make_pair(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888i),
+                                                  std::make_pair(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV12));
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
     std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
@@ -202,10 +206,12 @@ TEST_CASE("RVC4 GPU, HW and CPU Rectification publish YUV422i input as BGR888i",
     }
     pipeline.start();
     std::vector<uint8_t> yuyv(640 * 400 * 2);
+    cv::Mat bgr(400, 640, CV_8UC3);
     for(int y = 0; y < 400; ++y)
         for(int x = 0; x < 640; ++x) {
             yuyv[(y * 640 + x) * 2] = static_cast<uint8_t>((x * 7 + y * 13) % 256);
             yuyv[(y * 640 + x) * 2 + 1] = static_cast<uint8_t>(x % 2 ? 150 : 100);
+            bgr.at<cv::Vec3b>(y, x) = {static_cast<uint8_t>((x * 7 + y * 13) % 256), static_cast<uint8_t>((x * 3) % 256), static_cast<uint8_t>((y * 5) % 256)};
         }
     const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 323}, {0, 800, 198}, {0, 0, 1}}};
     for(int side = 0; side < 2; ++side) {
@@ -213,20 +219,27 @@ TEST_CASE("RVC4 GPU, HW and CPU Rectification publish YUV422i input as BGR888i",
         transformation.setDistortionCoefficients({-0.25f, 0.08f, 0.001f, -0.001f, 0, 0, 0, 0});
         transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0.01f}, {0, 1, 0}, {-0.01f, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
         auto frame = std::make_shared<dai::ImgFrame>();
-        frame->setType(dai::ImgFrame::Type::YUV422i);
-        frame->setSize(640, 400);
-        frame->fb.stride = 640 * 2;
-        frame->setData(yuyv);
+        if(inputType == dai::ImgFrame::Type::YUV422i) {
+            frame->setType(dai::ImgFrame::Type::YUV422i);
+            frame->setSize(640, 400);
+            frame->fb.stride = 640 * 2;
+            frame->setData(yuyv);
+        } else {
+            frame->setCvFrame(bgr, inputType);
+        }
         frame->setTransformation(transformation);
         for(size_t node = 0; node < backends.size(); ++node) inputs[node * 2 + side]->send(frame);
     }
+    const auto bytes = [](const std::shared_ptr<dai::ImgFrame>& frame) {
+        return cv::Mat(1, static_cast<int>(frame->getData().size()), CV_8UC1, frame->getData().data());
+    };
     for(int side = 0; side < 2; ++side) {
         const auto cpu = receive(outputs[2 + side]);
-        REQUIRE(cpu->getType() == dai::ImgFrame::Type::BGR888i);
+        REQUIRE(cpu->getType() == outputType);
         for(const auto& other : {receive(outputs[side]), receive(outputs[4 + side])}) {
-            REQUIRE(other->getType() == dai::ImgFrame::Type::BGR888i);
-            REQUIRE(other->getData().size() == static_cast<size_t>(640 * 400 * 3));
-            REQUIRE(cv::norm(other->getCvFrame(), cpu->getCvFrame(), cv::NORM_INF) <= 1);
+            REQUIRE(other->getType() == outputType);
+            REQUIRE(other->getData().size() == cpu->getData().size());
+            REQUIRE(cv::norm(bytes(other), bytes(cpu), cv::NORM_INF) <= 1);
         }
     }
 }
