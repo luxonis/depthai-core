@@ -691,6 +691,38 @@ TEST_CASE("Setting camera intrinsics uses the same validation contract", "[setCa
         Catch::Matchers::ContainsSubstring("Invalid Intrinsic Matrix"));
 }
 
+TEST_CASE("Setting camera intrinsics stores the full uint16_t resolution range", "[setCameraIntrinsics]") {
+    const std::vector<std::vector<float>> intrinsics = {{1000.0f, 0.0f, 960.0f}, {0.0f, 1000.0f, 540.0f}, {0.0f, 0.0f, 1.0f}};
+    const int maxDimension = std::numeric_limits<uint16_t>::max();
+    CalibrationHandler handler;
+
+    // New camera entry
+    handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, maxDimension, 1);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == maxDimension);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == 1);
+
+    // Existing camera entry
+    handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, 1, maxDimension);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == 1);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == maxDimension);
+}
+
+TEST_CASE("Distortion coefficients are padded with zeros to 14", "[setDistortionCoefficients][getDistortionCoefficients]") {
+    auto handler = loadValidHandler();
+
+    handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f});
+    const std::vector<float> expected = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    REQUIRE(handler.getDistortionCoefficients(CameraBoardSocket::CAM_A) == expected);
+
+    // The fisheye getter reads the first 4 coefficients, so fewer must not read out of bounds
+    handler.setCameraType(CameraBoardSocket::CAM_A, CameraModel::Fisheye);
+    handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, {0.1f});
+    REQUIRE(handler.getDistortionCoefficients(CameraBoardSocket::CAM_A) == std::vector<float>{0.1f, 0.0f, 0.0f, 0.0f});
+
+    REQUIRE_THROWS_WITH(handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, std::vector<float>(15, 0.0f)),
+                        Catch::Matchers::ContainsSubstring("Too many distortion coefficients"));
+}
+
 TEST_CASE("Invalid camera ID throws", "[getCameraIntrinsics]") {
     auto handler = loadInvalidHandler();
     REQUIRE_THROWS_AS(handler.getCameraIntrinsics(CameraBoardSocket::CAM_E, 1280, 800), std::runtime_error);
