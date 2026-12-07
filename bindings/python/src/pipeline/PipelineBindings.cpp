@@ -89,6 +89,18 @@ static void stopStartedPipelines() {
     }
 }
 
+template <typename F>
+static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destructor is noexcept
+    PyThreadState* state = PyEval_SaveThread();
+    try {
+        f();
+    } catch(...) {
+        PyEval_RestoreThread(state);
+        throw;
+    }
+    PyEval_RestoreThread(state);  // During finalization, CPython < 3.14 pthread_exits here; pybind11 rethrows the forced unwind
+}
+
 static std::string pyQualifiedTypeName(py::handle type) {
     const auto attrAsString = [&](const char* name, const char* fallback) {
         return static_cast<std::string>(py::str(py::getattr(type, name, py::str(fallback))));
@@ -553,11 +565,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  trackStartedPipeline(p);
                  p.start();
              })
-        .def("wait",
-             [](Pipeline& p) {
-                 py::gil_scoped_release release;
-                 p.wait();
-             })
+        .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
@@ -568,10 +576,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  }
                  constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
-                     {
-                         py::gil_scoped_release release;
-                         p.processTasks(false, timeoutSeconds);
-                     }
+                     callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
                  p.stop();
