@@ -1,11 +1,11 @@
 #pragma once
 
 #include <opencv2/core.hpp>
-#include <opencv2/stitching/detail/blenders.hpp>
-#include <opencv2/stitching/detail/exposure_compensate.hpp>
 #include <opencv2/stitching/detail/motion_estimators.hpp>
+#include <optional>
 #include <vector>
 
+#include "FixedBlender.hpp"
 #include "depthai/pipeline/node/Stitching.hpp"
 
 namespace dai {
@@ -13,15 +13,16 @@ namespace utilities {
 
 using node::Stitching;
 
-/**
- * Composes a panorama whose registered camera geometry does not change.
- *
- * Projection maps and image regions are prepared once and reused. The compositor can either perform the full seam,
- * exposure, and blending pipeline or directly copy warped inputs into the panorama.
- */
 class FixedPanoramaCompositor {
    public:
     enum class Composition { BLENDED, DIRECT };
+
+    struct Ground {                 // Plane out to wallDistance from the eye, a vertical wall beyond; panorama frame, centimeters
+        cv::Vec3d point;            ///< A point on the ground
+        cv::Vec3d up;               ///< Unit normal of the ground, on the side of the cameras
+        double wallDistance = 0.0;  ///< Horizontal distance from the eye to the wall, beyond every camera
+        cv::Vec3d eye;              ///< Center the panorama is seen from
+    };
 
     struct Config {
         CameraModel cameraModel = CameraModel::Equirectangular;
@@ -29,27 +30,25 @@ class FixedPanoramaCompositor {
         double compositingResolution = -1.0;
         double seamEstimationResolution = 0.1;
         Composition composition = Composition::BLENDED;
+        std::optional<Ground> ground;  // Projects onto the ground using the camera centers; without it they share one center
     };
 
     void setConfig(const Config& config);
     void reset();
     bool isPrepared() const;
 
-    /** Build all fixed composition state from a registered OpenCV camera model and one image group. */
+    static cv::Rect groundRoi(CameraModel model, double scale, const Ground& ground, const cv::detail::CameraParams& camera, const cv::Size& imageSize);
+
     void prepare(const std::vector<cv::Mat>& images, const std::vector<cv::detail::CameraParams>& cameras, double registrationScale);
 
-    /** Compose images using only the state built by prepare(). */
     cv::Mat compose(const std::vector<cv::Mat>& images);
 
     cv::Size getCanvasSize() const;
 
-    /** Region of the warper's coordinate system the panorama covers; its top-left corner is the panorama's pixel (0, 0). */
-    cv::Rect getCanvas() const;
+    cv::Rect getCanvas() const;  // In warper coordinates; its top-left is panorama pixel (0, 0)
 
-    /** Scale of the rotation warper the panorama is rendered with, i.e. the radius of the projection surface in pixels. */
-    double getWarperScale() const;
+    double getWarperScale() const;  // Radius of the projection surface in pixels
 
-    /** Visibility of one source in panorama coordinates, using the cached seam masks or direct copying order. */
     cv::Mat getSourceMask(size_t sourceIndex) const;
 
    private:
@@ -57,14 +56,10 @@ class FixedPanoramaCompositor {
         cv::Size inputSize;
         cv::Size composeInputSize;
         cv::Rect roi;
-        cv::Mat map1;
-        cv::Mat map2;
-        cv::Mat mask;
         cv::Mat seamMask;
     };
 
-    std::vector<cv::Mat> warp(const std::vector<cv::Mat>& images) const;
-    void prepareCompositing(const std::vector<cv::Mat>& warped);
+    std::vector<cv::Mat> composeInputs(const std::vector<cv::Mat>& images) const;
 
     Config config;
     bool prepared = false;
@@ -72,8 +67,7 @@ class FixedPanoramaCompositor {
     double warperScale = 0.0;
     cv::Rect canvas;
     std::vector<Source> sources;
-    cv::Ptr<cv::detail::ExposureCompensator> compensator;
-    cv::Ptr<cv::detail::Blender> blender;
+    FixedBlender blender;
 };
 
 }  // namespace utilities

@@ -28,12 +28,11 @@
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "depthai/pipeline/datatype/Tracklets.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
+#include "depthai/utility/ImageAlignDepth.hpp"
 #include "depthai/utility/matrixOps.hpp"
-#include "hexagon/ImageAlignDsp/shared/ImageAlignDspConfig.h"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #include "utilities/ImageRemap.hpp"
-#include "vendor/DeviceError.hpp"
-#include "vendor/dai_device_dsp.h"
 
 namespace dai {
 namespace gate {
@@ -302,7 +301,6 @@ std::pair<bool, std::string> Align::allocatePools(int width, int height, int ali
     uint32_t outFrameSize = roundf(alignWidth * alignHeight * bpp);
     if(allocated && allocatedIntermediateFrameSize == frameSize && allocatedOutputFrameSize == outFrameSize) return {true, ""};
 
-    up_plgPoolAlign = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
     up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
     up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(poolFrames, outFrameSize);
 
@@ -355,7 +353,7 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
 
     const float translationNorm =
         std::sqrt(translationVec[0] * translationVec[0] + translationVec[1] * translationVec[1] + translationVec[2] * translationVec[2]);
-    const bool degenerateStereoTransform = translationNorm <= 1e-6f;
+    degenerateStereoTransform = translationNorm <= 1e-6f;
     const std::array<std::array<float, 3>, 3> identityRotation = {{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
     const bool rotationOnlyDegenerateTransform = degenerateStereoTransform && !matrix::mateq(inputToAlignRotation, identityRotation, 1e-4f);
 
@@ -392,7 +390,6 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     cv_newR.copyTo(cv_combinedExtrinsics(cv::Rect(0, 0, 3, 3)));
     cv_newT.copyTo(cv_combinedExtrinsics(cv::Rect(3, 0, 1, 3)));
 
-    // Rotate the depth to the RGB frame
     cv::Mat cv_R_back;
     if(rotationOnlyDegenerateTransform) {
         cv_R_back = cv_R.clone();
@@ -411,15 +408,20 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     auto cv_targetCamMatrix = cv_M1.clone();
     cv_targetCamMatrix.at<float>(0, 2) -= bounds.x;
     cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
-    // Shift the rectified projection, not the source-image coordinates in
-    // map_x_1. Rectified X/Y can correspond to both source axes after rotation.
-    auto shiftedProjection = cv_targetCamMatrix.clone();
-    if(staticDepthPlane != 0) {
-        // Preserve subpixel translation; rounding here is magnified at the output resolution.
+    auto shiftedProjection = cv_targetCamMatrix.clone();  // Shift the projection, not map_x_1: after rotation rectified X/Y can map to both source axes
+    if(staticDepthPlane != 0) {                           // No rounding: it is magnified at the output resolution
         shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / staticDepthPlane;
         shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / staticDepthPlane;
     }
     cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+
+    if(inputFrameType == ImgFrame::Type::RAW16) {
+        auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, cv_meshSize, cv_R, cv_M2, cv_T, {outputWidth, outputHeight});
+        rectifiedRayZ = std::move(tables.rectifiedRayZ);
+        alignedDepthScales = std::move(tables.alignedDepthScales);
+        alignedDepthOffset = tables.alignedDepthOffset;
+        detail::fillDepthShiftLut(depthShiftLut, depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0]);
+    }
 
     cv_meshSize = cv::Size(outputWidth, outputHeight);
 
@@ -437,28 +439,13 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     logger->debug("combinedExtrinsics = {}", matToString(cv_combinedExtrinsics));
     logger->debug("R_back = {}", matToString(cv_R_back));
 
+    depthCachesDirty = true;
     calibrationSet = true;
-}
-
-void Align::buildStage1() {
-    // This warms up the dsp so it works afterwards when called.
-    // Without this it fails in some cases with:
-    // Remote_session_control failed
-    // as it has some race conditions with some unknown stuff.
-    // Main suspects are the hardware accelerator and fastCV. fastCV and the accelerator already had a race condition,
-    // where fastCV had to be configured before the accelerator or the accelerator init would fail.
-    //
-    // THEORY:
-    // As the accelerator init also uses CDSP this is probably the same s**t.
-    // fastCV maybe reconfigures / overrides some global CDSP state
-    // and that doesn't play nice with other CDSP stuff.
-    dai::device::openDspSession(dai_device_dsp_open_align, "dai_device_dsp_open_align");
 }
 
 std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputImg, const cv::Scalar borderColor, const cv::InterpolationFlags interpolation) {
     using namespace std::chrono;
 
-    // check maps are not empty
     if(map_x_1.empty() || map_y_1.empty()) {
         throw std::runtime_error("Maps for remap are empty, cannot align image!");
     }
@@ -479,87 +466,52 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         t1 = steady_clock::now();
     }
 
-    auto depthImgRectified = up_plgWarpPool1->get();
-    depthImgRectified->setWidth(map_x_1.cols);
-    depthImgRectified->setHeight(map_x_1.rows);
-    depthImgRectified->setType(frameType);
-    depthImgRectified->fb.stride = depthImgRectified->fb.width * depthImgRectified->getBytesPerPixel();
-
-    depthImgRectified->setBufferMetadataFrom(inputImg);
-    depthImgRectified->setInstanceNum(inputImg->getInstanceNum());
-
-    depthImgRectified->fb.p1Offset = 0;
-    depthImgRectified->fb.p2Offset = depthImgRectified->fb.stride * depthImgRectified->getHeight();
-    depthImgRectified->fb.p3Offset = inputIsPlanarRgb ? 2 * depthImgRectified->fb.p2Offset : depthImgRectified->fb.p2Offset;
-    if(frameType == ImgFrame::Type::YUV420p) {
-        depthImgRectified->fb.p3Offset += (depthImgRectified->getStride() / 2) * (depthImgRectified->getHeight() / 2);
-    }
-
-    auto depthImgRectifiedFrame = depthImgRectified->getFrame();
-
-    // TODO (aljazkonec): Move the remap to GPU for depth
-    if(frameType == ImgFrame::Type::NV12 || frameType == ImgFrame::Type::YUV420p) {
-        remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1, interpolation);
-    } else if(inputIsPlanarRgb) {
-        remapPlanarRgb(inputImg, depthImgRectified, map_x_1, map_y_1, interpolation, borderColor);
+    const bool fusedDepth = inputIsDepth && staticDepthPlane == 0 && !degenerateStereoTransform;
+    std::shared_ptr<ImgFrame> warp2Input;
+    if(fusedDepth) {
+        auto inputFrame = frameForRemap(*inputImg);
+        if(depthCachesDirty || cachedInputStride != inputFrame.step1()) {
+            rectifiedOffsets = detail::nearestDepthOffsets(map_x_1, map_y_1, inputFrame.size(), inputFrame.step1());
+            alignedOffsets = detail::nearestDepthOffsets(map_x_2, map_y_2, map_x_1.size(), map_x_1.cols);
+            cachedInputStride = inputFrame.step1();
+            depthCachesDirty = false;
+        }
+        detail::remapAndShiftDepth(
+            inputFrame, shiftedDepth, map_x_1.size(), rectifiedOffsets, depthShiftLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ, cpuExecutor);
     } else {
-        cv::remap(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation, cv::BORDER_CONSTANT, borderColor);
-    }
+        auto depthImgRectified = up_plgWarpPool1->get();
+        depthImgRectified->setWidth(map_x_1.cols);
+        depthImgRectified->setHeight(map_x_1.rows);
+        depthImgRectified->setType(frameType);
+        depthImgRectified->fb.stride = depthImgRectified->fb.width * depthImgRectified->getBytesPerPixel();
 
-    if(PRINT_DEBUG) {
-        t2 = steady_clock::now();
-        auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-        logger->warn("Align step1 took '{}' ms.", elapsed);
-        t1 = steady_clock::now();
-    }
+        depthImgRectified->setBufferMetadataFrom(inputImg);
+        depthImgRectified->setInstanceNum(inputImg->getInstanceNum());
 
-    auto shiftedOutput = up_plgPoolAlign->get();
-
-    if(PRINT_DEBUG) {
-        t1 = steady_clock::now();
-    }
-
-    auto warp2Input = depthImgRectified;
-    if(inputIsDepth && staticDepthPlane == 0) {
-        if(!dspOpened || !dspConfigData) {
-            throw std::logic_error("Align DSP must be initialized before aligning depth frames");
+        depthImgRectified->fb.p1Offset = 0;
+        depthImgRectified->fb.p2Offset = depthImgRectified->fb.stride * depthImgRectified->getHeight();
+        depthImgRectified->fb.p3Offset = inputIsPlanarRgb ? 2 * depthImgRectified->fb.p2Offset : depthImgRectified->fb.p2Offset;
+        if(frameType == ImgFrame::Type::YUV420p) {
+            depthImgRectified->fb.p3Offset += (depthImgRectified->getStride() / 2) * (depthImgRectified->getHeight() / 2);
         }
 
-        shiftedOutput->setBufferMetadataFrom(inputImg);
-        shiftedOutput->setWidth(map_x_1.cols);
-        shiftedOutput->setHeight(map_x_1.rows);
-        shiftedOutput->setType(frameType);
-        shiftedOutput->fb.stride = shiftedOutput->fb.width * shiftedOutput->getBytesPerPixel();
-        shiftedOutput->fb.p1Offset = 0;
-        shiftedOutput->fb.p2Offset = shiftedOutput->fb.stride * shiftedOutput->getHeight();
-        shiftedOutput->fb.p3Offset = shiftedOutput->fb.p2Offset;
+        auto depthImgRectifiedFrame = depthImgRectified->getFrame();
 
-        std::shared_ptr<AcceleratorMemory> inDepthImgRectified = AcceleratorMemory::convert(depthImgRectified->data);
-        std::shared_ptr<AcceleratorMemory> outShiftedOutput = AcceleratorMemory::convert(shiftedOutput->data);
-
-        auto startDSP = high_resolution_clock::now();
-        auto& config = *reinterpret_cast<ImageAlignDspConfig*>(dspConfigData->data());
-        config.depthSourceIntrinsics = depthSourceIntrinsics;
-        config.alignSourceIntrinsics = alignSourceIntrinsics;
-        config.depthToAlignExtrinsics = depthToAlignExtrinsics;
-        config.width = shiftedOutput->fb.width;
-        config.height = shiftedOutput->fb.height;
-        config.stride = shiftedOutput->fb.stride;
-        config.bpp = shiftedOutput->getBytesPerPixel();
-
-        const dai_device_buf dspIn0 = dai::device::toDeviceBuf(*inDepthImgRectified), dspConfig = dai::device::toDeviceBuf(*dspConfigData),
-                             dspOut = dai::device::toDeviceBuf(*outShiftedOutput);
-        int nErr = dai_device_dsp_shift_depth(&dspIn0, &dspConfig, &dspOut);
-        if(nErr != 0) {
-            logger->error("alignDepthImg failed with code {}", nErr);
+        if(frameType == ImgFrame::Type::NV12 || frameType == ImgFrame::Type::YUV420p) {
+            remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1, interpolation);
+        } else if(inputIsPlanarRgb) {
+            remapPlanarRgb(inputImg, depthImgRectified, map_x_1, map_y_1, interpolation, borderColor);
+        } else {
+            cv::remap(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation, cv::BORDER_CONSTANT, borderColor);
         }
 
-        shiftedOutput->data = AcceleratorMemory::convert(outShiftedOutput);
-        auto stopDSP = high_resolution_clock::now();
-        auto durationDSP = duration_cast<microseconds>(stopDSP - startDSP);
-        logger->debug("DSP time: {} ms", durationDSP.count() / 1000.0f);
-
-        warp2Input = shiftedOutput;
+        if(PRINT_DEBUG) {
+            t2 = steady_clock::now();
+            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
+            logger->warn("Align step1 took '{}' ms.", elapsed);
+            t1 = steady_clock::now();
+        }
+        warp2Input = depthImgRectified;
     }
 
     if(PRINT_DEBUG) {
@@ -573,8 +525,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         t1 = steady_clock::now();
     }
 
-    // Warp 2
-
     if(PRINT_DEBUG) {
         t2 = steady_clock::now();
         auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
@@ -584,18 +534,15 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
 
     auto alignedImg = up_plgWarpPool2->get();
 
-    // Copy timing and identity fields.
     alignedImg->setBufferMetadataFrom(inputImg);
     alignedImg->setInstanceNum(inputImg->getInstanceNum());
 
-    // Set the new frame layout explicitly
     const auto [alignedWidth, alignedHeight] = alignOutputSize();
     alignedImg->setWidth(alignedWidth);
     alignedImg->setHeight(alignedHeight);
     alignedImg->setType(frameType);
     alignedImg->fb.stride = alignedImg->getWidth() * alignedImg->getBytesPerPixel();
 
-    // Reset/recompute plane offsets for the new layout
     alignedImg->fb.p1Offset = 0;
     alignedImg->fb.p2Offset = alignedImg->fb.stride * alignedImg->getHeight();
     alignedImg->fb.p3Offset = inputIsPlanarRgb ? 2 * alignedImg->fb.p2Offset : alignedImg->fb.p2Offset;
@@ -603,10 +550,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         alignedImg->fb.p3Offset += (alignedImg->getStride() / 2) * (alignedImg->getHeight() / 2);
     }
 
-    // Geometry belongs to the target coordinate system; capture identity above
-    // remains with the source. setSourceSize resets the transformation, so set
-    // it before restoring the target calibration and output geometry.
-    const auto [targetSourceWidth, targetSourceHeight] = currentAlignToTransformation.getSourceSize();
+    const auto [targetSourceWidth, targetSourceHeight] = currentAlignToTransformation.getSourceSize();  // setSourceSize resets the transformation: set it first
     alignedImg->setSourceSize(targetSourceWidth, targetSourceHeight);
     alignedImg->setTransformation(this->currentAlignToTransformation);
     alignedImg->transformation.setSize(alignedWidth, alignedHeight);
@@ -615,9 +559,9 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
 
     auto alignedImgFrame = alignedImg->getFrame();
 
-    // TODO (aljazkonec): Move this warp to the GPU, as for Warp 1 above. The maps are static between calibration changes,
-    // thus the GPU mesh buffers can stay allocated and only the source and destination frames change for each frame.
-    if(frameType == ImgFrame::Type::NV12 || frameType == ImgFrame::Type::YUV420p) {
+    if(fusedDepth) {
+        detail::remapAndConvertDepth(shiftedDepth, alignedImgFrame, alignedOffsets, alignedDepthScales, alignedDepthOffset, cpuExecutor);
+    } else if(frameType == ImgFrame::Type::NV12 || frameType == ImgFrame::Type::YUV420p) {
         remapFrame(*warp2Input, *alignedImg, map_x_2, map_y_2, interpolation);
     } else if(inputIsPlanarRgb) {
         remapPlanarRgb(warp2Input, alignedImg, map_x_2, map_y_2, interpolation, borderColor);
@@ -631,6 +575,9 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         logger->warn("Align step3 took '{}' ms.", elapsed);
     }
 
+    if(inputIsDepth && !fusedDepth) {
+        impl::imageAlignConvertDepth(alignedImgFrame.data, alignedWidth, alignedHeight, alignedImgFrame.step, alignedDepthScales.data(), alignedDepthOffset);
+    }
     return alignedImg;
 }
 
@@ -712,8 +659,7 @@ std::shared_ptr<Buffer> Align::alignInputMsg(const std::shared_ptr<Buffer>& inpu
                 default:
                     throw std::invalid_argument("Unsupported Align interpolation");
             }
-            // Do not mix depth values across discontinuities.
-            if(imgFrameInput->getType() == ImgFrame::Type::RAW16) interpolation = cv::INTER_NEAREST;
+            if(imgFrameInput->getType() == ImgFrame::Type::RAW16) interpolation = cv::INTER_NEAREST;  // Do not mix depth values across discontinuities
             auto alignedImg = alignImgFrame(imgFrameInput, cv::Scalar(0, 0, 0), interpolation);
             alignedImg->setBufferMetadataFrom(imgFrameInput);
             alignedImg->setInstanceNum(imgFrameInput->getInstanceNum());
@@ -723,9 +669,8 @@ std::shared_ptr<Buffer> Align::alignInputMsg(const std::shared_ptr<Buffer>& inpu
         }
         case DatatypeEnum::ImgDetections: {
             std::shared_ptr<ImgDetections> imgDetectionsInput = std::dynamic_pointer_cast<ImgDetections>(inputMsg);
-            std::optional<ImgFrame> segMask = imgDetectionsInput->getSegmentationMask();
+            std::optional<ImgFrame> segMask = imgDetectionsInput->getSegmentationMask();  // With a mask, detections must use the mask's undistorted frame
 
-            // With a mask the detections have to share the undistorted frame of the mask pixels, otherwise the two would not overlap.
             const ImgTransformation& detectionsTransform = segMask ? undistortedTransform : this->currentAlignToTransformation;
             auto alignedImg = std::make_shared<ImgDetections>(imgDetectionsInput->transformTo(detectionsTransform));
 
@@ -815,18 +760,21 @@ void Align::refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared
 
 void Align::setupRemappingParameters(std::shared_ptr<Buffer>& inputMsg) {
     auto frameForWarp = extractFrameForWarp(inputMsg);
+    if(!frameForWarp) return;  // calibrationSet stays false, so the next frame rebuilds the maps from the stored transforms.
 
-    if(frameForWarp) {
-        this->inputFrameType = frameForWarp->getType();
-        updateMaps();
+    if(mapsBuilt) {
+        logger->info("Input or alignTo transformation, frame type or static depth plane changed, updating rectification maps.");
+    }
+    this->inputFrameType = frameForWarp->getType();
+    updateMaps();
 
-        auto [success, msg] = allocatePools(
-            map_x_1.cols, map_x_1.rows, currentAlignToTransformation.getSize().first, currentAlignToTransformation.getSize().second, inputFrameType);
-        if(!success) {
-            throw std::runtime_error(msg);
-        }
+    auto [success, msg] =
+        allocatePools(map_x_1.cols, map_x_1.rows, currentAlignToTransformation.getSize().first, currentAlignToTransformation.getSize().second, inputFrameType);
+    if(!success) {
+        throw std::runtime_error(msg);
     }
 
+    mapsBuilt = true;
     calibrationSet = true;
 }
 
@@ -834,9 +782,6 @@ void Align::run() {
     auto firstInput = input.get<Buffer>();
     auto firstAlignTo = inputAlignTo.get<Buffer>();
     std::shared_ptr<Buffer> alignToMsg = firstAlignTo;
-    dai::device::openDspSession(dai_device_dsp_open_align, "dai_device_dsp_open_align");
-    dspOpened = true;
-    dspConfigData = AcceleratorMemory::create(sizeof(ImageAlignDspConfig));
 
     staticDepthPlane = properties.initialConfig.staticDepthPlane;
 
@@ -891,9 +836,6 @@ void Align::run() {
             passthroughInput.send(inputMsg);
         }
     }
-
-    dspConfigData.reset();
-    dspOpened = false;
 }
 
 }  // namespace gate

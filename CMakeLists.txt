@@ -86,7 +86,7 @@ else()
 endif()
 
 # Create depthai project
-project(depthai VERSION "3.12.1" LANGUAGES CXX C)
+project(depthai VERSION "3.13.0" LANGUAGES CXX C)
 set(DEPTHAI_PRE_RELEASE_TYPE "") # Valid options are "alpha", "beta", "rc", ""
 set(DEPTHAI_PRE_RELEASE_VERSION "0") # Valid options are "0", "1", "2", ...
 
@@ -380,8 +380,6 @@ set(TARGET_CORE_SOURCES
     src/pipeline/utilities/SpatialLocationCalculator/SpatialUtils.cpp
     src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
     src/pipeline/utilities/SegmentationParser/SegmentationParserUtils.cpp
-    src/pipeline/node/test/MyProducer.cpp
-    src/pipeline/node/test/MyConsumer.cpp
     src/pipeline/node/UVC.cpp
     src/pipeline/node/internal/XLinkInHost.cpp
     src/pipeline/node/internal/XLinkOutHost.cpp
@@ -595,6 +593,7 @@ set(TARGET_OPENCV_SOURCES
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
         src/pipeline/utilities/Stitching/Stitching.cpp
+        src/pipeline/utilities/Stitching/FixedBlender.cpp
         src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
     )
@@ -1626,7 +1625,8 @@ endif()
 # Documentation
 ########################
 if (DEPTHAI_BUILD_DOCS)
-    add_subdirectory(docs)
+    include(DepthaiDoxygen)
+    DepthaiDoxygen()
 endif()
 
 ########################
@@ -1657,6 +1657,23 @@ configure_file(
     "${CMAKE_CURRENT_LIST_DIR}/cmake/version.hpp.in"
     "${DEPTHAI_VERSION_HEADER}"
 )
+
+# The public compile definitions of depthai::core as a header, for consumers that do not use CMake
+set(DEPTHAI_DEFINITIONS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/include/depthai/build/definitions.hpp")
+get_target_property(_public_definitions ${TARGET_CORE_NAME} INTERFACE_COMPILE_DEFINITIONS)
+set(DEPTHAI_PUBLIC_DEFINITIONS "")
+foreach(_definition IN LISTS _public_definitions)
+    if(_definition MATCHES "^([A-Za-z_][A-Za-z0-9_]*)(=(.*))?$")
+        set(_value "1")
+        if(CMAKE_MATCH_2)
+            set(_value "${CMAKE_MATCH_3}")
+        endif()
+        string(APPEND DEPTHAI_PUBLIC_DEFINITIONS "#ifndef ${CMAKE_MATCH_1}\n    #define ${CMAKE_MATCH_1} ${_value}\n#endif\n")
+    elseif(_definition)
+        message(STATUS "Public compile definition '${_definition}' is not in ${DEPTHAI_DEFINITIONS_HEADER}")
+    endif()
+endforeach()
+configure_file("${CMAKE_CURRENT_LIST_DIR}/cmake/definitions.hpp.in" "${DEPTHAI_DEFINITIONS_HEADER}" @ONLY)
 
 ########################
 # Export and install
@@ -1723,7 +1740,7 @@ if(DEPTHAI_INSTALL)
 
     # Install depthai public headers
     install(DIRECTORY include/depthai DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-    install(FILES "${DEPTHAI_VERSION_HEADER}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/depthai/build")
+    install(FILES "${DEPTHAI_VERSION_HEADER}" "${DEPTHAI_DEFINITIONS_HEADER}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/depthai/build")
     # Install license and notices
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/${PROJECT_NAME}")
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/notices/" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/${PROJECT_NAME}/notices")
