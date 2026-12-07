@@ -372,6 +372,9 @@ if(DEPTHAI_DEVICE_SEEK_SDK AND NOT _seek_available)
 endif()
 message(STATUS "Seek Thermal SDK library: ${DEPTHAI_DEVICE_SEEK_SDK}")
 unset(_seek_available)
+if(NOT DEPTHAI_DEVICE_SEEK_SDK)
+    set_source_files_properties(src/camera/SeekEagle.cpp PROPERTIES COMPILE_DEFINITIONS DEPTHAI_DEVICE_SEEK_SDK_STUB)
+endif()
 
 # Add dependencies
 find_package(Eigen3 CONFIG REQUIRED)

@@ -43,6 +43,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -106,7 +107,6 @@ constexpr auto kCalibrationLogInterval = std::chrono::seconds(60);
 // Real hardware: the cam-sensor node of the Eagle's slot (cell-index = the socket's "csi") names its CCI master and reset
 // line, e.g. on the DEV-KIT R2 CSI-0: adapter cam-cci2-m1 and TLMM GPIO116, CSI-4: cam-cci1-m1 and TLMM GPIO120
 constexpr const char* kDeviceTreeSoc = "/proc/device-tree/soc";
-constexpr const char* kI2cFallback = "/dev/i2c-10";
 constexpr unsigned long kResetIoctl = _IOW('s', 0x01, uint32_t);  // seekfpa SEFPA_IOCTL_SET_RESET_GPIO
 constexpr const char* kSeekHome = "/home/root";                   // persistent calibration cache in $HOME/.seekthermal
 constexpr const char* kDacSweepFile = "/tmp/dac-sweep.bin";
@@ -181,7 +181,8 @@ struct State {
     void* manager{nullptr};
     bool loaded{false};
     bool failed{false};
-    std::string i2cDevice{kI2cFallback};
+    std::string failure;  // why the SDK could not be loaded
+    std::string i2cDevice;  // the slot's I2C adapter, from the device tree
     std::vector<MediaEntity> entities;  // built once before the SDK is loaded, never changed afterwards
     std::string resetChipLabel;         // reset line of the slot: gpiochip label and line, from the device tree
     unsigned resetGpio{0};
@@ -1500,7 +1501,7 @@ std::filesystem::path findSensorNode(int csi) {
     return {};
 }
 
-// I2C adapter of the slot's CCI master: cam-cci<cell-index of the CCI node>-m<cci-master>
+// I2C adapter of the slot's CCI master: cam-cci<cell-index of the CCI node>-m<cci-master>, empty if none
 std::string findI2cDevice(const std::filesystem::path& node) {
     const auto cci = dtCell(node.parent_path() / "cell-index");
     const auto master = dtCell(node / "cci-master");
@@ -1511,7 +1512,7 @@ std::string findI2cDevice(const std::filesystem::path& node) {
         std::string name;
         if(!adapter.empty() && std::getline(f, name) && name == adapter) return "/dev/" + e.path().filename().string();
     }
-    return kI2cFallback;
+    return {};
 }
 
 // Reset line of the slot: the gpios entry <phandle line flags> that gpio-reset points to. Its controller is the gpiochip
@@ -1627,17 +1628,23 @@ const std::vector<std::pair<const char*, void*>>& hooks(int eagle) {
 
 bool load() {
     auto& s = st();
+    const auto failed = [&s](std::string why) {
+        s.failure = std::move(why);
+        return false;
+    };
     std::error_code ec;
     const auto dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / kPackageSubdir;
     s.csiPhy = findCsiPhy(s.socket);
+    if(s.csiPhy < 0) return failed(fmt::format("socket {} is not in the camera configuration", s.socket));
     const auto node = findSensorNode(s.csiPhy);
+    if(node.empty()) return failed(fmt::format("no sensor node for CSI {} in the device tree", s.csiPhy));
     s.i2cDevice = findI2cDevice(node);
+    if(s.i2cDevice.empty()) return failed(fmt::format("no I2C adapter for the CCI master of {}", node.string()));
+    if(!findResetGpio(node, s.resetChipLabel, s.resetGpio)) return failed(fmt::format("no reset line for CSI {} in the device tree", s.csiPhy));
     s.entities = makeMediaGraph(s.i2cDevice);
-    if(!findResetGpio(node, s.resetChipLabel, s.resetGpio)) s.logger->error("Seek Eagle: no reset line for CSI {} in the device tree", s.csiPhy);
     for(const char* stub : kStubLibs) {
         if(dlopen((dir / stub).c_str(), RTLD_NOW | RTLD_GLOBAL) == nullptr) {
-            s.logger->error("Seek Eagle: cannot load {}: {}", (dir / stub).string(), dlerror());
-            return false;
+            return failed(fmt::format("cannot load {}: {}", (dir / stub).string(), dlerror()));
         }
     }
     auto lib = dir / kSdkLib;
@@ -1645,20 +1652,17 @@ bool load() {
         const auto copy = dir / (std::string(kSdkLib) + "." + std::to_string(tEagle));
         std::filesystem::copy_file(lib, copy, std::filesystem::copy_options::overwrite_existing, ec);
         if(ec) {
-            s.logger->error("Seek Eagle: cannot copy the Seek SDK to {}: {}", copy.string(), ec.message());
-            return false;
+            return failed(fmt::format("cannot copy the Seek SDK to {}: {}", copy.string(), ec.message()));
         }
         lib = copy;
     }
     void* h = dlopen(lib.c_str(), RTLD_LAZY | RTLD_LOCAL);
     if(h == nullptr) {
-        s.logger->error("Seek Eagle: cannot load the Seek SDK {}: {}", lib.string(), dlerror());
-        return false;
+        return failed(fmt::format("cannot load the Seek SDK {}: {}", lib.string(), dlerror()));
     }
     std::vector<std::string> patched;
     if(patchImports(h, hooks(tEagle), patched) != hooks(tEagle).size()) {
-        s.logger->error("Seek Eagle: patched {} of {} Seek SDK imports", patched.size(), hooks(tEagle).size());
-        return false;
+        return failed(fmt::format("patched {} of {} Seek SDK imports", patched.size(), hooks(tEagle).size()));
     }
     auto sym = [h](auto& fn, const char* name) {
         fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(h, name));
@@ -1672,8 +1676,7 @@ bool load() {
        || !sym(a.frameGetWidth, "seekframe_get_width") || !sym(a.frameGetHeight, "seekframe_get_height")
        || !sym(a.frameGetLineStride, "seekframe_get_line_stride") || !sym(a.frameGetData, "seekframe_get_data")
        || !sym(a.errorGetStr, "seekcamera_error_get_str") || !sym(a.readFlashRegion, "v4l2mod_read_flash_region")) {
-        s.logger->error("Seek Eagle: Seek SDK symbols missing: {}", dlerror());
-        return false;
+        return failed(fmt::format("Seek SDK symbols missing: {}", dlerror()));
     }
     s.logger->info("Seek Eagle: Seek SDK loaded from {}, {} imports patched, socket {}, CSI {}, I2C {}, reset {} line {}",
                    lib.string(),
@@ -1685,8 +1688,7 @@ bool load() {
                    s.resetGpio);
     const int r = a.managerCreate(&s.manager, kIoTypeVideo);
     if(r != 0) {
-        s.logger->error("Seek Eagle: seekcamera_manager_create failed: {}", a.errorGetStr(r));
-        return false;
+        return failed(fmt::format("seekcamera_manager_create failed: {}", a.errorGetStr(r)));
     }
     a.managerRegisterEventCallback(s.manager, onEvent, reinterpret_cast<void*>(static_cast<intptr_t>(tEagle)));
     return true;
@@ -1706,7 +1708,7 @@ bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs,
         l.lock();
         (ok ? s.loaded : s.failed) = true;
     }
-    if(s.failed) return false;
+    if(s.failed) throw std::runtime_error("Seek Eagle: " + s.failure);
     // While the SDK calibrates a new core it keeps reading from it over I2C: wait as long as that traffic goes on
     using std::chrono::duration_cast;
     using std::chrono::seconds;
@@ -1721,11 +1723,10 @@ bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs,
         const auto now = std::chrono::steady_clock::now();
         const auto lastActivity = std::max(s.lastI2c, t0);
         if(now - lastActivity >= idle || now - t0 >= kStartMaxWait) {
-            s.logger->error("Seek Eagle: the Seek SDK did not start capturing ({} s, {} KB read over I2C, none in the last {} s)",
-                            duration_cast<seconds>(now - t0).count(),
-                            s.i2cReadBytes / 1024,
-                            duration_cast<seconds>(now - lastActivity).count());
-            return false;
+            throw std::runtime_error(fmt::format("Seek Eagle: the Seek SDK did not start capturing ({} s, {} KB read over I2C, none in the last {} s)",
+                                                 duration_cast<seconds>(now - t0).count(),
+                                                 s.i2cReadBytes / 1024,
+                                                 duration_cast<seconds>(now - lastActivity).count()));
         }
         if(now >= nextLog) {
             s.logger->warn("Seek Eagle: the Seek SDK is calibrating the core ({} KB read over I2C in {} s); a core's first calibration takes about 15 minutes",
@@ -1975,12 +1976,18 @@ bool prepareSlot(int csi) {
 }  // namespace
 
 bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, CameraBoardSocket socket) {
+#ifdef DEPTHAI_DEVICE_SEEK_SDK_STUB
+    throw std::runtime_error("Seek Eagle support is not built into this firmware (DEPTHAI_DEVICE_SEEK_SDK=OFF)");
+#endif
     const int eagle = eagleOf(socket);
-    if(eagle < 0) return false;  // more Eagles than kMaxEagles
+    if(eagle < 0) throw std::runtime_error(fmt::format("Seek Eagle: at most {} Eagles per device", kMaxEagles));
     AsEagle e(eagle);
-    const bool ok = waitForImaging(std::move(logger), timeoutMs, cameraId);
-    flashSession().close();  // normally closed already, when the SDK ended the passthrough
-    return ok;
+    struct CloseFlash {
+        ~CloseFlash() {
+            flashSession().close();  // normally closed already, when the SDK ended the passthrough
+        }
+    } closeFlash;
+    return waitForImaging(std::move(logger), timeoutMs, cameraId);
 }
 
 void cancelStart(CameraBoardSocket socket) {
