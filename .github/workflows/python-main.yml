@@ -2,7 +2,8 @@ name: Depthai Python CI/CD
 
 # Controls when the action will run. Triggers the workflow on push
 concurrency:
-  group: depthai-python-${{ github.event.pull_request.number || github.ref }}-${{ inputs.concurrency_suffix || 'default' }}-${{ github.run_attempt > 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'initial' }}
+  # A label other than testable runs nothing, but it arrives together with 'opened': give it its own group so it cancels no run.
+  group: depthai-python-${{ github.event.pull_request.number || github.ref }}-${{ inputs.concurrency_suffix || 'default' }}-${{ github.run_attempt > 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || (github.event.action == 'labeled' && github.event.label.name != 'testable') && format('label-{0}', github.run_id) || 'initial' }}
   cancel-in-progress: true
 
 on:
@@ -988,7 +989,7 @@ jobs:
   required_python_ci_report:
     name: ${{ (needs.precheck.result != 'success' || needs.precheck.outputs.should_run == 'true') && 'Required Python CI report' || 'Run Python tests (open Details)' }}
     needs: [precheck, rvc4-fwp, pytest, combine-macos-arm64-wheels, combine-macos-x86_64-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
-    if: ${{ !cancelled() }}  # a superseded run must not leave a red report on the PR
+    if: always()
     runs-on: ubuntu-24.04
     steps:
     - name: Check required CI results
