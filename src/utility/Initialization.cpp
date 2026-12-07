@@ -2,6 +2,7 @@
 
 #include <spdlog/async.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "build/version.hpp"
@@ -215,6 +216,7 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
 
         // TODO(themarpe), move into XLink library
         auto xlinkEnvLevel = utility::getEnvAs<std::string>("XLINK_LEVEL", "");
+        std::transform(xlinkEnvLevel.begin(), xlinkEnvLevel.end(), xlinkEnvLevel.begin(), ::tolower);
         if(xlinkEnvLevel == "debug") {
             mvLogDefaultLevelSet(MVLOG_DEBUG);
         } else if(xlinkEnvLevel == "info") {
