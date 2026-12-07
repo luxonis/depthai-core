@@ -18,6 +18,7 @@
 #include "depthai/device/BoardConfig.hpp"
 #include "depthai/utility/Checksum.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "spdlog/details/console_globals.h"
 #include "spdlog/details/os.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
@@ -358,6 +359,18 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
 
 namespace {
 std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so the fork handler never uses a destroyed instance
+
+#if defined(__unix__) || defined(__APPLE__)
+// The library's fork handler, registered at load. fork() copies only the calling thread, so the unpack threads finish
+// first (they log), and then the console mutex every stdout sink shares is held, so the child cannot inherit it locked.
+[[maybe_unused]] const int forkHandlers = pthread_atfork(
+    [] {
+        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();
+        spdlog::details::console_mutex::mutex().lock();
+    },
+    [] { spdlog::details::console_mutex::mutex().unlock(); },
+    [] { spdlog::details::console_mutex::mutex().unlock(); });
+#endif
 }  // namespace
 
 Resources& Resources::getInstance() {
@@ -433,15 +446,7 @@ Resources::Resources() {
         getLazyTarXzFunction(mtxBootloader, cvBootloader, readyBootloader, CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, RESOURCE_LIST_BOOTLOADER, resourceMapBootloader));
 #endif
 
-#if defined(__unix__) || defined(__APPLE__)
-    forkTarget = this;  // fork() copies only the calling thread, so the unpack finishes before it
-    pthread_atfork(
-        [] {
-            if(auto* resources = forkTarget.load()) resources->joinLazyThreads();
-        },
-        nullptr,
-        nullptr);
-#endif
+    forkTarget = this;
 }
 
 Resources::~Resources() {

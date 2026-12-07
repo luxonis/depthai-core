@@ -5,7 +5,6 @@
 #include <exception>
 #include <memory>
 #include <mutex>
-#include <new>
 #include <optional>
 
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -14,25 +13,32 @@
 #include "utility/ErrorMacros.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
-
-#if defined(__unix__) || defined(__APPLE__)
-    #include <pthread.h>
-#endif
+#include "utility/ProcessLocal.hpp"
 
 namespace dai {
 
-std::shared_ptr<spdlog::details::thread_pool> ThreadedNode::Impl::makeThreadPool() {
-#if defined(__unix__) || defined(__APPLE__)
-    // TODO: a node created before fork() keeps the inherited pool, so in the child its logs are lost and it blocks once
-    // 8192 are queued; give each logger the pool of its current process if pipelines must cross a fork.
-    static const int forkHandlerInstalled =
-        pthread_atfork(nullptr, nullptr, [] { new(&threadPool) std::shared_ptr<spdlog::details::thread_pool>(makeThreadPool()); });
-    (void)forkHandlerInstalled;  // a fork child leaks the inherited pool, whose destructor would wait for the parent's thread
-#endif
-    return std::make_shared<spdlog::details::thread_pool>(8192, 1);
+namespace {
+
+struct LogPool {
+    std::shared_ptr<spdlog::details::thread_pool> pool = std::make_shared<spdlog::details::thread_pool>(8192, 1);
+};
+
+}  // namespace
+
+std::shared_ptr<spdlog::async_logger> ThreadedNode::Impl::makeLogger() {
+    return std::make_shared<spdlog::async_logger>(
+        "ThreadedNode", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), utility::processLocal<LogPool>().pool);
 }
 
-std::shared_ptr<spdlog::details::thread_pool> ThreadedNode::Impl::threadPool = ThreadedNode::Impl::makeThreadPool();
+void ThreadedNode::Impl::useProcessLogPool() {
+    if(loggerProcessId == utility::currentProcessId()) return;
+    // Made before fork(): the parent's log pool has no thread here, so post to this process's pool, keeping the sinks.
+    auto moved = std::make_shared<spdlog::async_logger>(logger->name(), logger->sinks().begin(), logger->sinks().end(), utility::processLocal<LogPool>().pool);
+    moved->set_level(logger->level());
+    moved->flush_on(logger->flush_level());
+    logger = std::move(moved);
+    loggerProcessId = utility::currentProcessId();
+}
 
 ThreadedNode::ThreadedNode() {
     pimpl = std::make_unique<Impl>();
@@ -49,6 +55,7 @@ ThreadedNode::~ThreadedNode() = default;
 
 void ThreadedNode::start() {
     DAI_CHECK_V(!isRunning(), "Node with id {} is already running. Cannot start it again. Node name: {}", id, getName());
+    pimpl->useProcessLogPool();
 
     onStart();
     running = true;
