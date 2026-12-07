@@ -171,6 +171,10 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std
         throw std::runtime_error("Calibration data file not found or corrupted");
     }
     nlohmann::json jsonData = nlohmann::json::parse(jsonStream);
+    // Every field is optional when parsing, but eepromToJsonFile() always writes cameraData
+    if(!jsonData.is_object() || !jsonData.contains("cameraData")) {
+        throw std::runtime_error("File " + eepromDataPath.string() + " is valid JSON but not calibration data: 'cameraData' is missing");
+    }
     eepromData = jsonData;
     if(validateCalibration.value_or(false)) {
         validateCalibrationHandler();
