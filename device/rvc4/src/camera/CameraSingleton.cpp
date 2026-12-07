@@ -426,6 +426,8 @@ camera_module_t* CameraSingleton::initializeCameraModule() {
 
     // A firmware that died during a Seek Eagle flash capture session leaves its CSIPHY lenient
     if(const auto phys = dai::gate::seek_eagle::clearLenientRx()) DAI_LOG("Cleared lenient CSIPHY mask {:#x} left by an earlier firmware", phys);
+    // An Eagle fed from its port's I/O rail (OAK4-MAX) only answers camx's probe once that rail is raised
+    dai::gate::seek_eagle::prepareSupplies();
     LuxonisSidechannel::earlyInit();
     setSensorSelectionEnv();
     auto rc = hw_get_module(CAMERA_HARDWARE_MODULE_ID, (const hw_module_t**)&camM);

@@ -50,6 +50,13 @@ void configure(CameraBoardSocket socket, const dai::ThermalConfig& config);
 // session can leave set; called before camx loads, when no flash session is open. Returns the mask it cleared, 0 if none.
 unsigned long clearLenientRx();
 
+// Called before camx loads, for each slot the camera configuration lists the Eagle for. Where the device tree lets the
+// slot's VIO and VAF reach 3.3 V (the OAK4-MAX's Eagle FPC takes the module's VIN and VSHUT from VIO, 1.8 V for the
+// camera driver and too low for the module's controller that camx's probe asks for, and PWR_EN from VAF), it reads the
+// core's model ID at 1.8 V and raises both to 3.3 V only for an Eagle (the port's I2C pull-ups are on VIO too); any other
+// slot's supplies and reset line are left as they were.
+void prepareSupplies();
+
 }  // namespace seek_eagle
 }  // namespace gate
 }  // namespace dai

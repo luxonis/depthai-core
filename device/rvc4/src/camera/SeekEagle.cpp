@@ -12,6 +12,7 @@
 #include <linux/i2c.h>
 #include <linux/media.h>
 #include <linux/videodev2.h>
+#include <spdlog/fmt/fmt.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
@@ -36,8 +37,10 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <thread>
@@ -1722,6 +1725,241 @@ bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs,
 }
 }  // namespace
 
+// Supplies of an Eagle fed from its port's VIO and VAF (see prepareSupplies), through the regulator debugfs
+namespace {
+constexpr const char* kCameraConfig = "/etc/luxonis_cameras.json";
+constexpr const char* kCameraConfigDefault = "/etc/luxonis_cameras_default.json";
+constexpr const char* kDeviceTreeModel = "/proc/device-tree/model";
+constexpr const char* kRegulatorDebugfs = "/sys/kernel/debug/regulator";
+constexpr uint16_t kModelIdReg = 0x0016;  // the core's model ID, readable while the module's controller does not run
+constexpr uint16_t kEagleModelId = 0x5E72;
+constexpr int kIoMicrovolts = 1800000;   // the port's I/O rail as the camera driver sets it
+constexpr int kVinMicrovolts = 3312000;  // VIN of the module (3.3 V); its controller starts from about 2.2 V
+constexpr auto kRailSettle = std::chrono::milliseconds(50);
+constexpr auto kModelIdWait = std::chrono::milliseconds(250);
+
+// csi of the slots the camera configuration camx uses lists the Eagle (eaglei1e) for: /etc/luxonis_cameras.json, else the
+// entry of /etc/luxonis_cameras_default.json named by the device tree's model (the longest name it contains), whose
+// sensors can be {"$ref": "#/$defs/<name>"}
+std::vector<int> eagleSlots() {
+    const bool custom = std::filesystem::exists(kCameraConfig);
+    std::ifstream f(custom ? kCameraConfig : kCameraConfigDefault);
+    const auto file = nlohmann::json::parse(f);
+    const auto defs = file.value("$defs", nlohmann::json::object());
+    auto config = file;
+    if(!custom) {
+        std::ifstream m(kDeviceTreeModel);
+        std::string model, device;
+        std::getline(m, model, '\0');
+        for(const auto& entry : file.at("devices").items()) {
+            if(model.find(entry.key()) != std::string::npos && entry.key().size() > device.size()) device = entry.key();
+        }
+        if(device.empty()) return {};
+        config = file.at("devices").at(device);
+    }
+    std::function<bool(const nlohmann::json&)> listsEagle = [&](const nlohmann::json& j) {
+        if(j.is_array()) return std::any_of(j.begin(), j.end(), listsEagle);
+        if(!j.is_object()) return false;
+        if(j.contains("model")) return j.at("model") == "eaglei1e";
+        const auto ref = j.value("$ref", std::string());
+        const auto name = ref.substr(ref.rfind('/') + 1);
+        return !ref.empty() && defs.contains(name) && listsEagle(defs.at(name));
+    };
+    std::vector<int> slots;
+    for(const auto& socket : config.at("camera_sockets")) {
+        if(listsEagle(socket.value("sensors", nlohmann::json()))) slots.push_back(socket.at("csi").get<int>());
+    }
+    return slots;
+}
+
+// Debugfs directory of a regulator: "<device>-<name>" for a PMIC LDO, "<name>" for a PMIC chip enable
+std::filesystem::path regulatorDir(const std::string& name) {
+    std::error_code ec;
+    for(const auto& e : std::filesystem::directory_iterator(kRegulatorDebugfs, ec)) {
+        const auto dir = e.path().filename().string();
+        if(dir == name || (dir.size() > name.size() && dir.compare(dir.size() - name.size() - 1, std::string::npos, "-" + name) == 0)) return e.path();
+    }
+    return {};
+}
+
+// Highest voltage in uV the device tree lets the slot's camera driver set on supply (its regulator-names entry's
+// rgltr-max-voltage), nullopt if the slot has no such supply
+std::optional<uint32_t> supplyMax(const std::filesystem::path& node, const std::string& supply) {
+    std::ifstream f(node / "regulator-names", std::ios::binary);
+    std::string name;
+    for(unsigned i = 0; std::getline(f, name, '\0'); ++i) {
+        if(name == supply) return dtCell(node / "rgltr-max-voltage", i);
+    }
+    return std::nullopt;
+}
+
+// The slot's regulator of supply: the one whose debugfs directory has the slot's consumer
+// "<unit address>.<CCI node>:<sensor node>-<supply>"
+std::filesystem::path findSupplyRegulator(const std::filesystem::path& node, const std::string& supply) {
+    const auto cci = node.parent_path().filename().string();
+    const auto at = cci.find('@');
+    if(at == std::string::npos) return {};
+    const auto consumer = cci.substr(at + 1) + "." + cci.substr(0, at) + ":" + node.filename().string() + "-" + supply;
+    std::error_code ec;
+    for(const auto& e : std::filesystem::directory_iterator(kRegulatorDebugfs, ec)) {
+        if(std::filesystem::exists(e.path() / consumer, ec)) return e.path();
+    }
+    return {};
+}
+
+// A regulator through its debugfs files, which act as a consumer of their own (named like the regulator): "enable" (0/1)
+// and "voltage" ("<min> <max>" in uV). That consumer's enable is taken even when the rail is already on, else the
+// kernel's late cleanup of unclaimed regulators can still switch it off. Its voltage request outlives a disable, so
+// back() widens it to the whole range again.
+struct Rail {
+    std::filesystem::path dir;
+    std::string name;
+    bool switchedOn{false}, requested{false};
+    bool on() const {
+        int v = 0;
+        std::ifstream(dir / "enable") >> v;
+        return v != 0;
+    }
+    // the debugfs consumer's own enable, from the "consumers" table: <name> <Y|N> <min uV> <max uV> <load uA>
+    bool held() const {
+        std::ifstream f(dir / "consumers");
+        std::string consumer, enabled, rest;
+        while(f >> consumer >> enabled && std::getline(f, rest)) {
+            if(consumer == name) return enabled == "Y";
+        }
+        return false;
+    }
+    int microvolts() const {
+        int v = 0;
+        std::ifstream(dir / "voltage") >> v;
+        return v;
+    }
+    bool write(const char* file, const std::string& value) const {
+        std::ofstream f(dir / file);
+        f << value << std::flush;
+        return f.good();
+    }
+    bool switchOn() {
+        if(!held()) switchedOn = write("enable", "1");
+        return held();
+    }
+    bool up(int microvolts) {
+        requested = true;
+        return write("voltage", std::to_string(microvolts) + " " + std::to_string(microvolts)) && switchOn();
+    }
+    void back() {
+        if(switchedOn) write("enable", "0");
+        if(requested) write("voltage", std::to_string(kIoMicrovolts) + " " + std::to_string(kVinMicrovolts));
+        switchedOn = requested = false;
+    }
+};
+
+// The core's model ID on the slot's bus, nullopt while nothing answers at its address
+std::optional<uint16_t> readModelId(int fd) {
+    uint8_t reg[2] = {static_cast<uint8_t>(kModelIdReg >> 8), static_cast<uint8_t>(kModelIdReg & 0xFF)};
+    uint8_t value[2] = {};
+    i2c_msg msgs[2] = {{static_cast<__u16>(kSensorI2cAddress), 0, sizeof reg, reg}, {static_cast<__u16>(kSensorI2cAddress), I2C_M_RD, sizeof value, value}};
+    i2c_rdwr_ioctl_data data{msgs, 2};
+    if(ioctl(fd, I2C_RDWR, &data) != 2) return std::nullopt;
+    return static_cast<uint16_t>(value[0] << 8 | value[1]);
+}
+
+// Camera initialization runs before the host link carries the log, so these lines go to stdout (the gate keeps it)
+template <typename... Args>
+void supplyLog(fmt::format_string<Args...> format, Args&&... args) {
+    std::printf("Seek Eagle: %s\n", fmt::format(format, std::forward<Args>(args)...).c_str());
+    std::fflush(stdout);
+}
+
+// Only on a slot whose device tree lets VIO (the module's VIN) and VAF (its PWR_EN) reach 3.3 V, else false. At 1.8 V the
+// core answers from right after the reset release on (the controller does not run): power the rails at 1.8 V with the
+// module in reset, release it and read the model ID until it is the Eagle's (the first read, ~2 ms after the release,
+// can still give 0x5eff); for an Eagle raise VIN, then PWR_EN (at most VIN) to 3.3 V
+bool prepareSlot(int csi) {
+    const auto node = findSensorNode(csi);
+    if(node.empty() || supplyMax(node, "cam_vio").value_or(0) < kVinMicrovolts || supplyMax(node, "cam_vaf").value_or(0) < kVinMicrovolts) {
+        return false;
+    }
+    const auto io = findSupplyRegulator(node, "cam_vio");
+    const auto af = findSupplyRegulator(node, "cam_vaf");
+    std::string resetChip;
+    unsigned resetLine = 0;
+    if(io.empty() || af.empty() || !findResetGpio(node, resetChip, resetLine)) {
+        supplyLog("CSI {}: no cam_vio or cam_vaf regulator in {} or no reset line", csi, kRegulatorDebugfs);
+        return true;
+    }
+    const auto railName = [](const std::filesystem::path& dir) { return dir.filename().string().substr(dir.filename().string().rfind('-') + 1); };
+    const auto ioName = railName(io);  // e.g. pm8010i_l4
+    const auto pmic = ioName.substr(0, ioName.find('_'));
+    Rail vin{io, ioName}, pwrEn{af, railName(af)}, chipEn{regulatorDir(pmic + "-chip-en"), pmic + "-chip-en"};
+    if(chipEn.dir.empty()) {
+        supplyLog("CSI {}: no {} in {}", csi, chipEn.name, kRegulatorDebugfs);
+        return true;
+    }
+    if(vin.on() && vin.microvolts() >= kVinMicrovolts) {
+        // raised for this Eagle by an earlier firmware since the device powered up
+        const bool kept = chipEn.switchOn() && vin.up(kVinMicrovolts) && pwrEn.up(kVinMicrovolts);
+        supplyLog("CSI {}: VIN ({}) already at {} mV{}", csi, ioName, vin.microvolts() / 1000, kept ? "" : ", but it could not be held");
+        return true;
+    }
+    const auto i2cDevice = findI2cDevice(node);
+    gpiod_chip* chip = gpiod_chip_open_by_label(resetChip.c_str());
+    gpiod_line* reset = chip != nullptr ? gpiod_chip_get_line(chip, resetLine) : nullptr;
+    const int i2c = open(i2cDevice.c_str(), O_RDWR);
+    std::optional<uint16_t> id;
+    std::string reads;
+    bool raised = false;
+    if(reset == nullptr || i2c < 0 || gpiod_line_request_output(reset, "seek-eagle-supplies", 0) < 0) {
+        supplyLog("CSI {}: cannot open {} or the reset line {} on {}: {}", csi, i2cDevice, resetLine, resetChip, strerror(errno));
+        reset = nullptr;
+    } else if(!(chipEn.switchOn() && vin.up(kIoMicrovolts) && pwrEn.up(kIoMicrovolts))) {
+        supplyLog("CSI {}: cannot switch {} on and {} and {} to {} mV", csi, chipEn.name, vin.name, pwrEn.name, kIoMicrovolts / 1000);
+    } else {
+        std::this_thread::sleep_for(kRailSettle);
+        gpiod_line_set_value(reset, 1);
+        const auto t0 = std::chrono::steady_clock::now();
+        int n = 0;
+        do {
+            const auto value = readModelId(i2c);
+            const int err = errno;
+            const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if(n++ == 0 || value != id) reads += fmt::format(" {:.1f} ms: {}", ms, value ? fmt::format("{:#06x}", *value) : std::string(strerror(err)));
+            id = value;
+            if(id == kEagleModelId) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while(std::chrono::steady_clock::now() - t0 < kModelIdWait);
+        reads += fmt::format(" ({} reads on {})", n, i2cDevice);
+        if(id == kEagleModelId) {
+            raised = vin.up(kVinMicrovolts);
+            std::this_thread::sleep_for(kRailSettle);
+            raised = raised && pwrEn.up(kVinMicrovolts);
+        }
+    }
+    if(raised) {
+        supplyLog("CSI {}: model ID 0x{:04x} at 1.8 V, VIN ({}) and PWR_EN ({}) raised to {} mV; reads after the reset release:{}",
+                  csi,
+                  *id,
+                  ioName,
+                  pwrEn.name,
+                  kVinMicrovolts / 1000,
+                  reads);
+    } else {
+        if(reset != nullptr) gpiod_line_set_value(reset, 0);
+        pwrEn.back();
+        vin.back();
+        chipEn.back();
+        supplyLog("CSI {}: {}, supplies left as they were; reads after the reset release:{}",
+                  csi,
+                  id == kEagleModelId ? "Eagle core found but its supplies did not go to 3.3 V" : "no Eagle core",
+                  reads);
+    }
+    if(reset != nullptr) gpiod_line_release(reset);
+    if(chip != nullptr) gpiod_chip_close(chip);
+    if(i2c >= 0) close(i2c);
+    return true;
+}
+}  // namespace
+
 bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, CameraBoardSocket socket) {
     const int eagle = eagleOf(socket);
     if(eagle < 0) return false;  // more Eagles than kMaxEagles
@@ -1801,6 +2039,20 @@ unsigned long clearLenientRx() {
     std::ifstream(kLenientRxParam) >> phys;
     if(phys != 0) std::ofstream(kLenientRxParam) << 0 << "\n";
     return phys;
+}
+
+void prepareSupplies() {
+    std::vector<int> slots;
+    try {
+        slots = eagleSlots();
+    } catch(const std::exception& e) {
+        supplyLog("cannot read the camera configuration: {}", e.what());
+    }
+    std::string fixed;
+    for(const int csi : slots) {
+        if(!prepareSlot(csi)) fixed += fmt::format(" {}", csi);
+    }
+    if(!fixed.empty()) supplyLog("CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
 }
 
 }  // namespace seek_eagle
