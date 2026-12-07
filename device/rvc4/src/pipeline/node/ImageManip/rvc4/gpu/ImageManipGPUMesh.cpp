@@ -87,8 +87,7 @@ __kernel void warp_perspective_linear(
         int dstHeight,
         int dstStrideBytes,
         int channels,
-        int bytesPerChannel,
-        int opencvLinear) {
+        int bytesPerChannel) {
     const int x = get_global_id(0);
     const int y = get_global_id(1);
     if(x >= dstWidth || y >= dstHeight) {
@@ -124,17 +123,8 @@ __kernel void warp_perspective_linear(
     const int meshIndex01 = meshCoordY1 * meshWidth + meshCoordX0;
     const int meshIndex11 = meshCoordY1 * meshWidth + meshCoordX1;
 
-    float srcX = meshX[meshIndex00] * w00 + meshX[meshIndex10] * w10 + meshX[meshIndex01] * w01 + meshX[meshIndex11] * w11;
-    float srcY = meshY[meshIndex00] * w00 + meshY[meshIndex10] * w10 + meshY[meshIndex01] * w01 + meshY[meshIndex11] * w11;
-
-    if(opencvLinear) {
-        if(!isfinite(srcX) || !isfinite(srcY)) {
-            write_border_pixel(dstPixel, borderValue, channels, bytesPerChannel);
-            return;
-        }
-        srcX = rint(srcX * SUBPIXEL_SCALE) * (1.0f / SUBPIXEL_SCALE);
-        srcY = rint(srcY * SUBPIXEL_SCALE) * (1.0f / SUBPIXEL_SCALE);
-    }
+    const float srcX = meshX[meshIndex00] * w00 + meshX[meshIndex10] * w10 + meshX[meshIndex01] * w01 + meshX[meshIndex11] * w11;
+    const float srcY = meshY[meshIndex00] * w00 + meshY[meshIndex10] * w10 + meshY[meshIndex01] * w01 + meshY[meshIndex11] * w11;
 
     if(srcX <= -1.0f || srcY <= -1.0f || srcX >= (float)srcWidth || srcY >= (float)srcHeight) {
         write_border_pixel(dstPixel, borderValue, channels, bytesPerChannel);
@@ -165,7 +155,7 @@ __kernel void warp_perspective_linear(
             const float c11 = sample_uchar_constant_border(
                 srcBaseBytes, borderValue, srcWidth, srcHeight, srcStrideBytes, dstPixelStride, x1, y1, c);
             const float value = c00 * srcW00 + c10 * srcW10 + c01 * srcW01 + c11 * srcW11;
-            dstPixel[c] = opencvLinear ? convert_uchar_sat_rtz(value + 0.5f) : convert_uchar_sat_rte(value);
+            dstPixel[c] = convert_uchar_sat_rte(value);
         }
     } else {
         __global const ushort* srcShorts = (__global const ushort*)srcBaseBytes;
@@ -486,7 +476,7 @@ void setKernelArg(cl_kernel kernel, cl_uint index, const T& value, const char* c
     utility::checkStatus(clSetKernelArg(kernel, index, sizeof(T), &value), whatString.c_str());
 }
 
-void setWarpKernelArgs(cl_kernel kernel, const WarpKernelArgs& args, const char* contextLabel) {
+void setWarpKernelArgs(cl_kernel kernel, const WarpKernelArgs& args, const char* contextLabel, bool dense) {
     setKernelArg(kernel, 0, args.srcBuffer, contextLabel, "src");
     setKernelArg(kernel, 1, args.dstBuffer, contextLabel, "dst");
     setKernelArg(kernel, 2, args.meshXBuffer, contextLabel, "meshX");
@@ -504,7 +494,7 @@ void setWarpKernelArgs(cl_kernel kernel, const WarpKernelArgs& args, const char*
     setKernelArg(kernel, 14, args.dstStrideBytes, contextLabel, "dstStrideBytes");
     setKernelArg(kernel, 15, args.channels, contextLabel, "channels");
     setKernelArg(kernel, 16, args.bytesPerChannel, contextLabel, "bytesPerChannel");
-    setKernelArg(kernel, 17, args.opencvLinear, contextLabel, "opencvLinear");
+    if(dense) setKernelArg(kernel, 17, args.opencvLinear, contextLabel, "opencvLinear");  // Only the dense kernel rounds like OpenCV
 }
 
 void setFixedKernelArgs(cl_kernel kernel,
@@ -654,7 +644,7 @@ bool runStartupCorrectnessProbe(cl_context context, cl_device_id device, cl_comm
                                          kProbeWidth,
                                          1,
                                          1);
-    setWarpKernelArgs(kernel, args, "startupProbe");
+    setWarpKernelArgs(kernel, args, "startupProbe", denseMesh);
     return runProbe(queue, kernel, dst) == kProbeSource;
 }
 
@@ -1126,7 +1116,7 @@ void WarpGPUMesh::enqueueWarpPlane(int plane, const std::shared_ptr<OffsetMemory
                                                              srcBinding.offsetBytes,
                                                              dstBinding.offsetBytes,
                                                              config);
-        setWarpKernelArgs(selectedKernel, kernelArgs, denseMesh ? "runtimeDense" : "runtime");
+        setWarpKernelArgs(selectedKernel, kernelArgs, denseMesh ? "runtimeDense" : "runtime", denseMesh);
     }
 
     const size_t globalWorkSize[2] = {config.dstWidth, config.dstHeight};
