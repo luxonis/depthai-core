@@ -189,6 +189,29 @@ TEST_CASE("Undistortion alpha bounds retain finite rays when inverse distortion 
     REQUIRE(matrix[1][1] > 1);
 }
 
+TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[Rectification]") {
+    const std::array<std::array<float, 3>, 3> left = {{{64, 0, 32}, {0, 64, 32}, {0, 0, 1}}};
+    const std::array<std::array<float, 3>, 3> right = {{{64, 0, 16}, {0, 64, 16}, {0, 0, 1}}};
+    const std::array<std::array<float, 3>, 3> identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    const std::vector<float> distortion;
+    const auto project = [&](float alpha) {
+        return dai::impl::rectificationAlphaCameraMatrix(left, distortion, identity, 65, 65, right, distortion, identity, 65, 65, alpha);
+    };
+
+    // Finite in double (about 3.4e39) but above the largest float.
+    REQUIRE_THROWS_AS(project(-1e38F), std::invalid_argument);
+    REQUIRE_THROWS_AS(project(-std::numeric_limits<float>::max()), std::invalid_argument);
+    // Positive extrapolation of the same pair turns the focal length negative.
+    REQUIRE_THROWS_AS(project(1e38F), std::invalid_argument);
+
+    const auto matrix = project(-1);
+    for(const auto& row : matrix) {
+        for(const auto value : row) REQUIRE(std::isfinite(value));
+    }
+    REQUIRE(matrix[0][0] > 0);
+    REQUIRE(matrix[1][1] > 0);
+}
+
 TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapping", "[Rectification]") {
     const auto type = GENERATE(dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::RGB888p, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888p);
     const auto alpha =

@@ -114,12 +114,15 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(const Re
     const double a = alpha;
     const double fx = fx0 * (1 - a) + fx1 * a;
     const double fy = fy0 * (1 - a) + fy1 * a;
-    if(!std::isfinite(fx) || !std::isfinite(fy) || float(fx) <= 0 || float(fy) <= 0) {
+    const double cx = -fx0 * inner[0] * (1 - a) - fx1 * outer[0] * a;
+    const double cy = -fy0 * inner[1] * (1 - a) - fy1 * outer[1] * a;
+    // Range-check in double first: converting a double beyond the float range is undefined behavior.
+    constexpr double floatMax = std::numeric_limits<float>::max();
+    const auto fitsFloat = [](double value) { return std::isfinite(value) && std::abs(value) <= floatMax; };
+    if(!fitsFloat(fx) || !fitsFloat(fy) || !fitsFloat(cx) || !fitsFloat(cy) || float(fx) <= 0 || float(fy) <= 0) {
         throw std::invalid_argument("Rectification alpha extrapolation produces a degenerate projection");
     }
-    return {{{float(fx), 0, float(-fx0 * inner[0] * (1 - a) - fx1 * outer[0] * a)},
-             {0, float(fy), float(-fy0 * inner[1] * (1 - a) - fy1 * outer[1] * a)},
-             {0, 0, 1}}};
+    return {{{float(fx), 0, float(cx)}, {0, float(fy), float(cy)}, {0, 0, 1}}};
 }
 
 inline std::array<std::array<float, 3>, 3> undistortionAlphaCameraMatrix(
