@@ -252,8 +252,8 @@ struct AsEagle {
     const int prev;
 };
 std::array<State, kMaxEagles>& states() {
-    static std::array<State, kMaxEagles> s;
-    return s;
+    static auto* s = new std::array<State, kMaxEagles>;  // never destroyed: the SDK's threads use it until the process ends
+    return *s;
 }
 State& st() {
     return states()[tEagle];
@@ -639,7 +639,7 @@ class FlashSession : public camera3_callback_ops_t {
     std::array<std::pair<uint32_t, int64_t>, 8> shutters{};  // frame number -> start of frame (QTimer ns)
 };
 FlashSession& flashSession() {
-    static FlashSession f[kMaxEagles];
+    static auto* f = new FlashSession[kMaxEagles];  // never destroyed, as states()
     return f[tEagle];
 }
 
