@@ -26,11 +26,12 @@ T& processLocal() {  // one T per process: a fork child makes its own and leaks 
         T value;
     };
     struct Holder {
+        Holder() : current(new State()) {}  // T's own statics (curl, OpenSSL) finish first, so they outlive ~Holder
         ~Holder() {
             auto* state = current.load();
             if(state != nullptr && state->processId == currentProcessId()) delete state;  // an inherited T would wait for the parent's threads
         }
-        std::atomic<State*> current{nullptr};
+        std::atomic<State*> current;
     };
     static Holder holder;
     while(true) {

@@ -9,6 +9,8 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <mutex>
+#include <new>
 #include <stdexcept>
 #include <thread>
 #include <unordered_set>
@@ -363,11 +365,10 @@ std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so t
 #if defined(__unix__) || defined(__APPLE__)
 [[maybe_unused]] const int forkHandlers = pthread_atfork(  // the library's fork handler, registered at load
     [] {
-        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();  // first: the unpack threads log
-        spdlog::details::console_mutex::mutex().lock();                        // shared by every stdout sink
+        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();  // the unpack threads log
     },
-    [] { spdlog::details::console_mutex::mutex().unlock(); },
-    [] { spdlog::details::console_mutex::mutex().unlock(); });
+    nullptr,
+    [] { new(&spdlog::details::console_mutex::mutex()) std::mutex(); });  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
 #endif
 }  // namespace
 

@@ -45,21 +45,22 @@ class IdleNode : public dai::node::CustomThreadedNode<IdleNode> {
     void run() override {}
 };
 
-// Writes nothing. With `entered` set it pauses first: console sinks format under the console lock every sink shares.
+// Writes nothing. With `holding` set it keeps the console lock (console sinks format under it) until the test clears the flag.
 class QuietFormatter : public spdlog::formatter {
    public:
-    explicit QuietFormatter(std::atomic<bool>* entered = nullptr) : entered(entered) {}
+    explicit QuietFormatter(std::shared_ptr<std::atomic<bool>> holding = nullptr) : holding(std::move(holding)) {}
     void format(const spdlog::details::log_msg&, spdlog::memory_buf_t&) override {
-        if(entered == nullptr) return;
-        *entered = true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        if(holding == nullptr) return;
+        *holding = true;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while(*holding && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
     }
     std::unique_ptr<spdlog::formatter> clone() const override {
-        return std::make_unique<QuietFormatter>(entered);
+        return std::make_unique<QuietFormatter>(holding);
     }
 
    private:
-    std::atomic<bool>* entered;
+    std::shared_ptr<std::atomic<bool>> holding;  // shared: a queued message may be formatted after the test ends
 };
 
 }  // namespace
@@ -88,20 +89,24 @@ TEST_CASE("a node made before fork() and started in the child does not block on 
     REQUIRE(exitedCleanly(status));
 }
 
-TEST_CASE("a fork child logs and exits while a parent thread holds the console lock") {
-    std::atomic<bool> formatting{false};
+TEST_CASE("fork() does not wait for a parent's stdout write and the child still logs") {
+    auto holding = std::make_shared<std::atomic<bool>>(false);
     IdleNode parentNode;
     parentNode.setLogLevel(dai::LogLevel::WARN);
-    parentNode.pimpl->logger->set_formatter(std::make_unique<QuietFormatter>(&formatting));
-    parentNode.pimpl->logger->warn("parent log");  // the parent's log thread now holds the console lock for a while
+    parentNode.pimpl->logger->set_formatter(std::make_unique<QuietFormatter>(holding));
+    parentNode.pimpl->logger->warn("parent log");  // like a write blocked on a full pipe
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while(!formatting && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-    REQUIRE(formatting);
+    while(!*holding && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    REQUIRE(*holding);
+    const auto forkStart = std::chrono::steady_clock::now();
     const int status = runInForkedChild([] {
         IdleNode node;
         node.setLogLevel(dai::LogLevel::WARN);
         node.pimpl->logger->set_formatter(std::make_unique<QuietFormatter>());
         node.pimpl->logger->warn("child log");
     });
+    const auto forkTime = std::chrono::steady_clock::now() - forkStart;
+    *holding = false;
     REQUIRE(exitedCleanly(status));
+    REQUIRE(forkTime < std::chrono::seconds(2));  // the formatter holds the lock for 5 s
 }
