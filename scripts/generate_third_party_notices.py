@@ -48,8 +48,10 @@ VENDORED_COMPONENTS = (
     ("mcap", "include/3rdparty/mcap/LICENSE"),
 )
 
-# Sources CMake FetchContent downloads, relative to FETCHCONTENT_BASE_DIR
-FETCHED_COMPONENTS = (("XLink", "xlink-src/LICENSE"),)
+FETCHED_COMPONENTS = (  # (name, FetchContent name, cache key of a local source, cache key that makes it a vcpkg package)
+    ("XLink", "xlink", "DEPTHAI_XLINK_LOCAL", None),
+    ("libnop", "libnop", None, "DEPTHAI_LIBNOP_EXTERNAL"),
+)
 
 VENDORED_COMPONENTS_WITH_INLINE_NOTICES = (
     (
@@ -219,10 +221,14 @@ def main() -> int:
             notice_text = read_text(path)
         append_notice(lines, name, path.relative_to(repo_root), notice_text, note)
     fetch_root = Path(cache.get("FETCHCONTENT_BASE_DIR", build_dir / "_deps"))
-    for name, relative_path in FETCHED_COMPONENTS:
-        path = fetch_root / relative_path
-        if path.is_file():
-            append_notice(lines, name, Path("_deps") / relative_path, read_text(path))
+    for name, fetch_name, local_key, external_key in FETCHED_COMPONENTS:
+        if external_key and cache.get(external_key, "OFF").upper() in ("ON", "TRUE", "1", "YES"):
+            continue
+        local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
+        source = Path(local_source) if local_source else fetch_root / f"{fetch_name}-src"
+        if not (source / "LICENSE").is_file():
+            raise FileNotFoundError(f"No LICENSE for {name} in {source}")
+        append_notice(lines, name, Path("_deps") / f"{fetch_name}-src" / "LICENSE", read_text(source / "LICENSE"))
 
     section(lines, "vcpkg Components")
     for name, path in vcpkg_notices:
