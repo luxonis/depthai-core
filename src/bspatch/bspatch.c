@@ -175,6 +175,12 @@ int bspatch_mem(const uint8_t* oldfile_bin, const int64_t oldfile_size, const ui
         };
         if(error) break;
 
+        /* Negative lengths would pass the upper-bound checks below and reach memcpy */
+        if(ctrl[0] < 0 || ctrl[1] < 0) {
+            error = -1;
+            break;
+        }
+
         /* Sanity-check */
         if(newpos + ctrl[0] > newsize) {
             for(int i = 0; i < NUM_BLOCKS; i++) {

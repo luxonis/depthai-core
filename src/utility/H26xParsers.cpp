@@ -259,10 +259,12 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
                 ++bpos2;
             }
             uint ctbLog2SizeY = log2MinLumaCodingBlockSizeMinus3 + 3 + log2DiffMaxMinLumaCodingBlockSize;
-            uint ctbSizeY = 1 << ctbLog2SizeY;
+            if(ctbLog2SizeY > 31) throw std::out_of_range("H26x parser: invalid SPS coding block size");
+            uint ctbSizeY = 1u << ctbLog2SizeY;
             uint picWidthInCtbsY = ceil(picWidthInLumaSamples / ctbSizeY);
             uint picHeightInCtbsY = ceil(picHeightInLumaSamples / ctbSizeY);
             uint picSizeInCtbsY = picWidthInCtbsY * picHeightInCtbsY;
+            if(picSizeInCtbsY == 0) throw std::out_of_range("H26x parser: slice without a valid SPS");
             uint vlen = ceil(log2(picSizeInCtbsY));
             bpos2 += vlen;
         }

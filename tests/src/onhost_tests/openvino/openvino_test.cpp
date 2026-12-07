@@ -41,16 +41,41 @@ TEST_CASE("Superblob throws if invalid data is passed in") {
     myRandomData3[0] = 1;
     REQUIRE_THROWS_AS(dai::OpenVINO::SuperBlob(myRandomData3), std::invalid_argument);
 }
-TEST_CASE("Superblob throws if a patch cannot be applied") {
-    // Header (big-endian uint64s): blobSize = 0, patch 1 size = 32, other patches empty
+TEST_CASE("Superblob rejects sizes that cancel out in the size check") {
+    // Header (big-endian uint64s): blobSize = 2^52, patch 1 size = -2^52, patch 2 size = 64, then 64 data bytes
+    std::vector<uint8_t> data((1 + dai::OpenVINO::SuperBlob::NUMBER_OF_PATCHES) * sizeof(uint64_t) + 64, 0);
+    data[1] = 0x10;
+    std::fill_n(data.begin() + 8, 2, 0xff);
+    data[9] = 0xf0;
+    data[23] = 64;
+    REQUIRE_THROWS_AS(dai::OpenVINO::SuperBlob(data), std::invalid_argument);
+}
+
+// Superblob with an empty main blob and `patch` as patch 1
+static dai::OpenVINO::SuperBlob superblobWithPatch(const std::vector<uint8_t>& patch) {
     std::vector<uint8_t> data((1 + dai::OpenVINO::SuperBlob::NUMBER_OF_PATCHES) * sizeof(uint64_t), 0);
-    data[15] = 32;
-    // Patch 1: a bsdiff header that promises 16 output bytes but has no compressed blocks
+    data[15] = static_cast<uint8_t>(patch.size());
+    data.insert(data.end(), patch.begin(), patch.end());
+    return dai::OpenVINO::SuperBlob(data);
+}
+
+TEST_CASE("Superblob throws if a patch cannot be applied") {
+    // A bsdiff header that promises 16 output bytes but has no compressed blocks
     std::vector<uint8_t> patch(32, 0);
     std::copy_n("BSDIFF40", 8, patch.begin());
     patch[24] = 16;
-    data.insert(data.end(), patch.begin(), patch.end());
+    REQUIRE_THROWS_WITH(superblobWithPatch(patch).getBlobWithNumShaves(1), Catch::Matchers::ContainsSubstring("failed to apply patch 1"));
+}
 
-    dai::OpenVINO::SuperBlob superblob(data);
-    REQUIRE_THROWS_WITH(superblob.getBlobWithNumShaves(1), Catch::Matchers::ContainsSubstring("failed to apply patch 1"));
+TEST_CASE("Superblob throws on a patch with a negative copy length") {
+    // bsdiff patch for 16 output bytes whose bzip2 control block is (-1, 0, 0)
+    const std::vector<uint8_t> patch = {
+        0x42, 0x53, 0x44, 0x49, 0x46, 0x46, 0x34, 0x30, 0x2b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x42, 0x5a, 0x68, 0x39, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0x90, 0x2f, 0x7b, 0x96, 0x00, 0x00, 0x04, 0x40,
+        0x40, 0x70, 0x04, 0x40, 0x00, 0x20, 0x00, 0x21, 0x83, 0x41, 0x9a, 0x08, 0x54, 0xc8, 0x8e, 0x2e, 0xe4, 0x8a, 0x70, 0xa1, 0x21, 0x20, 0x5e, 0xf7, 0x2c,
+        0x42, 0x5a, 0x68, 0x39, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0xaa, 0xd2, 0xdd, 0x37, 0x00, 0x00, 0x00, 0x40, 0x00, 0x40, 0x04, 0x20, 0x00, 0x21, 0x00,
+        0x82, 0x83, 0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0xaa, 0xd2, 0xdd, 0x37, 0x42, 0x5a, 0x68, 0x39, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0xaa, 0xd2, 0xdd,
+        0x37, 0x00, 0x00, 0x00, 0x40, 0x00, 0x40, 0x04, 0x20, 0x00, 0x21, 0x00, 0x82, 0x83, 0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0xaa, 0xd2, 0xdd, 0x37,
+    };
+    REQUIRE_THROWS_WITH(superblobWithPatch(patch).getBlobWithNumShaves(1), Catch::Matchers::ContainsSubstring("failed to apply patch 1"));
 }

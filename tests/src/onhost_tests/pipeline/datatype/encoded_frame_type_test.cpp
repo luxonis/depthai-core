@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
@@ -21,16 +22,26 @@ TEST_CASE("EncodedFrame::getFrameType returns Unknown on malformed bitstreams") 
     std::vector<std::uint8_t> junk(256);
     for(auto& b : junk) b = static_cast<std::uint8_t>(rng());
 
-    const std::vector<std::vector<std::uint8_t>> malformed = {
-        {},                                                                     // empty
-        {0, 0, 1},                                                              // start code only
-        {0, 0, 0, 1, 0x65, 0x00},                                               // truncated IDR slice: exp-Golomb code runs past the end
-        {0, 0, 0, 1, 0x26},                                                     // truncated HEVC NAL header
-        {0, 0, 0, 1, 0x65, 0, 0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff, 0xff, 0xff},  // exp-Golomb code longer than 32 bits
+    using Bytes = std::vector<std::uint8_t>;
+    const std::vector<Bytes> malformedAnyCodec = {{}, {0, 0, 1}};  // empty, start code only
+    const std::vector<std::pair<Profile, std::vector<Bytes>>> malformed = {
+        {Profile::AVC,
+         {
+             {0, 0, 0, 1, 0x65, 0x00},                                               // truncated IDR slice: exp-Golomb code runs past the end
+             {0, 0, 0, 1, 0x65, 0, 0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff, 0xff, 0xff},  // exp-Golomb code longer than 32 bits
+         }},
+        {Profile::HEVC,
+         {
+             {0, 0, 0, 1, 0x26},                                                        // truncated NAL header
+             {0, 0, 1, 0x02, 0x01, 0x60},                                               // non-first slice segment without an SPS
+             {0, 0, 1, 0x42, 0x01, 0x00, 0xF7, 0x70, 0xF4, 0, 0, 1, 0x02, 0x01, 0x60},  // SPS with a 2^32 coding block, then a slice
+         }},
     };
-    for(auto profile : {Profile::AVC, Profile::HEVC}) {
+    for(const auto& [profile, codecMalformed] : malformed) {
         REQUIRE_NOTHROW(frameTypeOf(profile, junk));  // Random bytes may parse as any type
-        for(const auto& data : malformed) {
+        auto cases = malformedAnyCodec;
+        cases.insert(cases.end(), codecMalformed.begin(), codecMalformed.end());
+        for(const auto& data : cases) {
             FrameType type = FrameType::I;
             REQUIRE_NOTHROW(type = frameTypeOf(profile, data));
             CHECK(type == FrameType::Unknown);
