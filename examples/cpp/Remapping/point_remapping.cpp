@@ -77,7 +77,7 @@ std::pair<std::optional<float>, std::string> sampleDepth(const std::optional<cv:
     const int yEnd = std::min(height, y + patchRadius + 1);
 
     std::vector<float> validDepth;
-    validDepth.reserve(static_cast<size_t>((xEnd - xStart) * (yEnd - yStart)));
+    validDepth.reserve(static_cast<size_t>(xEnd - xStart) * static_cast<size_t>(yEnd - yStart));
     for(int yy = yStart; yy < yEnd; ++yy) {
         for(int xx = xStart; xx < xEnd; ++xx) {
             const uint16_t depth = depthData.at<uint16_t>(yy, xx);

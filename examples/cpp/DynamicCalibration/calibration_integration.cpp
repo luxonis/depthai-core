@@ -89,13 +89,13 @@ int main() {
         if(dynCalibrationResult) {
             std::cout << "Dynamic calibration status: " << dynCalibrationResult->info << std::endl;
 
-            if(dynCalibrationResult->calibrationData) {
-                const auto& q = dynCalibrationResult->calibrationData->calibrationDifference;
+            if(const auto& calibrationData = dynCalibrationResult->calibrationData) {
+                const auto& q = calibrationData->calibrationDifference;
                 std::cout << "Successfully evaluated metrics from calibration output." << std::endl;
                 printMetrics(q);
                 if(std::abs(q.sampsonErrorNew - q.sampsonErrorCurrent) > 0.05f) {
                     std::cout << "Applying new calibration" << std::endl;
-                    dynCalibInputControl->send(DCC::applyCalibration(dynCalibrationResult->calibrationData->newCalibration));
+                    dynCalibInputControl->send(DCC::applyCalibration(calibrationData->newCalibration));
                 }
             }
             const bool invalidTranslation =

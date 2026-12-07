@@ -18,7 +18,7 @@ ImageManip::ImageManip(std::unique_ptr<Properties> props)
 void ImageManip::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    impl::ImageManipOperations<impl::_ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
+    impl::ImageManipOperations<impl::ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
     auto iConf = runOnHost() ? *initialConfig : properties.initialConfig;
     impl::loop<ImageManip>(
         *this,
@@ -45,7 +45,7 @@ void ImageManip::run() {
         },
         [&](size_t outputSize) {
             auto outImage = std::make_shared<ImgFrame>();
-            auto outImageData = std::make_shared<impl::_ImageManipMemory>(outputSize);
+            auto outImageData = std::make_shared<impl::ImageManipMemory>(outputSize);
             outImage->data = outImageData;
             return outImage;
         },

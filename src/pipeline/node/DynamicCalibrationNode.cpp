@@ -1471,7 +1471,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
 }
 
 DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(const EepromData& eepromData) {
-    const auto& constraints = *properties.worldConstraints;
+    const auto& worldConstraints = properties.worldConstraints;
+    DAI_CHECK(worldConstraints.has_value(), "DynamicCalibration: world constraints are not set.");
+    const auto& constraints = *worldConstraints;
     try {  // Throw, not log: an idle node would leave every loadImage / result read waiting forever
         constraints.validate();
     } catch(const std::exception& ex) {

@@ -378,8 +378,9 @@ void FastSAMParser::run() {
 
         auto message = std::make_shared<dai::SegmentationMask>();
         message->setMask(result.mergedMask, result.width, result.height);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

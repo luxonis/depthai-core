@@ -54,10 +54,11 @@ std::vector<Point3f> Keypoints::getPoints3f() const {
 }
 
 void Keypoints::transformToInternal(const ImgTransformation& target) {
-    if(!getTransformation().has_value()) {
+    const auto transformation = getTransformation();
+    if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform keypoints.");
     }
-    keypointsList = keypointsList.transformTo(*getTransformation(), target);
+    keypointsList = keypointsList.transformTo(*transformation, target);
     setTransformation(target);
 }
 

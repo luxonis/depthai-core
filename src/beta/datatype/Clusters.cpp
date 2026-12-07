@@ -102,10 +102,11 @@ void Clusters::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& data
 }
 
 void Clusters::transformToInternal(const ImgTransformation& target) {
-    if(!getTransformation().has_value()) {
+    const auto transformation = getTransformation();
+    if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform clusters.");
     }
-    ImgTransformation source = *getTransformation();
+    ImgTransformation source = *transformation;
     for(auto& cluster : clusters) {
         for(auto& point : cluster.points) {
             point = source.remapPointTo(target, point);

@@ -90,7 +90,6 @@ TEST_CASE("std::filesystem::path utf-8 and native char set handling") {
 
     const U8STRING string4 = makeTempU8PathWithSuffix(U8STRING(PATH4));
     const std::filesystem::path path4(string4);
-    const std::filesystem::path path4compare(PATH4);
     REQUIRE(u8length(string4.c_str()) == NATIVELENGTH(path4));
 
     REQUIRE_NOTHROW([&]() {
@@ -117,6 +116,7 @@ TEST_CASE("std::filesystem::path utf-8 and native char set handling") {
     REQUIRE(getBlob(move2ndTry));
     REQUIRE(getBlob(std::move(move2ndTry)));
 
+    const std::filesystem::path path4compare(PATH4);
     const std::filesystem::path path4wide(LPATH4);
     REQUIRE(equalStrings(path4compare.native(), path4wide.native()));
     REQUIRE(equalStrings(path4compare.u8string(), path4wide.u8string()));

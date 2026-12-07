@@ -722,7 +722,7 @@ TEST_CASE("ImageManip source crops map to sensor pixels", "[ImageManip][ImgTrans
     frame.setType(dai::ImgFrame::Type::GRAY8);
     dai::ImageManipConfig config;
     config.addCrop(100, 50, 200, 100);
-    dai::impl::ImageManipOperations<dai::impl::_ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
+    dai::impl::ImageManipOperations<dai::impl::ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
     manip.build(config.base, config.outputFrameType, dai::impl::getSrcFrameSpecs(frame.fb), frame.getType());
     dai::ImgTransformation input(800, 600);
     input.addScale(0.5f, 0.5f);

@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <depthai/pipeline/datatype/NNData.hpp>
 #include <limits>
 
@@ -118,22 +119,8 @@ TEST_CASE("a") {
 
     REQUIRE((tensorA1 == tensorA2));
     REQUIRE((tensorB1 == tensorB2));
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < tensorC1.size(); i++) {
-            if(tensorC1[i] != tensorC2[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < tensorD1.size(); i++) {
-            if(tensorD1[i] != tensorD2[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
+    REQUIRE(std::equal(tensorC1.begin(), tensorC1.end(), tensorC2.begin(), tensorC2.end()));
+    REQUIRE(std::equal(tensorD1.begin(), tensorD1.end(), tensorD2.begin(), tensorD2.end()));
 }
 
 TEST_CASE("NNData uint16 tensors use U16F storage") {
@@ -152,14 +139,7 @@ TEST_CASE("NNData uint16 tensors use U16F storage") {
 
     const auto vectorRoundTrip = nndata.getTensor<uint16_t>("vector_u16");
     REQUIRE(vectorRoundTrip.shape() == std::vector<size_t>{1, vector.size()});
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < vector.size(); i++) {
-            if(vector[i] != vectorRoundTrip[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
+    REQUIRE(std::equal(vector.begin(), vector.end(), vectorRoundTrip.begin(), vectorRoundTrip.end()));
 }
 
 TEST_CASE("NNData int storage conversions") {

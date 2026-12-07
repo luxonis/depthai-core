@@ -750,13 +750,14 @@ void Stitching::run() {
                     }
 
                     Impl::RegistrationCandidate candidate(impl->scoringMatcher->getScore(), impl->stitcher->cameras());
-                    if(!impl->bestCandidate.has_value() || candidate.isBetterThan(*impl->bestCandidate)) {
-                        impl->bestCandidate = std::move(candidate);
+                    auto& bestCandidate = impl->bestCandidate;
+                    if(!bestCandidate.has_value() || candidate.isBetterThan(*bestCandidate)) {
+                        bestCandidate = std::move(candidate);
                     }
                     ++impl->candidatesEvaluated;
                     if(impl->candidatesEvaluated < currentProperties.estimationFrames) continue;
 
-                    status = impl->stitcher->setTransform(images, impl->bestCandidate->cameras);
+                    status = impl->stitcher->setTransform(images, bestCandidate->cameras);
                     if(status == cv::Stitcher::OK) {
                         impl->prepareEstimatedPanorama(images, currentProperties, transformations.front());
                         pano = impl->fixedPanorama.compose(images);

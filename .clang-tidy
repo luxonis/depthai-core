@@ -41,15 +41,35 @@ Checks: >
 # TODO(themarpe) - Gradually bring back errors
 #WarningsAsErrors: 'modernize-*,cppcoreguidelines-*,boost-*,performance-*,google-build-using-namespace,readability-else-after-return,google-readability-todo'
 WarningsAsErrors: >
+  bugprone-dangling-handle,
+  bugprone-fold-init-type,
+  bugprone-inc-dec-in-conditions,
+  bugprone-integer-division,
+  bugprone-macro-parentheses,
+  bugprone-misplaced-widening-cast,
+  bugprone-optional-value-conversion,
+  bugprone-redundant-branch-condition,
+  bugprone-reserved-identifier,
+  bugprone-signed-char-misuse,
+  bugprone-sizeof-expression,
+  bugprone-spuriously-wake-up-functions,
   bugprone-throw-keyword-missing,
-# Bring back later once fixed
-# bugprone-unchecked-optional-access,
+  bugprone-too-small-loop-variable,
+  bugprone-unchecked-optional-access,
+  bugprone-unhandled-self-assignment,
+  bugprone-unused-local-non-trivial-variable,
+  bugprone-unused-raii,
+  bugprone-use-after-move,
 
-HeaderFilterRegex: 'core/.*\.hpp'
+# Our headers only. The old 'core/.*\.hpp' also matched 3rdparty/ and build/_deps/, which we cannot change.
+HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
 # AnalyzeTemporaryDtors: false # Not supported on newer clang-tidy versions
 FormatStyle:     .clang-format
 User:            user
 CheckOptions:
+  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
+  - key:             bugprone-reserved-identifier.AllowedIdentifiers
+    value:           '_USE_MATH_DEFINES;__asan_default_options'
   - key:             bugprone-argument-comment.StrictMode
     value:           '0'
   - key:             bugprone-assert-side-effect.AssertMacros

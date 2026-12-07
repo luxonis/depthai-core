@@ -53,7 +53,21 @@ def parse(source, keep_conditionals=False):
     return PARSER.parse(source.encode()).root_node
 
 
-def function_signature(function):
+def template_parameter_names(declaration):
+    names = []
+    parameters = declaration.child_by_field_name("parameters")
+    for param in parameters.named_children if parameters is not None else ():
+        name = param.child_by_field_name("name") or param.child_by_field_name("declarator")
+        if name is None:
+            name = next((c for c in param.named_children if c.type in ("type_identifier", "identifier")), None)
+        while name is not None and name.type not in ("type_identifier", "identifier"):
+            name = name.child_by_field_name("declarator")
+        if name is not None:
+            names.append(name.text.decode())
+    return names
+
+
+def function_signature(function, template_names=()):
     parameters = function.child_by_field_name("parameters")
     types = []
     for param in parameters.named_children:
@@ -70,6 +84,8 @@ def function_signature(function):
         if declarator is not None and declarator.type in ("identifier", "field_identifier"):
             start = declarator.start_byte - param.start_byte
             value = value[:start] + value[start + len(declarator.text):]
+        for index, name in enumerate(template_names):
+            value = re.sub(rf"(?<![\w:]){re.escape(name)}(?!\w)", f"$T{index}", value)
         types.append(re.sub(r"\s+", "", value))
     qualifiers = "".join(c.text.decode() for c in function.named_children if c.type in ("type_qualifier", "ref_qualifier"))
     if types == ["void"]:
@@ -92,6 +108,7 @@ class Symbol:
 def public_api(source, path):
     symbols = {}
     errors = set()
+    template_names = []
 
     def visit(node, scope=(), access=True):
         if node.type == "ERROR":
@@ -163,7 +180,7 @@ def public_api(source, path):
                 if function is not None:
                     if "delete_method_clause" in {c.type for c in node.named_children}:
                         continue
-                    signature = function_signature(function)
+                    signature = function_signature(function, template_names)
                 else:
                     signature = ""
                 symbol = Symbol("::".join((*scope, name)), signature, path, node.start_point.row + 1)
@@ -172,7 +189,14 @@ def public_api(source, path):
                 if child.type in ("class_specifier", "struct_specifier", "enum_specifier", "ERROR"):
                     visit(child, scope, access)
             return
-        if node.type in ("translation_unit", "declaration_list", "field_declaration_list", "enumerator_list", "template_declaration", "linkage_specification"):
+        if node.type == "template_declaration":
+            outer_count = len(template_names)
+            template_names.extend(template_parameter_names(node))
+            for child in node.named_children:
+                visit(child, scope, access)
+            del template_names[outer_count:]
+            return
+        if node.type in ("translation_unit", "declaration_list", "field_declaration_list", "enumerator_list", "linkage_specification"):
             for child in node.named_children:
                 new_access = visit(child, scope, access)
                 if new_access is not None:

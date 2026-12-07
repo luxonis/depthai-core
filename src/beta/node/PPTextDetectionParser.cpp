@@ -213,8 +213,9 @@ void PPTextDetectionParser::run() {
             predictions.values, predictions.dims, config.maskThreshold, config.confidenceThreshold, config.maxDetections);
 
         auto message = utilities::DetectionUtils::createDetectionMessage(detections.bboxes, detections.scores, detections.angles);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 
