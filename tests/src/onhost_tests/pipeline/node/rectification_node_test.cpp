@@ -123,8 +123,12 @@ TEST_CASE("Rectification alpha one retains wide-lens corners after inverse disto
                                            -0.001968f,
                                            -0.0002345088f};
     const auto matrix = dai::impl::undistortionAlphaCameraMatrix(camera, distortion, 640, 400, 1);
-    const auto stereo = dai::impl::rectificationAlphaCameraMatrix(camera, distortion, identity, 640, 400, camera, distortion, identity, 640, 400, 1);
+    double worstError = -1;
+    const auto stereo =
+        dai::impl::rectificationAlphaCameraMatrix(camera, distortion, identity, 640, 400, camera, distortion, identity, 640, 400, 1, &worstError);
     REQUIRE(matrix == stereo);
+    REQUIRE(worstError >= 0);
+    REQUIRE(worstError < 16);  // Within 4 px: computeMaps logs no warning
     cv::Mat intrinsic(3, 3, CV_32F, const_cast<float*>(camera[0].data()));
     cv::Mat target(3, 3, CV_32F, const_cast<float*>(matrix[0].data()));
     std::vector<cv::Point2d> corners = {{0, 0}, {639, 0}, {639, 399}, {0, 399}}, projected;
@@ -146,6 +150,7 @@ TEST_CASE("Undistortion alpha bounds retain finite rays when inverse distortion 
     const std::array<std::array<float, 3>, 3> rotation = {
         {{float(std::cos(angle)), 0, float(std::sin(angle))}, {0, 1, 0}, {float(-std::sin(angle)), 0, float(std::cos(angle))}}};
     const auto bounds = dai::impl::rectificationImageBounds(camera, distortion, rotation, 640, 400);
+    REQUIRE(bounds.worstError > 16);  // Above 4 px, so computeMaps warns
     for(const auto coordinate : bounds.outer) {
         REQUIRE(std::isfinite(coordinate));
         REQUIRE(std::abs(coordinate) < 20);

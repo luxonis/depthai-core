@@ -15,6 +15,7 @@ constexpr int UNDISTORTION_MAX_ITERATIONS = 30;
 struct RectificationBounds {
     std::array<double, 4> inner;
     std::array<double, 4> outer;
+    double worstError = 0;  ///< Largest squared inverse-distortion residual of a sample in px^2; infinity when a sample never converged
 };
 
 /// Keep alpha geometry independent of the OpenCV version used by each backend.
@@ -40,6 +41,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
     const double infinity = std::numeric_limits<double>::infinity();
     double ix0 = -infinity, iy0 = -infinity, ix1 = infinity, iy1 = infinity;
     double ox0 = infinity, oy0 = infinity, ox1 = -infinity, oy1 = -infinity;
+    double worstError = 0;
     constexpr int samples = 65;
     for(int row = 0; row < samples; ++row) {
         for(int col = 0; col < samples; ++col) {
@@ -80,6 +82,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
             }
             x = bestX;
             y = bestY;
+            worstError = std::max(worstError, bestError);
             const double rx = rotation[0][0] * x + rotation[0][1] * y + rotation[0][2];
             const double ry = rotation[1][0] * x + rotation[1][1] * y + rotation[1][2];
             const double rz = rotation[2][0] * x + rotation[2][1] * y + rotation[2][2];
@@ -98,7 +101,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
             if(row == samples - 1) iy1 = std::min(iy1, y);
         }
     }
-    return {{ix0, iy0, ix1, iy1}, {ox0, oy0, ox1, oy1}};
+    return {{ix0, iy0, ix1, iy1}, {ox0, oy0, ox1, oy1}, worstError};
 }
 
 inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(const RectificationBounds& bounds, int width, int height, float alpha) {
@@ -143,7 +146,8 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaCameraMatrix(const 
                                                                           const std::array<std::array<float, 3>, 3>& rightRotation,
                                                                           int rightWidth,
                                                                           int rightHeight,
-                                                                          float alpha) {
+                                                                          float alpha,
+                                                                          double* worstError = nullptr) {
     const auto left = rectificationImageBounds(leftCamera, leftDistortion, leftRotation, leftWidth, leftHeight);
     const auto right = rectificationImageBounds(rightCamera, rightDistortion, rightRotation, rightWidth, rightHeight);
     std::array<double, 4> inner{}, outer{};
@@ -151,6 +155,7 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaCameraMatrix(const 
         inner[i] = i < 2 ? std::max(left.inner[i], right.inner[i]) : std::min(left.inner[i], right.inner[i]);
         outer[i] = i < 2 ? std::min(left.outer[i], right.outer[i]) : std::max(left.outer[i], right.outer[i]);
     }
+    if(worstError) *worstError = std::max(left.worstError, right.worstError);
     return rectificationAlphaProjection({inner, outer}, leftWidth, leftHeight, alpha);
 }
 

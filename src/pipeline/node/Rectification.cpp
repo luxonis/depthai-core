@@ -211,6 +211,7 @@ RectificationMaps computeMaps(
            || input2ImgTransformation.getDistortionModel() != CameraModel::Perspective) {
             throw std::invalid_argument("Rectification alphaScaling requires perspective cameras");
         }
+        double worstError = 0;
         const auto camera = impl::rectificationAlphaCameraMatrix(M1,
                                                                  d1,
                                                                  dai::matrix::cvMatToMatrix3x3(cv_R1),
@@ -221,7 +222,12 @@ RectificationMaps computeMaps(
                                                                  dai::matrix::cvMatToMatrix3x3(cv_R2),
                                                                  input2.getWidth(),
                                                                  input2.getHeight(),
-                                                                 *properties.alphaScaling);
+                                                                 *properties.alphaScaling,
+                                                                 &worstError);
+        if(worstError > 16) {  // 4 px; wide lenses converge to about 2 px within the iteration limit and still give correct bounds
+            logger->warn("Rectification alpha: inverse distortion did not converge everywhere (residual {} px); alpha bounds may be inaccurate",
+                         std::sqrt(worstError));
+        }
         cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
         // (out - 1) / (in - 1), not addScale's out / in: equals evaluating the alpha bounds at the output size.
         target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
