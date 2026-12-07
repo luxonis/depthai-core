@@ -185,12 +185,13 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification", "[Rectification][o
     }
 }
 
-TEST_CASE("RVC4 GPU and CPU Rectification publish YUV422i input as BGR888i", "[Rectification][ondevice]") {
+TEST_CASE("RVC4 GPU, HW and CPU Rectification publish YUV422i input as BGR888i", "[Rectification][ondevice]") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
-    std::array<std::shared_ptr<dai::InputQueue>, 4> inputs;
-    std::array<std::shared_ptr<dai::MessageQueue>, 4> outputs;
-    const std::array<dai::Backend, 2> backends = {dai::Backend::GPU, dai::Backend::CPU};
+    std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
+    std::array<std::shared_ptr<dai::MessageQueue>, 6> outputs;
+    // EVA takes only 8-bit gray, so HW must fall back like AUTO and match the CPU.
+    const std::array<dai::Backend, 3> backends = {dai::Backend::GPU, dai::Backend::CPU, dai::Backend::HW};
     for(size_t node = 0; node < backends.size(); ++node) {
         auto rectify = pipeline.create<dai::node::Rectification>();
         rectify->setBackend(backends[node]);
@@ -220,12 +221,13 @@ TEST_CASE("RVC4 GPU and CPU Rectification publish YUV422i input as BGR888i", "[R
         for(size_t node = 0; node < backends.size(); ++node) inputs[node * 2 + side]->send(frame);
     }
     for(int side = 0; side < 2; ++side) {
-        const auto gpu = receive(outputs[side]);
         const auto cpu = receive(outputs[2 + side]);
-        REQUIRE(gpu->getType() == dai::ImgFrame::Type::BGR888i);
         REQUIRE(cpu->getType() == dai::ImgFrame::Type::BGR888i);
-        REQUIRE(gpu->getData().size() == static_cast<size_t>(640 * 400 * 3));
-        REQUIRE(cv::norm(gpu->getCvFrame(), cpu->getCvFrame(), cv::NORM_INF) <= 1);
+        for(const auto& other : {receive(outputs[side]), receive(outputs[4 + side])}) {
+            REQUIRE(other->getType() == dai::ImgFrame::Type::BGR888i);
+            REQUIRE(other->getData().size() == static_cast<size_t>(640 * 400 * 3));
+            REQUIRE(cv::norm(other->getCvFrame(), cpu->getCvFrame(), cv::NORM_INF) <= 1);
+        }
     }
 }
 
