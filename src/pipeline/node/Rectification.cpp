@@ -77,7 +77,7 @@ namespace {
 
 cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
     cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
+    if(!orig.empty()) memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
     return cvMat;
 }
 
