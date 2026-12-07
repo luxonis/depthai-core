@@ -702,9 +702,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 }
                 auto stride = gbm_bo_get_stride(bo);
                 if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE && isEagleSensor) {
-                    // Seek Eagle wire frame (8-bit bytes in rows at the MIPI RAW10 pitch, which the pool allocates) ->
-                    // the Seek SDK in this process, which publishes the processed frame; the camx buffer is released when
-                    // `data` goes out of scope.
                     const int camxStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));
                     if(!eagleRawLayoutLogged) {
                         eagleRawLayoutLogged = true;
@@ -854,9 +851,6 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
-        // Seek Eagle: the Seek SDK resets the module, loads its calibration and starts imaging (MIPI output) before camx
-        // opens the camera. Outside buildMtx: the other cameras do not wait for it (a new core's first calibration takes
-        // about 15 minutes).
         if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.camera.socket) || stopRequested) return;
         seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
     }
@@ -916,9 +910,6 @@ void CameraSensor::run() {
         auto features = CameraDiscovery::getInstance().getCameraFeatures("", cameraDescription.camera.socket);
         DAI_CHECK_IN(sensorMode < features.configs.size());
         auto config = features.configs[sensorMode];
-        // Seek Eagle: 8-bit wire bytes can be captured neither as packed RAW10 (camx only offers RAW10 for 10-bit modes)
-        // nor as RAW16 (the CSID refuses MIPI_RAW_8 -> PLAIN16_8). RAW_OPAQUE works: camx sets up the RDI as MIPI_RAW_10
-        // but the write master stores the 656 wire bytes of each line, at the MIPI RAW10 pitch (camxRawOpaqueStride).
         int rawFormat = isToFSensor ? HAL_PIXEL_FORMAT_RAW16 : (isEagleSensor ? HAL_PIXEL_FORMAT_RAW_OPAQUE : HAL_PIXEL_FORMAT_RAW10);
         addStream(curStreamsPtrs, "raw", rawFormat, config.width, config.height);
     }

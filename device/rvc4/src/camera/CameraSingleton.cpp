@@ -399,9 +399,7 @@ camera_module_t* CameraSingleton::initializeCameraModule() {
             "The OAK4 has not been setup yet. Please complete the setup by following the instructions at https://setup.luxonis.com/ before using DepthAI.");
     }
 
-    // A firmware that died during a Seek Eagle flash capture session leaves its CSIPHY lenient
     if(const auto phys = dai::gate::seek_eagle::clearLenientRx()) DAI_LOG("Cleared lenient CSIPHY mask {:#x} left by an earlier firmware", phys);
-    // An Eagle fed from its port's I/O rail (OAK4-MAX) only answers camx's probe once that rail is raised
     dai::gate::seek_eagle::prepareSupplies();
     LuxonisSidechannel::earlyInit();
     setSensorSelectionEnv();

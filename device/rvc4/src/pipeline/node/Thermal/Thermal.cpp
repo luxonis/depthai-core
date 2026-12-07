@@ -46,7 +46,6 @@ void Thermal::buildStage2() {
         logger->warn("Thermal node on socket {} has no output linked, the camera is not started", dai::toString(socket));
         return;
     }
-    // The Seek Eagle runs at the frame rate of its own clock; the mode index 0 is its imaging mode
     const auto& mode = features.configs[0];
     logger->info("Thermal node on socket {}: {}, {}x{} wire frames, the core's own frame rate (fps {} not used)",
                  dai::toString(socket),
@@ -100,8 +99,6 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
         multiDeviceGeneration = snapshot.generation;
     }
 
-    // Timestamps as in the Camera node: QTimer -> device steady clock, synchronized host clock and system clock; once per
-    // SDK frame, so that both of its outputs get the same
     if(args.sequenceNumber != timestamps.seq) {
         const nanoseconds qtimer = seconds(args.ts.sec) + nanoseconds(args.ts.nsec);
         timestamps.seq = args.sequenceNumber;

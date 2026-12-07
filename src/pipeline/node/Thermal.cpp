@@ -11,7 +11,6 @@ namespace node {
 Thermal::Thermal(std::unique_ptr<Properties> props) : DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties>(std::move(props)) {}
 
 Thermal::Properties& Thermal::getProperties() {
-    // In the initial config a command would run again at every pipeline start (STORE records a new flat scene correction)
     if(initialConfig->ffcParams.triggerFFC.value_or(false) || initialConfig->fscParams.action.has_value()) {
         throw std::invalid_argument("Thermal: ffcParams.triggerFFC and fscParams.action are commands: send them to inputConfig, not in initialConfig");
     }
@@ -34,7 +33,6 @@ std::shared_ptr<Thermal> Thermal::build(CameraBoardSocket boardSocket, float fps
     auto cameraFeatures = device->getConnectedCameraFeatures();
     bool found = false;
     if(boardSocket == CameraBoardSocket::AUTO) {
-        // CAM_E first (OAK-T), then any socket with a thermal sensor
         std::vector<CameraBoardSocket> defaultSockets = {CameraBoardSocket::CAM_E};
         for(const auto& cf : cameraFeatures) defaultSockets.push_back(cf.socket);
         for(auto socket : defaultSockets) {

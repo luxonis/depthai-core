@@ -343,8 +343,6 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         }
     }
 
-    // Raw-only sensors stay on the realtime path, where the camera stack gives them an IFE-lite RDI (an offline pool has
-    // no raw-only usecase); keep a lite out of the pools' ingress for each, lite1 first
     for(const auto* req : rawOnly) {
         IspRouteDecision decision;
         decision.automatic = true;

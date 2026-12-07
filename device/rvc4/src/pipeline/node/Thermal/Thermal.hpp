@@ -16,8 +16,6 @@
 namespace dai {
 namespace gate {
 
-// Thermal node on rvc4, for the Seek Eagle thermal core: CameraSensor captures its raw wire frames and the Seek SDK
-// (SeekEagle.cpp) turns them into the temperature (GRAYF16, degrees Celsius), color (YUV422i) and raw (RAW16) outputs.
 class Thermal : public node::Thermal {
    public:
     constexpr static const char* NAME = node::Thermal::NAME;
@@ -39,14 +37,11 @@ class Thermal : public node::Thermal {
     std::unique_ptr<CameraSensor> cameraSensor;
     CameraBoardSocket socket{CameraBoardSocket::AUTO};
     std::string deviceId;
-    // transformation of the output frames, as in the Camera node; rebuilt when the frame size, the calibration (EEPROM ID)
-    // or the multi-device calibration changes
     ImgTransformation transformation;
     std::pair<int, int> transformationSize{0, 0};
     uint32_t transformationEepromId{0};
     uint32_t multiDeviceGeneration{0};
     bool warnedForMultiDeviceMismatch{false};
-    // timestamps of the last SDK frame, the same for both of its outputs
     struct Timestamps {
         uint64_t seq{UINT64_MAX};
         std::chrono::nanoseconds device{}, host{};

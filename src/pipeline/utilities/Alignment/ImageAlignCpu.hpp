@@ -15,8 +15,6 @@
 
 namespace dai::detail {
 
-// OpenCV has no remap for CV_16F: the values are remapped as 16-bit words, with nearest neighbour so they stay exact.
-// Pixels from outside the input are NaN, as in ImageAlign on RVC2.
 inline void remapGrayF16(const cv::Mat& input, cv::Mat& output, const cv::Mat& mapX, const cv::Mat& mapY) {
     constexpr uint16_t kNan = 0xFFFF;
     cv::Mat input16(input.rows, input.cols, CV_16UC1, input.data, input.step[0]);

@@ -46,7 +46,6 @@ struct CameraNode {
     std::filesystem::path path;
 };
 
-// Sensor nodes of the cam_<n> aliases
 std::vector<CameraNode> cameraNodes() {
     namespace fs = std::filesystem;
     std::vector<CameraNode> nodes;
@@ -181,8 +180,6 @@ std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNo
     return {};
 }
 
-// The controller of the gpios entry is the gpiochip labelled like the platform device of the phandle's node
-// <name>@<unit address> under /soc: "<unit address>.<name>"
 std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(const std::filesystem::path& sensorNode) {
     const auto index = readCell(sensorNode / "gpio-reset");
     if(!index) return std::nullopt;

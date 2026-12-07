@@ -285,7 +285,6 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
             float maxFps;
         };
         std::vector<ModeKey> modeSeen;
-        // Seek Eagle: the 648x492 sensor mode only captures the core's flash passthrough for the Seek SDK (SeekEagle.cpp)
         const bool eagle = isThermalSensor(desc.camera);
         const auto eagleFlashMode = [eagle](const cam_config_t& c) { return eagle && c.width == 648 && c.height == 492; };
         for(const auto& config : camera.configs) {
