@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "utilities/DmaHeapMemory.hpp"
+#include "utility/ImgFrameView.hpp"
 #include "utilities/GpuAvailability.hpp"
 
 namespace dai {
@@ -186,6 +187,10 @@ std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertI
         }
         inputs.frames[side] = frame.input;
         if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
+        if(frame.input->getType() == ImgFrame::Type::BGR888i) {
+            inputs.color[side] = true;
+            continue;
+        }
         auto image = frame.input->getCvFrame();
         if(image.type() != CV_8UC1 && image.type() != CV_8UC3) return std::nullopt;
         inputs.color[side] = image.channels() == 3;
@@ -234,10 +239,9 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
         throw;
     }
     for(size_t side = 0; side < frames.size(); ++side) {
-        if(inputs.color[side]) {
-            auto& frame = *frames[side];
-            frame.output->setCvFrame(frame.output->getCvFrame(), node::rectifiedOutputType(frame.input->getType()));
-        }
+        auto& frame = *frames[side];
+        const auto type = node::rectifiedOutputType(frame.input->getType());
+        if(inputs.color[side] && type != ImgFrame::Type::BGR888i) frame.output->setCvFrame(dai::utility::getCvFrameView(*frame.output), type);
     }
 }
 
