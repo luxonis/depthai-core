@@ -100,3 +100,21 @@ TEST_CASE("Camera recovery config roundtrip") {
     checkRecoveryConfigRoundtrip<dai::node::ColorCamera>();
     checkRecoveryConfigRoundtrip<dai::node::Camera>();
 }
+
+TEST_CASE("Camera recovery enable command") {
+    using Command = dai::RawCameraControl::Command;
+    dai::CameraControl control;
+    control.setRecoveryEnabled(false);
+    auto raw = control.get();
+    REQUIRE(raw.getCommand(Command::RECOVERY_DISABLE));
+    REQUIRE(!raw.getCommand(Command::RECOVERY_ENABLE));
+    control.setRecoveryEnabled(true);
+    raw = control.get();
+    REQUIRE(raw.getCommand(Command::RECOVERY_ENABLE));
+    REQUIRE(!raw.getCommand(Command::RECOVERY_DISABLE));
+    // Two command bits: the message layout does not change.
+    auto ser = dai::utility::serialize<dai::SerializationType::LIBNOP>(raw);
+    dai::RawCameraControl des;
+    REQUIRE(dai::utility::deserialize<dai::SerializationType::LIBNOP>(ser, des));
+    REQUIRE(des.cmdMask == raw.cmdMask);
+}
