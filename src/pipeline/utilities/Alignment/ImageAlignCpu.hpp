@@ -8,11 +8,21 @@
 #include <iterator>
 #include <memory>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 #include <vector>
 
 #include "depthai/utility/ImageAlignDepth.hpp"
 
 namespace dai::detail {
+
+// OpenCV has no remap for CV_16F: the values are remapped as 16-bit words, with nearest neighbour so they stay exact.
+// Pixels from outside the input are NaN, as in ImageAlign on RVC2.
+inline void remapGrayF16(const cv::Mat& input, cv::Mat& output, const cv::Mat& mapX, const cv::Mat& mapY) {
+    constexpr uint16_t kNan = 0xFFFF;
+    cv::Mat input16(input.rows, input.cols, CV_16UC1, input.data, input.step[0]);
+    cv::Mat output16(output.rows, output.cols, CV_16UC1, output.data, output.step[0]);
+    cv::remap(input16, output16, mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(kNan));
+}
 
 inline std::vector<std::ptrdiff_t> nearestDepthOffsets(const cv::Mat& mapX, const cv::Mat& mapY, cv::Size sourceSize, size_t sourceStride) {
     CV_Assert(mapX.type() == CV_32FC1 && mapY.type() == CV_32FC1 && mapX.size() == mapY.size());
