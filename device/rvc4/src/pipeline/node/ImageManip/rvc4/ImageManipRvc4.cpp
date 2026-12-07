@@ -36,12 +36,8 @@ inline std::array<float, 9> flatten(std::array<std::array<float, 3>, 3> mat) {
     return {mat[0][0], mat[0][1], mat[0][2], mat[1][0], mat[1][1], mat[1][2], mat[2][0], mat[2][1], mat[2][2]};
 }
 
-std::array<std::array<float, 3>, 3> getUndistortOutputIntrinsics(const ImgTransformation& transformation,
-                                                                 const std::array<std::array<float, 3>, 3>& outputTransform,
-                                                                 size_t width,
-                                                                 size_t height,
-                                                                 std::optional<float> alpha) {
-    const auto intrinsics = impl::matmul(outputTransform, transformation.getIntrinsicMatrix());
+std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation, size_t width, size_t height, std::optional<float> alpha) {
+    const auto intrinsics = transformation.getIntrinsicMatrix();
     const auto distortionCoefficients = transformation.getDistortionCoefficients();
     if(!alpha.has_value() || distortionCoefficients.empty() || transformation.getDistortionModel() != CameraModel::Perspective) {
         return intrinsics;
@@ -509,10 +505,9 @@ void setDstMetadata(const impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ
 
     if(manip.undistortEnabled()) {
         const auto sourceSize = srcFrame.transformation.getSourceSize();
-        const auto outputIntrinsics =
-            getUndistortOutputIntrinsics(srcFrame.transformation, manip.getMatrix(), dstSpecs.width, dstSpecs.height, manip.getUndistortAlpha());
-        const auto undistortMatrix =
-            impl::matmul(matrix::getMatrixInverse(manip.getMatrix()), impl::matmul(outputIntrinsics, srcFrame.transformation.getSourceIntrinsicMatrixInv()));
+        const auto undistortBaseIntrinsics =
+            getUndistortBaseIntrinsics(srcFrame.transformation, srcFrame.getWidth(), srcFrame.getHeight(), manip.getUndistortAlpha());
+        const auto undistortMatrix = impl::matmul(undistortBaseIntrinsics, srcFrame.transformation.getSourceIntrinsicMatrixInv());
 
         dstFrame.transformation = ImgTransformation(sourceSize.first,  // From source metadata, so the full source-to-output transform applies directly
                                                     sourceSize.second,
@@ -546,8 +541,8 @@ void ImageManip::run() {
             auto start = std::chrono::steady_clock::now();
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
-            auto newCameraMatrix =
-                getUndistortOutputIntrinsics(frame.transformation, manip.getMatrix(), manip.getOutputWidth(), manip.getOutputHeight(), std::nullopt);
+            auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
+            auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
             manip.buildUndistort(config.base.undistort,
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),
@@ -627,8 +622,9 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto newCameraMatrix =
-                        getUndistortOutputIntrinsics(msg->transformation, manip.getMatrix(), manip.getOutputWidth(), manip.getOutputHeight(), alphaScaling);
+                    auto undistortBaseIntrinsics =
+                        getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
                     manip.buildUndistort(cfg.base.undistort,
                                          flatten(msg->transformation.getIntrinsicMatrix()),
                                          flatten(newCameraMatrix),
