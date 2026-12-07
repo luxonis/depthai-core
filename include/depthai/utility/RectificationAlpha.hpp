@@ -144,7 +144,6 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaCameraMatrix(const 
                                                                           int rightWidth,
                                                                           int rightHeight,
                                                                           float alpha) {
-    if(!std::isfinite(alpha)) throw std::invalid_argument("Invalid Rectification alpha geometry");
     const auto left = rectificationImageBounds(leftCamera, leftDistortion, leftRotation, leftWidth, leftHeight);
     const auto right = rectificationImageBounds(rightCamera, rightDistortion, rightRotation, rightWidth, rightHeight);
     std::array<double, 4> inner{}, outer{};

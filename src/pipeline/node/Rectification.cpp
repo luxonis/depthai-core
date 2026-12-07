@@ -25,15 +25,6 @@
 namespace dai {
 namespace node {
 
-namespace {
-
-float validAlphaScaling(float alpha) {
-    if(!std::isfinite(alpha)) throw std::invalid_argument("Rectification alphaScaling must be finite");
-    return alpha;
-}
-
-}  // namespace
-
 Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
     properties.outputWidth = width;
     properties.outputHeight = height;
@@ -50,7 +41,8 @@ Rectification& Rectification::setBackend(Backend backend) {
 }
 
 Rectification& Rectification::setAlphaScaling(float alpha) {
-    properties.alphaScaling = validAlphaScaling(alpha);
+    if(!std::isfinite(alpha)) throw std::invalid_argument("Rectification alphaScaling must be finite");
+    properties.alphaScaling = alpha;
     return *this;
 }
 
@@ -296,7 +288,6 @@ std::shared_ptr<ImgFrame> makeOutputFrame(const ImgFrame& input, OutputSize size
 void Rectification::run() {
     auto& logger = pimpl->logger;
     using namespace std::chrono;
-    if(properties.alphaScaling) validAlphaScaling(*properties.alphaScaling);
     if(runOnHostVar && (properties.backend == Backend::GPU || properties.backend == Backend::HW)) {
         logger->warn("Rectification: {} backend is not available on host. Using AUTO instead.", properties.backend == Backend::GPU ? "GPU" : "HW");
     }
