@@ -1373,6 +1373,9 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     endif()
     # Add public dependency to depthai::core library
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${TARGET_CORE_NAME})
+    # Its sources are core sources split out: same private include directories and spdlog
+    target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE spdlog::spdlog)
+    target_include_directories(${TARGET_OPENCV_NAME} PRIVATE $<TARGET_PROPERTY:${TARGET_CORE_NAME},INCLUDE_DIRECTORIES>)
 
     # Add to clangformat target
     if(COMMAND target_clangformat_setup)

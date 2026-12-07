@@ -182,6 +182,7 @@ FileData::FileData(std::filesystem::path filePath, std::string fileTag) : fileTa
 
 FileData::FileData(const std::shared_ptr<ImgFrame>& imgFrame, std::string fileTag)
     : mimeType("image/jpeg"), fileTag(std::move(fileTag)), classification(proto::event::PrepareFileUploadClass::IMAGE_COLOR) {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     std::vector<uchar> buffer;
     try {
         const cv::Mat cvFrame = utility::getCvFrameView(*imgFrame);
@@ -195,6 +196,10 @@ FileData::FileData(const std::shared_ptr<ImgFrame>& imgFrame, std::string fileTa
     data.assign(reinterpret_cast<const char*>(buffer.data()), buffer.size());
     size = data.size();
     checksum = calculateSHA256Checksum(data);
+#else
+    (void)imgFrame;
+    throw std::runtime_error("Encoding an ImgFrame requires DepthAI built with OpenCV support");
+#endif
 }
 
 FileData::FileData(const std::shared_ptr<EncodedFrame>& encodedFrame, std::string fileTag)
