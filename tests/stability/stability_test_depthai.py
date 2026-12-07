@@ -30,7 +30,8 @@ LOG_INTERVAL_SECONDS = 60
 MEMORY_LEAK_WARMUP_SECONDS = 60 * 60
 MEMORY_LEAK_DETECTION_THRESHOLD = 1.05
 REPORT_TIMEOUT = datetime.timedelta(minutes=1)
-# A stream with no benchmark report for this many timeouts in a row fails the run: its node died
+# A stream with no benchmark report for this many timeouts in a row fails the run: its node died. The streams are
+# waited on in turn, so this also fails the run after this many timeouts in a row across streams: the pipeline stalled
 MAX_CONSECUTIVE_REPORT_TIMEOUTS = 3
 # RVC2: this many memory samples in a row without a new SystemInformation message fail the run
 MAX_CONSECUTIVE_EMPTY_MEMORY_SAMPLES = 3
@@ -272,8 +273,7 @@ def benchmark_stream_map(p: dai.Pipeline) -> str:
     return ", ".join(f"BenchmarkIn({nodeId}) <- {source} -> XLinkOut({xlinkOutOfReport.get(nodeId, '?')})" for nodeId, source in BENCHMARK_SOURCES.items())
 
 
-def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
-    # Feature Tracker settings
+def configure_feature_tracker(featureTracker):
     featureTracker.initialConfig.setMotionEstimator(True)
     cornerDetector = dai.FeatureTrackerConfig.CornerDetector()
     cornerDetector.numMaxFeatures = 256
@@ -282,6 +282,10 @@ def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
     thresholds.initialValue = 20000
     cornerDetector.thresholds = thresholds
     featureTracker.initialConfig.setCornerDetector(cornerDetector)
+
+
+def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
+    configure_feature_tracker(featureTracker)
 
     # Spatial Detection Network Settings
     spatialDetectionNetwork.setConfidenceThreshold(0.6)
@@ -350,11 +354,18 @@ def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.Message
     return benchmarkReportQueues
 
 
-def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
-    """The RVC2 pipeline: stereo depth, 1080p encoders, trackers, and the IMU checked on the host."""
+def build_soak_pipeline_rvc2(p: dai.Pipeline, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
+    """The RVC2 pipeline: stereo depth, 1080p encoders, the feature tracker, and the IMU checked on the host.
+
+    No neural network and no ObjectTracker on RVC2 for now. Under this load a network on the color camera deadlocks
+    the RVC2 color path within minutes to hours: the camera stops, every node behind it goes silent and the device
+    logs nothing. It happens with a SpatialDetectionNetwork (then all three cameras stop) and with a plain
+    DetectionNetwork, with and without the ObjectTracker on its passthrough. Without a network nothing stalled in
+    hours of runs. The network and the tracker return to the RVC2 soak once the firmware is fixed.
+    """
     # The implicit AutoCalibration (ON_START by default) keeps a Sync and a Gate on the mono ISP outputs on the
-    # device for the whole run. Under this load that stalls the RVC2 camera path within minutes: all cameras stop
-    # and the device stays silent. Keep it off until that is fixed, so the run measures the pipeline itself.
+    # device for the whole run. That extra hold on the mono frame pools made the stall above come within minutes.
+    # Keep it off until that is fixed, so the run measures the pipeline itself.
     p.setAutoCalibrationMode(dai.Pipeline.AutoCalibrationMode.OFF)
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
@@ -369,31 +380,22 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuS
     stereo.setLeftRightCheck(True)
     stereo.setSubpixel(True)
 
-    archive = dai.NNArchive(dai.getModelFromZoo(dai.NNModelDescription("yolov6-nano", platform=device.getPlatformAsString())))
-    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, stereo, archive, fps=fps)
-    # Stereo, the trackers, the spatial location calculator and the network's input ImageManip take 11 of the 16 SHAVEs
-    spatialDetectionNetwork.setNNArchive(archive, 5)
-    spatialDetectionNetwork.setNumInferenceThreads(1)
-
     encoderMjpeg = p.create(dai.node.VideoEncoder)
     encoderMjpeg.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.MJPEG)
     encoderH264 = p.create(dai.node.VideoEncoder)
     encoderH264.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
 
     featureTracker = p.create(dai.node.FeatureTracker)
-    objectTracker = p.create(dai.node.ObjectTracker)
-    configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
+    configure_feature_tracker(featureTracker)
     monoLeftOut.link(featureTracker.inputImage)
 
     # Average latency only: the RVC2 firmware reuses the report objects of a pool without clearing their latency
     # list, so with individual latencies a report outgrows the XLink metadata limit after about three hours
     benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
-    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5, attachLatencies=False)
     benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5, attachLatencies=False)
     benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5, attachLatencies=False)
     benchmarkReportQueues["Stereo"] = add_benchmark(p, stereo.depth, fps * 5, attachLatencies=False)
     benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5, attachLatencies=False)
-    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5, attachLatencies=False)
 
     # IMU: every report goes to the host, where its rate, timestamps and latency are checked
     imu = p.create(dai.node.IMU)
@@ -492,7 +494,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         imuRateHz = soak_imu_rate(device.getConnectedIMU())
         if platform == dai.Platform.RVC2:
             imuStats = ImuStats()
-            benchmarkReportQueues = build_soak_pipeline_rvc2(p, device, fps, imuStats, imuRateHz)
+            benchmarkReportQueues = build_soak_pipeline_rvc2(p, fps, imuStats, imuRateHz)
             print(f"IMU '{device.getConnectedIMU()}' at {imuRateHz} Hz, {SOAK_IMU_BATCH_REPORTS} samples per message", flush=True)
         else:
             benchmarkReportQueues = build_soak_pipeline_rvc4(p, fps)
@@ -515,6 +517,8 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         warmupMaximum: Dict[str, int] = dict(memoryUsage)
         baselineMemoryUsage: Optional[Dict[str, int]] = None
         consecutiveTimeouts = {name: 0 for name in benchmarkReportQueues}
+        lastReportTime = {name: time.monotonic() for name in benchmarkReportQueues}
+        silentStreams = []  # The streams that timed out since the last report from any stream
         loopStart = time.monotonic()
         lastLogTime = loopStart - LOG_INTERVAL_SECONDS
         if imuStats is not None:
@@ -525,12 +529,21 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
                 report = queue.get(timeout=REPORT_TIMEOUT)
                 if report is None:
                     consecutiveTimeouts[name] += 1
-                    print(f"Timeout reached for {name} benchmark report ({consecutiveTimeouts[name]} in a row). Current time: {now_string()}", flush=True)
+                    silentStreams.append(name)
+                    silentSeconds = time.monotonic() - lastReportTime[name]
+                    print(f"Timeout reached for {name} benchmark report ({consecutiveTimeouts[name]} in a row, silent for {silentSeconds:.0f} s). Current time: {now_string()}", flush=True)
                     print(f"{memory.sample()[1]}. Current time: {now_string()}", flush=True)  # Is the device idle or busy while a stream is silent?
                     if consecutiveTimeouts[name] >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
-                        raise StabilityFailure(f"No {name} benchmark report for {consecutiveTimeouts[name]} minutes. Device errors: {logs.take()}")
+                        raise StabilityFailure(f"No {name} benchmark report for {silentSeconds:.0f} s. Device errors: {logs.take()}")
+                    if len(silentStreams) >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
+                        raise StabilityFailure(
+                            f"No benchmark report from any stream for {len(silentStreams)} minutes ({', '.join(silentStreams)} timed out in turn): "
+                            f"the device pipeline stalled. Device errors: {logs.take()}"
+                        )
                     continue
                 consecutiveTimeouts[name] = 0
+                lastReportTime[name] = time.monotonic()
+                silentStreams.clear()
 
                 if not isinstance(report, dai.BenchmarkReport):
                     print(f"{name} report is not an instance of dai.BenchmarkReport (got {type(report).__name__})")
