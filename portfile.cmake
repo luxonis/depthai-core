@@ -2,7 +2,7 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
 	opencv-support DEPTHAI_OPENCV_SUPPORT
 	pcl-support DEPTHAI_PCL_SUPPORT
-	curl-support DEPTHAI_CURL_SUPPORT
+	curl-support DEPTHAI_ENABLE_CURL
 	protobuf-support DEPTHAI_ENABLE_PROTOBUF
 	python-bindings DEPTHAI_BUILD_PYTHON
 	remote-connection-support DEPTHAI_ENABLE_REMOTE_CONNECTION
