@@ -56,6 +56,7 @@ class Rectification : public dai::node::Rectification {
     GpuState gpu;
     bool hardwareUnavailable = false;
     bool gpuUnavailable = false;
+    bool gpuInputWarned = false;
     static constexpr uint64_t CPU_ALL_THREADS_PIXELS = 2'000'000;
     tbb::task_arena cpuArena{4};
 

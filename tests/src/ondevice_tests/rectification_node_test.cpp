@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
+#include <string>
+#include <thread>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/RectificationAlpha.hpp"
@@ -219,6 +222,36 @@ TEST_CASE("RVC4 GPU and CPU Rectification publish YUV422i input as BGR888i", "[R
         REQUIRE(gpu->getData().size() == static_cast<size_t>(640 * 400 * 3));
         REQUIRE(cv::norm(gpu->getCvFrame(), cpu->getCvFrame(), cv::NORM_INF) <= 1);
     }
+}
+
+TEST_CASE("RVC4 GPU Rectification warns when it falls back for 16-bit input", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    auto device = pipeline.getDefaultDevice();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setBackend(dai::Backend::GPU);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto output = rectify->output1.createOutputQueue();
+    std::atomic<bool> warned{false};
+    const int callback = device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.payload.find("GPU backend supports only 8-bit") != std::string::npos) warned = true;
+    });
+    pipeline.start();
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
+    for(int side = 0; side < 2; ++side) {
+        dai::ImgTransformation transformation(64, 48, intrinsic);
+        transformation.setDistortionCoefficients({-0.1f, 0, 0, 0, 0});
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(cv::Mat(48, 64, CV_16UC1, cv::Scalar(1000)), dai::ImgFrame::Type::RAW16);
+        frame->setTransformation(transformation);
+        (side ? right : left)->send(frame);
+    }
+    REQUIRE(receive(output)->getType() == dai::ImgFrame::Type::RAW16);
+    for(int retry = 0; retry < 20 && !warned; ++retry) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    device->removeLogCallback(callback);
+    REQUIRE(warned);
 }
 
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {
