@@ -22,17 +22,18 @@ TEST_CASE("EncodedFrame::getFrameType returns Unknown on malformed bitstreams") 
     for(auto& b : junk) b = static_cast<std::uint8_t>(rng());
 
     const std::vector<std::vector<std::uint8_t>> malformed = {
-        {},                        // empty
-        {0, 0, 1},                 // start code only
-        junk,                      // random bytes
-        {0, 0, 0, 1, 0x65, 0x00},  // truncated IDR slice: exp-Golomb code runs past the end
-        {0, 0, 0, 1, 0x26},        // truncated HEVC NAL header
+        {},                                                                     // empty
+        {0, 0, 1},                                                              // start code only
+        {0, 0, 0, 1, 0x65, 0x00},                                               // truncated IDR slice: exp-Golomb code runs past the end
+        {0, 0, 0, 1, 0x26},                                                     // truncated HEVC NAL header
+        {0, 0, 0, 1, 0x65, 0, 0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff, 0xff, 0xff},  // exp-Golomb code longer than 32 bits
     };
     for(auto profile : {Profile::AVC, Profile::HEVC}) {
+        REQUIRE_NOTHROW(frameTypeOf(profile, junk));  // Random bytes may parse as any type
         for(const auto& data : malformed) {
             FrameType type = FrameType::I;
             REQUIRE_NOTHROW(type = frameTypeOf(profile, data));
-            if(&data != &malformed[2]) CHECK(type == FrameType::Unknown);
+            CHECK(type == FrameType::Unknown);
         }
     }
 }

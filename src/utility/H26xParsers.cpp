@@ -124,7 +124,7 @@ uint readUint(buf& bs, ulong start, ulong end) {
     uint ret = 0;
     for(ulong i = start; i < end; ++i) {
         uint bit = (bs[(uint)(i / 8)] & (1 << (7 - i % 8))) > 0;
-        ret += bit * (1 << (end - i - 1));
+        ret += bit * (1u << (end - i - 1));
     }
     return ret;
 }
@@ -135,7 +135,7 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
     while(pos < size) {
         std::uint8_t bit = bs[(uint)(pos / 8)] & (char)(1 << (7 - pos % 8));
         if(bit == 0) {
-            ++count;
+            if(++count > 31) throw std::out_of_range("H26x parser: exp-Golomb code too long");
             ++pos;
         } else
             break;

@@ -77,8 +77,7 @@ EncodedFrame::FrameType EncodedFrame::getFrameType() {
                     types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
                     break;
             }
-        } catch(const std::out_of_range&) {
-            // Malformed or truncated bitstream: leave the frame type Unknown
+        } catch(const std::out_of_range&) {  // Malformed or truncated bitstream: leave the frame type Unknown
         }
         if(!types.empty()) frameType = types[0];
         switch(frameType) {
