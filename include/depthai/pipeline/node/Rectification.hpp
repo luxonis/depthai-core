@@ -61,7 +61,8 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
      * By default no alpha scaling is applied. Ignored when rectification is disabled.
      * Configure before starting the pipeline.
      * @param alpha Finite scaling value: 0 crops to valid pixels in both rotated views; 1 retains their full field of view.
-     * Uses the same camera matrix for both outputs.
+     * Uses the same camera matrix for both outputs. Like cv::getOptimalNewCameraMatrix, fx and fy scale independently and the
+     * principal point moves; unlike cv::stereoRectify alpha, fx and fy can differ.
      * @returns This node for chaining.
      */
     Rectification& setAlphaScaling(float alpha);
