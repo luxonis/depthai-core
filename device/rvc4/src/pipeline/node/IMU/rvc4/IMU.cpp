@@ -191,10 +191,8 @@ static void setTimestampFromPackets(std::shared_ptr<dai::IMUData>& imuData) {
     imuData->tsSystem = systemTs;
 }
 
-// Poll the shared-memory ring at least every 1 ms: sleeping a full sample period lets a newer sample overwrite the
-// latest report before the consumer takes it, so the output rate drops below the request.
 static useconds_t pollIntervalUs(uint32_t sampleRateHz) {
-    return std::min<useconds_t>(1000, 1000000 / sampleRateHz);
+    return std::min<useconds_t>(1000, 1000000 / sampleRateHz);  // a full period would let a newer sample overwrite the latest report
 }
 
 void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz) {
@@ -209,7 +207,6 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
     while(isRunning()) {
         const SensorEventReader::Status status = reader.next(sample);
 
-        // Empty slot, or a stale one from the previous lap of the ring
         if(status == SensorEventReader::Status::NO_EVENT) {
             usleep(pollUs);
             continue;
@@ -575,13 +572,7 @@ void IMU::run() {
     bool gyroscopeEnabled = false;
     bool magnetometerEnabled = false;
     bool rotationVectorEnabled = false;
-    /*
-     * Qualcomm rounds a non-native rate up (e.g. 100 Hz -> ~116 Hz on OAK4), so cap the output to the
-     * slowest requested rate. Each emit advances the deadline by one period, which keeps the mean rate
-     * at the request; a packet is accepted slightly early (10% of a period) to tolerate timestamp jitter
-     * when the native rate already matches. Gaps longer than a period reset the deadline (no catch-up).
-     */
-    nanoseconds outputPeriod{0};
+    nanoseconds outputPeriod{0};  // Qualcomm rounds a non-native rate up, so decimate to the slowest requested rate
 
     if(!mockInEnabled) {
         err = Probe();
@@ -668,7 +659,6 @@ void IMU::run() {
                              initialReports.at(i).streamConfig.sensorDataType,
                              initialReports.at(i).sensorDirectChannel.supportedSampleRates().back());
             } else if(initialReports.at(i).streamConfig.resampled) {
-                // Qualcomm rounds a non-native rate up to the next supported one.
                 const auto& rates = initialReports.at(i).sensorDirectChannel.supportedSampleRates();
                 const auto requested = static_cast<int>(initialReports.at(i).streamConfig.sampleRateHz);
                 const auto native = std::find_if(rates.begin(), rates.end(), [requested](int rate) { return rate >= requested; });
@@ -730,8 +720,6 @@ void IMU::run() {
             auto tAbsoluteEnd = steady_clock::now();
             dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
         } else {
-            // Emits a packet once every enabled report has advanced since the last one, so a stale report never repeats;
-            // the output is then decimated to the slowest requested rate (outputPeriod)
             {
                 std::unique_lock<std::mutex> dataLock(imuMtx);
                 cv.wait(dataLock, []() { return readerStopped || consumedGeneration != producedGeneration; });
