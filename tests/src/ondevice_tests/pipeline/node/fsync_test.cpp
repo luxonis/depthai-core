@@ -1,7 +1,8 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -377,6 +378,48 @@ TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
         REQUIRE(logs->count(masterLine) == 0);
     });
     requireExpectedMetadata(frames, expectations);
+}
+
+TEST_CASE("Falling-edge sensors get the inverted fsync pulse", "[fsync][edge]") {
+    // The IMX586 starts its frame on the falling edge of the fsync pulse, the other sensors on the rising edge. The sensor
+    // XML declares the edge, CamX reports it, and the firmware inverts the STM pulse of a falling-edge sensor, so that all
+    // synced sensors start together.
+    auto device = makeRvc4DeviceOrSkip();
+    std::vector<CameraRequest> requests;
+    std::map<dai::CameraBoardSocket, bool> fallingEdge;
+    for(const auto& features : device->getConnectedCameraFeatures()) {
+        if(features.socket != dai::CameraBoardSocket::CAM_A && features.socket != dai::CameraBoardSocket::CAM_B
+           && features.socket != dai::CameraBoardSocket::CAM_C) {
+            continue;
+        }
+        std::string sensorName = features.sensorName;
+        std::transform(sensorName.begin(), sensorName.end(), sensorName.begin(), [](unsigned char c) { return std::tolower(c); });
+        requests.push_back({features.socket, 30.0f, dai::CameraControl::FrameSyncMode::AUTO});
+        fallingEdge.emplace(features.socket, sensorName.find("imx586") != std::string::npos);
+    }
+    REQUIRE_FALSE(requests.empty());
+
+    const std::string notReported = "not reported by CamX";
+    auto logs = std::make_shared<DeviceLogLines>();
+    device->setLogLevel(dai::LogLevel::INFO);  // Each Camera node logs the fsync edge of its sensor at INFO while the pipeline starts
+    device->addLogCallback([logs](dai::LogMessage message) { logs->add(message.payload); });
+
+    bool edgeReported = true;
+    collectOneFramePerCamera(requests, {}, device->getStereoPairs(), device, [&]() {
+        for(const auto& [socket, falling] : fallingEdge) {
+            const std::string prefix = "FSync edge of " + dai::toString(socket) + ": ";
+            CAPTURE(dai::toString(socket), falling);
+            REQUIRE(logs->waitForCount(prefix, 1, std::chrono::seconds(10)));
+            if(logs->count(prefix + notReported) != 0) {
+                edgeReported = false;
+                continue;
+            }
+            REQUIRE(logs->count(prefix + (falling ? "falling, inverted pulse" : "rising, normal pulse")) == 1);
+        }
+    });
+    if(!edgeReported) {
+        SKIP("The OS does not report the fsync edge of its sensors (CamX without lux_sc_sensor_get_fsync_falling_edge)");
+    }
 }
 
 TEST_CASE("Fsync metadata state selection", "[fsync][metadata]") {
