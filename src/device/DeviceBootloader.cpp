@@ -77,19 +77,22 @@ void DeviceBootloader::createWatchdog() {
         lastWatchdogPingTime = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     }
 
-    // DEPTHAI_WATCHDOG sets how long the host waits for a ping before it closes the connection, like in DeviceBase.
-    // 0 disables that check. The pings keep going: the bootloader resets itself if it stops hearing from the host.
-    std::chrono::milliseconds watchdogTimeout{3000};  // Raised to avoid spurious warnings and closes
+    constexpr std::chrono::milliseconds defaultWatchdogTimeout{3000};  // Raised to avoid spurious warnings and closes
+    auto watchdogTimeout = defaultWatchdogTimeout;
     auto watchdogMsStr = utility::getEnvAs<std::string>("DEPTHAI_WATCHDOG", "");
     if(!watchdogMsStr.empty()) {
         try {
-            watchdogTimeout = std::chrono::milliseconds{std::stoi(watchdogMsStr)};
-            if(watchdogTimeout.count() == 0) {
+            const std::chrono::milliseconds requested{std::stoi(watchdogMsStr)};
+            if(requested.count() == 0) {
+                watchdogTimeout = requested;
                 logger::warn("Watchdog disabled! The connection to the bootloader is not closed when pings are missed");
+            } else if(requested > defaultWatchdogTimeout) {
+                watchdogTimeout = requested;
+                logger::warn("Using a custom bootloader watchdog value of {}", watchdogTimeout);
             } else {
-                logger::warn("Using a custom watchdog value of {}", watchdogTimeout);
+                logger::warn("DEPTHAI_WATCHDOG {} is below the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
             }
-        } catch(const std::invalid_argument& e) {
+        } catch(const std::logic_error& e) {  // invalid_argument and out_of_range from std::stoi
             logger::warn("DEPTHAI_WATCHDOG value invalid: {}", e.what());
         }
     }
