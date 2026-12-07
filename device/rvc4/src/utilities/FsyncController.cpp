@@ -288,6 +288,7 @@ int FsyncController::getDutyCycle(int stmFd) {
         DAI_ERROR("Failed to read fsync-stm firmware version. {}. Defaulting fsync duty cycle to 1!", strerror(errno));
         return 1;
     }
+    stmFwVersion = stmInfo.fw_ver;
     if(9 <= stmInfo.fw_ver) {
         fsyncDutyCycle = 8;
     } else {
@@ -308,7 +309,37 @@ void FsyncController::registerChannelForExposureUpdates(int id) {
     m_updatedChannels.emplace(id);
 }
 
-void FsyncController::setFps(int id, float fps) {
+int FsyncController::getPinDuty(int stmFd, int id) {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    const int duty = getDutyCycle(stmFd);
+    auto it = pinPolarity.find(id);
+    if(it == pinPolarity.end() || it->second == 0) {
+        return duty;
+    }
+    // Inverted pin: the high pulse of 'duty' at the start of the period becomes a high pulse of the same width at the end
+    // of the previous period, so that its falling edge is at the start of the period (STM fw 9+: duty range 0-2048)
+    return 2048 - duty;
+}
+
+int FsyncController::setFps(int id, float fps, int polarity) {
+    {
+        std::unique_lock<std::recursive_mutex> lock(mtx);
+        if(polarity != 0) {
+            if(stmFd >= 0) {
+                (void)getDutyCycle(stmFd);  // Reads the STM firmware version
+            }
+            if(stmFwVersion < 9) {
+                DAI_WARN("Fsync pin {}: the STM firmware ({}) does not support an inverted fsync pulse, using the normal one", id, stmFwVersion);
+                polarity = 0;
+            }
+        }
+        auto it = pinPolarity.find(id);
+        if(it != pinPolarity.end() && it->second != polarity) {
+            DAI_WARN("Fsync pin {} is shared by sensors that trigger on different edges, keeping polarity {}", id, it->second);
+            polarity = it->second;
+        }
+        pinPolarity[id] = polarity;
+    }
     if(getExternalFrameSyncRole() == ExternalFrameSyncRole::SLAVE) {
         std::unique_lock<std::recursive_mutex> lock(mtx);
         DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
@@ -316,8 +347,8 @@ void FsyncController::setFps(int id, float fps) {
         struct fsync_stm_ioctl_pin_data ioctl_data = {
             .id = id,
             .fps = *((int*)&fps),
-            .polarity = 0,
-            .duty = getDutyCycle(stmFd),
+            .polarity = polarity,
+            .duty = getPinDuty(stmFd, id),
             .locked = false,
         };  // Slave mode still needs this ioctl (only polarity/duty used); this->fps is needed for exposure updates
 
@@ -326,7 +357,7 @@ void FsyncController::setFps(int id, float fps) {
             DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
         }
         this->fps = fps;
-        return;
+        return polarity;
     }
 
     std::unique_lock<std::recursive_mutex> lock(mtx);
@@ -343,8 +374,8 @@ void FsyncController::setFps(int id, float fps) {
         struct fsync_stm_ioctl_pin_data ioctl_data = {
             .id = id,
             .fps = *((int*)&fps),
-            .polarity = 0,
-            .duty = getDutyCycle(stmFd),
+            .polarity = polarity,
+            .duty = getPinDuty(stmFd, id),
             .locked = false,
         };
 
@@ -358,6 +389,7 @@ void FsyncController::setFps(int id, float fps) {
     }
 
     printf("Using FSYNC STM?: %d\n", desc.isFsyncStm);
+    return polarity;
 }
 
 bool FsyncController::isExternalFrameSyncSignalPresent()
@@ -417,8 +449,11 @@ float FsyncController::stopSetAndQueryActualFrequency(int pinId, float wantedFre
         return wantedFrequency;
     }
 
-    struct fsync_stm_ioctl_pin_data pinData = {
-        .id = pinId, .fps = *((int*)&(wantedFrequency)), .polarity = 0, .duty = getDutyCycle(stmFd), .locked = false};
+    struct fsync_stm_ioctl_pin_data pinData = {.id = pinId,
+                                               .fps = *((int*)&(wantedFrequency)),
+                                               .polarity = pinPolarity.count(pinId) ? pinPolarity.at(pinId) : 0,
+                                               .duty = getPinDuty(stmFd, pinId),
+                                               .locked = false};
     int ret = ioctl(stmFd, SET_PIN_STATE, &pinData);
     if(-1 == ret) {
         m_ioctl_failure = true;
@@ -480,6 +515,7 @@ void FsyncController::cleanup() {
 
 void FsyncController::stop() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
+    pinPolarity.clear();
     if (dotProjector.isOk()) {
         dotProjector.setIntensity(0);
     }

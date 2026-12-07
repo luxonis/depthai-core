@@ -53,6 +53,9 @@ class FsyncController {
 
     mutable std::recursive_mutex mtx;
     std::unordered_map<int, FsyncDescription> fsync;
+    std::unordered_map<int, int> pinPolarity;  // STM output polarity per pin, guarded by mtx
+    int stmFwVersion = -1;                     // Read by getDutyCycle(), guarded by mtx
+    int getPinDuty(int stmFd, int id);         // Fsync pulse duty of a pin, inverted with its polarity
 
     int configCount = 0;  // Guarded by mtx
     float fps = -1;  // All pins have the same FPS (except ADIM on leds has 10x higher)
@@ -81,7 +84,10 @@ class FsyncController {
     FsyncController(FsyncController const&) = delete;
     void operator=(FsyncController const&) = delete;
 
-    void setFps(int id, float fps);  // Call once per user: each call counts for start()
+    // polarity 1: invert the STM output of the pin, for a sensor that starts its frame on the falling edge of the pulse.
+    // The pin then sends the same short high pulse, ending at the start of the period instead of starting there.
+    // Returns the polarity in use: 0 when the STM firmware cannot invert, or the pin's first user asked for another edge
+    int setFps(int id, float fps, int polarity = 0);  // Call once per user: each call counts for start()
     float getFps(int id);
 
     void start();  // Each user must call it; the actual start happens at the last call
