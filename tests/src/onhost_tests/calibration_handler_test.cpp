@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../../../src/device/StereoPairUtils.hpp"
+#include "utility/Platform.hpp"
 
 using namespace dai;
 
@@ -558,10 +559,23 @@ TEST_CASE("Calibration availability depends on version and camera entries", "[ha
 }
 
 TEST_CASE("Loading a JSON file that is not calibration data throws", "[CalibrationHandler][eepromToJsonFile]") {
-    const auto path = std::filesystem::temp_directory_path() / "depthai_calibration_handler_json_test.json";
+    struct TempDir {
+        std::filesystem::path path = dai::platform::getTempPath();
+        ~TempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } tempDir;
+    const auto path = tempDir.path / "calibration.json";
 
     std::ofstream(path) << R"({"foo":1})";
     REQUIRE_THROWS_WITH(CalibrationHandler(path), Catch::Matchers::ContainsSubstring("not calibration data"));
+
+    std::ofstream(path) << "[]";
+    REQUIRE_THROWS_WITH(CalibrationHandler(path), Catch::Matchers::ContainsSubstring("must contain a JSON object"));
+
+    std::ofstream(path) << R"({"boardName":"DM9098","productName":"OAK-D-W","version":7})";
+    REQUIRE(CalibrationHandler(path).getEepromData().boardName == "DM9098");
 
     CalibrationHandler empty;  // What the library writes for a device without calibration still loads
     REQUIRE(empty.eepromToJsonFile(path));
@@ -572,8 +586,6 @@ TEST_CASE("Loading a JSON file that is not calibration data throws", "[Calibrati
     REQUIRE(calibration.eepromToJsonFile(path));
     const CalibrationHandler loaded(path);
     REQUIRE(loaded.eepromToJson() == calibration.eepromToJson());
-
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("Lowest camera id lookup throws for empty camera calibration", "[getCameraWithLowestId]") {
