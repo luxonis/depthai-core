@@ -84,10 +84,8 @@ class FsyncController {
     FsyncController(FsyncController const&) = delete;
     void operator=(FsyncController const&) = delete;
 
-    // polarity 1: invert the STM output of the pin, for a sensor that starts its frame on the falling edge of the pulse.
-    // The pin then sends the same short high pulse, ending at the start of the period instead of starting there.
-    // Returns the polarity in use: 0 when the STM firmware cannot invert, or the pin's first user asked for another edge
-    int setFps(int id, float fps, int polarity = 0);  // Call once per user: each call counts for start()
+    int setFps(int id, float fps, int polarity = 0);  // Call once per user: each call counts for start(). Returns the polarity in use
+    void resetPinPolarity();                          // Before the cameras of a pipeline call setFps
     float getFps(int id);
 
     void start();  // Each user must call it; the actual start happens at the last call

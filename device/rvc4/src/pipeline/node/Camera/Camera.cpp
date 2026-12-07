@@ -1304,7 +1304,6 @@ void Camera::buildStage2() {
             (*sensorConfig).fps = wantedStmFps;
             logger->trace("Camera socket: {}, setting explicit fsync id: {}, fps: {}\n", static_cast<int>(properties.boardSocket), fsyncId, wantedStmFps);
 #ifndef FSYNC_DONT_WRITE
-            // Sensors that start the frame on the falling edge of the pulse (sensor XML of CamX) get the inverted pulse
             auto* sidechannel = LuxonisSidechannel::tryGetInstance();
             const int fallingEdge = (sidechannel != nullptr && sidechannel->ops.sensor_get_fsync_falling_edge != nullptr)
                                         ? sidechannel->ops.sensor_get_fsync_falling_edge(static_cast<uint32_t>(properties.boardSocket))

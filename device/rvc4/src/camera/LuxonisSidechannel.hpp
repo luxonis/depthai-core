@@ -9,10 +9,7 @@
 
 #include "luxonis_sidechannel_data.h"
 
-// lux_sc_sensor_get_fsync_falling_edge of CamX: the edge of the fsync pulse on which the sensor on a DepthAI socket
-// starts its frame, from its sensor XML (slaveInfo/fsyncTriggerEdge): 1 falling, 0 rising, -1 no sensor on the socket.
-// Declared here, so that the firmware builds with an SDK image whose sidechannel header does not have it yet.
-using lux_sc_sensor_get_fsync_falling_edge_fn = int32_t (*)(const uint32_t depthai_socket);
+using lux_sc_sensor_get_fsync_falling_edge_fn = int32_t (*)(const uint32_t depthai_socket);  // 1 falling, 0 rising, -1 no sensor
 #ifdef LUX_SC_SENSOR_GET_FSYNC_FALLING_EDGE_SYMBOL
 static_assert(std::is_same_v<lux_sc_sensor_get_fsync_falling_edge_fn, lux_sc_sensor_get_fsync_falling_edge_cb_t>);
 #endif

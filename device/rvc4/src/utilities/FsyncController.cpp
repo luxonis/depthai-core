@@ -316,32 +316,32 @@ int FsyncController::getPinDuty(int stmFd, int id) {
     if(it == pinPolarity.end() || it->second == 0) {
         return duty;
     }
-    // Inverted pin: the high pulse of 'duty' at the start of the period becomes a high pulse of the same width at the end
-    // of the previous period, so that its falling edge is at the start of the period (STM fw 9+: duty range 0-2048)
-    return 2048 - duty;
+    return 2048 - duty;  // Same pulse width, its falling edge at the start of the period (STM fw 9+: duty range 0-2048)
+}
+
+void FsyncController::resetPinPolarity() {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    pinPolarity.clear();
 }
 
 int FsyncController::setFps(int id, float fps, int polarity) {
-    {
-        std::unique_lock<std::recursive_mutex> lock(mtx);
-        if(polarity != 0) {
-            if(stmFd >= 0) {
-                (void)getDutyCycle(stmFd);  // Reads the STM firmware version
-            }
-            if(stmFwVersion < 9) {
-                DAI_WARN("Fsync pin {}: the STM firmware ({}) does not support an inverted fsync pulse, using the normal one", id, stmFwVersion);
-                polarity = 0;
-            }
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    if(polarity != 0) {
+        if(stmFd >= 0) {
+            (void)getDutyCycle(stmFd);  // Reads the STM firmware version
         }
-        auto it = pinPolarity.find(id);
-        if(it != pinPolarity.end() && it->second != polarity) {
-            DAI_WARN("Fsync pin {} is shared by sensors that trigger on different edges, keeping polarity {}", id, it->second);
-            polarity = it->second;
+        if(stmFwVersion < 9) {
+            DAI_WARN("Fsync pin {}: the STM firmware ({}) does not support an inverted fsync pulse, using the normal one", id, stmFwVersion);
+            polarity = 0;
         }
-        pinPolarity[id] = polarity;
     }
+    auto it = pinPolarity.find(id);
+    if(it != pinPolarity.end() && it->second != polarity) {
+        DAI_WARN("Fsync pin {} is shared by sensors that trigger on different edges, keeping polarity {}", id, it->second);
+        polarity = it->second;
+    }
+    pinPolarity[id] = polarity;
     if(getExternalFrameSyncRole() == ExternalFrameSyncRole::SLAVE) {
-        std::unique_lock<std::recursive_mutex> lock(mtx);
         DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
 
         struct fsync_stm_ioctl_pin_data ioctl_data = {
@@ -360,7 +360,6 @@ int FsyncController::setFps(int id, float fps, int polarity) {
         return polarity;
     }
 
-    std::unique_lock<std::recursive_mutex> lock(mtx);
     configCount++;
 
     FsyncDescription& desc = fsync[id];
