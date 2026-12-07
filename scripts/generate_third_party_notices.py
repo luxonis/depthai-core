@@ -225,7 +225,7 @@ def main() -> int:
         if external_key and cache.get(external_key, "OFF").upper() in ("ON", "TRUE", "1", "YES"):
             continue
         local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
-        source = Path(local_source) if local_source else fetch_root / f"{fetch_name}-src"
+        source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
         if not (source / "LICENSE").is_file():
             raise FileNotFoundError(f"No LICENSE for {name} in {source}")
         append_notice(lines, name, Path("_deps") / f"{fetch_name}-src" / "LICENSE", read_text(source / "LICENSE"))
