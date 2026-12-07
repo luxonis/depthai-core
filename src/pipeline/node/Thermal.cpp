@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/Thermal.hpp"
 
+#include <stdexcept>
+
 #include "depthai/device/Device.hpp"
 #include "spdlog/fmt/fmt.h"
 
@@ -9,6 +11,10 @@ namespace node {
 Thermal::Thermal(std::unique_ptr<Properties> props) : DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties>(std::move(props)) {}
 
 Thermal::Properties& Thermal::getProperties() {
+    // In the initial config a command would run again at every pipeline start (STORE records a new flat scene correction)
+    if(initialConfig->ffcParams.triggerFFC.value_or(false) || initialConfig->fscParams.action.has_value()) {
+        throw std::invalid_argument("Thermal: ffcParams.triggerFFC and fscParams.action are commands: send them to inputConfig, not in initialConfig");
+    }
     properties.initialConfig = *initialConfig;
     return properties;
 }

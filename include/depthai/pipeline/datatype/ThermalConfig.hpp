@@ -147,6 +147,7 @@ class ThermalConfig : public Buffer {
         std::optional<uint16_t> antiFallProtectionThresholdLowGainMode;
 
         /// Set to true to run one Flat-Field-Correction (shutter cycle) as soon as possible, with or without autoFFC.
+        /// A command, not a setting: send it to inputConfig in a ThermalConfig of its own. initialConfig refuses it.
         std::optional<bool> triggerFFC;
 
         DEPTHAI_SERIALIZE_DECL(ThermalFFCParams,
@@ -282,6 +283,7 @@ class ThermalConfig : public Buffer {
 
         /// STORE records the correction from the frames that follow: point the camera at a uniform scene, after a warm-up.
         /// It is loaded from the next pipeline start on. CLEAR deletes it. Both pause the outputs for about 2 seconds.
+        /// A command, not a setting: send it to inputConfig in a ThermalConfig of its own. initialConfig refuses it.
         std::optional<ThermalFSCAction> action;
         DEPTHAI_SERIALIZE_DECL(ThermalFSCParams, enable, action);
     };
