@@ -363,8 +363,6 @@ void McapReader::reset_() {
   channels_.clear();
   dataStart_ = 0;
   dataEnd_ = EndOffset;
-  startTime_ = 0;
-  endTime_ = 0;
   parsedSummary_ = false;
 }
 
@@ -647,6 +645,10 @@ const std::vector<ChunkIndex>& McapReader::chunkIndexes() const {
 
 const std::multimap<std::string, MetadataIndex>& McapReader::metadataIndexes() const {
   return metadataIndexes_;
+}
+
+const std::multimap<std::string, AttachmentIndex>& McapReader::attachmentIndexes() const {
+  return attachmentIndexes_;
 }
 
 Status McapReader::ReadRecord(IReadable& reader, uint64_t offset, Record* record) {
@@ -1811,7 +1813,10 @@ IndexedMessageReader::IndexedMessageReader(
     }
     chunkIndexes = mcapReader_.chunkIndexes();
   }
-  if (chunkIndexes.size() == 0 || chunkIndexes[0].messageIndexLength == 0) {
+  if (chunkIndexes.size() == 0 ||
+      std::all_of(chunkIndexes.begin(), chunkIndexes.end(), [](const ChunkIndex& ci) {
+        return ci.messageIndexLength == 0;
+      })) {
     status_ = Status(StatusCode::NoMessageIndexesAvailable,
                      "cannot read MCAP in time order with no message indexes");
     return;
