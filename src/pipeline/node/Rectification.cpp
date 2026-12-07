@@ -147,8 +147,7 @@ void Rectification::remapFrame(const RemapFrame& frame) {
         cv::Mat remapped;
         cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
         output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
-        const auto type = input->getType() == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input->getType();
-        output->setCvFrame(remapped, type);
+        output->setCvFrame(remapped, rectifiedOutputType(input->getType()));
         return;
     }
     output->setData(std::vector<uint8_t>(static_cast<size_t>(output->getWidth()) * output->getHeight()));
@@ -262,10 +261,9 @@ RectificationMaps computeMaps(
                   && cv::norm(cv_R2, identity, cv::NORM_INF) < 1e-6 && cv::norm(cv_M1, cv_targetCameraMatrix1, cv::NORM_INF) == 0
                   && cv::norm(cv_M2, cv_targetCameraMatrix2, cv::NORM_INF) == 0;
 
-    if(!maps.bypass) {
-        cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
-        cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
-    }
+    // Built even for a bypass pair: an input whose output type differs (YUV422i) is remapped through these identity maps.
+    cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
+    cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
 
     maps.output1Transformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, size1.width, size1.height);
     maps.output2Transformation = createRectifiedImgTransformation(output2Extrinsics, cv_targetCameraMatrix2, size2.width, size2.height);
@@ -326,7 +324,8 @@ void Rectification::run() {
             previousInput2Transformation = input2Frame->transformation;
         }
 
-        if(maps->bypass) {
+        const auto keepsType = [](const ImgFrame& frame) { return rectifiedOutputType(frame.getType()) == frame.getType(); };
+        if(maps->bypass && keepsType(*input1Frame) && keepsType(*input2Frame)) {
             auto blockEvent = this->outputBlockEvent();
             output1.send(input1Frame);
             output2.send(input2Frame);

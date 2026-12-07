@@ -242,7 +242,7 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
     for(size_t side = 0; side < frames.size(); ++side) {
         if(inputs.color[side]) {
             auto& frame = *frames[side];
-            frame.output->setCvFrame(frame.output->getCvFrame(), frame.input->getType());
+            frame.output->setCvFrame(frame.output->getCvFrame(), node::rectifiedOutputType(frame.input->getType()));
         }
     }
 }

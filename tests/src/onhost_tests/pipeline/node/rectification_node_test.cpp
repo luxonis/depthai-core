@@ -256,7 +256,9 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
     pipeline.stop();
 }
 
-TEST_CASE("Rectification publishes remapped YUV422i input as BGR888i", "[Rectification]") {
+TEST_CASE("Rectification publishes YUV422i input as BGR888i, remapped or already rectified", "[Rectification]") {
+    const float k1 = GENERATE(-0.1f, 0.f);  // 0: already rectified, which must not bypass with a different output type
+    CAPTURE(k1);
     dai::Pipeline pipeline(false);
     auto rectify = pipeline.create<dai::node::Rectification>();
     rectify->setRunOnHost(true);
@@ -275,7 +277,7 @@ TEST_CASE("Rectification publishes remapped YUV422i input as BGR888i", "[Rectifi
     for(int side = 0; side < 2; ++side) {
         const std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
         dai::ImgTransformation transformation(64, 48, intrinsic);
-        transformation.setDistortionCoefficients({-0.1f, 0, 0, 0, 0});
+        transformation.setDistortionCoefficients({k1, 0, 0, 0, 0});
         transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
         auto frame = std::make_shared<dai::ImgFrame>();
         frame->setType(dai::ImgFrame::Type::YUV422i);
@@ -287,7 +289,7 @@ TEST_CASE("Rectification publishes remapped YUV422i input as BGR888i", "[Rectifi
         (side == 0 ? left : right)->send(frame);
     }
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
-    const std::vector<float> distortion = {-0.1f, 0, 0, 0, 0};
+    const std::vector<float> distortion = {k1, 0, 0, 0, 0};
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, cv::Size(64, 48), CV_32FC1, mapX, mapY);
     cv::remap(inputFrame->getCvFrame(), expected, mapX, mapY, cv::INTER_LINEAR);

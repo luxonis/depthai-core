@@ -177,6 +177,50 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
     }
 }
 
+TEST_CASE("RVC4 GPU and CPU Rectification publish YUV422i input as BGR888i", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
+    std::array<std::shared_ptr<dai::InputQueue>, 4> inputs;
+    std::array<std::shared_ptr<dai::MessageQueue>, 4> outputs;
+    const std::array<dai::Backend, 2> backends = {dai::Backend::GPU, dai::Backend::CPU};
+    for(size_t node = 0; node < backends.size(); ++node) {
+        auto rectify = pipeline.create<dai::node::Rectification>();
+        rectify->setBackend(backends[node]);
+        inputs[node * 2] = rectify->input1.createInputQueue();
+        inputs[node * 2 + 1] = rectify->input2.createInputQueue();
+        outputs[node * 2] = rectify->output1.createOutputQueue();
+        outputs[node * 2 + 1] = rectify->output2.createOutputQueue();
+    }
+    pipeline.start();
+    std::vector<uint8_t> yuyv(640 * 400 * 2);
+    for(int y = 0; y < 400; ++y)
+        for(int x = 0; x < 640; ++x) {
+            yuyv[(y * 640 + x) * 2] = static_cast<uint8_t>((x * 7 + y * 13) % 256);
+            yuyv[(y * 640 + x) * 2 + 1] = static_cast<uint8_t>(x % 2 ? 150 : 100);
+        }
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 323}, {0, 800, 198}, {0, 0, 1}}};
+    for(int side = 0; side < 2; ++side) {
+        dai::ImgTransformation transformation(640, 400, intrinsic);
+        transformation.setDistortionCoefficients({-0.25f, 0.08f, 0.001f, -0.001f, 0, 0, 0, 0});
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0.01f}, {0, 1, 0}, {-0.01f, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(dai::ImgFrame::Type::YUV422i);
+        frame->setSize(640, 400);
+        frame->fb.stride = 640 * 2;
+        frame->setData(yuyv);
+        frame->setTransformation(transformation);
+        for(size_t node = 0; node < backends.size(); ++node) inputs[node * 2 + side]->send(frame);
+    }
+    for(int side = 0; side < 2; ++side) {
+        const auto gpu = receive(outputs[side]);
+        const auto cpu = receive(outputs[2 + side]);
+        REQUIRE(gpu->getType() == dai::ImgFrame::Type::BGR888i);
+        REQUIRE(cpu->getType() == dai::ImgFrame::Type::BGR888i);
+        REQUIRE(gpu->getData().size() == static_cast<size_t>(640 * 400 * 3));
+        REQUIRE(cv::norm(gpu->getCvFrame(), cpu->getCvFrame(), cv::NORM_INF) <= 1);
+    }
+}
+
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires RVC4 EVA");
