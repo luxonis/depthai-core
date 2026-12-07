@@ -172,7 +172,6 @@ void OpenVINO::SuperBlob::loadAndCheckHeader() {
 }
 
 void OpenVINO::SuperBlob::validateSuperblob() {
-    // Each size must fit in the file on its own, else negative or huge sizes can cancel out in the sum below
     auto fitsInFile = [this](int64_t size) { return size >= 0 && static_cast<uint64_t>(size) <= data.size(); };
     if(!fitsInFile(header.blobSize) || !std::all_of(header.patchSizes.begin(), header.patchSizes.end(), fitsInFile)) {
         throw std::invalid_argument("Invalid superblob data: a blob or patch size is negative or larger than the file.");
