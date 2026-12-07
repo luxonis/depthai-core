@@ -45,7 +45,11 @@ VENDORED_COMPONENTS = (
     ("foxglove-websocket", "3rdparty/foxglove/ws-protocol/cpp/foxglove-websocket/LICENSE"),
     ("foxglove-ws-protocol", "3rdparty/foxglove/ws-protocol/LICENSE.md"),
     ("depthai-bootloader-shared", "shared/depthai-bootloader-shared/LICENSE"),
+    ("mcap", "include/3rdparty/mcap/LICENSE"),
 )
+
+# Sources CMake FetchContent downloads, relative to FETCHCONTENT_BASE_DIR
+FETCHED_COMPONENTS = (("XLink", "xlink-src/LICENSE"),)
 
 VENDORED_COMPONENTS_WITH_INLINE_NOTICES = (
     (
@@ -214,6 +218,11 @@ def main() -> int:
         else:
             notice_text = read_text(path)
         append_notice(lines, name, path.relative_to(repo_root), notice_text, note)
+    fetch_root = Path(cache.get("FETCHCONTENT_BASE_DIR", build_dir / "_deps"))
+    for name, relative_path in FETCHED_COMPONENTS:
+        path = fetch_root / relative_path
+        if path.is_file():
+            append_notice(lines, name, Path("_deps") / relative_path, read_text(path))
 
     section(lines, "vcpkg Components")
     for name, path in vcpkg_notices:
