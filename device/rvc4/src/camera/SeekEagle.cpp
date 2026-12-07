@@ -511,16 +511,12 @@ class FlashSession : public camera3_callback_ops_t {
             return false;
         }
         android::hardware::camera::common::V1_0::helper::CameraMetadata params;
-        const int32_t offlineIfe = 0;
-        const uint8_t onBps[sizeof(int32_t)] = {0};
-        params.update(HalUtil::getVendorTag("org.codeaurora.qcamera3.sessionParameters.EnableOfflineIFE"), &offlineIfe, 1);
-        params.update(HalUtil::getVendorTag("com.qti.chi.bpsrealtimecam.cameraRunningOnBPS"), onBps, sizeof onBps);
+        HalUtil::setIspRouteParameters(params, 0, false);  // realtime IFE
         camera3_stream_t* streams[] = {&stream};
         camera3_stream_configuration_t config{};
         config.num_streams = 1;
         config.streams = streams;
-        // forced sensor mode, encoded as CameraSensor does
-        config.operation_mode = CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE | ((kFlashSensorMode + 1) << 20) | (1 << 24);
+        config.operation_mode = CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE | HalUtil::forcedSensorMode(kFlashSensorMode);
         config.session_parameters = params.getAndLock();
         const int r = dev->ops->configure_streams(dev, &config);
         params.unlock(config.session_parameters);

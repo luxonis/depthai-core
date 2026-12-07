@@ -945,10 +945,6 @@ void CameraSensor::run() {
         logger->error("PTP frame sync requested but not enabled (or supported) in the OS. Please enable it first in the OS (see documentation) and then use it in DAI.");
         throw std::runtime_error("PTP frame sync requested but not enabled (supported) in the OS. Please enable it first in the OS (see documentation) and then use it in DAI.");
     }
-#define FORCE_SENSOR_MODE_MASK (0x00F00000)
-#define FORCE_SENSOR_MODE_DATA(idx) ((idx + 1) << 20)
-#define FORCE_SENSORMODE_ENABLE (1 << 24)
-    uint32_t forceSensorMode = 1 << 4;
     const bool fsyncEnabled = (fsyncMode == LUX_SC_CAMERA_FSYNC_SLAVE);
     const bool ptpEnabled = (fsyncMode == LUX_SC_CAMERA_FSYNC_TIME);
     DAI_INFO("Forcing sensor mode: {} ({}x{}) with fps: {}, HFR: {}, fsync enabled: {}, ptp enabled: {}",
@@ -971,8 +967,7 @@ void CameraSensor::run() {
                                          });
     activeArraySize = readActiveArraySize();
     hfrBatchSize = hfrModeEnabled ? readHfrBatchSize(curStreams.front().width, curStreams.front().height) : 1;
-    int cam_feature_flags = (FORCE_SENSOR_MODE_DATA(sensorMode) | forceSensorMode);
-    config->operation_mode |= ((FORCE_SENSOR_MODE_MASK & cam_feature_flags) | FORCE_SENSORMODE_ENABLE);
+    config->operation_mode |= HalUtil::forcedSensorMode(sensorMode);
     config->num_streams = curStreamsPtrs.size();
     config->streams = curStreamsPtrs.data();
     int32_t fpsRange[2] = {static_cast<int32_t>(std::lround(curFps)), static_cast<int32_t>(std::lround(curFps))};  // Without it, 3A runs at the mode's max fps
@@ -994,11 +989,7 @@ void CameraSensor::run() {
                      useOfflineIFE,
                      useRealtimeBPS);
     }
-    res = sessionParameters.update(HalUtil::getVendorTag("org.codeaurora.qcamera3.sessionParameters.EnableOfflineIFE"), &enableOfflineIFE, 1);
-    DAI_CHECK_IN(res == 0);
-    uint8_t cameraRunningOnBPS[sizeof(int32_t)] = {static_cast<uint8_t>(useRealtimeBPS)};  // HAL tag is TYPE_BYTE with sizeof(BOOL) bytes
-    res = sessionParameters.update(HalUtil::getVendorTag("com.qti.chi.bpsrealtimecam.cameraRunningOnBPS"), cameraRunningOnBPS, sizeof(cameraRunningOnBPS));
-    DAI_CHECK_IN(res == 0);
+    HalUtil::setIspRouteParameters(sessionParameters, enableOfflineIFE, useRealtimeBPS);
     config->session_parameters = sessionParameters.getAndLock();
     res = mDevice->ops->configure_streams(mDevice, config);
     DAI_CHECK_IN(res == 0);
