@@ -670,6 +670,9 @@ target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
 dai_set_test_labels(archive_util_test onhost ci)
 
+dai_add_test(imu_failure_telemetry_test src/onhost_tests/utility/imu_failure_telemetry_test.cpp)
+dai_set_test_labels(imu_failure_telemetry_test onhost ci)
+
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
