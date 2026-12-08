@@ -340,6 +340,8 @@ class CMakeBuild(build_ext):
             cmake_args += [os.environ['CMAKE_ARGS']]
         if ("free-threading build" in sys.version):
             cmake_args += ["-DDEPTHAI_PYTHON_GIL_FREE=ON"]
+        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
+            cmake_args += ['-DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF']  # Read after the vcpkg install: the package ABIs do not change
 
         if not os.path.exists(self.build_temp):
             os.makedirs(self.build_temp)

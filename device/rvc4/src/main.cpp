@@ -522,6 +522,7 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
 
 std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std::tuple<bool, std::string>  {
     try {
+        dai::gate::FsyncController::getInstance().applyPendingRole();
         if (dai::gate::FsyncController::getInstance().supportsExternalFrameSyncMode() &&
             dai::gate::FsyncController::getInstance().isOk())
         {
@@ -537,7 +538,9 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
                 if(!dai::gate::FsyncController::getInstance().isExternalFrameSyncSignalPresent()) {
-                    return {false, "Slave was unable to detect or lock onto external frame sync signal."};
+                    return {false,
+                            "Slave was unable to detect or lock onto external frame sync signal. Check that the device on the other end of the cable runs as "
+                            "MASTER."};
                 }
             }
         }
@@ -549,8 +552,12 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
 
 std::function<std::tuple<bool, std::string>(dai::ExternalFrameSyncRole)> setExternalFrameSyncRole =
 [](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
+    if(pipeline.isRunning()) {  // A CONFIG change while the cameras stream can stop the frames and abort CamX
+        return {false,
+                fmt::format("Cannot set external frame sync role {} while a pipeline runs. Set the role before the pipeline starts.", dai::toString(role))};
+    }
     try {
-        dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role, true);
+        dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role);
     } catch (const std::exception& ex) {
         return {false, ex.what()};
     }
@@ -848,6 +855,19 @@ int main(int argc, char** args) {
     dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
 
     printf("=== DepthAI Device RVC4 ===\n");
+
+    {
+        const auto memory = dai::gate::downloadMoreRAMdotCom();  // The OS can boot with RAM blocks offline: set them online before GStreamer and camx allocate
+        constexpr std::uint64_t MiB = 1024 * 1024;
+        printf("Memory blocks: %zu total, %zu offline, %zu set online (%llu MiB)\n",
+               memory.totalBlocks,
+               memory.offlineBlocks,
+               memory.onlinedBlocks,
+               static_cast<unsigned long long>(memory.onlinedBlocks * memory.blockSizeBytes / MiB));
+        for(const auto& error : memory.errors) {
+            printf("Memory block online failed: %s\n", error.c_str());
+        }
+    }
 
     {
         gst_init(0, NULL);

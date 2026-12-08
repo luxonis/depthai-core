@@ -398,7 +398,7 @@ bool DeviceBootloader::isUserBootloaderSupported() {
 }
 
 bool DeviceBootloader::isUserBootloader() {
-    if(getVersion() < Version(Request::IsUserBootloader::VERSION)) {
+    if(!isUserBootloaderSupported()) {
         return false;
     }
 

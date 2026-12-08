@@ -611,7 +611,7 @@ class CalibrationHandler {
      * Sets the distortion Coefficients obtained from camera calibration
      *
      * @param cameraId Camera Id of the camera for which distortion coefficients are computed
-     * @param distortionCoefficients Distortion Coefficients of the respective Camera.
+     * @param distortionCoefficients Distortion Coefficients of the respective Camera. At most 14; fewer are padded with zeros to 14.
      */
     void setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients);
 

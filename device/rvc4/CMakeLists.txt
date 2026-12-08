@@ -429,6 +429,8 @@ set(DEPTHAI_COMMON_SOURCES
     src/utilities/GpuAvailability.cpp
     src/utilities/RectangleRemapUtils.cpp
     src/utilities/FsyncController.cpp
+    src/utilities/FsyncRole.cpp
+    src/utilities/AuxConnector.cpp
     src/pipeline/PipelineBuilder.cpp
     src/pipeline/node/XLinkOut.cpp
     src/pipeline/node/XLinkIn.cpp
@@ -510,6 +512,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
     src/pipeline/node/GstPipelineInterface.cpp
     src/pipeline/node/rvc4/GstVaapiEncRvc4.cpp
+    src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
@@ -540,6 +543,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     # FeatureTracker / ObjectTracker / ImageAlign / GST
     src/pipeline/node/FeatureTracker/FeatureTrackerRvc4.cpp
     src/pipeline/node/Align/Align.cpp
+    src/pipeline/node/ImageAlign/ImageAlignGPU.cpp
     src/pipeline/node/ImageAlign/ImageAlign.cpp
     src/pipeline/node/ToF/ToF.cpp
     src/pipeline/node/ToF/BleedingFilter.cpp
@@ -997,6 +1001,8 @@ target_sources(${TARGET_DEVICE_EXECUTABLE}
 if(DEPTHAI_ASAN_UBSAN)
     target_compile_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
     target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
+    target_sources(${TARGET_DEVICE_EXECUTABLE} PRIVATE src/utilities/SanitizerDlopen.cpp)
+    target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE "LINKER:--export-dynamic-symbol=dlopen")
 elseif(DEPTHAI_TSAN)
     target_compile_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -fsanitize=thread)
     target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -fsanitize=thread)

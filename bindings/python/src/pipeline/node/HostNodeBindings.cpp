@@ -25,6 +25,24 @@ using namespace dai::node;
     throw;
 }
 
+namespace {
+
+void installThreadingHooks() {
+    auto threading = py::module_::import("threading");
+    const bool hasGetters = py::hasattr(threading, "gettrace");
+    py::object trace = hasGetters ? threading.attr("gettrace")() : py::getattr(threading, "_trace_hook", py::none());
+    py::object profile = hasGetters ? threading.attr("getprofile")() : py::getattr(threading, "_profile_hook", py::none());
+    if(trace.is_none() && profile.is_none()) return;
+    threading.attr("current_thread")();
+    auto sys = py::module_::import("sys");
+    if(!trace.is_none() && sys.attr("gettrace")().is_none()) sys.attr("settrace")(trace);
+    if(!profile.is_none() && sys.attr("getprofile")().is_none()) sys.attr("setprofile")(profile);
+}
+
+thread_local bool isHostNodeThread = false;
+
+}  // namespace
+
 class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode, false>, public py::trampoline_self_life_support {
     std::string nodeName = ThreadedHostNode::NAME;
 
@@ -39,6 +57,8 @@ class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode,
 
     void run() override {
         try {
+            py::gil_scoped_acquire gil;
+            installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(void, ThreadedHostNode, run);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
@@ -64,8 +84,15 @@ class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false>, public py::tram
         nodeName = std::move(name);
     }
 
+    void run() override {
+        isHostNodeThread = true;
+        HostNode::run();
+    }
+
     std::shared_ptr<Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {
         try {
+            py::gil_scoped_acquire gil;
+            if(isHostNodeThread) installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(std::shared_ptr<Buffer>, HostNode, processGroup, in);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);

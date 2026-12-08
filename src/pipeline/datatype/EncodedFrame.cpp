@@ -63,18 +63,20 @@ bool EncodedFrame::getLossless() const {
 EncodedFrame::FrameType EncodedFrame::getFrameType() {
     if(type == FrameType::Unknown) {
         utility::SliceType frameType = utility::SliceType::Unknown;
+        std::vector<utility::SliceType> types;
         switch(profile) {
             case EncodedFrame::Profile::JPEG:
                 frameType = utility::SliceType::I;
                 break;
             case EncodedFrame::Profile::AVC:
                 // TODO(Morato) - change this to zero copy
-                frameType = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true)[0];
+                types = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
                 break;
             case EncodedFrame::Profile::HEVC:
-                frameType = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true)[0];
+                types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
                 break;
         }
+        if(!types.empty()) frameType = types[0];
         switch(frameType) {
             case utility::SliceType::P:
                 type = FrameType::P;
