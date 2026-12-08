@@ -799,7 +799,6 @@ void PipelineImpl::validateBsplineCorrection() const {
     static const std::unordered_set<std::string> nodesWithoutCorrection = {"Align",  // A node leaves this list once it applies the correction
                                                                            "AutoCalibration",
                                                                            "BasaltVIO",
-                                                                           "DynamicCalibration",
                                                                            "ImageAlign",
                                                                            "MultiDeviceCalibration",
                                                                            "RTABMapSLAM",
@@ -832,6 +831,11 @@ void PipelineImpl::validateBsplineCorrection() const {
             }
             if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");
         }
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+        if(const auto dynamicCalibration = std::dynamic_pointer_cast<node::DynamicCalibration>(node)) {
+            if(dynamicCalibration->properties.worldConstraints) refuse("DynamicCalibration world constraints");  // Marker checks use the OpenCV model
+        }
+#endif
     }
 }
 
