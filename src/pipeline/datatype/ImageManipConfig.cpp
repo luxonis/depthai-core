@@ -1,5 +1,4 @@
-// First, as other headers may include <cmath>
-#define _USE_MATH_DEFINES
+#define _USE_MATH_DEFINES  // Must come first: other headers may include <cmath>
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 
 #include <algorithm>
@@ -28,7 +27,6 @@ void ImageManipConfig::serialize(std::vector<std::uint8_t>& metadata, DatatypeEn
     datatype = DatatypeEnum::ImageManipConfig;
 }
 
-// New API
 ImageManipConfig& ImageManipConfig::clearOps() {
     base.clear();
     return *this;
@@ -133,6 +131,25 @@ ImageManipConfig& ImageManipConfig::setBackgroundColor(uint32_t val) {
 ImageManipConfig& ImageManipConfig::setFrameType(ImgFrame::Type frameType) {
     outputFrameType = frameType;
     return *this;
+}
+
+std::pair<uint32_t, uint32_t> ImageManipConfig::getOutputSize() const {
+    return {base.outputWidth, base.outputHeight};
+}
+ImageManipConfig::ResizeMode ImageManipConfig::getResizeMode() const {
+    return base.resizeMode;
+}
+bool ImageManipConfig::getOutputCenter() const {
+    return base.center;
+}
+Colormap ImageManipConfig::getColormap() const {
+    return base.colormap;
+}
+std::array<uint32_t, 3> ImageManipConfig::getBackgroundColor() const {
+    return {base.backgroundR, base.backgroundG, base.backgroundB};
+}
+ImgFrame::Type ImageManipConfig::getFrameType() const {
+    return outputFrameType;
 }
 
 ImageManipConfig& ImageManipConfig::setUndistort(bool undistort) {

@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "depthai/common/Colormap.hpp"
@@ -246,7 +247,7 @@ struct ManipOp {
 
 class ImageManipOpsEnums {
    public:
-    enum class Background : uint8_t { COLOR /* , REPLICATE, MIRROR */ };  // TODO(asahtik): replicate impl
+    enum class Background : uint8_t { COLOR };  // TODO(asahtik): replicate impl
     enum class ResizeMode : uint8_t { NONE, STRETCH, LETTERBOX, CENTER_CROP };
 };
 
@@ -404,12 +405,6 @@ class ImageManipOpsBase : public ImageManipOpsEnums {
         return *this;
     }
 
-    // ImageManipOpsBase& setBackgroundReplicate() {
-    //     throw std::runtime_error("Not implemented");
-    //     background = Background::REPLICATE;
-    //     return *this;
-    // }
-
     ImageManipOpsBase& setColormap(Colormap clr) {
         colormap = clr;
         return *this;
@@ -457,16 +452,12 @@ class ImageManipConfig : public Buffer {
 
     using ResizeMode = ImageManipOpsBase<Container>::ResizeMode;
 
-    // New config
     ImageManipOpsBase<Container> base;
     ImgFrame::Type outputFrameType = ImgFrame::Type::NONE;
 
-    // Usable with runtime config only,
-    // when ImageManipProperties.inputConfig.setWaitForMessage(true) is set
-    bool reusePreviousImage = false;
+    bool reusePreviousImage = false;  // Only for runtime configs with inputConfig.setWaitForMessage(true)
     bool skipCurrentImage = false;
 
-    // New API
     /**
      * Removes all operations from the list (does not affect output configuration)
      */
@@ -547,7 +538,8 @@ class ImageManipConfig : public Buffer {
      */
     ImageManipConfig& setOutputCenter(bool c = true);
     /**
-     * Sets the colormap to be applied to a grayscale image
+     * Sets the colormap to be applied to a GRAY8 or RAW8 image.
+     * Other input types, for example RAW16 depth or disparity, get no colormap.
      * @param colormap Colormap type to be applied
      */
     ImageManipConfig& setColormap(Colormap colormap);
@@ -568,6 +560,45 @@ class ImageManipConfig : public Buffer {
      * @param frameType Frame type of the output image
      */
     ImageManipConfig& setFrameType(ImgFrame::Type frameType);
+
+    /**
+     * Gets the output size that setOutputSize set
+     * @returns Width and height that were set. (0, 0) if the output size is not set. The output image can be smaller: for an NV12 or
+     * YUV420p input or output, ImageManip rounds an odd width or height down to an even value
+     * @note setOutputCenter() sets the output size to (0, 0)
+     */
+    std::pair<uint32_t, uint32_t> getOutputSize() const;
+
+    /**
+     * Gets the resize mode
+     * @returns Resize mode that setOutputSize set. NONE (the default) if it is not set. setOutputCenter() sets it to NONE
+     */
+    ResizeMode getResizeMode() const;
+
+    /**
+     * Gets the output center flag
+     * @returns True if the content is centered in the output image, false otherwise. True (the default) if it is not set.
+     * setOutputSize() sets it to true
+     */
+    bool getOutputCenter() const;
+
+    /**
+     * Gets the colormap that is applied to a grayscale image
+     * @returns Colormap type
+     */
+    Colormap getColormap() const;
+
+    /**
+     * Gets the background color of the output image
+     * @returns Red, green and blue components of the background color
+     */
+    std::array<uint32_t, 3> getBackgroundColor() const;
+
+    /**
+     * Gets the frame type of the output image
+     * @returns Frame type that setFrameType set. NONE (the default) if it is not set. Then ImageManip selects the output type
+     */
+    ImgFrame::Type getFrameType() const;
 
     /**
      * Sets the undistort flag

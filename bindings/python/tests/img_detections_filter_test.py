@@ -1,5 +1,6 @@
 """Black-box cases P-1 to P-6 from img_detections_filter_test_spec.md."""
 
+import time
 from datetime import timedelta
 
 import depthai as dai
@@ -49,6 +50,14 @@ def set_mask(msg, rows):
         msg.setSegmentationMask(frame)
 
 
+def wait_for_masks(mask_inputs, timeout=1.0):
+    """Masks travel on their own queue thread; the node drops rounds whose masks have not arrived yet."""
+    deadline = time.monotonic() + timeout
+    while any(mask_input.getSize() == 0 for mask_input in mask_inputs):
+        assert time.monotonic() < deadline, "source masks did not reach the node"
+        time.sleep(0.001)
+
+
 def require_output(out, t, expected, mask=None, tolerance=1e-4):
     assert out is not None
     assert out.getTransformation() is not None
@@ -95,11 +104,11 @@ def test_p1_public_api(_case):
 def test_p2_beta_names_are_deprecated_aliases(_case):
     if not hasattr(dai, "beta"):
         pytest.skip("depthai is built without the beta API")
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
         assert dai.beta.node.ImgDetectionsFilter is dai.node.ImgDetectionsFilter
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
         assert dai.beta.ImgDetectionsFilterConfig is dai.ImgDetectionsFilterConfig
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
         assert dai.beta.ImgDetectionsFilterProperties is dai.ImgDetectionsFilterProperties
 
 
@@ -236,6 +245,7 @@ def test_source_mask_rejects_hidden_detection_before_nms():
         mask.setTransformation(t)
         pipeline.start()
         masks.send(mask)
+        wait_for_masks([node.inputSourceMasks["a"]])
         for _ in range(2):
             in_a.send(message(t, [(1, 0.9, 3, 2, 4, 4)]))
             in_b.send(message(t, [(1, 0.8, 4, 2, 4, 4)]))
@@ -266,6 +276,7 @@ def test_seam_crossing_person_survives_hidden_box_centers(mode):
             mask.setData(pixels.ravel())
             mask.setTransformation(t)
             masks[index].send(mask)
+        wait_for_masks([node.inputSourceMasks[key] for key in ("a", "b")])
         expected = [data[1]]
         if mode == dai.ImgDetectionsFilterConfig.OverlapMode.OFF:
             expected = data
