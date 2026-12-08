@@ -229,7 +229,9 @@ def main() -> int:
     for name, fetch_name, local_key, external_key in FETCHED_COMPONENTS:
         if external_key and cmake_is_true(cache.get(external_key, "OFF")):
             continue
-        local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
+        local_source = cache.get(local_key, "") if local_key else ""
+        if not cmake_is_true(local_source):
+            local_source = cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
         source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
         notice = find_notice_file(source)
         if notice is None:
