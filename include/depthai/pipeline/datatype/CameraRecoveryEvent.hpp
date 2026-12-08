@@ -22,6 +22,8 @@ class CameraRecoveryEvent : public Buffer {
    public:
     using Type = RawCameraRecoveryEvent::Type;
     using Outcome = RawCameraRecoveryEvent::Outcome;
+    using FaultLocation = RawCameraRecoveryEvent::FaultLocation;
+    using FaultDetail = RawCameraRecoveryEvent::FaultDetail;
 
     /**
      * Construct CameraRecoveryEvent message.
@@ -70,6 +72,10 @@ class CameraRecoveryEvent : public Buffer {
     std::uint32_t& totalCancelled;
     /// Events of this camera that were lost before this one (no free message or queue slot on the device)
     std::uint32_t& droppedEvents;
+    /// Where the firmware found the cause of the fault (see FaultLocation)
+    FaultLocation& faultLocation;
+    /// The checks that found a problem: FaultDetail bits
+    std::uint32_t& faultDetail;
 };
 
 }  // namespace dai

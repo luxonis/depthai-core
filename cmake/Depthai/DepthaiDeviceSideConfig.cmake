@@ -2,7 +2,7 @@
 set(DEPTHAI_DEVICE_SIDE_MATURITY "snapshot")
 
 # "full commit hash of device side binary"
-set(DEPTHAI_DEVICE_SIDE_COMMIT "b9e36af61778148d79b287ae4dca2569c6190db0")
+set(DEPTHAI_DEVICE_SIDE_COMMIT "6242cd39fef7643ad0575f9287a828a16ff3b7a9")
 
 # "version if applicable"
 set(DEPTHAI_DEVICE_SIDE_VERSION "")
