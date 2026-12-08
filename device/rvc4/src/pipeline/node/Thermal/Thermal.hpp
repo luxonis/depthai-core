@@ -42,6 +42,7 @@ class Thermal : public node::Thermal {
     uint32_t transformationEepromId{0};
     uint32_t multiDeviceGeneration{0};
     bool warnedForMultiDeviceMismatch{false};
+    bool warnedForNoCalibration{false};
     struct Timestamps {
         uint64_t seq{UINT64_MAX};
         std::chrono::nanoseconds device{}, host{};

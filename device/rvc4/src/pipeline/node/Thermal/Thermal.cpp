@@ -6,6 +6,7 @@
 #include <chrono>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "Timesync.hpp"
 #include "camera/SeekEagle.hpp"
@@ -90,6 +91,9 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
                 } catch(const std::exception& e) {
                     logger->warn("Thermal node on socket {}: invalid calibration data, so Align can't align its frames: {}", dai::toString(socket), e.what());
                 }
+            } else if(!std::exchange(warnedForNoCalibration, true)) {
+                logger->warn("Thermal node on socket {}: the device calibration has no data for this socket, so Align can't align its frames",
+                             dai::toString(socket));
             }
         }
         warnedForMultiDeviceMismatch = false;
