@@ -699,6 +699,7 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     auto& pipeline = fx.begin();
     const int uploads = replayLogCount(fx, "upload");
     auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
+    setPersistentUpload(*play.node, false);
     pipeline.start();
     auto frames = takeFrames(play.out, 3);
     CHECK(frames.size() == 3);
@@ -718,6 +719,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     {
         auto& pipeline = fx.begin();
         auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
+        setPersistentUpload(*play.node, false);
         setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
@@ -732,6 +734,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     const int decodes = replayLogCount(fx, "Replay decode");
     auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
+    setPersistentUpload(*play.node, false);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
     fx.stop();

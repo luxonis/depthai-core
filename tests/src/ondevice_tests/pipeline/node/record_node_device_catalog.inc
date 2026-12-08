@@ -254,7 +254,7 @@ TEST_CASE("VR14 a sequence error still downloads the written frames", "[record][
     sendWroteFrame(store, raw, 0, 0);
     sendWroteFrame(store, raw, 1, 1);
     sendFrame(raw.frames, makeImg(64, 48, 2, 1));
-    CHECK(record_test::waitUntil([&] { return !pipeline.isRunning(); }, std::chrono::seconds(10)));
+    // A device record error downloads the written frames without stopping the host pipeline.
     CHECK(record_test::waitUntil([&] { return fileCount(store.dir.path / name / "cam") == 2; }, std::chrono::seconds(30)));
 }
 

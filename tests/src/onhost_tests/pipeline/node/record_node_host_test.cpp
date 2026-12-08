@@ -384,7 +384,7 @@ TEST_CASE("A22 default recording name is a timestamp", "[record][host]") {
     sendRawWrote(fx, 0);
     auto stopped = readStopped(fx);
     REQUIRE(stopped->skippedFrames == 0);
-    const std::regex name("^recording_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-\\d{3}$");
+    const std::regex name("^recording_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-\\d{3}_\\d+_\\d+$");
     std::vector<std::string> dirs;
     for(const auto& entry : std::filesystem::directory_iterator(fx.dir.path)) {
         if(entry.is_directory()) dirs.push_back(entry.path().filename().string());
@@ -414,8 +414,9 @@ TEST_CASE("A24 legacy video and metadata files", "[record][host]") {
     legacyFiles(fx);
     fx.pipeline.start();
     expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-    sendRawWrote(fx, 0);
-    sendRawWrote(fx, 1);
+    // Unset fps holds video frames until the segment closes, so the write log is not a sync point.
+    sendRaw(fx, 0, 0);
+    sendRaw(fx, 1, 1);
     stoppedOf(fx, 0, 2, 0, 1, 0);
     expectFiles(fx.dir.path, {"v.avi", "v.mcap"});
     CHECK(record_test::countVideoFrames(fx.dir.path / "v.avi", fx.dir.path / "v.mcap") == 2);
@@ -432,6 +433,8 @@ TEST_CASE("A26 legacy trigger writes one file per segment", "[record][host]") {
     HostRecord fx(false);
     legacyFiles(fx);
     record_test::setWaitForTrigger(*fx.node, true);
+    // A segment stop is applied before a frame still sitting on input. An explicit fps writes each frame immediately.
+    record_test::setFps(*fx.node, 30u);
     fx.control();
     fx.pipeline.start();
     sendControl(fx, record_test::startControl());
@@ -457,8 +460,9 @@ TEST_CASE("A27 legacy layout ignores setOutputDirectory", "[record][host]") {
     record_test::setOutputDirectory(*fx.node, fx.dir.path / "other");
     fx.pipeline.start();
     expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-    sendRawWrote(fx, 0);
-    sendRawWrote(fx, 1);
+    // Unset fps holds video frames until the segment closes, so the write log is not a sync point.
+    sendRaw(fx, 0, 0);
+    sendRaw(fx, 1, 1);
     stoppedOf(fx, 0, 2, 0, 1, 0);
     CHECK(warnCount(fx, "Record legacy layout: setOutputDirectory ignored") == 1);
     expectFiles(fx.dir.path, {"v.avi", "v.mcap"});
@@ -1527,6 +1531,8 @@ TEST_CASE("V2 video segments and an empty third segment", "[record][host]") {
     HostRecord fx;
     record_test::setFormat(*fx.node, record_test::Format::VIDEO);
     record_test::setStreamName(*fx.node, "enc");
+    // A segment stop is applied before a frame still sitting on input. An explicit fps writes each frame immediately.
+    record_test::setFps(*fx.node, 30u);
     record_test::setWaitForTrigger(*fx.node, true);
     record_test::setPreTriggerFrames(*fx.node, 0);
     fx.control();

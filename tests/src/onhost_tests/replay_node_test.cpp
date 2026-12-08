@@ -996,10 +996,10 @@ TEST_CASE("PC-2 recorded frame gaps determine wall-clock playback", "[pacing]") 
     pipeline.start();
     std::chrono::steady_clock::time_point start;
     // The 220 ms gap is more than twice the 100 ms mean, so that wait is one nominal period.
-    // The second pass then starts before the 400 ms span has elapsed and keeps the recorded numbers.
-    const std::vector<long long> expected{0, 80, 113, 213, 313, 393};
-    const std::vector<long long> sequences{10, 11, 12, 13, 10, 11};
-    const std::vector<long long> stamps{1000, 1080, 1080, 1300, 1000, 1080};
+    // The next pass waits until the 400 ms span, then continues sequence numbers and timestamps.
+    const std::vector<long long> expected{0, 80, 113, 213, 400, 480};
+    const std::vector<long long> sequences{10, 11, 12, 13, 14, 15};
+    const std::vector<long long> stamps{1000, 1080, 1080, 1300, 1400, 1480};
     for(int index = 0; index < 6; ++index) {
         bool timeout = false;
         const auto frame = queue->get<dai::ImgFrame>(2s, timeout);

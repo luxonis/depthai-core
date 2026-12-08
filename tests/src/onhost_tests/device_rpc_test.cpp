@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string>
 
-#include "device/DeviceRpc.hpp"
+#include "nanorpc/core/client.h"
 #include "nanorpc/core/server.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
 
@@ -16,7 +16,7 @@ TEST_CASE("Device RPC keeps a uint64 payload separate from the method ID", "[rpc
     });
     nanorpc::core::client<Packer> client([&](auto request) { return server.execute(std::move(request)); });
     const auto limit = GENERATE(std::uint64_t{0}, std::uint64_t{16} << 30, UINT64_MAX);
-    REQUIRE(dai::detail::callDeviceRpc(client, "replayCacheSetLimit", limit).as<bool>());
+    REQUIRE(client.call("replayCacheSetLimit", nanorpc::core::hash_id("replayCacheSetLimit"), limit).as<bool>());
     REQUIRE(stored == limit);
 }
 
@@ -27,7 +27,7 @@ TEST_CASE("Device RPC preserves names and argument lists", "[rpc]") {
     server.handle("write", [](std::uint64_t offset, std::string text) { return text + std::to_string(offset); });
     server.handle("name", [](std::string text) { return text; });
     nanorpc::core::client<Packer> client([&](auto request) { return server.execute(std::move(request)); });
-    REQUIRE(dai::detail::callDeviceRpc(client, "get").as<int>() == 7);
-    REQUIRE(dai::detail::callDeviceRpc(client, "write", std::uint64_t{42}, std::string("offset=")).as<std::string>() == "offset=42");
-    REQUIRE(dai::detail::callDeviceRpc(client, "name", std::string("source")).as<std::string>() == "source");
+    REQUIRE(client.call("get").as<int>() == 7);
+    REQUIRE(client.call("write", nanorpc::core::hash_id("write"), std::uint64_t{42}, std::string("offset=")).as<std::string>() == "offset=42");
+    REQUIRE(client.call("name", std::string("source")).as<std::string>() == "source");
 }
