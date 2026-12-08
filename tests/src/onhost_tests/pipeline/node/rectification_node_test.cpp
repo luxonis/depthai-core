@@ -178,6 +178,48 @@ TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[
     REQUIRE(matrix[1][1] > 0);
 }
 
+TEST_CASE("Rectification alpha rejects non-finite intrinsics and distortion", "[Rectification]") {
+    const std::array<std::array<float, 3>, 3> camera = {{{500, 0, 320}, {0, 500, 200}, {0, 0, 1}}};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    REQUIRE_NOTHROW(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0.01F}, 640, 400, 0));
+    for(const float bad : {nan, inf}) {
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {bad, 0.01F}, 640, 400, 0), std::invalid_argument);
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0, 0, 0, bad}, 640, 400, 0), std::invalid_argument);
+        for(const auto& [row, col] : {std::pair<int, int>{0, 0}, {1, 1}, {0, 2}, {1, 2}}) {
+            auto badCamera = camera;
+            badCamera[row][col] = bad;
+            REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(badCamera, {}, 640, 400, 0), std::invalid_argument);
+            REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(badCamera, {}), std::invalid_argument);
+        }
+        REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0, 0, 0, bad}), std::invalid_argument);
+    }
+    REQUIRE_NOTHROW(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0.01F}));
+}
+
+TEST_CASE("Rectification without alpha stops on a non-finite distortion coefficient instead of publishing a black frame", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto outputLeft = rectify->output1.createOutputQueue();
+    pipeline.start();
+    for(int side = 0; side < 2; ++side) {
+        const std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
+        dai::ImgTransformation transformation(64, 48, intrinsic);
+        transformation.setDistortionCoefficients({std::numeric_limits<float>::quiet_NaN(), 0, 0, 0, 0});
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(cv::Mat(48, 64, CV_8UC1, cv::Scalar(200)), dai::ImgFrame::Type::GRAY8);
+        frame->setTransformation(transformation);
+        (side == 0 ? left : right)->send(frame);
+    }
+    bool timedOut = false;
+    REQUIRE_THROWS_AS(outputLeft->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut), dai::MessageQueue::QueueException);
+    pipeline.stop();
+}
+
 TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapping", "[Rectification]") {
     const auto type = GENERATE(dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::RGB888p, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888p);
     const auto alpha =

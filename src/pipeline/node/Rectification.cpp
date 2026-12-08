@@ -188,6 +188,8 @@ RectificationMaps computeMaps(
 
     auto d1 = input1.transformation.getDistortionCoefficients();
     auto d2 = input2.transformation.getDistortionCoefficients();
+    impl::requireFiniteCalibration(M1, properties.enableRectification ? d1 : std::vector<float>{});
+    impl::requireFiniteCalibration(M2, properties.enableRectification ? d2 : std::vector<float>{});
 
     auto cv_d1 = vecToCvMat(1, d1.size(), CV_32FC1, d1);
     auto cv_d2 = vecToCvMat(1, d2.size(), CV_32FC1, d2);

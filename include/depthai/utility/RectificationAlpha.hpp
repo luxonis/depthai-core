@@ -17,15 +17,25 @@ struct RectificationBounds {
     std::array<double, 4> outer;
 };
 
+/// A non-finite intrinsic or distortion coefficient gives all-NaN remap maps, which remap as a black image without any error.
+inline void requireFiniteCalibration(const std::array<std::array<float, 3>, 3>& camera, const std::vector<float>& distortion) {
+    const bool finiteCamera = std::all_of(camera.begin(), camera.end(), [](const std::array<float, 3>& row) {
+        return std::all_of(row.begin(), row.end(), [](float value) { return std::isfinite(value); });
+    });
+    if(!finiteCamera) throw std::invalid_argument("Rectification intrinsics must be finite");
+    if(!std::all_of(distortion.begin(), distortion.end(), [](float value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Rectification distortion coefficients must be finite");
+    }
+}
+
 /// Keep alpha geometry independent of the OpenCV version used by each backend.
 inline RectificationBounds rectificationImageBounds(const std::array<std::array<float, 3>, 3>& camera,
                                                     const std::vector<float>& distortion,
                                                     const std::array<std::array<float, 3>, 3>& rotation,
                                                     int width,
                                                     int height) {
-    if(width < 2 || height < 2 || camera[0][0] <= 0 || camera[1][1] <= 0) {
-        throw std::invalid_argument("Invalid Rectification alpha geometry");
-    }
+    requireFiniteCalibration(camera, distortion);
+    if(width < 2 || height < 2 || camera[0][0] <= 0 || camera[1][1] <= 0) throw std::invalid_argument("Invalid Rectification alpha geometry");
     std::array<double, 14> d{};
     if(distortion.size() > d.size()) throw std::invalid_argument("Invalid Rectification distortion coefficients");
     std::copy(distortion.begin(), distortion.end(), d.begin());
