@@ -64,9 +64,11 @@ class Sync : public NodeCRTP<Node, Sync, SyncProperties> {
 
     /**
      * Turn the permissive mode on or off (default off).
-     * On: an input that is linked directly from a camera output is left out of the groups while the automatic
-     * recovery of that camera reports a stall, or while the camera is stopped, until the camera delivers a frame
-     * again. The other inputs are grouped and sent as usual. A group can then have fewer messages than inputs.
+     * On: an input that is linked directly from a camera output is left out of the groups while that camera
+     * delivers no frames: from its stall deadline (also before the recovery starts, and during an open incident) or
+     * from a stop, until its next frame. Only cameras that the automatic recovery watches qualify; with the recovery
+     * off, only a stop leaves the input out. The other inputs are grouped and sent as usual. A group can then have
+     * fewer messages than inputs.
      * Off: every group waits for a message on every input.
      */
     void setPermissive(bool permissive);
