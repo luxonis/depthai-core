@@ -962,6 +962,33 @@ TEST_CASE("ImgDetectionsFilter N-5: runtime config enables and resets within-inp
         requireOutput(*h.receive(), transformation(), enabled ? std::vector<ExpectedDetection>{data[1]} : data);
     }
 }
+TEST_CASE("ImgDetectionsFilter N-6: within-input AVERAGE weights every member by confidence", "[ImgDetectionsFilter][NMS][ST-1]") {
+    FilterSettings s;
+    s.suppressWithinInputs = true;
+    s.mode = Mode::AVERAGE;
+    const ExpectedDetection a{200, 200, 100, 100, .6f, 1, 0, "leader"}, b{220, 200, 100, 100, .3f, 1}, c{200, 220, 100, 100, .1f, 1};
+    const ExpectedDetection other{200, 200, 100, 100, .5f, 2}, merged{206, 202, 100, 100, .6f, 1, 0, "leader"};
+    SECTION("one input") {
+        checkRound(s, {message(transformation(), {b, a, other, c})}, {merged, other}, 1e-3f, 1e-3f);
+    }
+    SECTION("two inputs") {
+        s.reference = transformation();
+        checkRound(s, {message(transformation(), {b, a}), message(transformation(), {other, c})}, {merged, other}, 1e-3f, 1e-3f);
+    }
+}
+TEST_CASE("ImgDetectionsFilter N-7: within-input suppression with OFF needs no transformation", "[ImgDetectionsFilter][NMS]") {
+    FilterSettings s;
+    s.suppressWithinInputs = true;
+    s.mode = Mode::OFF;
+    FilterHarness h(s);
+    auto input = message(transformation(), {{100, 100, 64, 64, .5f}, {100, 100, 64, 64, .75f}});
+    input->transformation.reset();
+    h.pipeline.start();
+    h.send(input);
+    const auto output = h.receive();
+    REQUIRE(output->detections.size() == 2);
+    for(std::size_t i = 0; i < 2; ++i) REQUIRE(dai::utility::serialize(output->detections[i]) == dai::utility::serialize(input->detections[i]));
+}
 
 TEST_CASE("ImgDetectionsFilter S-1: weighted overlap", "[ImgDetectionsFilter][ST-1]") {
     FilterSettings s;

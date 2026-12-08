@@ -15,7 +15,7 @@ namespace dai {
 /** Configuration shared by all inputs of ImgDetectionsFilter. Runtime messages replace the full configuration. */
 class ImgDetectionsFilterConfig : public Buffer {
    public:
-    /** Duplicate handling for detections with the same label. */
+    /** Duplicate handling for same-label detections: OFF keeps all, NMS keeps the group leader, AVERAGE merges the group into its leader. */
     enum class OverlapMode { OFF, NMS, AVERAGE };
 
     /** Only these labels pass; an empty list keeps nothing. */
@@ -36,14 +36,17 @@ class ImgDetectionsFilterConfig : public Buffer {
     std::optional<std::uint32_t> maxDetections = std::nullopt;
     /** Sort by descending confidence, preserving ties. */
     bool sortByConfidence = false;
-    /** Duplicate handling; one input participates when suppressWithinInputs is enabled. */
+    /** Duplicate handling between inputs, and within each input when suppressWithinInputs is set. */
     OverlapMode overlapMode = OverlapMode::NMS;
     /** Finite nonnegative threshold; rotated rectangle IoU must be strictly greater. Values above 1 disable suppression. */
     float overlapIouThreshold = 0.4f;
     /** Latched reference, superseded permanently by the first valid inputReference frame. */
     std::optional<ImgTransformation> reference = std::nullopt;
-    /** Allow overlapMode to group multiple detections from each input, including a single input. Requires valid input transformations unless overlapMode is
-     * OFF. */
+    /**
+     * Also group same-label duplicates from the same input, such as detections merged from overlapping tiles. A group then takes every
+     * duplicate above the IoU threshold from each input, not only the best one. Unless overlapMode is OFF, every input needs a valid
+     * ImgTransformation; without one the node stops with an error.
+     */
     bool suppressWithinInputs = false;
 
     ~ImgDetectionsFilterConfig() override;

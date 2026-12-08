@@ -417,21 +417,22 @@ class DetectionRound {
         leader.box = standardize(mean);
         writeBox(leader);
     }
-    std::optional<std::size_t> bestDuplicate(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
-        std::optional<std::size_t> best;
-        float bestIou = config.overlapIouThreshold;
+    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
+        std::vector<std::pair<float, std::size_t>> found;
         for(const auto index : ranked) {
             const auto& candidate = candidates[index];
             if(grouped[index] || candidate.key != key || candidate.detection.label != leader.detection.label) continue;
             const float intersection = overlap(leader.box, candidate.box);
             const float unionArea = leader.box.size.width * leader.box.size.height + candidate.box.size.width * candidate.box.size.height - intersection;
             const float iou = unionArea > 0 ? intersection / unionArea : 0;
-            if(iou > bestIou) {
-                best = index;
-                bestIou = iou;
-            }
+            if(iou > config.overlapIouThreshold) found.emplace_back(iou, index);
         }
-        return best;
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if(!withinInputs && found.size() > 1) found.resize(1);
+        std::vector<std::size_t> indices;
+        indices.reserve(found.size());
+        for(const auto& entry : found) indices.push_back(entry.second);
+        return indices;
     }
     void suppress() {
         if((messages.size() == 1 && !withinInputs) || config.overlapMode == ImgDetectionsFilterConfig::OverlapMode::OFF) return;
@@ -442,16 +443,16 @@ class DetectionRound {
             if(grouped[leaderIndex]) continue;
             grouped[leaderIndex] = true;
             std::vector<std::size_t> members{leaderIndex};
+            auto& viewers = candidates[leaderIndex].viewers;
             for(std::size_t key = 0; key < messages.size(); ++key) {
                 if(key == candidates[leaderIndex].key && !withinInputs) continue;
-                do {
-                    const auto best = bestDuplicate(candidates[leaderIndex], key, grouped);
-                    if(!best) break;
-                    grouped[*best] = true;
-                    removed[*best] = true;
-                    members.push_back(*best);
-                    candidates[leaderIndex].viewers.push_back(candidates[*best].key);
-                } while(withinInputs);
+                const auto found = duplicates(candidates[leaderIndex], key, grouped);
+                for(const auto index : found) {
+                    grouped[index] = true;
+                    removed[index] = true;
+                    members.push_back(index);
+                }
+                if(!found.empty() && std::find(viewers.begin(), viewers.end(), key) == viewers.end()) viewers.push_back(key);
             }
             if(config.overlapMode == ImgDetectionsFilterConfig::OverlapMode::AVERAGE && members.size() > 1) average(members);
         }
