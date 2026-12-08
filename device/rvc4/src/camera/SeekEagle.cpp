@@ -78,7 +78,6 @@ constexpr uint32_t kPitchAlignment = 16;      // bytesperline alignment of the R
 constexpr unsigned kFlashPassthroughWidth = 324;
 constexpr uint32_t kFlashWireWidth = 2 * kFlashPassthroughWidth;
 constexpr uint32_t kFlashCaptureHeight = 492;
-constexpr int kFlashSensorMode = 1;
 constexpr int kFlashBuffers = 4;
 constexpr auto kFlashWarmup = std::chrono::milliseconds(500);  // longest wait for a new flash session's first frame
 constexpr int kFlashReadAttempts = 4;                          // SDK reads of a table over MIPI before it uses I2C
@@ -208,6 +207,7 @@ struct State {
     uint64_t i2cReadBytes{0};
     int socket{-1};  // depthai socket of the Eagle
     int cameraId{-1};
+    int flashSensorMode{-1};     // the driver's sensor mode of the flash capture, as discovery found it
     bool startCancelled{false};  // cancelStart(): the node stopped while start() waits
     int csiPhy{-1};  // CSIPHY of the Eagle's socket (its "csi" in the camera configuration)
     bool flashCloseRequested{false};
@@ -241,7 +241,7 @@ struct State {
     std::optional<dai::ThermalConfig> pendingConfig;  // the configs since the last SDK frame, merged
     std::set<std::string> warnedFields;  // ThermalConfig fields the Eagle does not support, warned about once
     void* camera{nullptr};
-    uint32_t outWidth{320}, outHeight{240};
+    uint32_t outWidth{kOutputWidth}, outHeight{kOutputHeight};
     bool linearAgc{false};
     dai::ThermalConfig::ThermalLinearAGCLockMode linearLockMode{dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO};
     std::optional<float> linearMin, linearMax;
@@ -480,7 +480,7 @@ class FlashSession : public camera3_callback_ops_t {
         stream.priv = nullptr;
     }
 
-    bool open(int cameraId, int csiPhy) {
+    bool open(int cameraId, int csiPhy, int sensorMode) {
         std::lock_guard<std::mutex> l(m);
         if(dev != nullptr) return true;
         if(failed) return false;
@@ -488,6 +488,10 @@ class FlashSession : public camera3_callback_ops_t {
         eagle = tEagle;
         phy = csiPhy;
         const auto t0 = std::chrono::steady_clock::now();
+        if(sensorMode < 0) {
+            giveUp(fmt::format("the camera driver has no {}x{} sensor mode", kFlashWireWidth, kFlashCaptureHeight));
+            return false;
+        }
         if(csiPhy < 0 || !setLenientRx(csiPhy, true)) {
             giveUp("the camera driver has no " + std::string(kLenientRxParam) + " or the Eagle's CSIPHY is unknown");
             return false;
@@ -509,7 +513,7 @@ class FlashSession : public camera3_callback_ops_t {
         camera3_stream_configuration_t config{};
         config.num_streams = 1;
         config.streams = streams;
-        config.operation_mode = CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE | HalUtil::forcedSensorMode(kFlashSensorMode);
+        config.operation_mode = CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE | HalUtil::forcedSensorMode(static_cast<size_t>(sensorMode));
         config.session_parameters = params.getAndLock();
         const int r = dev->ops->configure_streams(dev, &config);
         params.unlock(config.session_parameters);
@@ -531,8 +535,8 @@ class FlashSession : public camera3_callback_ops_t {
         running = true;
         thread = std::thread(&FlashSession::loop, this);
         SEEK_LOG(info,
-                 "Seek Eagle: flash capture session open (camx sensor mode {}, {}x{}, CSIPHY{}) in {} ms",
-                 kFlashSensorMode,
+                 "Seek Eagle: flash capture session open (sensor mode {}, {}x{}, CSIPHY{}) in {} ms",
+                 sensorMode,
                  kFlashWireWidth,
                  kFlashCaptureHeight,
                  csiPhy,
@@ -1095,7 +1099,7 @@ int hookSubdevParseSetupFormats(void* media, int, const char* formats) {
         flashSession().close();
         return 0;
     }
-    return flashSession().open(st().cameraId, st().csiPhy) ? 0 : -EINVAL;
+    return flashSession().open(st().cameraId, st().csiPhy, st().flashSensorMode) ? 0 : -EINVAL;
 }
 
 int hookReadFlashRegion(void* ctx, uint32_t addr, uint8_t* out, uint32_t len, void* setup, void* setupArg, uint32_t* windows, uint32_t maxWindows,
@@ -1668,11 +1672,12 @@ bool load() {
 }  // namespace
 
 namespace {
-bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId) {
+bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, int flashSensorMode) {
     auto& s = st();
     std::unique_lock<std::mutex> l(s.m);
     if(!s.logger) s.logger = std::move(logger);
     s.cameraId = cameraId;
+    s.flashSensorMode = flashSensorMode;
     if(!s.loaded && !s.failed) {
         l.unlock();
         const bool ok = load();
@@ -1924,7 +1929,7 @@ bool prepareSlot(int csi) {
 }
 }  // namespace
 
-bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, CameraBoardSocket socket) {
+bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, int flashSensorMode, CameraBoardSocket socket) {
 #ifdef DEPTHAI_DEVICE_SEEK_SDK_STUB
     throw std::runtime_error("Seek Eagle support is not built into this firmware (DEPTHAI_DEVICE_SEEK_SDK=OFF)");
 #endif
@@ -1936,7 +1941,7 @@ bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int came
             flashSession().close();  // normally closed already, when the SDK ended the passthrough
         }
     } closeFlash;
-    return waitForImaging(std::move(logger), timeoutMs, cameraId);
+    return waitForImaging(std::move(logger), timeoutMs, cameraId, flashSensorMode);
 }
 
 void cancelStart(CameraBoardSocket socket) {

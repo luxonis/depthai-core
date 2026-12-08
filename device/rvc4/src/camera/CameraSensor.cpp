@@ -851,7 +851,8 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
-        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.camera.socket) || stopRequested) return;
+        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.flashSensorMode, cameraDescription.camera.socket) || stopRequested)
+            return;
         eagleAttached = true;
         seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
     }
@@ -957,7 +958,8 @@ void CameraSensor::run() {
                                          });
     activeArraySize = readActiveArraySize();
     hfrBatchSize = hfrModeEnabled ? readHfrBatchSize(curStreams.front().width, curStreams.front().height) : 1;
-    config->operation_mode |= HalUtil::forcedSensorMode(sensorMode);
+    const size_t driverMode = sensorMode < cameraDescription.sensorModes.size() ? static_cast<size_t>(cameraDescription.sensorModes[sensorMode]) : sensorMode;
+    config->operation_mode |= HalUtil::forcedSensorMode(driverMode);
     config->num_streams = curStreamsPtrs.size();
     config->streams = curStreamsPtrs.data();
     int32_t fpsRange[2] = {static_cast<int32_t>(std::lround(curFps)), static_cast<int32_t>(std::lround(curFps))};  // Without it, 3A runs at the mode's max fps

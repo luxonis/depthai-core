@@ -12,9 +12,12 @@ namespace gate {
 
 namespace seek_eagle {
 
+constexpr int kOutputWidth = 320;  // size of the Seek SDK's temperature, color and raw frames
+constexpr int kOutputHeight = 240;
+
 void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, const dai::ThermalConfig& initialConfig);
 
-bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, CameraBoardSocket socket);
+bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int cameraId, int flashSensorMode, CameraBoardSocket socket);
 
 void cancelStart(CameraBoardSocket socket);
 
