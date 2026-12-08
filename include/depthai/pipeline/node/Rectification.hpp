@@ -68,12 +68,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Rectification& setAlphaScaling(float alpha);
 
     /**
-     * Set output size. On RVC2 this must match the input size; use ImageManip to resize.
+     * Set the output size. The node rectifies and resizes in one step. By default each output has the size of its input.
      */
     Rectification& setOutputSize(uint32_t width, uint32_t height);
 
     /**
-     * Set output size. On RVC2 this must match the input size; use ImageManip to resize.
+     * Set the output size. The node rectifies and resizes in one step. By default each output has the size of its input.
      */
     Rectification& setOutputSize(std::pair<uint32_t, uint32_t> size) {
         return setOutputSize(size.first, size.second);
