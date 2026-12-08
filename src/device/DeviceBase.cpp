@@ -461,7 +461,7 @@ class DeviceBase::Impl {
         // ScopedRpcTimeout guard(std::nullopt);
         auto client = std::atomic_load(&rpcClient);
         if(!client) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
-        return rpcClient->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
+        return client->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
     }
 
     template <typename Ret, typename... Args>
