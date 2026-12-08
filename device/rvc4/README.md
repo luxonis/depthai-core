@@ -251,6 +251,12 @@ The library (and a Python wheel that you build from it) then contains your firmw
 variable. The version of the embedded firmware is `<version>+local.<hash of the package>`. A new package changes
 the version and the host library is compiled again, so use the environment variable while you iterate.
 
+## B-spline corrections
+
+`CalibrationHandler::setBsplineCorrection` data is not part of the EEPROM. The firmware stores it in
+`/persist/calibration/bspline-{user,factory}.cbor`, tied to the checksum of the EEPROM area and to the device serial
+number, and drops it when either changes. `/persist` survives OS updates and factory resets; `/data` does not.
+
 ## Testing
 
 The on-device tests of `depthai-core` (`tests/` at the repository root, label `rvc4`) run against a firmware
