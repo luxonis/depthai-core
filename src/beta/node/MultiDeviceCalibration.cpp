@@ -508,6 +508,10 @@ bool MultiDeviceCalibration::loadCompleteGroup(const std::shared_ptr<MessageGrou
             timestampInitialized = true;
         }
         if(pimpl->method == Method::STEREO_REGISTRATION) {  // registration uses the mean image, not DCL's sample store
+            if(image.depth() != CV_8U) {
+                error = "STEREO_REGISTRATION needs 8-bit frames on " + camera.inputName;
+                return false;
+            }
             auto& sum = pimpl->imageSums[camera.inputName];
             if(sum.empty()) sum = cv::Mat::zeros(image.size(), CV_MAKETYPE(CV_32F, image.channels()));
             cv::accumulate(image, sum);
@@ -719,10 +723,13 @@ void MultiDeviceCalibration::estimateStereoAndEmit() {
                     request.distanceToleranceMeters = hint->second.toleranceMeters;
                 }
                 auto registered = pimpl->dcl->registerStereoDevices(request);
+                if(!registered.passed()) {
+                    failures[deviceId] += " " + anchorId + ": " + registered.errorMessage() + ";";
+                    continue;
+                }
                 const auto referenceToNew = detail::composeRigidTransforms(transformFromDclPose(registered.value.pose), referenceToAnchor);
-                if(!registered.passed() || !fitsDistances(deviceId, referenceToNew)) {
-                    failures[deviceId] +=
-                        " " + anchorId + ": " + (registered.passed() ? "pose does not fit an approximate distance" : registered.errorMessage()) + ";";
+                if(!fitsDistances(deviceId, referenceToNew)) {
+                    failures[deviceId] += " " + anchorId + ": pose does not fit an approximate distance;";
                     continue;
                 }
                 referenceToDevice[deviceId] = referenceToNew;

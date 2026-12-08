@@ -11,9 +11,11 @@ void bind_beta_multi_device_calibration(pybind11::module& m, void* pCallstack) {
     using namespace pybind11::literals;
 
     auto node = ADD_BETA_NODE_DERIVED(MultiDeviceCalibration, dai::node::ThreadedHostNode);
-    py::enum_<MultiDeviceCalibration::Method>(node, "Method")
-        .value("FEATURE_GRAPH", MultiDeviceCalibration::Method::FEATURE_GRAPH)
-        .value("STEREO_REGISTRATION", MultiDeviceCalibration::Method::STEREO_REGISTRATION);
+    py::enum_<MultiDeviceCalibration::Method>(node, "Method", DOC(dai, beta, node, MultiDeviceCalibration, Method))
+        .value("FEATURE_GRAPH", MultiDeviceCalibration::Method::FEATURE_GRAPH, DOC(dai, beta, node, MultiDeviceCalibration, Method, FEATURE_GRAPH))
+        .value("STEREO_REGISTRATION",
+               MultiDeviceCalibration::Method::STEREO_REGISTRATION,
+               DOC(dai, beta, node, MultiDeviceCalibration, Method, STEREO_REGISTRATION));
 
     auto* callstack = static_cast<Callstack*>(pCallstack);
     auto cb = callstack->top();
@@ -48,7 +50,7 @@ void bind_beta_multi_device_calibration(pybind11::module& m, void* pCallstack) {
         .def("setInitialGuesses", py::overload_cast<const beta::MultiDeviceCalibrationHandler&>(&MultiDeviceCalibration::setInitialGuesses), "previous"_a)
         .def("setStereoPair", &MultiDeviceCalibration::setStereoPair, "deviceId"_a, "leftSocket"_a, "rightSocket"_a)
         .def("setMethod", &MultiDeviceCalibration::setMethod, "method"_a, DOC(dai, beta, node, MultiDeviceCalibration, setMethod))
-        .def("getMethod", &MultiDeviceCalibration::getMethod)
+        .def("getMethod", &MultiDeviceCalibration::getMethod, DOC(dai, beta, node, MultiDeviceCalibration, getMethod))
         .def("setApproximateDistance",
              &MultiDeviceCalibration::setApproximateDistance,
              "deviceIdA"_a,

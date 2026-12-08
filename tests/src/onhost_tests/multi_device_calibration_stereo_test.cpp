@@ -195,6 +195,14 @@ TEST_CASE("Multi-device calibration STEREO_REGISTRATION places a device that ove
     checkEdge(*result, THIRD);
 }
 
+TEST_CASE("Multi-device calibration STEREO_REGISTRATION refuses a chained pose that contradicts the approximate distance") {
+    // device-c is placed through device-m, so the node itself checks the reference to device-c distance
+    const auto result = calibrate({REFERENCE, MIDDLE, THIRD}, true, {{REFERENCE.id, THIRD.id, distance(REFERENCE, THIRD) + 1.0}});
+
+    REQUIRE_FALSE(result->passed);
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("pose does not fit an approximate distance"));
+}
+
 TEST_CASE("Multi-device calibration STEREO_REGISTRATION refuses a pose that contradicts the approximate distance") {
     const auto result = calibrate({REFERENCE, OTHER}, true, {{OTHER.id, REFERENCE.id, distance(REFERENCE, OTHER) + 1.0}});
 

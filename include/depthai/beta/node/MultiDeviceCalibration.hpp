@@ -3,6 +3,7 @@
 #include <depthai/utility/spimpl.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <depthai/beta/datatype/MultiDeviceCalibrationControl.hpp>
 #include <depthai/beta/datatype/MultiDeviceCalibrationResult.hpp>
 #include <depthai/beta/device/MultiDeviceCalibrationHandler.hpp>
@@ -112,7 +113,8 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
         /**
          * Each device's stereo pair (setStereoPair) gives metric 3D points, from which each device's pose is
          * found. A pose is accepted only if the two devices' stereo depth and images agree where they overlap,
-         * so a pose that repeated structure or too little overlap would get wrong is refused instead.
+         * so a pose that repeated structure or too little overlap would get wrong is refused instead. Frames
+         * must be 8-bit.
          * Every device needs a stereo pair. The solver uses the per-pixel mean of the setSampleCount() frames,
          * so the devices and the scene must stay still while the node collects them. The result's
          * dataConfidence is the lowest image agreement of the returned poses; sampsonError stays 0.
@@ -124,6 +126,7 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
 
     /** Select the solver. Default: FEATURE_GRAPH. */
     void setMethod(Method method);
+    /** Get the selected solver. */
     Method getMethod() const;
 
     /**
@@ -131,6 +134,11 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
      * devices, for example measured with a tape. A pose whose distance differs from it by more than the
      * tolerance is refused, which resolves repeated structure such as shelving or stacked boxes. Also checked
      * for a device placed through another one. FEATURE_GRAPH ignores it.
+     * @param deviceIdA First device; the order of the two devices does not matter.
+     * @param deviceIdB Second device, different from deviceIdA.
+     * @param distance Approximate distance between their calibration origins, in unit. Must be positive.
+     * @param tolerance Largest accepted difference from distance, in unit. Must be positive.
+     * @param unit Unit of distance and tolerance. Default: centimetres. CUSTOM is not supported.
      */
     void setApproximateDistance(std::string deviceIdA, std::string deviceIdB, float distance, float tolerance, LengthUnit unit = LengthUnit::CENTIMETER);
 
