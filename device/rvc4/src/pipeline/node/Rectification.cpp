@@ -250,7 +250,13 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
 bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right) {
     if(!gpuReady()) return false;
     const auto inputs = GpuState::convertInputs(left, right);
-    if(!inputs) return false;
+    if(!inputs) {
+        if(properties.backend == Backend::GPU && !gpuInputWarned) {
+            gpuInputWarned = true;
+            logger->warn("Rectification: GPU backend supports only 8-bit gray and color inputs. Using AUTO instead.");
+        }
+        return false;
+    }
     try {
         gpu.remap(left, right, *inputs);
     } catch(const std::runtime_error& error) {
