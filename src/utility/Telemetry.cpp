@@ -25,17 +25,12 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-    #include <process.h>
-#else
-    #include <unistd.h>
-#endif
-
 #include "build/version.hpp"
 #include "depthai/device/DeviceBase.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
+#include "utility/ProcessLocal.hpp"
 #include "utility/Uuid.hpp"
 
 #ifdef DEPTHAI_ENABLE_CURL
@@ -67,14 +62,6 @@ constexpr auto TMP_ID_TTL = std::chrono::hours(24);
 constexpr std::int64_t RATE_LIMIT_MAX_EVENTS = 30000;
 
 std::atomic_bool telemetryUsesPython{false};
-
-std::uint64_t currentProcessId() {
-#ifdef _WIN32
-    return static_cast<std::uint64_t>(_getpid());
-#else
-    return static_cast<std::uint64_t>(getpid());
-#endif
-}
 
 std::string readEnv(const char* name) {
     const char* value = std::getenv(name);
@@ -475,42 +462,8 @@ struct TelemetrySharedState {
     void applyAggregateMetrics(nlohmann::json& properties);
 };
 
-struct ProcessTelemetryState {
-    explicit ProcessTelemetryState(std::uint64_t processId) : processId(processId) {}
-
-    std::uint64_t processId;
-    TelemetrySharedState telemetry;
-};
-
-struct TelemetryStateHolder {
-    TelemetryStateHolder() : current(new ProcessTelemetryState(currentProcessId())) {}
-
-    ~TelemetryStateHolder() {
-        auto* state = current.load();
-        if(state != nullptr && state->processId == currentProcessId()) {
-            delete state;
-        }
-    }
-
-    std::atomic<ProcessTelemetryState*> current;
-};
-
 TelemetrySharedState& telemetrySharedState() {
-    static TelemetryStateHolder holder;
-    const auto processId = currentProcessId();
-
-    while(true) {
-        auto* state = holder.current.load(std::memory_order_acquire);
-        if(state->processId == processId) {
-            return state->telemetry;
-        }
-
-        auto* childState = new ProcessTelemetryState(processId);  // fork() copies the state but not its worker threads: the child gets a fresh one
-        if(holder.current.compare_exchange_strong(state, childState, std::memory_order_acq_rel, std::memory_order_acquire)) {
-            return childState->telemetry;
-        }
-        delete childState;
-    }
+    return utility::processLocal<TelemetrySharedState>();
 }
 
 class Telemetry::Impl {
@@ -699,6 +652,7 @@ void TelemetrySharedState::event(std::string eventName, nlohmann::json propertie
         {"uuid", generateUuidV4()},
     };
 
+    const auto serializedPayload = payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     bool queued = false;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -718,7 +672,7 @@ void TelemetrySharedState::event(std::string eventName, nlohmann::json propertie
             return;
         }
 
-        output << payload.dump();
+        output << serializedPayload;
         if(!output.good()) {
             output.close();
             std::error_code ec;

@@ -12,6 +12,8 @@ parser.add_argument('-dr', "--dry_run", action="store_true", help="Print command
 parser.add_argument("--convert", nargs="?", default=convert_default, help="Convert the NN blobs using BlobConverter. Can be used as --convert 2021.4 to convert using OpenVINO 2021.4 or just --convert to use latest OpenVINO release")
 parser.add_argument('-irr', "--install_rerun", action="store_true", help="Install rerun library.")
 parser.add_argument('-io3dcpu', "--install_open3d_cpu", action="store_true", help="Install open3d with CPU support.")
+parser.add_argument("--proxy", help="Proxy in the form scheme://[user:passwd@]proxy.server:port, used by pip and by the model downloads.")
+parser.add_argument("--cert", help="Path to a PEM CA bundle, used by pip and by the model downloads.")
 
 def prettyPrint(command):
 
@@ -32,6 +34,14 @@ def prettyPrint(command):
 
 
 args = parser.parse_args()
+
+# Environment variables, not command-line flags, so a proxy password does not show in ps or --dry_run.
+# pip, git and the requests-based model downloads all read them.
+if args.proxy:
+    os.environ["HTTP_PROXY"] = os.environ["HTTPS_PROXY"] = args.proxy
+if args.cert:
+    args.cert = os.path.abspath(args.cert)  # the script changes directory below
+    os.environ["PIP_CERT"] = os.environ["REQUESTS_CA_BUNDLE"] = os.environ["GIT_SSL_CAINFO"] = args.cert
 
 examples_dir = os.path.dirname(os.path.abspath(__file__))
 

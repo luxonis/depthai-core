@@ -131,6 +131,12 @@ cv::Rect FixedPanoramaCompositor::groundRoi(
     if(model == CameraModel::Equirectangular) {
         roi &= cv::Rect(-halfTurn, 0, 2 * halfTurn + 1, halfTurn + 1);
     }
+    if(model == CameraModel::Perspective) {
+        roi &= cv::Rect(-halfTurn, -halfTurn, 2 * halfTurn + 1, 2 * halfTurn + 1);
+    }
+    DAI_CHECK_V(!roi.empty(),
+                "A panorama input sees the projection surface only more than 72 degrees from the panorama center; use "
+                "setCameraModel(CameraModel::Equirectangular)");
     return roi;
 }
 

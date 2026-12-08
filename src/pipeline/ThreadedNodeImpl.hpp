@@ -8,13 +8,15 @@
 #include <mutex>
 
 #include "depthai/pipeline/ThreadedNode.hpp"
+#include "utility/ProcessLocal.hpp"
 
 namespace dai {
 class ThreadedNode::Impl {
    public:
-    static inline std::shared_ptr<spdlog::details::thread_pool> threadPool = std::make_shared<spdlog::details::thread_pool>(8192, 1);
-    std::shared_ptr<spdlog::async_logger> logger =
-        std::make_shared<spdlog::async_logger>("ThreadedNode", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), threadPool);
+    static std::shared_ptr<spdlog::async_logger> makeLogger();  // on this process's log pool
+    void useProcessLogPool();                                   // a node made before fork() moves its logger to the child's pool before it builds or runs
+    std::shared_ptr<spdlog::async_logger> logger = makeLogger();
+    std::uint64_t loggerProcessId = utility::currentProcessId();
     std::shared_ptr<std::mutex> waitMtx = std::make_shared<std::mutex>();
 };
 }  // namespace dai
