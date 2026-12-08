@@ -30,6 +30,7 @@
 #include "device/CalibrationHandler.hpp"
 #include "pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/PointCloudFusion.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
@@ -46,6 +47,21 @@ void PointCloud::Impl::setLogger(const std::shared_ptr<::spdlog::logger>& log) {
 
 bool PointCloud::Impl::usesGPU() const {
     return computeMethod == ComputeMethod::GPU;
+}
+
+fusion::View PointCloud::Impl::fusionView() const {
+    fusion::View view;
+    view.width = width;
+    view.height = height;
+    view.fx = fx;
+    view.fy = fy;
+    view.cx = cx;
+    view.cy = cy;
+    view.model = distortionModel;
+    if(hasDistortion) view.distortion = distortionCoefficients;
+    for(int r = 0; r < 3; ++r)
+        for(int c = 0; c < 4; ++c) view.toTarget[r][c] = hasExtrinsics ? extrinsics[r][c] : (r == c ? 1.f : 0.f);
+    return view;
 }
 
 void PointCloud::Impl::computePointCloudDense(const uint8_t* depthData, std::vector<Point3f>& points) {
@@ -632,6 +648,15 @@ void PointCloud::buildStage1() {
         pimpl->logger->info("PointCloud: depth streams come from {} devices, running the Sync subnode on the host", sourceDevices.size());
         sync->setRunOnHost(true);
     }
+    if(fusionMode != Fusion::NONE && !runOnHostVar) {
+        throw std::runtime_error("PointCloud: fusion runs on the host only; call setRunOnHost(true)");
+    }
+    const auto depthNames = getDepthInputNames();
+    for(const auto& entry : depthNoise) {
+        if(std::find(depthNames.begin(), depthNames.end(), entry.first) == depthNames.end()) {
+            throw std::runtime_error("PointCloud: setDepthNoise names depth stream '" + entry.first + "', which has no input");
+        }
+    }
 }
 
 void PointCloud::buildInternal() {
@@ -666,6 +691,21 @@ void PointCloud::setRunOnHost(bool runOnHost) {
 
 bool PointCloud::runOnHost() const {
     return runOnHostVar;
+}
+
+PointCloud& PointCloud::setFusion(Fusion fusion) {
+    fusionMode = fusion;
+    return *this;
+}
+
+PointCloud::Fusion PointCloud::getFusion() const {
+    return fusionMode;
+}
+
+PointCloud& PointCloud::setDepthNoise(const std::string& name, float relativeSigma) {
+    if(!std::isfinite(relativeSigma) || relativeSigma <= 0.f) throw std::invalid_argument("PointCloud: depth noise must be finite and positive");
+    depthNoise[name] = relativeSigma;
+    return *this;
 }
 
 PointCloud& PointCloud::setBackend(Backend backend) {
@@ -1135,9 +1175,10 @@ void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const 
 }
 
 template <typename PointT>
-size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output) {
+size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, bool fusing, PointCloudData& output) {
     constexpr bool colored = std::is_same_v<PointT, Point3fRGBA>;
     const size_t count = frames.size();
+    const bool dense = organized || fusing;  // Fusion associates pixels across streams, so it needs every stream's dense grid
     std::vector<DepthStream*> streams;
     streams.reserve(count);
     for(const auto& stream : frames) streams.push_back(&getDepthStream(stream.name));
@@ -1152,9 +1193,9 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
     auto computeOne = [&](size_t i) {
         auto& stream = *streams[i];
         if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
-            computeColorized(getImpl(stream), *frames[i].depth, *frames[i].color, organized, stream.coloredPoints);
+            computeColorized(getImpl(stream), *frames[i].depth, *frames[i].color, dense, stream.coloredPoints);
         } else {
-            computeDepthOnly(getImpl(stream), *frames[i].depth, organized, stream.points);
+            computeDepthOnly(getImpl(stream), *frames[i].depth, dense, stream.points);
         }
     };
 
@@ -1186,6 +1227,19 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
         if(error) std::rethrow_exception(error);
     } else {
         for(size_t i = 0; i < count; ++i) computeOne(i);
+    }
+
+    if(fusing) {
+        std::vector<fusion::View> views;
+        std::vector<std::vector<PointT>*> clouds;
+        for(size_t i = 0; i < count; ++i) {
+            views.push_back(getImpl(*streams[i]).fusionView());
+            views.back().depth = reinterpret_cast<const uint16_t*>(frames[i].depth->getData().data());
+            const auto noise = depthNoise.find(frames[i].name);
+            if(noise != depthNoise.end()) views.back().relativeNoise = noise->second;
+            clouds.push_back(&bufferOf(*streams[i]));
+        }
+        fusion::fuse(views, clouds);
     }
 
     size_t total = 0;
@@ -1247,7 +1301,8 @@ void PointCloud::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        const bool organized = latestConfig->getOrganized();
+        const bool fusing = fusionMode != Fusion::NONE && multiStream;
+        const bool organized = latestConfig->getOrganized() && !fusing;
 
         const uint32_t latestEepromId = readEepromId();
         if(latestEepromId > currentEepromId) {
@@ -1304,7 +1359,8 @@ void PointCloud::run() {
         const auto& primaryState = getDepthStream(primary.name);
 
         const auto computeStart = std::chrono::steady_clock::now();
-        const size_t totalPoints = colorize ? computeStreams<Point3fRGBA>(frames, organized, *pc) : computeStreams<Point3f>(frames, organized, *pc);
+        const size_t totalPoints =
+            colorize ? computeStreams<Point3fRGBA>(frames, organized, fusing, *pc) : computeStreams<Point3f>(frames, organized, fusing, *pc);
         computeTimeSum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - computeStart).count();
         if(++computeTimeCount >= COMPUTE_TIME_LOG_INTERVAL) {
             pimpl->logger->debug("PointCloud: compute {:.2f} ms per group on average over {} groups ({} streams, {} points, {})",
