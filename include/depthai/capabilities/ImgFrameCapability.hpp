@@ -48,6 +48,7 @@ class ImgFrameCapability : public CapabilityCRTP<Capability, ImgFrameCapability>
      * Apply the camera's B-spline correction (see CalibrationHandler::setBsplineCameraCalibration) to every frame, so
      * the OpenCV model of the calibration describes the output exactly. Without enableUndistortion the output keeps its
      * OpenCV distortion; with it the output is undistorted and corrected. Costs one warp per frame. Experimental, RVC4 only.
+     * Rectify such frames with RectificationModel::OPENCV: BSPLINE would correct them twice.
      */
     std::optional<bool> enableBsplineCorrection;
     // TODO(jakgra) add optional CapabilityRange fov / max-min horiz. / vertical crop;

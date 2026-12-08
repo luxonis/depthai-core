@@ -1,5 +1,5 @@
 /**
- * Option C on top of option B: the Camera applies the B-spline correction to every frame, and StereoDepth with the plain
+ * With enableBsplineCorrection the Camera applies the B-spline correction to every frame, and StereoDepth with the plain
  * OpenCV model then rectifies exactly like StereoDepth with BSPLINE on the raw frames. Both paths run in one pipeline on
  * the same sensor frames with the same stored coefficients, so their rectified images must match; OPENCV on the raw
  * frames must not. The correction is synthetic (a smooth field of up to ~4 px) and exists only in the pipeline's
@@ -80,12 +80,12 @@ TEST_CASE("Camera B-spline correction plus OPENCV rectification equals BSPLINE r
         output(*right, corrected)->link(node->right);
         return node->rectifiedLeft.createOutputQueue(8, true);
     };
-    auto inStereo = stereo(false, Model::BSPLINE);    // B1: raw frames, correction in the mesh
-    auto inCamera = stereo(true, Model::OPENCV);      // C: corrected frames, plain OpenCV mesh
+    auto inStereo = stereo(false, Model::BSPLINE);    // raw frames, correction in the mesh
+    auto inCamera = stereo(true, Model::OPENCV);      // corrected frames, plain OpenCV mesh
     auto uncorrected = stereo(false, Model::OPENCV);  // neither
     pipeline.start();
 
-    double cVsB = 0, noneVsB = 0;
+    double cameraVsMesh = 0, rawVsMesh = 0;
     int compared = 0;
     for(int attempt = 0; attempt < 200 && compared < 10; ++attempt) {
         auto b = inStereo->get<dai::ImgFrame>();
@@ -95,15 +95,15 @@ TEST_CASE("Camera B-spline correction plus OPENCV rectification equals BSPLINE r
         while(c->getSequenceNum() < b->getSequenceNum()) c = inCamera->get<dai::ImgFrame>();
         while(none->getSequenceNum() < b->getSequenceNum()) none = uncorrected->get<dai::ImgFrame>();
         if(attempt < 30 || c->getSequenceNum() != b->getSequenceNum() || none->getSequenceNum() != b->getSequenceNum()) continue;  // AE settles first
-        cVsB += meanDifference(*c, *b);
-        noneVsB += meanDifference(*none, *b);
+        cameraVsMesh += meanDifference(*c, *b);
+        rawVsMesh += meanDifference(*none, *b);
         ++compared;
     }
     pipeline.stop();
     REQUIRE(compared >= 5);
-    cVsB /= compared;
-    noneVsB /= compared;
-    CAPTURE(cVsB, noneVsB, compared);
-    CHECK(cVsB < 0.5 * noneVsB);  // only the second resampling differs between C and B
-    CHECK(noneVsB > 1.0);         // the scene has texture, so a ~4 px shift is visible
+    cameraVsMesh /= compared;
+    rawVsMesh /= compared;
+    CAPTURE(cameraVsMesh, rawVsMesh, compared);
+    CHECK(cameraVsMesh < 0.5 * rawVsMesh);  // the corrected path resamples twice, the mesh path once
+    CHECK(rawVsMesh > 1.0);                 // the scene has texture, so a ~4 px shift is visible
 }

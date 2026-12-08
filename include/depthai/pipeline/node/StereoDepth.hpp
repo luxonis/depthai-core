@@ -254,7 +254,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * same as OPENCV; the correction only moves the raw pixel each rectified pixel reads, inside the same mesh, so it
      * costs nothing per frame. A stored correction never changes the default. BSPLINE needs rectification enabled and
      * horizontal stereo. The input can be a scaled or cropped image of the camera.
-     * The device builds the mesh once, and again when the calibration changes.
+     * The device builds the mesh once, and again when the calibration changes. Use OPENCV for inputs from a Camera
+     * output with enableBsplineCorrection: they are already corrected, and BSPLINE would correct them twice.
      */
     void setRectificationModel(RectificationModel model);
 

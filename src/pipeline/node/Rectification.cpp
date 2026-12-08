@@ -9,9 +9,9 @@
 #include "common/Extrinsics.hpp"
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/BsplineImage.hpp"
-#include "utility/BsplineUtils.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/matrixOps.hpp"
 
@@ -83,9 +83,7 @@ std::optional<BsplineCameraCalibration> inputCorrection(const CalibrationHandler
     if(!calibration.getBsplineCameraCalibration(socket)) {
         throw std::runtime_error("BSPLINE rectification selected but camera " + std::to_string(static_cast<int>(socket)) + " has no B-spline correction");
     }
-    auto correction = utility::rawImageBspline(calibration, socket, frame.transformation.getDistortionCoefficients());
-    if(correction) utility::validateBspline(*correction);
-    return correction;
+    return utility::rawImageBspline(calibration, socket, frame.transformation.getDistortionCoefficients());
 }
 
 void rectifyMap(const std::optional<BsplineCameraCalibration>& correction,
@@ -97,17 +95,7 @@ void rectifyMap(const std::optional<BsplineCameraCalibration>& correction,
                 cv::Mat& mapX,
                 cv::Mat& mapY) {
     cv::initUndistortRectifyMap(cameraMatrix, distortion, rotation, targetK, size, CV_32FC1, mapX, mapY);
-    if(!correction) return;
-    cv::Mat k;
-    cameraMatrix.convertTo(k, CV_64F);
-    const std::array<double, 4> intrinsics{{k.at<double>(0, 0), k.at<double>(1, 1), k.at<double>(0, 2), k.at<double>(1, 2)}};
-    for(int y = 0; y < size.height; ++y) {
-        for(int x = 0; x < size.width; ++x) {
-            const auto raw = utility::correctBspline(*correction, intrinsics, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
-            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
-            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
-        }
-    }
+    if(correction) impl::correctUndistortMaps(*correction, cameraMatrix, mapX, mapY);
 }
 
 std::string matToString(const cv::Mat& mat) {

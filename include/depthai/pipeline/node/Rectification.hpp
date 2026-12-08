@@ -60,7 +60,8 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     /**
      * Lens model for rectification: OPENCV (the default) or BSPLINE, which adds the B-spline correction of each input
      * camera in the calibration of the pipeline or device to the OpenCV model. The rotations and the rectified camera
-     * come from the input frames as with OPENCV. The inputs can be scaled or cropped images.
+     * come from the input frames as with OPENCV. The inputs can be scaled or cropped images. Use OPENCV for inputs from
+     * a Camera output with enableBsplineCorrection: they are already corrected, and BSPLINE would correct them twice.
      */
     Rectification& setRectificationModel(RectificationModel model) {
         properties.rectificationModel = model;
