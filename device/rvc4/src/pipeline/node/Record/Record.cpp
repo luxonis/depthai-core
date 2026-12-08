@@ -81,7 +81,6 @@ std::optional<double> configuredCameraFps(node::Camera& camera, const std::strin
             if(const auto fps = capabilityFps(camera.properties.outputRequests[index].fps)) return fps;
         }
     }
-    // Mock ISP replaces the sensor rate. An explicit output fps above still wins.
     if(camera.mockIsp.isConnected()) {
         if(const auto fps = positiveFps(camera.properties.mockIspFps)) return fps;
     }
@@ -612,7 +611,6 @@ struct RecordVideo::State {
 RecordVideo::RecordVideo() : RecordVideo(std::make_unique<Properties>()) {}
 RecordVideo::RecordVideo(std::unique_ptr<Properties> props) : dai::node::RecordVideo(std::move(props)) {}
 RecordVideo::~RecordVideo() {
-    // Member destruction would release the store after this lock is gone.
     std::lock_guard<std::mutex> lock(quiesceMutex);
     state.reset();
 }

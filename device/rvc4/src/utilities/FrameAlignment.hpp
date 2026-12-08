@@ -66,8 +66,6 @@ class FrameAlignment {
             }
         }
 
-        // Packed NV12 leaves p2Offset at 0. A buffer whose byte size is a multiple of
-        // 4096 then satisfies the stride checks, and the fast path would publish luma as chroma.
         static bool nv12ReadyForAccelerator(const dai::ImgFrame& frame) {
             if(frame.fb.p2Offset <= frame.fb.p1Offset) return false;
             return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0;
@@ -140,9 +138,6 @@ class FrameAlignment {
                     auto dstData = mem->getData();
                     const auto srcData = frame.getData();
 
-                    // A packed NV12 ImgFrame leaves p2Offset at 0. Copying chroma from that
-                    // offset repeats the luma plane. The UV plane then starts one Y stride
-                    // below p1.
                     const size_t srcStride = frame.getStride();
                     size_t srcUv = frame.fb.p2Offset;
                     if(srcUv <= frame.fb.p1Offset) {

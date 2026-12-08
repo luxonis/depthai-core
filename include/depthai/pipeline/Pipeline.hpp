@@ -249,22 +249,17 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     // Stops the pipeline on asyncStopThread, unless a stop on it was already requested
     void stopAsync();
     void joinAsyncStop();
-    // Observe device pipeline completion while the connection stays up.
-    // Replay completion stops the host. Record completion copies recordings to the host.
     // This worker owns no pipeline reference; start(), wait(), and destruction join it.
     std::thread devicePipelineMonitorThread;
     std::mutex devicePipelineMonitorMtx;
     void startDevicePipelineMonitor();
     void joinDevicePipelineMonitor();
-    // Host stop and the monitor both copy recordings. The mutex keeps those copies from overlapping.
     struct RecordPull {
         bool copied = false;
         bool removed = false;
     };
     std::mutex recordTransferMtx;
     std::unordered_map<const Device*, std::unordered_map<std::string, RecordPull>> pulledRecordings;
-    // True once every recording on this device that should move to the host has been copied,
-    // and deleted when it is not kept. Recordings that stay on the device count as done.
     bool deviceRecordingsTransferred(const Device* device);
     std::string telemetryPipelineId{createTelemetryPipelineId()};
     std::optional<std::chrono::steady_clock::time_point> telemetryPipelineStartedAt;

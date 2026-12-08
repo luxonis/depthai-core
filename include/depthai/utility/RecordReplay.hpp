@@ -32,7 +32,14 @@ enum class RecordFormat : std::int32_t { VIDEO = 0, RAW_FRAMES = 1 };
  * LOOP plays again. STOP plays once and stops the pipeline after every stream has finished.
  * NOTHING plays once and leaves the pipeline running.
  */
-enum class HolisticReplayOnEnd : std::int32_t { LOOP = 0, STOP = 1, NOTHING = 2 };
+enum class HolisticReplayOnEnd : std::int32_t {
+    /// Play the recording again.
+    LOOP = 0,
+    /// Play once and stop the pipeline after every stream has finished.
+    STOP = 1,
+    /// Play once and leave the pipeline running.
+    NOTHING = 2
+};
 
 inline const char* holisticReplayOnEndName(HolisticReplayOnEnd onEnd) {
     switch(onEnd) {
@@ -152,7 +159,6 @@ struct adl_serializer<dai::RecordConfig> {
     }
 
     static void from_json(const json& j, dai::RecordConfig& p) {  // NOLINT this is a specialization, naming conventions don't apply
-        // Every key except outputDir has a struct default. A disabled encoder does not need bitrate or profile.
         if(j.contains("videoEncoding")) {
             const auto& encoding = j.at("videoEncoding");
             if(encoding.contains("enabled")) encoding.at("enabled").get_to(p.videoEncoding.enabled);

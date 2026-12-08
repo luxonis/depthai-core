@@ -87,7 +87,6 @@ class LockingQueue {
         return blocking;
     }
 
-    // Let one later push enqueue while size >= maxSize. maxSize itself is unchanged.
     void allowOneOverflow() {
         std::unique_lock<std::mutex> lock(guard);
         ++overflowSlots;
@@ -373,9 +372,6 @@ class LockingQueue {
     }
 
    private:
-    // Caller holds guard. Returns false when the queue is destroyed or the wait times out.
-    // A true return means one element may be enqueued. One overflow slot is consumed only
-    // when the queue is still blocking and already at maxSize.
     template <typename WaitFn>
     bool preparePush(std::unique_lock<std::mutex>& lock, WaitFn waitFn, bool& cancelled) {
         cancelled = false;

@@ -13,11 +13,6 @@
 namespace dai {
 namespace utility {
 
-// One libarchive read of a file. The session opens every filter and format, requires the
-// header walk to end at ARCHIVE_EOF, and frees the reader. A walk that reports consuming
-// more bytes than the file contains is an error. Callbacks must not skip or free.
-// readCurrentEntry consumes the current entry; forEachEntry discards whatever remains.
-// Bytes passed to a read callback are valid only until that callback returns.
 class ArchiveSession {
    public:
     ArchiveSession(const std::filesystem::path& archivePath, std::string failurePrefix);

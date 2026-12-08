@@ -158,7 +158,6 @@ struct RecordedTiming {
 };
 
 // One clock per pipeline, shared by ReplayVideo and ReplayMetadataOnly.
-// The offset is elapsed / max span from the first run() entry, and it does not pass the pass being sent.
 struct ReplayLoopSlot {
     std::mutex mutex;
     SteadyTime::duration maxSpan{};
@@ -229,7 +228,6 @@ class ReplayLoopSession {
 };
 
 // loopIndex, shared span, sequence stride.
-// The sender waits until that pass has started, so a shorter stream does not emit the next copy early.
 std::int64_t playedPass(int sent, int count) {
     if(count <= 0 || sent <= 0) return 0;
     return static_cast<std::int64_t>(sent) / count;
@@ -263,7 +261,6 @@ std::tuple<std::int64_t, SteadyTime::duration, std::int64_t> updateReplayLoop(Re
     return {std::min(elapsedIndex, playedPass), slot.maxSpan, seqStride};
 }
 
-// Steady time when playedPass may be sent. Empty once that time has passed, or when this pipeline has no span.
 std::optional<SteadyTime> loopNotBefore(ReplayLoopSlot& slot, std::int64_t playedPass) {
     if(playedPass <= 0) return std::nullopt;
     std::lock_guard<std::mutex> lock(slot.mutex);
@@ -860,7 +857,6 @@ std::shared_ptr<ImgFrame> convertDaiFrame(const std::shared_ptr<ImgFrame>& src, 
     if(bytes.data() == nullptr || srcW <= 0 || srcH <= 0) throw std::runtime_error("ReplayVideo frame decode failed");
     const int rowStride = src->fb.stride > 0 ? static_cast<int>(src->fb.stride) : srcW;
     const auto p1 = static_cast<std::size_t>(src->fb.p1Offset);
-    // p1Offset alone is not a UV pointer. Packed NV12 leaves p2Offset at 0.
     const bool explicitUv = src->fb.p2Offset > src->fb.p1Offset;
     auto finish = [&](std::shared_ptr<ImgFrame> frame) {
         copyFrameIdentity(frame, src);
@@ -1203,9 +1199,7 @@ struct ReplayVideo::State {
     bool dai = false;
     bool compressedImages = false;
     std::string decodedKey;
-    // True only for the entry this build committed and run() has not armed yet.
     bool decodedPrepared = false;
-    // True when this build took a hold on an existing decoded entry. run() arms that hold.
     bool decodedHeld = false;
     std::atomic<bool> stopping{false};
     std::int64_t seqFirst = 0;
@@ -1226,7 +1220,6 @@ ReplayVideo::ReplayVideo(std::unique_ptr<Properties> props) : ::dai::node::Repla
 
 namespace {
 
-// Drops the source run hold taken by replayCacheArm. Empty when arm armed nothing.
 struct SourceRunHold {
     std::vector<std::string> keys;
     ~SourceRunHold() {
@@ -1391,7 +1384,6 @@ void requireDaiPayload(const std::shared_ptr<ImgFrame>& src, const std::string& 
     if(bytes.data() == nullptr || srcW <= 0 || srcH <= 0) fail("ReplayVideo frame payload is too small or has an invalid plane layout");
     const int rowStride = src->fb.stride > 0 ? static_cast<int>(src->fb.stride) : srcW;
     const auto p1 = static_cast<std::size_t>(src->fb.p1Offset);
-    // p1Offset alone is not a UV pointer. Packed NV12 leaves p2Offset at 0.
     const bool explicitUv = src->fb.p2Offset > src->fb.p1Offset;
     auto planeFits = [&](std::size_t offset, std::size_t stride, int rows, int cols) {
         const auto rowBytes = static_cast<std::size_t>(cols);
@@ -1433,7 +1425,6 @@ void requireDaiPayload(const std::shared_ptr<ImgFrame>& src, const std::string& 
         return;
     }
     if(type == ImgFrame::Type::BITSTREAM) return;
-    // Passthrough forwards types this check does not lay out. Known plane layouts failed above.
     return;
 }
 
@@ -1491,7 +1482,6 @@ std::string decodedIdentity(const ReplayVideo::State& state) {
 void ensureContentHash(ReplayVideo::State& state) {
     if(!state.hash.empty()) return;
     if(state.media.empty()) throw std::runtime_error("ReplayVideo source is not prepared");
-    // A device path has no uploaded SOURCE row. The hash only names its pre-decoded sets.
     state.hash = replayCacheContentHash(state.media.string());
 }
 
@@ -1526,7 +1516,6 @@ void copyDaiFrames(ReplayVideo::State& state, bool persistent, const std::shared
     if(std::get<0>(found)) {
         auto cached = listFrameFiles(std::get<1>(found));
         const bool complete = cached.size() == state.frames.size();
-        // An idle short entry is replaced. A held one stays, because deleting it would race run().
         if(complete || !replayCacheDropIdle(key)) {
             replayCacheHold(key);
             state.frames = std::move(cached);
@@ -1613,8 +1602,6 @@ void ReplayVideo::buildStage1() {
                 const bool predecodeAll = properties.decodeMode == static_cast<std::int32_t>(ReplayDecodeMode::PRE_DECODE);
                 for(std::size_t index = 0; index < state->frames.size(); index++) {
                     auto probe = loadDaiFrame(state->frames[index]);
-                    // STREAM checks frame 0 before start. PRE_DECODE checks every frame before start.
-                    // A later short frame is reported when that frame is sent.
                     if(predecodeAll || index == 0) requireDaiPayload(probe, fileNameOf(state->frames[index]));
                     if(index == 0) {
                         state->srcW = static_cast<int>(probe->getWidth());
@@ -1863,7 +1850,6 @@ void ReplayVideo::run() {
         RecordedTiming timing;
         if(state->dai) {
             frame = loadDaiFrame(state->frames[static_cast<std::size_t>(index)]);
-            // Integer plane check only. Frame 0 was checked at build; a later short frame stops here.
             requireDaiPayload(frame, fileNameOf(state->frames[static_cast<std::size_t>(index)]));
             timing.present = true;
             timing.sequence = frame->getSequenceNum();

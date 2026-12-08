@@ -57,8 +57,6 @@ std::filesystem::path framePath(const std::filesystem::path& dir, std::int64_t s
     return dir / "rec" / "cam" / name.str();
 }
 
-// pipeline.stop() on the calling thread. Exit the process if it is still blocked after 10s
-// so a wedged record or replay thread cannot hang the runner.
 void stopWithin(dai::Pipeline& pipeline) {
     std::atomic<bool> done{false};
     std::exception_ptr error;
@@ -117,7 +115,6 @@ std::filesystem::path writeTinyVideo(const std::filesystem::path& dir) {
 class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
    public:
     constexpr static const char* NAME = "StatusSink";
-    // Stays open across stop() so a blocked status.send is released by overflow, not by close().
     Input input{*this, {"input", "", true, 4, {{{dai::DatatypeEnum::RecordStatus, false}}}, false}};
     std::atomic<bool> keepOpen{true};
 
@@ -240,8 +237,6 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     }
     REQUIRE(threw);
     REQUIRE(error == "MessageQueue was closed");
-    // The final STOPPED is published after stop() closes the status queue. wait() joins the
-    // record thread with the other host nodes, and getStatus() keeps that message.
     pipeline.wait();
     const auto stopped = record->getStatus();
     REQUIRE(stopped.has_value());
@@ -284,7 +279,6 @@ TEST_CASE("pipeline stop returns when a full status queue has a queued stop then
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     REQUIRE(status->getSize() == 16u);
-    // Free one slot so the next segment can open and fill the queue again while it stays Recording.
     REQUIRE(status->tryGet<dai::RecordStatus>() != nullptr);
     REQUIRE(status->getSize() == 15u);
 

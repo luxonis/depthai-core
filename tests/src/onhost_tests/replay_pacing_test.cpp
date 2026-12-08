@@ -48,7 +48,6 @@ TEST_CASE("A blocked send does not move the grid", "[pacing]") {
         REQUIRE(time);
         starts.push_back(millis(*time));
         // The send of frame 5 waits for the consumer to take frame 4 at 650 ms.
-        // That acceptance does not move the origin. Frame 6 was due at 600 ms.
         if(frame == 5) clock.current = Pacer::Time(650ms);
         pacer.sent(clock.current);
     }
@@ -60,7 +59,6 @@ TEST_CASE("A late decode sends the backlog immediately and then returns to the g
     SimulatedClock clock;
     REQUIRE(millis(*clock.send(pacer)) == 0);
     pacer.sent(clock.current);
-    // Decoding the next frame passes the 100 ms and 200 ms due times.
     clock.current = Pacer::Time(250ms);
     REQUIRE(millis(*clock.send(pacer)) == 250);
     pacer.sent(clock.current);
@@ -152,7 +150,6 @@ TEST_CASE("A not-before deadline holds this frame and the next interval follows 
     REQUIRE(millis(*clock.send(pacer, std::nullopt, Pacer::Time(100ms))) == 100);
     pacer.sent(clock.current);
     REQUIRE(millis(*clock.send(pacer)) == 101);
-    // A deadline that is already behind this frame does not pull the grid back.
     REQUIRE(millis(*clock.send(pacer, std::nullopt, Pacer::Time(50ms))) == 102);
 }
 

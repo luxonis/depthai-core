@@ -81,8 +81,6 @@ struct Store {
         }
     }
 
-    // Recording cleanup is an RPC. pipeline.stop() closes the device, and the guard must
-    // not stop that pipeline again or it would close the device just opened for the RPC.
     ~Store() {
         try {
             if(pipeline && pipeline->isRunning()) pipeline->stop();
@@ -103,7 +101,6 @@ struct Store {
 
     void stop() {
         if(pipeline && pipeline->isRunning()) pipeline->stop();
-        // Host record files close in wait(), and that is also when the holistic archive is packed.
         if(pipeline) pipeline->wait();
         reopenIfClosed();
     }

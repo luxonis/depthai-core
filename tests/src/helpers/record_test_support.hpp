@@ -400,8 +400,6 @@ class DeviceLogCapture {
     DeviceLogCapture(dai::Device& deviceIn, dai::LogLevel levelIn) {
         attach(deviceIn, levelIn);
     }
-    // pipeline.stop() closes the device. Restoring the log level is an RPC and would
-    // throw from this destructor, which calls std::terminate.
     ~DeviceLogCapture() {
         if(device == nullptr) return;
         if(id >= 0) device->removeLogCallback(id);
@@ -539,7 +537,6 @@ class RecordingGuard {
     void retarget(dai::Pipeline& next) {
         pipeline = &next;
     }
-    // pipeline.stop() closes the device. Point cleanup at the device that was opened again.
     void rebind(dai::Device& next) {
         device = &next;
     }
@@ -624,8 +621,6 @@ inline std::shared_ptr<dai::RecordStatus> expectStatus(const std::shared_ptr<dai
     return status;
 }
 
-// stop() closes the status queue before the record thread reaches its final status.
-// wait() joins that thread with the other host nodes. getStatus() then has the final state.
 inline std::shared_ptr<dai::RecordStatus> stopAndStatus(dai::Pipeline& pipeline,
                                                         const std::shared_ptr<dai::MessageQueue>& queue,
                                                         const dai::node::RecordVideo& rec) {

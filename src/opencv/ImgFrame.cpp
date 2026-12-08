@@ -240,7 +240,6 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             cv::Size s(getWidth(), getHeight());
             int step = getStride();
             cv::Mat frameY(s, CV_8UC1, getData().data(), step);
-            // Chroma is interleaved, so each pixel is two bytes. A one-channel view of width/2 reads only half of the row.
             cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
             cv::cvtColorTwoPlane(frameY, frameUV, output, code);
         } break;

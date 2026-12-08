@@ -631,9 +631,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
         endif()
     endforeach()
 endif()
-# Debian multiarch keeps the headers and the shared libraries OpenCV already
-# loads. Linking those same sonames avoids a second ffmpeg and the BGR
-# round-trip in the host video reader.
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_HAVE_LIBAV)
     file(GLOB _depthai_avcodec_sos "/usr/lib/*/libavcodec.so")
     foreach(_codec IN LISTS _depthai_avcodec_sos)

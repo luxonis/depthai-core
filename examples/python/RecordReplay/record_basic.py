@@ -1,6 +1,4 @@
 # Showcases record node configuration and basic usage.
-# On RVC4 the node records into the device store and, at pipeline stop, if
-# --keep-on-device is false copies the video to the host directory and the metadata beside it.
 
 import argparse
 import os

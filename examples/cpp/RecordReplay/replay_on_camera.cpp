@@ -4,7 +4,6 @@
 
 #include "depthai/depthai.hpp"
 
-// Replay into a camera node. Requires a connected RVC4 device.
 int main(int argc, char** argv) {
     argparse::ArgumentParser program("replay_on_camera", "1.0", argparse::default_arguments::help);
     program.add_argument("video").help("Video file or frame directory");

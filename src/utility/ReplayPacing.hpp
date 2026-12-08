@@ -20,10 +20,6 @@ inline PlaybackClock::duration playbackPeriod(double fps) {
     return Duration(std::max<Duration::rep>(1, static_cast<Duration::rep>(ticks)));
 }
 
-// Frame n is due at the first send plus the sum of the intervals so far. A sleep that wakes late
-// does not move that grid, so one frame still lands in each interval and the rate does not drift.
-// A frame that is already due is sent immediately. notBefore holds this one frame until that
-// steady time when the grid would have sent it sooner. The following intervals keep their length.
 class PlaybackPacer {
    public:
     using Time = PlaybackClock::time_point;

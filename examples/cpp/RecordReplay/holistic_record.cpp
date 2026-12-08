@@ -101,7 +101,6 @@ int main() {
 
         dai::RecordConfig config;
         config.outputDir = output;
-        // Optional: config.replayOnEnd = dai::HolisticReplayOnEnd::STOP writes "stop" into record_config.json.
         pipeline.enableHolisticRecord(config);
         std::cout << "Recording to " << output.string() << "\n";
         pipeline.start();

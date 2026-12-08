@@ -1796,15 +1796,10 @@ void PipelineImpl::start() {
     // A stop triggered by a device loss or by Node::stopPipeline() may still be finishing on its
     // own thread - it must complete before the pipeline is started again (it takes stateMtx itself)
     joinAsyncStop();
-    // stop() leaves host threads running. Finish that run before the next one starts, while
-    // node running flags are still false. A record thread closes its files here, and a replay
-    // thread leaves run() before the next start arms the pipeline stop again.
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) node->wait();
     }
     {
-        // Both joins have finished, so no transfer still holds this mutex. Clear before stateMtx
-        // so the lock order stays stateMtx then recordTransferMtx everywhere else.
         std::lock_guard<std::mutex> transferLock(recordTransferMtx);
         pulledRecordings.clear();
     }
@@ -1971,8 +1966,6 @@ void PipelineImpl::start() {
         onDeviceStateChanged(device.get(), DeviceState::FAILED);
     }
 
-    // Device replay keeps its own running flag in the device process. Reflect it here
-    // before host nodes start, so ReplayVideo::isRunning() is already true.
     mirrorDeviceReplayRunning(true);
 
     // Starts pipeline, go through all nodes and start them
@@ -2013,8 +2006,6 @@ void PipelineImpl::start() {
 }
 
 void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
-    // The device process starts replay with ThreadedNode::start(), which sets running.
-    // The host object is not started, because runOnHost() is false there.
     if(!buildingOnHost) return;
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     for(const auto& node : getAllNodes()) {
@@ -2075,8 +2066,6 @@ void PipelineImpl::startDevicePipelineMonitor() {
                 } catch(const std::exception& ex) {
                     Logging::getInstance().logger.error("Failed to download recordings after device pipeline stop: {}", ex.what());
                 }
-                // A failed copy stays out of pulledRecordings and is tried again while the link is up.
-                // Recordings that are not transferred to the host count as finished after this call.
                 if(deviceRecordingsTransferred(device.get())) recordTransferStarted.insert(device.get());
             }
             for(const auto& device : replayDevices) {
@@ -2252,8 +2241,6 @@ void PipelineImpl::wait() {
     }
     // A stop triggered by a device loss or by Node::stopPipeline() runs on its own thread -
     // waiting for the pipeline includes waiting for that teardown (device close) to finish.
-    // Pack after that returns: transferRecordings() has copied device files, and the record
-    // threads joined above have closed the host files.
     joinAsyncStop();
     if(packRecordingOnWait) {
         utility::PipelineImplHelper::packHolisticRecording(this);
@@ -2297,9 +2284,6 @@ void PipelineImpl::joinAsyncStop() {
 
 void PipelineImpl::waitForReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    // Host replay threads are joined with the other host nodes in wait(). Releasing them here
-    // would free ReplayRuntime while run() can still be using it. A device replay node does not
-    // run that loop on the host. Its cache RPC has to happen before the device closes below.
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) continue;
         if(auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node)) video->releaseAfterStop();
@@ -2372,7 +2356,6 @@ void PipelineImpl::transferRecordings(Device* onlyDevice) {
                 removed = pull->second.removed;
             }
         }
-        // A finished copy must not be downloaded or deleted again.
         if(copied && (group.keep || removed)) continue;
         DeviceState state = DeviceState::RUNNING;
         try {
@@ -2561,8 +2544,6 @@ void PipelineImpl::stop() {
     // Wake transports parked waiting for reconnection before joining them.
     disconnectXLinkHosts();
 
-    // Clear the host mirror before host nodes stop. The device thread clears its own
-    // flag from ThreadedNode::stop() when the device pipeline shuts down.
     mirrorDeviceReplayRunning(false);
 
     // Stops the pipeline execution. A node that fails to stop is logged and skipped: the other nodes,
@@ -2579,14 +2560,10 @@ void PipelineImpl::stop() {
         }
     }
 
-    // Host record and replay threads are still in run(). Closing these queues lets them leave.
-    // wait() joins them with the other host nodes, then packs the recording.
     for(auto& queue : outputQueues) {
         queue->close();
     }
 
-    // Device replay cache holds are dropped before the device closes. Host holds stay until
-    // the node is destroyed.
     waitForReplayNodes();
 
     // Close the task queue

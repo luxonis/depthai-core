@@ -21,7 +21,6 @@ namespace utility {
 
 namespace {
 
-// Env applies only when replay was not started with enableHolisticReplay. An omitted API argument stays empty so JSON can decide.
 std::optional<HolisticReplayOnEnd> requestedHolisticOnEnd(bool fromApi, const std::optional<HolisticReplayOnEnd>& apiOnEnd) {
     if(fromApi) return apiOnEnd;
     const auto text = getEnvAs<std::string>("DEPTHAI_REPLAY_ON_END", "", false);

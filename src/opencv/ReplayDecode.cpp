@@ -929,7 +929,6 @@ void placePlane(const cv::Mat& src, cv::Mat& dst) {
     cv::resize(src, dst, dst.size(), 0, 0, down ? cv::INTER_AREA : cv::INTER_LINEAR);
 }
 
-// YUV420p, NV12, gray, and raw share luma. Copy that plane and rearrange chroma. A BGR round-trip is lossy and slower.
 std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
     const int width = static_cast<int>(frame.getWidth());
     const int height = static_cast<int>(frame.getHeight());

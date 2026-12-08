@@ -485,13 +485,11 @@ void throwFit(std::uint64_t needed, std::uint64_t limit, std::uint64_t freeSpace
 
 void ensureSpace(const std::filesystem::path& dir, const CacheSlotRequest& request) {
     if(findEntry(request.key) != nullptr) return;
-    // Files that stay outside the cache allocate nothing, so recording them must not evict.
     if(request.sizeBytes == 0 && request.diskBytes == 0) return;
     const auto limit = gIndex.limitBytes;
     if(request.sizeBytes > limit) throwFit(request.sizeBytes, limit, freeBytes(dir));
     auto fits = [&]() { return usedBytes() + request.sizeBytes <= limit && request.diskBytes <= freeBytes(dir); };
     while(!fits()) {
-        // Entries that share a source hash are evicted together. In-use groups stay.
         std::map<std::string, std::tuple<std::uint64_t, std::int64_t, bool>> groups;
         for(const auto& entry : gIndex.entries) {
             const auto found = groups.find(entry.sourceHash);

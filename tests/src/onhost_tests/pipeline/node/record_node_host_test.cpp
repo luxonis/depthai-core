@@ -414,7 +414,6 @@ TEST_CASE("A24 legacy video and metadata files", "[record][host]") {
     legacyFiles(fx);
     fx.pipeline.start();
     expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-    // Unset fps holds video frames until the segment closes, so the write log is not a sync point.
     sendRaw(fx, 0, 0);
     sendRaw(fx, 1, 1);
     stoppedOf(fx, 0, 2, 0, 1, 0);
@@ -433,7 +432,6 @@ TEST_CASE("A26 legacy trigger writes one file per segment", "[record][host]") {
     HostRecord fx(false);
     legacyFiles(fx);
     record_test::setWaitForTrigger(*fx.node, true);
-    // A segment stop is applied before a frame still sitting on input. An explicit fps writes each frame immediately.
     record_test::setFps(*fx.node, 30u);
     fx.control();
     fx.pipeline.start();
@@ -460,7 +458,6 @@ TEST_CASE("A27 legacy layout ignores setOutputDirectory", "[record][host]") {
     record_test::setOutputDirectory(*fx.node, fx.dir.path / "other");
     fx.pipeline.start();
     expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-    // Unset fps holds video frames until the segment closes, so the write log is not a sync point.
     sendRaw(fx, 0, 0);
     sendRaw(fx, 1, 1);
     stoppedOf(fx, 0, 2, 0, 1, 0);
@@ -1531,7 +1528,6 @@ TEST_CASE("V2 video segments and an empty third segment", "[record][host]") {
     HostRecord fx;
     record_test::setFormat(*fx.node, record_test::Format::VIDEO);
     record_test::setStreamName(*fx.node, "enc");
-    // A segment stop is applied before a frame still sitting on input. An explicit fps writes each frame immediately.
     record_test::setFps(*fx.node, 30u);
     record_test::setWaitForTrigger(*fx.node, true);
     record_test::setPreTriggerFrames(*fx.node, 0);
@@ -1664,7 +1660,6 @@ TEST_CASE("V10 unset fps stores the source rate", "[record][host]") {
     record_test::sendPaced(fx.frames, frames, 20, &fx.pipeline);
     REQUIRE(fx.log.waitFor("Record wrote frame 19", kWait));
     stoppedOf(fx, 0, 20, 0, 19, 0);
-    // Device timestamps are 100 ms apart, so twenty frames at the source rate last 2 s.
     CHECK(record_test::videoDurationS(fx.recDir() / "enc.mp4") == Catch::Approx(2.0).margin(0.04));
 }
 
@@ -1742,8 +1737,6 @@ TEST_CASE("H2 a short status queue still delivers the last status", "[record][ho
     }
     pipeline.stop();
     pipeline.wait();
-    // The queue holds one STARTED message. stop() closes it before the record thread publishes
-    // STOPPED, and tryGet throws once that buffered message is taken. getStatus() keeps STOPPED.
     std::shared_ptr<dai::RecordStatus> queued;
     try {
         while(auto message = status->tryGet<dai::RecordStatus>()) queued = message;

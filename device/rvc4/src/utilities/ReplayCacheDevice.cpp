@@ -339,7 +339,6 @@ void loadIndex() {
     std::filesystem::create_directories(cacheDir());
     for(const auto& file : std::filesystem::directory_iterator(cacheDir())) {
         const auto extension = file.path().extension();
-        // A crashed predecode leaves key.decoding next to the blobs. It is not an entry.
         if(extension == ".partial" || extension == ".decoding") std::filesystem::remove_all(file.path());
     }
     std::ifstream input(indexPath());
@@ -456,8 +455,6 @@ void ensureSpace(std::uint64_t sizeBytes) {
             if(std::filesystem::exists(path)) throwFit(needed);
             continue;
         }
-        // A unit is a source plus its pre-decoded sets. Device-path sets share a sourceHash
-        // and have no SOURCE row. Drop the whole unit, oldest last-use first, then largest.
         struct Unit {
             std::vector<std::string> keys;
             std::uint64_t size = 0;
@@ -768,8 +765,6 @@ void replayCacheCommit(const std::string& hash) {
                 }
             }
             actual = hashDirectory(partial, directory->second.files);
-            // A video plus its metadata is hashed source-then-metadata, not in file-name order.
-            // A two-file directory still matches the sorted order above. Accept the other order too.
             if(actual != hash && directory->second.files.size() == 2) {
                 std::vector<std::string> reversed;
                 reversed.reserve(2);
@@ -846,8 +841,6 @@ void releaseHold(const std::string& key) {
 void replayCacheRelease(const std::vector<std::string>& keys) {
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
-    // A decoded set is released by the replay thread that armed it. Releasing the source
-    // from the host must not delete that directory while run() is still reading it.
     for(const auto& key : keys) releaseHold(key);
     saveIndex();
 }
@@ -870,10 +863,6 @@ std::vector<std::string> replayCacheArm(const std::string& hash, const std::stri
     if(hash.empty() && metadataPath.empty()) return {};
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
-    // Consuming a source prepare hold used to leave armed unchanged, so the host
-    // release at stop unlinked the directory while run() was still reading it.
-    // The extra armed count is the run hold. Decoded entries stay as they were:
-    // nothing else releases them, and a second count would leak the row.
     std::vector<std::string> runHolds;
     const auto arm = [&](Entry* entry) {
         if(entry == nullptr) return;
@@ -1002,7 +991,6 @@ void replayCacheDropUnstarted(const std::string& key) {
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
     auto* entry = findEntry(key);
-    // A started entry belongs to run(). Releasing it is replayCacheRelease.
     if(entry == nullptr || entry->started) return;
     std::error_code error;
     std::filesystem::remove_all(blobPath(key), error);

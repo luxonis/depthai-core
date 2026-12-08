@@ -6,10 +6,6 @@ find_package(Protobuf REQUIRED)
 # Print out where Protobuf was found
 message(STATUS "Found Protobuf: ${Protobuf_DIR}")
 
-# vcpkg's protobuf::protoc sets IMPORTED_LOCATION_RELEASE only. Ninja Multi-Config
-# resolves the command below for RelWithDebInfo and would record
-# protobuf::protoc-NOTFOUND. Publish the one host protoc for every configuration
-# before that command is created.
 if(NOT EXISTS "${Protobuf_PROTOC_EXECUTABLE}")
     message(FATAL_ERROR "Protobuf_PROTOC_EXECUTABLE is missing: '${Protobuf_PROTOC_EXECUTABLE}'")
 endif()

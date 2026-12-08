@@ -1654,7 +1654,6 @@ void Camera::run() {
                 std::shared_ptr<dai::ImgFrame> frame = nullptr;
                 {
                     auto blockEvent = this->inputBlockEvent();
-                    // timedOut is local to the sensor branch above. The mock ISP wait has its own.
                     bool timedOut{false};
                     frame = mockIsp.get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
                     if(timedOut) continue;

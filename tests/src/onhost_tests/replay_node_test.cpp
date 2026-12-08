@@ -143,7 +143,6 @@ std::vector<std::shared_ptr<dai::ImgFrame>> collect(const std::filesystem::path&
     replay->setFps(fps);
     replay->setLoop(loop);
     replay->setStopPipelineAtEnd(stopAtEnd);
-    // The default keeps the cache entry. These helpers check playback, so drop it when the pipeline is destroyed.
     replay->setPersistentUpload(false);
     auto queue = replay->out.createOutputQueue(8, true);
     pipeline.start();
@@ -277,7 +276,6 @@ TEST_CASE("S1 dai stream with gaps") {
 TEST_CASE("S2 loop metadata") {
     resetCache();
     const auto source = writeStream("s2", 64, 48, {{10, 10, 1000, 10}, {11, 11, 1100, 20}, {12, 12, 1300, 30}});
-    // fps 0 waits out the 450 ms span before the next pass, then continues the recorded numbers.
     auto frames = collect(source, 7, 0.f, true, true);
     const std::vector<std::int64_t> sequences{10, 11, 12, 13, 14, 15, 16};
     const std::vector<int> times{1000, 1100, 1300, 1450, 1550, 1750, 1900};
@@ -289,7 +287,6 @@ TEST_CASE("S2 loop metadata") {
         REQUIRE(frames[static_cast<std::size_t>(index)]->getTimestampDevice() == frames[static_cast<std::size_t>(index)]->getTimestamp());
     }
 
-    // 20 fps would finish four frames inside the 350 ms span. The fourth frame waits for that span.
     auto paced = collect(source, 4, 20.f, true, true);
     const std::vector<std::int64_t> pacedSeq{10, 11, 12, 13};
     const std::vector<int> pacedTimes{1000, 1100, 1300, 1350};
@@ -370,10 +367,8 @@ TEST_CASE("A shorter stream waits for the shared span") {
         REQUIRE(framesB[static_cast<std::size_t>(index)].sequence == seqB[static_cast<std::size_t>(index)]);
         REQUIRE(framesB[static_cast<std::size_t>(index)].timestampMs == tsB[static_cast<std::size_t>(index)]);
     }
-    // The recorded +2 ms offset is the same on the next pass. Sync can still pair the streams.
     REQUIRE(framesB[0].timestampMs - framesA[0].timestampMs == 2);
     REQUIRE(framesB[3].timestampMs - framesA[4].timestampMs == 2);
-    // When pass 0 finished before the long span, the short stream did not emit the repeat early.
     if(framesB[2].arrived < started + 350ms) REQUIRE(framesB[3].arrived >= started + 350ms);
 }
 
@@ -632,7 +627,6 @@ TEST_CASE("S8 eviction") {
     auto replay = tooBig.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(sourceC);
     replay->setRunOnHost(true);
-    // A rejected start must drop its source row. Persistent would keep the zero-byte entry.
     replay->setPersistentUpload(false);
     replay->setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
     REQUIRE_THROWS_WITH(tooBig.start(), ContainsSubstring("Replay cache needs"));
@@ -716,8 +710,6 @@ TEST_CASE("S10 paced replay slips and does not drop", "[pacing]") {
         REQUIRE(frame->getSequenceNum() == index);
         arrivals.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
     }
-    // Frame 4 sits in the queue until the hold ends. Frames 5 and 6 are already due,
-    // so they leave with it. The following frame is the 700 ms point on the original grid.
     const std::vector<long long> expected{0, 100, 200, 300, 650, 650, 650, 700, 800, 900};
     for(int index = 1; index < 10; index++) {
         REQUIRE(std::llabs(arrivals[static_cast<std::size_t>(index)] - expected[static_cast<std::size_t>(index)]) <= 20);
@@ -833,7 +825,6 @@ TEST_CASE("stop at end waits until every replay node finishes") {
     pipeline.start();
     REQUIRE(shortQueue->get<dai::ImgFrame>() != nullptr);
     REQUIRE(longQueue->get<dai::ImgFrame>() != nullptr);
-    // The short recording has ended. The next long frame is not due yet, so a premature stop would already be visible.
     std::this_thread::sleep_for(250ms);
     REQUIRE(pipeline.isRunning());
     REQUIRE(longQueue->get<dai::ImgFrame>() != nullptr);
@@ -995,8 +986,6 @@ TEST_CASE("PC-2 recorded frame gaps determine wall-clock playback", "[pacing]") 
     auto queue = replay->out.createOutputQueue(1, true);
     pipeline.start();
     std::chrono::steady_clock::time_point start;
-    // The 220 ms gap is more than twice the 100 ms mean, so that wait is one nominal period.
-    // The next pass waits until the 400 ms span, then continues sequence numbers and timestamps.
     const std::vector<long long> expected{0, 80, 113, 213, 400, 480};
     const std::vector<long long> sequences{10, 11, 12, 13, 14, 15};
     const std::vector<long long> stamps{1000, 1080, 1080, 1300, 1400, 1480};
@@ -1024,7 +1013,6 @@ TEST_CASE("PC-3 frames without metadata use actual send timestamps at 30 fps", "
     replay->setSource(source.archive).setRunOnHost(true).setLoop(false).setStopPipelineAtEnd(false);
     auto queue = replay->out.createOutputQueue(1, true);
     pipeline.start();
-    // A late wake is followed by a shorter gap so the next frame lands back on the 30 fps grid.
     const auto period = dai::replay::playbackPeriod(30.0);
     std::optional<std::chrono::steady_clock::time_point> previous;
     std::optional<std::chrono::steady_clock::time_point> firstSent;
@@ -1103,7 +1091,6 @@ TEST_CASE("Replay conversion respects padded planes and rejects short payloads",
     };
     REQUIRE(bytesOf(dai::replay::convertPixels(padded, type, 4, 4)) == bytesOf(dai::replay::convertPixels(tight, type, 4, 4)));
     paddedBytes.pop_back();
-    // The const setData overload copies into the existing allocation and keeps the old size.
     padded->setData(std::move(paddedBytes));
     REQUIRE_THROWS_WITH(dai::replay::convertPixels(padded, type, 4, 4), ContainsSubstring("payload"));
 }
@@ -1169,7 +1156,6 @@ TEST_CASE("A fast fps waits for the shared span before the next pass", "[spec-qu
     const auto stamp = [](const std::shared_ptr<dai::ImgFrame>& frame) {
         return std::chrono::duration_cast<std::chrono::milliseconds>(frame->getTimestampDevice().time_since_epoch()).count();
     };
-    // 999.95 would send the repeat before the shared span elapses. The third frame waits, then takes the next index.
     const auto frames = collect(source, 3, 999.95f, true, false);
     REQUIRE(frames[0]->getSequenceNum() == 0);
     REQUIRE(frames[1]->getSequenceNum() == 1);

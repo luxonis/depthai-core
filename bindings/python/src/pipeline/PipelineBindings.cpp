@@ -193,7 +193,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("SLOWEST", RecordConfig::CompressionLevel::SLOWEST);
 
     recordFormat.value("VIDEO", RecordFormat::VIDEO).value("RAW_FRAMES", RecordFormat::RAW_FRAMES);
-    holisticReplayOnEnd.value("LOOP", HolisticReplayOnEnd::LOOP).value("STOP", HolisticReplayOnEnd::STOP).value("NOTHING", HolisticReplayOnEnd::NOTHING);
+    holisticReplayOnEnd.value("LOOP", HolisticReplayOnEnd::LOOP, DOC(dai, HolisticReplayOnEnd, LOOP))
+        .value("STOP", HolisticReplayOnEnd::STOP, DOC(dai, HolisticReplayOnEnd, STOP))
+        .value("NOTHING", HolisticReplayOnEnd::NOTHING, DOC(dai, HolisticReplayOnEnd, NOTHING));
     recordStreamConfig.def(py::init<>()).def_readwrite("fps", &RecordConfig::StreamConfig::fps, DOC(dai, RecordConfig, StreamConfig, fps));
 
     recordConfig.def(py::init<>())

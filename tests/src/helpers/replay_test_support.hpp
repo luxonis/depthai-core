@@ -156,7 +156,6 @@ inline void checkArrivals(const std::vector<std::chrono::steady_clock::time_poin
     if(nominalSpan > 0.0) CHECK(std::fabs(span - nominalSpan) <= nominalSpan * 0.25);
 }
 
-// The lower bound is the node's send time. A consumer that is late for frame 0 sees a short arrival gap.
 inline void checkNodeGaps(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames, const std::vector<double>& nominalMs) {
     REQUIRE(frames.size() == nominalMs.size());
     REQUIRE(frames.size() >= 2);
@@ -192,11 +191,9 @@ class CacheGuard {
     void watch(dai::Pipeline& pipeline) {
         watched = &pipeline;
     }
-    // Point at a reopened device. Do not clear the cache or replace the saved limit.
     void rebind(dai::Device& next) {
         device = &next;
     }
-    // Clear the raw pipeline pointer before that pipeline is destroyed.
     void unwatch() {
         watched = nullptr;
     }
@@ -254,7 +251,6 @@ struct HostReplay {
         node = pipeline.create<dai::node::ReplayVideo>();
         record_test::watchNode(*node);
     }
-    // Remember the only output queue. Creating it here would add a second queue next to the default.
     void queueOf(int size, bool blocking) {
         REQUIRE(out == nullptr);
         queueMax = size;
@@ -332,11 +328,8 @@ struct DeviceReplay {
           devLog(*device, dai::LogLevel::DEBUG),
           cache(*device) {}
 
-    // Cache and recording cleanup are RPCs. pipeline.stop() closes the device, and a
-    // guard that stops the pipeline again would close the device just opened for them.
     ~DeviceReplay() {
         try {
-            // Tests can reset the pipeline first. Drop the raw pointer before any call that can throw.
             cache.unwatch();
             if(pipeline && pipeline->isRunning()) pipeline->stop();
             reopenIfClosed(false);
@@ -345,7 +338,6 @@ struct DeviceReplay {
         }
     }
 
-    // pipeline.stop() closes the device. Open it again before the next RPC or Pipeline.
     void reopenIfClosed(bool skipIfMissing = true) {
         if(device && !device->isClosed()) return;
         auto fresh = skipIfMissing ? record_test::openRvc4OrSkip() : record_test::openFirst(dai::Platform::RVC4);
@@ -358,7 +350,6 @@ struct DeviceReplay {
 
     void stop() {
         if(pipeline && pipeline->isRunning()) pipeline->stop();
-        // Host record files close in wait(), and that is also when the holistic archive is packed.
         if(pipeline) pipeline->wait();
         reopenIfClosed();
     }

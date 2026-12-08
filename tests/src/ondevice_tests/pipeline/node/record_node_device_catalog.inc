@@ -8,8 +8,6 @@ static void sendIdleFrame(Store& store, const RawNode& raw, int index, std::int6
 }
 
 static void sendWroteFrame(Store& store, const RawNode& raw, int index, std::int64_t sequence) {
-    // Both streams log the same sequence number. Wait for a new line, not for a line that
-    // the other stream already wrote.
     const auto needle = "Record wrote frame " + std::to_string(sequence);
     const int before = store.devLog.countSubstring(needle);
     sendFrame(raw.frames, makeImg(64, 48, index, sequence));
@@ -254,7 +252,6 @@ TEST_CASE("VR14 a sequence error still downloads the written frames", "[record][
     sendWroteFrame(store, raw, 0, 0);
     sendWroteFrame(store, raw, 1, 1);
     sendFrame(raw.frames, makeImg(64, 48, 2, 1));
-    // A device record error downloads the written frames without stopping the host pipeline.
     CHECK(record_test::waitUntil([&] { return fileCount(store.dir.path / name / "cam") == 2; }, std::chrono::seconds(30)));
 }
 
@@ -378,8 +375,6 @@ TEST_CASE("VR18 the default transfer writes one host frame", "[record][device]")
     const int warningsBefore = store.devLog.count(LineLevel::WARN) + store.hostLog.count(LineLevel::WARN);
     pipeline.start();
     sendWrote(raw.frames, store.devLog, 0);
-    // stop() reopens the device, and that open logs "Overriding device fwp".
-    // CF-3 counts record warnings, so read them before the reopen.
     pipeline.stop();
     const int warningsAfter = store.devLog.count(LineLevel::WARN) + store.hostLog.count(LineLevel::WARN);
     const int downloadWarnings =
@@ -470,8 +465,6 @@ TEST_CASE("VR21 a 4000x3000 frame warns about 554 MB/s", "[record][device]") {
     const bool sawRate = store.devLog.waitFor("Record expected write rate 554 MB/s", std::chrono::seconds(15))
                          || store.hostLog.waitFor("Record expected write rate 554 MB/s", std::chrono::seconds(1));
     REQUIRE(sawRate);
-    // The device logger line is also printed on the host capture. SK-3 wants one warning,
-    // so count the same line once. A second emit on either side still fails.
     const int devRate = store.devLog.count(LineLevel::WARN, "Record expected write rate 554 MB/s");
     const int hostRate = store.hostLog.count(LineLevel::WARN, "Record expected write rate 554 MB/s");
     CHECK(devRate <= 1);
@@ -513,7 +506,6 @@ TEST_CASE("VR24 legacy encoded files transfer to the host", "[record][device]") 
     const auto before = listRecordings(*store.device);
     auto& pipeline = store.begin();
     const auto source = store.dir.path / "src";
-    // qtic2venc accepts 128x128 and up. 130x130 is the next even NV12 size.
     makeDaiDir(source, 130, 130, rangeSeq(10), rangeTs(10));
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);
@@ -544,7 +536,6 @@ TEST_CASE("VR25 legacy files stay on the device until download", "[record][devic
     const auto name = uniqueName("VR25");
     auto& pipeline = store.begin();
     const auto source = store.dir.path / "src";
-    // qtic2venc accepts 128x128 and up. 130x130 is the next even NV12 size.
     makeDaiDir(source, 130, 130, rangeSeq(10), rangeTs(10));
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);
@@ -666,8 +657,6 @@ TEST_CASE("VV4 H265 video format errors", "[record][device]") {
     const auto name = uniqueName("VV4");
     auto& pipeline = store.begin();
     const auto source = store.dir.path / "src";
-    // VV4 is VV3 with H265_MAIN. VV3's source is 1920x1080. qtic2venc does not
-    // emit a frame for 64x48, so Record never observes the HEVC profile.
     makeDaiDir(source, 1920, 1080, rangeSeq(2), rangeTs(2));
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);

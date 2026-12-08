@@ -113,7 +113,6 @@ std::uint64_t thrownNeeded(const std::string& text) {
     return std::stoull(text.substr(at + marker.size()));
 }
 
-// Source rows occupy nothing. The thrown size is the decoded .dai set.
 std::uint64_t decodedAllocationBytes() {
     HostReplay probe;
     HostCacheGuard guard(&probe.pipeline);
@@ -1141,7 +1140,6 @@ TEST_CASE("C15 loop extrapolates recorded intervals", "[replay][host]") {
 }
 
 TEST_CASE("C16 set fps waits for the shared span before the next pass", "[replay][host]") {
-    // 20 fps shortens the 200 ms gap to 50 ms. The shared span is 350 ms, so the fourth frame waits and then shifts.
     HostReplay fx;
     customDir(fx, 64, 48, {10, 11, 12}, {1000, 1100, 1300});
     setLoop(*fx.node, true);
@@ -1153,7 +1151,6 @@ TEST_CASE("C16 set fps waits for the shared span before the next pass", "[replay
 }
 
 TEST_CASE("C16b a slow playback keeps recorded sequence numbers", "[replay][host]") {
-    // 2 fps takes 1 s to send the third frame. The shared span is 800 ms, so the clock is already on the next pass.
     HostReplay fx;
     customDir(fx, 64, 48, {10, 11, 12}, {1000, 1100, 1300});
     setLoop(*fx.node, true);
@@ -1514,8 +1511,6 @@ TEST_CASE("E2 queue of one catches up after a hold", "[replay][host]") {
     const auto gap = [](const std::chrono::steady_clock::time_point& left, const std::chrono::steady_clock::time_point& right) {
         return std::chrono::duration<double, std::milli>(right - left).count();
     };
-    // Frames 4 and 5 were held in the queue, and frame 6 was already due, so those
-    // three arrive together. Later frames return to the original 100 ms grid.
     CHECK(gap(arrivals[4], arrivals[5]) < 50.0);
     CHECK(gap(arrivals[5], arrivals[6]) < 50.0);
     CHECK(gap(arrivals[7], arrivals[8]) >= 90.0);
@@ -1731,9 +1726,6 @@ TEST_CASE("G2 second run reuses the decoded entry", "[replay][host]") {
     REQUIRE(fx.log.waitFor("100/100", std::chrono::seconds(60)));
     fx.pipeline.stop();
     fx.pipeline.wait();
-    // Stop closes the output queues and a later start does not reopen them, so the second
-    // run cannot send frames or log "Replay finished". Reuse is the second prepare: the
-    // source and the decoded entry both hit the cache, and decode does not run again.
     const int before = fx.log.countSubstring("Replay decode");
     const int finished = fx.log.countSubstring("Replay finished");
     dai::Pipeline second{false};

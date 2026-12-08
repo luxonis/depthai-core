@@ -14,6 +14,7 @@ struct RecordingInfo {
     std::uint64_t sizeBytes = 0;
     std::int64_t createdMs = 0;
     bool complete = false;
+    /** Absolute path of the recording directory on the device. */
     std::string absolutePath;
 };
 

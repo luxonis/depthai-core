@@ -166,7 +166,6 @@ class BytePlayer {
     bool initialized = false;
 };
 
-// Creates directory and any missing parents. failure is set when this returns false.
 bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure);
 
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config);

@@ -64,7 +64,6 @@ namespace {
 using Steady = std::chrono::steady_clock;
 using SteadyTime = Steady::time_point;
 
-// One lease per pipeline. The clock starts when the first prepared node enters run().
 struct PipelineLease {
     std::uint64_t token = 0;
     std::size_t holders = 0;
@@ -73,7 +72,6 @@ struct PipelineLease {
     bool started = false;
     SteadyTime startedAt{};
     int stopPending = 0;
-    // A host run has left. The next noteLoopStart begins a new clock instead of keeping this one.
     bool restartClock = false;
 };
 
@@ -101,7 +99,6 @@ void releaseToken(const void* key) {
 }
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-// Nodes that play once and stop the pipeline share this count. The last one to finish stops it.
 void joinPipelineStop(const void* key) {
     std::lock_guard<std::mutex> lock(gLeaseMutex);
     const auto found = gLeases.find(key);
@@ -147,9 +144,6 @@ void noteLoopStart(const void* key) {
     found->second.startedAt = Steady::now();
 }
 
-// loopIndex, shared span, sequence stride. The span is the longest one registered for this pipeline.
-// The index follows the steady clock, and it does not move past the pass this node is sending.
-// The sender waits until that pass has started, so a shorter stream does not emit the next copy early.
 std::tuple<std::int64_t, Steady::duration, std::int64_t> loopShiftFor(const void* key, std::int64_t playedPass) {
     std::lock_guard<std::mutex> lock(gLeaseMutex);
     const auto found = gLeases.find(key);
@@ -164,7 +158,6 @@ std::tuple<std::int64_t, Steady::duration, std::int64_t> loopShiftFor(const void
     return {std::min(elapsedIndex, playedPass), lease.maxSpan, seqStride};
 }
 
-// Steady time when playedPass may be sent. Empty once that time has passed, or when this pipeline has no span.
 std::optional<SteadyTime> loopNotBefore(const void* key, std::int64_t playedPass) {
     if(playedPass <= 0) return std::nullopt;
     std::lock_guard<std::mutex> lock(gLeaseMutex);
@@ -276,7 +269,6 @@ void logLines(const std::shared_ptr<spdlog::async_logger>& logger, const std::ve
 void logProgress(
     const std::shared_ptr<spdlog::async_logger>& logger, const std::string& kind, const std::string& hash, std::uint64_t done, std::uint64_t total) {
     if(!logger || total == 0) return;
-    // Upload progress stays at warning so a long transfer is visible when info is hidden.
     if(kind == "upload") {
         logger->warn("Replay {} {} {}/{} {}", kind, hash, done, total, "bytes");
         return;
@@ -694,8 +686,6 @@ std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logge
 }
 
 void checkDirectoryClosed(const std::filesystem::path& directory) {
-    // The open-recording marker is rejected before any upload. Frame bytes are not parsed
-    // here: a bad .dai still uploads, and the device content check fails afterwards.
     std::string stream;
     for(const auto& entry : std::filesystem::directory_iterator(directory)) {
         if(!entry.is_regular_file()) continue;
@@ -927,7 +917,6 @@ std::int64_t seqStrideOf(const ReplayRuntime& runtime) {
     return std::max<std::int64_t>(runtime.seqLast - runtime.seqFirst + 1, 1);
 }
 
-// Idle gaps are skipped in the wait only. The timestamp keeps the recorded delta.
 std::optional<Steady::duration> paceInterval(std::optional<Steady::duration> recorded, Steady::duration nominal) {
     if(!recorded.has_value()) return recorded;
     const auto raw = *recorded;
@@ -1151,7 +1140,6 @@ void readDecodedPass(ReplayRuntime& runtime, const std::filesystem::path& metada
     if(decodingToCache && runtime.count > 0) measured.frames.reserve(static_cast<std::size_t>(runtime.count));
     for(int index = 0; index < runtime.count; index++) {
         checkCurrentSnap(runtime.snaps, index);
-        // Timing comes from the .dai header. Pixels stay on disk until playback or PRE_DECODE.
         if(runtime.listed.dai && !decodingToCache) {
             if(metadataPath.empty()) {
                 const auto header = replay::probeDaiHeader(runtime.listed.frames[static_cast<std::size_t>(index)].path);
@@ -1281,8 +1269,6 @@ std::uint64_t storedDaiBytes(const ImgFrame& frame) {
     (void)frame;
     throw std::runtime_error("ReplayVideo node requires protobuf support");
 #else
-    // save() writes an outer ProtoSerializableMessage around the ImgFrame proto.
-    // Metadata is serialized once. The pixel field is added by its tag, length, and size.
     const auto varintBytes = [](std::uint64_t value) {
         std::uint64_t bytes = 1;
         while(value >= 0x80ull) {
@@ -1582,7 +1568,6 @@ void ReplayVideo::buildStage1() {
         if(onHost && archive) {
             hash = replay::sha256OfFile(sourcePath);
             rejectEscapingArchiveLinks(sourcePath);
-            // The archive file is not copied. Only the extracted members occupy the cache.
             const auto extracted = replay::archivePayloadBytes(sourcePath);
             replay::CacheSlotRequest request;
             request.key = hash;
@@ -1617,7 +1602,6 @@ void ReplayVideo::buildStage1() {
             request.sourceHash = hash;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
-            // The directory stays at externalPath. Nothing is copied into the cache.
             request.sizeBytes = 0;
             request.diskBytes = 0;
             auto slot = acquireSlot(*runtime, logger, request, false);
@@ -1631,7 +1615,6 @@ void ReplayVideo::buildStage1() {
             request.key = hash;
             request.kind = ReplayCacheKind::SOURCE;
             request.sourceHash = hash;
-            // The file stays at externalPath. Nothing is copied into the cache.
             request.sizeBytes = 0;
             request.diskBytes = 0;
             request.ownsFiles = false;
@@ -1651,7 +1634,6 @@ void ReplayVideo::buildStage1() {
                 if(!automatic.empty() && std::filesystem::is_regular_file(automatic)) pairedMetadata = automatic;
             }
             if(!directory && !pairedMetadata.empty()) {
-                // One TR-1 entry: source name, 0x00, source bytes, metadata name, 0x00, metadata bytes.
                 hash = replay::sha256OfFileAndMetadata(sourcePath, pairedMetadata);
                 const auto uploaded = uploadFilePair(*getDevice(), logger, sourcePath, pairedMetadata, hash);
                 const std::filesystem::path cacheDirectory(uploaded.second);
@@ -1771,7 +1753,6 @@ void ReplayVideo::run() {
     throw std::runtime_error("ReplayVideo node requires protobuf support");
 #else
     auto& logger = pimpl->logger;
-    // The first run prepares the source. A later start keeps it and only arms the pipeline stop again.
     if((!prepared || runtime == nullptr) && runOnHost()) buildStage1();
     if(rearmPipelineStop && runOnHost() && runtime != nullptr) {
         armPipelineStop(*runtime);
@@ -2019,7 +2000,6 @@ void ReplayMetadataOnly::buildStage1() {
             request.kind = ReplayCacheKind::SOURCE;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
-            // The directory stays at externalPath. Nothing is copied into the cache.
             request.sizeBytes = 0;
             request.diskBytes = 0;
             acquireSlot(*runtime, logger, request, false);
@@ -2031,7 +2011,6 @@ void ReplayMetadataOnly::buildStage1() {
             if(archive) {
                 const auto hash = replay::sha256OfFile(sourcePath);
                 rejectEscapingArchiveLinks(sourcePath);
-                // The archive file is not copied. Only the extracted members occupy the cache.
                 const auto extracted = replay::archivePayloadBytes(sourcePath);
                 replay::CacheSlotRequest request;
                 request.key = hash;
@@ -2065,7 +2044,6 @@ void ReplayMetadataOnly::buildStage1() {
                 request.kind = ReplayCacheKind::SOURCE;
                 request.ownsFiles = false;
                 request.externalPath = sourcePath;
-                // The file stays at externalPath. Nothing is copied into the cache.
                 request.sizeBytes = 0;
                 request.diskBytes = 0;
                 acquireSlot(*runtime, logger, request, false);
@@ -2117,7 +2095,6 @@ void ReplayMetadataOnly::run() {
     throw std::runtime_error("ReplayMetadataOnly node requires protobuf support");
 #else
     auto& logger = pimpl->logger;
-    // The first run prepares the source. A later start keeps it and only arms the pipeline stop again.
     if((!prepared || runtime == nullptr) && runOnHost()) buildStage1();
     if(rearmPipelineStop && runOnHost() && runtime != nullptr) {
         armPipelineStop(*runtime);

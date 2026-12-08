@@ -23,7 +23,6 @@ class RecordVideo : public ::dai::node::RecordVideo {
     }
     void buildStage1() override;
     void run() override;
-    // Pipeline stop and the prepare-download RPC both join this writer. The mutex makes the second join a no-op.
     void stop() override;
     void wait() override;
     void releaseRecording();

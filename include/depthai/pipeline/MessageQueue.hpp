@@ -47,7 +47,6 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
 
    private:
     friend class PipelineImpl;
-    // One push may enqueue while the queue is already at maxSize. The user's max size stays.
     void allowOneOverflow();
     void clearOverflow();
 

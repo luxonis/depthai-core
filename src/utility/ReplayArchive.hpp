@@ -17,7 +17,6 @@ struct ArchiveListing {
 // Extracts regular files and directories, rejecting paths and link targets that escape.
 ArchiveListing extractReplayArchive(const std::filesystem::path& archive, const std::filesystem::path& destination);
 
-// Sum of positive regular-member sizes. The archive file itself is not included.
 std::uint64_t archivePayloadBytes(const std::filesystem::path& archive);
 
 // Select a frame directory or a single media file, unwrapping enclosing directories.

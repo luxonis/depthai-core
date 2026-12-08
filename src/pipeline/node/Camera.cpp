@@ -167,8 +167,6 @@ std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket, ReplayVideo
     for(const auto socket : device->getConnectedCameras()) {
         if(socket == boardSocket) connected = true;
     }
-    // A socket that is not connected must fail at pipeline.start(), naming the socket.
-    // build(socket) throws "socket not found" before start, which is a different error.
     if(!connected) {
         properties.boardSocket = boardSocket;
         isBuilt = true;

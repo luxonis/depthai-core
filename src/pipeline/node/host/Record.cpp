@@ -148,7 +148,6 @@ unsigned measuredContainerFps(const std::vector<std::chrono::steady_clock::time_
     if(count < 2) return fallbackFps;
     const auto span = std::chrono::duration_cast<std::chrono::microseconds>(stamps[count - 1] - stamps[0]).count();
     if(span <= 0) return fallbackFps;
-    // The span covers count - 1 intervals. Counting the stamps stores a steady 10 fps source as 11.
     const float intervals = static_cast<float>(count - 1);
     const float rounded = std::round((intervals * 1e6f) / static_cast<float>(span));
     if(rounded < 1.f) return 1u;
@@ -914,8 +913,6 @@ struct RecordHostState {
         if(phase == Phase::Recording) {
             flushPending();
             if(phase == Phase::Recording) {
-                // Frames already queued were captured before stop. Counting them as
-                // skips drops the last frame of a short recording.
                 try {
                     while(auto message = node.input.tryGet<Buffer>()) {
                         noteFrame(message, std::chrono::steady_clock::now());
@@ -1012,10 +1009,6 @@ bool RecordVideo::deviceIsRvc4() const {
 bool RecordVideo::runOnHost() const {
     if(properties.runOnHostMode == 1) return true;
     if(properties.runOnHostMode == 2) return false;
-    // buildStage1 decides from the user graph. Bridge insertion then relinks a device
-    // output through XLinkInHost, and that output advertises Buffer with descendants.
-    // Classifying the rewritten link would put a legacy raw recorder back on the device,
-    // and serialization would reject the host-to-device bridge it just inserted.
     if(resolved.ready) return resolved.onHost;
     if(!deviceIsRvc4()) return true;
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
@@ -1045,9 +1038,6 @@ bool RecordVideo::runOnHost() const {
 void RecordVideo::buildStage1() {
     auto& logger = pimpl->logger;
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
-    // Bridges are inserted after this stage. Drop a decision from a failed buildStage1
-    // so the scan sees the user graph. build() does not roll back a bridge loop that
-    // already unlinked; a retry after that failure is not a supported pipeline state.
     resolved.ready = false;
     const bool onHost = runOnHost();
     if(properties.runOnHostMode == 2 && !deviceIsRvc4()) {
@@ -1231,7 +1221,6 @@ void RecordVideo::buildStage1() {
                 std::ifstream marker(recordingDir / (".dai_closed_" + resolved.streamName));
                 std::string markerState;
                 marker >> markerState;
-                //"open" here implies the previous recorder at this path didn't exit cleanly and we can overwrite it.
                 if (markerState != "open") throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
             }
             std::filesystem::create_directories(resolved.outputDirectory);

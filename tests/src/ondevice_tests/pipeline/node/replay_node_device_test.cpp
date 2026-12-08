@@ -84,7 +84,6 @@ void requireStart(dai::Pipeline& pipeline, DeviceReplay& fx, const char* text = 
     } else {
         REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring(text));
     }
-    // A failed start rolls the device closed. Later cache checks need it open.
     fx.reopenIfClosed();
 }
 
@@ -110,8 +109,6 @@ std::set<std::string> sourceHashes(const std::shared_ptr<dai::Device>& device) {
     return replay_test::hashesOf(getReplayCacheInfo(*device), CacheKind::SOURCE);
 }
 
-// The spec says "the log". The host node logger emits cache upload and hit lines.
-// Count whichever side has them so a line is not required to be on the device log.
 int replayLogCount(const DeviceReplay& fx, const std::string& needle) {
     return std::max(fx.devLog.countSubstring(needle), fx.hostLog.countSubstring(needle));
 }
@@ -345,7 +342,6 @@ TEST_CASE("VA9 predecode keeps a source and a decoded entry", "[replay][device]"
     auto play = addPlay(pipeline, dir, true);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
-    // Catch2 rejects operator|| inside REQUIRE. Either logger may carry the decode line.
     const bool sawDecodeDone = fx.devLog.waitFor("100/100", std::chrono::seconds(60)) || fx.hostLog.waitFor("100/100", std::chrono::seconds(1));
     REQUIRE(sawDecodeDone);
     fx.stop();

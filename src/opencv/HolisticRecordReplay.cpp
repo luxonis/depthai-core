@@ -318,9 +318,6 @@ bool setupHolisticRecord(Pipeline pipeline,
                 if(useLegacyLayout) {
                     recordNode->setRecordMetadataFile(std::filesystem::path(filePath).concat(".mcap"));
                     recordNode->setRecordVideoFile(std::filesystem::path(filePath).concat(encode ? ".mp4" : ".avi"));
-                    // MessageDemux advertises Buffer with descendants, so a legacy raw
-                    // writer would stay on the device and reject the ImgFrame. The AVI
-                    // writer has to run on the host.
                     if(hostVideoFallback) recordNode->setRunOnHost(true);
                 } else {
                     recordNode->setFormat(recordConfig.format);
@@ -713,7 +710,6 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         const bool camera = layout == HolisticLayout::Video || layout == HolisticLayout::Frames;
         if(camera) {
             auto replay = pipeline.create<dai::node::ReplayVideo>();
-            // HR-4 keeps this upload out of the cache after stop. The node default keeps it.
             replay->setPersistentUpload(false);
             replay->setSource(sourcePath);
             replay->setArchiveEntry(archiveEntry);
