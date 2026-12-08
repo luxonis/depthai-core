@@ -66,9 +66,11 @@ class Sync : public NodeCRTP<Node, Sync, SyncProperties> {
      * Turn the permissive mode on or off (default off).
      * On: an input that is linked directly from a camera output is left out of the groups while that camera
      * delivers no frames: from its stall deadline (also before the recovery starts, and during an open incident) or
-     * from a stop, until its next frame. Only cameras that the automatic recovery watches qualify; with the recovery
-     * off, only a stop leaves the input out. The other inputs are grouped and sent as usual. A group can then have
-     * fewer messages than inputs.
+     * from a stop, until its next frame. An input that is linked from StereoDepth, MessageDemux, Sync or ImageManip
+     * follows the cameras upstream of that node: it is left out while one of them delivers no frames, for example the
+     * disparity output of StereoDepth while one stereo camera is stalled. Only cameras that the automatic recovery
+     * watches qualify; with the recovery off, only a stop leaves the input out. The other inputs are grouped and sent
+     * as usual. A group can then have fewer messages than inputs.
      * Off: every group waits for a message on every input.
      */
     void setPermissive(bool permissive);
