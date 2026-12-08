@@ -3,7 +3,7 @@ import cv2
 
 THERMAL_IMAGE_BRIGHTNESS_STEP = 10
 PALETTES = list(dai.ThermalColorPalette.__members__.values())
-AGC_MODES = list(dai.ThermalAgcMode.__members__.values())
+AGC_MODES = list(dai.ThermalAGCMode.__members__.values())
 
 with dai.Pipeline(True) as pipeline:
     thermal = pipeline.create(dai.node.Thermal)
@@ -88,14 +88,14 @@ with dai.Pipeline(True) as pipeline:
             changed = True
         elif key == ord("l"):
             # The same temperature gets the same color in every frame: 20 deg C and colder darkest, 40 deg C and hotter brightest
-            fixed = thermalConf.agcParams.linearLockMode != dai.ThermalLinearAgcLockMode.MANUAL
-            thermalConf.agcParams.mode = dai.ThermalAgcMode.LINEAR
+            fixed = thermalConf.agcParams.linearLockMode != dai.ThermalLinearAGCLockMode.MANUAL
+            thermalConf.agcParams.mode = dai.ThermalAGCMode.LINEAR
             if fixed:
-                thermalConf.agcParams.linearLockMode = dai.ThermalLinearAgcLockMode.MANUAL
+                thermalConf.agcParams.linearLockMode = dai.ThermalLinearAGCLockMode.MANUAL
                 thermalConf.agcParams.linearMin = 20.0
                 thermalConf.agcParams.linearMax = 40.0
             else:
-                thermalConf.agcParams.linearLockMode = dai.ThermalLinearAgcLockMode.AUTO
+                thermalConf.agcParams.linearLockMode = dai.ThermalLinearAGCLockMode.AUTO
             print("Set linear AGC to", "20-40 deg C." if fixed else "the scene's range.")
             changed = True
         elif key == ord("f"):

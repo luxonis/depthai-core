@@ -208,7 +208,7 @@ struct State {
     void* camera{nullptr};
     uint32_t outWidth{320}, outHeight{240};
     bool linearAgc{false};
-    dai::ThermalConfig::ThermalLinearAgcLockMode linearLockMode{dai::ThermalConfig::ThermalLinearAgcLockMode::AUTO};
+    dai::ThermalConfig::ThermalLinearAGCLockMode linearLockMode{dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO};
     std::optional<float> linearMin, linearMax;
     std::array<std::array<uint8_t, 3>, 256> paletteYuv{};
     bool flipH{false}, flipV{false};
@@ -1224,7 +1224,7 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
 
     const auto& agc = c.agcParams;
     if(agc.mode) {
-        s.linearAgc = *agc.mode == dai::ThermalConfig::ThermalAgcMode::LINEAR;
+        s.linearAgc = *agc.mode == dai::ThermalConfig::ThermalAGCMode::LINEAR;
         if(!s.linearAgc) sdkSet(camera, "seekcamera_set_agc_mode", static_cast<int>(*agc.mode));
     }
     if(agc.linearLockMode) s.linearLockMode = *agc.linearLockMode;
@@ -1349,7 +1349,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     if(!(s.formats & kFormatColorYuy2)) return;
     std::vector<uint8_t> out(w * h * 2);
     if(s.linearAgc) {
-        using LockMode = dai::ThermalConfig::ThermalLinearAgcLockMode;
+        using LockMode = dai::ThermalConfig::ThermalLinearAGCLockMode;
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
         for(size_t y = 0; y < h; y++) {
             const auto* row = reinterpret_cast<const float*>(src + y * stride);

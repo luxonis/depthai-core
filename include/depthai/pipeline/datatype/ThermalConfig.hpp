@@ -39,8 +39,8 @@ class ThermalConfig : public Buffer {
     };
 
     /// Automatic gain control: how temperatures are mapped to the color output.
-    enum class ThermalAgcMode : int32_t {
-        /// Linear between a minimum and a maximum temperature, see ThermalAgcParams::linearLockMode
+    enum class ThermalAGCMode : int32_t {
+        /// Linear between a minimum and a maximum temperature, see ThermalAGCParams::linearLockMode
         LINEAR,
         /// Histogram equalization
         HISTEQ,
@@ -49,14 +49,14 @@ class ThermalConfig : public Buffer {
     };
 
     /// Where the linear AGC takes its temperature range from.
-    enum class ThermalLinearAgcLockMode : int32_t {
+    enum class ThermalLinearAGCLockMode : int32_t {
         /// Minimum and maximum from the scene
         AUTO,
-        /// Minimum and maximum from ThermalAgcParams::linearMin and linearMax
+        /// Minimum and maximum from ThermalAGCParams::linearMin and linearMax
         MANUAL,
-        /// Minimum from ThermalAgcParams::linearMin, maximum from the scene
+        /// Minimum from ThermalAGCParams::linearMin, maximum from the scene
         MANUAL_MIN,
-        /// Maximum from ThermalAgcParams::linearMax, minimum from the scene
+        /// Maximum from ThermalAGCParams::linearMax, minimum from the scene
         MANUAL_MAX
     };
 
@@ -203,7 +203,7 @@ class ThermalConfig : public Buffer {
     };
 
     /**
-     * Histogram equalization parameters, used with ThermalAgcMode HISTEQ and LEGACY_HISTEQ.
+     * Histogram equalization parameters, used with ThermalAGCMode HISTEQ and LEGACY_HISTEQ.
      */
     struct ThermalHistEqParams {
         /// 0-1. Largest share of the pixels a single histogram bin can hold.
@@ -255,12 +255,12 @@ class ThermalConfig : public Buffer {
     /**
      * Automatic gain control: how temperatures are mapped to the color output.
      */
-    struct ThermalAgcParams {
+    struct ThermalAGCParams {
         /// AGC mode.
-        std::optional<ThermalAgcMode> mode;
+        std::optional<ThermalAGCMode> mode;
 
         /// Where the linear AGC takes its temperature range from.
-        std::optional<ThermalLinearAgcLockMode> linearLockMode;
+        std::optional<ThermalLinearAGCLockMode> linearLockMode;
 
         /// Linear AGC: temperature of the coldest output level, in degrees Celsius.
         std::optional<float> linearMin;
@@ -270,7 +270,7 @@ class ThermalConfig : public Buffer {
 
         /// Histogram equalization parameters.
         ThermalHistEqParams histEq;
-        DEPTHAI_SERIALIZE_DECL(ThermalAgcParams, mode, linearLockMode, linearMin, linearMax, histEq);
+        DEPTHAI_SERIALIZE_DECL(ThermalAGCParams, mode, linearLockMode, linearMin, linearMax, histEq);
     };
 
     /**
@@ -298,7 +298,7 @@ class ThermalConfig : public Buffer {
     ThermalImageParams imageParams;
 
     /// Automatic gain control of the color output.
-    ThermalAgcParams agcParams;
+    ThermalAGCParams agcParams;
 
     /// Flat scene correction.
     ThermalFSCParams fscParams;
