@@ -226,9 +226,11 @@ def main() -> int:
             continue
         local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
         source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
-        if not (source / "LICENSE").is_file():
-            raise FileNotFoundError(f"No LICENSE for {name} in {source}")
-        append_notice(lines, name, Path("_deps") / f"{fetch_name}-src" / "LICENSE", read_text(source / "LICENSE"))
+        notice = find_notice_file(source)
+        if notice is None:
+            raise FileNotFoundError(f"No license file for {name} in {source}")
+        source_label = Path("_deps") / f"{fetch_name}-src" / notice.name  # Same label for a local source, so --check-file matches
+        append_notice(lines, name, source_label, read_text(notice))
 
     section(lines, "vcpkg Components")
     for name, path in vcpkg_notices:
