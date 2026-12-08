@@ -51,14 +51,20 @@ std::array<double, 2> correctBspline(const BsplineCorrection& c, const std::arra
     return {{fx * (ux + delta[0]) + cx, fy * (uy + delta[1]) + cy}};
 }
 
+std::array<double, 2> correctBspline(const BsplineCorrection& correction,
+                                     const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
+                                     const std::array<double, 2>& pixel) {
+    const std::array<double, 4> intrinsics{{intrinsicMatrix[0][0], intrinsicMatrix[1][1], intrinsicMatrix[0][2], intrinsicMatrix[1][2]}};
+    return correctBspline(correction, intrinsics, pixel);
+}
+
 std::vector<std::array<double, 2>> correctPointsBspline(const std::vector<std::array<double, 2>>& pixels,
                                                         const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
                                                         const BsplineCorrection& correction) {
     validateBspline(correction);
-    const std::array<double, 4> intrinsics = {{intrinsicMatrix[0][0], intrinsicMatrix[1][1], intrinsicMatrix[0][2], intrinsicMatrix[1][2]}};
     std::vector<std::array<double, 2>> raw;
     raw.reserve(pixels.size());
-    for(const auto& pixel : pixels) raw.push_back(correctBspline(correction, intrinsics, pixel));
+    for(const auto& pixel : pixels) raw.push_back(correctBspline(correction, intrinsicMatrix, pixel));
     return raw;
 }
 
