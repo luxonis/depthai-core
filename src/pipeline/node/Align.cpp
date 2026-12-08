@@ -423,7 +423,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
                 cv::remap(srcPlane, dstPlane, mapX, mapY, interp, cv::BORDER_CONSTANT, cv::Scalar(bgColor[channel]));
             }
         } else if(dst.getType() == ImgFrame::Type::GRAYF16) {
-            detail::remapGrayF16(srcFrame, dstFrame, mapX, mapY);
+            detail::remapGrayF16(srcFrame, dstFrame, mapX, mapY, interp);
         } else {
             cv::remap(srcFrame, dstFrame, mapX, mapY, interp, cv::BORDER_CONSTANT, bgColor);
         }

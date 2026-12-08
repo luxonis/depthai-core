@@ -774,6 +774,11 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
     dai_set_test_labels(fixed_blender_test onhost ci)
 endif()
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
+    dai_set_test_labels(image_align_cpu_test onhost ci)
+endif()
+
 # Remote connection tests
 if(DEPTHAI_ENABLE_REMOTE_CONNECTION)
     dai_add_test(remote_connection_test src/onhost_tests/remote_connection_test.cpp)
