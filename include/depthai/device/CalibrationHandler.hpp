@@ -471,84 +471,45 @@ class CalibrationHandler {
     dai::ImuCalibrationParams getImuParameters() const;
 
     /**
-     * Set the B-spline lens model of a camera (experimental). Where B-spline rectification is selected, it maps rectified
-     * rays to raw pixels instead of the OpenCV distortion model; the intrinsic matrix, distortion and extrinsics of the
-     * camera still define the rectified camera. flashCalibration stores lens models on RVC4 only (next to the EEPROM
-     * data); on RVC2 pass them with Pipeline::setCalibrationData.
+     * Set the B-spline correction of a camera (experimental): a correction on top of the camera's OpenCV model (intrinsic
+     * matrix and distortion), fitted against that model. Where B-spline rectification is selected, the device maps
+     * every pixel the OpenCV model projects through the correction. The OpenCV model and extrinsics still define the
+     * rectified camera, and every other consumer keeps using the OpenCV model alone. Refit the correction when the
+     * OpenCV model changes. flashCalibration stores corrections on RVC4 only (next to the EEPROM data); on RVC2 pass
+     * them with Pipeline::setCalibrationData.
      *
-     * @param cameraId Camera the lens model belongs to
+     * @param cameraId Camera the correction belongs to
      * @param calibration Validated before it is set
      */
     void setBsplineCameraCalibration(CameraBoardSocket cameraId, const BsplineCameraCalibration& calibration);
 
     /**
-     * Set the B-spline lens model of a camera from its parameters (see BsplineCameraCalibration).
+     * Set the B-spline correction of a camera from its parameters (see BsplineCameraCalibration).
      *
-     * @param cameraId Camera the lens model belongs to
-     * @param intrinsics fx, fy, cx, cy of the stereographic core, in pixels
-     * @param controlPoints (x, y) correction of each of the nx * ny control points, x varying fastest
+     * @param cameraId Camera the correction belongs to
+     * @param gridBounds xMin, yMin, xMax, yMax of the area the control point grid spans, in normalized image coordinates
+     * @param controlPoints (x, y) correction of each of the nx * ny control points in normalized image coordinates, x varying fastest
      * @param nx Control point grid width
      * @param ny Control point grid height
-     * @param fovXDegrees Horizontal field of view the control point grid spans
-     * @param width Width of the image the model was fitted at
-     * @param height Height of the image the model was fitted at
+     * @param width Width of the image the correction was fitted at
+     * @param height Height of the image the correction was fitted at
      */
-    void setBsplineCameraCalibration(CameraBoardSocket cameraId,
-                                     const std::array<double, 4>& intrinsics,
-                                     const std::vector<double>& controlPoints,
-                                     int nx,
-                                     int ny,
-                                     double fovXDegrees,
-                                     int width,
-                                     int height);
+    void setBsplineCameraCalibration(
+        CameraBoardSocket cameraId, const std::array<double, 4>& gridBounds, const std::vector<double>& controlPoints, int nx, int ny, int width, int height);
 
     /**
-     * Get the B-spline lens model of a camera at the resolution it was fitted at.
+     * Get the B-spline correction of a camera. It applies to every scaled or cropped image of the camera: pass the
+     * image's intrinsics to dai::utility::correctPointsBspline.
      *
      * @param cameraId Camera to look up
-     * @return The B-spline lens model of the camera, if one is set
+     * @return The B-spline correction of the camera, if one is set
      */
     std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId) const;
 
     /**
-     * Get the B-spline lens model of a camera for a resized and cropped image, as getCameraIntrinsics does for the intrinsic
-     * matrix: only fx, fy, cx, cy and the resolution change. Needs the camera's intrinsic matrix; throws if it is missing.
+     * Remove the B-spline correction of a camera. The other calibration data is unchanged.
      *
-     * @param cameraId Camera to look up
-     * @param resizeWidth Width of the resized image
-     * @param resizeHeight Height of the resized image
-     * @param topLeftPixelId (x, y) top left corner of the crop in the resized image
-     * @param bottomRightPixelId (x, y) bottom right corner of the crop in the resized image; a coordinate of 0 means the edge of the resized image
-     * @param keepAspectRatio As in getCameraIntrinsics
-     * @return The B-spline lens model of the camera in the resized and cropped image, if one is set
-     */
-    std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId,
-                                                                        int resizeWidth,
-                                                                        int resizeHeight,
-                                                                        Point2f topLeftPixelId = Point2f(),
-                                                                        Point2f bottomRightPixelId = Point2f(),
-                                                                        bool keepAspectRatio = true) const;
-
-    /**
-     * Get the B-spline lens model of a camera for an image whose intrinsic matrix is intrinsics, for example
-     * ImgTransformation::getIntrinsicMatrix of a frame: the image is a scaled and cropped image of the camera. Needs the
-     * camera's intrinsic matrix in the calibration; throws if it is missing.
-     *
-     * @param cameraId Camera to look up
-     * @param intrinsics 3x3 intrinsic matrix of the image
-     * @param width Width of the image
-     * @param height Height of the image
-     * @return The B-spline lens model of the camera in the image, if one is set
-     */
-    std::optional<BsplineCameraCalibration> getBsplineCameraCalibration(CameraBoardSocket cameraId,
-                                                                        const std::array<std::array<float, 3>, 3>& intrinsics,
-                                                                        int width,
-                                                                        int height) const;
-
-    /**
-     * Remove the B-spline lens model of a camera. The other calibration data is unchanged.
-     *
-     * @param cameraId Camera whose lens model is removed
+     * @param cameraId Camera whose correction is removed
      */
     void clearBsplineCameraCalibration(CameraBoardSocket cameraId);
 

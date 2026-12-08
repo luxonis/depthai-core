@@ -12,8 +12,7 @@ dai::BsplineLenses lenses() {
     lens.width = 1280;
     lens.height = 800;
     lens.nx = lens.ny = 4;
-    lens.fovXDegrees = 80;
-    lens.intrinsics = {400, 400, 0, 0};
+    lens.gridBounds = {-0.8, -0.5, 0.8, 0.5};
     lens.controlPoints = std::vector<double>(32, 0.0);
     lens.controlPoints[5] = 0.01;
     return {{dai::CameraBoardSocket::CAM_B, lens}, {dai::CameraBoardSocket::CAM_C, lens}};
@@ -31,7 +30,7 @@ TEST_CASE("B-spline calibration store keeps the model bound to its EEPROM data a
     const auto loaded = dai::loadBsplineCalibration(file, eeprom, "device");
     REQUIRE(loaded.size() == 2);
     CHECK(loaded.at(dai::CameraBoardSocket::CAM_C).controlPoints == lenses().at(dai::CameraBoardSocket::CAM_C).controlPoints);
-    CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).intrinsics == lenses().at(dai::CameraBoardSocket::CAM_B).intrinsics);
+    CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).gridBounds == lenses().at(dai::CameraBoardSocket::CAM_B).gridBounds);
     CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).width == 1280);
     CHECK(dai::loadBsplineCalibration(directory / "bspline-factory.cbor", eeprom, "device").empty());
 

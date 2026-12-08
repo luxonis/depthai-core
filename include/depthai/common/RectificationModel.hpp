@@ -8,9 +8,9 @@ namespace dai {
  * Lens model used to rectify stereo images.
  */
 enum class RectificationModel : int32_t {
-    /// OpenCV distortion model of the calibration, even when a B-spline lens model is stored
+    /// OpenCV model of the calibration, even when a B-spline correction is stored
     OPENCV = 0,
-    /// B-spline lens models of the calibration (see CalibrationHandler::setBsplineCameraCalibration)
+    /// OpenCV model plus the B-spline correction of each camera (see CalibrationHandler::setBsplineCameraCalibration)
     BSPLINE = 1
 };
 

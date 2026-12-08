@@ -193,41 +193,24 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     return rectification;
 }
 
-void splineMeshGrid(const dai::BsplineCameraCalibration& lens,
-                    const cv::Mat& R,
-                    const cv::Mat& targetK,
-                    int stepWidth,
-                    int stepHeight,
-                    int meshWidth,
-                    int meshHeight,
-                    std::vector<double>& gridX,
-                    std::vector<double>& gridY) {
-    const double fx = targetK.at<float>(0, 0), fy = targetK.at<float>(1, 1), cx = targetK.at<float>(0, 2), cy = targetK.at<float>(1, 2);
-    gridX.reserve(meshWidth * meshHeight);
-    gridY.reserve(meshWidth * meshHeight);
-    for(int y = 0; y < meshHeight; ++y) {
-        for(int x = 0; x < meshWidth; ++x) {
-            const std::array<double, 3> rectified{{(x * stepWidth - cx) / fx, (y * stepHeight - cy) / fy, 1}};
-            std::array<double, 3> raw{{0, 0, 0}};  // R^T * rectified
-            for(int i = 0; i < 3; ++i)
-                for(int j = 0; j < 3; ++j) raw[i] += R.at<float>(j, i) * rectified[j];
-            if(raw[2] <= 0) throw std::runtime_error("B-spline mesh contains a ray behind the raw camera");
-            const auto pixel = dai::utility::projectBspline(lens, raw);
-            gridX.push_back(pixel[0]);
-            gridY.push_back(pixel[1]);
-        }
-    }
-}
-
-dai::BsplineCameraCalibration inputBsplineLens(
-    const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket, const std::array<std::array<float, 3>, 3>& inputK, int width, int height) {
-    const auto lens = calib.getBsplineCameraCalibration(socket, inputK, width, height);
-    if(!lens) {
+dai::BsplineCameraCalibration inputCorrection(const dai::CalibrationHandler& calib, dai::CameraBoardSocket socket) {
+    const auto correction = calib.getBsplineCameraCalibration(socket);
+    if(!correction) {
         throw std::runtime_error(
-            fmt::format("BSPLINE rectification selected but camera {} has no B-spline lens model (missing, or rejected when loading; see the device log)",
+            fmt::format("BSPLINE rectification selected but camera {} has no B-spline correction (missing, or rejected when loading; see the device log)",
                         static_cast<int>(socket)));
     }
-    return *lens;
+    dai::utility::validateBspline(*correction);
+    return *correction;
+}
+
+void correctMesh(const dai::BsplineCameraCalibration& correction, const std::array<std::array<float, 3>, 3>& k, std::vector<MeshPoint>& mesh) {
+    const std::array<double, 4> intrinsics{{k[0][0], k[1][1], k[0][2], k[1][2]}};
+    for(auto& p : mesh) {
+        const auto raw = dai::utility::correctBspline(correction, intrinsics, {{p.x, p.y}});
+        p.x = static_cast<float>(raw[0]);
+        p.y = static_cast<float>(raw[1]);
+    }
 }
 
 template <typename T>
@@ -1755,48 +1738,27 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 }
             }
 
+            cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_l, map_y_l);
+
+            auto leftMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_l, map_y_l);
+
+            cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
+
+            auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+
             if(splineRectification) {
-                const auto started = steady_clock::now();
-                splineMeshGrid(inputBsplineLens(calib, leftSocket, M1, inWarpWidth, inWarpHeight),
-                               cv_R1,
-                               cv_targetCamMatrix,
-                               stepWidth,
-                               stepHeight,
-                               meshWidth,
-                               meshHeight,
-                               leftRawGridX,
-                               leftRawGridY);
-                splineMeshGrid(inputBsplineLens(calib, rightSocket, M2, inWarpWidth, inWarpHeight),
-                               cv_R2,
-                               cv_targetCamMatrix,
-                               stepWidth,
-                               stepHeight,
-                               meshWidth,
-                               meshHeight,
-                               rightRawGridX,
-                               rightRawGridY);
-                logger->info("B-spline rectification mesh {}x{} built in {} ms",
-                             meshWidth,
-                             meshHeight,
-                             duration_cast<microseconds>(steady_clock::now() - started).count() / 1000.0);
-            } else {
-                cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_l, map_y_l);
+                correctMesh(inputCorrection(calib, leftSocket), M1, leftMesh);
+                correctMesh(inputCorrection(calib, rightSocket), M2, rightMesh);
+            }
 
-                auto leftMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_l, map_y_l);
+            for(auto& p : leftMesh) {
+                leftRawGridX.push_back(p.x);
+                leftRawGridY.push_back(p.y);
+            }
 
-                cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
-
-                auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
-
-                for(auto& p : leftMesh) {
-                    leftRawGridX.push_back(p.x);
-                    leftRawGridY.push_back(p.y);
-                }
-
-                for(auto& p : rightMesh) {
-                    rightRawGridX.push_back(p.x);
-                    rightRawGridY.push_back(p.y);
-                }
+            for(auto& p : rightMesh) {
+                rightRawGridX.push_back(p.x);
+                rightRawGridY.push_back(p.y);
             }
 
             if(1) {

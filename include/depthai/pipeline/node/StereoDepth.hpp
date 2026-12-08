@@ -249,12 +249,11 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setRectification(bool enable);
     using RectificationModel = StereoDepthProperties::RectificationModel;
     /**
-     * Lens model for rectification: OPENCV (the default) or BSPLINE, which uses the B-spline lens models of
-     * the stereo cameras in the calibration (see CalibrationHandler::setBsplineCameraCalibration). The rectification
-     * itself is the same as OPENCV: rotations and the rectified camera come from the calibration's intrinsics,
-     * distortion and extrinsics; only raw pixels come from the lens models. A stored B-spline model never changes the
-     * default. BSPLINE needs rectification enabled and horizontal stereo. The input can be a scaled or cropped image of
-     * the camera.
+     * Lens model for rectification: OPENCV (the default) or BSPLINE, which adds the B-spline correction of each stereo
+     * camera (see CalibrationHandler::setBsplineCameraCalibration) to the OpenCV model. The rectification itself is the
+     * same as OPENCV; the correction only moves the raw pixel each rectified pixel reads, inside the same mesh, so it
+     * costs nothing per frame. A stored correction never changes the default. BSPLINE needs rectification enabled and
+     * horizontal stereo. The input can be a scaled or cropped image of the camera.
      * The device builds the mesh once, and again when the calibration changes.
      */
     void setRectificationModel(RectificationModel model);
