@@ -159,7 +159,8 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Set number of frames in isp pool (will be automatically reduced if the maximum pool memory size is exceeded)
-     * @param num Number of frames, or CameraProperties::AUTO (default) for four on RVC2NG and three on other platforms
+     * @param num Number of frames, or CameraProperties::AUTO (default). AUTO lets RVC2NG size the pool by frame size
+     * and uses three on other platforms.
      * @return Shared pointer to the camera node
      */
     std::shared_ptr<Camera> setIspNumFramesPool(int num);
@@ -218,7 +219,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Get number of frames in isp pool
-     * @return Resolved frame count, or CameraProperties::AUTO when no device is assigned
+     * @return Resolved frame count, or CameraProperties::AUTO for RVC2NG automatic sizing or when no device is assigned
      */
     int getIspNumFramesPool() const;
 

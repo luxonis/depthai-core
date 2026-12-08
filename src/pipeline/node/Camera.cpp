@@ -425,8 +425,8 @@ int Camera::getMaxSizePoolRaw() const {
 }
 
 int Camera::getIspNumFramesPool() const {
-    if(properties.numFramesPoolIsp == CameraProperties::AUTO && device) {
-        return device->getPlatform() == Platform::RVC2NG ? 4 : 3;
+    if(properties.numFramesPoolIsp == CameraProperties::AUTO && device && device->getPlatform() != Platform::RVC2NG) {
+        return 3;
     }
     return properties.numFramesPoolIsp;
 }

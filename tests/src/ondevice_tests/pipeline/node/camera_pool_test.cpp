@@ -13,8 +13,9 @@ TEST_CASE("Camera ISP pool defaults follow the platform and reach the device", "
 
     dai::Pipeline p;
     const bool rvc2ng = p.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG;
-    // RVC2NG keeps four capture frames with no byte limit; other platforms keep three frames within 10 MiB
-    const int expectedCount = count.value_or(rvc2ng ? 4 : 3);
+    // RVC2NG sizes the capture pool by frame size, so its defaults reach the device unresolved; other platforms keep
+    // three frames within 10 MiB
+    const int expectedCount = count.value_or(rvc2ng ? -1 : 3);
     const int expectedBytes = rvc2ng ? -1 : 10 * 1024 * 1024;
 
     auto camera = p.create<dai::node::Camera>()->build();
