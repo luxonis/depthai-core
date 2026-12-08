@@ -685,6 +685,10 @@ dai_set_test_labels(imu_failure_telemetry_test onhost ci)
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
 
+# How the RVC2 and RVC4 firmware put IMU samples of reports with different rates into packets
+dai_add_test(imu_packet_assembler_test src/onhost_tests/utility/imu_packet_assembler_test.cpp)
+dai_set_test_labels(imu_packet_assembler_test onhost ci)
+
 # EventsManager test
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
     dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)
@@ -1250,6 +1254,8 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(imu_report_rate_test src/ondevice_tests/pipeline/node/imu_report_rate_test.cpp)
+dai_set_test_labels(imu_report_rate_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci) # Skips on devices without an IMU; a replay sends the recorded packets
 dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)
 dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
 set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)

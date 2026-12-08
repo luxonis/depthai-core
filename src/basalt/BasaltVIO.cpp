@@ -1,6 +1,9 @@
 #include "depthai/basalt/BasaltVIO.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 
 #include "../utility/PimplImpl.hpp"
 #include "basalt/calibration/calibration.hpp"
@@ -39,6 +42,10 @@ class BasaltVIO::Impl {
     std::shared_ptr<basalt::PoseState<double>::SE3> localTransform;
     std::atomic<bool> imuStarted{false};
     int64_t lastImuTNs = 0;
+    int64_t lastAccelTNs = 0;  // Of the previous packet: a report without a new sample repeats its last one
+    int64_t lastGyroTNs = 0;
+    uint64_t droppedImuSamples = 0;
+    std::chrono::steady_clock::time_point lastDropWarning;
 };
 
 BasaltVIO::BasaltVIO() {}
@@ -143,11 +150,29 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
     }
     pimpl->imuStarted = true;
 
+    const auto toNs = [](const auto& timePoint) -> int64_t {
+        return std::chrono::time_point_cast<std::chrono::nanoseconds>(timePoint).time_since_epoch().count();
+    };
     for(auto& imuPacket : imuPackets->packets) {
-        auto t = imuPacket.acceleroMeter.getTimestamp();
-        int64_t t_ns = std::chrono::time_point_cast<std::chrono::nanoseconds>(t).time_since_epoch().count();
+        const int64_t accelTNs = toNs(imuPacket.acceleroMeter.getTimestamp());
+        const int64_t gyroTNs = toNs(imuPacket.gyroscope.getTimestamp());
+        const bool newSample = accelTNs != pimpl->lastAccelTNs || gyroTNs != pimpl->lastGyroTNs;
+        pimpl->lastAccelTNs = accelTNs;
+        pimpl->lastGyroTNs = gyroTNs;
+        if(!newSample) {  // Both reports repeat their last sample
+            continue;
+        }
+        const int64_t t_ns = std::max(accelTNs, gyroTNs);
         if(t_ns <= pimpl->lastImuTNs) {  // Basalt aborts on IMU samples that are not strictly increasing in time
-            ThreadedNode::pimpl->logger->warn("Dropping IMU sample that is not newer than the previous one ({} us back)", (pimpl->lastImuTNs - t_ns) / 1000);
+            pimpl->droppedImuSamples++;
+            const auto now = std::chrono::steady_clock::now();
+            if(now - pimpl->lastDropWarning >= std::chrono::seconds(1)) {
+                ThreadedNode::pimpl->logger->warn("Dropped {} IMU samples that were not newer than the previous one (the last one {} us back)",
+                                                  pimpl->droppedImuSamples,
+                                                  (pimpl->lastImuTNs - t_ns) / 1000);
+                pimpl->droppedImuSamples = 0;
+                pimpl->lastDropWarning = now;
+            }
             continue;
         }
         pimpl->lastImuTNs = t_ns;
