@@ -47,6 +47,10 @@ on:
         required: false
         type: string
         description: "Workflow run containing the Python wheel artifact"
+      name_suffix:
+        required: false
+        type: string
+        description: "Appended to the HIL stability name (e.g. fwfix gives depthai-stability-rvc2-usb-fwfix), so a run is told apart from the weekly ones"
 
 permissions:
   actions: read
@@ -83,6 +87,7 @@ jobs:
         INPUT_PLATFORM: ${{ github.event.inputs.platform || 'rvc4' }}
         INPUT_PROTOCOL: ${{ github.event.inputs.protocol }}
         INPUT_TIMEOUT: ${{ github.event.inputs.timeout }}
+        INPUT_NAME_SUFFIX: ${{ github.event.inputs.name_suffix }}
       run: |
           if [[ -n "$INPUT_TIMEOUT" ]] && ! python3 -c 'import math, sys; value = float(sys.argv[1]); raise SystemExit(0 if math.isfinite(value) and value > 0 else 1)' "$INPUT_TIMEOUT" 2>/dev/null; then
             echo "::error::timeout must be a positive finite number"
@@ -90,10 +95,11 @@ jobs:
           fi
 
           # The testbed models of the platform and protocol. The RVC4 stability names are kept, so their history continues.
+          SUFFIX="${INPUT_NAME_SUFFIX:+-$INPUT_NAME_SUFFIX}"
           case "$INPUT_PLATFORM/$INPUT_PROTOCOL" in
-            rvc4/*) MODELS="oak4_pro or oak4_d"; STABILITY_NAME="depthai-stability-$INPUT_PROTOCOL" ;;
-            rvc2/usb) MODELS="oak_d_pro or oak_d_s2"; STABILITY_NAME="depthai-stability-rvc2-usb" ;;
-            rvc2/tcpip) MODELS="oak_d_pro_poe or oak_d_poe or oak_d_s2_poe"; STABILITY_NAME="depthai-stability-rvc2-tcpip" ;;
+            rvc4/*) MODELS="oak4_pro or oak4_d"; STABILITY_NAME="depthai-stability-$INPUT_PROTOCOL$SUFFIX" ;;
+            rvc2/usb) MODELS="oak_d_pro or oak_d_s2"; STABILITY_NAME="depthai-stability-rvc2-usb$SUFFIX" ;;
+            rvc2/tcpip) MODELS="oak_d_pro_poe or oak_d_poe or oak_d_s2_poe"; STABILITY_NAME="depthai-stability-rvc2-tcpip$SUFFIX" ;;
             *) echo "::error::unsupported platform/protocol: $INPUT_PLATFORM/$INPUT_PROTOCOL"; exit 1 ;;
           esac
 
@@ -104,7 +110,7 @@ jobs:
           if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
             RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
           else
-            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#$INPUT_PLATFORM-depthai-stability-$INPUT_PROTOCOL"
+            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#$INPUT_PLATFORM-depthai-stability-$INPUT_PROTOCOL$SUFFIX"
             RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
           fi
           if [[ -n  "${{ github.event.inputs.luxonis_os }}" ]]; then

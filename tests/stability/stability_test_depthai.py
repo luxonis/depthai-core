@@ -354,17 +354,16 @@ def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.Message
     return benchmarkReportQueues
 
 
-def build_soak_pipeline_rvc2(p: dai.Pipeline, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
-    """The RVC2 pipeline: stereo depth, 1080p encoders, the feature tracker, and the IMU checked on the host.
+def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuStats: ImuStats, imuRateHz: int) -> Dict[str, dai.MessageQueue]:
+    """The RVC2 pipeline: stereo depth, yolov6-nano as a spatial detection network, 1080p encoders, both trackers,
+    and the IMU checked on the host.
 
-    No neural network and no ObjectTracker on RVC2 for now. Under this load a network on the color camera deadlocks
-    the RVC2 color path within minutes to hours: the camera stops, every node behind it goes silent and the device
-    logs nothing. It happens with a SpatialDetectionNetwork (then all three cameras stop) and with a plain
-    DetectionNetwork, with and without the ObjectTracker on its passthrough. Without a network nothing stalled in
-    hours of runs. The network and the tracker return to the RVC2 soak once the firmware is fixed.
+    A network next to the colour camera needs the firmware with the CMX DMA wait recovery (depthai-rvc2 e8bb62894):
+    before it, one SHAVE of a network stage spun forever on a lost DMA completion after minutes to hours, the network
+    never returned and the whole colour path went silent without a device log.
     """
     # The implicit AutoCalibration (ON_START by default) keeps a Sync and a Gate on the mono ISP outputs on the
-    # device for the whole run. That extra hold on the mono frame pools made the stall above come within minutes.
+    # device for the whole run. That extra hold on the mono frame pools starves StereoDepth under this load.
     # Keep it off until that is fixed, so the run measures the pipeline itself.
     p.setAutoCalibrationMode(dai.Pipeline.AutoCalibrationMode.OFF)
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
@@ -380,22 +379,31 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, fps: int, imuStats: ImuStats, imuR
     stereo.setLeftRightCheck(True)
     stereo.setSubpixel(True)
 
+    archive = dai.NNArchive(dai.getModelFromZoo(dai.NNModelDescription("yolov6-nano", platform=device.getPlatformAsString())))
+    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, stereo, archive, fps=fps)
+    # Stereo, the trackers, the spatial location calculator and the network's input ImageManip take 11 of the 16 SHAVEs
+    spatialDetectionNetwork.setNNArchive(archive, 5)
+    spatialDetectionNetwork.setNumInferenceThreads(1)
+
     encoderMjpeg = p.create(dai.node.VideoEncoder)
     encoderMjpeg.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.MJPEG)
     encoderH264 = p.create(dai.node.VideoEncoder)
     encoderH264.build(rgbOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
 
     featureTracker = p.create(dai.node.FeatureTracker)
-    configure_feature_tracker(featureTracker)
+    objectTracker = p.create(dai.node.ObjectTracker)
+    configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
     monoLeftOut.link(featureTracker.inputImage)
 
-    # Average latency only: the RVC2 firmware reuses the report objects of a pool without clearing their latency
-    # list, so with individual latencies a report outgrows the XLink metadata limit after about three hours
+    # Average latency only: the RVC2 firmware before e8bb62894 reused the report objects of a pool without clearing
+    # their latency list, so with individual latencies a report outgrew the XLink metadata limit after three hours
     benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
+    benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5, attachLatencies=False)
     benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5, attachLatencies=False)
     benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5, attachLatencies=False)
     benchmarkReportQueues["Stereo"] = add_benchmark(p, stereo.depth, fps * 5, attachLatencies=False)
     benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5, attachLatencies=False)
+    benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5, attachLatencies=False)
 
     # IMU: every report goes to the host, where its rate, timestamps and latency are checked
     imu = p.create(dai.node.IMU)
@@ -494,7 +502,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         imuRateHz = soak_imu_rate(device.getConnectedIMU())
         if platform == dai.Platform.RVC2:
             imuStats = ImuStats()
-            benchmarkReportQueues = build_soak_pipeline_rvc2(p, fps, imuStats, imuRateHz)
+            benchmarkReportQueues = build_soak_pipeline_rvc2(p, device, fps, imuStats, imuRateHz)
             print(f"IMU '{device.getConnectedIMU()}' at {imuRateHz} Hz, {SOAK_IMU_BATCH_REPORTS} samples per message", flush=True)
         else:
             benchmarkReportQueues = build_soak_pipeline_rvc4(p, fps)
