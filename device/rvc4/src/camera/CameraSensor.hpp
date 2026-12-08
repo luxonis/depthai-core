@@ -130,6 +130,7 @@ class CameraSensor : public camera3_callback_ops_t {
     std::vector<std::string> queues;
     FrameCallback handleBuffer;
     bool isEagleSensor{false};
+    std::atomic<bool> eagleAttached{false};  // run() attached the frame callback to the Seek SDK; only then stop() and the destructor detach it
     bool eagleRawLayoutLogged{false};
     std::atomic<bool> stopRequested{false};  // stop() during the Seek SDK start: run() does not open the camera
     struct SensorErrorCallbackEntry {

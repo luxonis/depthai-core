@@ -341,7 +341,7 @@ CameraSensor::~CameraSensor() {
     logger->trace("CameraSensor DESTRUCTOR called");
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
-    if(isEagleSensor) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
+    if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
 }
 
 void* CameraSensor::sensorErrorCbAdd(SensorErrorStateCallback cb) {
@@ -852,6 +852,7 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
         if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.camera.socket) || stopRequested) return;
+        eagleAttached = true;
         seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
     }
     std::unique_lock<std::mutex> lock(buildMtx);
@@ -1013,7 +1014,7 @@ void CameraSensor::stop() {
     CameraSingleton::getInstance().setCameraActive(cameraDescription.camera.socket, false);
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
-    if(isEagleSensor) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
+    if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
 }
 
 enum sensor_register_control_command {

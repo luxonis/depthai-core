@@ -1,8 +1,10 @@
 #include "depthai/pipeline/node/Thermal.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "depthai/device/Device.hpp"
+#include "depthai/pipeline/Pipeline.hpp"
 #include "spdlog/fmt/fmt.h"
 
 namespace dai {
@@ -30,12 +32,20 @@ std::shared_ptr<Thermal> Thermal::build(CameraBoardSocket boardSocket, float fps
         throw std::runtime_error("Device pointer is not valid");
     }
 
+    std::vector<CameraBoardSocket> usedSockets;
+    for(const auto& node : getParentPipeline().getAllNodes()) {
+        auto other = std::dynamic_pointer_cast<Thermal>(node);
+        if(other && other.get() != this && other->isBuilt && other->device == device) usedSockets.push_back(other->properties.boardSocket);
+    }
+    const auto inUse = [&usedSockets](CameraBoardSocket socket) { return std::find(usedSockets.begin(), usedSockets.end(), socket) != usedSockets.end(); };
+
     auto cameraFeatures = device->getConnectedCameraFeatures();
     bool found = false;
     if(boardSocket == CameraBoardSocket::AUTO) {
         std::vector<CameraBoardSocket> defaultSockets = {CameraBoardSocket::CAM_E};
         for(const auto& cf : cameraFeatures) defaultSockets.push_back(cf.socket);
         for(auto socket : defaultSockets) {
+            if(inUse(socket)) continue;
             for(const auto& cf : cameraFeatures) {
                 if(cf.socket == socket) {
                     for(const auto& sensorType : cf.supportedTypes) {
@@ -51,7 +61,13 @@ std::shared_ptr<Thermal> Thermal::build(CameraBoardSocket boardSocket, float fps
                 break;
             }
         }
+        if(!found && !usedSockets.empty()) {
+            throw std::runtime_error("Thermal: every thermal camera of the device is already used by another Thermal node of the pipeline");
+        }
     } else {  // Try to find the manually specified socket and verify it has a thermal sensor
+        if(inUse(boardSocket)) {
+            throw std::runtime_error(fmt::format("Thermal: socket {} is already used by another Thermal node of the pipeline", toString(boardSocket)));
+        }
         for(const auto& cf : cameraFeatures) {
             if(cf.socket == boardSocket) {
                 if(std::find(cf.supportedTypes.begin(), cf.supportedTypes.end(), CameraSensorType::THERMAL) == cf.supportedTypes.end()) {
