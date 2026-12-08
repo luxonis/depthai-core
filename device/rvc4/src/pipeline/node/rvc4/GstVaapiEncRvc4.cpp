@@ -28,7 +28,12 @@ static void on_error(GstBus* bus, GstMessage* message, gpointer user_data) {
     GstVaapiEnc* that = static_cast<GstVaapiEnc*>(user_data);
     that->error = true;
     that->errorMsg = std::string(err->message);
-    if(that->logger) that->logger->error("VideoEncoder GStreamer error from {}: {}", GST_OBJECT_NAME(message->src), err->message);
+    if(that->logger) {
+        that->logger->error("VideoEncoder GStreamer error from {}: {} ({})",
+                            GST_OBJECT_NAME(message->src),
+                            err->message,
+                            debug_info != nullptr ? debug_info : "");
+    }
 
     g_error_free(err);
     g_free(debug_info);
@@ -63,7 +68,7 @@ static guint get_auto_bitrate(const int width, const int height, const int fps) 
         bitrateAt30Fps = lower->bitrate + ratio * (upper->bitrate - lower->bitrate);
     }
 
-    const double bitrate = bitrateAt30Fps * fps / 30.0;
+    const double bitrate = bitrateAt30Fps * static_cast<double>(fps) / 30.0;
     return static_cast<guint>(std::clamp(bitrate, 0.0, static_cast<double>(std::numeric_limits<guint>::max())));
 }
 
@@ -332,6 +337,7 @@ void GstVaapiEnc::emitQueuedKeyframe() {
     g_signal_emit_by_name(encoder, "trigger-iframe", &triggered);
     logger->debug("VideoEncoder requested an IDR frame");
 }
+
 void GstVaapiEnc::set_appsrc_caps(const int width, const int height, const int fps, dai::ImgFrame::Type type) {
     this->width = width;
     this->height = height;

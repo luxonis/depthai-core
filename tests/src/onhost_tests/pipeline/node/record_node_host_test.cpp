@@ -286,6 +286,7 @@ TEST_CASE("A16 wait for trigger without a control source warns", "[record][host]
     fx.pipeline.start();
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(warnCount(fx, "trigger") == 1);
     CHECK(record_test::fileCount(fx.streamDir()) == 0);
     CHECK(record_test::getStatus(*fx.node) == nullptr);
@@ -347,6 +348,7 @@ TEST_CASE("A20 two streams in one recording", "[record][host]") {
             kWait));
     }
     fx.pipeline.stop();
+    fx.pipeline.wait();
     auto leftStopped = record_test::getStatus(*fx.node);
     auto rightStopped = record_test::getStatus(*right);
     REQUIRE(leftStopped != nullptr);
@@ -443,6 +445,7 @@ TEST_CASE("A26 legacy trigger writes one file per segment", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 1, 1, 1, 1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.dir.path, {"v.avi", "v.mcap", "v_s1.avi", "v_s1.mcap"});
     CHECK(record_test::countVideoFrames(fx.dir.path / "v.avi", fx.dir.path / "v.mcap") == 1);
     CHECK(record_test::countVideoFrames(fx.dir.path / "v_s1.avi", fx.dir.path / "v_s1.mcap") == 1);
@@ -570,6 +573,7 @@ TEST_CASE("R7 files appear under their final names", "[record][host]") {
     REQUIRE(record_test::fileCount(fx.streamDir()) == 3);
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai", "cam_00000002.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("R8 h264 frames warn once", "[record][host]") {
@@ -664,6 +668,7 @@ TEST_CASE("T1 idle frames write nothing", "[record][host]") {
     bool timedOut = false;
     CHECK(fx.status->get<dai::RecordStatus>(std::chrono::milliseconds(500), timedOut) == nullptr);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(record_test::fileCount(fx.streamDir()) == 0);
     CHECK(record_test::getStatus(*fx.node) == nullptr);
     CHECK(fx.log.countSubstring("Record idle frame 0") == 1);
@@ -712,6 +717,7 @@ TEST_CASE("T3 stop and a second start are ignored", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 2, 0, 1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(warnCount(fx, "Record start ignored") == 1);
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
 }
@@ -738,6 +744,7 @@ TEST_CASE("T4 a frame limit closes the segment", "[record][host]") {
     REQUIRE(fx.log.waitFor("Record ignored stop", kWait));
     CHECK(warnCount(fx) == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T5 a frame limit of zero is ignored", "[record][host]") {
@@ -755,6 +762,7 @@ TEST_CASE("T5 a frame limit of zero is ignored", "[record][host]") {
     CHECK(fx.status->get<dai::RecordStatus>(std::chrono::milliseconds(300), timedOut) == nullptr);
     CHECK(warnCount(fx) == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T6 negative limits record until stop", "[record][host]") {
@@ -768,6 +776,7 @@ TEST_CASE("T6 negative limits record until stop", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 2, 0, 1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
 }
 
@@ -794,6 +803,7 @@ TEST_CASE("T7 a duration limit closes the segment", "[record][host]") {
     idle(fx, 13);
     expectFiles(fx.streamDir(), {"cam_00000010.dai", "cam_00000011.dai", "cam_00000012.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T8 a duration with no frames still stops", "[record][host]") {
@@ -808,6 +818,7 @@ TEST_CASE("T8 a duration with no frames still stops", "[record][host]") {
     CHECK(span <= 1100);
     CHECK(record_test::fileCount(fx.streamDir()) == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T9 the frame limit wins over the duration", "[record][host]") {
@@ -824,6 +835,7 @@ TEST_CASE("T9 the frame limit wins over the duration", "[record][host]") {
     CHECK(span < 900);
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T10 the duration wins when the frame limit is higher", "[record][host]") {
@@ -844,6 +856,7 @@ TEST_CASE("T10 the duration wins when the frame limit is higher", "[record][host
     idle(fx, 3);
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai", "cam_00000002.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T11 stop may cut a burst", "[record][host]") {
@@ -875,6 +888,7 @@ TEST_CASE("T11 stop may cut a burst", "[record][host]") {
     }
     CHECK(stopped->skippedFrames == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     std::vector<std::string> names;
     for(int n = 0; n < k; ++n) names.push_back(record_test::frameFileName("cam", n));
     expectFiles(fx.streamDir(), names);
@@ -895,6 +909,7 @@ TEST_CASE("T12 three controls queue in order", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 1, 2, 0, 1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
 }
 
@@ -922,6 +937,7 @@ TEST_CASE("T14 idle pre-trigger frames are dropped on pipeline stop", "[record][
         idle(fx, n);
     }
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(record_test::fileCount(fx.streamDir()) == 0);
     CHECK(record_test::getStatus(*fx.node) == nullptr);
 }
@@ -936,6 +952,7 @@ TEST_CASE("T15 start then stop with no frames", "[record][host]") {
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 0, -1, -1, 0);
     CHECK(record_test::fileCount(fx.streamDir()) == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T16 a repeated sequence during a trigger is an error", "[record][host]") {
@@ -955,6 +972,7 @@ TEST_CASE("T16 a repeated sequence during a trigger is an error", "[record][host
     REQUIRE(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, kWait));
     CHECK(fx.log.countSubstring("Record sequence went back (1 -> 1)") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T17 status sequence numbers increase", "[record][host]") {
@@ -985,6 +1003,7 @@ TEST_CASE("T17 status sequence numbers increase", "[record][host]") {
     CHECK(s2->getSequenceNum() == 2);
     CHECK(s3->getSequenceNum() == 3);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("T18 start is ignored when the trigger is off", "[record][host]") {
@@ -1012,6 +1031,7 @@ TEST_CASE("T19 a duration of zero is ignored", "[record][host]") {
     CHECK(fx.status->get<dai::RecordStatus>(std::chrono::milliseconds(300), timedOut) == nullptr);
     CHECK(warnCount(fx, "Record limit of 0 ignored") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P1 pre-trigger keeps the newest frames", "[record][host]") {
@@ -1037,6 +1057,7 @@ TEST_CASE("P1 pre-trigger keeps the newest frames", "[record][host]") {
     sendRawWrote(fx, 10);
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 1, 3, 8, 10, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(),
                 {"cam_00000003.dai", "cam_00000004.dai", "cam_00000005.dai", "cam_00000006.dai", "cam_00000008.dai", "cam_00000009.dai", "cam_00000010.dai"});
 }
@@ -1057,6 +1078,7 @@ TEST_CASE("P2 a frame limit consumes the pre-trigger buffer", "[record][host]") 
     CHECK(record_test::fileCount(fx.streamDir()) == 2);
     expectFiles(fx.streamDir(), {"cam_00000005.dai", "cam_00000006.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P3 the limit stops before the next frame", "[record][host]") {
@@ -1075,6 +1097,7 @@ TEST_CASE("P3 the limit stops before the next frame", "[record][host]") {
     idle(fx, 6);
     expectFiles(fx.streamDir(), {"cam_00000003.dai", "cam_00000004.dai", "cam_00000005.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P4 a zero pre-trigger buffer keeps nothing", "[record][host]") {
@@ -1091,6 +1114,7 @@ TEST_CASE("P4 a zero pre-trigger buffer keeps nothing", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 1, 5, 5, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(), {"cam_00000005.dai"});
 }
 
@@ -1109,6 +1133,7 @@ TEST_CASE("P4b the default buffer keeps a short burst", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 6, 0, 5, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(record_test::fileCount(fx.streamDir()) == 6);
 }
 
@@ -1126,6 +1151,7 @@ TEST_CASE("P4c the default buffer keeps the newest sixty", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 60, 5, 64, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     CHECK(record_test::fileCount(fx.streamDir()) == 60);
     CHECK(std::filesystem::exists(fx.streamDir() / "cam_00000005.dai"));
     CHECK(std::filesystem::exists(fx.streamDir() / "cam_00000064.dai"));
@@ -1143,6 +1169,7 @@ TEST_CASE("P5 start with an empty pre-trigger buffer", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 2, 0, 1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
 }
 
@@ -1166,6 +1193,7 @@ TEST_CASE("P7 ten huge slots still fit the default cap", "[record][host]") {
     bool timedOut = false;
     CHECK(fx.status->get<dai::RecordStatus>(std::chrono::milliseconds(300), timedOut) == nullptr);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P7b the default sixty slots overflow", "[record][host]") {
@@ -1209,6 +1237,7 @@ TEST_CASE("P9 a byte cap that fits does not error", "[record][host]") {
     CHECK(fx.log.count(record_test::LineLevel::ERROR, "") == 0);
     expectFiles(fx.streamDir(), {"cam_00000000.dai", "cam_00000001.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P10 the pre-trigger byte cap drops the oldest encoded frames", "[record][host]") {
@@ -1232,6 +1261,7 @@ TEST_CASE("P10 the pre-trigger byte cap drops the oldest encoded frames", "[reco
     CHECK(warnCount(fx, "Record pre-trigger buffer full") == 1);
     expectFiles(fx.streamDir(), {"cam_00000002.dai", "cam_00000003.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P11 pre-trigger gaps are skipped frames", "[record][host]") {
@@ -1253,6 +1283,7 @@ TEST_CASE("P11 pre-trigger gaps are skipped frames", "[record][host]") {
     CHECK(warnCount(fx, "Record skipped") == 2);
     expectFiles(fx.streamDir(), {"cam_00000001.dai", "cam_00000005.dai", "cam_00000009.dai"});
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("P12 one pre-trigger slot keeps the last idle frame", "[record][host]") {
@@ -1268,6 +1299,7 @@ TEST_CASE("P12 one pre-trigger slot keeps the last idle frame", "[record][host]"
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 1, 2, 2, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.streamDir(), {"cam_00000002.dai"});
 }
 
@@ -1330,6 +1362,7 @@ TEST_CASE("K2 a gap after the trigger is one warning", "[record][host]") {
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 0, 3, 5, 10, 3);
     CHECK(warnCount(fx, "6 -> 10") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K3 a backward sequence is not a second skip", "[record][host]") {
@@ -1364,6 +1397,7 @@ TEST_CASE("K5 a 12 megapixel frame warns at 30 fps", "[record][host]") {
     wrote(fx, 0);
     CHECK(warnCount(fx, "Record expected write rate 540 MB/s") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K6 vga at 30 fps has no rate warning", "[record][host]") {
@@ -1374,6 +1408,7 @@ TEST_CASE("K6 vga at 30 fps has no rate warning", "[record][host]") {
     wrote(fx, 0);
     CHECK(warnCount(fx) == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K7 1080p at 30 fps has no rate warning", "[record][host]") {
@@ -1384,6 +1419,7 @@ TEST_CASE("K7 1080p at 30 fps has no rate warning", "[record][host]") {
     wrote(fx, 0);
     CHECK(warnCount(fx) == 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K8 1080p at 60 fps warns", "[record][host]") {
@@ -1395,6 +1431,7 @@ TEST_CASE("K8 1080p at 60 fps warns", "[record][host]") {
     wrote(fx, 0);
     CHECK(warnCount(fx, "187 MB/s") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K9 each segment warns once", "[record][host]") {
@@ -1416,6 +1453,7 @@ TEST_CASE("K9 each segment warns once", "[record][host]") {
     wrote(fx, 1);
     CHECK(warnCount(fx, "expected write rate") == 2);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K10 a small encoded frame has no rate warning", "[record][host]") {
@@ -1428,6 +1466,7 @@ TEST_CASE("K10 a small encoded frame has no rate warning", "[record][host]") {
     CHECK(fx.log.countSubstring("expected write rate") == 0);
     CHECK(warnCount(fx, "H264") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K11 just under the rate cap does not warn", "[record][host]") {
@@ -1440,6 +1479,7 @@ TEST_CASE("K11 just under the rate cap does not warn", "[record][host]") {
     CHECK(fx.log.countSubstring("expected write rate") == 0);
     CHECK(warnCount(fx, "H264") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 TEST_CASE("K12 one byte over the rate cap warns", "[record][host]") {
@@ -1451,6 +1491,7 @@ TEST_CASE("K12 one byte over the rate cap warns", "[record][host]") {
     wrote(fx, 0);
     CHECK(warnCount(fx, "Record expected write rate 100 MB/s") == 1);
     fx.pipeline.stop();
+    fx.pipeline.wait();
 }
 
 void beginVideo(HostRecord& fx, float fps) {
@@ -1515,6 +1556,7 @@ TEST_CASE("V2 video segments and an empty third segment", "[record][host]") {
     sendControl(fx, record_test::stopControl());
     expectStatus(fx.status, dai::RecordStatus::State::STOPPED, 2, 0, -1, -1, 0);
     fx.pipeline.stop();
+    fx.pipeline.wait();
     expectFiles(fx.recDir(), {"enc.mcap", "enc.mp4", "enc_s1.mcap", "enc_s1.mp4"});
     CHECK(record_test::countVideoFrames(fx.recDir() / "enc.mp4", fx.recDir() / "enc.mcap") == 4);
     CHECK(record_test::countVideoFrames(fx.recDir() / "enc_s1.mp4", fx.recDir() / "enc_s1.mcap") == 2);
@@ -1693,24 +1735,16 @@ TEST_CASE("H2 a short status queue still delivers the last status", "[record][ho
         REQUIRE(log.waitFor("Record wrote frame " + std::to_string(n), kWait));
     }
     pipeline.stop();
-    // stop() closes the status queue. A closed queue makes tryGet throw, so fall back to getStatus.
-    std::shared_ptr<dai::RecordStatus> last;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(std::chrono::steady_clock::now() < deadline) {
-        try {
-            while(auto message = status->tryGet<dai::RecordStatus>()) last = message;
-        } catch(const std::exception&) {
-            break;
-        }
-        if(last && last->state == dai::RecordStatus::State::STOPPED) break;
-        auto latest = record_test::getStatus(*node);
-        if(latest && latest->state == dai::RecordStatus::State::STOPPED) {
-            last = latest;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    pipeline.wait();
+    // The queue holds one STARTED message. stop() closes it before the record thread publishes
+    // STOPPED, and tryGet throws once that buffered message is taken. getStatus() keeps STOPPED.
+    std::shared_ptr<dai::RecordStatus> queued;
+    try {
+        while(auto message = status->tryGet<dai::RecordStatus>()) queued = message;
+    } catch(const std::exception&) {
     }
-    if(!last) last = record_test::getStatus(*node);
+    if(queued) CHECK(queued->state == dai::RecordStatus::State::STARTED);
+    auto last = record_test::getStatus(*node);
     REQUIRE(last != nullptr);
     CHECK(last->state == dai::RecordStatus::State::STOPPED);
     CHECK(last->frameCount == 5);

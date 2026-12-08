@@ -65,6 +65,7 @@
 #include "vendor/dai_device_calibration.h"
 #ifdef TARGET_DEVICE_RVC4
     #include "pipeline/node/Record/Record.hpp"
+    #include "pipeline/node/Replay/Replay.hpp"
     #include "utilities/RecordingStoreDevice.hpp"
     #include "utilities/ReplayCacheDevice.hpp"
 #endif
@@ -1177,7 +1178,26 @@ int main(int argc, char** args) {
         });
         rpcHandle(*mainRpc, "replayCacheCommit", [](std::string hash) { dai::gate::replayCacheCommit(hash); });
         rpcHandle(*mainRpc, "replayCacheAbort", [](std::string hash) { dai::gate::replayCacheAbort(hash); });
-        rpcHandle(*mainRpc, "replayCacheRelease", [](std::vector<std::string> keys) { dai::gate::replayCacheRelease(keys); });
+        rpcHandle(*mainRpc, "replayCacheRelease", [](std::vector<std::string> keys) {
+            // The host releases source keys at pipeline stop, then closes the device.
+            // A device ReplayVideo is not a host thread, so that close used to kill the
+            // process before run() dropped its non-persistent decoded entry. Join the
+            // replay threads first. stop() only sets the flag and closes inputs; wait()
+            // returns immediately when the thread was never started (upload failure).
+            std::vector<std::shared_ptr<dai::gate::ReplayVideo>> players;
+            std::vector<std::shared_ptr<dai::gate::ReplayMetadataOnly>> metadataPlayers;
+            for(const auto& node : pipeline.getAllNodes()) {
+                if(auto play = std::dynamic_pointer_cast<dai::gate::ReplayVideo>(node)) players.push_back(std::move(play));
+                if(auto play = std::dynamic_pointer_cast<dai::gate::ReplayMetadataOnly>(node)) metadataPlayers.push_back(std::move(play));
+            }
+            // Stop both before waiting, so a metadata reader is not still in its file
+            // when the source hold is dropped. wait() is a no-op if run() never started.
+            for(const auto& play : players) play->stop();
+            for(const auto& play : metadataPlayers) play->stop();
+            for(const auto& play : players) play->wait();
+            for(const auto& play : metadataPlayers) play->wait();
+            dai::gate::replayCacheRelease(keys);
+        });
         rpcHandle(*mainRpc, "replayCacheSourceSize", [](std::string absolutePath) { return dai::gate::replayCacheSourceSize(absolutePath); });
 #endif
         rpcHandle(*mainRpc, "hasCrashDump", []() { return false; });

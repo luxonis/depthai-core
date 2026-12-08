@@ -5,9 +5,11 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -82,17 +84,19 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool removeRecordReplayFiles = true;
     /// A device recording download failed. Holistic packing must not build a partial archive.
     bool recordTransferFailed = false;
-    /// finishHolisticRecordAndReplay skips packing when stop() already packed the archive.
+    /// finishHolisticRecordAndReplay skips packing when wait() already packed the archive.
     bool holisticRecordPacked = false;
-    /// Join host RecordVideo and RecordMetadataOnly threads before output queues close.
-    void waitForRecordNodes();
-    /// Join host replay threads, then drop cache holds created by this start.
+    /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
+    bool packRecordingOnWait = false;
+    /// Device replay nodes drop the cache holds from this start before the device closes.
+    /// Host replay nodes keep those holds until the node is destroyed, after wait() has joined them.
     void waitForReplayNodes();
     /// Host stand-in for a replay node whose thread runs in the device process.
     /// The device object sets ThreadedNode::running itself. This updates the host object.
     void mirrorDeviceReplayRunning(bool active);
     /// Copy device recordings to the host while the device is still connected.
-    void transferRecordings();
+    /// A null device copies every connected device. Names already copied are skipped.
+    void transferRecordings(Device* onlyDevice = nullptr);
     std::string defaultDeviceId;
     std::unordered_map<Node::Id, std::shared_ptr<Device>> bridgeHostDevices;
     // Is the pipeline building on host? Some steps should be skipped when building on device
@@ -245,12 +249,23 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     // Stops the pipeline on asyncStopThread, unless a stop on it was already requested
     void stopAsync();
     void joinAsyncStop();
-    // Observe normal device replay completion even while its connection stays healthy.
+    // Observe device pipeline completion while the connection stays up.
+    // Replay completion stops the host. Record completion copies recordings to the host.
     // This worker owns no pipeline reference; start(), wait(), and destruction join it.
     std::thread devicePipelineMonitorThread;
     std::mutex devicePipelineMonitorMtx;
     void startDevicePipelineMonitor();
     void joinDevicePipelineMonitor();
+    // Host stop and the monitor both copy recordings. The mutex keeps those copies from overlapping.
+    struct RecordPull {
+        bool copied = false;
+        bool removed = false;
+    };
+    std::mutex recordTransferMtx;
+    std::unordered_map<const Device*, std::unordered_map<std::string, RecordPull>> pulledRecordings;
+    // True once every recording on this device that should move to the host has been copied,
+    // and deleted when it is not kept. Recordings that stay on the device count as done.
+    bool deviceRecordingsTransferred(const Device* device);
     std::string telemetryPipelineId{createTelemetryPipelineId()};
     std::optional<std::chrono::steady_clock::time_point> telemetryPipelineStartedAt;
 

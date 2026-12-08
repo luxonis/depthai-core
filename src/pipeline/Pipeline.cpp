@@ -1796,6 +1796,18 @@ void PipelineImpl::start() {
     // A stop triggered by a device loss or by Node::stopPipeline() may still be finishing on its
     // own thread - it must complete before the pipeline is started again (it takes stateMtx itself)
     joinAsyncStop();
+    // stop() leaves host threads running. Finish that run before the next one starts, while
+    // node running flags are still false. A record thread closes its files here, and a replay
+    // thread leaves run() before the next start arms the pipeline stop again.
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) node->wait();
+    }
+    {
+        // Both joins have finished, so no transfer still holds this mutex. Clear before stateMtx
+        // so the lock order stays stateMtx then recordTransferMtx everywhere else.
+        std::lock_guard<std::mutex> transferLock(recordTransferMtx);
+        pulledRecordings.clear();
+    }
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
 
@@ -2020,32 +2032,56 @@ void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
 }
 
 void PipelineImpl::startDevicePipelineMonitor() {
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(!buildingOnHost) return;
+    auto addDevice = [](std::vector<std::shared_ptr<Device>>& devices, std::shared_ptr<Device> device) {
+        if(device && std::find(devices.begin(), devices.end(), device) == devices.end()) devices.push_back(std::move(device));
+    };
     std::vector<std::shared_ptr<Device>> replayDevices;
+    std::vector<std::shared_ptr<Device>> recordDevices;
     for(const auto& node : getAllNodes()) {
-        if(node->runOnHost()) continue;
-        if(std::dynamic_pointer_cast<node::ReplayVideo>(node) == nullptr && std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) == nullptr) continue;
-        auto device = getAssignedDevice(node);
-        if(device && std::find(replayDevices.begin(), replayDevices.end(), device) == replayDevices.end()) replayDevices.push_back(std::move(device));
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+        if(!node->runOnHost()
+           && (std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr)) {
+            addDevice(replayDevices, getAssignedDevice(node));
+        }
+#endif
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+        if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
+#endif
     }
-    if(replayDevices.empty()) return;
+    if(replayDevices.empty() && recordDevices.empty()) return;
 
     std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
-    devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices)]() {
+    devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
+        auto pipelineStopped = [this](const std::shared_ptr<Device>& device, const char* purpose) {
+            if(!running || stopping) return false;
+            if(!device || device->isClosed() || device->getDeviceState() != DeviceState::RUNNING) return false;
+            try {
+                if(device->isPipelineRunning()) return false;
+            } catch(const std::exception& ex) {
+                // Connection loss and recovery are handled by the device monitor.
+                Logging::getInstance().logger.debug("Could not query {} pipeline state: {}", purpose, ex.what());
+                return false;
+            }
+            return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && running && !stopping;
+        };
+        std::unordered_set<const Device*> recordTransferStarted;
         while(running && !stopping) {
+            for(const auto& device : recordDevices) {
+                if(!running || stopping) return;
+                if(recordTransferStarted.count(device.get()) != 0 || !pipelineStopped(device, "record")) continue;
+                try {
+                    transferRecordings(device.get());
+                } catch(const std::exception& ex) {
+                    Logging::getInstance().logger.error("Failed to download recordings after device pipeline stop: {}", ex.what());
+                }
+                // A failed copy stays out of pulledRecordings and is tried again while the link is up.
+                // Recordings that are not transferred to the host count as finished after this call.
+                if(deviceRecordingsTransferred(device.get())) recordTransferStarted.insert(device.get());
+            }
             for(const auto& device : replayDevices) {
                 if(!running || stopping) return;
-                if(device->isClosed() || device->getDeviceState() != DeviceState::RUNNING) continue;
-                bool deviceRunning;
-                try {
-                    deviceRunning = device->isPipelineRunning();
-                } catch(const std::exception& ex) {
-                    // Connection loss and recovery are handled by the device monitor.
-                    Logging::getInstance().logger.debug("Could not query replay pipeline state: {}", ex.what());
-                    continue;
-                }
-                if(deviceRunning || device->isClosed() || device->getDeviceState() != DeviceState::RUNNING || !running || stopping) continue;
+                if(!pipelineStopped(device, "replay")) continue;
                 try {
                     stop();
                 } catch(const std::exception& ex) {
@@ -2056,7 +2092,6 @@ void PipelineImpl::startDevicePipelineMonitor() {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     });
-#endif
 }
 
 void PipelineImpl::joinDevicePipelineMonitor() {
@@ -2216,8 +2251,14 @@ void PipelineImpl::wait() {
         }
     }
     // A stop triggered by a device loss or by Node::stopPipeline() runs on its own thread -
-    // waiting for the pipeline includes waiting for that teardown (device close) to finish
+    // waiting for the pipeline includes waiting for that teardown (device close) to finish.
+    // Pack after that returns: transferRecordings() has copied device files, and the record
+    // threads joined above have closed the host files.
     joinAsyncStop();
+    if(packRecordingOnWait) {
+        utility::PipelineImplHelper::packHolisticRecording(this);
+        packRecordingOnWait = false;
+    }
 }
 
 void PipelineImpl::stopAsync() {
@@ -2254,37 +2295,21 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
-void PipelineImpl::waitForRecordNodes() {
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
-    for(const auto& node : getAllNodes()) {
-        if(!node->runOnHost()) continue;
-        if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr || std::dynamic_pointer_cast<node::RecordMetadataOnly>(node) != nullptr) {
-            node->wait();
-        }
-    }
-#endif
-}
-
 void PipelineImpl::waitForReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    // Host replay threads are joined with the other host nodes in wait(). Releasing them here
+    // would free ReplayRuntime while run() can still be using it. A device replay node does not
+    // run that loop on the host. Its cache RPC has to happen before the device closes below.
     for(const auto& node : getAllNodes()) {
-        const bool replay =
-            std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr;
-        if(!replay) continue;
-        if(node->runOnHost()) {
-            if(auto threaded = std::dynamic_pointer_cast<ThreadedNode>(node)) {
-                if(threaded->thread.get_id() != std::this_thread::get_id()) node->wait();
-            } else {
-                node->wait();
-            }
-        }
+        if(node->runOnHost()) continue;
         if(auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node)) video->releaseAfterStop();
         if(auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node)) metadata->releaseAfterStop();
     }
 #endif
 }
 
-void PipelineImpl::transferRecordings() {
+void PipelineImpl::transferRecordings(Device* onlyDevice) {
+    std::lock_guard<std::mutex> transferLock(recordTransferMtx);
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
     struct Group {
         std::shared_ptr<Device> device;
@@ -2337,7 +2362,18 @@ void PipelineImpl::transferRecordings() {
     std::unordered_set<Device*> prepareFailed;
     std::unordered_map<Device*, std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>>> finalStatuses;
     for(auto& group : groups) {
+        if(onlyDevice != nullptr && group.device.get() != onlyDevice) continue;
         if(group.name.empty()) continue;
+        bool copied = false;
+        bool removed = false;
+        if(const auto devicePulls = pulledRecordings.find(group.device.get()); devicePulls != pulledRecordings.end()) {
+            if(const auto pull = devicePulls->second.find(group.name); pull != devicePulls->second.end()) {
+                copied = pull->second.copied;
+                removed = pull->second.removed;
+            }
+        }
+        // A finished copy must not be downloaded or deleted again.
+        if(copied && (group.keep || removed)) continue;
         DeviceState state = DeviceState::RUNNING;
         try {
             state = group.device->getDeviceState();
@@ -2375,63 +2411,115 @@ void PipelineImpl::transferRecordings() {
         }
         if(!group.transfer) continue;
         try {
-            if(group.anyLegacy && !group.anyNew) {
-                const auto tempRoot = fs::temp_directory_path() / ("dai-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-                std::filesystem::create_directories(tempRoot);
-                try {
-                    group.device->downloadRecording(group.name, tempRoot);
-                    const auto downloaded = tempRoot / group.name;
-                    for(const auto& record : group.nodes) {
-                        const auto video = record->getRecordVideoFile();
-                        const auto metadata = record->getRecordMetadataFile();
-                        const auto stem = video.empty() ? metadata.stem().string() : video.stem().string();
-                        if(!std::filesystem::exists(downloaded)) continue;
-                        for(const auto& entry : std::filesystem::recursive_directory_iterator(downloaded)) {
-                            if(!entry.is_regular_file()) continue;
-                            const auto filename = entry.path().filename().string();
-                            if(!filename.empty() && filename.front() == '.') continue;
-                            const auto fileStem = entry.path().stem().string();
-                            int segment = -1;
-                            if(fileStem == stem) {
-                                segment = 0;
-                            } else {
-                                const auto prefix = stem + "_s";
-                                if(fileStem.rfind(prefix, 0) == 0) {
-                                    const auto suffix = fileStem.substr(prefix.size());
-                                    const bool digits = !suffix.empty() && std::all_of(suffix.begin(), suffix.end(), [](unsigned char character) {
-                                        return std::isdigit(character) != 0;
-                                    });
-                                    if(digits) segment = std::stoi(suffix);
+            if(!copied) {
+                if(group.anyLegacy && !group.anyNew) {
+                    const auto tempRoot =
+                        fs::temp_directory_path() / ("dai-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+                    std::filesystem::create_directories(tempRoot);
+                    try {
+                        group.device->downloadRecording(group.name, tempRoot);
+                        const auto downloaded = tempRoot / group.name;
+                        for(const auto& record : group.nodes) {
+                            const auto video = record->getRecordVideoFile();
+                            const auto metadata = record->getRecordMetadataFile();
+                            const auto stem = video.empty() ? metadata.stem().string() : video.stem().string();
+                            if(!std::filesystem::exists(downloaded)) continue;
+                            for(const auto& entry : std::filesystem::recursive_directory_iterator(downloaded)) {
+                                if(!entry.is_regular_file()) continue;
+                                const auto filename = entry.path().filename().string();
+                                if(!filename.empty() && filename.front() == '.') continue;
+                                const auto fileStem = entry.path().stem().string();
+                                int segment = -1;
+                                if(fileStem == stem) {
+                                    segment = 0;
+                                } else {
+                                    const auto prefix = stem + "_s";
+                                    if(fileStem.rfind(prefix, 0) == 0) {
+                                        const auto suffix = fileStem.substr(prefix.size());
+                                        const bool digits = !suffix.empty() && std::all_of(suffix.begin(), suffix.end(), [](unsigned char character) {
+                                            return std::isdigit(character) != 0;
+                                        });
+                                        if(digits) segment = std::stoi(suffix);
+                                    }
                                 }
+                                if(segment < 0) continue;
+                                fs::path destination;
+                                if(!video.empty() && entry.path().extension() == video.extension()) {
+                                    destination = pathWithSegment(video, segment);
+                                } else if(!metadata.empty() && entry.path().extension() == metadata.extension()) {
+                                    destination = pathWithSegment(metadata, segment);
+                                }
+                                if(destination.empty()) continue;
+                                std::filesystem::create_directories(destination.parent_path());
+                                std::filesystem::copy_file(entry.path(), destination, std::filesystem::copy_options::overwrite_existing);
                             }
-                            if(segment < 0) continue;
-                            fs::path destination;
-                            if(!video.empty() && entry.path().extension() == video.extension()) {
-                                destination = pathWithSegment(video, segment);
-                            } else if(!metadata.empty() && entry.path().extension() == metadata.extension()) {
-                                destination = pathWithSegment(metadata, segment);
-                            }
-                            if(destination.empty()) continue;
-                            std::filesystem::create_directories(destination.parent_path());
-                            std::filesystem::copy_file(entry.path(), destination, std::filesystem::copy_options::overwrite_existing);
                         }
+                    } catch(...) {
+                        std::error_code removeError;
+                        std::filesystem::remove_all(tempRoot, removeError);
+                        throw;
                     }
-                } catch(...) {
                     std::error_code removeError;
                     std::filesystem::remove_all(tempRoot, removeError);
-                    throw;
+                } else {
+                    group.device->downloadRecording(group.name, group.outputDirectory);
                 }
-                std::error_code removeError;
-                std::filesystem::remove_all(tempRoot, removeError);
-            } else {
-                group.device->downloadRecording(group.name, group.outputDirectory);
+                pulledRecordings[group.device.get()][group.name].copied = true;
             }
-            if(!group.keep) group.device->deleteRecording(group.name);
+            if(!group.keep) {
+                try {
+                    group.device->deleteRecording(group.name);
+                } catch(const std::exception& ex) {
+                    if(std::string_view(ex.what()).find("Record recording does not exist") == std::string_view::npos) throw;
+                }
+                pulledRecordings[group.device.get()][group.name].removed = true;
+            }
         } catch(const std::exception& ex) {
             Logging::getInstance().logger.error("Record download of {} failed: {}", group.name, ex.what());
             markHolistic(group.name);
         }
     }
+#else
+    (void)onlyDevice;
+#endif
+}
+
+bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
+    std::lock_guard<std::mutex> transferLock(recordTransferMtx);
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+    struct PullNeed {
+        bool transfer = false;
+        bool keep = false;
+    };
+    std::unordered_map<std::string, PullNeed> needs;
+    for(const auto& node : getAllNodes()) {
+        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
+        if(record == nullptr || record->runOnHost()) continue;
+        const auto recordDevice = record->getDevice();
+        if(recordDevice == nullptr || recordDevice.get() != device) continue;
+        const auto name = record->getRecordingName();
+        if(name.empty()) continue;
+        auto& need = needs[name];
+        need.transfer = need.transfer || record->getTransferToHost();
+        need.keep = need.keep || record->getKeepOnDevice();
+    }
+    const auto devicePulls = pulledRecordings.find(device);
+    for(const auto& entry : needs) {
+        if(!entry.second.transfer) continue;
+        bool copied = false;
+        bool removed = false;
+        if(devicePulls != pulledRecordings.end()) {
+            if(const auto pull = devicePulls->second.find(entry.first); pull != devicePulls->second.end()) {
+                copied = pull->second.copied;
+                removed = pull->second.removed;
+            }
+        }
+        if(!copied || !(entry.second.keep || removed)) return false;
+    }
+    return true;
+#else
+    (void)device;
+    return true;
 #endif
 }
 
@@ -2491,38 +2579,14 @@ void PipelineImpl::stop() {
         }
     }
 
-    // The user's max size stays. One slot releases a status send already blocked in push.
-    // The second releases the final STOPPED or ERROR from onPipelineStop(). connectedInputs
-    // includes a Node::Input linked to status, not only queues from getQueueConnections().
-    constexpr unsigned statusOverflowSends = 2;
-    for(const auto& node : getAllNodes()) {
-        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
-        if(record == nullptr || !record->runOnHost()) continue;
-        for(MessageQueue* statusQueue : record->status.connectedInputs) {
-            if(statusQueue == nullptr || !statusQueue->getBlocking()) continue;
-            for(unsigned slot = 0; slot < statusOverflowSends; ++slot) {
-                statusQueue->allowOneOverflow();
-            }
-        }
-    }
-
-    // Record threads close files and publish the final status before output queues close.
-    waitForRecordNodes();
-    for(const auto& node : getAllNodes()) {
-        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
-        if(record == nullptr || !record->runOnHost()) continue;
-        for(MessageQueue* statusQueue : record->status.connectedInputs) {
-            if(statusQueue == nullptr) continue;
-            statusQueue->clearOverflow();
-        }
-    }
-    utility::PipelineImplHelper::packHolisticRecording(this);
-
+    // Host record and replay threads are still in run(). Closing these queues lets them leave.
+    // wait() joins them with the other host nodes, then packs the recording.
     for(auto& queue : outputQueues) {
         queue->close();
     }
 
-    // Replay threads release cache holds after they leave run().
+    // Device replay cache holds are dropped before the device closes. Host holds stay until
+    // the node is destroyed.
     waitForReplayNodes();
 
     // Close the task queue
@@ -2555,6 +2619,7 @@ void PipelineImpl::stop() {
         thread.join();
     }
 
+    if(recordConfig.state == RecordConfig::RecordReplayState::RECORD) packRecordingOnWait = true;
     running = false;
     stopping = false;
 }

@@ -143,7 +143,7 @@ std::vector<std::shared_ptr<dai::ImgFrame>> collect(const std::filesystem::path&
     replay->setFps(fps);
     replay->setLoop(loop);
     replay->setStopPipelineAtEnd(stopAtEnd);
-    // The default keeps the cache entry. These helpers check playback, so drop it at stop.
+    // The default keeps the cache entry. These helpers check playback, so drop it when the pipeline is destroyed.
     replay->setPersistentUpload(false);
     auto queue = replay->out.createOutputQueue(8, true);
     pipeline.start();
@@ -546,7 +546,7 @@ TEST_CASE("S7 cache hit keeps a predecoded source") {
     REQUIRE(secondUse >= firstUse);
 }
 
-TEST_CASE("TR-18 a non-persistent entry is removed at stop") {
+TEST_CASE("TR-18 a non-persistent entry is removed when the pipeline is destroyed") {
     resetCache();
     const auto source = writeStream("drop", 64, 48, {{0, 0, 0, 10}});
     auto frames = collect(source, 1, 0.f, false, false);
@@ -1145,14 +1145,17 @@ TEST_CASE("Replay checks the raw recording marker in either directory", "[spec-q
 TEST_CASE("A later false persistence setter removes this start's cache entries", "[spec-quick]") {
     resetCache();
     const auto source = writeStream("toggle-persistent", 64, 48, {{0, 0, 0, 50}});
-    dai::Pipeline pipeline(false);
-    auto replay = pipeline.create<dai::node::ReplayVideo>();
-    replay->setSource(source).setRunOnHost(true).setLoop(false).setStopPipelineAtEnd(false).setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
-    replay->setPersistentUpload(true).setPersistentUpload(false);
-    auto queue = replay->out.createOutputQueue();
-    pipeline.start();
-    REQUIRE(queue->get<dai::ImgFrame>());
-    pipeline.stop();
+    {
+        dai::Pipeline pipeline(false);
+        auto replay = pipeline.create<dai::node::ReplayVideo>();
+        replay->setSource(source).setRunOnHost(true).setLoop(false).setStopPipelineAtEnd(false).setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
+        replay->setPersistentUpload(true).setPersistentUpload(false);
+        auto queue = replay->out.createOutputQueue();
+        pipeline.start();
+        REQUIRE(queue->get<dai::ImgFrame>());
+        pipeline.stop();
+        REQUIRE_FALSE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
+    }
     REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
     dai::Pipeline metadataPipeline(false);
     auto metadata = metadataPipeline.create<dai::node::ReplayMetadataOnly>();
@@ -1203,35 +1206,40 @@ TEST_CASE("Interleaved pipeline preparation keeps separate cache leases", "[spec
     resetCache();
     const bool creatorStopsFirst = GENERATE(false, true);
     const auto source = writeStream("interleaved-tokens", 64, 48, {{0, 0, 0, 50}, {1, 1, 100, 90}});
-    dai::Pipeline creator(false);
-    dai::Pipeline other(false);
-    const auto add = [&](dai::Pipeline& pipeline) {
-        auto replay = pipeline.create<dai::node::ReplayVideo>();
-        replay->setSource(source).setRunOnHost(true).setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE).setFps(10);
-        return replay;
-    };
-    auto first = add(creator);
-    auto middle = add(other);
-    auto last = add(creator);
-    first->setPersistentUpload(false);
-    middle->setPersistentUpload(false);
-    last->setPersistentUpload(false);
-    auto firstQueue = first->out.createOutputQueue();
-    auto middleQueue = middle->out.createOutputQueue();
-    auto lastQueue = last->out.createOutputQueue();
-    first->buildStage1();
-    middle->buildStage1();
-    last->buildStage1();
-    creator.start();
-    other.start();
-    REQUIRE(firstQueue->get<dai::ImgFrame>());
-    REQUIRE(middleQueue->get<dai::ImgFrame>());
-    REQUIRE(lastQueue->get<dai::ImgFrame>());
-    (creatorStopsFirst ? creator : other).stop();
-    const auto info = dai::node::ReplayVideo::getReplayCacheInfo();
-    REQUIRE_FALSE(info.entries.empty());
-    for(const auto& entry : info.entries) REQUIRE(entry.inUse);
-    (creatorStopsFirst ? other : creator).stop();
+    {
+        dai::Pipeline creator(false);
+        dai::Pipeline other(false);
+        const auto add = [&](dai::Pipeline& pipeline) {
+            auto replay = pipeline.create<dai::node::ReplayVideo>();
+            replay->setSource(source).setRunOnHost(true).setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE).setFps(10);
+            return replay;
+        };
+        auto first = add(creator);
+        auto middle = add(other);
+        auto last = add(creator);
+        first->setPersistentUpload(false);
+        middle->setPersistentUpload(false);
+        last->setPersistentUpload(false);
+        auto firstQueue = first->out.createOutputQueue();
+        auto middleQueue = middle->out.createOutputQueue();
+        auto lastQueue = last->out.createOutputQueue();
+        first->buildStage1();
+        middle->buildStage1();
+        last->buildStage1();
+        creator.start();
+        other.start();
+        REQUIRE(firstQueue->get<dai::ImgFrame>());
+        REQUIRE(middleQueue->get<dai::ImgFrame>());
+        REQUIRE(lastQueue->get<dai::ImgFrame>());
+        (creatorStopsFirst ? creator : other).stop();
+        const auto afterOneStop = dai::node::ReplayVideo::getReplayCacheInfo();
+        REQUIRE_FALSE(afterOneStop.entries.empty());
+        for(const auto& entry : afterOneStop.entries) REQUIRE(entry.inUse);
+        (creatorStopsFirst ? other : creator).stop();
+        const auto afterBothStops = dai::node::ReplayVideo::getReplayCacheInfo();
+        REQUIRE_FALSE(afterBothStops.entries.empty());
+        for(const auto& entry : afterBothStops.entries) REQUIRE(entry.inUse);
+    }
     REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
 }
 

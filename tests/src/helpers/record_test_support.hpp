@@ -624,24 +624,14 @@ inline std::shared_ptr<dai::RecordStatus> expectStatus(const std::shared_ptr<dai
     return status;
 }
 
-// pipeline.stop() closes the status queue. Read a queued STOPPED if it is still there, otherwise getStatus() within 1s.
+// stop() closes the status queue before the record thread reaches its final status.
+// wait() joins that thread with the other host nodes. getStatus() then has the final state.
 inline std::shared_ptr<dai::RecordStatus> stopAndStatus(dai::Pipeline& pipeline,
                                                         const std::shared_ptr<dai::MessageQueue>& queue,
                                                         const dai::node::RecordVideo& rec) {
+    (void)queue;
     pipeline.stop();
-    std::shared_ptr<dai::RecordStatus> status;
-    try {
-        status = queue->tryGet<dai::RecordStatus>();
-    } catch(const std::exception&) {
-        status = nullptr;
-    }
-    if(status && status->state == dai::RecordStatus::State::STOPPED) return status;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    while(std::chrono::steady_clock::now() < deadline) {
-        status = getStatus(rec);
-        if(status && status->state == dai::RecordStatus::State::STOPPED) return status;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    pipeline.wait();
     return getStatus(rec);
 }
 

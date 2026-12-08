@@ -207,6 +207,7 @@ TEST_CASE("RecordVideo accepts a stream name that ends with an underscore") {
     record->setPreTriggerFrames(0);
     REQUIRE_NOTHROW(pipeline.start());
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo RAW_FRAMES cannot use the legacy file setters") {
@@ -268,6 +269,7 @@ TEST_CASE("RecordVideo raw frames round-trip through .dai files") {
     REQUIRE(started[0]->getSequenceNum() == 0);
 
     pipeline.stop();
+    pipeline.wait();
     auto stopped = record->getStatus();
     REQUIRE(stopped.has_value());
     REQUIRE(stopped->state == dai::RecordStatus::State::STOPPED);
@@ -305,6 +307,7 @@ TEST_CASE("RecordVideo idle stop leaves the closed marker open") {
     input->send(makeFrame(1, 16, 16, 3));
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     pipeline.stop();
+    pipeline.wait();
     REQUIRE_FALSE(record->getStatus().has_value());
     std::ifstream marker(dir.path / "idleclip" / ".dai_closed_frames");
     std::string contents;
@@ -337,6 +340,7 @@ TEST_CASE("RecordVideo trigger writes the newest pre-trigger frames") {
     REQUIRE(std::filesystem::is_regular_file(dir.path / "trig" / "frames" / "frames_00000004.dai"));
     REQUIRE_FALSE(std::filesystem::exists(dir.path / "trig" / "frames" / "frames_00000002.dai"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo closes on max duration") {
@@ -361,6 +365,7 @@ TEST_CASE("RecordVideo closes on max duration") {
     REQUIRE(delta.count() >= 200);
     REQUIRE(delta.count() <= 300);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo limit of 0 ignores the whole start") {
@@ -390,6 +395,7 @@ TEST_CASE("RecordVideo limit of 0 ignores the whole start") {
     REQUIRE(messages[1]->state == dai::RecordStatus::State::STOPPED);
     REQUIRE(messages[1]->frameCount == 1);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo ignores start while recording") {
@@ -410,6 +416,7 @@ TEST_CASE("RecordVideo ignores start while recording") {
     input->send(makeFrame(0, 16, 16, 4));
     waitForFile(dir.path / "busy" / "frames" / "frames_00000000.dai");
     pipeline.stop();
+    pipeline.wait();
     REQUIRE(record->getStatus()->state == dai::RecordStatus::State::STOPPED);
     REQUIRE(record->getStatus()->segment == 0);
     REQUIRE(std::filesystem::is_regular_file(dir.path / "busy" / "frames" / "frames_00000000.dai"));
@@ -443,6 +450,7 @@ TEST_CASE("RecordVideo pre-trigger byte budget is checked once") {
     REQUIRE_THAT(status->error, Catch::Matchers::ContainsSubstring("300000000"));
     REQUIRE_THAT(status->error, Catch::Matchers::ContainsSubstring("268435456"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo keeps the pre-trigger buffer inside its byte limit") {
@@ -470,6 +478,7 @@ TEST_CASE("RecordVideo keeps the pre-trigger buffer inside its byte limit") {
     REQUIRE(stopped->frameCount == 1);
     REQUIRE(stopped->firstSequenceNum == 4);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo legacy host path writes an avi") {
@@ -486,6 +495,7 @@ TEST_CASE("RecordVideo legacy host path writes an avi") {
     input->send(makeFrame(0, 32, 32, 8));
     waitForFile(video);
     pipeline.stop();
+    pipeline.wait();
     REQUIRE(std::filesystem::is_regular_file(video));
     REQUIRE(std::filesystem::is_regular_file(metadata));
     REQUIRE(std::filesystem::file_size(video) > 0);
@@ -504,6 +514,7 @@ TEST_CASE("RecordVideo default compression writes lz4 metadata") {
     input->send(makeFrame(0, 32, 32, 8));
     waitForFile(metadata);
     pipeline.stop();
+    pipeline.wait();
     REQUIRE(fileContains(metadata, "lz4"));
 }
 
@@ -535,6 +546,7 @@ TEST_CASE("RecordVideo video segments insert the segment suffix") {
     REQUIRE(std::filesystem::is_regular_file(dir.path / "segments" / "frames.avi"));
     REQUIRE(std::filesystem::is_regular_file(dir.path / "segments" / "frames_s1.avi"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo reports skipped frames and still writes a rewind") {
@@ -552,6 +564,7 @@ TEST_CASE("RecordVideo reports skipped frames and still writes a rewind") {
     input->send(makeFrame(3, 16, 16, 3));
     waitForFile(dir.path / "gaps" / "frames" / "frames_00000003.dai");
     pipeline.stop();
+    pipeline.wait();
     auto status = record->getStatus();
     REQUIRE(status.has_value());
     REQUIRE(status->state == dai::RecordStatus::State::STOPPED);
@@ -577,6 +590,7 @@ TEST_CASE("RecordVideo rejects a duplicate raw file name") {
     REQUIRE(status.has_value());
     REQUIRE_THAT(status->error, Catch::Matchers::ContainsSubstring("Record file already exists: frames_00000001.dai"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo rejects a negative raw sequence number") {
@@ -594,6 +608,7 @@ TEST_CASE("RecordVideo rejects a negative raw sequence number") {
     REQUIRE(status.has_value());
     REQUIRE_THAT(status->error, Catch::Matchers::ContainsSubstring("Record sequenceNum -1 is below 0"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo rejects H265 in VIDEO format") {
@@ -617,6 +632,7 @@ TEST_CASE("RecordVideo rejects H265 in VIDEO format") {
     REQUIRE(status.has_value());
     REQUIRE_THAT(status->error, Catch::Matchers::ContainsSubstring("Record H265 is not supported in VIDEO format"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo still records a frame above the expected write rate") {
@@ -634,6 +650,7 @@ TEST_CASE("RecordVideo still records a frame above the expected write rate") {
     input->send(makeFrame(0, 2000, 1500, 7));
     waitForFile(dir.path / "rate" / "frames" / "frames_00000000.dai");
     pipeline.stop();
+    pipeline.wait();
     REQUIRE(std::filesystem::is_regular_file(dir.path / "rate" / "frames" / "frames_00000000.dai"));
     REQUIRE(record->getStatus()->state == dai::RecordStatus::State::STOPPED);
 }
@@ -677,9 +694,13 @@ TEST_CASE("RecordVideo pipeline stop drains frames already received before START
     if(!signalled) {
         allowWrites.set_value();
         pipeline.stop();
+        pipeline.wait();
     }
     REQUIRE(signalled);
-    auto shutdown = std::async(std::launch::async, [&] { pipeline.stop(); });
+    auto shutdown = std::async(std::launch::async, [&] {
+        pipeline.stop();
+        pipeline.wait();
+    });
     const auto stoppingDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while(record->isRunning() && std::chrono::steady_clock::now() < stoppingDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     allowWrites.set_value();
@@ -743,6 +764,7 @@ TEST_CASE("RecordVideo applies STOP then START while pre-trigger writes are pend
     REQUIRE(states[3]->state == dai::RecordStatus::State::STOPPED);
     REQUIRE(states[3]->frameCount == 1);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo publishes ERROR when metadata cannot flush at close", "[spec-quick][close-error]") {
@@ -768,6 +790,7 @@ TEST_CASE("RecordVideo publishes ERROR when metadata cannot flush at close", "[s
     REQUIRE_THAT(error->error, Catch::Matchers::ContainsSubstring("metadata close failed"));
     REQUIRE(error->frameCount == 1);
     pipeline.stop();
+    pipeline.wait();
 }
 
 std::shared_ptr<dai::EncodedFrame> makeAvc(std::int64_t sequence, bool idr) {
@@ -823,6 +846,7 @@ TEST_CASE("RecordVideo drops H264 pre-trigger frames before the first IDR") {
     REQUIRE(stopped[0]->skippedFrames == 0);
     REQUIRE(std::filesystem::is_regular_file(dir.path / "idrpref" / "enc.mp4"));
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo stops H264 at maxFrames until the next start") {
@@ -874,6 +898,7 @@ TEST_CASE("RecordVideo stops H264 at maxFrames until the next start") {
     REQUIRE(again[0]->firstSequenceNum == 6);
     REQUIRE(again[0]->lastSequenceNum == 6);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
@@ -919,6 +944,7 @@ TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
     REQUIRE(again[0]->frameCount == 1);
     REQUIRE(again[0]->firstSequenceNum == 5);
     pipeline.stop();
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo keeps the newest pre-trigger frames that fit maxSizeKb") {
@@ -951,4 +977,5 @@ TEST_CASE("RecordVideo keeps the newest pre-trigger frames that fit maxSizeKb") 
     REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000003.dai"));
     REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000005.dai"));
     pipeline.stop();
+    pipeline.wait();
 }

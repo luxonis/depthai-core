@@ -110,6 +110,16 @@ std::set<std::string> sourceHashes(const std::shared_ptr<dai::Device>& device) {
     return replay_test::hashesOf(getReplayCacheInfo(*device), CacheKind::SOURCE);
 }
 
+// The spec says "the log". The host node logger emits cache upload and hit lines.
+// Count whichever side has them so a line is not required to be on the device log.
+int replayLogCount(const DeviceReplay& fx, const std::string& needle) {
+    return std::max(fx.devLog.countSubstring(needle), fx.hostLog.countSubstring(needle));
+}
+
+int replayLogCount(const DeviceReplay& fx, LineLevel level, const std::string& needle) {
+    return std::max(fx.devLog.count(level, needle), fx.hostLog.count(level, needle));
+}
+
 const dai::ReplayCacheEntry* entryWith(const dai::ReplayCacheInfo& info, CacheKind kind, const std::string& hash) {
     for(const auto& entry : info.entries) {
         if(entry.kind == kind && entry.sourceHash == hash) return &entry;
@@ -179,7 +189,7 @@ TEST_CASE("VA1 three frames upload one source entry", "[replay][device]") {
     CHECK(takeFrames(play.out, 3).size() == 3);
     fx.stop();
     const auto hash = hashDir(dir);
-    CHECK(fx.devLog.count(LineLevel::INFO, "Replay cache upload " + hash) >= 1);
+    CHECK(replayLogCount(fx, LineLevel::INFO, "Replay cache upload " + hash) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hash});
 }
 
@@ -200,7 +210,7 @@ TEST_CASE("VA2 the second run hits the cache", "[replay][device]") {
     REQUIRE(before != nullptr);
     const auto used = before->lastUseMs;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    const int uploads = fx.devLog.countSubstring("Replay cache upload");
+    const int uploads = replayLogCount(fx, "Replay cache upload");
     auto play = addPlay(pipeline, dir, true);
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
@@ -208,8 +218,8 @@ TEST_CASE("VA2 the second run hits the cache", "[replay][device]") {
     const auto* after = entryWith(afterInfo, CacheKind::SOURCE, hash);
     REQUIRE(after != nullptr);
     CHECK(after->lastUseMs > used);
-    CHECK(fx.devLog.countSubstring("Replay cache hit " + hash) >= 1);
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads);
+    CHECK(replayLogCount(fx, "Replay cache hit " + hash) >= 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == uploads);
     fx.stop();
 }
 
@@ -237,7 +247,7 @@ TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
     CHECK(takeFrames(play.out, 3).size() == 3);
     const auto second = hashDir(dir);
     CHECK(second != first);
-    CHECK(fx.devLog.count(LineLevel::INFO, "Replay cache upload " + second) >= 1);
+    CHECK(replayLogCount(fx, LineLevel::INFO, "Replay cache upload " + second) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>({first, second}));
     fx.stop();
 }
@@ -252,13 +262,13 @@ TEST_CASE("VA4 notes.txt changes the directory hash", "[replay][device]") {
         pipeline.start();
         fx.stop();
     }
-    const int uploads = fx.devLog.countSubstring("Replay cache upload");
+    const int uploads = replayLogCount(fx, "Replay cache upload");
     std::ofstream(dir / "notes.txt") << "notes";
     auto& pipeline = fx.nextPipeline();
     auto play = addPlay(pipeline, dir, true);
     (void)play;
     pipeline.start();
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads + 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == uploads + 1);
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
     fx.stop();
 }
@@ -274,14 +284,14 @@ TEST_CASE("VA5 a dot file does not change the hash", "[replay][device]") {
         fx.stop();
     }
     const auto hash = hashDir(dir);
-    const int uploads = fx.devLog.countSubstring("Replay cache upload");
+    const int uploads = replayLogCount(fx, "Replay cache upload");
     std::ofstream(dir / "._x") << "dot";
     auto& pipeline = fx.nextPipeline();
     auto play = addPlay(pipeline, dir, true);
     (void)play;
     pipeline.start();
-    CHECK(fx.devLog.countSubstring("Replay cache hit " + hash) >= 1);
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == uploads);
+    CHECK(replayLogCount(fx, "Replay cache hit " + hash) >= 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == uploads);
     fx.stop();
 }
 
@@ -324,7 +334,7 @@ TEST_CASE("VA8 two nodes upload one source", "[replay][device]") {
     CHECK(takeFrames(first.out, 3).size() == 3);
     CHECK(takeFrames(second.out, 3).size() == 3);
     fx.stop();
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
 
@@ -335,7 +345,9 @@ TEST_CASE("VA9 predecode keeps a source and a decoded entry", "[replay][device]"
     auto play = addPlay(pipeline, dir, true);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
-    REQUIRE(fx.devLog.waitFor("100/100", std::chrono::seconds(60)));
+    // Catch2 rejects operator|| inside REQUIRE. Either logger may carry the decode line.
+    const bool sawDecodeDone = fx.devLog.waitFor("100/100", std::chrono::seconds(60)) || fx.hostLog.waitFor("100/100", std::chrono::seconds(1));
+    REQUIRE(sawDecodeDone);
     fx.stop();
     const auto hash = hashDir(dir);
     const auto info = getReplayCacheInfo(*fx.device);
@@ -655,7 +667,7 @@ TEST_CASE("VA25 a bad dai stays cached after the upload", "[replay][device]") {
     replay_test::makeDaiOther(dir / "cam_0.dai", replay_test::OtherKind::IMU);
     auto play = addPlay(pipeline, dir, true);
     requireStart(pipeline, fx);
-    CHECK(fx.devLog.countSubstring("Replay cache upload") >= 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") >= 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
 
@@ -685,7 +697,8 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
     const auto devicePath = makeDeviceSource(fx, dir);
     auto& pipeline = fx.begin();
-    auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
+    const int uploads = replayLogCount(fx, "upload");
+    auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
     pipeline.start();
     auto frames = takeFrames(play.out, 3);
     CHECK(frames.size() == 3);
@@ -693,7 +706,7 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     CHECK(frames[2]->getSequenceNum() == 2);
     fx.stop();
     CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 0);
-    CHECK(fx.devLog.countSubstring("upload") == 0);
+    CHECK(replayLogCount(fx, "upload") == uploads);
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 
@@ -704,7 +717,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     std::string hash;
     {
         auto& pipeline = fx.begin();
-        auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
+        auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
         setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
         pipeline.start();
         CHECK(takeFrames(play.out, 3).size() == 3);
@@ -716,9 +729,9 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
         fx.recordings.reset();
         fx.pipeline.reset();
     }
-    const int decodes = fx.devLog.countSubstring("Replay decode");
+    const int decodes = replayLogCount(fx, "Replay decode");
     auto& pipeline = fx.begin();
-    auto play = addPlay(pipeline, devicePath, true, Location::DEVICE);
+    auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
     fx.stop();
@@ -726,7 +739,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     CHECK(countKind(info, CacheKind::DECODED) == 1);
     CHECK(countKind(info, CacheKind::SOURCE) == 0);
     CHECK(info.entries[0].sourceHash == hash);
-    CHECK(fx.devLog.countSubstring("Replay decode") == decodes);
+    CHECK(replayLogCount(fx, "Replay decode") == decodes);
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 
@@ -764,22 +777,31 @@ TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]")
     CHECK(live->inUse);
     fx.stop();
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == 1);
 }
 
-TEST_CASE("VA33 a non-persistent predecode drops both entries", "[replay][device]") {
+TEST_CASE("VA33 the default predecode keeps both entries", "[replay][device]") {
     DeviceReplay fx;
     auto& pipeline = fx.begin();
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
-    auto play = addPlay(pipeline, dir, false);
+    Play play;
+    play.node = pipeline.create<dai::node::ReplayVideo>();
+    record_test::watchNode(*play.node);
+    setSource(*play.node, dir, Location::HOST);
+    setLoop(*play.node, false);
+    setStopPipelineAtEnd(*play.node, false);
+    setFps(*play.node, 0.f);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
+    play.out = play.node->out.createOutputQueue(16, true);
     pipeline.start();
     REQUIRE(takeFrames(play.out, 1).size() == 1);
     const auto during = getReplayCacheInfo(*fx.device);
     CHECK(countKind(during, CacheKind::SOURCE) == 1);
     CHECK(countKind(during, CacheKind::DECODED) == 1);
     fx.stop();
-    CHECK(getReplayCacheInfo(*fx.device).entries.empty());
+    const auto after = getReplayCacheInfo(*fx.device);
+    CHECK(countKind(after, CacheKind::SOURCE) == 1);
+    CHECK(countKind(after, CacheKind::DECODED) == 1);
 }
 
 TEST_CASE("VA34 a later non-persistent run keeps the persistent entry", "[replay][device]") {
@@ -797,7 +819,7 @@ TEST_CASE("VA34 a later non-persistent run keeps the persistent entry", "[replay
     auto play = addPlay(pipeline, dir, false);
     pipeline.start();
     fx.stop();
-    CHECK(fx.devLog.countSubstring("Replay cache hit") >= 1);
+    CHECK(replayLogCount(fx, "Replay cache hit") >= 1);
     CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
 }
 
@@ -811,22 +833,29 @@ TEST_CASE("VA35 one persistent node keeps the shared entry", "[replay][device]")
     (void)transient;
     pipeline.start();
     fx.stop();
-    CHECK(fx.devLog.countSubstring("Replay cache upload") == 1);
+    CHECK(replayLogCount(fx, "Replay cache upload") == 1);
     CHECK(sourceHashes(fx.device).size() == 1);
 }
 
-TEST_CASE("VA36 an error with a non-persistent upload drops the entry", "[replay][device]") {
+TEST_CASE("VA36 an error with the default upload keeps the entry", "[replay][device]") {
     DeviceReplay fx;
     auto& pipeline = fx.begin();
     const auto dir = fx.dir.path / "src";
     makeDaiDir(dir, 64, 48, {0, 1}, {0, 100});
     saveShortFrame(dir / "cam_2.dai", 2);
-    auto play = addPlay(pipeline, dir, false);
+    Play play;
+    play.node = pipeline.create<dai::node::ReplayVideo>();
+    record_test::watchNode(*play.node);
+    setSource(*play.node, dir, Location::HOST);
+    setLoop(*play.node, false);
+    setStopPipelineAtEnd(*play.node, false);
+    setFps(*play.node, 0.f);
     setDecodeMode(*play.node, DecodeMode::STREAM);
+    play.out = play.node->out.createOutputQueue(16, true);
     pipeline.start();
     CHECK(record_test::waitUntil([&] { return !pipeline.isRunning(); }, std::chrono::seconds(15)));
     fx.reopenIfClosed();
-    CHECK(getReplayCacheInfo(*fx.device).entries.empty());
+    CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
 }
 
 TEST_CASE("VA31 device replay does not upload an open host recording", "[replay][device]") {

@@ -338,7 +338,9 @@ void loadIndex() {
     gBook.loaded = true;
     std::filesystem::create_directories(cacheDir());
     for(const auto& file : std::filesystem::directory_iterator(cacheDir())) {
-        if(file.path().extension() == ".partial") std::filesystem::remove_all(file.path());
+        const auto extension = file.path().extension();
+        // A crashed predecode leaves key.decoding next to the blobs. It is not an entry.
+        if(extension == ".partial" || extension == ".decoding") std::filesystem::remove_all(file.path());
     }
     std::ifstream input(indexPath());
     if(!input) return;
@@ -376,15 +378,22 @@ std::string hashFile(const std::filesystem::path& path) {
     return hash.hex();
 }
 
-std::string hashDirectory(const std::filesystem::path& path, const std::map<std::string, std::uint64_t>& files) {
+std::string hashNamed(const std::filesystem::path& path, const std::vector<std::string>& names) {
     Sha256 hash;
     const std::uint8_t zero = 0;
-    for(const auto& file : files) {
-        hash.update(reinterpret_cast<const std::uint8_t*>(file.first.data()), file.first.size());
+    for(const auto& name : names) {
+        hash.update(reinterpret_cast<const std::uint8_t*>(name.data()), name.size());
         hash.update(&zero, 1);
-        hashFileBytes(hash, path / file.first);
+        hashFileBytes(hash, path / name);
     }
     return hash.hex();
+}
+
+std::string hashDirectory(const std::filesystem::path& path, const std::map<std::string, std::uint64_t>& files) {
+    std::vector<std::string> names;
+    names.reserve(files.size());
+    for(const auto& file : files) names.push_back(file.first);
+    return hashNamed(path, names);
 }
 
 bool validFilename(const std::string& name) {
@@ -447,18 +456,40 @@ void ensureSpace(std::uint64_t sizeBytes) {
             if(std::filesystem::exists(path)) throwFit(needed);
             continue;
         }
-        Entry* victim = nullptr;
-        for(auto& entry : gBook.entries) {
-            if(entry.armed > 0) continue;
-            if(victim == nullptr || entry.lastUseMs < victim->lastUseMs || (entry.lastUseMs == victim->lastUseMs && entry.sizeBytes > victim->sizeBytes)) {
-                victim = &entry;
+        // A unit is a source plus its pre-decoded sets. Device-path sets share a sourceHash
+        // and have no SOURCE row. Drop the whole unit, oldest last-use first, then largest.
+        struct Unit {
+            std::vector<std::string> keys;
+            std::uint64_t size = 0;
+            std::int64_t lastUse = 0;
+            bool busy = false;
+        };
+        std::map<std::string, Unit> units;
+        for(const auto& entry : gBook.entries) {
+            const auto group = entry.sourceHash.empty() ? entry.key : entry.sourceHash;
+            auto& unit = units[group];
+            unit.keys.push_back(entry.key);
+            if(entry.sizeBytes > std::numeric_limits<std::uint64_t>::max() - unit.size) throwFit(std::numeric_limits<std::uint64_t>::max());
+            unit.size += entry.sizeBytes;
+            if(entry.lastUseMs > unit.lastUse) unit.lastUse = entry.lastUseMs;
+            if(entry.armed > 0) unit.busy = true;
+        }
+        const Unit* victim = nullptr;
+        for(const auto& item : units) {
+            if(item.second.busy) continue;
+            if(victim == nullptr || item.second.lastUse < victim->lastUse || (item.second.lastUse == victim->lastUse && item.second.size > victim->size)) {
+                victim = &item.second;
             }
         }
         if(victim == nullptr) throwFit(needed);
-        std::error_code error;
-        std::filesystem::remove_all(blobPath(victim->key), error);
-        const auto key = victim->key;
-        gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& entry) { return entry.key == key; }),
+        const auto keys = victim->keys;
+        for(const auto& key : keys) {
+            std::error_code error;
+            std::filesystem::remove_all(blobPath(key), error);
+        }
+        gBook.entries.erase(std::remove_if(gBook.entries.begin(),
+                                           gBook.entries.end(),
+                                           [&](const Entry& entry) { return std::find(keys.begin(), keys.end(), entry.key) != keys.end(); }),
                             gBook.entries.end());
         saveIndex();
     }
@@ -466,7 +497,7 @@ void ensureSpace(std::uint64_t sizeBytes) {
 
 void noteUpload(const std::string& hash, std::uint64_t done, std::uint64_t total) {
     if(total == 0) return;
-    spdlog::info("Replay upload {} {}/{} bytes", hash, done, total);
+    spdlog::warn("Replay upload {} {}/{} bytes", hash, done, total);
 }
 
 std::tuple<bool, std::string, std::uint64_t> acquireSource(Entry& entry) {
@@ -672,11 +703,12 @@ void replayCacheWrite(const std::string& hash, std::uint64_t offset, const std::
     if(!output) throw std::runtime_error("Replay cache upload write failed");
     const auto done = offset + static_cast<std::uint64_t>(bytes.size());
     written = std::max(written, done);
-    const int bucket = pending->second == 0 ? 100 : static_cast<int>((done * 100) / pending->second);
+    const auto total = pending->second;
+    const int bucket = total == 0 ? 100 : static_cast<int>((done * 100) / total) / 10 * 10;
     auto& lastBucket = gBook.pendingBucket[hash];
-    if(bucket >= lastBucket + 10 || done == pending->second) {
-        lastBucket = bucket;
-        noteUpload(hash, done, pending->second);
+    while(lastBucket + 10 <= bucket) {
+        lastBucket += 10;
+        noteUpload(hash, lastBucket >= 100 ? total : done, total);
     }
 }
 
@@ -702,11 +734,11 @@ void replayCacheWriteFile(const std::string& hash, const std::string& filename, 
     upload.writtenBytes += static_cast<std::uint64_t>(bytes.size());
     const auto total = gBook.pendingBytes.at(hash);
     const auto done = upload.writtenBytes;
-    const int bucket = total == 0 ? 100 : static_cast<int>(static_cast<long double>(done) * 100 / total);
+    const int bucket = total == 0 ? 100 : static_cast<int>(static_cast<long double>(done) * 100 / total) / 10 * 10;
     auto& lastBucket = gBook.pendingBucket.at(hash);
-    if(bucket >= lastBucket + 10 || done == total) {
-        lastBucket = bucket;
-        noteUpload(hash, done, total);
+    while(lastBucket + 10 <= bucket) {
+        lastBucket += 10;
+        noteUpload(hash, lastBucket >= 100 ? total : done, total);
     }
 }
 
@@ -736,6 +768,16 @@ void replayCacheCommit(const std::string& hash) {
                 }
             }
             actual = hashDirectory(partial, directory->second.files);
+            // A video plus its metadata is hashed source-then-metadata, not in file-name order.
+            // A two-file directory still matches the sorted order above. Accept the other order too.
+            if(actual != hash && directory->second.files.size() == 2) {
+                std::vector<std::string> reversed;
+                reversed.reserve(2);
+                for(const auto& file : directory->second.files) reversed.push_back(file.first);
+                std::reverse(reversed.begin(), reversed.end());
+                const auto paired = hashNamed(partial, reversed);
+                if(paired == hash) actual = paired;
+            }
         } else {
             if(gBook.pendingPrepared.count(hash) != 0 && gBook.pendingWritten.at(hash) != expected)
                 throw std::runtime_error("Replay cache upload is incomplete");
@@ -784,26 +826,29 @@ void replayCacheAbort(const std::string& hash) {
     std::filesystem::remove_all(partialPath(hash), error);
 }
 
+void releaseHold(const std::string& key) {
+    auto* entry = findEntry(key);
+    if(entry == nullptr || entry->armed <= 0) return;
+    entry->armed -= 1;
+    if(entry->prepared > 0) --entry->prepared;
+    if(entry->armed > 0) return;
+    const bool remove = entry->started && !entry->persistent;
+    entry->started = false;
+    entry->prepared = 0;
+    if(!remove) return;
+    std::error_code error;
+    std::filesystem::remove_all(blobPath(entry->key), error);
+    const auto drop = entry->key;
+    gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == drop; }),
+                        gBook.entries.end());
+}
+
 void replayCacheRelease(const std::vector<std::string>& keys) {
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
-    for(const auto& key : keys) {
-        auto* entry = findEntry(key);
-        if(entry == nullptr) continue;
-        if(entry->armed <= 0) continue;
-        entry->armed -= 1;
-        if(entry->prepared > 0) --entry->prepared;
-        if(entry->armed > 0) continue;
-        const bool remove = entry->started && !entry->persistent;
-        entry->started = false;
-        entry->prepared = 0;
-        if(!remove) continue;
-        std::error_code error;
-        std::filesystem::remove_all(blobPath(entry->key), error);
-        const auto drop = entry->key;
-        gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == drop; }),
-                            gBook.entries.end());
-    }
+    // A decoded set is released by the replay thread that armed it. Releasing the source
+    // from the host must not delete that directory while run() is still reading it.
+    for(const auto& key : keys) releaseHold(key);
     saveIndex();
 }
 
@@ -821,23 +866,147 @@ void replayCacheMarkPersistent(const std::string& hash, const std::string& metad
     saveIndex();
 }
 
-void replayCacheArm(const std::string& hash, const std::string& metadataPath) {
-    if(hash.empty() && metadataPath.empty()) return;
+std::vector<std::string> replayCacheArm(const std::string& hash, const std::string& metadataPath) {
+    if(hash.empty() && metadataPath.empty()) return {};
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
-    const auto arm = [](Entry* entry) {
+    // Consuming a source prepare hold used to leave armed unchanged, so the host
+    // release at stop unlinked the directory while run() was still reading it.
+    // The extra armed count is the run hold. Decoded entries stay as they were:
+    // nothing else releases them, and a second count would leak the row.
+    std::vector<std::string> runHolds;
+    const auto arm = [&](Entry* entry) {
         if(entry == nullptr) return;
-        if(entry->prepared > 0)
+        const bool source = entry->kind != 1;
+        if(entry->prepared > 0) {
             --entry->prepared;
-        else {
+            if(source) {
+                if(entry->armed == std::numeric_limits<int>::max()) throw std::runtime_error("Replay cache hold count overflow");
+                ++entry->armed;
+            }
+        } else {
             if(entry->armed == std::numeric_limits<int>::max()) throw std::runtime_error("Replay cache hold count overflow");
             ++entry->armed;
         }
         entry->started = true;
         entry->lastUseMs = nowMs();
+        if(source) runHolds.push_back(entry->key);
     };
     arm(findEntry(hash));
     if(auto* metadata = sourceAtPath(metadataPath); metadata != nullptr && metadata->key != hash) arm(metadata);
+    saveIndex();
+    return runHolds;
+}
+
+std::string replayCacheContentHash(const std::string& absolutePath) {
+    const std::filesystem::path path(absolutePath);
+    if(std::filesystem::is_directory(path)) {
+        std::map<std::string, std::uint64_t> files;
+        for(const auto& entry : std::filesystem::directory_iterator(path)) {
+            const auto name = entry.path().filename().string();
+            if(name.empty() || name.front() == '.') continue;
+            if(!entry.is_regular_file()) continue;
+            files.emplace(name, static_cast<std::uint64_t>(entry.file_size()));
+        }
+        if(files.empty()) throw std::runtime_error("Replay cache directory is empty");
+        return hashDirectory(path, files);
+    }
+    return hashFile(path);
+}
+
+std::string replayCacheDecodedKey(const std::string& sourceHash, const std::string& identity) {
+    Sha256 hash;
+    const std::uint8_t zero = 0;
+    hash.update(reinterpret_cast<const std::uint8_t*>(sourceHash.data()), sourceHash.size());
+    hash.update(&zero, 1);
+    hash.update(reinterpret_cast<const std::uint8_t*>(identity.data()), identity.size());
+    return hash.hex();
+}
+
+std::tuple<bool, std::string> replayCacheLookup(const std::string& key) {
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    auto* entry = findEntry(key);
+    if(entry == nullptr || !std::filesystem::exists(blobPath(key))) return {false, {}};
+    entry->lastUseMs = nowMs();
+    saveIndex();
+    return {true, blobPath(key).string()};
+}
+
+void replayCacheHold(const std::string& key) {
+    if(!validHash(key)) return;
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    auto* entry = findEntry(key);
+    if(entry == nullptr) return;
+    if(entry->armed == std::numeric_limits<int>::max() || entry->prepared == std::numeric_limits<int>::max()) {
+        throw std::runtime_error("Replay cache hold count overflow");
+    }
+    ++entry->armed;
+    ++entry->prepared;
+    entry->lastUseMs = nowMs();
+    saveIndex();
+}
+
+void replayCacheCommitDecoded(const std::string& key,
+                              const std::string& sourceHash,
+                              std::uint64_t sizeBytes,
+                              const std::string& directory,
+                              bool persistent) {
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    if(!validHash(key)) throw std::runtime_error("Replay cache invalid decoded key");
+    if(findEntry(key) != nullptr) throw std::runtime_error("Replay cache decoded entry already exists");
+    const std::filesystem::path source(directory);
+    if(!std::filesystem::is_directory(source)) throw std::runtime_error("Replay cache decoded directory is missing");
+    ensureSpace(sizeBytes);
+    const auto destination = blobPath(key);
+    std::filesystem::remove_all(destination);
+    std::filesystem::rename(source, destination);
+    Entry entry;
+    entry.key = key;
+    entry.kind = 1;
+    entry.sourceHash = sourceHash;
+    entry.sizeBytes = sizeBytes;
+    entry.lastUseMs = nowMs();
+    entry.armed = 1;
+    entry.prepared = 1;
+    entry.persistent = persistent;
+    gBook.entries.push_back(std::move(entry));
+    try {
+        saveIndex();
+    } catch(...) {
+        gBook.entries.pop_back();
+        std::error_code error;
+        std::filesystem::remove_all(destination, error);
+        throw;
+    }
+}
+
+bool replayCacheDropIdle(const std::string& key) {
+    if(!validHash(key)) return false;
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    auto* entry = findEntry(key);
+    if(entry == nullptr) return true;
+    if(entry->started || entry->armed > 0) return false;
+    std::error_code error;
+    std::filesystem::remove_all(blobPath(key), error);
+    gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == key; }), gBook.entries.end());
+    saveIndex();
+    return true;
+}
+
+void replayCacheDropUnstarted(const std::string& key) {
+    if(!validHash(key)) return;
+    std::lock_guard<std::mutex> lock(gMutex);
+    loadIndex();
+    auto* entry = findEntry(key);
+    // A started entry belongs to run(). Releasing it is replayCacheRelease.
+    if(entry == nullptr || entry->started) return;
+    std::error_code error;
+    std::filesystem::remove_all(blobPath(key), error);
+    gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == key; }), gBook.entries.end());
     saveIndex();
 }
 

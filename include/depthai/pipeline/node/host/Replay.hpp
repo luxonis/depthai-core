@@ -113,6 +113,8 @@ class ReplayVideo : public DeviceNodeCRTP<DeviceNode, ReplayVideo, ReplayVideoPr
 
     std::unique_ptr<ReplayRuntime> runtime;
     bool prepared = false;
+    // run() finished without releasing the prepared source. The next run arms the pipeline stop again.
+    bool rearmPipelineStop = false;
 };
 
 /**
@@ -179,6 +181,8 @@ class ReplayMetadataOnly : public DeviceNodeCRTP<DeviceNode, ReplayMetadataOnly,
 
     std::unique_ptr<ReplayRuntime> runtime;
     bool prepared = false;
+    // run() finished without releasing the prepared source. The next run arms the pipeline stop again.
+    bool rearmPipelineStop = false;
 };
 
 using ReplayMessage = ReplayMetadataOnly;

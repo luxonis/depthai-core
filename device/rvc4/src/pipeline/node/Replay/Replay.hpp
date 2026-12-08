@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 
@@ -34,6 +35,14 @@ class ReplayVideo : public ::dai::node::ReplayVideo {
     struct State;
     friend void readMetadata(const std::filesystem::path& path, State& state, int frameCount);
     friend void requireFrameCount(const State& state, int frameCount);
+    friend std::string decodedIdentity(const State& state);
+    friend void ensureContentHash(State& state);
+    friend std::filesystem::path commitDecodedDirectory(State& state,
+                                                       const std::string& key,
+                                                       const std::filesystem::path& directory,
+                                                       std::uint64_t bytes,
+                                                       bool persistent);
+    friend void copyDaiFrames(State& state, bool persistent, const std::shared_ptr<spdlog::async_logger>& logger);
     std::unique_ptr<State> state;
 };
 

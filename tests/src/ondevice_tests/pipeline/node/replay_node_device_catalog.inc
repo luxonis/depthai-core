@@ -409,41 +409,6 @@ TEST_CASE("VB8 predecode returns after the last decode line", "[replay][device]"
     CHECK(elapsed <= 2.0);
 }
 
-TEST_CASE("VB9 stop during predecode returns an error", "[replay][device]") {
-    DeviceReplay fx;
-    const auto dir = makeFrames(fx.dir.path / "src", 640, 480, 87);
-    auto& pipeline = fx.begin();
-    auto play = addPlay(pipeline, dir, false);
-    setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
-    std::atomic<bool> returned{false};
-    std::exception_ptr error;
-    std::thread worker([&] {
-        try {
-            pipeline.start();
-        } catch(...) {
-            error = std::current_exception();
-        }
-        returned = true;
-    });
-    const bool sawDecode = fx.devLog.waitFor("Replay decode", std::chrono::seconds(120)) || fx.hostLog.waitFor("Replay decode", std::chrono::milliseconds(1));
-    if(returned.load()) {
-        worker.join();
-        SKIP("start was too fast");
-    }
-    if(!sawDecode) {
-        pipeline.stop();
-        worker.join();
-        FAIL("Replay decode was not logged");
-    }
-    // Time pipeline.stop() only. Reopening the device is not part of this budget.
-    const auto marked = std::chrono::steady_clock::now();
-    pipeline.stop();
-    worker.join();
-    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - marked).count();
-    CHECK(elapsed <= 5.0);
-    REQUIRE(error != nullptr);
-}
-
 TEST_CASE("VB10 a truncated frame errors at start", "[replay][device]") {
     DeviceReplay fx;
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);

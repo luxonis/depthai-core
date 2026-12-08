@@ -713,6 +713,8 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         const bool camera = layout == HolisticLayout::Video || layout == HolisticLayout::Frames;
         if(camera) {
             auto replay = pipeline.create<dai::node::ReplayVideo>();
+            // HR-4 keeps this upload out of the cache after stop. The node default keeps it.
+            replay->setPersistentUpload(false);
             replay->setSource(sourcePath);
             replay->setArchiveEntry(archiveEntry);
             applyHolisticOnEnd(replay, onEnd);
@@ -722,6 +724,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
             replay->out.link(source->getReplayInput());
         } else {
             auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
+            replay->setPersistentUpload(false);
             replay->setSource(sourcePath);
             replay->setArchiveEntry(archiveEntry);
             applyHolisticOnEnd(replay, onEnd);
@@ -822,6 +825,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             if(!item.camera || layout == HolisticLayout::Mcap) {
                 const auto metadata = place({selected.path}).front();
                 auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
+                replay->setPersistentUpload(false);
                 replay->setReplayFile(metadata);
                 applyHolisticOnEnd(replay, replayOnEnd);
                 if(item.camera) {
@@ -841,6 +845,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                 const auto placed = place(relatives);
                 const auto& video = placed.front();
                 auto replay = pipeline.create<dai::node::ReplayVideo>();
+                replay->setPersistentUpload(false);
                 replay->setReplayVideoFile(video);
                 if(selected.hasMetadata) replay->setReplayMetadataFile(placed[1]);
                 replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
@@ -866,6 +871,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             if(selected.extension == ".dai" && placed.size() > 1) samples.push_back(placed.back());
             const auto probed = probeFrameMedia(samples, selected.extension, savedConfig, nodeName, selected.frames.size());
             auto replay = pipeline.create<dai::node::ReplayVideo>();
+            replay->setPersistentUpload(false);
             replay->setReplayVideoFile(placed.front().parent_path());
             replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
             applyHolisticOnEnd(replay, replayOnEnd);

@@ -89,10 +89,6 @@ std::string unpackScratchName(const std::filesystem::path& archive, const std::s
     return "unpack_" + (hash.empty() ? archive.filename().string() : hash);
 }
 
-std::string preScratchName(const std::string& hash) {
-    return "pre_" + (hash.empty() ? std::string("local") : hash);
-}
-
 struct Chain {
     const char* demux;
     const char* parser;
@@ -864,7 +860,8 @@ std::shared_ptr<ImgFrame> convertDaiFrame(const std::shared_ptr<ImgFrame>& src, 
     if(bytes.data() == nullptr || srcW <= 0 || srcH <= 0) throw std::runtime_error("ReplayVideo frame decode failed");
     const int rowStride = src->fb.stride > 0 ? static_cast<int>(src->fb.stride) : srcW;
     const auto p1 = static_cast<std::size_t>(src->fb.p1Offset);
-    const bool explicitOffsets = src->fb.p1Offset != 0 || src->fb.p2Offset != 0 || src->fb.p3Offset != 0;
+    // p1Offset alone is not a UV pointer. Packed NV12 leaves p2Offset at 0.
+    const bool explicitUv = src->fb.p2Offset > src->fb.p1Offset;
     auto finish = [&](std::shared_ptr<ImgFrame> frame) {
         copyFrameIdentity(frame, src);
         return frame;
@@ -879,7 +876,7 @@ std::shared_ptr<ImgFrame> convertDaiFrame(const std::shared_ptr<ImgFrame>& src, 
     };
     if(src->getType() == ImgFrame::Type::NV12) {
         const auto uv =
-            explicitOffsets ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
+            explicitUv ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
         if(uv < p1 || !planeFits(p1, static_cast<std::size_t>(rowStride), srcH, srcW)) {
             throw std::runtime_error("ReplayVideo frame payload is too small or has an invalid plane layout");
         }
@@ -907,9 +904,10 @@ std::shared_ptr<ImgFrame> convertDaiFrame(const std::shared_ptr<ImgFrame>& src, 
         const int chromaH = srcH / 2 + srcH % 2;
         const int chromaStride = std::max(1, (rowStride + 1) / 2);
         const auto p2 =
-            explicitOffsets ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
-        const auto p3 =
-            explicitOffsets ? static_cast<std::size_t>(src->fb.p3Offset) : p2 + static_cast<std::size_t>(chromaStride) * static_cast<std::size_t>(chromaH);
+            explicitUv ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
+        const auto p3 = static_cast<std::size_t>(src->fb.p3Offset) > p2
+                            ? static_cast<std::size_t>(src->fb.p3Offset)
+                            : p2 + static_cast<std::size_t>(chromaStride) * static_cast<std::size_t>(chromaH);
         if(!planeFits(p1, static_cast<std::size_t>(rowStride), srcH, srcW) || !planeFits(p2, static_cast<std::size_t>(chromaStride), chromaH, chromaW)
            || !planeFits(p3, static_cast<std::size_t>(chromaStride), chromaH, chromaW)) {
             throw std::runtime_error("ReplayVideo frame payload is too small or has an invalid plane layout");
@@ -1204,6 +1202,11 @@ struct ReplayVideo::State {
     bool recorded = false;
     bool dai = false;
     bool compressedImages = false;
+    std::string decodedKey;
+    // True only for the entry this build committed and run() has not armed yet.
+    bool decodedPrepared = false;
+    // True when this build took a hold on an existing decoded entry. run() arms that hold.
+    bool decodedHeld = false;
     std::atomic<bool> stopping{false};
     std::int64_t seqFirst = 0;
     std::int64_t seqLast = 0;
@@ -1221,7 +1224,42 @@ ReplayVideo::ReplayVideo() : ReplayVideo(std::make_unique<Properties>()) {}
 
 ReplayVideo::ReplayVideo(std::unique_ptr<Properties> props) : ::dai::node::ReplayVideo(std::move(props)) {}
 
+namespace {
+
+// Drops the source run hold taken by replayCacheArm. Empty when arm armed nothing.
+struct SourceRunHold {
+    std::vector<std::string> keys;
+    ~SourceRunHold() {
+        if(keys.empty()) return;
+        try {
+            replayCacheRelease(keys);
+        } catch(const std::exception&) {
+        }
+    }
+};
+
+void releaseDecodedBuildHold(bool& prepared, bool& held, const std::string& key) {
+    if(key.empty()) return;
+    if(prepared) {
+        try {
+            replayCacheDropUnstarted(key);
+        } catch(const std::exception&) {
+        }
+        prepared = false;
+        return;
+    }
+    if(!held) return;
+    try {
+        replayCacheRelease({key});
+    } catch(const std::exception&) {
+    }
+    held = false;
+}
+
+}  // namespace
+
 ReplayVideo::~ReplayVideo() {
+    if(state) releaseDecodedBuildHold(state->decodedPrepared, state->decodedHeld, state->decodedKey);
     if(state) abandonReplayStop(*state);
 }
 
@@ -1345,6 +1383,66 @@ void readMetadata(const std::filesystem::path& path, ReplayVideo::State& state, 
 
 namespace {
 
+void requireDaiPayload(const std::shared_ptr<ImgFrame>& src, const std::string& filename) {
+    const int srcW = static_cast<int>(src->getWidth());
+    const int srcH = static_cast<int>(src->getHeight());
+    const auto bytes = src->getData();
+    const auto fail = [&](const char* reason) { throw std::runtime_error(std::string(reason) + ": " + filename); };
+    if(bytes.data() == nullptr || srcW <= 0 || srcH <= 0) fail("ReplayVideo frame payload is too small or has an invalid plane layout");
+    const int rowStride = src->fb.stride > 0 ? static_cast<int>(src->fb.stride) : srcW;
+    const auto p1 = static_cast<std::size_t>(src->fb.p1Offset);
+    // p1Offset alone is not a UV pointer. Packed NV12 leaves p2Offset at 0.
+    const bool explicitUv = src->fb.p2Offset > src->fb.p1Offset;
+    auto planeFits = [&](std::size_t offset, std::size_t stride, int rows, int cols) {
+        const auto rowBytes = static_cast<std::size_t>(cols);
+        if(rows <= 0 || stride < rowBytes || offset > bytes.size() || rowBytes > bytes.size() - offset) return false;
+        return static_cast<std::size_t>(rows - 1) <= (bytes.size() - offset - rowBytes) / stride;
+    };
+    const auto type = src->getType();
+    if(type == ImgFrame::Type::NV12) {
+        const auto uv = explicitUv ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
+        const int chromaH = srcH / 2 + srcH % 2;
+        if(!planeFits(p1, static_cast<std::size_t>(rowStride), srcH, srcW)
+           || !planeFits(uv, static_cast<std::size_t>(rowStride), chromaH, srcW + srcW % 2)) {
+            fail("ReplayVideo frame payload is too small or has an invalid plane layout");
+        }
+        return;
+    }
+    if(type == ImgFrame::Type::GRAY8) {
+        if(!planeFits(p1, static_cast<std::size_t>(rowStride), srcH, srcW)) fail("ReplayVideo frame payload is too small or has an invalid plane layout");
+        return;
+    }
+    if(type == ImgFrame::Type::YUV420p) {
+        const int chromaW = srcW / 2 + srcW % 2;
+        const int chromaH = srcH / 2 + srcH % 2;
+        const int chromaStride = std::max(1, (rowStride + 1) / 2);
+        const auto p2 = explicitUv ? static_cast<std::size_t>(src->fb.p2Offset) : p1 + static_cast<std::size_t>(rowStride) * static_cast<std::size_t>(srcH);
+        const auto p3 = static_cast<std::size_t>(src->fb.p3Offset) > p2 ? static_cast<std::size_t>(src->fb.p3Offset)
+                                                                        : p2 + static_cast<std::size_t>(chromaStride) * static_cast<std::size_t>(chromaH);
+        if(!planeFits(p1, static_cast<std::size_t>(rowStride), srcH, srcW) || !planeFits(p2, static_cast<std::size_t>(chromaStride), chromaH, chromaW)
+           || !planeFits(p3, static_cast<std::size_t>(chromaStride), chromaH, chromaW)) {
+            fail("ReplayVideo frame payload is too small or has an invalid plane layout");
+        }
+        return;
+    }
+    if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i) {
+        const int pixelStride = src->fb.stride > 0 ? static_cast<int>(src->fb.stride) : srcW * 3;
+        if(!planeFits(p1, static_cast<std::size_t>(pixelStride), srcH, srcW * 3)) {
+            fail("ReplayVideo frame payload is too small or has an invalid plane layout");
+        }
+        return;
+    }
+    if(type == ImgFrame::Type::BITSTREAM) return;
+    // Passthrough forwards types this check does not lay out. Known plane layouts failed above.
+    return;
+}
+
+void logDecodeProgress(const std::shared_ptr<spdlog::async_logger>& logger, const std::string& hash, int done, int total) {
+    if(!logger || total <= 0) return;
+    const int stride = std::max(total / 10, 1);
+    if(total < 10 || done == total || done % stride == 0) logger->info("Replay decode {} {}/{} frames", hash, done, total);
+}
+
 std::shared_ptr<ImgFrame> loadDaiFrame(const std::filesystem::path& path) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     (void)path;
@@ -1356,7 +1454,112 @@ std::shared_ptr<ImgFrame> loadDaiFrame(const std::filesystem::path& path) {
 #endif
 }
 
+std::filesystem::path decodedPartial(const std::string& key) {
+    return std::filesystem::path("/data/depthai/replay_cache") / (key + ".decoding");
+}
+
+std::uint64_t sumFileBytes(const std::filesystem::path& directory) {
+    std::uint64_t bytes = 0;
+    for(const auto& entry : std::filesystem::directory_iterator(directory)) {
+        if(!entry.is_regular_file()) continue;
+        const auto size = static_cast<std::uint64_t>(entry.file_size());
+        if(bytes > std::numeric_limits<std::uint64_t>::max() - size) throw std::runtime_error("Replay cache decoded size overflow");
+        bytes += size;
+    }
+    return bytes;
+}
+
+std::vector<std::filesystem::path> listNv12Frames(const std::filesystem::path& directory) {
+    std::vector<std::filesystem::path> frames;
+    for(const auto& entry : std::filesystem::directory_iterator(directory)) {
+        if(!entry.is_regular_file()) continue;
+        const auto name = entry.path().filename().string();
+        if(name.rfind("frame_", 0) != 0 || name.size() < 5 || name.compare(name.size() - 5, 5, ".nv12") != 0) continue;
+        frames.push_back(entry.path());
+    }
+    std::sort(frames.begin(), frames.end());
+    if(frames.empty()) throw std::runtime_error("ReplayVideo predecoded frame cannot be read: " + directory.string());
+    return frames;
+}
+
 }  // namespace
+
+std::string decodedIdentity(const ReplayVideo::State& state) {
+    return replayTypeName(state.outType) + " " + std::to_string(state.outW) + "x" + std::to_string(state.outH);
+}
+
+void ensureContentHash(ReplayVideo::State& state) {
+    if(!state.hash.empty()) return;
+    if(state.media.empty()) throw std::runtime_error("ReplayVideo source is not prepared");
+    // A device path has no uploaded SOURCE row. The hash only names its pre-decoded sets.
+    state.hash = replayCacheContentHash(state.media.string());
+}
+
+std::filesystem::path commitDecodedDirectory(ReplayVideo::State& state,
+                                            const std::string& key,
+                                            const std::filesystem::path& directory,
+                                            std::uint64_t bytes,
+                                            bool persistent) {
+    try {
+        replayCacheCommitDecoded(key, state.hash, bytes, directory.string(), persistent);
+    } catch(const std::exception&) {
+        std::error_code error;
+        std::filesystem::remove_all(directory, error);
+        const auto existing = replayCacheLookup(key);
+        if(!std::get<0>(existing)) throw;
+        state.decodedKey = key;
+        state.decodedPrepared = false;
+        return std::get<1>(existing);
+    }
+    state.decodedKey = key;
+    state.decodedPrepared = true;
+    const auto stored = replayCacheLookup(key);
+    if(!std::get<0>(stored)) throw std::runtime_error("Replay cache decoded entry is missing");
+    return std::get<1>(stored);
+}
+
+void copyDaiFrames(ReplayVideo::State& state, bool persistent, const std::shared_ptr<spdlog::async_logger>& logger) {
+    ensureContentHash(state);
+    const auto key = replayCacheDecodedKey(state.hash, decodedIdentity(state));
+    const auto found = replayCacheLookup(key);
+    std::filesystem::path directory;
+    if(std::get<0>(found)) {
+        auto cached = listFrameFiles(std::get<1>(found));
+        const bool complete = cached.size() == state.frames.size();
+        // An idle short entry is replaced. A held one stays, because deleting it would race run().
+        if(complete || !replayCacheDropIdle(key)) {
+            replayCacheHold(key);
+            state.frames = std::move(cached);
+            state.count = static_cast<int>(state.frames.size());
+            state.decodedKey = key;
+            state.decodedPrepared = false;
+            state.decodedHeld = true;
+            state.dai = true;
+            return;
+        }
+    }
+    {
+        const auto partial = decodedPartial(key);
+        std::error_code error;
+        std::filesystem::remove_all(partial, error);
+        std::filesystem::create_directories(partial);
+        const int total = static_cast<int>(state.frames.size());
+        int done = 0;
+        try {
+            for(const auto& frame : state.frames) {
+                std::filesystem::copy_file(frame, partial / frame.filename(), std::filesystem::copy_options::overwrite_existing);
+                logDecodeProgress(logger, state.hash, ++done, total);
+            }
+            directory = commitDecodedDirectory(state, key, partial, sumFileBytes(partial), persistent);
+        } catch(...) {
+            std::filesystem::remove_all(partial, error);
+            throw;
+        }
+    }
+    state.frames = listFrameFiles(directory);
+    state.count = static_cast<int>(state.frames.size());
+    state.dai = true;
+}
 
 void requireFrameCount(const ReplayVideo::State& state, int frameCount) {
     if(!state.recorded || frameCount <= 0) return;
@@ -1407,8 +1610,12 @@ void ReplayVideo::buildStage1() {
                 bool first = true;
                 std::int64_t previousSeq = 0;
                 SteadyTime previousDevice{};
+                const bool predecodeAll = properties.decodeMode == static_cast<std::int32_t>(ReplayDecodeMode::PRE_DECODE);
                 for(std::size_t index = 0; index < state->frames.size(); index++) {
                     auto probe = loadDaiFrame(state->frames[index]);
+                    // STREAM checks frame 0 before start. PRE_DECODE checks every frame before start.
+                    // A later short frame is reported when that frame is sent.
+                    if(predecodeAll || index == 0) requireDaiPayload(probe, fileNameOf(state->frames[index]));
                     if(index == 0) {
                         state->srcW = static_cast<int>(probe->getWidth());
                         state->srcH = static_cast<int>(probe->getHeight());
@@ -1508,61 +1715,79 @@ void ReplayVideo::buildStage1() {
         if(state->dai && !metadata.empty() && logger) logger->warn("ReplayVideo ignored metadata file for a .dai stream: {}", metadata.string());
         if(!state->dai && !metadata.empty() && std::filesystem::exists(metadata)) readMetadata(metadata, *state, state->count);
         if(state->recorded) state->nominal = nominalOf(state->fpsSet, state->fps, state->deviceFirst, state->deviceLast, state->count);
-        if(properties.decodeMode == static_cast<std::int32_t>(ReplayDecodeMode::PRE_DECODE) && (state->player != nullptr || state->compressedImages)) {
-            const auto scratchName = preScratchName(state->hash);
-            holdScratch(state->scratchLeases, scratchName);
-            const auto directory = std::filesystem::path("/data/depthai/replay_cache") / scratchName / ("node_" + std::to_string(id));
-            // A rerun must not keep the previous node_<id> files in the scratch total.
-            std::filesystem::remove_all(directory);
-            std::filesystem::create_directories(directory);
-            try {
-                state->predecodedStride = state->srcW + state->srcW % 2;
-                state->predecodedUvOffset = state->predecodedStride * state->srcH;
-                int index = 0;
-                while(!state->stopping.load()) {
-                    DecodedImage decoded;
-                    GstPlayer* player = state->player.get();
-                    SamplePtr sample(nullptr, gst_sample_unref);
-                    if(state->compressedImages) {
-                        if(index >= state->count) break;
-                        decoded = decodeImage(state->frames[static_cast<std::size_t>(index)], [this] { return !state->stopping.load(); });
-                        if(!decoded.sample) break;
-                        player = decoded.player.get();
-                        sample = std::move(decoded.sample);
-                    } else {
-                        bool eos = false;
-                        sample.reset(pullSample(*player, eos, [this] { return !state->stopping.load(); }));
-                        if(!sample) {
-                            if(!eos) throw std::runtime_error("ReplayVideo frame decode failed");
-                            break;
-                        }
-                    }
-                    char name[32];
-                    std::snprintf(name, sizeof(name), "frame_%08d.nv12", index);
-                    saveNv12Sample(*player, sample.get(), directory / name);
-                    ++index;
-                    const int stride = state->count > 0 ? std::max(state->count / 10, 1) : 100;
-                    if(logger && (index < 10 || index % stride == 0 || index == state->count)) {
-                        logger->info("Replay decode {} {}/{} frames", state->hash, index, std::max(state->count, index));
-                    }
-                }
-                if(index == 0) throw std::runtime_error("ReplayVideo frame decode failed");
-                state->count = index;
-                requireFrameCount(*state, index);
-                if(state->recorded) state->nominal = nominalOf(state->fpsSet, state->fps, state->deviceFirst, state->deviceLast, state->count);
-                state->frames.clear();
-                for(int frame = 0; frame < index; frame++) {
-                    char name[32];
-                    std::snprintf(name, sizeof(name), "frame_%08d.nv12", frame);
-                    state->frames.push_back(directory / name);
-                }
+        const bool predecode = properties.decodeMode == static_cast<std::int32_t>(ReplayDecodeMode::PRE_DECODE);
+        if(predecode && state->dai) copyDaiFrames(*state, properties.persistentUpload, logger);
+        if(predecode && (state->player != nullptr || state->compressedImages)) {
+            ensureContentHash(*state);
+            const auto key = replayCacheDecodedKey(state->hash, decodedIdentity(*state));
+            const auto found = replayCacheLookup(key);
+            state->predecodedStride = state->srcW + state->srcW % 2;
+            state->predecodedUvOffset = state->predecodedStride * state->srcH;
+            bool useHit = false;
+            std::vector<std::filesystem::path> hitFrames;
+            if(std::get<0>(found)) {
+                hitFrames = listNv12Frames(std::get<1>(found));
+                const bool complete = state->count <= 0 || static_cast<int>(hitFrames.size()) == state->count;
+                useHit = complete || !replayCacheDropIdle(key);
+            }
+            if(useHit) {
+                replayCacheHold(key);
+                state->frames = std::move(hitFrames);
+                state->count = static_cast<int>(state->frames.size());
+                state->decodedKey = key;
+                state->decodedPrepared = false;
+                state->decodedHeld = true;
                 if(state->player) state->player->close();
                 state->player.reset();
                 state->compressedImages = false;
-            } catch(...) {
-                std::error_code error;
-                std::filesystem::remove_all(directory, error);
-                throw;
+            } else {
+                const auto directory = decodedPartial(key);
+                std::error_code removeError;
+                std::filesystem::remove_all(directory, removeError);
+                std::filesystem::create_directories(directory);
+                const int expected = state->count;
+                try {
+                    int index = 0;
+                    while(!state->stopping.load()) {
+                        DecodedImage decoded;
+                        GstPlayer* player = state->player.get();
+                        SamplePtr sample(nullptr, gst_sample_unref);
+                        if(state->compressedImages) {
+                            if(index >= state->count) break;
+                            decoded = decodeImage(state->frames[static_cast<std::size_t>(index)], [this] { return !state->stopping.load(); });
+                            if(!decoded.sample) break;
+                            player = decoded.player.get();
+                            sample = std::move(decoded.sample);
+                        } else {
+                            bool eos = false;
+                            sample.reset(pullSample(*player, eos, [this] { return !state->stopping.load(); }));
+                            if(!sample) {
+                                if(!eos) throw std::runtime_error("ReplayVideo frame decode failed");
+                                break;
+                            }
+                        }
+                        char name[32];
+                        std::snprintf(name, sizeof(name), "frame_%08d.nv12", index);
+                        saveNv12Sample(*player, sample.get(), directory / name);
+                        ++index;
+                        if(expected > 0) logDecodeProgress(logger, state->hash, index, expected);
+                    }
+                    if(state->stopping.load()) throw std::runtime_error("ReplayVideo preparation cancelled");
+                    if(index == 0 || (expected > 0 && index != expected)) throw std::runtime_error("ReplayVideo frame decode failed");
+                    if(expected <= 0) logDecodeProgress(logger, state->hash, index, index);
+                    state->count = index;
+                    requireFrameCount(*state, index);
+                    if(state->recorded) state->nominal = nominalOf(state->fpsSet, state->fps, state->deviceFirst, state->deviceLast, state->count);
+                    const auto stored = commitDecodedDirectory(*state, key, directory, sumFileBytes(directory), properties.persistentUpload);
+                    state->frames = listNv12Frames(stored);
+                    if(state->player) state->player->close();
+                    state->player.reset();
+                    state->compressedImages = false;
+                } catch(...) {
+                    std::error_code error;
+                    std::filesystem::remove_all(directory, error);
+                    throw;
+                }
             }
         }
         if(state->loopSlot) {
@@ -1571,6 +1796,7 @@ void ReplayVideo::buildStage1() {
         }
         state->recording = std::move(recording);
     } catch(...) {
+        if(state) releaseDecodedBuildHold(state->decodedPrepared, state->decodedHeld, state->decodedKey);
         state.reset();
         throw;
     }
@@ -1589,7 +1815,25 @@ void ReplayVideo::run() {
     if(state == nullptr) throw std::runtime_error("ReplayVideo source is not prepared");
     if(state->loopSlot == nullptr) state->loopSlot = replayLoopSlot(*this);
     [[maybe_unused]] ReplayLoopSession loopSession(*state->loopSlot);
-    replayCacheArm(state->hash, properties.resolvedMetadataPath);
+    SourceRunHold sourceHold;
+    sourceHold.keys = replayCacheArm(state->hash, properties.resolvedMetadataPath);
+    struct DecodedRelease {
+        std::string key;
+        bool armed = false;
+        ~DecodedRelease() {
+            if(!armed || key.empty()) return;
+            try {
+                replayCacheRelease({key});
+            } catch(const std::exception&) {
+            }
+        }
+    } decodedRelease{state->decodedKey};
+    if(!state->decodedKey.empty()) {
+        replayCacheArm(state->decodedKey);
+        state->decodedPrepared = false;
+        state->decodedHeld = false;
+        decodedRelease.armed = true;
+    }
     replay::PlaybackPacer pacing(state->fpsSet ? state->fps : 0.f);
     std::optional<SteadyTime> previousDevice;
     bool naturalEnd = false;
@@ -1619,6 +1863,8 @@ void ReplayVideo::run() {
         RecordedTiming timing;
         if(state->dai) {
             frame = loadDaiFrame(state->frames[static_cast<std::size_t>(index)]);
+            // Integer plane check only. Frame 0 was checked at build; a later short frame stops here.
+            requireDaiPayload(frame, fileNameOf(state->frames[static_cast<std::size_t>(index)]));
             timing.present = true;
             timing.sequence = frame->getSequenceNum();
             timing.timestamp = frame->getTimestamp();
@@ -1805,7 +2051,8 @@ void ReplayMetadataOnly::run() {
     if(state == nullptr || state->media.empty()) throw std::runtime_error("ReplayMetadataOnly source is not prepared");
     if(state->loopSlot == nullptr) state->loopSlot = replayLoopSlot(*this);
     [[maybe_unused]] ReplayLoopSession loopSession(*state->loopSlot);
-    replayCacheArm(state->hash);
+    SourceRunHold sourceHold;
+    sourceHold.keys = replayCacheArm(state->hash);
     utility::BytePlayer player;
     player.init(state->media.string());
     replay::PlaybackPacer pacing(state->fpsSet ? state->fps : 0.f);

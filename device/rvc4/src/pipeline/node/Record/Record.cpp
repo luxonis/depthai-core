@@ -611,7 +611,21 @@ struct RecordVideo::State {
 
 RecordVideo::RecordVideo() : RecordVideo(std::make_unique<Properties>()) {}
 RecordVideo::RecordVideo(std::unique_ptr<Properties> props) : dai::node::RecordVideo(std::move(props)) {}
-RecordVideo::~RecordVideo() = default;
+RecordVideo::~RecordVideo() {
+    // Member destruction would release the store after this lock is gone.
+    std::lock_guard<std::mutex> lock(quiesceMutex);
+    state.reset();
+}
+
+void RecordVideo::stop() {
+    std::lock_guard<std::mutex> lock(quiesceMutex);
+    ThreadedNode::stop();
+}
+
+void RecordVideo::wait() {
+    std::lock_guard<std::mutex> lock(quiesceMutex);
+    ThreadedNode::wait();
+}
 
 void RecordVideo::buildStage1() {
     if(state) return;
@@ -647,6 +661,7 @@ void RecordVideo::run() {
 }
 
 void RecordVideo::releaseRecording() {
+    std::lock_guard<std::mutex> lock(quiesceMutex);
     if(state && state->reserved) {
         state->store->release(state->config.recordingName, state->stream);
         state->reserved = false;

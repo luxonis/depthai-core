@@ -226,7 +226,6 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getMaxSize() == 16u);
 
     int messages = 0;
-    bool sawStopped = false;
     bool threw = false;
     std::string error;
     try {
@@ -234,7 +233,6 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
             auto message = status->tryGet<dai::RecordStatus>();
             if(!message) break;
             ++messages;
-            if(message->state == dai::RecordStatus::State::STOPPED || message->state == dai::RecordStatus::State::ERROR) sawStopped = true;
         }
     } catch(const dai::MessageQueue::QueueException& ex) {
         threw = true;
@@ -242,8 +240,12 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     }
     REQUIRE(threw);
     REQUIRE(error == "MessageQueue was closed");
-    REQUIRE(sawStopped);
-    REQUIRE(messages > 16);
+    // The final STOPPED is published after stop() closes the status queue. wait() joins the
+    // record thread with the other host nodes, and getStatus() keeps that message.
+    pipeline.wait();
+    const auto stopped = record->getStatus();
+    REQUIRE(stopped.has_value());
+    REQUIRE(stopped->state == dai::RecordStatus::State::STOPPED);
 }
 
 TEST_CASE("pipeline stop returns when a full status queue has a queued stop then start") {

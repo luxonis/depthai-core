@@ -358,6 +358,8 @@ struct DeviceReplay {
 
     void stop() {
         if(pipeline && pipeline->isRunning()) pipeline->stop();
+        // Host record files close in wait(), and that is also when the holistic archive is packed.
+        if(pipeline) pipeline->wait();
         reopenIfClosed();
     }
 

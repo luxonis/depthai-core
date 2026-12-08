@@ -1,7 +1,8 @@
 #pragma once
 
-#include <memory>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "depthai/pipeline/node/host/Record.hpp"
@@ -22,7 +23,9 @@ class RecordVideo : public ::dai::node::RecordVideo {
     }
     void buildStage1() override;
     void run() override;
-    // The prepare-download RPC joins writers before releasing their store reservations.
+    // Pipeline stop and the prepare-download RPC both join this writer. The mutex makes the second join a no-op.
+    void stop() override;
+    void wait() override;
     void releaseRecording();
     // Called only after wait(), so no writer can update the snapshot concurrently.
     std::vector<std::uint8_t> statusMetadata() const;
@@ -30,6 +33,7 @@ class RecordVideo : public ::dai::node::RecordVideo {
    private:
     struct State;
     std::unique_ptr<State> state;
+    std::mutex quiesceMutex;
 };
 
 }  // namespace gate

@@ -2,6 +2,7 @@
 
 // std
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -33,6 +34,7 @@ class Camera::Impl {
     };
 
     int32_t nextOutputRequestId = 0;
+    std::optional<CameraBoardSocket> absentReplaySocket;
 
     std::vector<OutputRequest> outputRequests;
 
@@ -52,6 +54,9 @@ class Camera::Impl {
     }
 
     void buildStage1(Camera& parent) {
+        if(absentReplaySocket) {
+            throw std::runtime_error("Camera socket " + dai::toString(*absentReplaySocket) + " is not connected");
+        }
         size_t numUnconnectedOutputs = 0;
         for(const auto& outputRequest : outputRequests) {
             bool hasQueue = !parent.dynamicOutputs[std::to_string(outputRequest.id)].getQueueConnections().empty();
@@ -156,6 +161,21 @@ std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket,
 }
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket, ReplayVideo& replay) {
+    const auto device = getDevice();
+    if(!device) throw std::runtime_error("Device pointer is not valid");
+    bool connected = false;
+    for(const auto socket : device->getConnectedCameras()) {
+        if(socket == boardSocket) connected = true;
+    }
+    // A socket that is not connected must fail at pipeline.start(), naming the socket.
+    // build(socket) throws "socket not found" before start, which is a different error.
+    if(!connected) {
+        properties.boardSocket = boardSocket;
+        isBuilt = true;
+        pimpl->absentReplaySocket = boardSocket;
+        setMockIsp(replay);
+        return std::static_pointer_cast<Camera>(shared_from_this());
+    }
     auto cam = build(boardSocket);
     cam->setMockIsp(replay);
     return cam;

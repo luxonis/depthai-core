@@ -33,6 +33,31 @@ void replayCacheCommit(const std::string& hash);
 void replayCacheAbort(const std::string& hash);
 void replayCacheRelease(const std::vector<std::string>& keys);
 
+/// TR-1 hash of a file or directory that stays where it is. Does not create an entry.
+std::string replayCacheContentHash(const std::string& absolutePath);
+
+/// 64-hex key for one pre-decoded set. `identity` is output type and size.
+std::string replayCacheDecodedKey(const std::string& sourceHash, const std::string& identity);
+
+/// (hit, directory). A hit updates lastUse and does not take a hold.
+std::tuple<bool, std::string> replayCacheLookup(const std::string& key);
+
+/// One use of an existing entry, so eviction will not remove it before run() arms it.
+void replayCacheHold(const std::string& key);
+
+/// Moves `directory` into the cache and records a DECODED entry. `persistent` keeps it after release.
+void replayCacheCommitDecoded(const std::string& key,
+                              const std::string& sourceHash,
+                              std::uint64_t sizeBytes,
+                              const std::string& directory,
+                              bool persistent);
+
+/// Removes a decoded entry that build() committed and run() never armed.
+void replayCacheDropUnstarted(const std::string& key);
+
+/// Removes an entry nobody is holding. Returns false when a hold or run() still owns it.
+bool replayCacheDropIdle(const std::string& key);
+
 /// (width, height, fps) of an absolute path already on the device. fps is 0 when the container does not say.
 std::tuple<int, int, double> replayCacheSourceSize(const std::string& absolutePath);
 
@@ -41,10 +66,13 @@ void replayCacheMarkPersistent(const std::string& hash, const std::string& metad
 
 /**
  * Called when a replay node actually starts sending.
+ * A source entry gains one run hold, separate from the prepare hold the host
+ * releases at stop. The returned keys are that run hold; release them when
+ * run() returns. A decoded entry is unchanged: its one hold is the run hold.
  * replayCacheRelease deletes a non-persistent entry only after it was armed,
  * so a check that fails before the run keeps the completed upload.
  */
-void replayCacheArm(const std::string& hash, const std::string& metadataPath = {});
+std::vector<std::string> replayCacheArm(const std::string& hash, const std::string& metadataPath = {});
 
 }  // namespace gate
 }  // namespace dai

@@ -914,18 +914,16 @@ struct RecordHostState {
         if(phase == Phase::Recording) {
             flushPending();
             if(phase == Phase::Recording) {
-                std::uint64_t left = 0;
-                if(node.input.isClosed()) {
-                    left = node.input.getSize();
-                } else {
-                    try {
-                        while(node.input.tryGet<Buffer>()) ++left;
-                    } catch(const MessageQueue::QueueException&) {
-                        left += node.input.getSize();
+                // Frames already queued were captured before stop. Counting them as
+                // skips drops the last frame of a short recording.
+                try {
+                    while(auto message = node.input.tryGet<Buffer>()) {
+                        noteFrame(message, std::chrono::steady_clock::now());
                     }
+                } catch(const MessageQueue::QueueException&) {
                 }
-                addSkipped(left);
-                closeSegment();
+                flushPending();
+                if(phase == Phase::Recording) closeSegment();
             }
         } else {
             pretrigger.clear();

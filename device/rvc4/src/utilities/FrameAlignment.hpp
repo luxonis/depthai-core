@@ -66,13 +66,20 @@ class FrameAlignment {
             }
         }
 
+        // Packed NV12 leaves p2Offset at 0. A buffer whose byte size is a multiple of
+        // 4096 then satisfies the stride checks, and the fast path would publish luma as chroma.
+        static bool nv12ReadyForAccelerator(const dai::ImgFrame& frame) {
+            if(frame.fb.p2Offset <= frame.fb.p1Offset) return false;
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0;
+        }
+
    public:
     // Converts only NV12 and GRAY8. Leaves the rest as is.
     static ImgFrame convertImgFrameMeta(const dai::ImgFrame& frame) {
         ImgFrame dst = frame;
         switch(frame.getType()) {
             case dai::ImgFrame::Type::NV12: {
-                if(frame.getStride() != alignedWidth(frame.getStride()) || getFirstPlaneSize(frame) % 4096 != 0 || getSecondPlaneSize(frame) % 4096 != 0) {
+                if(!nv12ReadyForAccelerator(frame)) {
                     dst.fb.stride = alignedWidth(frame.getStride());
                     const size_t yPlaneSize = dst.fb.stride * alignedHeight(frame.fb.height);
                     const size_t uvPlaneSize = alignedSize(dst.fb.stride * alignedHeight2(frame.fb.height / 2));
@@ -124,7 +131,7 @@ class FrameAlignment {
         };
         switch(frame.getType()) {
             case dai::ImgFrame::Type::NV12: {
-                if(frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0) {
+                if(nv12ReadyForAccelerator(frame)) {
                     dst.data = AcceleratorMemory::convert(frame.data);
                 } else {
                     const size_t uvPlaneSize = alignedSize(dst.fb.stride * alignedHeight2(frame.fb.height / 2));
@@ -133,18 +140,26 @@ class FrameAlignment {
                     auto dstData = mem->getData();
                     const auto srcData = frame.getData();
 
+                    // A packed NV12 ImgFrame leaves p2Offset at 0. Copying chroma from that
+                    // offset repeats the luma plane. The UV plane then starts one Y stride
+                    // below p1.
+                    const size_t srcStride = frame.getStride();
+                    size_t srcUv = frame.fb.p2Offset;
+                    if(srcUv <= frame.fb.p1Offset) {
+                        srcUv = static_cast<size_t>(frame.fb.p1Offset) + srcStride * static_cast<size_t>(frame.fb.height);
+                    }
                     copyPlane(dstData.data() + dst.fb.p1Offset,
                               dst.fb.stride,
                               srcData,
                               frame.fb.p1Offset,
-                              frame.getStride(),
+                              srcStride,
                               frame.fb.width,
                               frame.fb.height);
                     copyPlane(dstData.data() + dst.fb.p2Offset,
                               dst.fb.stride,
                               srcData,
-                              frame.fb.p2Offset,
-                              frame.getStride(),
+                              srcUv,
+                              srcStride,
                               frame.fb.width,
                               frame.fb.height / 2);
 

@@ -6,6 +6,24 @@ find_package(Protobuf REQUIRED)
 # Print out where Protobuf was found
 message(STATUS "Found Protobuf: ${Protobuf_DIR}")
 
+# vcpkg's protobuf::protoc sets IMPORTED_LOCATION_RELEASE only. Ninja Multi-Config
+# resolves the command below for RelWithDebInfo and would record
+# protobuf::protoc-NOTFOUND. Publish the one host protoc for every configuration
+# before that command is created.
+if(NOT EXISTS "${Protobuf_PROTOC_EXECUTABLE}")
+    message(FATAL_ERROR "Protobuf_PROTOC_EXECUTABLE is missing: '${Protobuf_PROTOC_EXECUTABLE}'")
+endif()
+if(TARGET protobuf::protoc)
+    set_property(TARGET protobuf::protoc APPEND PROPERTY IMPORTED_CONFIGURATIONS RELWITHDEBINFO DEBUG MINSIZEREL)
+    set_target_properties(protobuf::protoc PROPERTIES
+        IMPORTED_LOCATION "${Protobuf_PROTOC_EXECUTABLE}"
+        IMPORTED_LOCATION_RELEASE "${Protobuf_PROTOC_EXECUTABLE}"
+        IMPORTED_LOCATION_RELWITHDEBINFO "${Protobuf_PROTOC_EXECUTABLE}"
+        IMPORTED_LOCATION_DEBUG "${Protobuf_PROTOC_EXECUTABLE}"
+        IMPORTED_LOCATION_MINSIZEREL "${Protobuf_PROTOC_EXECUTABLE}")
+endif()
+message(STATUS "Using protoc: ${Protobuf_PROTOC_EXECUTABLE}")
+
 # Get the directory containing the CMakeLists.txt file
 set(PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -33,7 +51,7 @@ foreach(proto_file ${MESSAGES_PROTOS})
 
     add_custom_command(
         OUTPUT ${generated_files}
-        COMMAND protobuf::protoc --cpp_out=${PROTO_GEN_DIR} -I ${PROTO_DIR} ${proto_file}
+        COMMAND "${Protobuf_PROTOC_EXECUTABLE}" --cpp_out=${PROTO_GEN_DIR} -I ${PROTO_DIR} ${proto_file}
         DEPENDS ${proto_file}
         COMMENT "Generating ${generated_files} from ${proto_file}"
         VERBATIM
