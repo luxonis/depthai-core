@@ -1278,6 +1278,10 @@ dai_set_test_labels(camera_test ondevice rvc2_all rvc4 ci noreplayci)
 dai_add_test(camera_test_rvc4 src/ondevice_tests/pipeline/node/camera_test_rvc4.cpp)
 dai_set_test_labels(camera_test_rvc4 ondevice rvc4 ci noreplayci)
 
+# Thermal node; skips on devices without a thermal camera
+dai_add_test(thermal_test src/ondevice_tests/pipeline/node/thermal_test.cpp)
+dai_set_test_labels(thermal_test ondevice rvc2_all rvc4 ci noreplayci)
+
 dai_add_test(camera_sensor_geometry_test src/ondevice_tests/pipeline/node/camera_sensor_geometry_test.cpp)
 dai_set_test_labels(camera_sensor_geometry_test ondevice rvc2_all ci noreplayci)
 set_property(TEST camera_sensor_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
