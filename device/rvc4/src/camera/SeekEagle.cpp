@@ -98,6 +98,8 @@ constexpr uint32_t kFormatThermographyFloat = 0x10;  // SEEKCAMERA_FRAME_FORMAT_
 constexpr uint32_t kFormatColorYuy2 = 0x400;         // SEEKCAMERA_FRAME_FORMAT_COLOR_YUY2
 constexpr uint32_t kFormatPreAgc = 0x08;             // SEEKCAMERA_FRAME_FORMAT_PRE_AGC
 constexpr int kEventConnect = 0;                     // SEEKCAMERA_MANAGER_EVENT_CONNECT
+constexpr int kEventDisconnect = 1;                  // SEEKCAMERA_MANAGER_EVENT_DISCONNECT
+constexpr int kEventError = 2;                       // SEEKCAMERA_MANAGER_EVENT_ERROR
 constexpr int kTemperatureUnitCelsius = 0;           // SEEKCAMERA_TEMPERATURE_UNIT_CELSIUS
 constexpr int kColorPaletteWhiteHot = 0;             // SEEKCAMERA_COLOR_PALETTE_WHITE_HOT
 constexpr int kShutterModeAuto = 0;                  // SEEKCAMERA_SHUTTER_MODE_AUTO
@@ -1383,7 +1385,14 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
 void onEvent(void* camera, int event, int status, void* user) {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));
     auto& s = st();
-    SEEK_LOG(info, "Seek Eagle: SDK event {} status {}", event, s.sdk.errorGetStr(status));
+    auto* eventStr = reinterpret_cast<const char* (*)(int)>(dlsym(s.sdk.handle, "seekcamera_manager_get_event_str"));
+    const char* name = eventStr != nullptr ? eventStr(event) : nullptr;
+    const std::string eventName = name != nullptr ? std::string(name) : std::to_string(event);
+    if(event == kEventDisconnect || event == kEventError) {
+        SEEK_LOG(warn, "Seek Eagle: the Seek SDK reports {} ({}), the Thermal outputs get no frames", eventName, s.sdk.errorGetStr(status));
+        return;
+    }
+    SEEK_LOG(info, "Seek Eagle: SDK event {} ({})", eventName, s.sdk.errorGetStr(status));
     if(event != kEventConnect) return;
     uint32_t formats = 0;
     dai::ThermalConfig initialConfig;
