@@ -105,6 +105,35 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
      */
     void setStereoPair(std::string deviceId, CameraBoardSocket leftSocket, CameraBoardSocket rightSocket);
 
+    /** Solver that estimates the device poses. */
+    enum class Method : int32_t {
+        /** Features matched across all registered cameras. The default. */
+        FEATURE_GRAPH,
+        /**
+         * Each device's stereo pair (setStereoPair) gives metric 3D points, from which each device's pose is
+         * found. A pose is accepted only if the two devices' stereo depth and images agree where they overlap,
+         * so a pose that repeated structure or too little overlap would get wrong is refused instead.
+         * Every device needs a stereo pair. The solver uses the per-pixel mean of the setSampleCount() frames,
+         * so the devices and the scene must stay still while the node collects them. The result's
+         * dataConfidence is the lowest image agreement of the returned poses; sampsonError stays 0.
+         * A device that does not overlap the reference is placed through a device that does. Known distances
+         * and initial guesses do not apply to this method.
+         */
+        STEREO_REGISTRATION,
+    };
+
+    /** Select the solver. Default: FEATURE_GRAPH. */
+    void setMethod(Method method);
+    Method getMethod() const;
+
+    /**
+     * Optional, for Method::STEREO_REGISTRATION. A rough distance between the calibration origins of two
+     * devices, for example measured with a tape. A pose whose distance differs from it by more than the
+     * tolerance is refused, which resolves repeated structure such as shelving or stacked boxes. Also checked
+     * for a device placed through another one. FEATURE_GRAPH ignores it.
+     */
+    void setApproximateDistance(std::string deviceIdA, std::string deviceIdB, float distance, float tolerance, LengthUnit unit = LengthUnit::CENTIMETER);
+
     /** Override live calibration for recorded/offline streams and tests. */
     void setDeviceCalibration(std::string deviceId, const CalibrationHandler& calibration);
 
@@ -115,6 +144,7 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
     bool initializeCycle(const std::shared_ptr<MessageGroup>& firstGroup, std::string& error);
     bool loadCompleteGroup(const std::shared_ptr<MessageGroup>& group, std::string& error);
     void estimateAndEmit();
+    void estimateStereoAndEmit();
 #endif
 
     void run() override;

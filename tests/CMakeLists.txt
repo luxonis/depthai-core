@@ -1021,6 +1021,11 @@ if(DEPTHAI_BUILD_BETA)
     dai_add_test(multi_device_calibration_result_test src/onhost_tests/multi_device_calibration_result_test.cpp)
     dai_set_test_labels(multi_device_calibration_result_test onhost ci)
 
+    if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT AND DEPTHAI_OPENCV_SUPPORT)
+        dai_add_test(multi_device_calibration_stereo_test src/onhost_tests/multi_device_calibration_stereo_test.cpp)
+        dai_set_test_labels(multi_device_calibration_stereo_test onhost ci)
+    endif()
+
     # One RVC2 device with a RAM-only calibration whose chain root is not the lowest socket.
     dai_add_test(multi_device_calibration_origin_test src/ondevice_tests/multi_device_calibration_origin_test.cpp)
     dai_set_test_labels(multi_device_calibration_origin_test ondevice rvc2_all ci noreplayci)  # Replayed frames keep their recorded extrinsics
