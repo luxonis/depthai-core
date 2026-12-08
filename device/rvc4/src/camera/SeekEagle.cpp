@@ -195,7 +195,7 @@ struct State {
     int streamFd{-1};
     uint32_t sequence{0};
     Meta lastDequeued;
-    uint64_t nWire{0}, nNoBuffer{0}, nOut{0}, nFlashIn{0};
+    uint64_t nWire{0}, nNoBuffer{0}, nOut{0}, nFlashIn{0}, nPublishErrors{0};
     CameraSensor::FrameCallback cb;
     uint32_t formats{0};
     bool publishTemperature{false}, publishRaw{false};
@@ -1292,17 +1292,26 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     if(!s.cb) return;
     const auto publish = [&](std::vector<uint8_t>&& out, size_t w, size_t h, const char* format, const char* output) {
         const int size = static_cast<int>(out.size());
-        s.cb({std::make_shared<dai::VectorMemory>(std::move(out)),
-              static_cast<int>(w),
-              static_cast<int>(h),
-              size,
-              static_cast<int>(w * 2),
-              static_cast<int>(h),
-              std::string(format),
-              meta.ts,
-              std::string(output),
-              meta.cam,
-              meta.seq});
+        std::string error;
+        try {
+            s.cb({std::make_shared<dai::VectorMemory>(std::move(out)),
+                  static_cast<int>(w),
+                  static_cast<int>(h),
+                  size,
+                  static_cast<int>(w * 2),
+                  static_cast<int>(h),
+                  std::string(format),
+                  meta.ts,
+                  std::string(output),
+                  meta.cam,
+                  meta.seq});
+            return;
+        } catch(const std::exception& e) {
+            error = e.what();
+        } catch(...) {
+            error = "unknown exception";
+        }
+        if(s.nPublishErrors++ == 0) SEEK_LOG(warn, "Seek Eagle: frame {} of the {} output not published: {}", meta.seq, output, error);
     };
     void* frame = nullptr;
     if(s.sdk.frameGetFrameByFormat(cameraFrame, kFormatThermographyFloat, &frame) != 0 || frame == nullptr) return;
@@ -1852,9 +1861,15 @@ void attach(CameraBoardSocket socket, CameraSensor::FrameCallback cb) {
     auto& s = st();
     std::lock_guard<std::mutex> p(s.publishMtx);
     s.cb = std::move(cb);
-    if(!s.cb && s.logger) {
+    if(s.cb) {
+        s.nPublishErrors = 0;
+    } else if(s.logger) {
         std::lock_guard<std::mutex> l(s.m);
-        s.logger->info("Seek Eagle: {} wire frames in, {} without a free SDK buffer, {} SDK frames out", s.nWire, s.nNoBuffer, s.nOut);
+        s.logger->info("Seek Eagle: {} wire frames in, {} without a free SDK buffer, {} SDK frames out, {} frames not published",
+                       s.nWire,
+                       s.nNoBuffer,
+                       s.nOut,
+                       s.nPublishErrors);
     }
 }
 
