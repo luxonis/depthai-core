@@ -450,11 +450,10 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    CameraBoardSocket boardSocket,
                                                                                    const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                    const std::vector<float>& distortionOverride,
-                                                                                   const CameraModel distortionModelOverride,
-                                                                                   std::pair<int, int> resolution) {
+                                                                                   const CameraModel distortionModelOverride) {
     const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
     const auto intrinsics = matrix::vectorMatrixToMatrix3x3(intrinsicsOverride);
-    const auto lens = utility::rawImageBspline(currentCalibration, boardSocket, intrinsics, distortionOverride, resolution.first, resolution.second);
+    const auto lens = utility::rawImageBspline(currentCalibration, boardSocket, distortionOverride);
 
     return DclUtils::createDclCalibration(intrinsics,
                                           distortionOverride,
@@ -769,12 +768,14 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
     dcl::distortion_t dclDistortion;
     if(lens) {
         dcl::BsplineDistortion bspline;
+        for(size_t i = 0; i < std::min(distortionCoefficients.size(), bspline.distortionCoefficients.size()); ++i) {
+            bspline.distortionCoefficients[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
+        }
         bspline.width = lens->width;
         bspline.height = lens->height;
         bspline.nx = lens->nx;
         bspline.ny = lens->ny;
-        bspline.fovXDegrees = lens->fovXDegrees;
-        std::copy(lens->intrinsics.begin(), lens->intrinsics.end(), bspline.intrinsics.begin());
+        std::copy(lens->gridBounds.begin(), lens->gridBounds.end(), bspline.gridBounds.begin());
         bspline.controlPoints.assign(lens->controlPoints.begin(), lens->controlPoints.end());
         dclDistortion = bspline;
     } else if(distortionModel == dai::CameraModel::Perspective) {
@@ -842,8 +843,8 @@ void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash)
 
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
         for(const auto& sensor : *sensors) {
-            auto calibration = DclUtils::convertDaiCalibrationToDcl(
-                handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
+            auto calibration =
+                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
             pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, calibration);
         }
     }
@@ -864,8 +865,8 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
     for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(DclUtils::convertDaiCalibrationToDcl(
-            handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution));
+        calibrations.push_back(
+            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
     }
 
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
@@ -1407,7 +1408,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     for(auto& sensor : connectedSensors) {
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(sensor.resolution.first), static_cast<unsigned>(sensor.resolution.second)};
         auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
+            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
     }
 
@@ -1457,7 +1458,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(con
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(std::max(1, sensor.resolution.first)),
                                         static_cast<unsigned>(std::max(1, sensor.resolution.second))};
         auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, sensor.resolution);
+            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
         auxiliarySensors.push_back(std::move(sensor));
         logger->debug("Marker constraints: socket {} is not an image input, using its current pose", toString(socket));

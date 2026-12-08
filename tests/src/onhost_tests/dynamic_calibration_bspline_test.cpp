@@ -24,8 +24,7 @@ dai::CalibrationHandler calibrationWithLens() {
     lens.height = 800;
     lens.nx = 20;
     lens.ny = 12;
-    lens.fovXDegrees = 106;
-    lens.intrinsics = {760., 765., 650., 395.};
+    lens.gridBounds = {-0.9, -0.6, 0.9, 0.6};
     for(int i = 0; i < 2 * lens.nx * lens.ny; ++i) lens.controlPoints.push_back(0.02 * std::sin(1.7 * i + 0.3));
     calib.setBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B, lens);
     return calib;
@@ -34,23 +33,25 @@ dai::CalibrationHandler calibrationWithLens() {
 dcl::distortion_t dclDistortion(const dai::CalibrationHandler& calib, const std::vector<float>& frameDistortion) {
     const std::vector<std::vector<float>> halfK = {{400, 0, 320}, {0, 400, 200}, {0, 0, 1}};
     const auto handle = dai::node::DclUtils::convertDaiCalibrationToDcl(
-        calib, dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_B, halfK, frameDistortion, dai::CameraModel::Perspective, {640, 400});
+        calib, dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_B, halfK, frameDistortion, dai::CameraModel::Perspective);
     dcl::distortion_t distortion;
     handle->getDistortion(distortion);
     return distortion;
 }
 }  // namespace
 
-TEST_CASE("DynamicCalibration gets the B-spline lens model of a raw frame, scaled to the frame") {
+TEST_CASE("DynamicCalibration gets the OpenCV model and B-spline correction of a raw frame") {
     const auto calib = calibrationWithLens();
     const auto distortion = dclDistortion(calib, rawDistortion());
     REQUIRE(std::holds_alternative<dcl::BsplineDistortion>(distortion));
     const auto& lens = std::get<dcl::BsplineDistortion>(distortion);
-    CHECK(lens.width == 640);
-    CHECK(lens.height == 400);
-    CHECK(lens.intrinsics[0] == Catch::Approx(380));
-    CHECK(lens.intrinsics[2] == Catch::Approx(325));
-    CHECK(lens.controlPoints == calib.getBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B)->controlPoints);
+    const auto stored = *calib.getBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B);
+    CHECK(lens.distortionCoefficients[0] == Catch::Approx(-0.1));
+    CHECK(lens.nx == stored.nx);
+    CHECK(lens.ny == stored.ny);
+    CHECK(lens.gridBounds[2] == Catch::Approx(stored.gridBounds[2]));
+    CHECK(lens.controlPoints == stored.controlPoints);
+    CHECK_NOTHROW(lens.validate());
 }
 
 TEST_CASE("DynamicCalibration uses the lens model when the camera has no OpenCV distortion") {

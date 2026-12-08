@@ -29,8 +29,7 @@ struct DclUtils {
                                                                                     CameraBoardSocket boardSocket,
                                                                                     const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                     const std::vector<float>& distortionOverride,
-                                                                                    const CameraModel distortionModelOverride,
-                                                                                    std::pair<int, int> resolution);
+                                                                                    const CameraModel distortionModelOverride);
 
     static void setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin);
 
