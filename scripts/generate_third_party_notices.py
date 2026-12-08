@@ -123,6 +123,11 @@ def read_cmake_cache(build_dir: Path) -> dict[str, str]:
     return values
 
 
+def cmake_is_true(value: str) -> bool:  # Same as if(<variable>): only these exact values are false, even "0.0" is true
+    upper = value.upper()
+    return upper not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not upper.endswith("-NOTFOUND")
+
+
 def find_notice_file(directory: Path) -> Path | None:
     for name in NOTICE_FILE_NAMES:
         candidate = directory / name
@@ -222,7 +227,7 @@ def main() -> int:
         append_notice(lines, name, path.relative_to(repo_root), notice_text, note)
     fetch_root = Path(cache.get("FETCHCONTENT_BASE_DIR", build_dir / "_deps"))
     for name, fetch_name, local_key, external_key in FETCHED_COMPONENTS:
-        if external_key and cache.get(external_key, "OFF").upper() in ("ON", "TRUE", "1", "YES", "Y"):
+        if external_key and cmake_is_true(cache.get(external_key, "OFF")):
             continue
         local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
         source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
