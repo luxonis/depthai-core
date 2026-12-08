@@ -119,6 +119,8 @@ class ThermalConfig : public Buffer {
 
     struct ThermalFFCParams {
         /// Auto Flat-Field-Correction. Controls whether the shutter is controlled by the sensor module automatically or not.
+        /// RVC4: a shutter cycle stops the frames for about 0.4 s, and their sequence numbers skip the frames taken while the shutter is closed.
+        /// The Seek SDK cycles the shutter every few seconds after the start, then about every 30 s.
         std::optional<bool> autoFFC;
 
         /// Minimum FFC interval when auto FFC is enabled. RVC2 only.
