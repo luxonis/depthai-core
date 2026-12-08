@@ -811,13 +811,13 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
     dcl::distortion_t dclDistortion;
     if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < DCL_PERSPECTIVE_DISTORTION_SIZE; ++i) {
+        for(size_t i = 0; i < std::min<size_t>(DCL_PERSPECTIVE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::PerspectiveDistortion::fromArray(distortion);
     } else if(distortionModel == dai::CameraModel::Fisheye) {
         dcl::scalar_t distortion[DCL_FISHEYE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < DCL_FISHEYE_DISTORTION_SIZE; ++i) {
+        for(size_t i = 0; i < std::min<size_t>(DCL_FISHEYE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::FisheyeDistortion::fromArray(distortion);
