@@ -42,7 +42,7 @@ class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
     Output temperature{*this, {"temperature", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Outputs YUV422i grayscale thermal image, colored with ThermalConfig's color palette.
+     * Outputs the thermal image colored with ThermalConfig's color palette: YUV422i on RVC2, NV12 on RVC4.
      */
     Output color{*this, {"color", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 

@@ -1383,13 +1383,14 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     if(!s.cb) return;
     const auto publish = [&](std::vector<uint8_t>&& out, size_t w, size_t h, const char* format, const char* output) {
         const int size = static_cast<int>(out.size());
+        const size_t rowBytes = std::strcmp(format, "NV12") == 0 ? w : w * 2;
         std::string error;
         try {
             s.cb({std::make_shared<dai::VectorMemory>(std::move(out)),
                   static_cast<int>(w),
                   static_cast<int>(h),
                   size,
-                  static_cast<int>(w * 2),
+                  static_cast<int>(rowBytes),
                   static_cast<int>(h),
                   std::string(format),
                   meta.ts,
@@ -1471,7 +1472,22 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
         if(csrc == nullptr || s.sdk.frameGetWidth(color) != w || s.sdk.frameGetHeight(color) != h) return;
         for(size_t y = 0; y < h; y++) std::memcpy(out.data() + y * w * 2, csrc + y * cstride, w * 2);
     }
-    publish(std::move(out), w, h, "YUV422i", "color");
+    if(h % 2 != 0) return;
+    std::vector<uint8_t> nv12(w * h * 3 / 2);
+    uint8_t* uv = nv12.data() + w * h;
+    for(size_t y = 0; y < h; y += 2) {
+        const uint8_t* top = out.data() + y * w * 2;
+        const uint8_t* bottom = top + w * 2;
+        for(size_t x = 0; x < w; x += 2) {
+            nv12[y * w + x] = top[x * 2];
+            nv12[y * w + x + 1] = top[x * 2 + 2];
+            nv12[(y + 1) * w + x] = bottom[x * 2];
+            nv12[(y + 1) * w + x + 1] = bottom[x * 2 + 2];
+            uv[y / 2 * w + x] = static_cast<uint8_t>((top[x * 2 + 1] + bottom[x * 2 + 1] + 1) / 2);
+            uv[y / 2 * w + x + 1] = static_cast<uint8_t>((top[x * 2 + 3] + bottom[x * 2 + 3] + 1) / 2);
+        }
+    }
+    publish(std::move(nv12), w, h, "NV12", "color");  // NV12, not the Seek SDK's YUY2: RVC4 ImageManip takes NV12
 }
 void onEvent(void* camera, int event, int status, void* user) {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));

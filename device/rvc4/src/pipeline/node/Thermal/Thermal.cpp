@@ -119,14 +119,16 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
 
     auto frame = std::make_shared<dai::ImgFrame>();
     frame->setType(args.format == "GRAYF16" ? dai::ImgFrame::Type::GRAYF16
-                   : args.format == "RAW16"   ? dai::ImgFrame::Type::RAW16
-                                              : dai::ImgFrame::Type::YUV422i);
+                   : args.format == "RAW16" ? dai::ImgFrame::Type::RAW16
+                   : args.format == "NV12"  ? dai::ImgFrame::Type::NV12
+                                            : dai::ImgFrame::Type::YUV422i);
     frame->setWidth(args.width);
     frame->setHeight(args.height);
     frame->setSourceSize(args.width, args.height);
     frame->setInstanceNum(static_cast<unsigned int>(socket));
     frame->cam = args.cam;
     frame->fb.stride = args.wstride;
+    if(args.format == "NV12") frame->fb.p2Offset = frame->fb.p3Offset = static_cast<unsigned int>(args.wstride * args.height);
     frame->setSequenceNum(args.sequenceNumber);
     frame->setTimestampDevice(time_point<steady_clock, steady_clock::duration>{duration_cast<steady_clock::duration>(timestamps.device)});
     frame->setTimestamp(time_point<steady_clock, steady_clock::duration>{duration_cast<steady_clock::duration>(timestamps.host)});
