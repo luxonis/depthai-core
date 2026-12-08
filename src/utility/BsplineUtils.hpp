@@ -8,13 +8,10 @@
 namespace dai {
 namespace utility {
 
-void validateBspline(const BsplineCameraCalibration& lens);
+void validateBspline(const BsplineCameraCalibration& correction);
 
-std::array<double, 2> projectBspline(const BsplineCameraCalibration& lens, const std::array<double, 3>& ray);
-
-std::array<double, 3> unprojectBspline(const BsplineCameraCalibration& lens, const std::array<double, 2>& pixel);
-
-BsplineCameraCalibration scaleBspline(const BsplineCameraCalibration& lens, int width, int height, std::array<double, 2> scale, std::array<double, 2> offset);
+/// Raw pixel of a pixel the OpenCV model projected, in an image with intrinsics fx, fy, cx, cy
+std::array<double, 2> correctBspline(const BsplineCameraCalibration& correction, const std::array<double, 4>& intrinsics, const std::array<double, 2>& pixel);
 
 }  // namespace utility
 }  // namespace dai

@@ -1158,7 +1158,7 @@ if(NOT WIN32)
     dai_set_test_labels(bspline_calibration_store_test onhost ci nowindows)
 endif()
 
-# B-spline rectification: a spline fitted to pinhole cameras must give the same synthetic depth as OPENCV.
+# B-spline rectification: the correction on top of OpenCV must undo a known raw-image shift that OPENCV keeps.
 dai_add_test(stereo_depth_bspline_test src/ondevice_tests/stereo_depth_bspline_test.cpp)
 dai_set_test_labels(stereo_depth_bspline_test ondevice rvc2_all rvc4 ci)
 

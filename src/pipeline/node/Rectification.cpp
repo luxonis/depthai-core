@@ -78,37 +78,17 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1,
     return std::make_pair(cv_R1, cv_R2);
 }
 
-void bsplineRectifyMap(const BsplineCameraCalibration& lens, const cv::Mat& rotation, const cv::Mat& targetK, cv::Size size, cv::Mat& mapX, cv::Mat& mapY) {
-    cv::Mat rotation64, targetK64;
-    rotation.convertTo(rotation64, CV_64F);
-    targetK.convertTo(targetK64, CV_64F);
-    const cv::Matx33d rectifiedToRaw = cv::Matx33d(cv::Mat((targetK64 * rotation64).inv()));
-    mapX.create(size, CV_32FC1);
-    mapY.create(size, CV_32FC1);
-    for(int y = 0; y < size.height; ++y) {
-        for(int x = 0; x < size.width; ++x) {
-            const cv::Vec3d ray = rectifiedToRaw * cv::Vec3d(x, y, 1);
-            const auto pixel = ray[2] > 0 ? utility::projectBspline(lens, {{ray[0], ray[1], ray[2]}}) : std::array<double, 2>{{-1, -1}};
-            mapX.at<float>(y, x) = static_cast<float>(pixel[0]);
-            mapY.at<float>(y, x) = static_cast<float>(pixel[1]);
-        }
-    }
-}
-
-std::optional<BsplineCameraCalibration> inputLens(const CalibrationHandler& calibration, const ImgFrame& frame) {
+std::optional<BsplineCameraCalibration> inputCorrection(const CalibrationHandler& calibration, const ImgFrame& frame) {
     const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
     if(!calibration.getBsplineCameraCalibration(socket)) {
-        throw std::runtime_error("BSPLINE rectification selected but camera " + std::to_string(static_cast<int>(socket)) + " has no B-spline lens model");
+        throw std::runtime_error("BSPLINE rectification selected but camera " + std::to_string(static_cast<int>(socket)) + " has no B-spline correction");
     }
-    return utility::rawImageBspline(calibration,
-                                    socket,
-                                    frame.transformation.getIntrinsicMatrix(),
-                                    frame.transformation.getDistortionCoefficients(),
-                                    static_cast<int>(frame.getWidth()),
-                                    static_cast<int>(frame.getHeight()));
+    auto correction = utility::rawImageBspline(calibration, socket, frame.transformation.getDistortionCoefficients());
+    if(correction) utility::validateBspline(*correction);
+    return correction;
 }
 
-void rectifyMap(const std::optional<BsplineCameraCalibration>& lens,
+void rectifyMap(const std::optional<BsplineCameraCalibration>& correction,
                 const cv::Mat& cameraMatrix,
                 const cv::Mat& distortion,
                 const cv::Mat& rotation,
@@ -116,10 +96,17 @@ void rectifyMap(const std::optional<BsplineCameraCalibration>& lens,
                 cv::Size size,
                 cv::Mat& mapX,
                 cv::Mat& mapY) {
-    if(lens) {
-        bsplineRectifyMap(*lens, rotation, targetK, size, mapX, mapY);
-    } else {
-        cv::initUndistortRectifyMap(cameraMatrix, distortion, rotation, targetK, size, CV_32FC1, mapX, mapY);
+    cv::initUndistortRectifyMap(cameraMatrix, distortion, rotation, targetK, size, CV_32FC1, mapX, mapY);
+    if(!correction) return;
+    cv::Mat k;
+    cameraMatrix.convertTo(k, CV_64F);
+    const std::array<double, 4> intrinsics{{k.at<double>(0, 0), k.at<double>(1, 1), k.at<double>(0, 2), k.at<double>(1, 2)}};
+    for(int y = 0; y < size.height; ++y) {
+        for(int x = 0; x < size.width; ++x) {
+            const auto raw = utility::correctBspline(*correction, intrinsics, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
+            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
+        }
     }
 }
 
@@ -264,13 +251,13 @@ void Rectification::run() {
             output1Extrinsics.rotationMatrix = applyRectificationMatrix(output1Extrinsics, cv_R1);
             output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, cv_R2);
 
-            std::optional<BsplineCameraCalibration> lens1, lens2;
+            std::optional<BsplineCameraCalibration> correction1, correction2;
             if(properties.enableRectification && properties.rectificationModel == RectificationModel::BSPLINE) {
                 const auto calibration = getParentPipeline().getCalibrationData();
-                lens1 = inputLens(calibration, *input1Frame);
-                lens2 = inputLens(calibration, *input2Frame);
+                correction1 = inputCorrection(calibration, *input1Frame);
+                correction2 = inputCorrection(calibration, *input2Frame);
             }
-            rectifyMap(lens1,
+            rectifyMap(correction1,
                        cv_M1,
                        cv_d1,
                        cv_R1,
@@ -278,7 +265,7 @@ void Rectification::run() {
                        cv::Size(output1FrameWidth, output1FrameHeight),
                        cv_rectificationMap1X,
                        cv_rectificationMap1Y);
-            rectifyMap(lens2,
+            rectifyMap(correction2,
                        cv_M2,
                        cv_d2,
                        cv_R2,

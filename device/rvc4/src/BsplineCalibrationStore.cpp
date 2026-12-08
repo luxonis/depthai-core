@@ -15,7 +15,7 @@
 namespace dai {
 namespace {
 
-constexpr int FORMAT_VERSION = 3;
+constexpr int FORMAT_VERSION = 4;
 constexpr size_t MAX_FILE_SIZE = 1024 * 1024;
 
 void syncDirectory(const std::filesystem::path& directory) {

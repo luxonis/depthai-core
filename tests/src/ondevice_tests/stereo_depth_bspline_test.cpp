@@ -1,11 +1,13 @@
 /**
  * B-spline rectification on device (RVC2 and RVC4).
  *
- * The synthetic cameras are pinhole (f = 800 px, 1280x800, 7.5 cm baseline). Each gets a 20x12 B-spline lens model fitted
- * to the same pinhole projection, so rectifying with BSPLINE must give the same depth as OPENCV. Both runs render textured
- * squares at known disparities and check depth, position and size of each square. With a native scale of 2 the
- * calibration and lens models are 2560x1600 and the 1280x800 frames are a downscaled input. The calibration exists only
- * in the pipeline: nothing is written to the device. Run with the Catch2 filter [bspline] on an RVC2 or RVC4 device.
+ * The synthetic cameras are pinhole (f = 800 px, 1280x800, 7.5 cm baseline) with an OpenCV model of zero distortion.
+ * The raw left image is shifted 4 px right and the raw right image 2 px left of what that OpenCV model predicts, and
+ * each camera's B-spline correction holds exactly that shift. BSPLINE rectification must undo it and give the true
+ * depth of textured squares at known disparities; OPENCV must not. With a native scale of 2 the calibration is
+ * 2560x1600 and the 1280x800 frames are a downscaled input, so the correction must follow the frame's intrinsics. The
+ * calibration exists only in the pipeline: nothing is written to the device. Run with the Catch2 filter [bspline] on an
+ * RVC2 or RVC4 device.
  */
 #include <algorithm>
 #include <array>
@@ -15,24 +17,20 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <opencv2/core.hpp>
 #include <vector>
 
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
-#include "utility/BsplineUtils.hpp"
 
 namespace {
 constexpr int WIDTH = 1280;
 constexpr int HEIGHT = 800;
 constexpr double FOCAL = 800.0;
 constexpr float BASELINE_CM = 7.5f;
-constexpr int NX = 20, NY = 12;
-constexpr double FOV_X_DEG = 106.0;
 constexpr int BACKGROUND_DISPARITY = 8;
-constexpr double PI = 3.14159265358979323846;
+constexpr int LEFT_SHIFT = 4, RIGHT_SHIFT = -2;
 
 struct Square {
     int x, y, side, disparity;
@@ -57,46 +55,19 @@ dai::CalibrationHandler pinholeCalibration(int scale) {
     return result;
 }
 
-/** Least-squares spline whose projection equals the pinhole camera: linear in the control points for a fixed core. */
-dai::BsplineCameraCalibration pinholeSpline(int scale = 1) {
-    const double density = (NX - 3) / (4 * std::tan(FOV_X_DEG * PI / 720));
-    cv::Mat normal = cv::Mat::eye(NX * NY, NX * NY, CV_64F) * 1e-6, rhsX = cv::Mat::zeros(NX * NY, 1, CV_64F), rhsY = rhsX.clone();
-    for(int py = 0; py < HEIGHT; py += 10) {
-        for(int px = 0; px < WIDTH; px += 10) {
-            const double x = (px - WIDTH / 2.0) / FOCAL, y = (py - HEIGHT / 2.0) / FOCAL, norm = std::sqrt(x * x + y * y + 1);
-            const double ux = 2 * x / (norm + 1), uy = 2 * y / (norm + 1);
-            const double ix = ux * density + (NX - 1) / 2.0, iy = uy * density + (NY - 1) / 2.0;
-            const int x0 = static_cast<int>(std::clamp(ix, 1.0, NX - 3.0)), y0 = static_cast<int>(std::clamp(iy, 1.0, NY - 3.0));
-            auto basis = [](double t) {
-                return std::array<double, 4>{
-                    {(1 - 3 * t + 3 * t * t - t * t * t) / 6, (4 - 6 * t * t + 3 * t * t * t) / 6, (1 + 3 * t + 3 * t * t - 3 * t * t * t) / 6, t * t * t / 6}};
-            };
-            const auto bx = basis(ix - x0), by = basis(iy - y0);
-            std::array<std::pair<int, double>, 16> row;
-            for(int j = 0; j < 4; ++j)
-                for(int i = 0; i < 4; ++i) row[j * 4 + i] = {(y0 - 1 + j) * NX + x0 - 1 + i, by[j] * bx[i]};
-            for(const auto& [a, wa] : row) {
-                for(const auto& [b, wb] : row) normal.at<double>(a, b) += wa * wb;
-                rhsX.at<double>(a) += wa * (x - ux);
-                rhsY.at<double>(a) += wa * (y - uy);
-            }
-        }
+/** Correction that moves every pixel the OpenCV model predicts by shift pixels to the right (at the 1280x800 frames) */
+dai::BsplineCameraCalibration shiftCorrection(int shift, int scale) {
+    dai::BsplineCameraCalibration correction;
+    correction.width = WIDTH * scale;
+    correction.height = HEIGHT * scale;
+    correction.nx = 8;
+    correction.ny = 6;
+    correction.gridBounds = {-WIDTH / 2 / FOCAL, -HEIGHT / 2 / FOCAL, WIDTH / 2 / FOCAL, HEIGHT / 2 / FOCAL};
+    for(int i = 0; i < correction.nx * correction.ny; ++i) {
+        correction.controlPoints.push_back(shift / FOCAL);
+        correction.controlPoints.push_back(0);
     }
-    cv::Mat dx, dy;
-    cv::solve(normal, rhsX, dx, cv::DECOMP_CHOLESKY);
-    cv::solve(normal, rhsY, dy, cv::DECOMP_CHOLESKY);
-    dai::BsplineCameraCalibration spline;
-    spline.width = WIDTH * scale;
-    spline.height = HEIGHT * scale;
-    spline.nx = NX;
-    spline.ny = NY;
-    spline.fovXDegrees = FOV_X_DEG;
-    spline.intrinsics = {FOCAL * scale, FOCAL * scale, WIDTH * scale / 2.0, HEIGHT * scale / 2.0};
-    for(int i = 0; i < NX * NY; ++i) {
-        spline.controlPoints.push_back(dx.at<double>(i));
-        spline.controlPoints.push_back(dy.at<double>(i));
-    }
-    return spline;
+    return correction;
 }
 
 /** Textured background at a fixed disparity, with textured squares in front of it. */
@@ -121,6 +92,14 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
+/** The raw image of a camera whose pixels sit shift pixels right of where the OpenCV model predicts */
+std::vector<std::uint8_t> shifted(const std::vector<std::uint8_t>& image, int shift) {
+    std::vector<std::uint8_t> raw(image.size());
+    for(int y = 0; y < HEIGHT; ++y)
+        for(int x = 0; x < WIDTH; ++x) raw[y * WIDTH + x] = image[y * WIDTH + std::clamp(x - shift, 0, WIDTH - 1)];
+    return raw;
+}
+
 std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::vector<std::uint8_t>& pixels) {
     auto result = std::make_shared<dai::ImgFrame>();
     result->setType(dai::ImgFrame::Type::GRAY8);
@@ -139,12 +118,13 @@ std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::v
     return result;
 }
 
-/** Depth of at least 80 % of each square's interior within 5 %, aligned to the right camera. */
-void checkSquares(const dai::ImgFrame& depth) {
+/** Smallest share of a square's interior whose depth is within 5 %, aligned to the right camera */
+double squareMatch(const dai::ImgFrame& depth) {
     REQUIRE(depth.getType() == dai::ImgFrame::Type::RAW16);
     REQUIRE(depth.getWidth() == static_cast<unsigned>(WIDTH));
     REQUIRE(depth.getHeight() == static_cast<unsigned>(HEIGHT));
     const auto& bytes = depth.getData();
+    double worst = 1;
     for(const auto& square : SQUARES) {
         CAPTURE(square.x, square.y, square.disparity);
         const float expected = FOCAL * BASELINE_CM * 10 / square.disparity;
@@ -158,18 +138,18 @@ void checkSquares(const dai::ImgFrame& depth) {
                 if(std::abs(value - expected) < expected * 0.05f) ++correct;
             }
         }
-        CAPTURE(interior, correct, expected);
-        REQUIRE(correct >= interior * 0.80);  // RVC2 matches ~85 % of the near square, with OPENCV too
+        worst = std::min(worst, double(correct) / interior);
     }
+    return worst;
 }
 
 /** Depth of the synthetic pair, or nullptr if the device gives none. */
-std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::RectificationModel model, bool withLensModels = true, int nativeScale = 1) {
+std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::RectificationModel model, bool withCorrections = true, int nativeScale = 1) {
     dai::Pipeline pipeline;
     auto calibration = pinholeCalibration(nativeScale);
-    if(withLensModels) {
-        for(const auto socket : {dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C})
-            calibration.setBsplineCameraCalibration(socket, pinholeSpline(nativeScale));
+    if(withCorrections) {
+        calibration.setBsplineCameraCalibration(dai::CameraBoardSocket::CAM_B, shiftCorrection(LEFT_SHIFT, nativeScale));
+        calibration.setBsplineCameraCalibration(dai::CameraBoardSocket::CAM_C, shiftCorrection(RIGHT_SHIFT, nativeScale));
     }
     pipeline.setCalibrationData(calibration);  // pipeline-local only, never the device's storage
 
@@ -187,42 +167,30 @@ std::shared_ptr<dai::ImgFrame> runStereo(dai::StereoDepthProperties::Rectificati
     try {
         pipeline.start();
         const auto images = stereoImages();
-        leftQueue->send(frame(dai::CameraBoardSocket::CAM_B, images[0]));
-        rightQueue->send(frame(dai::CameraBoardSocket::CAM_C, images[1]));
+        leftQueue->send(frame(dai::CameraBoardSocket::CAM_B, shifted(images[0], LEFT_SHIFT)));
+        rightQueue->send(frame(dai::CameraBoardSocket::CAM_C, shifted(images[1], RIGHT_SHIFT)));
         bool timedOut = false;
         depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
     } catch(const std::exception&) {
-        if(withLensModels) throw;
+        if(withCorrections) throw;
     }
     pipeline.stop();
     return depth;
 }
 }  // namespace
 
-TEST_CASE("The pinhole-equivalent spline reproduces the pinhole projection", "[bspline]") {
-    const auto spline = pinholeSpline();
-    dai::utility::validateBspline(spline);
-    double worst = 0;
-    for(int py = 0; py < HEIGHT; py += 7) {
-        for(int px = 0; px < WIDTH; px += 7) {
-            const auto p = dai::utility::projectBspline(spline, {(px - WIDTH / 2.0) / FOCAL, (py - HEIGHT / 2.0) / FOCAL, 1.0});
-            worst = std::max(worst, std::hypot(p[0] - px, p[1] - py));
-        }
-    }
-    CAPTURE(worst);
-    REQUIRE(worst < 0.15);  // ~0.09 px at the image corners; a wrong basis or knot index is off by whole pixels
-}
-
-TEST_CASE("StereoDepth gives the same synthetic depth with OPENCV and BSPLINE rectification, also for a scaled input", "[bspline]") {
+TEST_CASE("StereoDepth with BSPLINE undoes the B-spline correction on top of OpenCV, also for a scaled input", "[bspline]") {
     using Model = dai::StereoDepthProperties::RectificationModel;
-    const auto model = GENERATE(Model::OPENCV, Model::BSPLINE);
     const int nativeScale = GENERATE(1, 2);
-    CAPTURE(static_cast<int>(model), nativeScale);
-    const auto depth = runStereo(model, true, nativeScale);
-    REQUIRE(depth != nullptr);
-    checkSquares(*depth);
+    CAPTURE(nativeScale);
+    const auto corrected = runStereo(Model::BSPLINE, true, nativeScale);
+    REQUIRE(corrected != nullptr);
+    CHECK(squareMatch(*corrected) >= 0.80);  // RVC2 matches ~85 % of the near square on an exact pair
+    const auto opencvOnly = runStereo(Model::OPENCV, true, nativeScale);
+    REQUIRE(opencvOnly != nullptr);
+    CHECK(squareMatch(*opencvOnly) < 0.5);  // 6 px of extra disparity puts the depth 16-27 % off
 }
 
-TEST_CASE("BSPLINE without lens models gives no depth instead of falling back to OPENCV", "[bspline]") {
+TEST_CASE("BSPLINE without corrections gives no depth instead of falling back to OPENCV", "[bspline]") {
     REQUIRE(runStereo(dai::StereoDepthProperties::RectificationModel::BSPLINE, false) == nullptr);
 }

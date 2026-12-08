@@ -10,6 +10,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
+#include "opencv2/calib3d.hpp"
 #include "utility/BsplineUtils.hpp"
 
 namespace {
@@ -19,16 +20,21 @@ constexpr float FOCAL = 800;
 const std::vector<float> DISTORTION = {-0.05f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 constexpr std::array<dai::CameraBoardSocket, 2> SOCKETS = {{dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}};
 
-dai::BsplineCameraCalibration distortedLens() {
-    dai::BsplineCameraCalibration lens;
-    lens.width = WIDTH;
-    lens.height = HEIGHT;
-    lens.nx = 20;
-    lens.ny = 12;
-    lens.fovXDegrees = 106;
-    lens.intrinsics = {760., 765., 650., 395.};
-    for(int i = 0; i < 2 * lens.nx * lens.ny; ++i) lens.controlPoints.push_back(0.03 * std::sin(0.7 * i + 0.3));
-    return lens;
+/** Smooth correction of up to ~8 px: where the raw pixel sits relative to the OpenCV model */
+dai::BsplineCameraCalibration smoothCorrection() {
+    dai::BsplineCameraCalibration c;
+    c.width = WIDTH;
+    c.height = HEIGHT;
+    c.nx = 14;
+    c.ny = 10;
+    c.gridBounds = {-0.85, -0.55, 0.85, 0.55};
+    for(int j = 0; j < c.ny; ++j) {
+        for(int i = 0; i < c.nx; ++i) {
+            c.controlPoints.push_back(0.01 * std::sin(0.6 * i) * std::cos(0.5 * j));
+            c.controlPoints.push_back(0.008 * std::cos(0.4 * i + 0.3 * j));
+        }
+    }
+    return c;
 }
 
 dai::CalibrationHandler calibration() {
@@ -37,7 +43,7 @@ dai::CalibrationHandler calibration() {
     for(const auto socket : SOCKETS) {
         result.setCameraIntrinsics(socket, {{FOCAL, 0, WIDTH / 2.0f}, {0, FOCAL, HEIGHT / 2.0f}, {0, 0, 1}}, WIDTH, HEIGHT);
         result.setDistortionCoefficients(socket, DISTORTION);
-        result.setBsplineCameraCalibration(socket, distortedLens());
+        result.setBsplineCameraCalibration(socket, smoothCorrection());
     }
     result.setCameraExtrinsics(SOCKETS[0], SOCKETS[1], identity, {-7.5f, 0, 0}, {-7.5f, 0, 0});
     return result;
@@ -51,12 +57,21 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     const int width = WIDTH / scale, height = HEIGHT / scale;
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
-    const auto lens = *calib.getBsplineCameraCalibration(socket, k, width, height);
+    const auto correction = *calib.getBsplineCameraCalibration(socket);
+    const std::array<double, 4> intrinsics{{f, f, width / 2.0, height / 2.0}};
+    const cv::Matx33d cameraMatrix(f, 0, width / 2.0, 0, f, height / 2.0, 0, 0, 1);
     std::vector<std::uint8_t> pixels(width * height);
     for(int y = 0; y < height; ++y) {
         for(int x = 0; x < width; ++x) {
-            const auto ray = dai::utility::unprojectBspline(lens, {{double(x), double(y)}});
-            const double rx = f * ray[0] / ray[2] + width / 2.0, ry = f * ray[1] / ray[2] + height / 2.0;
+            // OpenCV pixel p whose corrected pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
+            std::array<double, 2> p{{double(x), double(y)}};
+            for(int i = 0; i < 20; ++i) {
+                const auto raw = dai::utility::correctBspline(correction, intrinsics, p);
+                p = {{p[0] + x - raw[0], p[1] + y - raw[1]}};
+            }
+            std::vector<cv::Point2d> distorted{{p[0], p[1]}}, ideal;
+            cv::undistortPoints(distorted, ideal, cameraMatrix, DISTORTION);
+            const double rx = f * ideal[0].x + width / 2.0, ry = f * ideal[0].y + height / 2.0;
             pixels[y * width + x] = static_cast<std::uint8_t>(std::lround(pattern(rx * scale, ry * scale)));
         }
     }
@@ -113,13 +128,13 @@ double rectifiedError(dai::RectificationModel model, int scale, bool raw = true)
 }
 }  // namespace
 
-TEST_CASE("Rectification with BSPLINE removes the B-spline lens distortion, also for a scaled input") {
+TEST_CASE("Rectification with BSPLINE removes the OpenCV distortion and the B-spline correction, also for a scaled input") {
     const int scale = GENERATE(1, 2);
     CAPTURE(scale);
     CHECK(rectifiedError(dai::RectificationModel::BSPLINE, scale) < 2.0);
     CHECK(rectifiedError(dai::RectificationModel::OPENCV, scale) > 10.0);
 }
 
-TEST_CASE("Rectification with BSPLINE does not apply the lens model to undistorted frames") {
+TEST_CASE("Rectification with BSPLINE does not apply the correction to undistorted frames") {
     CHECK(rectifiedError(dai::RectificationModel::BSPLINE, 1, false) == Catch::Approx(rectifiedError(dai::RectificationModel::OPENCV, 1, false)));
 }

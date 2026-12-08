@@ -15,7 +15,7 @@ monoLeftOut.link(stereo.left)
 monoRightOut.link(stereo.right)
 
 stereo.setRectification(True)
-# Needs B-spline lens models of both cameras in the device calibration
+# Needs a B-spline correction (on top of the OpenCV model) of both cameras in the device calibration
 stereo.setRectificationModel(dai.node.StereoDepth.RectificationModel.BSPLINE)
 
 depthQueue = stereo.depth.createOutputQueue()

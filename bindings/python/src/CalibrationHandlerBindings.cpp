@@ -64,38 +64,20 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("calibration"),
              DOC(dai, CalibrationHandler, setBsplineCameraCalibration))
         .def("setBsplineCameraCalibration",
-             py::overload_cast<CameraBoardSocket, const std::array<double, 4>&, const std::vector<double>&, int, int, double, int, int>(
+             py::overload_cast<CameraBoardSocket, const std::array<double, 4>&, const std::vector<double>&, int, int, int, int>(
                  &CalibrationHandler::setBsplineCameraCalibration),
              py::arg("cameraId"),
-             py::arg("intrinsics"),
+             py::arg("gridBounds"),
              py::arg("controlPoints"),
              py::arg("nx"),
              py::arg("ny"),
-             py::arg("fovXDegrees"),
              py::arg("width"),
              py::arg("height"),
              DOC(dai, CalibrationHandler, setBsplineCameraCalibration, 2))
         .def("getBsplineCameraCalibration",
-             py::overload_cast<CameraBoardSocket>(&CalibrationHandler::getBsplineCameraCalibration, py::const_),
+             &CalibrationHandler::getBsplineCameraCalibration,
              py::arg("cameraId"),
              DOC(dai, CalibrationHandler, getBsplineCameraCalibration))
-        .def("getBsplineCameraCalibration",
-             py::overload_cast<CameraBoardSocket, int, int, Point2f, Point2f, bool>(&CalibrationHandler::getBsplineCameraCalibration, py::const_),
-             py::arg("cameraId"),
-             py::arg("resizeWidth"),
-             py::arg("resizeHeight"),
-             py::arg("topLeftPixelId") = Point2f(),
-             py::arg("bottomRightPixelId") = Point2f(),
-             py::arg("keepAspectRatio") = true,
-             DOC(dai, CalibrationHandler, getBsplineCameraCalibration, 2))
-        .def("getBsplineCameraCalibration",
-             py::overload_cast<CameraBoardSocket, const std::array<std::array<float, 3>, 3>&, int, int>(&CalibrationHandler::getBsplineCameraCalibration,
-                                                                                                        py::const_),
-             py::arg("cameraId"),
-             py::arg("intrinsics"),
-             py::arg("width"),
-             py::arg("height"),
-             DOC(dai, CalibrationHandler, getBsplineCameraCalibration, 3))
         .def("clearBsplineCameraCalibration",
              &CalibrationHandler::clearBsplineCameraCalibration,
              py::arg("cameraId"),

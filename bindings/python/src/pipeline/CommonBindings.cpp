@@ -722,28 +722,15 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("height", &BsplineCameraCalibration::height)
         .def_readwrite("nx", &BsplineCameraCalibration::nx, DOC(dai, BsplineCameraCalibration, nx))
         .def_readwrite("ny", &BsplineCameraCalibration::ny, DOC(dai, BsplineCameraCalibration, ny))
-        .def_readwrite("fovXDegrees", &BsplineCameraCalibration::fovXDegrees, DOC(dai, BsplineCameraCalibration, fovXDegrees))
-        .def_readwrite("intrinsics", &BsplineCameraCalibration::intrinsics, DOC(dai, BsplineCameraCalibration, intrinsics))
+        .def_readwrite("gridBounds", &BsplineCameraCalibration::gridBounds, DOC(dai, BsplineCameraCalibration, gridBounds))
         .def_readwrite("controlPoints", &BsplineCameraCalibration::controlPoints, DOC(dai, BsplineCameraCalibration, controlPoints));
     auto utility = m.def_submodule("utility", "Utility functions");
-    utility.def("projectPointsBspline",
-                &dai::utility::projectPointsBspline,
-                py::arg("points"),
-                py::arg("intrinsics"),
-                py::arg("controlPoints"),
-                py::arg("nx"),
-                py::arg("ny"),
-                py::arg("fovXDegrees"),
-                DOC(dai, utility, projectPointsBspline));
-    utility.def("unprojectPointsBspline",
-                &dai::utility::unprojectPointsBspline,
+    utility.def("correctPointsBspline",
+                &dai::utility::correctPointsBspline,
                 py::arg("pixels"),
                 py::arg("intrinsics"),
-                py::arg("controlPoints"),
-                py::arg("nx"),
-                py::arg("ny"),
-                py::arg("fovXDegrees"),
-                DOC(dai, utility, unprojectPointsBspline));
+                py::arg("correction"),
+                DOC(dai, utility, correctPointsBspline));
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)
         .def_readwrite("boardCustom", &EepromData::boardCustom)
