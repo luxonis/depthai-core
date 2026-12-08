@@ -1247,6 +1247,10 @@ class DeviceBase {
      * Sets external frame sync role for the device.
      * The device applies the role during this call. Without a call, the device applies AUTO_DETECT when the pipeline starts.
      * The next pipeline start keeps the role of this call.
+     * The host keeps the latest MASTER, SLAVE, or ISOLATED role that this call set successfully.
+     * AUTO_DETECT clears the kept role, and a failed call leaves it unchanged.
+     * After an automatic reconnection, the host sets the kept role again before the pipeline starts again.
+     * If the device refuses it, that reconnection attempt fails.
      * With AUTO_DETECT, a start with no call since the previous start checks the M8 connector state and the FSYNC pin again.
      * When the M8 connector is connected, AUTO_DETECT resolves to SLAVE.
      * A SLAVE waits up to 20 s at the pipeline start for the signal of a running MASTER on the other end of the cable, and the start fails without it.
@@ -1275,7 +1279,7 @@ class DeviceBase {
      * Before a role is applied, returns the role that AUTO_DETECT would choose from the M8 connector state, MASTER or SLAVE, without checking the FSYNC pin.
      * To get the applied role before the pipeline starts, call setExternalFrameSyncRole() first.
      * The next pipeline start keeps that role, so the role is final after setExternalFrameSyncRole() or after the start.
-     * Every pipeline start keeps a MASTER, SLAVE, or ISOLATED role that was set.
+     * Every pipeline start keeps a MASTER, SLAVE, or ISOLATED role that was set, including the start after an automatic reconnection.
      * With AUTO_DETECT and no setExternalFrameSyncRole() call since the previous start, the pipeline start decides the role again.
      * A change of the M8 connector state or the FSYNC pin before that start can then change the role.
      * @returns External frame sync role
