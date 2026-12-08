@@ -87,25 +87,25 @@ class ThermalConfig : public Buffer {
      * Ambient factors that affect the temperature measurement of a Thermal sensor.
      */
     struct ThermalAmbientParams {
-        /// Distance to the measured object. unit:cnt(128cnt=1m), range:0-25600(0-200m)
+        /// Distance to the measured object. unit:cnt(128cnt=1m), range:0-25600(0-200m). RVC2 only.
         std::optional<uint16_t> distance;
 
-        /// Reflection temperature. unit:K, range:230-500(high gain), 230-900(low gain)
+        /// Reflection temperature. unit:K, range:230-500(high gain), 230-900(low gain). RVC2 only.
         std::optional<uint16_t> reflectionTemperature;
 
-        /// Atmospheric temperature. unit:K, range:230-500(high gain), 230-900(low gain)
+        /// Atmospheric temperature. unit:K, range:230-500(high gain), 230-900(low gain). RVC2 only.
         std::optional<uint16_t> atmosphericTemperature;
 
         /// Emissivity. unit:1/128, range:1-128(0.01-1). RVC4 sets 127 and 128 as 0.99.
         std::optional<uint8_t> targetEmissivity;
 
-        /// Atmospheric transmittance. unit:1/128, range:1-128(0.01-1)
+        /// Atmospheric transmittance. unit:1/128, range:1-128(0.01-1). RVC2 only.
         std::optional<uint8_t> atmosphericTransmittance;
 
-        /// Gain mode, low or high.
+        /// Gain mode, low or high. RVC2 only.
         std::optional<ThermalGainMode> gainMode;
 
-        /// Constant added to every pixel of the temperature output, in degrees Celsius.
+        /// Constant added to every pixel of the temperature output, in degrees Celsius. RVC4 only.
         std::optional<float> temperatureOffset;
         DEPTHAI_SERIALIZE_DECL(ThermalAmbientParams,
                                distance,
@@ -118,37 +118,40 @@ class ThermalConfig : public Buffer {
     };
 
     struct ThermalFFCParams {
-        /// Auto Flat-Field-Correction. Controls wheather the shutter is controlled by the sensor module automatically or not.
+        /// Auto Flat-Field-Correction. Controls whether the shutter is controlled by the sensor module automatically or not.
         std::optional<bool> autoFFC;
 
-        /// Minimum FFC interval when auto FFC is enabled.
+        /// Minimum FFC interval when auto FFC is enabled. RVC2 only.
         /// The time interval between two FFC should not be less than this value.
         std::optional<uint16_t> minFFCInterval;
 
-        /// Maximum FFC interval when auto FFC is enabled.
+        /// Maximum FFC interval when auto FFC is enabled. RVC2 only.
         /// The time interval between two FFC should not be more than this value.
         std::optional<uint16_t> maxFFCInterval;
 
-        /// Auto FFC trigger threshold.
+        /// Auto FFC trigger threshold. RVC2 only.
         /// The condition for triggering the auto FFC is that the change of Vtemp value exceeds a certain threshold, which is called the Auto FFC trigger
         /// threshold.
         std::optional<uint16_t> autoFFCTempThreshold;
 
         /// The shutter blade may open/close abnormally during strong mechanical shock (such as fall), and a monitoring process is designed in the firmware to
-        /// correct the abnormal shutter switch in time. Turn on or off the fall protect mechanism.
+        /// correct the abnormal shutter switch in time. Turn on or off the fall protect mechanism. RVC2 only.
         std::optional<bool> fallProtection;
 
         /// Frequent FFC will cause shutter heating, resulting in abnormal FFC effect and abnormal temperature measurement.
-        /// Regardless of which mechanism triggers FFC, the minimum trigger interval must be limited.
+        /// Regardless of which mechanism triggers FFC, the minimum trigger interval must be limited. RVC2 only.
         std::optional<uint16_t> minShutterInterval;
 
-        /// Set this to True/False to close/open the shutter when autoFFC is disabled.
+        /// Set this to True/False to close/open the shutter when autoFFC is disabled. RVC2 only.
         std::optional<bool> closeManualShutter;
 
+        /// Anti-fall protection threshold in high gain mode. RVC2 only.
         std::optional<uint16_t> antiFallProtectionThresholdHighGainMode;
+
+        /// Anti-fall protection threshold in low gain mode. RVC2 only.
         std::optional<uint16_t> antiFallProtectionThresholdLowGainMode;
 
-        /// Set to true to run one Flat-Field-Correction (shutter cycle) as soon as possible, with or without autoFFC.
+        /// Set to true to run one Flat-Field-Correction (shutter cycle) as soon as possible, with or without autoFFC. RVC4 only.
         /// A command, not a setting: send it to inputConfig in a ThermalConfig of its own. initialConfig refuses it.
         std::optional<bool> triggerFFC;
 
@@ -166,31 +169,31 @@ class ThermalConfig : public Buffer {
     };
 
     struct ThermalImageParams {
-        /// 0-3. Time noise filter level. Filters out the noise that appears over time.
+        /// 0-3. Time noise filter level. Filters out the noise that appears over time. RVC2 only.
         std::optional<uint8_t> timeNoiseFilterLevel;
 
-        /// 0-3. Spatial noise filter level.
+        /// 0-3. Spatial noise filter level. RVC2 only.
         std::optional<uint8_t> spatialNoiseFilterLevel;
 
-        /// 0-4 Digital etail enhance level. The Seek SDK only has its sharpen filter: on for any level above 0.
+        /// 0-4. Digital detail enhance level. RVC4 has only the Seek SDK's sharpen filter: on for any level above 0.
         std::optional<uint8_t> digitalDetailEnhanceLevel;
 
-        /// Image brightness level, 0-255.
+        /// Image brightness level, 0-255. RVC2 only.
         std::optional<uint8_t> brightnessLevel;
 
-        /// Image contrast level, 0-255.
+        /// Image contrast level, 0-255. RVC2 only.
         std::optional<uint8_t> contrastLevel;
 
         /// Orientation of the image. Computed on the sensor.
         std::optional<ThermalImageOrientation> orientation;
 
-        /// Color palette of the color output. WHITE_HOT (grayscale) at start.
+        /// Color palette of the color output. WHITE_HOT (grayscale) at start. RVC4 only.
         std::optional<ThermalColorPalette> colorPalette;
 
-        /// Gradient correction filter. It corrects image gradients on flat scenes.
+        /// Gradient correction filter. It corrects image gradients on flat scenes. RVC4 only.
         std::optional<bool> gradientCorrection;
 
-        /// Image processing pipeline.
+        /// Image processing pipeline. RVC4 only.
         std::optional<ThermalPipelineMode> pipelineMode;
         DEPTHAI_SERIALIZE_DECL(ThermalImageParams,
                                timeNoiseFilterLevel,
@@ -235,7 +238,7 @@ class ThermalConfig : public Buffer {
         /// 0-0.49. Share of the histogram ignored at the hot end.
         std::optional<float> trimRight;
 
-        /// Build the histogram from roi only.
+        /// Build the histogram from roi only. Setting roi does nothing until roiEnable is true.
         std::optional<bool> roiEnable;
 
         /// Histogram region of interest, in pixels or normalized to the output size; clipped to the output.
@@ -255,7 +258,7 @@ class ThermalConfig : public Buffer {
     };
 
     /**
-     * Automatic gain control: how temperatures are mapped to the color output.
+     * Automatic gain control: how temperatures are mapped to the color output. RVC4 only.
      */
     struct ThermalAGCParams {
         /// AGC mode.
@@ -277,7 +280,7 @@ class ThermalConfig : public Buffer {
 
     /**
      * Flat scene correction: corrects the non-uniformity that a window or a housing in front of the sensor adds. It is
-     * recorded once from a uniform scene and stored on the device; it is loaded at every pipeline start from then on.
+     * recorded once from a uniform scene and stored on the device; it is loaded at every pipeline start from then on. RVC4 only.
      */
     struct ThermalFSCParams {
         /// Applies the loaded flat scene correction.
@@ -299,10 +302,10 @@ class ThermalConfig : public Buffer {
     /// Image signal processing parameters on the sensor.
     ThermalImageParams imageParams;
 
-    /// Automatic gain control of the color output.
+    /// Automatic gain control of the color output. RVC4 only.
     ThermalAGCParams agcParams;
 
-    /// Flat scene correction.
+    /// Flat scene correction. RVC4 only.
     ThermalFSCParams fscParams;
 
     /**

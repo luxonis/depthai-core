@@ -27,7 +27,7 @@ struct ThermalProperties : PropertiesSerializable<Properties, ThermalProperties>
     CameraBoardSocket boardSocket = CameraBoardSocket::AUTO;
 
     /**
-     * Camera sensor FPS
+     * Camera sensor FPS. RVC2 only: the Seek Eagle on RVC4 runs at its own frame rate.
      */
     float fps = 25.0;
 

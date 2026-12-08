@@ -47,12 +47,13 @@ class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
     Output color{*this, {"color", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Outputs RAW16 sensor counts after the non-uniformity correction, before the AGC.
+     * Outputs RAW16 sensor counts after the non-uniformity correction, before the AGC: 320x240 on the Seek Eagle.
+     * RVC4 only.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Build with a specific board socket and fps.
+     * Build with a specific board socket and fps. The fps is RVC2 only: the Seek Eagle on RVC4 runs at its own frame rate.
      */
     std::shared_ptr<Thermal> build(dai::CameraBoardSocket boardSocket = dai::CameraBoardSocket::AUTO, float fps = 25);
 
@@ -62,6 +63,9 @@ class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
      */
     CameraBoardSocket getBoardSocket() const;
 
+    /**
+     * Set the sensor fps. RVC2 only: the Seek Eagle on RVC4 runs at its own frame rate.
+     */
     void setFps(float fps);
 
    private:
