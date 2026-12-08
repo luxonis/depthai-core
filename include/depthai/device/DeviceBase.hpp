@@ -52,7 +52,6 @@ class CrashDumpManager;
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
-    friend struct DeviceOSVersionTestAccess;
     friend class PipelineImpl;      // Needed for reconnections
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
 
@@ -1328,8 +1327,6 @@ class DeviceBase {
    private:
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
-    void refreshOSVersion();
-    void setOSVersionReaderForTest(std::function<std::string()> reader);
     void startTelemetryLifecycle(bool reconnect);
     void stopTelemetryLifecycle();
     void telemetryEventLoop();

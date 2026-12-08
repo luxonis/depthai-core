@@ -385,7 +385,6 @@ class DeviceBase::Impl {
 
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
-    std::function<std::string()> osVersionReaderForTest;
 
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
@@ -1361,8 +1360,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                     pimpl->logger.warn("Could not determine Ethernet link speed: {}", ex.what());
                 }
             }
+            {
+                std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+            }
             try {
-                refreshOSVersion();
+                getOSVersion();
             } catch(const std::exception& ex) {
                 pimpl->logger.debug("Could not read device OS version: {}", ex.what());
             }
@@ -1773,25 +1776,10 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
     return bootloaderVersion;
 }
 
-void DeviceBase::setOSVersionReaderForTest(std::function<std::string()> reader) {
-    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    pimpl->osVersionReaderForTest = std::move(reader);
-}
-
-void DeviceBase::refreshOSVersion() {
-    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    pimpl->osVersion.reset();
-    pimpl->osVersion = getPlatform() == Platform::RVC4
-                           ? (pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion"))
-                           : std::string{};
-}
-
 std::string DeviceBase::getOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
     if(!pimpl->osVersion) {
-        pimpl->osVersion = getPlatform() == Platform::RVC4
-                               ? (pimpl->osVersionReaderForTest ? pimpl->osVersionReaderForTest() : pimpl->rpcCallChecked<std::string>("getOSVersion"))
-                               : std::string{};
+        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
     }
     return *pimpl->osVersion;
 }
