@@ -1129,7 +1129,8 @@ void Camera::setupResizers(const SensorConfig& config) {
                     maxWidth,
                     maxHeight);
         if(!spec.ispOutput) {
-            if(resolutionWidth != width || resolutionHeight != height || (spec.enableUndistortion && *spec.enableUndistortion)) {
+            const bool bsplineCorrection = spec.enableBsplineCorrection.value_or(false);
+            if(resolutionWidth != width || resolutionHeight != height || (spec.enableUndistortion && *spec.enableUndistortion) || bsplineCorrection) {
                 DAI_CHECK_V(width % 2 == 0 && height % 2 == 0, "We only support even numbers for resolution sizes. Got {}x{}.", width, height);
                 ImageManipConfig config;
                 config.setOutputSize(width, height, ImageManipConfig::ResizeMode::STRETCH);  // Explicit size: auto ImageManip sizing is capped at 4000x3000
@@ -1153,6 +1154,11 @@ void Camera::setupResizers(const SensorConfig& config) {
                 }
                 config.setUndistort(spec.enableUndistortion && *spec.enableUndistortion);
                 cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
+                if(bsplineCorrection) {
+                    const auto correction = calib ? calib->getBsplineCameraCalibration(properties.boardSocket) : std::nullopt;
+                    DAI_CHECK_V(correction, "B-spline correction requested but camera {} has no B-spline correction", static_cast<int>(properties.boardSocket));
+                    cameraOutput.resizer->bsplineCorrection = correction;
+                }
             }
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {

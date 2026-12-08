@@ -9,6 +9,7 @@
 #include <cmath>
 #include <sstream>
 
+#include "depthai/common/BsplineCalibration.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -282,6 +283,9 @@ class Undistort {
     virtual void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t planeIndex) = 0;
     virtual void finish() {}
 
+    /// B-spline correction of the camera, applied on top of the OpenCV undistortion map when set
+    std::optional<BsplineCameraCalibration> bsplineCorrection;
+
    protected:
     std::shared_ptr<spdlog::async_logger> logger;
 
@@ -297,6 +301,9 @@ class Undistort {
 };
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+/// Move each source pixel of the CV_32FC1 maps by the camera's B-spline correction; cameraMatrix is the source image's
+void correctUndistortMaps(const BsplineCameraCalibration& correction, const cv::Mat& cameraMatrix, cv::Mat& mapX, cv::Mat& mapY);
+
 class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1;
     cv::Mat undistortMap2;
@@ -343,6 +350,7 @@ class Warp {
     bool enableUndistort = false;
     bool undistortOneShot = false;
     std::optional<float> alphaScaling;
+    std::optional<BsplineCameraCalibration> bsplineCorrection;
 
     ImgFrame::Type type;
     FrameSpecs srcSpecs;
@@ -538,6 +546,11 @@ class ImageManipOperations {
     }
     std::optional<float> getUndistortAlpha() const {
         return warpEngine.alphaScaling;
+    }
+    /// Apply the camera's B-spline correction in the undistortion warp (see BsplineCameraCalibration)
+    ImageManipOperations& setBsplineCorrection(std::optional<BsplineCameraCalibration> correction) {
+        warpEngine.bsplineCorrection = std::move(correction);
+        return *this;
     }
 
     std::string toString() const;

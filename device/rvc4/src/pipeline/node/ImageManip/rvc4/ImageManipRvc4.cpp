@@ -190,6 +190,7 @@ class UndistortWarpMeshImpl : public Undistort {
         cv::Mat mapX;
         cv::Mat mapY;
         cv::initUndistortRectifyMap(cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
+        if(bsplineCorrection) correctUndistortMaps(*bsplineCorrection, cvCameraMatrix, mapX, mapY);
 
         auto addPlaneConfig = [&](const cv::Mat& planeMapX,
                                   const cv::Mat& planeMapY,
@@ -254,6 +255,7 @@ class UndistortWarpMeshImpl : public Undistort {
                                             CV_32FC1,
                                             mapXHalf,
                                             mapYHalf);
+                if(bsplineCorrection) correctUndistortMaps(*bsplineCorrection, cvCameraMatrixHalf, mapXHalf, mapYHalf);
                 if(type == ImgFrame::Type::NV12) {
                     addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
                 } else {
@@ -490,7 +492,11 @@ class ColorChangeQ : public ColorChange {
     void apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst);
 };
 
-void setDstMetadata(const impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ>& manip, const ImgFrame& srcFrame, ImgFrame& dstFrame) {
+// keepDistortion: the undistortion warp only applied the B-spline correction, so the output keeps the OpenCV distortion
+void setDstMetadata(const impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ>& manip,
+                    const ImgFrame& srcFrame,
+                    ImgFrame& dstFrame,
+                    bool keepDistortion = false) {
     auto outType = manip.getOutputFrameType();
     auto dstSpecs = manip.getOutputFrameSpecs(outType);
     dstFrame.setBufferMetadataFrom(&srcFrame);
@@ -507,7 +513,7 @@ void setDstMetadata(const impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ
     dstFrame.fb.p3Offset = dstSpecs.p3Offset;
     dstFrame.setType(outType);
 
-    if(manip.undistortEnabled()) {
+    if(manip.undistortEnabled() && !keepDistortion) {
         const auto sourceSize = srcFrame.transformation.getSourceSize();
         const auto undistortBaseIntrinsics =
             getUndistortBaseIntrinsics(srcFrame.transformation, srcFrame.getWidth(), srcFrame.getHeight(), manip.getUndistortAlpha());
@@ -609,13 +615,15 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
         properties.initialConfig = cfg;
         if(useCpu) {  // Undistort on the GPU: AUTO undistorts small frames on the CPU, about 3x slower than the GPU mesh
             properties.backend = ImageManipProperties::Backend::CPU;
-        } else if(cfg.base.undistort && utils::hasGPU()) {
+        } else if((cfg.base.undistort || bsplineCorrection) && utils::hasGPU()) {
             properties.backend = ImageManipProperties::Backend::GPU;
         } else {
             properties.backend = ImageManipProperties::Backend::AUTO;
         }
         properties.performanceMode = ImageManipProperties::PerformanceMode::PERFORMANCE;
         impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
+        manip.setBsplineCorrection(bsplineCorrection);
+        const bool correctionOnly = bsplineCorrection && !cfg.base.undistort;
 
         std::shared_ptr<DmaFramePool> pool = nullptr;
 
@@ -628,14 +636,18 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics =
-                        getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    // Correction only: the warp keeps the distortion, so it undistorts with zero coefficients and corrects
+                    auto undistortBaseIntrinsics = correctionOnly
+                                                       ? msg->transformation.getIntrinsicMatrix()
+                                                       : getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
                     auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
-                    manip.buildUndistort(cfg.base.undistort,
+                    auto distortion = msg->transformation.getDistortionCoefficients();
+                    if(correctionOnly) distortion.assign(std::max<size_t>(distortion.size(), 14), 0.0f);
+                    manip.buildUndistort(cfg.base.undistort || correctionOnly,
                                          flatten(msg->transformation.getIntrinsicMatrix()),
                                          flatten(newCameraMatrix),
-                                         msg->transformation.getDistortionCoefficients(),
-                                         alphaScaling,
+                                         distortion,
+                                         correctionOnly ? std::nullopt : alphaScaling,
                                          msg->getType(),
                                          msg->getWidth(),
                                          msg->getHeight(),
@@ -656,7 +668,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     auto t2 = std::chrono::steady_clock::now();
                 }
                 manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
-                setDstMetadata(manip, *msg, *dst);
+                setDstMetadata(manip, *msg, *dst, correctionOnly);
 
                 outQ.send(prepareSend(dst));
             }
@@ -790,6 +802,7 @@ void WarpQ::buildUndistort(bool enable,
             if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr) {
                 undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
             }
+            undistortImpl->bsplineCorrection = bsplineCorrection;
             return undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         };
 
@@ -798,6 +811,7 @@ void WarpQ::buildUndistort(bool enable,
             if(dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) == nullptr) {
                 undistortImpl = std::make_unique<UndistortWarpMeshImpl>(this->logger);
             }
+            undistortImpl->bsplineCorrection = bsplineCorrection;
             undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
             if(undistortStatus == Undistort::BuildStatus::ERROR) {
                 this->logger->warn("ImageManip | Undistort WarpGPUMesh unavailable, falling back to OpenCV");

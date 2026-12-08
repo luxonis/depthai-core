@@ -44,11 +44,17 @@ class ImgFrameCapability : public CapabilityCRTP<Capability, ImgFrameCapability>
     std::optional<bool> enableUndistortion;
     std::optional<float> alphaScaling;
     bool ispOutput = false;
+    /**
+     * Apply the camera's B-spline correction (see CalibrationHandler::setBsplineCameraCalibration) to every frame, so
+     * the OpenCV model of the calibration describes the output exactly. Without enableUndistortion the output keeps its
+     * OpenCV distortion; with it the output is undistorted and corrected. Costs one warp per frame. Experimental, RVC4 only.
+     */
+    std::optional<bool> enableBsplineCorrection;
     // TODO(jakgra) add optional CapabilityRange fov / max-min horiz. / vertical crop;
 
     ~ImgFrameCapability() override;
 
-    DEPTHAI_SERIALIZE_DECL(ImgFrameCapability, size, fps, type, resizeMode, enableUndistortion, alphaScaling, ispOutput);
+    DEPTHAI_SERIALIZE_DECL(ImgFrameCapability, size, fps, type, resizeMode, enableUndistortion, alphaScaling, ispOutput, enableBsplineCorrection);
 
    private:
     class Impl;

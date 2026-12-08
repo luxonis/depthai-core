@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 
+#include "depthai/common/BsplineCalibration.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
@@ -32,6 +33,8 @@ class ManipResizer {
 
    public:
     MessageQueue inQ;
+    /// B-spline correction of the camera, applied to every frame when set
+    std::optional<BsplineCameraCalibration> bsplineCorrection;
 
     ManipResizer() = delete;
     ManipResizer(ImageManipConfig cfg, Node::Output& output) : cfg(cfg), outQ(output) {}

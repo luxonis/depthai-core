@@ -1158,6 +1158,10 @@ endif()
 dai_add_test(stereo_depth_bspline_test src/ondevice_tests/stereo_depth_bspline_test.cpp)
 dai_set_test_labels(stereo_depth_bspline_test ondevice rvc2_all rvc4 ci)
 
+# Camera-side B-spline correction plus OPENCV rectification must match BSPLINE rectification of raw frames.
+dai_add_test(camera_bspline_correction_test src/ondevice_tests/camera_bspline_correction_test.cpp)
+dai_set_test_labels(camera_bspline_correction_test ondevice rvc4 ci)
+
 # Shared color-conversion implementation, including RVC4's CPU fallback.
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)

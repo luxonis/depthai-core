@@ -6,6 +6,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/utility/OCVPorts.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "utility/BsplineUtils.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/calib3d.hpp>
@@ -914,8 +915,17 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
 
     cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
     cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-    cv::initUndistortRectifyMap(
-        cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_16SC2, undistortMap1, undistortMap2);
+    const auto initMap = [&](const cv::Mat& k, const cv::Mat& newK, cv::Size size, cv::Mat& map1, cv::Mat& map2) {
+        if(!bsplineCorrection) {
+            cv::initUndistortRectifyMap(k, this->distCoeffs, cv::Mat(), newK, size, CV_16SC2, map1, map2);
+            return;
+        }
+        cv::Mat mapX, mapY;
+        cv::initUndistortRectifyMap(k, this->distCoeffs, cv::Mat(), newK, size, CV_32FC1, mapX, mapY);
+        correctUndistortMaps(*bsplineCorrection, k, mapX, mapY);
+        cv::convertMaps(mapX, mapY, map1, map2, CV_16SC2);
+    };
+    initMap(cvCameraMatrix, cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), undistortMap1, undistortMap2);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
         cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
         cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
@@ -927,14 +937,21 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
         cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
         cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
         cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-        cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                    this->distCoeffs,
-                                    cv::Mat(),
-                                    cvNewCameraMatrixHalf,
-                                    cv::Size(dstWidth / 2, dstHeight / 2),
-                                    CV_16SC2,
-                                    undistortMap1Half,
-                                    undistortMap2Half);
+        initMap(cvCameraMatrixHalf, cvNewCameraMatrixHalf, cv::Size(dstWidth / 2, dstHeight / 2), undistortMap1Half, undistortMap2Half);
+    }
+}
+
+void dai::impl::correctUndistortMaps(const BsplineCameraCalibration& correction, const cv::Mat& cameraMatrix, cv::Mat& mapX, cv::Mat& mapY) {
+    cv::Mat k;
+    cameraMatrix.convertTo(k, CV_64F);
+    const std::array<double, 4> intrinsics{{k.at<double>(0, 0), k.at<double>(1, 1), k.at<double>(0, 2), k.at<double>(1, 2)}};
+    utility::validateBspline(correction);
+    for(int y = 0; y < mapX.rows; ++y) {
+        for(int x = 0; x < mapX.cols; ++x) {
+            const auto raw = utility::correctBspline(correction, intrinsics, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
+            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
+        }
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,
@@ -3078,6 +3095,7 @@ void WarpH::buildUndistort(bool enable,
     if(enable) {
         this->alphaScaling = alpha;  // unused
         if(!undistortImpl) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
+        undistortImpl->bsplineCorrection = bsplineCorrection;
         auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         switch(undistortStatus) {
             case UndistortOpenCvImpl::BuildStatus::ONE_SHOT:

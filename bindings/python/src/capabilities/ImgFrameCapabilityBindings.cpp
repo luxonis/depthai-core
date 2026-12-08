@@ -23,6 +23,7 @@ void ImgFrameCapabilityBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("type", &ImgFrameCapability::type)
         .def_readwrite("resizeMode", &ImgFrameCapability::resizeMode)
         .def_readwrite("enableUndistortion", &ImgFrameCapability::enableUndistortion)
+        .def_readwrite("enableBsplineCorrection", &ImgFrameCapability::enableBsplineCorrection, DOC(dai, ImgFrameCapability, enableBsplineCorrection))
         .def_readwrite("alphaScaling", &ImgFrameCapability::alphaScaling)
 
         ;
