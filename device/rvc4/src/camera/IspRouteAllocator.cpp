@@ -347,13 +347,15 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         IspRouteDecision decision;
         decision.automatic = true;
         decision.canonical = "realtime";
-        decisions[req->socket] = decision;
+        decision.error = "no IFE-lite is free for this raw-only camera";
         for(const int slot : {1, 0}) {
             if(!state.ingressUsed[slot]) {
                 state.ingressUsed[slot] = true;
+                decision.error.clear();
                 break;
             }
         }
+        decisions[req->socket] = decision;
     }
 
     std::sort(autos.begin(), autos.end(), [](const IspSensorRequest* a, const IspSensorRequest* b) {

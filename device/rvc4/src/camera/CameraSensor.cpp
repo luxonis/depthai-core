@@ -702,22 +702,31 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 }
                 auto stride = gbm_bo_get_stride(bo);
                 if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE && isEagleSensor) {
-                    const int camxStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));
+                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));  // the stride the camera writes rows with
                     if(!eagleRawLayoutLogged) {
                         eagleRawLayoutLogged = true;
-                        logger->info("Seek Eagle: raw buffer {}x{}, gbm stride {}, camx stride {}, size {}",
+                        logger->info("Seek Eagle: raw buffer {}x{}, gbm stride {}, row stride {}, size {}",
                                      buffer->stream->width,
                                      buffer->stream->height,
                                      stride,
-                                     camxStride,
+                                     rowStride,
                                      halData->getSize());
-                        if(static_cast<int>(stride) != camxStride) logger->error("Seek Eagle: gbm and camx strides differ, frames will be skewed");
+                        if(static_cast<int>(stride) != rowStride)
+                            logger->warn("Seek Eagle: the gbm stride differs from the row stride, the row stride is used");
+                    }
+                    if(static_cast<size_t>(rowStride) * buffer->stream->height > data->getData().size()) {
+                        logger->error("Seek Eagle: raw buffer of {} B is smaller than {} rows of {} B, frame dropped",
+                                      data->getData().size(),
+                                      buffer->stream->height,
+                                      rowStride);
+                        cameraPool->returnBuffer(buffer);
+                        return;
                     }
                     seek_eagle::submitWireFrame(cameraDescription.camera.socket,
                                                 data->getData().data(),
                                                 buffer->stream->width,
                                                 buffer->stream->height,
-                                                static_cast<int>(stride),
+                                                rowStride,
                                                 ts,
                                                 seqNum,
                                                 cam,
