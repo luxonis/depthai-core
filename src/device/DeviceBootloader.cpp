@@ -89,8 +89,8 @@ void DeviceBootloader::createWatchdog() {
             } else if(requested > defaultWatchdogTimeout) {
                 watchdogTimeout = requested;
                 logger::warn("Using a custom bootloader watchdog value of {}", watchdogTimeout);
-            } else {
-                logger::warn("DEPTHAI_WATCHDOG {} is below the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
+            } else if(requested < defaultWatchdogTimeout) {
+                logger::debug("DEPTHAI_WATCHDOG {} is shorter than the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
             }
         } catch(const std::logic_error& e) {  // invalid_argument and out_of_range from std::stoi
             logger::warn("DEPTHAI_WATCHDOG value invalid: {}", e.what());
@@ -124,6 +124,7 @@ void DeviceBootloader::createWatchdog() {
                 try {
                     stream.write(watchdogKeepalive);
                 } catch(const std::exception&) {
+                    watchdogRunning = false;  // The link is down: isClosed() must report it also when the monitor thread is disabled
                     break;
                 }
                 {
