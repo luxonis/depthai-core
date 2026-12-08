@@ -8,10 +8,98 @@
 namespace dai {
 namespace gate {
 
-ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<M8ConnectorState> state) {
+namespace {
+
+std::string errnoText(int err) {
+    return std::string(std::strerror(err)) + " (" + std::to_string(err) + ")";
+}
+
+std::string withoutNewline(std::string text) {
+    if(!text.empty() && text.back() == '\n') {
+        text.pop_back();
+    }
+    return text;
+}
+
+M8HintUnavailable unreadable(const char* path, int err) {
+    return {"Cannot read " + std::string(path) + ": " + errnoText(err)};
+}
+
+M8HintUnavailable unexpected(const char* path, const std::string& value) {
+    return {std::string(path) + " reads \"" + value + "\""};
+}
+
+}  // namespace
+
+M8HintReading parseFsyncRoleHint(const FileRead& read) {
+    if(const int* err = std::get_if<int>(&read)) {
+        return unreadable(FSYNC_ROLE_HINT_PATH, *err);
+    }
+    const std::string value = withoutNewline(std::get<std::string>(read));
+    if(value == "master") {
+        return M8RoleHint::MASTER;
+    }
+    if(value == "slave") {
+        return M8RoleHint::SLAVE;
+    }
+    if(value == "standalone") {
+        return M8RoleHint::STANDALONE;
+    }
+    if(value == "pending") {
+        return M8HintPending{};
+    }
+    return unexpected(FSYNC_ROLE_HINT_PATH, value);
+}
+
+M8HintReading parseLegacyM8State(const FileRead& read) {
+    if(const int* err = std::get_if<int>(&read)) {
+        if(*err == ENODATA || *err == EAGAIN) {  // Through the link to the driver's m8_connector_state, a pending hint fails the read
+            return M8HintPending{};
+        }
+        return unreadable(LEGACY_M8_STATE_PATH, *err);
+    }
+    const std::string value = withoutNewline(std::get<std::string>(read));
+    if(value == "0") {
+        return M8RoleHint::MASTER;
+    }
+    if(value == "1") {
+        return M8RoleHint::SLAVE;
+    }
+    return unexpected(LEGACY_M8_STATE_PATH, value);
+}
+
+M8HintReading pickM8Hint(const FileRead& hint, const std::function<FileRead()>& readLegacy) {
+    const int* err = std::get_if<int>(&hint);
+    return err && *err == ENOENT ? parseLegacyM8State(readLegacy()) : parseFsyncRoleHint(hint);  // OS releases before the driver have only agentconfd's file
+}
+
+DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector) {
+    if(const auto* hint = std::get_if<M8RoleHint>(&reading)) {
+        switch(*hint) {
+            case M8RoleHint::MASTER:
+                return {ExternalFrameSyncRole::MASTER, std::nullopt};
+            case M8RoleHint::SLAVE:
+                return {ExternalFrameSyncRole::SLAVE, std::nullopt};
+            case M8RoleHint::STANDALONE:  // The M8 connector carries USB to a host, so there is no FSYNC peer
+                return {ExternalFrameSyncRole::ISOLATED, std::nullopt};
+        }
+        throw std::invalid_argument("Unknown M8 role hint");
+    }
+    if(std::holds_alternative<M8HintPending>(reading)) {
+        return {ExternalFrameSyncRole::MASTER, "The aux connector driver did not determine the M8 connector state in time, assuming master."};
+    }
+    if(!boardHasConnector) {
+        return {ExternalFrameSyncRole::ISOLATED,
+                "This device has no M8 connector, so the external frame sync role is ISOLATED and frame sync stays between the on-board cameras."};
+    }
+    return {ExternalFrameSyncRole::MASTER,
+            "Failed to determine if the device is running as a slave or master, assuming master. " + std::get<M8HintUnavailable>(reading).reason + "."};
+}
+
+ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<ExternalFrameSyncRole> detected) {
     switch(requested) {
         case ExternalFrameSyncRole::AUTO_DETECT:
-            return supportsExternalSync && state == M8ConnectorState::CONNECTED ? ExternalFrameSyncRole::SLAVE : ExternalFrameSyncRole::MASTER;
+            return supportsExternalSync && detected ? *detected : ExternalFrameSyncRole::MASTER;
         case ExternalFrameSyncRole::MASTER:
             return ExternalFrameSyncRole::MASTER;
         case ExternalFrameSyncRole::SLAVE:

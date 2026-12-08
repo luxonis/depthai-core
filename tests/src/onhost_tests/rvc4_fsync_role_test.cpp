@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <cerrno>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -39,39 +40,138 @@ struct StringMaker<std::optional<PinProblem>> {
 
 namespace {
 
-const std::vector<std::optional<M8ConnectorState>> everyM8State = {M8ConnectorState::DISCONNECTED, M8ConnectorState::CONNECTED, std::nullopt};
+const std::vector<std::optional<ExternalFrameSyncRole>> everyDetectedRole = {
+    ExternalFrameSyncRole::MASTER, ExternalFrameSyncRole::SLAVE, ExternalFrameSyncRole::ISOLATED, std::nullopt};
+
+const std::string hintPath = "/sys/bus/platform/devices/aux-connector/fsync_role_hint";
+const std::string legacyPath = "/run/agentconfd/m8_connector_state";
 
 std::string errnoText(int err) {
     return std::string(std::strerror(err)) + " (" + std::to_string(err) + ")";
 }
 
+FileRead content(const std::string& text) {
+    return text;
+}
+
+FileRead failure(int err) {
+    return err;
+}
+
+std::string describe(const M8HintReading& reading) {
+    if(const auto* hint = std::get_if<M8RoleHint>(&reading)) {
+        switch(*hint) {
+            case M8RoleHint::MASTER:
+                return "master";
+            case M8RoleHint::SLAVE:
+                return "slave";
+            case M8RoleHint::STANDALONE:
+                return "standalone";
+        }
+        return "unknown hint";
+    }
+    if(std::holds_alternative<M8HintPending>(reading)) {
+        return "pending";
+    }
+    return "unavailable: " + std::get<M8HintUnavailable>(reading).reason;
+}
+
+std::function<FileRead()> legacyFile(FileRead read) {
+    return [read] { return read; };
+}
+
 }  // namespace
 
-TEST_CASE("AUTO_DETECT follows the M8 state", "[rvc4][fsync_role]") {
-    CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, M8ConnectorState::DISCONNECTED) == ExternalFrameSyncRole::MASTER);
-    CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, M8ConnectorState::CONNECTED) == ExternalFrameSyncRole::SLAVE);
+TEST_CASE("The driver's role hint is one word and a newline", "[rvc4][fsync_role]") {
+    CHECK(describe(parseFsyncRoleHint(content("master\n"))) == "master");
+    CHECK(describe(parseFsyncRoleHint(content("slave\n"))) == "slave");
+    CHECK(describe(parseFsyncRoleHint(content("standalone\n"))) == "standalone");
+    CHECK(describe(parseFsyncRoleHint(content("pending\n"))) == "pending");
+    CHECK(describe(parseFsyncRoleHint(content("bogus\n"))) == "unavailable: " + hintPath + " reads \"bogus\"");
+    CHECK(describe(parseFsyncRoleHint(content(""))) == "unavailable: " + hintPath + " reads \"\"");
+    CHECK(describe(parseFsyncRoleHint(failure(EACCES))) == "unavailable: Cannot read " + hintPath + ": " + errnoText(EACCES));
+}
+
+TEST_CASE("The legacy file holds 0 for master and 1 for slave", "[rvc4][fsync_role]") {
+    CHECK(describe(parseLegacyM8State(content("0"))) == "master");
+    CHECK(describe(parseLegacyM8State(content("0\n"))) == "master");
+    CHECK(describe(parseLegacyM8State(content("1"))) == "slave");
+    CHECK(describe(parseLegacyM8State(content("1\n"))) == "slave");
+    CHECK(describe(parseLegacyM8State(failure(ENODATA))) == "pending");
+    CHECK(describe(parseLegacyM8State(failure(EAGAIN))) == "pending");
+    CHECK(describe(parseLegacyM8State(failure(ENOENT))) == "unavailable: Cannot read " + legacyPath + ": " + errnoText(ENOENT));
+    CHECK(describe(parseLegacyM8State(content("2"))) == "unavailable: " + legacyPath + " reads \"2\"");
+}
+
+TEST_CASE("The driver's role hint comes before the legacy file", "[rvc4][fsync_role]") {
+    CHECK(describe(pickM8Hint(content("slave\n"), legacyFile(content("0")))) == "slave");
+    CHECK(describe(pickM8Hint(content("master\n"), legacyFile(content("1")))) == "master");
+    CHECK(describe(pickM8Hint(content("pending\n"), legacyFile(content("1")))) == "pending");
+    CHECK(describe(pickM8Hint(failure(EACCES), legacyFile(content("1")))) == "unavailable: Cannot read " + hintPath + ": " + errnoText(EACCES));
+}
+
+TEST_CASE("Without the driver's role hint the legacy file decides", "[rvc4][fsync_role]") {
+    CHECK(describe(pickM8Hint(failure(ENOENT), legacyFile(content("0")))) == "master");
+    CHECK(describe(pickM8Hint(failure(ENOENT), legacyFile(content("1")))) == "slave");
+    CHECK(describe(pickM8Hint(failure(ENOENT), legacyFile(failure(ENODATA)))) == "pending");
+    CHECK(describe(pickM8Hint(failure(ENOENT), legacyFile(failure(ENOENT)))) == "unavailable: Cannot read " + legacyPath + ": " + errnoText(ENOENT));
+}
+
+TEST_CASE("AUTO_DETECT maps a known hint to a role without a warning", "[rvc4][fsync_role]") {
+    for(bool boardHasConnector : {true, false}) {
+        CAPTURE(boardHasConnector);
+        const DetectedRole master = resolveAutoDetect(M8RoleHint::MASTER, boardHasConnector);
+        CHECK(master.role == ExternalFrameSyncRole::MASTER);
+        CHECK(master.warning == std::nullopt);
+        const DetectedRole slave = resolveAutoDetect(M8RoleHint::SLAVE, boardHasConnector);
+        CHECK(slave.role == ExternalFrameSyncRole::SLAVE);
+        CHECK(slave.warning == std::nullopt);
+        const DetectedRole standalone = resolveAutoDetect(M8RoleHint::STANDALONE, boardHasConnector);
+        CHECK(standalone.role == ExternalFrameSyncRole::ISOLATED);
+        CHECK(standalone.warning == std::nullopt);
+    }
+}
+
+TEST_CASE("Without a hint, AUTO_DETECT is MASTER on a board with an aux connector", "[rvc4][fsync_role]") {
+    const DetectedRole detected = resolveAutoDetect(M8HintUnavailable{"Cannot read " + legacyPath + ": " + errnoText(ENOENT)}, true);
+    CHECK(detected.role == ExternalFrameSyncRole::MASTER);
+    CHECK(detected.warning
+          == "Failed to determine if the device is running as a slave or master, assuming master. Cannot read " + legacyPath + ": " + errnoText(ENOENT) + ".");
+}
+
+TEST_CASE("Without a hint, AUTO_DETECT is ISOLATED on a board without an aux connector", "[rvc4][fsync_role]") {
+    const DetectedRole detected = resolveAutoDetect(M8HintUnavailable{"Cannot read " + legacyPath + ": " + errnoText(ENOENT)}, false);
+    CHECK(detected.role == ExternalFrameSyncRole::ISOLATED);
+    CHECK(detected.warning
+          == "This device has no M8 connector, so the external frame sync role is ISOLATED and frame sync stays between the on-board cameras.");
+}
+
+TEST_CASE("AUTO_DETECT takes the detected role", "[rvc4][fsync_role]") {
+    CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, ExternalFrameSyncRole::MASTER) == ExternalFrameSyncRole::MASTER);
+    CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, ExternalFrameSyncRole::SLAVE) == ExternalFrameSyncRole::SLAVE);
+    CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, ExternalFrameSyncRole::ISOLATED) == ExternalFrameSyncRole::ISOLATED);
     CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, true, std::nullopt) == ExternalFrameSyncRole::MASTER);
 }
 
 TEST_CASE("Without external sync every external role is MASTER", "[rvc4][fsync_role]") {
-    for(auto state : everyM8State) {
-        CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, false, state) == ExternalFrameSyncRole::MASTER);
-        CHECK(resolveRole(ExternalFrameSyncRole::MASTER, false, state) == ExternalFrameSyncRole::MASTER);
-        CHECK(resolveRole(ExternalFrameSyncRole::SLAVE, false, state) == ExternalFrameSyncRole::MASTER);
+    for(auto detected : everyDetectedRole) {
+        CHECK(resolveRole(ExternalFrameSyncRole::AUTO_DETECT, false, detected) == ExternalFrameSyncRole::MASTER);
+        CHECK(resolveRole(ExternalFrameSyncRole::MASTER, false, detected) == ExternalFrameSyncRole::MASTER);
+        CHECK(resolveRole(ExternalFrameSyncRole::SLAVE, false, detected) == ExternalFrameSyncRole::MASTER);
     }
 }
 
-TEST_CASE("Explicit roles ignore the M8 state", "[rvc4][fsync_role]") {
-    for(auto state : everyM8State) {
-        CHECK(resolveRole(ExternalFrameSyncRole::MASTER, true, state) == ExternalFrameSyncRole::MASTER);
-        CHECK(resolveRole(ExternalFrameSyncRole::SLAVE, true, state) == ExternalFrameSyncRole::SLAVE);
+TEST_CASE("Explicit roles ignore the detected role", "[rvc4][fsync_role]") {
+    for(auto detected : everyDetectedRole) {
+        CHECK(resolveRole(ExternalFrameSyncRole::MASTER, true, detected) == ExternalFrameSyncRole::MASTER);
+        CHECK(resolveRole(ExternalFrameSyncRole::SLAVE, true, detected) == ExternalFrameSyncRole::SLAVE);
     }
 }
 
-TEST_CASE("ISOLATED ignores the external sync support and the M8 state", "[rvc4][fsync_role]") {
+TEST_CASE("ISOLATED ignores the external sync support and the detected role", "[rvc4][fsync_role]") {
     for(bool supportsExternalSync : {true, false}) {
-        for(auto state : everyM8State) {
-            CHECK(resolveRole(ExternalFrameSyncRole::ISOLATED, supportsExternalSync, state) == ExternalFrameSyncRole::ISOLATED);
+        for(auto detected : everyDetectedRole) {
+            CHECK(resolveRole(ExternalFrameSyncRole::ISOLATED, supportsExternalSync, detected) == ExternalFrameSyncRole::ISOLATED);
         }
     }
 }
@@ -79,7 +179,7 @@ TEST_CASE("ISOLATED ignores the external sync support and the M8 state", "[rvc4]
 TEST_CASE("An unknown role is rejected", "[rvc4][fsync_role]") {
     const auto unknown = static_cast<ExternalFrameSyncRole>(42);
     for(bool supportsExternalSync : {true, false}) {
-        CHECK_THROWS_MATCHES(resolveRole(unknown, supportsExternalSync, M8ConnectorState::CONNECTED),
+        CHECK_THROWS_MATCHES(resolveRole(unknown, supportsExternalSync, ExternalFrameSyncRole::SLAVE),
                              std::invalid_argument,
                              Catch::Matchers::Message("Invalid external frame sync role specified."));
     }

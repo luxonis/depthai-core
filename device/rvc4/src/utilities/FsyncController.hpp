@@ -64,6 +64,7 @@ class FsyncController {
     bool m_ioctl_failure;
     bool m_disabled;
     bool m_supportsExternalFrameSyncMode;
+    bool m_fsyncOnConnector;
 
     std::set<int> m_updatedChannels;
 
@@ -123,7 +124,7 @@ class FsyncController {
         return m_enableExternalStrobe;
     }
 
-    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT: SLAVE if M8 connected
+    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT follows the M8 role hint
 
     void applyPendingRole();  // Called when a pipeline starts, so the STM stays in CONFIG 0 with the FSYNC pin free until then
 

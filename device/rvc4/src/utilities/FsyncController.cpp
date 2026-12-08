@@ -110,6 +110,7 @@ FsyncController::FsyncController()
     m_ioctl_failure(false),
     m_disabled(false),
     m_supportsExternalFrameSyncMode(false),
+    m_fsyncOnConnector(aux::fsyncLinkedToConnector()),
     m_strobeMinDutyCycle(0.005),
     m_strobeMaxDutyCycle(0.995),
     m_enableExternalStrobe(false),
@@ -167,17 +168,26 @@ void FsyncController::addFsyncConsumer(dai::CameraBoardSocket socket)
     m_fsyncConsumers.emplace(socket);
 }
 
+namespace {
+
+M8HintReading readM8Hint() {
+    return pickM8Hint(readFile(FSYNC_ROLE_HINT_PATH), [] { return readFile(LEGACY_M8_STATE_PATH); });
+}
+
+}  // namespace
+
 void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    std::optional<M8ConnectorState> m8State;
+    std::optional<ExternalFrameSyncRole> detected;
     if(role == ExternalFrameSyncRole::AUTO_DETECT && m_supportsExternalFrameSyncMode) {
-        m8State = getM8State();
-        if(!m8State) {
-            DAI_WARN("Failed to determine if the device is running as a slave or master, assuming master.");
+        DetectedRole autoRole = resolveAutoDetect(readM8Hint(), m_fsyncOnConnector);
+        if(autoRole.warning) {
+            DAI_WARN("{}", *autoRole.warning);
         }
+        detected = autoRole.role;
     }
-    ExternalFrameSyncRole resolved = resolveRole(role, m_supportsExternalFrameSyncMode, m8State);
+    ExternalFrameSyncRole resolved = resolveRole(role, m_supportsExternalFrameSyncMode, detected);
     bool forced = role == ExternalFrameSyncRole::MASTER || role == ExternalFrameSyncRole::SLAVE;
     if(role == ExternalFrameSyncRole::SLAVE && resolved != ExternalFrameSyncRole::SLAVE && !m_disabled) {
         DAI_WARN("This OS version doesn't support external Fsync slave mode. Please update your OS.");
@@ -245,8 +255,7 @@ SetInfoResult FsyncController::writeConfig(uint32_t configReg) {
     if(ioctl(stmFd, SET_INFO, &infoData) != 0) {
         int err = errno;
         if(configReg != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // CONFIG 0 never asks the aux connector for the FSYNC pin
-            bool linked = aux::fsyncLinkedToConnector();
-            if(auto problem = classifySetInfoError(err, linked, linked && aux::connectorBound(), readConfig(stmFd))) {
+            if(auto problem = classifySetInfoError(err, m_fsyncOnConnector, m_fsyncOnConnector && aux::connectorBound(), readConfig(stmFd))) {
                 return *problem == PinProblem::Busy ? describeBusyPin() : PinUnavailable{*problem};
             }
         }
@@ -262,7 +271,7 @@ dai::ExternalFrameSyncRole FsyncController::getExternalFrameSyncRole() const {
     if(m_roleState) {
         return effectiveRole(*m_roleState);
     }
-    return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, m_supportsExternalFrameSyncMode, getM8State());
+    return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, m_supportsExternalFrameSyncMode, resolveAutoDetect(readM8Hint(), m_fsyncOnConnector).role);
 }
 
 std::optional<RoleState> FsyncController::getRoleState() const {

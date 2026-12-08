@@ -3,6 +3,7 @@
 #include <sys/types.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <variant>
@@ -48,13 +49,34 @@ struct EarlierControllerFailure {};
 struct NoExternalFrameSync {};
 using SetInfoResult = std::variant<Applied, PinUnavailable, ControllerFailure, DeviceOpenFailure, EarlierControllerFailure, NoExternalFrameSync>;
 
+constexpr const char* FSYNC_ROLE_HINT_PATH = "/sys/bus/platform/devices/aux-connector/fsync_role_hint";
+constexpr const char* LEGACY_M8_STATE_PATH = "/run/agentconfd/m8_connector_state";
+
+enum class M8RoleHint { MASTER, SLAVE, STANDALONE };
+struct M8HintPending {};
+struct M8HintUnavailable {
+    std::string reason;
+};
+using M8HintReading = std::variant<M8RoleHint, M8HintPending, M8HintUnavailable>;
+
+struct DetectedRole {
+    ExternalFrameSyncRole role;
+    std::optional<std::string> warning;
+};
+
 struct RoleState {
     ExternalFrameSyncRole requested;
     ExternalFrameSyncRole resolved;
     SetInfoResult result;
 };
 
-ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<M8ConnectorState> state);
+M8HintReading parseFsyncRoleHint(const FileRead& read);
+M8HintReading parseLegacyM8State(const FileRead& read);
+M8HintReading pickM8Hint(const FileRead& hint, const std::function<FileRead()>& readLegacy);
+DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector);
+
+// detected comes from resolveAutoDetect(), std::nullopt when the M8 hint was not read
+ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<ExternalFrameSyncRole> detected);
 uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);
 bool externalRoleForced(const RoleState& state);
