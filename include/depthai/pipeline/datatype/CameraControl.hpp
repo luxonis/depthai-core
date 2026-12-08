@@ -104,7 +104,8 @@ class CameraControl : public Buffer {
      * Turn the automatic recovery of a camera that stops sending frames on or off.
      * The recovery is on by default. Only cameras whose firmware supports stream recovery use it.
      * Use it in initialControl to start a camera with the recovery off.
-     * When the recovery is turned on while the camera sends no frames, the first stall is found after 5 s.
+     * When the recovery is turned on, the stall deadline counts from that moment. If the camera had no frame in its
+     * current capture, the first stall is found after 5 s.
      * @param enable True to turn the recovery on, false to turn it off
      */
     CameraControl& setRecoveryEnabled(bool enable);
