@@ -1218,9 +1218,19 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
     const auto unsupported = [&s](bool set, const char* field) {
         if(set && s.warnedFields.insert(field).second) SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} is not supported, ignored", field);
     };
+    const auto finite = [](const std::optional<float>& value, const char* field) {
+        if(!value) return false;
+        if(std::isfinite(*value)) return true;
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} is {}, ignored", field, *value);
+        return false;
+    };
     const auto& ambient = c.ambientParams;
-    if(ambient.targetEmissivity) sdkSet(camera, "seekcamera_set_scene_emissivity", *ambient.targetEmissivity / 128.0f);
-    if(ambient.temperatureOffset) sdkSet(camera, "seekcamera_set_thermography_offset", *ambient.temperatureOffset);
+    if(ambient.targetEmissivity && *ambient.targetEmissivity == 0) {
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig ambientParams.targetEmissivity 0 is outside 1-128, ignored");
+    } else if(ambient.targetEmissivity) {
+        sdkSet(camera, "seekcamera_set_scene_emissivity", std::min(*ambient.targetEmissivity / 128.0f, 0.99f));  // the Eagle refuses 1.0
+    }
+    if(finite(ambient.temperatureOffset, "ambientParams.temperatureOffset")) sdkSet(camera, "seekcamera_set_thermography_offset", *ambient.temperatureOffset);
     unsupported(ambient.distance.has_value(), "ambientParams.distance");
     unsupported(ambient.reflectionTemperature.has_value(), "ambientParams.reflectionTemperature");
     unsupported(ambient.atmosphericTemperature.has_value(), "ambientParams.atmosphericTemperature");
@@ -1267,25 +1277,42 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
         if(!s.linearAgc) sdkSet(camera, "seekcamera_set_agc_mode", static_cast<int>(*agc.mode));
     }
     if(agc.linearLockMode) s.linearLockMode = *agc.linearLockMode;
-    if(agc.linearMin) s.linearMin = agc.linearMin;
-    if(agc.linearMax) s.linearMax = agc.linearMax;
+    const auto linearMin = finite(agc.linearMin, "agcParams.linearMin") ? agc.linearMin : s.linearMin;
+    const auto linearMax = finite(agc.linearMax, "agcParams.linearMax") ? agc.linearMax : s.linearMax;
+    if(linearMin && linearMax && *linearMin >= *linearMax) {
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.linearMin {} is not below linearMax {}, both ignored", *linearMin, *linearMax);
+    } else {
+        s.linearMin = linearMin;
+        s.linearMax = linearMax;
+    }
     const auto& histEq = agc.histEq;
-    if(histEq.plateau) sdkSet(camera, "seekcamera_set_histeq_agc_plateau", *histEq.plateau);
+    if(finite(histEq.plateau, "agcParams.histEq.plateau")) sdkSet(camera, "seekcamera_set_histeq_agc_plateau", *histEq.plateau);
     if(histEq.plateauRedistributionMode)
         sdkSet(camera, "seekcamera_set_histeq_agc_plateau_redistribution_mode", static_cast<int>(*histEq.plateauRedistributionMode));
-    if(histEq.gainLimit) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit", *histEq.gainLimit);
+    if(finite(histEq.gainLimit, "agcParams.histEq.gainLimit")) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit", *histEq.gainLimit);
     if(histEq.gainLimitFactorMode) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_mode", static_cast<int>(*histEq.gainLimitFactorMode));
-    if(histEq.gainLimitFactorYMin) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_ymin", *histEq.gainLimitFactorYMin);
+    if(finite(histEq.gainLimitFactorYMin, "agcParams.histEq.gainLimitFactorYMin"))
+        sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_ymin", *histEq.gainLimitFactorYMin);
     if(histEq.gainLimitFactorXMax) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_xmax", *histEq.gainLimitFactorXMax);
-    if(histEq.alphaTimeSeconds) sdkSet(camera, "seekcamera_set_histeq_agc_alpha_time_seconds", *histEq.alphaTimeSeconds);
-    if(histEq.trimLeft) sdkSet(camera, "seekcamera_set_histeq_agc_trim_left", *histEq.trimLeft);
-    if(histEq.trimRight) sdkSet(camera, "seekcamera_set_histeq_agc_trim_right", *histEq.trimRight);
+    if(finite(histEq.alphaTimeSeconds, "agcParams.histEq.alphaTimeSeconds"))
+        sdkSet(camera, "seekcamera_set_histeq_agc_alpha_time_seconds", *histEq.alphaTimeSeconds);
+    if(finite(histEq.trimLeft, "agcParams.histEq.trimLeft")) sdkSet(camera, "seekcamera_set_histeq_agc_trim_left", *histEq.trimLeft);
+    if(finite(histEq.trimRight, "agcParams.histEq.trimRight")) sdkSet(camera, "seekcamera_set_histeq_agc_trim_right", *histEq.trimRight);
     if(histEq.roi) {
         const auto r = histEq.roi->denormalize(static_cast<int>(s.outWidth), static_cast<int>(s.outHeight));
-        sdkSet(camera, "seekcamera_set_histeq_agc_roi_left", static_cast<uint32_t>(r.x));
-        sdkSet(camera, "seekcamera_set_histeq_agc_roi_top", static_cast<uint32_t>(r.y));
-        sdkSet(camera, "seekcamera_set_histeq_agc_roi_width", static_cast<uint32_t>(r.width));
-        sdkSet(camera, "seekcamera_set_histeq_agc_roi_height", static_cast<uint32_t>(r.height));
+        const auto w = static_cast<float>(s.outWidth), h = static_cast<float>(s.outHeight);
+        const float left = std::clamp(r.x, 0.0f, w), top = std::clamp(r.y, 0.0f, h);
+        const float right = std::clamp(r.x + r.width, 0.0f, w), bottom = std::clamp(r.y + r.height, 0.0f, h);
+        if(!std::isfinite(r.x + r.y + r.width + r.height) || right - left < 1.0f || bottom - top < 1.0f) {
+            SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi is outside the {}x{} output, ignored", s.outWidth, s.outHeight);
+        } else {
+            if(left != r.x || top != r.y || right != r.x + r.width || bottom != r.y + r.height)
+                SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi clipped to the {}x{} output", s.outWidth, s.outHeight);
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_left", static_cast<uint32_t>(left));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_top", static_cast<uint32_t>(top));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_width", static_cast<uint32_t>(right - left));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_height", static_cast<uint32_t>(bottom - top));
+        }
     }
     if(histEq.roiEnable) sdkSet(camera, "seekcamera_set_histeq_agc_roi_enable", *histEq.roiEnable);
 

@@ -11,7 +11,8 @@ namespace dai {
 /**
  * ThermalConfig message: settings of a Thermal node's sensor. Unset fields keep their current value.
  * Fields a sensor does not support are ignored with a warning.
- * RVC4: a new pipeline starts from the Seek SDK's defaults, not from the previous pipeline's settings.
+ * RVC4: values outside a field's range are ignored with a warning, and a new pipeline starts from the
+ * Seek SDK's defaults, not from the previous pipeline's settings.
  */
 class ThermalConfig : public Buffer {
    public:
@@ -95,7 +96,7 @@ class ThermalConfig : public Buffer {
         /// Atmospheric temperature. unit:K, range:230-500(high gain), 230-900(low gain)
         std::optional<uint16_t> atmosphericTemperature;
 
-        /// Emissivity. unit:1/128, range:1-128(0.01-1)
+        /// Emissivity. unit:1/128, range:1-128(0.01-1). RVC4 sets 127 and 128 as 0.99.
         std::optional<uint8_t> targetEmissivity;
 
         /// Atmospheric transmittance. unit:1/128, range:1-128(0.01-1)
@@ -213,7 +214,7 @@ class ThermalConfig : public Buffer {
         /// Where the pixels above the plateau go.
         std::optional<ThermalHistEqPlateauRedistributionMode> plateauRedistributionMode;
 
-        /// 0-256. Largest number of output levels a single histogram bin can take.
+        /// 0-256. Largest number of output levels a single histogram bin can take; 0 gives a flat image.
         std::optional<float> gainLimit;
 
         /// Whether gainLimitFactorYMin and gainLimitFactorXMax are set by the user.
@@ -237,7 +238,7 @@ class ThermalConfig : public Buffer {
         /// Build the histogram from roi only.
         std::optional<bool> roiEnable;
 
-        /// Histogram region of interest, in pixels or normalized to the output size.
+        /// Histogram region of interest, in pixels or normalized to the output size; clipped to the output.
         std::optional<Rect> roi;
         DEPTHAI_SERIALIZE_DECL(ThermalHistEqParams,
                                plateau,
@@ -263,7 +264,7 @@ class ThermalConfig : public Buffer {
         /// Where the linear AGC takes its temperature range from.
         std::optional<ThermalLinearAGCLockMode> linearLockMode;
 
-        /// Linear AGC: temperature of the coldest output level, in degrees Celsius.
+        /// Linear AGC: temperature of the coldest output level, in degrees Celsius. Must be below linearMax.
         std::optional<float> linearMin;
 
         /// Linear AGC: temperature of the hottest output level, in degrees Celsius.
