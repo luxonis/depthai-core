@@ -35,5 +35,13 @@ int Sync::getSyncAttempts() const {
     return properties.syncAttempts;
 }
 
+void Sync::setPermissive(bool permissive) {
+    properties.permissive = permissive;
+}
+
+bool Sync::getPermissive() const {
+    return properties.permissive;
+}
+
 }  // namespace node
 }  // namespace dai

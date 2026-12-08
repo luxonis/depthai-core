@@ -61,6 +61,20 @@ class Sync : public NodeCRTP<Node, Sync, SyncProperties> {
      * Gets the number of sync attempts
      */
     int getSyncAttempts() const;
+
+    /**
+     * Turn the permissive mode on or off (default off).
+     * On: an input that is linked directly from a camera output is left out of the groups while the automatic
+     * recovery of that camera reports a stall, or while the camera is stopped, until the camera delivers a frame
+     * again. The other inputs are grouped and sent as usual. A group can then have fewer messages than inputs.
+     * Off: every group waits for a message on every input.
+     */
+    void setPermissive(bool permissive);
+
+    /**
+     * Gets the permissive mode, see setPermissive()
+     */
+    bool getPermissive() const;
 };
 
 }  // namespace node
