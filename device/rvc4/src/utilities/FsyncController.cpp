@@ -174,6 +174,10 @@ M8HintReading readM8Hint() {
     return pickM8Hint(readFile(FSYNC_ROLE_HINT_PATH), [] { return readFile(LEGACY_M8_STATE_PATH); });
 }
 
+void sleepFor(std::chrono::milliseconds interval) {
+    std::this_thread::sleep_for(interval);
+}
+
 }  // namespace
 
 void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) {
@@ -181,7 +185,7 @@ void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) 
 
     std::optional<ExternalFrameSyncRole> detected;
     if(role == ExternalFrameSyncRole::AUTO_DETECT && m_supportsExternalFrameSyncMode) {
-        DetectedRole autoRole = resolveAutoDetect(readM8Hint(), m_fsyncOnConnector);
+        DetectedRole autoRole = resolveAutoDetect(waitWhilePending(readM8Hint, std::chrono::steady_clock::now, sleepFor), m_fsyncOnConnector);
         if(autoRole.warning) {
             DAI_WARN("{}", *autoRole.warning);
         }
@@ -268,10 +272,7 @@ SetInfoResult FsyncController::writeConfig(uint32_t configReg) {
 
 dai::ExternalFrameSyncRole FsyncController::getExternalFrameSyncRole() const {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    if(m_roleState) {
-        return effectiveRole(*m_roleState);
-    }
-    return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, m_supportsExternalFrameSyncMode, resolveAutoDetect(readM8Hint(), m_fsyncOnConnector).role);
+    return reportedRole(m_roleState, m_supportsExternalFrameSyncMode, m_fsyncOnConnector, readM8Hint);
 }
 
 std::optional<RoleState> FsyncController::getRoleState() const {

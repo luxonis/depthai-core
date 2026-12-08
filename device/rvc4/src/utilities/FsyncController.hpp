@@ -124,7 +124,7 @@ class FsyncController {
         return m_enableExternalStrobe;
     }
 
-    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT follows the M8 role hint
+    void setExternalFrameSyncRole(dai::ExternalFrameSyncRole role);  // Call before setFps()/start(). AUTO_DETECT waits up to 8 s for the M8 role hint
 
     void applyPendingRole();  // Called when a pipeline starts, so the STM stays in CONFIG 0 with the FSYNC pin free until then
 

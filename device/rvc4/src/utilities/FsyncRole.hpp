@@ -2,6 +2,7 @@
 
 #include <sys/types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -73,12 +74,19 @@ struct RoleState {
 M8HintReading parseFsyncRoleHint(const FileRead& read);
 M8HintReading parseLegacyM8State(const FileRead& read);
 M8HintReading pickM8Hint(const FileRead& hint, const std::function<FileRead()>& readLegacy);
+M8HintReading waitWhilePending(const std::function<M8HintReading()>& read,
+                               const std::function<std::chrono::steady_clock::time_point()>& now,
+                               const std::function<void(std::chrono::milliseconds)>& sleep);
 DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector);
 
 // detected comes from resolveAutoDetect(), std::nullopt when the M8 hint was not read
 ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<ExternalFrameSyncRole> detected);
 uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);
+ExternalFrameSyncRole reportedRole(const std::optional<RoleState>& state,
+                                   bool supportsExternalSync,
+                                   bool boardHasConnector,
+                                   const std::function<M8HintReading()>& readHint);
 bool externalRoleForced(const RoleState& state);
 bool startAppliesAutoDetect(const std::optional<RoleState>& state, bool roleSetSinceStart);
 

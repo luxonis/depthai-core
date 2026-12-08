@@ -1,10 +1,14 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "utilities/FsyncRole.hpp"
@@ -80,6 +84,27 @@ std::function<FileRead()> legacyFile(FileRead read) {
     return [read] { return read; };
 }
 
+std::function<M8HintReading()> hints(std::vector<M8HintReading> readings) {
+    auto next = std::make_shared<std::size_t>(0);
+    return [readings, next] { return readings[std::min((*next)++, readings.size() - 1)]; };
+}
+
+struct FakeClock {
+    const std::chrono::steady_clock::time_point start{};
+    std::chrono::steady_clock::time_point time = start;
+    std::vector<std::chrono::milliseconds> sleeps;
+
+    M8HintReading wait(std::vector<M8HintReading> readings) {
+        return waitWhilePending(
+            hints(std::move(readings)),
+            [this] { return time; },
+            [this](std::chrono::milliseconds interval) {
+                sleeps.push_back(interval);
+                time += interval;
+            });
+    }
+};
+
 }  // namespace
 
 TEST_CASE("The driver's role hint is one word and a newline", "[rvc4][fsync_role]") {
@@ -144,6 +169,53 @@ TEST_CASE("Without a hint, AUTO_DETECT is ISOLATED on a board without an aux con
     CHECK(detected.role == ExternalFrameSyncRole::ISOLATED);
     CHECK(detected.warning
           == "This device has no M8 connector, so the external frame sync role is ISOLATED and frame sync stays between the on-board cameras.");
+}
+
+TEST_CASE("A pending hint is read again every 100 ms until it is known", "[rvc4][fsync_role]") {
+    FakeClock clock;
+    CHECK(describe(clock.wait({M8HintPending{}, M8HintPending{}, M8HintPending{}, M8RoleHint::SLAVE})) == "slave");
+    CHECK(clock.time - clock.start == std::chrono::milliseconds(300));
+    CHECK(clock.sleeps == std::vector<std::chrono::milliseconds>(3, std::chrono::milliseconds(100)));
+}
+
+TEST_CASE("A hint still pending after 8 s runs MASTER with a warning", "[rvc4][fsync_role]") {
+    FakeClock clock;
+    const M8HintReading reading = clock.wait({M8HintPending{}});
+    CHECK(describe(reading) == "pending");
+    CHECK(clock.time - clock.start == std::chrono::seconds(8));
+    for(bool boardHasConnector : {true, false}) {
+        CAPTURE(boardHasConnector);
+        const DetectedRole detected = resolveAutoDetect(reading, boardHasConnector);
+        CHECK(detected.role == ExternalFrameSyncRole::MASTER);
+        CHECK(detected.warning == "The aux connector driver did not determine the M8 connector state within 8 s, assuming master.");
+    }
+}
+
+TEST_CASE("A known or unavailable hint is used without waiting", "[rvc4][fsync_role]") {
+    for(const M8HintReading& first : {M8HintReading{M8RoleHint::MASTER},
+                                      M8HintReading{M8RoleHint::SLAVE},
+                                      M8HintReading{M8RoleHint::STANDALONE},
+                                      M8HintReading{M8HintUnavailable{"gone"}}}) {
+        FakeClock clock;
+        CHECK(describe(clock.wait({first, M8HintPending{}})) == describe(first));
+        CHECK(clock.sleeps.empty());
+    }
+}
+
+TEST_CASE("A role read before any set reports the hint at hand without waiting", "[rvc4][fsync_role]") {
+    CHECK(reportedRole(std::nullopt, true, true, hints({M8HintPending{}, M8RoleHint::SLAVE})) == ExternalFrameSyncRole::MASTER);
+    CHECK(reportedRole(std::nullopt, true, true, hints({M8RoleHint::SLAVE})) == ExternalFrameSyncRole::SLAVE);
+    CHECK(reportedRole(std::nullopt, true, true, hints({M8RoleHint::STANDALONE})) == ExternalFrameSyncRole::ISOLATED);
+    CHECK(reportedRole(std::nullopt, true, true, hints({M8HintUnavailable{"gone"}})) == ExternalFrameSyncRole::MASTER);
+    CHECK(reportedRole(std::nullopt, true, false, hints({M8HintUnavailable{"gone"}})) == ExternalFrameSyncRole::ISOLATED);
+    CHECK(reportedRole(std::nullopt, false, true, hints({M8RoleHint::SLAVE})) == ExternalFrameSyncRole::MASTER);
+}
+
+TEST_CASE("A role read after a role is applied reports the applied role", "[rvc4][fsync_role]") {
+    const RoleState autoSlave{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::SLAVE, Applied{}};
+    CHECK(reportedRole(autoSlave, true, true, hints({M8RoleHint::MASTER})) == ExternalFrameSyncRole::SLAVE);
+    const RoleState autoBusy{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy, "", std::nullopt}};
+    CHECK(reportedRole(autoBusy, true, true, hints({M8RoleHint::MASTER})) == ExternalFrameSyncRole::ISOLATED);
 }
 
 TEST_CASE("AUTO_DETECT takes the detected role", "[rvc4][fsync_role]") {

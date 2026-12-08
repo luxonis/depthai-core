@@ -10,6 +10,9 @@ namespace gate {
 
 namespace {
 
+constexpr std::chrono::milliseconds M8_HINT_POLL_INTERVAL{100};
+constexpr std::chrono::seconds M8_HINT_PENDING_TIMEOUT{8};  // Below the 10 s that the host waits for setExternalFrameSyncRole
+
 std::string errnoText(int err) {
     return std::string(std::strerror(err)) + " (" + std::to_string(err) + ")";
 }
@@ -73,6 +76,18 @@ M8HintReading pickM8Hint(const FileRead& hint, const std::function<FileRead()>& 
     return err && *err == ENOENT ? parseLegacyM8State(readLegacy()) : parseFsyncRoleHint(hint);  // OS releases before the driver have only agentconfd's file
 }
 
+M8HintReading waitWhilePending(const std::function<M8HintReading()>& read,
+                               const std::function<std::chrono::steady_clock::time_point()>& now,
+                               const std::function<void(std::chrono::milliseconds)>& sleep) {
+    const auto deadline = now() + M8_HINT_PENDING_TIMEOUT;
+    M8HintReading reading = read();
+    while(std::holds_alternative<M8HintPending>(reading) && now() < deadline) {  // The driver does not notify sysfs readers, so poll
+        sleep(M8_HINT_POLL_INTERVAL);
+        reading = read();
+    }
+    return reading;
+}
+
 DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector) {
     if(const auto* hint = std::get_if<M8RoleHint>(&reading)) {
         switch(*hint) {
@@ -86,7 +101,9 @@ DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnec
         throw std::invalid_argument("Unknown M8 role hint");
     }
     if(std::holds_alternative<M8HintPending>(reading)) {
-        return {ExternalFrameSyncRole::MASTER, "The aux connector driver did not determine the M8 connector state in time, assuming master."};
+        return {ExternalFrameSyncRole::MASTER,
+                "The aux connector driver did not determine the M8 connector state within " + std::to_string(M8_HINT_PENDING_TIMEOUT.count())
+                    + " s, assuming master."};
     }
     if(!boardHasConnector) {
         return {ExternalFrameSyncRole::ISOLATED,
@@ -126,6 +143,17 @@ uint32_t configFor(ExternalFrameSyncRole resolved) {
 
 ExternalFrameSyncRole effectiveRole(const RoleState& state) {
     return std::holds_alternative<PinUnavailable>(state.result) ? ExternalFrameSyncRole::ISOLATED : state.resolved;
+}
+
+ExternalFrameSyncRole reportedRole(const std::optional<RoleState>& state,
+                                   bool supportsExternalSync,
+                                   bool boardHasConnector,
+                                   const std::function<M8HintReading()>& readHint) {
+    if(state) {
+        return effectiveRole(*state);
+    }
+    // No wait for a pending hint: the host reads the role before every multi-device start
+    return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, supportsExternalSync, resolveAutoDetect(readHint(), boardHasConnector).role);
 }
 
 bool externalRoleForced(const RoleState& state) {
