@@ -11,6 +11,7 @@ namespace dai {
 /**
  * ThermalConfig message: settings of a Thermal node's sensor. Unset fields keep their current value.
  * Fields a sensor does not support are ignored with a warning.
+ * RVC4: a new pipeline starts from the Seek SDK's defaults, not from the previous pipeline's settings.
  */
 class ThermalConfig : public Buffer {
    public:

@@ -110,6 +110,36 @@ constexpr int kFilterSharpen = 2;                    // SEEKCAMERA_FILTER_SHARPE
 constexpr int kFilterDisabled = 0, kFilterEnabled = 1;
 constexpr int kFscId = 0;                            // SEEKCAMERA_FLAT_SCENE_CORRECTION_ID_0
 constexpr int kFscStoreHostOnly = 1;                 // SEEKCAMERA_FLAT_SCENE_CORRECTION_STORE_MODE_HOST_ONLY
+constexpr uint32_t kFormats = kFormatThermographyFloat | kFormatColorYuy2 | kFormatPreAgc;  // every output; setup() picks what is published
+
+struct SdkSetting {
+    const char* name;  // seekcamera_get_<name> and seekcamera_set_<name>
+    char type;         // f float, i enum, u uint32_t, b bool
+};
+constexpr std::array<SdkSetting, 22> kSdkSettings{{{"color_palette", 'i'},
+                                                   {"frame_flip_horizontal", 'b'},
+                                                   {"frame_flip_vertical", 'b'},
+                                                   {"scene_emissivity", 'f'},
+                                                   {"thermography_offset", 'f'},
+                                                   {"shutter_mode", 'i'},
+                                                   {"pipeline_mode", 'i'},
+                                                   {"agc_mode", 'i'},
+                                                   {"histeq_agc_plateau", 'f'},
+                                                   {"histeq_agc_plateau_redistribution_mode", 'i'},
+                                                   {"histeq_agc_gain_limit", 'f'},
+                                                   {"histeq_agc_gain_limit_factor_mode", 'i'},
+                                                   {"histeq_agc_gain_limit_factor_ymin", 'f'},
+                                                   {"histeq_agc_gain_limit_factor_xmax", 'u'},
+                                                   {"histeq_agc_alpha_time_seconds", 'f'},
+                                                   {"histeq_agc_trim_left", 'f'},
+                                                   {"histeq_agc_trim_right", 'f'},
+                                                   {"histeq_agc_roi_left", 'u'},
+                                                   {"histeq_agc_roi_top", 'u'},
+                                                   {"histeq_agc_roi_width", 'u'},
+                                                   {"histeq_agc_roi_height", 'u'},
+                                                   {"histeq_agc_roi_enable", 'b'}}};
+constexpr size_t kSettingPalette = 0, kSettingFlipH = 1, kSettingFlipV = 2;
+constexpr std::array<int, 3> kSdkFilters{kFilterGradientCorrection, kFilterFlatSceneCorrection, kFilterSharpen};
 using MemoryAccessCallback = void (*)(size_t progress, void* user);  // seekcamera_memory_access_callback_t
 
 struct Sdk {
@@ -199,8 +229,13 @@ struct State {
     Meta lastDequeued;
     uint64_t nWire{0}, nNoBuffer{0}, nOut{0}, nFlashIn{0}, nPublishErrors{0};
     CameraSensor::FrameCallback cb;
-    uint32_t formats{0};
-    bool publishTemperature{false}, publishRaw{false};
+    bool publishTemperature{false}, publishColor{false}, publishRaw{false};
+    bool resetPending{false};                              // a later setup(): the SDK settings go back to the ones read at connect, before its initial config
+    std::array<uint32_t, kSdkSettings.size()> defaults{};  // the SDK settings at connect, as its getters wrote them
+    std::array<bool, kSdkSettings.size()> defaultsRead{};
+    std::array<int, kSdkFilters.size()> defaultFilters{};
+    std::array<bool, kSdkFilters.size()> defaultFiltersRead{};
+    bool defaultsTaken{false};         // the defaults are read at the first connect only
     std::atomic<bool> fscBusy{false};  // a flat scene correction is being stored or cleared
     dai::ThermalConfig initialConfig;
     std::optional<dai::ThermalConfig> pendingConfig;  // the configs since the last SDK frame, merged
@@ -1161,7 +1196,7 @@ void runFsc(int eagle, void* camera, dai::ThermalConfig::ThermalFSCAction action
     }
     sdkSet(camera, "seekcamera_capture_session_stop");
     if(!store) sdkSet(camera, "seekcamera_delete_flat_scene_correction", kFscId, MemoryAccessCallback{nullptr}, static_cast<void*>(nullptr));
-    const int r = s.sdk.captureSessionStart(camera, s.formats);
+    const int r = s.sdk.captureSessionStart(camera, kFormats);
     sdkSet(camera, "seekcamera_shutter_trigger");
     std::array<char, 512> path{};
     sdkSet(camera, "seekcamera_get_flat_scene_correction_path", kFscId, path.data(), path.size());
@@ -1261,6 +1296,53 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
     }
 }
 
+void readDefaults(void* camera) {
+    auto& s = st();
+    if(std::exchange(s.defaultsTaken, true)) return;  // a reconnect could read the settings of the running pipeline
+    for(size_t i = 0; i < kSdkSettings.size(); i++) {
+        const std::string name = std::string("seekcamera_get_") + kSdkSettings[i].name;
+        auto* get = reinterpret_cast<int (*)(void*, void*)>(dlsym(s.sdk.handle, name.c_str()));
+        s.defaults[i] = 0;
+        s.defaultsRead[i] = get != nullptr && get(camera, &s.defaults[i]) == 0;
+        if(!s.defaultsRead[i]) SEEK_LOG(warn, "Seek Eagle: {} failed, a later setup keeps the value of the previous pipeline", name);
+    }
+    auto* getFilter = reinterpret_cast<int (*)(void*, int, int*)>(dlsym(s.sdk.handle, "seekcamera_get_filter_state"));
+    for(size_t i = 0; i < kSdkFilters.size(); i++) {
+        s.defaultFiltersRead[i] = getFilter != nullptr && getFilter(camera, kSdkFilters[i], &s.defaultFilters[i]) == 0;
+    }
+}
+
+void restoreDefaults(void* camera) {
+    auto& s = st();
+    for(size_t i = 0; i < kSdkSettings.size(); i++) {
+        if(!s.defaultsRead[i]) continue;
+        const std::string name = std::string("seekcamera_set_") + kSdkSettings[i].name;
+        const uint32_t value = s.defaults[i];
+        if(kSdkSettings[i].type == 'f') {
+            float f = 0;
+            std::memcpy(&f, &value, sizeof(f));
+            sdkSet(camera, name.c_str(), f);
+        } else if(kSdkSettings[i].type == 'b') {
+            sdkSet(camera, name.c_str(), value != 0);
+        } else if(kSdkSettings[i].type == 'u') {
+            sdkSet(camera, name.c_str(), value);
+        } else {
+            sdkSet(camera, name.c_str(), static_cast<int>(value));
+        }
+    }
+    for(size_t i = 0; i < kSdkFilters.size(); i++) {
+        if(s.defaultFiltersRead[i]) sdkSet(camera, "seekcamera_set_filter_state", kSdkFilters[i], s.defaultFilters[i]);
+    }
+    s.flipH = s.defaults[kSettingFlipH] != 0;
+    s.flipV = s.defaults[kSettingFlipV] != 0;
+    loadPalette(camera, s.defaultsRead[kSettingPalette] ? static_cast<int>(s.defaults[kSettingPalette]) : kColorPaletteWhiteHot);
+    s.linearAgc = false;
+    s.linearLockMode = dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO;
+    s.linearMin.reset();
+    s.linearMax.reset();
+    s.warnedFields.clear();
+}
+
 void overlay(nlohmann::json& to, const nlohmann::json& from) {
     for(auto it = from.begin(); it != from.end(); ++it) {
         if(it.value().is_object() && to[it.key()].is_object())
@@ -1282,13 +1364,16 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));
     auto& s = st();
     std::optional<dai::ThermalConfig> config;
+    bool reset = false;
     Meta meta;
     {
         std::lock_guard<std::mutex> l(s.m);
         config = std::exchange(s.pendingConfig, std::nullopt);
+        reset = std::exchange(s.resetPending, false);
         meta = s.lastDequeued;
         s.nOut++;
     }
+    if(reset) restoreDefaults(camera);
     if(config) applyConfig(camera, *config);
     std::lock_guard<std::mutex> p(s.publishMtx);
     if(!s.cb) return;
@@ -1346,7 +1431,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
         }
         publish(std::move(out), w, h, "RAW16", "raw");
     }
-    if(!(s.formats & kFormatColorYuy2)) return;
+    if(!s.publishColor) return;
     std::vector<uint8_t> out(w * h * 2);
     if(s.linearAgc) {
         using LockMode = dai::ThermalConfig::ThermalLinearAGCLockMode;
@@ -1394,21 +1479,20 @@ void onEvent(void* camera, int event, int status, void* user) {
     }
     SEEK_LOG(info, "Seek Eagle: SDK event {} ({})", eventName, s.sdk.errorGetStr(status));
     if(event != kEventConnect) return;
-    uint32_t formats = 0;
     dai::ThermalConfig initialConfig;
     {
         std::lock_guard<std::mutex> l(s.m);
         s.camera = camera;
-        formats = s.formats;
         initialConfig = s.initialConfig;
     }
     s.sdk.registerFrameAvailableCallback(camera, onFrame, user);
     sdkSet(camera, "seekcamera_set_temperature_unit", kTemperatureUnitCelsius);
     sdkSet(camera, "seekcamera_set_color_palette", kColorPaletteWhiteHot);
     loadPalette(camera, kColorPaletteWhiteHot);
+    readDefaults(camera);
     applyConfig(camera, initialConfig);
-    const int r = s.sdk.captureSessionStart(camera, formats);
-    SEEK_LOG(info, "Seek Eagle: SDK capture session start (formats {:#x}): {}", formats, s.sdk.errorGetStr(r));
+    const int r = s.sdk.captureSessionStart(camera, kFormats);
+    SEEK_LOG(info, "Seek Eagle: SDK capture session start (formats {:#x}): {}", kFormats, s.sdk.errorGetStr(r));
 }
 
 int findCsiPhy(int daiSocket) {
@@ -1911,18 +1995,13 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
     auto& s = st();
     std::lock_guard<std::mutex> l(s.m);
     s.startCancelled = false;
-    const uint32_t formats = kFormatThermographyFloat | (color ? kFormatColorYuy2 : 0) | (raw ? kFormatPreAgc : 0);
-    if(s.camera == nullptr) {
-        s.formats = formats;
-        s.publishTemperature = temperature;
-        s.publishRaw = raw;
-        s.initialConfig = initialConfig;
-        return;
-    }
-    if(formats != s.formats) SEEK_LOG(warn, "Seek Eagle: the Seek SDK streams formats {:#x} already, {:#x} not set", s.formats, formats);
     s.publishTemperature = temperature;
-    s.publishRaw = raw && (s.formats & kFormatPreAgc);
-    queueConfig(s, initialConfig);
+    s.publishColor = color;
+    s.publishRaw = raw;
+    s.initialConfig = initialConfig;  // applied at every SDK connect, also when the SDK reconnects during this pipeline
+    if(s.camera == nullptr) return;
+    s.resetPending = true;
+    s.pendingConfig = initialConfig;
 }
 
 void configure(CameraBoardSocket socket, const dai::ThermalConfig& config) {
