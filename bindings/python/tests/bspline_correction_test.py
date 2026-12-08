@@ -51,5 +51,14 @@ class BsplineCorrectionTests(unittest.TestCase):
             dai.CalibrationHandler().setBsplineCorrection(dai.CameraBoardSocket.CAM_B, correction)
 
 
+    def test_pipeline_switch_is_off_by_default(self):
+        pipeline = dai.Pipeline(False)
+        self.assertFalse(pipeline.isBsplineCorrectionEnabled())
+        pipeline.enableBsplineCorrection()
+        self.assertTrue(pipeline.getGlobalProperties().bsplineCorrection)
+        pipeline.enableBsplineCorrection(False)
+        self.assertFalse(pipeline.isBsplineCorrectionEnabled())
+
+
 if __name__ == '__main__':
     unittest.main()

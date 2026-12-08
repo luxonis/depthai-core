@@ -121,6 +121,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;  // Non-master devices only; the master uses 'board'
     GlobalProperties getGlobalProperties() const;
     void setGlobalProperties(const GlobalProperties& globalProperties);
+    void enableBsplineCorrection(bool enable);
+    void validateBsplineCorrection() const;
     void setDefaultDeviceProperties(const DeviceProperties& deviceProperties);
     void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
     std::optional<DeviceProperties> getDefaultDeviceProperties() const;
@@ -415,6 +417,23 @@ class Pipeline {
      */
     void setGlobalProperties(GlobalProperties globalProperties) {
         impl()->setGlobalProperties(globalProperties);
+    }
+
+    /**
+     * Apply the B-spline corrections of the calibration (see CalibrationHandler::setBsplineCorrection) in every node
+     * that uses a camera's lens model, so all outputs use the same camera model. Off by default.
+     * While on, the pipeline refuses to start when a camera has no valid correction or a node cannot apply
+     * corrections yet.
+     */
+    void enableBsplineCorrection(bool enable = true) {
+        impl()->enableBsplineCorrection(enable);
+    }
+
+    /**
+     * Whether the pipeline applies B-spline corrections, see enableBsplineCorrection
+     */
+    bool isBsplineCorrectionEnabled() const {
+        return impl()->getGlobalProperties().bsplineCorrection;
     }
 
     /**

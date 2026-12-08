@@ -23,6 +23,11 @@ struct GlobalProperties : PropertiesSerializable<Properties, GlobalProperties> {
      * build, validate and resolve it.
      */
     std::optional<std::vector<MultiDeviceExtrinsics>> multiDeviceCalibration;
+    /**
+     * Apply the cameras' B-spline corrections wherever a node uses a camera's lens model.
+     * Set it with Pipeline::enableBsplineCorrection.
+     */
+    bool bsplineCorrection = false;
     ~GlobalProperties() override;
 };
 
@@ -120,7 +125,7 @@ struct DeviceProperties : PropertiesSerializable<Properties, DeviceProperties> {
 
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 
-DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration);
+DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration, bsplineCorrection);
 
 DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
