@@ -222,7 +222,7 @@ def main() -> int:
         append_notice(lines, name, path.relative_to(repo_root), notice_text, note)
     fetch_root = Path(cache.get("FETCHCONTENT_BASE_DIR", build_dir / "_deps"))
     for name, fetch_name, local_key, external_key in FETCHED_COMPONENTS:
-        if external_key and cache.get(external_key, "OFF").upper() in ("ON", "TRUE", "1", "YES"):
+        if external_key and cache.get(external_key, "OFF").upper() in ("ON", "TRUE", "1", "YES", "Y"):
             continue
         local_source = (local_key and cache.get(local_key)) or cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
         source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
