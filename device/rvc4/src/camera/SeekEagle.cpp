@@ -1391,7 +1391,9 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
                   meta.ts,
                   std::string(output),
                   meta.cam,
-                  meta.seq});
+                  meta.seq,
+                  s.flipH,
+                  s.flipV});
             return;
         } catch(const std::exception& e) {
             error = e.what();

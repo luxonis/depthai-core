@@ -130,6 +130,8 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
         frame->setTimestampSystem(time_point<system_clock, system_clock::duration>{duration_cast<system_clock::duration>(*timestamps.system)});
     }
     frame->transformation = transformation;
+    if(args.flipHorizontal) frame->transformation.addFlipHorizontal();
+    if(args.flipVertical) frame->transformation.addFlipVertical();
     frame->data = args.data;
 
     auto& out = args.output == "temperature" ? temperature : args.output == "raw" ? raw : color;
