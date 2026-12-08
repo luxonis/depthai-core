@@ -167,9 +167,14 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
             for(int node = 0; node < 3; ++node) inputs[node * 2 + side]->send(frame);
         }
         for(int side = 0; side < 2; ++side) {
-            const auto gpu = receive(outputs[side])->getCvFrame();
-            const auto cpu = receive(outputs[2 + side])->getCvFrame();
-            const auto automatic = receive(outputs[4 + side])->getCvFrame();
+            const auto frame = [&](size_t node) {
+                const auto output = receive(outputs[node * 2 + side]);
+                REQUIRE(output->getType() == dai::ImgFrame::Type::GRAY8);  // The input type, on every backend
+                return output->getCvFrame();
+            };
+            const auto gpu = frame(0);
+            const auto cpu = frame(1);
+            const auto automatic = frame(2);
             REQUIRE(gpu.size() == cv::Size(outputWidth, outputHeight));
             REQUIRE(cv::norm(gpu, cpu, cv::NORM_INF) == 0);
             if(inputWidth != outputWidth) REQUIRE(cv::norm(automatic, cpu, cv::NORM_INF) == 0);

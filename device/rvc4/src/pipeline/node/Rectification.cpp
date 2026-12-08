@@ -207,7 +207,7 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
             const uint32_t channels = inputs.color[side] ? 3 : 1;
             sources[side] = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
             frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height * channels);
-            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::RAW8);
+            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : frame.input->getType());
             frame.output->setStride(width * channels);
             frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
             destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);

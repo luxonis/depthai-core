@@ -147,8 +147,7 @@ void Rectification::remapFrame(const RemapFrame& frame) {
         cv::Mat remapped;
         cv::remap(image, remapped, frame.mapX(area), frame.mapY(area), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
         output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
-        const auto type = input->getType() == ImgFrame::Type::YUV422i ? ImgFrame::Type::BGR888i : input->getType();
-        output->setCvFrame(remapped, type);
+        output->setCvFrame(remapped, input->getType());
         return;
     }
     output->setData(std::vector<uint8_t>(static_cast<size_t>(output->getWidth()) * output->getHeight()));
@@ -290,8 +289,8 @@ std::shared_ptr<ImgFrame> makeOutputFrame(const ImgFrame& input, OutputSize size
     output->setHeight(size.height);
     output->sourceFb.width = size.width;
     output->sourceFb.height = size.height;
-    output->setType(ImgFrame::Type::RAW8);
-    output->fb.stride = output->fb.width * output->getBytesPerPixel();
+    output->setType(input.getType());
+    output->fb.stride = output->fb.width;  // 8-bit gray layout; the other remap paths set their own
     return output;
 }
 
@@ -316,6 +315,8 @@ void Rectification::run() {
             input1Frame = input1.get<dai::ImgFrame>();
             input2Frame = input2.get<dai::ImgFrame>();
         }
+        requireRectifiableType(input1Frame->getType());
+        requireRectifiableType(input2Frame->getType());
         auto tGotInput = steady_clock::now();
         const auto size1 = outputSize(properties, *input1Frame);
         const auto size2 = outputSize(properties, *input2Frame);
