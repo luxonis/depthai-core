@@ -48,12 +48,10 @@ void Thermal::buildStage2() {
         return;
     }
     const auto& mode = features.configs[0];
-    logger->info("Thermal node on socket {}: {}, {}x{} wire frames, the core's own frame rate (fps {} not used)",
-                 dai::toString(socket),
-                 features.sensorName,
-                 mode.width,
-                 mode.height,
-                 properties.fps);
+    logger->info("Thermal node on socket {}: {}, {}x{} wire frames", dai::toString(socket), features.sensorName, mode.width, mode.height);
+    if(properties.fps != ThermalProperties{}.fps) {
+        logger->warn("Thermal node on socket {}: fps {} is not used, the Seek Eagle runs at its own frame rate", dai::toString(socket), properties.fps);
+    }
     dai::CameraProperties cameraProperties;
     cameraProperties.boardSocket = socket;
     cameraSensor = std::make_unique<CameraSensor>(

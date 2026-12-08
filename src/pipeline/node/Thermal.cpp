@@ -89,6 +89,13 @@ std::shared_ptr<Thermal> Thermal::build(CameraBoardSocket boardSocket, float fps
     return std::static_pointer_cast<Thermal>(shared_from_this());
 }
 
+void Thermal::buildStage1() {
+    const bool rawUsed = !raw.getConnections().empty() || !raw.getQueueConnections().empty();
+    if(rawUsed && device && device->getPlatform() == Platform::RVC2) {
+        throw std::runtime_error("Thermal: the raw output is RVC4 only, RVC2 thermal cameras have no raw frames");
+    }
+}
+
 CameraBoardSocket Thermal::getBoardSocket() const {
     if(!isBuilt) {
         throw std::runtime_error("Thermal node must be built before calling getBoardSocket()");

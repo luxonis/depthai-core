@@ -68,6 +68,8 @@ class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
      */
     void setFps(float fps);
 
+    void buildStage1() override;
+
    private:
     bool isBuilt = false;
 };
