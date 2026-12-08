@@ -486,6 +486,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
     src/utilities/PtpUtils.cpp
+    src/utilities/DaiPtp.cpp
     src/utilities/DeviceModel.cpp
     src/utilities/FastCvUtils.cpp
     src/utilities/StereoPairs.cpp

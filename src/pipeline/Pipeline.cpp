@@ -8,6 +8,7 @@
 #include "depthai/beta/device/MultiDeviceCalibrationHandler.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "device/Platform.hpp"
+#include "device/TimesyncUdp.hpp"
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "depthai/pipeline/node/AutoCalibration.hpp"
 #endif
@@ -1651,6 +1652,69 @@ void PipelineImpl::start() {
         DAI_CHECK_V(!devices.empty(), "No devices are assigned to device nodes");
         DAI_CHECK_V(slaveDevices.size() + masterDevices.size() == devices.size(),
                     "Number of devices assigned to device nodes does not match the number of master and slave devices");
+        if(devices.size() > 1) {
+            using Mode = CameraControl::FrameSyncMode;
+            std::vector<const void*> autoPtpDevices, explicitPtpDevices;
+            std::vector<std::shared_ptr<dai::node::Camera>> autoCameras;
+            bool allRvc4 = true, noUsb = true;
+            size_t explicitPtp = 0, explicitDai = 0;
+            const auto addDevice = [](std::vector<const void*>& list, const void* owner) {
+                if(std::find(list.begin(), list.end(), owner) == list.end()) list.push_back(owner);
+            };
+            for(const auto& node : getAllNodes()) {
+                auto camera = std::dynamic_pointer_cast<dai::node::Camera>(node);
+                const auto d = camera ? getAssignedDevice(node) : nullptr;
+                if(!d) continue;
+                const bool rvc4 = d->getPlatform() == dai::Platform::RVC4;
+                const auto protocol = d->getDeviceInfo().protocol;
+                const bool usb = protocol == X_LINK_USB_VSC || protocol == X_LINK_USB_CDC || protocol == X_LINK_USB_EP;
+                const void* owner = static_cast<const DeviceBase*>(d.get());
+                allRvc4 = allRvc4 && rvc4;
+                noUsb = noUsb && !usb;
+                const auto mode = camera->initialControl.frameSyncMode;
+                if(mode == Mode::AUTO) {
+                    autoCameras.push_back(camera);
+                    if(rvc4 && !usb) addDevice(autoPtpDevices, owner);
+                } else if(mode == Mode::TIME_PTP) {
+                    ++explicitPtp;
+                    if(rvc4) {
+                        addDevice(autoPtpDevices, owner);
+                        addDevice(explicitPtpDevices, owner);
+                    }
+                } else if(mode == Mode::TIME_DAI) {
+                    ++explicitDai;
+                }
+            }
+            const bool autoPtp = !autoCameras.empty() && allRvc4 && noUsb && explicitDai == 0;
+            const auto& ptpDevices = autoPtp ? autoPtpDevices : explicitPtpDevices;
+            PtpGroup::Setup ptp;
+            if(ptpDevices.size() > 1) ptp = PtpGroup::setUp(ptpDevices);
+            const Mode autoMode = autoPtp && ptp.ok ? Mode::TIME_PTP : Mode::TIME_DAI;
+            for(const auto& camera : autoCameras) camera->initialControl.setFrameSyncMode(autoMode);
+            if(!autoCameras.empty()) {
+                const char* why = autoMode == Mode::TIME_PTP ? "PTP runs on every device"
+                                  : !allRvc4                 ? "not every device is an RVC4"
+                                  : !noUsb                   ? "a device is connected over USB"
+                                  : explicitDai > 0          ? "other cameras are set to TIME_DAI"
+                                                             : "PTP does not run on every device";
+                logger::info(
+                    "Frame sync: {} camera(s) left at AUTO use {} ({})", autoCameras.size(), autoMode == Mode::TIME_PTP ? "TIME_PTP" : "TIME_DAI", why);
+            }
+            const size_t onPtp = explicitPtp + (autoMode == Mode::TIME_PTP ? autoCameras.size() : 0);
+            const size_t onDai = explicitDai + (autoMode == Mode::TIME_DAI ? autoCameras.size() : 0);
+            if(onPtp > 0 && onDai > 0) {
+                logger::warn("Frame sync: {} camera(s) on TIME_PTP and {} on TIME_DAI align to different clocks", onPtp, onDai);
+            }
+            std::vector<std::pair<const void*, uint16_t>> cameras;
+            for(const auto& d : devices) {
+                uint16_t n = 0;
+                for(const auto& node : getAllNodes()) {
+                    if(std::string_view(node->getName()) == dai::node::Camera::NAME && getAssignedDevice(node) == d) ++n;
+                }
+                cameras.emplace_back(static_cast<const DeviceBase*>(d.get()), n);
+            }
+            SyncStartGroup::begin(this, cameras, ptp.slaves);
+        }
         std::vector<uint8_t> masterStarted(masterDevices.size(), 0);  // Masters start before slaves; each thread writes only its own index, read after join
         std::vector<uint8_t> slaveStarted(slaveDevices.size(), 0);
 
@@ -1703,6 +1767,7 @@ void PipelineImpl::start() {
                     }
                 }
             };
+            SyncStartGroup::end(this);
             closeStartedDevices(slaveDevices, slaveStarted);
             closeStartedDevices(masterDevices, masterStarted);
             throw;
@@ -1927,6 +1992,7 @@ void PipelineImpl::joinAsyncStop() {
 
 void PipelineImpl::stop() {
     std::lock_guard<std::mutex> lock(stateMtx);
+    SyncStartGroup::end(this);
     if(!running) {
         return;
     }

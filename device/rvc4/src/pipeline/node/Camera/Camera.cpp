@@ -165,6 +165,7 @@ lux_sc_camera_fsync_t fromImgFrameFsync(dai::ImgFrame::Fsync fsyncMode) {
         case dai::ImgFrame::Fsync::OUTPUT:
             return LUX_SC_CAMERA_FSYNC_MASTER;
         case dai::ImgFrame::Fsync::PTP:
+        case dai::ImgFrame::Fsync::DAI:
             return LUX_SC_CAMERA_FSYNC_TIME;
         case dai::ImgFrame::Fsync::NONE:
         default:
@@ -642,7 +643,14 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
     std::chrono::nanoseconds steadyClockDiff;
     std::chrono::nanoseconds systemClockDiff;
     std::optional<dai::Timestamp> tsSystem = std::nullopt;
+    std::optional<dai::Timestamp> tsHost = std::nullopt;
     if(getOSVersion() >= dai::Version(1, 21, 0)) {
+        int64_t hostNs = 0;
+        if(Timesync::qtimerToHost(static_cast<int64_t>(args.ts.sec) * 1000000000 + args.ts.nsec, hostNs)) {
+            tsHost.emplace();
+            tsHost->sec = hostNs / 1000000000;
+            tsHost->nsec = hostNs % 1000000000;
+        }
         steadyClockDiff = SteadyToQTimerOffset::instance().offset();
         systemClockDiff = SystemToQTimerOffset::instance().offset();
 
@@ -694,7 +702,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 
         // TODO(jakgra) get format and other things from specs array augmented size
         int size = args.wstride * args.hstride * 3 / 2;
-        std::shared_ptr<dai::ImgFrame> NV12frame = makeFrame(args, tsSystem, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
+        std::shared_ptr<dai::ImgFrame> NV12frame = makeFrame(args, tsSystem, tsHost, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
         if(outIndex == maxResolutionIndex) {
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
@@ -779,7 +787,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         } else if(!rawTransformation.isValid()) {
             rawTransformation = ImgTransformation(args.width, args.height);
         }
-        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, tsSystem, type, false, socket, rawTransformation);
+        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, tsSystem, tsHost, type, false, socket, rawTransformation);
         {
             auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -803,6 +811,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 
 std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs args,
                                                  std::optional<dai::Timestamp> tsSystem,
+                                                 std::optional<dai::Timestamp> tsHost,
                                                  dai::ImgFrame::Type type,
                                                  bool interleaved,
                                                  dai::CameraBoardSocket socket,
@@ -819,8 +828,13 @@ std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs
     frame->fb.p3Offset = args.wstride * args.hstride * 2;
 
     using namespace std::chrono;
-    auto offset = Timesync::getDefaultSynchronizedOffset();
-    auto tpHost = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec + offset.tv_sec) + nanoseconds(args.ts.nsec + offset.tv_nsec)};
+    time_point<steady_clock, steady_clock::duration> tpHost;
+    if(tsHost.has_value()) {
+        tpHost = time_point<steady_clock, steady_clock::duration>{seconds(tsHost->sec) + nanoseconds(tsHost->nsec)};
+    } else {
+        auto offset = Timesync::getDefaultSynchronizedOffset();
+        tpHost = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec + offset.tv_sec) + nanoseconds(args.ts.nsec + offset.tv_nsec)};
+    }
     auto tpDevice = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec) + nanoseconds(args.ts.nsec)};
 
     if(tsSystem.has_value()) {
@@ -1225,7 +1239,8 @@ void Camera::buildStage2() {
             throw std::invalid_argument(fmt::format("Cannot find camera given socket: {}", (int)properties.boardSocket));
         }
 
-        if(properties.initialControl.frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP) {
+        const auto frameSyncMode = properties.initialControl.frameSyncMode;
+        if(frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP && frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_DAI) {
             const auto requestedFsyncEnable = CameraSingleton::getInstance().isFsyncEnabled(properties.boardSocket);
             if(FsyncController::getInstance().isOk()) {
                 if(FsyncController::getInstance().supportsExternalFrameSyncMode()) {
@@ -1256,7 +1271,7 @@ void Camera::buildStage2() {
                 camSyncType = ImgFrame::Fsync::NONE;
             }
         } else {
-            camSyncType = ImgFrame::Fsync::PTP;
+            camSyncType = frameSyncMode == dai::CameraControl::FrameSyncMode::TIME_DAI ? ImgFrame::Fsync::DAI : ImgFrame::Fsync::PTP;
         }
 
         if(FsyncController::getInstance().supportsExternalFrameSyncMode() && FsyncController::getInstance().isOk()

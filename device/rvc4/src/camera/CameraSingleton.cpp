@@ -492,6 +492,13 @@ void CameraSingleton::registerSensorConfig(dai::CameraBoardSocket socket,
     }
 }
 
+std::vector<float> CameraSingleton::getRegisteredFps() const {
+    std::lock_guard<std::mutex> lock(registeredSensorConfigsMtx);
+    std::vector<float> fps;
+    for(const auto& config : registeredSensorConfigs) fps.push_back(config.sensorConfig.fps);
+    return fps;
+}
+
 bool CameraSingleton::isFsyncEnabled(dai::CameraBoardSocket socket) {
     std::lock_guard<std::mutex> lock(registeredSensorConfigsMtx);
 

@@ -9,6 +9,10 @@
 #include "utilities/ErrorMacros.hpp"
 #include "camera/CameraSingleton.hpp"
 
+typedef uint64_t (*lux_sc_time_source_cb_t)(uint64_t qtimer_ns);
+typedef void (*lux_sc_time_source_set_t)(lux_sc_time_source_cb_t cb);
+typedef void (*lux_sc_stream_on_time_set_t)(uint32_t camera_id, uint64_t qtimer_ns);
+
 class LuxonisSidechannel {
    public:
     struct operations {  // Members can be NULL on old sidechannel versions: check before calling
@@ -22,9 +26,12 @@ class LuxonisSidechannel {
         lux_sc_sensor_get_error_gpio_cb_t sensor_get_error_gpio;
         lux_sc_sensor_err_cb_add_t sensor_err_cb_add;
         lux_sc_sensor_err_cb_rm_t sensor_err_cb_rm;
+        lux_sc_time_source_set_t time_source_set;
+        lux_sc_stream_on_time_set_t stream_on_time_set;
     };
 
     operations ops{};
+    bool parallelCameraStart{false};
 
     static void earlyInit();  // Call exactly once, before initialize() and before dlopen() of the camera HAL; not thread safe
 

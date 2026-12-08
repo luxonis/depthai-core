@@ -1190,6 +1190,8 @@ int main(int argc, char** args) {
                 }
             }
         });
+        rpcHandle(*mainRpc, "setTimesyncUdp", [](int64_t token) { timesync->setUdpToken(static_cast<uint64_t>(token)); });
+        rpcHandle(*mainRpc, "setTimesyncUsb", [](int64_t token) { return timesync->setUsbToken(static_cast<uint64_t>(token)); });
         rpcHandle(*mainRpc, "setTimesync", [](int period, int numSamples, bool random) {
             // TODO - port
             timesync->startSyncWait(std::chrono::milliseconds(period), numSamples, random);
