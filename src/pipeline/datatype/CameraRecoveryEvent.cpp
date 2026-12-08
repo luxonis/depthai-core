@@ -30,6 +30,8 @@ CameraRecoveryEvent::CameraRecoveryEvent(std::shared_ptr<RawCameraRecoveryEvent>
       totalIncidents(event.totalIncidents),
       totalRecovered(event.totalRecovered),
       totalCancelled(event.totalCancelled),
-      droppedEvents(event.droppedEvents) {}
+      droppedEvents(event.droppedEvents),
+      faultLocation(event.faultLocation),
+      faultDetail(event.faultDetail) {}
 
 }  // namespace dai
