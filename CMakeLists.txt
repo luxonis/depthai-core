@@ -799,7 +799,7 @@ if(DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
 endif()
 set(DEPTHAI_HIDES_MCAP_SYMBOLS FALSE)
 # macOS and Windows resolve symbols per library, so only ELF needs this. A non-merged depthai-opencv calls MCAP from core.
-if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE AND DEPTHAI_MERGED_TARGET)
+if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE AND NOT (DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET))
     set(DEPTHAI_HIDES_MCAP_SYMBOLS TRUE)
     set(_hide_mcap_map "${CMAKE_CURRENT_LIST_DIR}/cmake/depthai-core-hide-mcap.map")
     target_link_options(${TARGET_CORE_NAME} PRIVATE "LINKER:--version-script=${_hide_mcap_map}")
