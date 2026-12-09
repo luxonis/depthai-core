@@ -12,6 +12,7 @@
 #include <fstream>
 #include <system_error>
 
+#include "utilities/FileDescriptor.hpp"
 #include "utilities/OSUtils.hpp"
 
 namespace dai {
@@ -32,18 +33,6 @@ template <std::size_t N>
 std::string fixedString(const char (&chars)[N]) {
     return std::string(chars, strnlen(chars, N));  // A kernel string that fills its whole array has no NUL
 }
-
-struct FileDescriptor {
-    int fd;
-    explicit FileDescriptor(int fd) : fd(fd) {}
-    FileDescriptor(const FileDescriptor&) = delete;
-    FileDescriptor& operator=(const FileDescriptor&) = delete;
-    ~FileDescriptor() {
-        if(fd >= 0) {
-            close(fd);
-        }
-    }
-};
 
 }  // namespace
 
@@ -155,12 +144,6 @@ std::string lineConsumer(const std::filesystem::path& chip, uint32_t offset) {
     return consumer == "?" ? "" : consumer;  // gpiolib names the consumer of a request that gave none "?"
 }
 
-GpioPins::~GpioPins() {
-    if(fd >= 0) {
-        close(fd);
-    }
-}
-
 std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& name, Bias bias) {
     auto connector = readConnector();
     auto plan = planGpio(name, bias, connector);
@@ -176,9 +159,9 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
     if(!chip) {
         return gpioSetupError(name, "no gpiochip " + request.line.chip + " for " + pin);
     }
-    if(fd < 0) {
-        fd = open("/dev/aux-connector", O_RDWR | O_CLOEXEC);
-        if(fd < 0) {
+    if(file.fd < 0) {
+        file.fd = open("/dev/aux-connector", O_RDWR | O_CLOEXEC);
+        if(file.fd < 0) {
             return gpioSetupError(name, "cannot open /dev/aux-connector: " + std::string(std::strerror(errno)));
         }
     }
@@ -189,7 +172,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
     acquire.function = AUX_FUNC_GPIO;
     acquire.direction = AUX_DIR_DEFAULT;
     acquire.pull = request.pull;
-    if(ioctl(fd, AUX_IOC_ACQUIRE, &acquire) != 0) {
+    if(ioctl(file.fd, AUX_IOC_ACQUIRE, &acquire) != 0) {
         int err = errno;
         if(err == EBUSY) {
             auto whyBusy = planGpio(name, bias, readConnector());
@@ -207,13 +190,13 @@ std::error_code GpioPins::release(uint32_t pin) {
     aux_request release{};
     release.size = sizeof(release);
     release.pin = pin;
-    return ioctl(fd, AUX_IOC_RELEASE, &release) == 0 ? std::error_code() : std::error_code(errno, std::generic_category());
+    return ioctl(file.fd, AUX_IOC_RELEASE, &release) == 0 ? std::error_code() : std::error_code(errno, std::generic_category());
 }
 
 bool GpioPins::holds(uint32_t pin) const {
     aux_state state{};
     state.size = sizeof(state);
-    return ioctl(fd, AUX_IOC_STATE, &state) != 0 || state.pins[pin].owner.type == AUX_OWNER_ME;
+    return ioctl(file.fd, AUX_IOC_STATE, &state) != 0 || state.pins[pin].owner.type == AUX_OWNER_ME;
 }
 
 }  // namespace aux

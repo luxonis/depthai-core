@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "utilities/FileDescriptor.hpp"
 #include "utilities/FsyncRole.hpp"
 
 struct aux_pin_info;
@@ -136,7 +137,6 @@ class GpioPins {
     GpioPins() = default;
     GpioPins(const GpioPins&) = delete;
     GpioPins& operator=(const GpioPins&) = delete;
-    ~GpioPins();
 
     std::variant<AcquiredLine, std::string> acquire(const std::string& name, Bias bias);
 
@@ -145,7 +145,7 @@ class GpioPins {
     bool holds(uint32_t pin) const;  // Also true when the state cannot be read
 
    private:
-    int fd = -1;
+    FileDescriptor file;
 };
 
 }  // namespace aux

@@ -3,7 +3,6 @@
 #include <fcntl.h>
 #include <linux/gpio.h>
 #include <sys/ioctl.h>
-#include <unistd.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -14,13 +13,6 @@ namespace dai {
 namespace gpio {
 namespace {
 
-void closeFd(int& fd) {
-    if(fd >= 0) {
-        close(fd);
-        fd = -1;
-    }
-}
-
 std::runtime_error systemError(const std::string& message) {
     return std::runtime_error(message + ": " + std::strerror(errno));
 }
@@ -28,8 +20,8 @@ std::runtime_error systemError(const std::string& message) {
 }  // namespace
 
 Line::Line(const std::string& chipPath, unsigned int offset, const std::string& lineName, Direction direction, Bias bias, const std::string& consumer) {
-    int chipFd = open(chipPath.c_str(), O_RDONLY | O_CLOEXEC);
-    if(chipFd < 0) {
+    FileDescriptor chip(open(chipPath.c_str(), O_RDONLY | O_CLOEXEC));
+    if(chip.fd < 0) {
         throw systemError("Failed to open GPIO chip " + chipPath);
     }
 
@@ -61,39 +53,23 @@ Line::Line(const std::string& chipPath, unsigned int offset, const std::string& 
             break;
     }
 
-    if(ioctl(chipFd, GPIO_V2_GET_LINE_IOCTL, &request) < 0) {
-        int savedErrno = errno;
-        close(chipFd);
-        errno = savedErrno;
+    if(ioctl(chip.fd, GPIO_V2_GET_LINE_IOCTL, &request) < 0) {
         throw systemError("Failed to request GPIO line " + lineName);
     }
-
-    close(chipFd);
-    fd = request.fd;
+    line.fd = request.fd;
 }
 
-Line::~Line() {
-    closeFd(fd);
-}
+Line::~Line() = default;
 
-Line::Line(Line&& other) noexcept : fd(other.fd) {
-    other.fd = -1;
-}
+Line::Line(Line&& other) noexcept = default;
 
-Line& Line::operator=(Line&& other) noexcept {
-    if(this != &other) {
-        closeFd(fd);
-        fd = other.fd;
-        other.fd = -1;
-    }
-    return *this;
-}
+Line& Line::operator=(Line&& other) noexcept = default;
 
 int Line::getValue() const {
     gpio_v2_line_values values{};
     values.mask = 1;
 
-    if(ioctl(fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &values) < 0) {
+    if(ioctl(line.fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &values) < 0) {
         throw systemError("Failed to read GPIO line value");
     }
 
@@ -105,7 +81,7 @@ void Line::setValue(int value) const {
     values.mask = 1;
     values.bits = value ? 1 : 0;
 
-    if(ioctl(fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &values) < 0) {
+    if(ioctl(line.fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &values) < 0) {
         throw systemError("Failed to write GPIO line value");
     }
 }

@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "utilities/FileDescriptor.hpp"
+
 namespace dai {
 namespace gpio {
 
@@ -32,7 +34,7 @@ class Line {
     void setValue(int value) const;
 
    private:
-    int fd = -1;
+    FileDescriptor line;
 };
 
 }  // namespace gpio
