@@ -372,6 +372,8 @@
   "dai::node::ReplayVideo::ReplayVideo(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::ReplayVideo::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::ReplayVideo::runOnHost()const": "Internal host execution hook called by the runtime; intentionally C++ only.",
+  "dai::node::StereoDepth::buildInternal()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
+  "dai::node::StereoDepth::pairInternal": "Internal input for the pair from the Rectification subnode, linked by the node itself; users link left and right.",
   "dai::node::Stitching::NAME": "C++ node registration identifier; Python exposes the inherited Node.getName().",
   "dai::node::Stitching::Stitching()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::Stitching::Stitching(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",

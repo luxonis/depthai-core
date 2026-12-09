@@ -5,7 +5,6 @@
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
-// Whole file: the bindings below intentionally reference the deprecated StereoDepth API
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 
 namespace {
@@ -16,7 +15,6 @@ void warnDeprecated(const char* message) {
     }
 }
 
-// Wraps a deprecated StereoDepth method so that calling it from Python emits a FutureWarning
 template <typename... Args>
 auto deprecatedMethod(void (dai::node::StereoDepth::*method)(Args...), const char* message) {
     return [method, message](dai::node::StereoDepth& self, Args... args) {
@@ -25,7 +23,6 @@ auto deprecatedMethod(void (dai::node::StereoDepth::*method)(Args...), const cha
     };
 }
 
-// Wraps a deprecated StereoDepth input/output so that accessing it from Python emits a FutureWarning
 template <typename T>
 auto deprecatedMember(T dai::node::StereoDepth::*member, const char* message) {
     return [member, message](dai::node::StereoDepth& self) -> T& {
@@ -137,12 +134,24 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
                              "StereoDepth.inputAlignTo is deprecated and will be removed in a future release. Use the ImageAlign node instead."),
             DOC(dai, node, StereoDepth, inputAlignTo))
         .def_property_readonly(
-            "left", [](const StereoDepth& n) { return &n.manipLeft->inputImage; }, py::return_value_policy::reference_internal, DOC(dai, node, StereoDepth, left))
+            "left",
+            [](const StereoDepth& n) { return &n.manipLeft->inputImage; },
+            py::return_value_policy::reference_internal,
+            DOC(dai, node, StereoDepth, left))
         .def_property_readonly(
             "right",
             [](const StereoDepth& n) { return &n.manipRight->inputImage; },
             py::return_value_policy::reference_internal,
             DOC(dai, node, StereoDepth, right))
+        .def_property_readonly(
+            "manipLeft", [](StereoDepth& n) { return &(*n.manipLeft); }, py::return_value_policy::reference_internal, DOC(dai, node, StereoDepth, manipLeft))
+        .def_property_readonly(
+            "manipRight", [](StereoDepth& n) { return &(*n.manipRight); }, py::return_value_policy::reference_internal, DOC(dai, node, StereoDepth, manipRight))
+        .def_property_readonly(
+            "rectification",
+            [](StereoDepth& n) { return &(*n.rectification); },
+            py::return_value_policy::reference_internal,
+            DOC(dai, node, StereoDepth, rectification))
         .def_readonly("depth", &StereoDepth::depth, DOC(dai, node, StereoDepth, depth))
         .def_readonly("disparity", &StereoDepth::disparity, DOC(dai, node, StereoDepth, disparity))
         .def_property_readonly("syncedLeft",

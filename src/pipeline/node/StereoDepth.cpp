@@ -53,75 +53,30 @@ StereoDepth::Properties& StereoDepth::getProperties() {
 
 void StereoDepth::buildInternal() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    // The RVC2 hardware warp reads a single 8-bit plane, and stereo matching needs no color
     manipLeft->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
     manipRight->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
 
     manipLeft->setRunOnHost(false);
     manipRight->setRunOnHost(false);
     rectification->setRunOnHost(false);
-    sync->setRunOnHost(false);
-    messageDemux->setRunOnHost(false);
 
     manipLeft->out.link(rectification->input1);
     manipRight->out.link(rectification->input2);
 
-    // Rectification pairs frames in arrival order, so pair them by timestamp before matching
-    rectification->output1.link(sync->inputs["left"]);
-    rectification->output2.link(sync->inputs["right"]);
-    sync->out.link(messageDemux->input);
+    rectification->syncedOutput.link(pairInternal);
 
-    messageDemux->outputs["left"].link(leftInternal);
-    messageDemux->outputs["right"].link(rightInternal);
-
-    applyRectificationMode();
+    properties.enableRectification = false;
+    properties.enableFrameSync = false;
 #endif
 }
 
-void StereoDepth::applyRectificationMode() {
-    // The Rectification subnode rectifies. Only a custom mesh is still warped by the stereo matching node itself.
-    rectification->enableRectification(rectificationEnabled && !customMeshLoaded);
-    properties.enableRectification = rectificationEnabled && customMeshLoaded;
+void StereoDepth::loadMeshData(const std::vector<std::uint8_t>&, const std::vector<std::uint8_t>&) {
+    throw std::runtime_error("StereoDepth | Custom rectification meshes are not supported any more: the Rectification subnode rectifies from the calibration");
 }
 
-void StereoDepth::loadMeshData(const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight) {
-    if(dataLeft.size() != dataRight.size()) {
-        throw std::runtime_error("StereoDepth | left and right mesh sizes must match");
-    }
-
-    Asset meshAsset;
-    std::string assetKey;
-    meshAsset.alignment = 64;
-
-    meshAsset.setData(dataLeft);
-    assetKey = "meshLeft";
-    properties.mesh.meshLeftUri = assetManager.set(assetKey, meshAsset)->getRelativeUri();
-
-    meshAsset.setData(dataRight);
-    assetKey = "meshRight";
-    properties.mesh.meshRightUri = assetManager.set(assetKey, meshAsset)->getRelativeUri();
-
-    properties.mesh.meshSize = static_cast<uint32_t>(meshAsset.getSize());
-
-    customMeshLoaded = true;
-    applyRectificationMode();
-}
-
-void StereoDepth::loadMeshFiles(const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight) {
-    std::ifstream streamLeft(pathLeft, std::ios::binary);
-    if(!streamLeft.is_open()) {
-        throw std::runtime_error(fmt::format("StereoDepth | Cannot open mesh at path: {}", pathLeft));
-    }
-    std::vector<std::uint8_t> dataLeft = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(streamLeft), {});
-
-    std::ifstream streamRight(pathRight, std::ios::binary);
-    if(!streamRight.is_open()) {
-        throw std::runtime_error(fmt::format("StereoDepth | Cannot open mesh at path: {}", pathRight));
-    }
-    std::vector<std::uint8_t> dataRight = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(streamRight), {});
-
+void StereoDepth::loadMeshFiles(const std::filesystem::path&, const std::filesystem::path&) {
     DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
-    loadMeshData(dataLeft, dataRight);
+    loadMeshData({}, {});
     DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
@@ -216,8 +171,7 @@ void StereoDepth::setDepthAlign(CameraBoardSocket camera) {
 }
 
 void StereoDepth::setRectification(bool enable) {
-    rectificationEnabled = enable;
-    applyRectificationMode();
+    rectification->enableRectification(enable);
 }
 void StereoDepth::setLeftRightCheck(bool enable) {
     initialConfig->setLeftRightCheck(enable);
@@ -588,9 +542,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
     }
 }
 
-void StereoDepth::setFrameSync(bool enableFrameSync) {
-    properties.enableFrameSync = enableFrameSync;
-}
+void StereoDepth::setFrameSync(bool) {}
 
 }  // namespace node
 }  // namespace dai
