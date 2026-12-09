@@ -733,6 +733,10 @@ dai_set_test_labels(encoded_frame_type_test onhost ci)
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
 
+# Thermal configuration transport tests; no thermal camera needed
+dai_add_test(thermalconfig_device_test src/ondevice_tests/thermalconfig_device_test.cpp)
+dai_set_test_labels(thermalconfig_device_test ondevice rvc2_all rvc4 ci)
+
 #ImageManipConfig tests
 dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
 dai_set_test_labels(image_manip_config_test onhost ci)

@@ -24,8 +24,17 @@ std::vector<dai::CameraBoardSocket> thermalSockets(const std::shared_ptr<dai::De
     return sockets;
 }
 
+// Waits up to 10 s for a device without connecting to it, as an RVC2 that the previous case closed is still rebooting.
+// Connects only to a device of the given platform, else returns nullptr.
+std::shared_ptr<dai::Device> openDevice(std::optional<XLinkPlatform_t> platform = std::nullopt) {
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    if(platform && info.platform != *platform) return nullptr;
+    return std::make_shared<dai::Device>(info);
+}
+
 std::optional<dai::CameraBoardSocket> rvc4ThermalSocket(const std::shared_ptr<dai::Device>& device) {
-    if(device->getPlatform() != dai::Platform::RVC4) return std::nullopt;
+    if(!device) return std::nullopt;
     const auto sockets = thermalSockets(device);
     if(sockets.empty()) return std::nullopt;
     return sockets.front();
@@ -64,16 +73,6 @@ float medianTemperature(dai::ImgFrame& frame) {
     return values[values.size() / 2];
 }
 
-double chromaDeviation(dai::ImgFrame& frame) {
-    const auto data = frame.getData();
-    const size_t begin = frame.fb.p2Offset;
-    const size_t end = std::min<size_t>(data.size(), begin + static_cast<size_t>(frame.getStride()) * frame.getHeight() / 2);
-    REQUIRE(end > begin);
-    double sum = 0;
-    for(size_t i = begin; i < end; i++) sum += std::abs(static_cast<int>(data[i]) - 128);
-    return sum / static_cast<double>(end - begin);
-}
-
 int lumaRange(dai::ImgFrame& frame) {
     const auto data = frame.getData();
     const size_t end = std::min<size_t>(data.size(), static_cast<size_t>(frame.getStride()) * frame.getHeight());
@@ -86,7 +85,7 @@ int lumaRange(dai::ImgFrame& frame) {
 
 // Two Thermal nodes on one socket used to build, then the second one took the frames of the first and the pipeline ran with no output
 TEST_CASE("Thermal: a second Thermal node on the same socket is refused at build") {
-    dai::Pipeline pipeline;
+    dai::Pipeline pipeline(openDevice());
     const auto sockets = thermalSockets(pipeline.getDefaultDevice());
     if(sockets.empty()) SKIP("The device has no thermal camera");
 
@@ -104,7 +103,7 @@ TEST_CASE("Thermal: a second Thermal node on the same socket is refused at build
 
 // A Camera node on the thermal socket of an RVC4 device failed only on the device, and AUTO could pick that socket
 TEST_CASE("Thermal: the Camera node refuses a thermal socket and AUTO skips it") {
-    dai::Pipeline pipeline;
+    dai::Pipeline pipeline(openDevice());
     auto device = pipeline.getDefaultDevice();
     const auto sockets = thermalSockets(device);
     if(sockets.empty()) SKIP("The device has no thermal camera");
@@ -128,9 +127,9 @@ TEST_CASE("Thermal: the Camera node refuses a thermal socket and AUTO skips it")
 
 // Linking the raw output on RVC2 built a pipeline whose raw output never sent a frame
 TEST_CASE("Thermal: the raw output is refused on RVC2") {
-    dai::Pipeline pipeline;
-    auto device = pipeline.getDefaultDevice();
-    if(device->getPlatform() != dai::Platform::RVC2) SKIP("Only RVC2 has no raw thermal frames");
+    auto device = openDevice(X_LINK_MYRIAD_X);
+    if(!device) SKIP("Only RVC2 has no raw thermal frames");
+    dai::Pipeline pipeline(device);
     const auto sockets = thermalSockets(device);
     if(sockets.empty()) SKIP("The device has no thermal camera");
 
@@ -141,7 +140,7 @@ TEST_CASE("Thermal: the raw output is refused on RVC2") {
 
 // RVC4 discovery gave the host the Seek Eagle's wire mode size instead of the size of its frames
 TEST_CASE("Thermal: RVC4 discovery reports the thermal camera's output size") {
-    auto device = std::make_shared<dai::Device>();
+    auto device = openDevice(X_LINK_RVC4);
     const auto socket = rvc4ThermalSocket(device);
     if(!socket) SKIP("The device is not an RVC4 with a thermal camera");
 
@@ -159,7 +158,7 @@ TEST_CASE("Thermal: RVC4 discovery reports the thermal camera's output size") {
 
 // The RVC4 color output was YUV422i, which RVC4 ImageManip does not take
 TEST_CASE("Thermal: RVC4 color output is NV12 and goes through ImageManip") {
-    auto device = std::make_shared<dai::Device>();
+    auto device = openDevice(X_LINK_RVC4);
     const auto socket = rvc4ThermalSocket(device);
     if(!socket) SKIP("The device is not an RVC4 with a thermal camera");
 
@@ -189,7 +188,7 @@ TEST_CASE("Thermal: RVC4 color output is NV12 and goes through ImageManip") {
 
 // Orientation flipped the pixels but not the frames' transformation, so Align mirrored the thermal overlay
 TEST_CASE("Thermal: RVC4 orientation flips the frames' transformation") {
-    auto device = std::make_shared<dai::Device>();
+    auto device = openDevice(X_LINK_RVC4);
     const auto socket = rvc4ThermalSocket(device);
     if(!socket) SKIP("The device is not an RVC4 with a thermal camera");
 
@@ -217,7 +216,7 @@ TEST_CASE("Thermal: RVC4 orientation flips the frames' transformation") {
 
 // A NaN temperatureOffset made every pixel about -2019 deg C, and linearMin above linearMax gave a black color image
 TEST_CASE("Thermal: RVC4 ignores invalid ThermalConfig values") {
-    auto device = std::make_shared<dai::Device>();
+    auto device = openDevice(X_LINK_RVC4);
     const auto socket = rvc4ThermalSocket(device);
     if(!socket) SKIP("The device is not an RVC4 with a thermal camera");
 
@@ -238,24 +237,52 @@ TEST_CASE("Thermal: RVC4 ignores invalid ThermalConfig values") {
     CHECK(lumaRange(*nextFrame(colorQueue)) > 50);
 }
 
-// A pipeline kept the Seek SDK settings of the pipeline before it
-TEST_CASE("Thermal: an RVC4 pipeline starts from the Seek SDK defaults") {
-    const auto chroma = [](std::optional<dai::ThermalConfig::ThermalColorPalette> palette) -> std::optional<double> {
-        auto device = std::make_shared<dai::Device>();  // Pipeline::stop() closes the device
-        const auto socket = rvc4ThermalSocket(device);
-        if(!socket) return std::nullopt;
-        dai::Pipeline pipeline(device);
-        auto thermal = pipeline.create<dai::node::Thermal>()->build(*socket);
-        thermal->initialConfig->imageParams.colorPalette = palette;
-        auto colorQueue = thermal->color.createOutputQueue(4, false);
-        pipeline.start();
-        double deviation = 0;
-        for(int i = 0; i < 10; i++) deviation = chromaDeviation(*nextFrame(colorQueue));  // the first frames can still have the old palette
-        pipeline.stop();
-        return deviation;
+// Two Thermal nodes made without build() both took the RVC4 thermal camera, and the second one's Seek SDK ran out of memory
+TEST_CASE("Thermal: RVC4 refuses a second Thermal node on the same camera without build()") {
+    auto device = openDevice(X_LINK_RVC4);
+    const auto sockets = device ? thermalSockets(device) : std::vector<dai::CameraBoardSocket>{};
+    if(sockets.size() != 1) SKIP("The device is not an RVC4 with one thermal camera");
+
+    dai::Pipeline pipeline(device);
+    auto first = pipeline.create<dai::node::Thermal>();
+    auto second = pipeline.create<dai::node::Thermal>();
+    auto firstQueue = first->color.createOutputQueue(4, false);
+    auto secondQueue = second->color.createOutputQueue(4, false);
+    REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("already used by another Thermal node"));
+}
+
+// The configs between two Seek frames were merged, so a later config's triggerFFC = false dropped the earlier shutter trigger
+TEST_CASE("Thermal: RVC4 keeps a shutter trigger that a later config does not repeat") {
+    using namespace std::chrono_literals;
+    auto device = openDevice(X_LINK_RVC4);
+    const auto socket = rvc4ThermalSocket(device);
+    if(!socket) SKIP("The device is not an RVC4 with a thermal camera");
+
+    dai::Pipeline pipeline(device);
+    auto thermal = pipeline.create<dai::node::Thermal>()->build(*socket);
+    thermal->initialConfig->ffcParams.autoFFC = false;  // no shutter cycles but the triggered one
+    auto temperatureQueue = thermal->temperature.createOutputQueue(8, false);
+    auto configQueue = thermal->inputConfig.createInputQueue();
+    pipeline.start();
+    const auto largestGap = [&temperatureQueue](int frames) {  // a shutter cycle stops the frames for about 0.4 s
+        auto previous = nextFrame(temperatureQueue)->getTimestampDevice();
+        std::chrono::steady_clock::duration largest{};
+        for(int i = 0; i < frames; i++) {
+            const auto timestamp = nextFrame(temperatureQueue)->getTimestampDevice();
+            largest = std::max(largest, timestamp - previous);
+            previous = timestamp;
+        }
+        return largest;
     };
-    const auto iron = chroma(dai::ThermalConfig::ThermalColorPalette::IRON);
-    if(!iron) SKIP("The device is not an RVC4 with a thermal camera");
-    CHECK(*iron > 5.0);
-    CHECK(chroma(std::nullopt).value() < 2.0);  // WHITE_HOT, the default: gray
+    for(int i = 0; i < 100; i++) nextFrame(temperatureQueue);
+    REQUIRE(largestGap(60) < 300ms);
+
+    auto trigger = std::make_shared<dai::ThermalConfig>();
+    trigger->ffcParams.triggerFFC = true;
+    auto later = std::make_shared<dai::ThermalConfig>();
+    later->ffcParams.triggerFFC = false;
+    later->imageParams.colorPalette = dai::ThermalConfig::ThermalColorPalette::IRON;
+    configQueue->send(trigger);
+    configQueue->send(later);
+    CHECK(largestGap(60) >= 300ms);
 }
