@@ -864,10 +864,11 @@ void DeviceBase::closeImpl() {
     using namespace std::chrono;
     isClosing = true;
     auto t1 = steady_clock::now();
-    auto timeout = getCrashdumpTimeout(deviceInfo.protocol);
+    const DeviceInfo closingDeviceInfo = getDeviceInfo();
+    auto timeout = getCrashdumpTimeout(closingDeviceInfo.protocol);
     bool crashDumpCollectionEnabled = isCrashDumpCollectionEnabled();
     bool shouldGetCrashDump = false;
-    bool isRvc2 = deviceInfo.platform == X_LINK_MYRIAD_X;
+    bool isRvc2 = closingDeviceInfo.platform == X_LINK_MYRIAD_X;
     if(!dumpOnly && isRvc2 && crashDumpCollectionEnabled && !crashDumpHandled.load()) {
         pimpl->logger.debug("Crash dump collection enabled - first try to extract an existing crash dump");
         try {
