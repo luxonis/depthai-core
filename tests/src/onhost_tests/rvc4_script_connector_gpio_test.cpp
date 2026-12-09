@@ -482,6 +482,20 @@ TEST_CASE("A pin released while the other pin of its unit is set up stays held, 
     CHECK(takeRequests() == Requests{"SET_CONFIG 6 in", "FREE 6", "ACQUIRE 6 pull 2", "REQUEST 6 in"});
 }
 
+TEST_CASE("A second release of a pin that waits for its partner returns 1 and sends nothing", "[rvc4][script_gpio]") {
+    useBoard(oak4S);
+    auto gpio = script();
+    CHECK(setup(gpio, "aux-1", Direction::Output) == "0");
+    CHECK(setup(gpio, "aux-6", Direction::Output) == "0");
+    CHECK(release(gpio, "aux-1") == "0");
+    takeRequests();
+
+    CHECK(release(gpio, "aux-1") == "1");
+    CHECK(takeRequests().empty());
+    CHECK(held("1"));
+    CHECK(gpio.write("aux-6", 1));
+}
+
 TEST_CASE("Releasing the second pin of a unit sends one RELEASE and forgets both names", "[rvc4][script_gpio]") {
     useBoard(oak4S);
     auto gpio = script();

@@ -23,10 +23,11 @@ bool ConnectorGpio::release(const std::string& name) {
     if(held == lines.end()) {
         return false;
     }
+    const bool setUp = std::holds_alternative<gpio::Line>(held->second.state);
     held->second.state = Parked{};
     const auto& partner = held->second.acquired.partner;
     if(partner && lineOf(*partner)) {
-        return true;  // A RELEASE would also return the partner and drop its lock, so the pin waits for the partner's release
+        return setUp;  // A RELEASE would also return the partner and drop its lock, so the pin waits for the partner's release
     }
     if(auto error = releasePin(held->second.acquired)) {
         throw std::runtime_error("Cannot release \"" + name + "\": " + error.message());
