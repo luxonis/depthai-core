@@ -58,6 +58,16 @@ std::string nameOf(const std::map<uint32_t, std::string>& names, uint32_t id) {
     return name == names.end() ? std::to_string(id) : name->second;
 }
 
+std::optional<std::string> unitPartner(const std::vector<Pin>& pins, const Pin& pin) {
+    if(pin.defaultUnit == UNIT_NONE) {  // A set-up pin is gpio, which is in no unit, so only its default unit ties it to another pin
+        return std::nullopt;
+    }
+    auto partner = std::find_if(pins.begin(), pins.end(), [&pin](const Pin& other) {
+        return other.index != pin.index && std::find(other.units.begin(), other.units.end(), pin.defaultUnit) != other.units.end();
+    });
+    return partner == pins.end() ? std::nullopt : std::optional<std::string>(linePrefix + partner->label);
+}
+
 }  // namespace
 
 std::optional<std::string> connectorLabel(const std::string& name) {
@@ -162,7 +172,7 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias,
     if(read.detect == DETECT_0 && hasFunction(*pin, FUNC_DETECT)) {
         return refuse("pin " + label + " is busy: something is attached to DET. Unplug it to use pin " + label + " as GPIO");
     }
-    return GpioPlan{pin->index, gpioPull(pin->gpioPullCaps, bias), *pin->gpio};
+    return GpioPlan{pin->index, gpioPull(pin->gpioPullCaps, bias), *pin->gpio, unitPartner(read.pins, *pin)};
 }
 
 }  // namespace aux

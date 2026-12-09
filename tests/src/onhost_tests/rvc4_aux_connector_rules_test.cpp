@@ -44,16 +44,42 @@ std::string lineConsumer(const std::filesystem::path& chip, uint32_t offset) {
 
 namespace {
 
+// The units of the functions, as the driver's aux_unit_of() gives them in PIN_INFO
+std::vector<uint32_t> unitsOf(const std::vector<uint32_t>& functions) {
+    std::vector<uint32_t> units;
+    for(uint32_t function : functions) {
+        if(function == FUNC_UART_RX || function == FUNC_UART_TX) {
+            units.push_back(UNIT_UART);
+        } else if(function == FUNC_I2C_SDA || function == FUNC_I2C_SCL) {
+            units.push_back(UNIT_I2C);
+        }
+    }
+    return units;
+}
+
 Pin fixedPin(uint32_t index, const std::string& label, uint32_t role) {
     return Pin{index, label, role, {}, 0, std::nullopt, {NoOwner{}, false}};
 }
 
 Pin configurablePin(uint32_t index, const std::string& label, std::vector<uint32_t> functions) {
-    return Pin{index, label, FIXED_NONE, std::move(functions), 0, std::nullopt, {NoOwner{}, false}};
+    auto units = unitsOf(functions);
+    return Pin{index, label, FIXED_NONE, std::move(functions), 0, std::nullopt, {NoOwner{}, false}, std::move(units)};
 }
 
 Pin gpioPin(uint32_t index, const std::string& label, std::vector<uint32_t> functions, uint32_t line, uint32_t gpioPullCaps) {
-    return Pin{index, label, FIXED_NONE, std::move(functions), gpioPullCaps, GpioLineRef{"aux-connector", line}, {NoOwner{}, false}};
+    auto units = unitsOf(functions);
+    return Pin{index, label, FIXED_NONE, std::move(functions), gpioPullCaps, GpioLineRef{"aux-connector", line}, {NoOwner{}, false}, std::move(units)};
+}
+
+// The pins of the uart unit default to uart, as the device tree of the OAK4-S sets it and as the driver's module parameter uart sets it in the user
+// and debug UART modes of OS 1.50.0
+std::vector<Pin> uartByDefault(std::vector<Pin> pins) {
+    for(Pin& pin : pins) {
+        if(std::find(pin.units.begin(), pin.units.end(), UNIT_UART) != pin.units.end()) {
+            pin.defaultUnit = UNIT_UART;
+        }
+    }
+    return pins;
 }
 
 // OAK4 DevKit R4, kalama-sl3456_r3.dtsi; the OAK4-D R9 has the same pins
@@ -68,8 +94,8 @@ const std::vector<Pin> devKit = {
     fixedPin(7, "8", FIXED_GND),
 };
 
-// OAK4-S R9, kalama-sl3443.dtsi
-const std::vector<Pin> oak4S = {
+// OAK4-S R9, kalama-sl3443.dtsi, where pins 1 and 6 default to uart-rx and uart-tx
+const std::vector<Pin> oak4S = uartByDefault({
     gpioPin(0, "1", {FUNC_UART_RX, FUNC_I2C_SDA, FUNC_GPIO}, 0, PULL_CAP_UP),
     configurablePin(1, "2", {FUNC_FSYNC}),
     fixedPin(2, "3", FIXED_USB_DP),
@@ -78,7 +104,7 @@ const std::vector<Pin> oak4S = {
     gpioPin(5, "6", {FUNC_UART_TX, FUNC_I2C_SCL, FUNC_GPIO}, 1, PULL_CAP_UP),
     gpioPin(6, "7", {FUNC_DETECT, FUNC_GPIO}, 2, PULL_CAP_UP),
     fixedPin(7, "8", FIXED_GND),
-};
+});
 
 // kalama-pa9496_r1.dtsi
 const std::vector<Pin> pa9496R1 = {
@@ -315,6 +341,35 @@ TEST_CASE("A free gpio pin plans its index, pull and line", "[rvc4][aux_connecto
     auto otherChip = oak4S;
     otherChip[6].gpio = GpioLineRef{"gpiochip-aux", 17};
     CHECK(plan("aux-7", Bias::Disabled, connector(otherChip)) == "pin 6, pull 0, line gpiochip-aux 17");
+}
+
+TEST_CASE("A pin whose default function is in a unit plans the other pin of the unit as its partner", "[rvc4][aux_connector]") {
+    auto partnerOf = [](const std::string& name, const std::vector<Pin>& pins) -> std::optional<std::string> {
+        auto plan = planGpio(name, Bias::Disabled, connector(pins));
+        const auto* planned = std::get_if<GpioPlan>(&plan);
+        return planned ? planned->partner : std::optional<std::string>("refused: " + outcome(plan));
+    };
+
+    CHECK(partnerOf("aux-1", oak4S) == "aux-6");
+    CHECK(partnerOf("aux-6", oak4S) == "aux-1");
+    CHECK(partnerOf("aux-7", oak4S) == std::nullopt);
+
+    for(const std::string label : {"1", "2", "6", "7"}) {
+        CHECK(partnerOf("aux-" + label, pa9496R1) == std::nullopt);
+    }
+    CHECK(partnerOf("aux-1", uartByDefault(pa9496R1)) == "aux-6");
+    CHECK(partnerOf("aux-6", uartByDefault(pa9496R1)) == "aux-1");
+    CHECK(partnerOf("aux-2", uartByDefault(pa9496R1)) == std::nullopt);
+    CHECK(partnerOf("aux-7", uartByDefault(pa9496R1)) == std::nullopt);
+
+    for(const std::string label : {"E", "F", "L", "M"}) {
+        CHECK(partnerOf("aux-" + label, m16) == std::nullopt);
+    }
+    CHECK(partnerOf("aux-L", uartByDefault(m16)) == "aux-F");
+    CHECK(partnerOf("aux-F", uartByDefault(m16)) == "aux-L");
+    CHECK(partnerOf("aux-M", uartByDefault(m16)) == std::nullopt);
+
+    CHECK(partnerOf("aux-7", devKit) == std::nullopt);
 }
 
 TEST_CASE("The setup error names the pin and the reason", "[rvc4][aux_connector]") {

@@ -23,6 +23,7 @@ static_assert(FIXED_NONE == AUX_FIXED_NONE && FIXED_USB_DP == AUX_FIXED_USB_DP &
               && FIXED_IGNITION == AUX_FIXED_IGNITION && FIXED_NC == AUX_FIXED_NC);
 static_assert(FUNC_GPIO == AUX_FUNC_GPIO && FUNC_UART_RX == AUX_FUNC_UART_RX && FUNC_UART_TX == AUX_FUNC_UART_TX && FUNC_I2C_SDA == AUX_FUNC_I2C_SDA
               && FUNC_I2C_SCL == AUX_FUNC_I2C_SCL && FUNC_FSYNC == AUX_FUNC_FSYNC && FUNC_STROBE == AUX_FUNC_STROBE && FUNC_DETECT == AUX_FUNC_DETECT);
+static_assert(UNIT_NONE == AUX_UNIT_NONE && UNIT_UART == AUX_UNIT_UART && UNIT_I2C == AUX_UNIT_I2C);
 static_assert(PULL_DEFAULT == AUX_PULL_DEFAULT && PULL_OFF == AUX_PULL_OFF && PULL_UP == AUX_PULL_UP && PULL_CAP_OFF == AUX_PULL_CAP_OFF
               && PULL_CAP_UP == AUX_PULL_CAP_UP);
 static_assert(DETECT_0 == AUX_DETECT_0 && DETECT_1 == AUX_DETECT_1 && DETECT_UNAVAILABLE == AUX_DETECT_UNAVAILABLE);
@@ -89,6 +90,12 @@ Pin parsePin(const aux_pin_info& info, const aux_pin_state& state) {
         pin.functions.push_back(info.funcs[i].function);
         if(info.funcs[i].function == AUX_FUNC_GPIO) {
             pin.gpioPullCaps = info.funcs[i].pulls;
+        }
+        if(info.funcs[i].unit != AUX_UNIT_NONE) {
+            pin.units.push_back(info.funcs[i].unit);
+        }
+        if(info.funcs[i].function == info.default_function) {
+            pin.defaultUnit = info.funcs[i].unit;
         }
     }
     if(info.gpio.chip[0] != '\0') {
@@ -186,7 +193,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         }
         return gpioSetupError(name, pin + ": " + std::strerror(err));
     }
-    return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset, planned->gpioPullCaps};
+    return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset, planned->gpioPullCaps, request.partner};
 }
 
 std::optional<std::string> GpioPins::acquireAgain(const std::string& name, const AcquiredLine& line, Bias bias) {

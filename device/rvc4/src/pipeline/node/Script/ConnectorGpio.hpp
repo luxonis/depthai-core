@@ -1,10 +1,10 @@
 #pragma once
 
 #include <functional>
-#include <optional>
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <variant>
 
 #include "utilities/AuxConnector.hpp"
 #include "utilities/GpioLine.hpp"
@@ -25,10 +25,12 @@ class ConnectorGpio {
     int read(const std::string& name);
 
    private:
+    struct Parked {};  // The file holds the pin, but its line is closed: released while the other pin of its unit is set up, or its RELEASE failed
+
     struct ConnectorLine {
         AcquiredLine acquired;
         Bias bias;
-        std::optional<gpio::Line> line;  // Empty while a failed RELEASE leaves the pin ours, so that a later release can retry it
+        std::variant<Parked, gpio::Line> state;
     };
 
     std::error_code releasePin(const AcquiredLine& acquired);

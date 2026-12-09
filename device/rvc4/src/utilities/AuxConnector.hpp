@@ -62,6 +62,10 @@ uint32_t constexpr FUNC_FSYNC = 5;
 uint32_t constexpr FUNC_STROBE = 6;
 uint32_t constexpr FUNC_DETECT = 7;
 
+uint32_t constexpr UNIT_NONE = 0;
+uint32_t constexpr UNIT_UART = 1;
+uint32_t constexpr UNIT_I2C = 2;
+
 uint32_t constexpr PULL_DEFAULT = 0;
 uint32_t constexpr PULL_OFF = 1;
 uint32_t constexpr PULL_UP = 2;
@@ -80,6 +84,8 @@ struct Pin {
     uint32_t gpioPullCaps;
     std::optional<GpioLineRef> gpio;
     PinState state;
+    std::vector<uint32_t> units = {};  // AUX_UNIT_* of its functions that are in a unit
+    uint32_t defaultUnit = UNIT_NONE;
 };
 
 struct Connector {
@@ -114,6 +120,7 @@ struct GpioPlan {
     uint32_t pin;
     uint32_t pull;
     GpioLineRef line;
+    std::optional<std::string> partner = std::nullopt;  // Line name of the pin that returns to its default together with this one
 };
 
 std::optional<std::string> checkGpioRequest(const std::string& name, Bias bias);  // Needs no connector state, so setup runs it before any release
@@ -132,6 +139,7 @@ struct AcquiredLine {
     std::filesystem::path chip;
     uint32_t offset;
     uint32_t gpioPullCaps;
+    std::optional<std::string> partner;
 };
 
 class GpioPins {
