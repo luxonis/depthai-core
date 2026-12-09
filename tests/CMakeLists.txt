@@ -627,6 +627,14 @@ if(NOT WIN32)
         PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/AuxConnectorRules.cpp ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
     target_include_directories(rvc4_aux_connector_rules_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
     dai_set_test_labels(rvc4_aux_connector_rules_test onhost ci)
+
+    # Script GPIO records of the RVC4 firmware, against a fake aux connector driver and gpiochip
+    dai_add_test(rvc4_script_connector_gpio_test src/onhost_tests/rvc4_script_connector_gpio_test.cpp)
+    target_sources(rvc4_script_connector_gpio_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/Script/ConnectorGpio.cpp ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/AuxConnectorRules.cpp
+                ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
+    target_include_directories(rvc4_script_connector_gpio_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_script_connector_gpio_test onhost ci)
 endif()
 
 # Environment test
