@@ -1485,10 +1485,9 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             pimpl->logger.warn("Closed connection\n");
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
             const XLinkPlatform_t lostPlatform = getDeviceInfo().platform;   // Same for the platform: DeviceInfo("<ip>") has X_LINK_ANY_PLATFORM
-            // init2 mutates deviceInfo; pin the id so the search cannot pick another device
             auto restoreDeviceInfo = [this, &prev, &lostDeviceId, lostPlatform]() {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
-                deviceInfo = prev.deviceInfo;
+                deviceInfo = prev.deviceInfo;  // init2 mutates deviceInfo; pin the id so the search cannot pick another device
                 if(deviceInfo.deviceId.empty()) deviceInfo.deviceId = lostDeviceId;
                 if(deviceInfo.platform == X_LINK_ANY_PLATFORM) deviceInfo.platform = lostPlatform;  // closeImpl() tells RVC2 from gate devices by it
             };
