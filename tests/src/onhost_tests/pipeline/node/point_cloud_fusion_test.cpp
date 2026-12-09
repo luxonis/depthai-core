@@ -21,6 +21,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 #include "depthai/pipeline/node/PointCloud.hpp"
+#include "depthai/utility/matrixOps.hpp"
 
 // Two cameras 90 degrees apart look at a box on a floor. Depth is rendered exactly, then degraded the way
 // real sensors are: a per-camera depth scale bias, noise proportional to the depth (stereo) or constant (ToF),
@@ -39,27 +40,19 @@ constexpr float REGION_RADIUS = 350.f;
 using Vec = std::array<float, 3>;
 using Mat = std::array<Vec, 3>;  // Rows
 
-Vec sub(const Vec& a, const Vec& b) {
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-}
-Vec cross(const Vec& a, const Vec& b) {
-    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-}
-Vec normalize(const Vec& a) {
-    const float n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-    return {a[0] / n, a[1] / n, a[2] / n};
-}
-
 struct Camera {
     Mat rotation;  // Camera -> world (columns are the camera axes)
     Vec center;
+    std::array<std::array<float, 4>, 4> toCamera;
 };
 
 Camera lookAt(const Vec& center, const Vec& target) {
-    const Vec z = normalize(sub(target, center));
-    const Vec x = normalize(cross(z, {0.f, 0.f, 1.f}));
-    const Vec y = cross(z, x);
-    return {Mat{Vec{x[0], y[0], z[0]}, Vec{x[1], y[1], z[1]}, Vec{x[2], y[2], z[2]}}, center};
+    const Vec z = dai::matrix::normalize({target[0] - center[0], target[1] - center[1], target[2] - center[2]});
+    const Vec x = dai::matrix::normalize(dai::matrix::cross(z, {0.f, 0.f, 1.f}));
+    const Vec y = dai::matrix::cross(z, x);
+    const Mat rotation = {Vec{x[0], y[0], z[0]}, Vec{x[1], y[1], z[1]}, Vec{x[2], y[2], z[2]}};
+    const auto toWorld = dai::matrix::createTransformationMatrix(rotation, dai::Point3f(center[0], center[1], center[2]));
+    return {rotation, center, dai::matrix::invertSe3Matrix4x4(toWorld)};
 }
 
 /// Exact depth (camera z, mm) of every pixel; 0 where nothing is hit within MAX_DEPTH.
@@ -68,8 +61,7 @@ std::vector<float> render(const Camera& cam) {
     for(unsigned v = 0; v < H; ++v) {
         for(unsigned u = 0; u < W; ++u) {
             const Vec local = {(u - CX) / F, (v - CY) / F, 1.f};  // z = 1: the ray parameter is the depth
-            Vec dir{};
-            for(int r = 0; r < 3; ++r) dir[r] = cam.rotation[r][0] * local[0] + cam.rotation[r][1] * local[1] + cam.rotation[r][2] * local[2];
+            const Vec dir = dai::matrix::matVecMul(cam.rotation, local);
             float t = dir[2] < 0.f ? -cam.center[2] / dir[2] : MAX_DEPTH + 1.f;
             float tNear = -1e9f, tFar = 1e9f;  // Slab intersection with the box
             for(int a = 0; a < 3; ++a) {
@@ -142,11 +134,11 @@ std::shared_ptr<dai::ImgFrame> makeFrame(const std::vector<uint16_t>& depth,
         frame->setType(dai::ImgFrame::Type::RGB888i);
         frame->setData(std::vector<uint8_t>(W * H * 3, static_cast<uint8_t>(gray)));
     }
-    std::vector<std::vector<float>> rotation(3, std::vector<float>(3));
-    for(int r = 0; r < 3; ++r)
-        for(int c = 0; c < 3; ++c) rotation[r][c] = cam.rotation[r][c];
     // The world (floor) frame stands in for CAM_A of the device: every stream is expressed in it
-    dai::Extrinsics extrinsics(rotation, {cam.center[0], cam.center[1], cam.center[2]}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    dai::Extrinsics extrinsics(dai::matrix::matrix3x3ToVectorMatrix(cam.rotation),
+                               {cam.center[0], cam.center[1], cam.center[2]},
+                               dai::CameraBoardSocket::CAM_A,
+                               dai::LengthUnit::MILLIMETER);
     extrinsics.toDeviceId = "dev0";
     const std::array<std::array<float, 3>, 3> intrinsics = {{{F, 0.f, CX}, {0.f, F, CY}, {0.f, 0.f, 1.f}}};
     frame->setTransformation(dai::ImgTransformation(W, H, intrinsics, dai::CameraModel::Perspective, {}, extrinsics));
@@ -155,15 +147,13 @@ std::shared_ptr<dai::ImgFrame> makeFrame(const std::vector<uint16_t>& depth,
 }
 
 std::vector<dai::Point3f> deproject(const std::vector<uint16_t>& depth, const Camera& cam) {
+    const auto toWorld = dai::matrix::createTransformationMatrix(cam.rotation, dai::Point3f(cam.center[0], cam.center[1], cam.center[2]));
     std::vector<dai::Point3f> points;
     for(unsigned v = 0; v < H; ++v) {
         for(unsigned u = 0; u < W; ++u) {
             const float z = depth[v * W + u];
             if(z <= 0.f) continue;
-            const Vec local = {(u - CX) / F * z, (v - CY) / F * z, z};
-            Vec world{};
-            for(int r = 0; r < 3; ++r) world[r] = cam.rotation[r][0] * local[0] + cam.rotation[r][1] * local[1] + cam.rotation[r][2] * local[2] + cam.center[r];
-            points.push_back({world[0], world[1], world[2]});
+            points.push_back(dai::matrix::transformPoint3f(toWorld, {(u - CX) / F * z, (v - CY) / F * z, z}));
         }
     }
     return points;
@@ -195,14 +185,12 @@ struct Accuracy {
 
 /// True where camera `cam` sees the surface point `p`: it projects into the image and is the first surface along that ray.
 bool sees(const Camera& cam, const std::vector<float>& exact, const dai::Point3f& p) {
-    const Vec rel = {p.x - cam.center[0], p.y - cam.center[1], p.z - cam.center[2]};
-    Vec local{};
-    for(int c = 0; c < 3; ++c) local[c] = cam.rotation[0][c] * rel[0] + cam.rotation[1][c] * rel[1] + cam.rotation[2][c] * rel[2];
-    if(local[2] <= 0.f) return false;
-    const long u = std::lround(F * local[0] / local[2] + CX), v = std::lround(F * local[1] / local[2] + CY);
+    const auto local = dai::matrix::transformPoint3f(cam.toCamera, p);
+    if(local.z <= 0.f) return false;
+    const long u = std::lround(F * local.x / local.z + CX), v = std::lround(F * local.y / local.z + CY);
     if(u < 0 || v < 0 || u >= static_cast<long>(W) || v >= static_cast<long>(H)) return false;
     const float z = exact[v * W + u];
-    return z > 0.f && std::abs(z - local[2]) < 0.01f * z;
+    return z > 0.f && std::abs(z - local.z) < 0.01f * z;
 }
 
 /// Point-to-surface accuracy near the box, on the surfaces every camera sees (where fusion can help). A point counts
