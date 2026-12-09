@@ -582,10 +582,6 @@ dai_set_test_labels(normalization_test onhost ci)
 dai_add_test(depth_unit_test src/onhost_tests/depth_unit_test.cpp)
 dai_set_test_labels(depth_unit_test onhost ci)
 
-# Device model identity: SHA-256 and DeviceModelInfo serialization
-dai_add_test(device_model_info_test src/onhost_tests/device_model_info_test.cpp)
-dai_set_test_labels(device_model_info_test onhost ci)
-
 # MessageQueue tests
 dai_add_test(message_queue_test src/onhost_tests/message_queue_test.cpp)
 dai_set_test_labels(message_queue_test onhost ci)

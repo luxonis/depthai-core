@@ -31,6 +31,9 @@ struct DeviceModelAsset {
  * Identity of a device zoo model: the files that the device loads for it
  */
 struct DeviceModelInfo {
+    /**
+     * The device zoo model. The default value is only a placeholder of a default-constructed (empty) DeviceModelInfo.
+     */
     DeviceModelZoo model = DeviceModelZoo::NEURAL_DEPTH_1248X780;
     /**
      * The model file first, then the other files that the model needs (for example custom operation libraries)

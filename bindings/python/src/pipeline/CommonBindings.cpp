@@ -839,6 +839,13 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         });
 
     deviceModelInfo.def(py::init<>())
-        .def_readwrite("model", &DeviceModelInfo::model)
-        .def_readwrite("assets", &DeviceModelInfo::assets, DOC(dai, DeviceModelInfo, assets));
+        .def_readwrite("model", &DeviceModelInfo::model, DOC(dai, DeviceModelInfo, model))
+        .def_readwrite("assets", &DeviceModelInfo::assets, DOC(dai, DeviceModelInfo, assets))
+        .def("__repr__", [](const DeviceModelInfo& info) {
+            std::string assets;
+            for(const auto& asset : info.assets) {
+                assets += (assets.empty() ? "" : ", ") + asset.path;
+            }
+            return "DeviceModelInfo(model=" + py::str(py::cast(info.model)).cast<std::string>() + ", assets=[" + assets + "])";
+        });
 }

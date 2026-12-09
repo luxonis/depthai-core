@@ -1814,7 +1814,7 @@ DeviceModelInfo DeviceBase::getDeviceModelInfo(DeviceModelZoo model) {
     try {
         return pimpl->rpcCallChecked<DeviceModelInfo>("getDeviceModelInfo", model);
     } catch(const nanorpc::core::exception::logic& ex) {
-        if(std::string(ex.what()).find("Function not found") == std::string::npos) throw;
+        if(std::string(ex.what()).find("Function not found") == std::string::npos) throw;  // nanorpc tells an unknown RPC (old firmware) only by this text
         throw std::runtime_error("getDeviceModelInfo is not supported by the firmware on this device: use a depthai version with RVC4 firmware that has it");
     }
 }
