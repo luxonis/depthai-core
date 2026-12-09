@@ -459,6 +459,29 @@ cmake -S. -Bbuild -D'OpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4'
 
 Now the build process should correctly discover your OpenCV installation
 
+### macOS: "Class ... is implemented in both" warnings with `opencv-python`
+
+The depthai library uses the OpenCV modules `highgui` (the `Display` and `HostCamera` host nodes) and `videoio`
+(record and replay, `HostCamera`). On macOS these modules contain Objective-C classes (for example `CVWindow`,
+`CVView`, `CVSlider` and `CaptureDelegate`). The `cv2` module of `opencv-python` contains its own copy of the same
+classes. When a process loads two copies of one class, the Objective-C runtime writes a warning such as
+`Class CVWindow is implemented in both ... One of the two will be used. Which one is undefined.`
+
+The OpenCV that vcpkg builds for depthai has a patch (`cmake/ports/opencv4/_dai_0001_delegate_capture.patch`) that
+gives these classes different names. The release wheels and `pip install` from source (`bindings/python/setup.py`)
+use this OpenCV, because they configure with `-D DEPTHAI_VCPKG_INTERNAL_ONLY=OFF`.
+
+A CMake build with the default `DEPTHAI_VCPKG_INTERNAL_ONLY=ON` uses the OpenCV of the system, for example Homebrew
+`opencv`. That OpenCV does not have the patch, so its classes (and the classes of its FFmpeg, for example
+`AVFAudioReceiver`) have the same names as the classes in `opencv-python`.
+
+To use depthai together with `opencv-python` in one Python process on macOS, use one of these arrangements:
+
+- Build depthai with the vcpkg OpenCV: configure with `-D DEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, or install with
+  `pip install` (from PyPI or from the source folder).
+- If you must build with the Homebrew OpenCV, use the `cv2` module of that Homebrew OpenCV, not `opencv-python`.
+  Then the process loads only one copy of each OpenCV library.
+
 ### Build fails due to out of memory killer
 If your build process is killed by the out of memory killer, you can try to reduce the number of parallel jobs used during the build process.
 
