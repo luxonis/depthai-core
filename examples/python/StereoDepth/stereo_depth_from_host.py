@@ -255,6 +255,10 @@ class StereoConfigHandlerRVC2:
         StereoConfigHandlerRVC2.newConfig = True
         for tr in StereoConfigHandlerRVC2.trCostAggregationP1:
             tr.set(value)
+        # RVC2NG takes only P1 < P2.
+        if platform == dai.Platform.RVC2NG and value >= StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP2:
+            for tr in StereoConfigHandlerRVC2.trCostAggregationP2:
+                tr.set(value + 1)
 
     def trackbarCostAggregationP2(value):
         StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP2 = value
@@ -262,6 +266,9 @@ class StereoConfigHandlerRVC2:
         StereoConfigHandlerRVC2.newConfig = True
         for tr in StereoConfigHandlerRVC2.trCostAggregationP2:
             tr.set(value)
+        if platform == dai.Platform.RVC2NG and value <= StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP1:
+            for tr in StereoConfigHandlerRVC2.trCostAggregationP1:
+                tr.set(value - 1)
 
     def trackbarTemporalFilterAlpha(value):
         StereoConfigHandlerRVC2.config.postProcessing.temporalFilter.alpha = value / 100.
@@ -328,6 +335,10 @@ class StereoConfigHandlerRVC2:
         StereoConfigHandlerRVC2.newConfig = True
         for tr in StereoConfigHandlerRVC2.trDisparityShift:
             tr.set(value)
+        # RVC2NG does not combine a disparity shift with extended disparity.
+        if platform == dai.Platform.RVC2NG and value > 0 and StereoConfigHandlerRVC2.config.algorithmControl.enableExtended:
+            StereoConfigHandlerRVC2.config.algorithmControl.enableExtended = False
+            print("Extended off, as it does not combine with a disparity shift")
 
     def trackbarCenterAlignmentShift(value):
         if StereoConfigHandlerRVC2.config.algorithmControl.depthAlign != dai.StereoDepthConfig.AlgorithmControl.DepthAlign.CENTER:
@@ -353,7 +364,10 @@ class StereoConfigHandlerRVC2:
     def handleKeypress(key, stereoDepthConfigInQueue):
         if key == ord("m"):
             StereoConfigHandlerRVC2.newConfig = True
-            medianSettings = [dai.MedianFilter.MEDIAN_OFF, dai.MedianFilter.KERNEL_3x3, dai.MedianFilter.KERNEL_5x5, dai.MedianFilter.KERNEL_7x7]
+            medianSettings = [dai.MedianFilter.MEDIAN_OFF, dai.MedianFilter.KERNEL_3x3, dai.MedianFilter.KERNEL_5x5]
+            # RVC2NG runs a 7x7 median as 5x5.
+            if platform != dai.Platform.RVC2NG:
+                medianSettings.append(dai.MedianFilter.KERNEL_7x7)
             currentMedian = StereoConfigHandlerRVC2.config.postProcessing.median
             nextMedian = medianSettings[(medianSettings.index(currentMedian)+1) % len(medianSettings)]
             print(f"Changing median to {nextMedian.name} from {currentMedian.name}")
@@ -459,6 +473,10 @@ class StereoConfigHandlerRVC2:
             StereoConfigHandlerRVC2.config.algorithmControl.enableExtended = not StereoConfigHandlerRVC2.config.algorithmControl.enableExtended
             state = "on" if StereoConfigHandlerRVC2.config.algorithmControl.enableExtended else "off"
             print(f"Extended {state}")
+            if platform == dai.Platform.RVC2NG and StereoConfigHandlerRVC2.config.algorithmControl.enableExtended and StereoConfigHandlerRVC2.config.algorithmControl.disparityShift:
+                print("Disparity shift 0, as it does not combine with extended disparity")
+                for tr in StereoConfigHandlerRVC2.trDisparityShift:
+                    tr.set(0)
 
         censusMaskChanged = False
         if StereoConfigHandlerRVC2.censusMaskHandler is not None:
@@ -495,8 +513,10 @@ class StereoConfigHandlerRVC2:
             StereoConfigHandlerRVC2.trLineqAlpha.append(StereoConfigHandlerRVC2.Trackbar("Linear equation alpha", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.alpha, StereoConfigHandlerRVC2.trackbarLineqAlpha))
             StereoConfigHandlerRVC2.trLineqBeta.append(StereoConfigHandlerRVC2.Trackbar("Linear equation beta", stream, 0, 15, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.beta, StereoConfigHandlerRVC2.trackbarLineqBeta))
             StereoConfigHandlerRVC2.trLineqThreshold.append(StereoConfigHandlerRVC2.Trackbar("Linear equation threshold", stream, 0, 255, StereoConfigHandlerRVC2.config.costMatching.linearEquationParameters.threshold, StereoConfigHandlerRVC2.trackbarLineqThreshold))
-        StereoConfigHandlerRVC2.trCostAggregationP1.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P1", stream, 0, 500, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP1, StereoConfigHandlerRVC2.trackbarCostAggregationP1))
-        StereoConfigHandlerRVC2.trCostAggregationP2.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P2", stream, 0, 500, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP2, StereoConfigHandlerRVC2.trackbarCostAggregationP2))
+        # RVC2NG takes 0 <= P1 < P2 <= 255.
+        p1Range, p2Range = ((0, 254), (1, 255)) if platform == dai.Platform.RVC2NG else ((0, 500), (0, 500))
+        StereoConfigHandlerRVC2.trCostAggregationP1.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P1", stream, *p1Range, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP1, StereoConfigHandlerRVC2.trackbarCostAggregationP1))
+        StereoConfigHandlerRVC2.trCostAggregationP2.append(StereoConfigHandlerRVC2.Trackbar("Cost aggregation P2", stream, *p2Range, StereoConfigHandlerRVC2.config.costAggregation.horizontalPenaltyCostP2, StereoConfigHandlerRVC2.trackbarCostAggregationP2))
         StereoConfigHandlerRVC2.trTemporalAlpha.append(StereoConfigHandlerRVC2.Trackbar("Temporal filter alpha", stream, 0, 100, int(StereoConfigHandlerRVC2.config.postProcessing.temporalFilter.alpha*100), StereoConfigHandlerRVC2.trackbarTemporalFilterAlpha))
         StereoConfigHandlerRVC2.trTemporalDelta.append(StereoConfigHandlerRVC2.Trackbar("Temporal filter delta", stream, 0, 100, StereoConfigHandlerRVC2.config.postProcessing.temporalFilter.delta, StereoConfigHandlerRVC2.trackbarTemporalFilterDelta))
         StereoConfigHandlerRVC2.trSpatialAlpha.append(StereoConfigHandlerRVC2.Trackbar("Spatial filter alpha", stream, 0, 100, int(StereoConfigHandlerRVC2.config.postProcessing.spatialFilter.alpha*100), StereoConfigHandlerRVC2.trackbarSpatialFilterAlpha))
@@ -1480,8 +1500,8 @@ with pipeline:
         if disparity is not None and gt_disparity is not None:
             algorithm, matching = currentConfig.algorithmControl, currentConfig.costMatching
             invalid = disparity == matching.invalidDisparityValue
-            # getMaxDisparity() is the published value of the largest disparity searched, in pixels below. Subpixel bits
-            # and the filters other than the median change the published scale.
+            # On RVC2NG, getMaxDisparity() is the published value of the largest disparity searched, in pixels below,
+            # whichever subpixel bits and filters are on.
             searched = 175 if matching.enableCompanding else 63 if matching.disparityWidth == dai.StereoDepthConfig.CostMatching.DisparityWidth.DISPARITY_64 else 95
             max_pixels = (searched + algorithm.disparityShift) * (2 if algorithm.enableExtended else 1)
             width_scale = float(gt_disparity.shape[1]) / float(disparity.shape[1])
