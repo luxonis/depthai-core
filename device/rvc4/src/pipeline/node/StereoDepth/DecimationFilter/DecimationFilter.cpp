@@ -142,7 +142,7 @@ void decimate(DecimationFilterParams* params) {
     int _dest_height = params->destFrame->getHeight();
 
     if(params->decimationMode == PIXEL_SKIPPING) {
-        for(int j = 0; j < _dest_height; j++) {
+        for(int j = 0; j < _filter_height; j++) {
             T* outLine = imageOut + j * _dest_width;
             T* inLine = image + j * scale * _width;
 
@@ -153,6 +153,10 @@ void decimate(DecimationFilterParams* params) {
             for(int i = _filter_width; i < _dest_width; i++) {
                 outLine[i] = 0;
             }
+        }
+
+        for(int j = _filter_height; j < _dest_height; j++) {
+            std::memset(imageOut + j * _dest_width, 0, _dest_width * sizeof(T));
         }
 
         return;

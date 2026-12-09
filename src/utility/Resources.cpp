@@ -3,11 +3,14 @@
 #include <fmt/std.h>
 
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <condition_variable>
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <mutex>
+#include <new>
 #include <stdexcept>
 #include <thread>
 #include <unordered_set>
@@ -17,6 +20,7 @@
 #include "depthai/device/BoardConfig.hpp"
 #include "depthai/utility/Checksum.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "spdlog/details/console_globals.h"
 #include "spdlog/details/os.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
@@ -29,6 +33,10 @@
 extern "C" {
 #include "bspatch/bspatch.h"
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
 
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
     #include "cmrc/cmrc.hpp"
@@ -199,13 +207,14 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
             depthaiBinary = resourceMapDevice.at(MAIN_FW_PATH);
 
             int64_t patchedSize = bspatch_mem_get_newsize(depthaiPatch.data(), depthaiPatch.size());
+            if(patchedSize < 0) throw std::runtime_error("Invalid OpenVINO FW patch");
 
             std::vector<std::uint8_t> tmpDepthaiBinary{};
             tmpDepthaiBinary.resize(patchedSize);
 
             int error = bspatch_mem(depthaiBinary.data(), depthaiBinary.size(), depthaiPatch.data(), depthaiPatch.size(), tmpDepthaiBinary.data());
 
-            if(error > 0) {
+            if(error != 0) {
                 throw std::runtime_error(fmt::format(
                     "Error while patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version)));
             }
@@ -351,6 +360,19 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
     }
 }
 
+namespace {
+std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so the fork handler never uses a destroyed instance
+
+#if defined(__unix__) || defined(__APPLE__)
+[[maybe_unused]] const int forkHandlers = pthread_atfork(  // the library's fork handler, registered at load
+    [] {
+        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();  // the unpack threads log
+    },
+    nullptr,
+    [] { new(&spdlog::details::console_mutex::mutex()) std::mutex(); });  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
+#endif
+}  // namespace
+
 Resources& Resources::getInstance() {
     static Resources instance;  // Guaranteed to be destroyed, instantiated on first use.
     return instance;
@@ -423,15 +445,19 @@ Resources::Resources() {
     lazyThreadBootloader = std::thread(
         getLazyTarXzFunction(mtxBootloader, cvBootloader, readyBootloader, CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, RESOURCE_LIST_BOOTLOADER, resourceMapBootloader));
 #endif
+
+    forkTarget = this;
 }
 
 Resources::~Resources() {
-#ifdef DEPTHAI_ENABLE_DEVICE_FW
+    forkTarget = nullptr;
+    joinLazyThreads();
+}
+
+void Resources::joinLazyThreads() {
+    std::lock_guard<std::mutex> lock(joinMutex);
     if(lazyThreadDevice.joinable()) lazyThreadDevice.join();
-#endif
-#ifdef DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW
     if(lazyThreadBootloader.joinable()) lazyThreadBootloader.join();
-#endif
 }
 
 std::vector<std::uint8_t> Resources::getDeviceFirmware(bool usb2Mode, OpenVINO::Version version) const {

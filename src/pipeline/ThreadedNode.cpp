@@ -4,6 +4,7 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -12,8 +13,31 @@
 #include "utility/ErrorMacros.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
+#include "utility/ProcessLocal.hpp"
 
 namespace dai {
+
+namespace {
+
+struct LogPool {
+    std::shared_ptr<spdlog::details::thread_pool> pool = std::make_shared<spdlog::details::thread_pool>(8192, 1);
+};
+
+}  // namespace
+
+std::shared_ptr<spdlog::async_logger> ThreadedNode::Impl::makeLogger() {
+    return std::make_shared<spdlog::async_logger>(
+        "ThreadedNode", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), utility::processLocal<LogPool>().pool);
+}
+
+void ThreadedNode::Impl::useProcessLogPool() {
+    if(loggerProcessId == utility::currentProcessId()) return;  // else made before fork(): the parent's pool has no thread here
+    auto moved = std::make_shared<spdlog::async_logger>(logger->name(), logger->sinks().begin(), logger->sinks().end(), utility::processLocal<LogPool>().pool);
+    moved->set_level(logger->level());
+    moved->flush_on(logger->flush_level());
+    logger = std::move(moved);
+    loggerProcessId = utility::currentProcessId();
+}
 
 ThreadedNode::ThreadedNode() {
     pimpl = std::make_unique<Impl>();
@@ -30,6 +54,7 @@ ThreadedNode::~ThreadedNode() = default;
 
 void ThreadedNode::start() {
     DAI_CHECK_V(!isRunning(), "Node with id {} is already running. Cannot start it again. Node name: {}", id, getName());
+    pimpl->useProcessLogPool();
 
     onStart();
     running = true;
@@ -59,6 +84,7 @@ void ThreadedNode::start() {
 }
 
 void ThreadedNode::wait() {
+    std::lock_guard<std::mutex> lock(*pimpl->waitMtx);
     if(thread.joinable()) thread.join();
 }
 

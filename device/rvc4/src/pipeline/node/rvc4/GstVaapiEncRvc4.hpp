@@ -8,6 +8,7 @@
 #include "depthai/properties/VideoEncoderProperties.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/Memory.hpp"
+#include "pipeline/node/rvc4/VideoEncoderPts.hpp"
 #include "utilities/GstBufferMemory.hpp"
 
 #include <gstreamer-1.0/gst/app/gstappsink.h>
@@ -55,5 +56,5 @@ class GstVaapiEnc {
     static constexpr const int FD_MEMPOOL_MIN_BUFFERS = 2;
     static constexpr const int FD_MEMPOOL_MAX_BUFFERS = 10;
 
-    GstClockTime vencFrameBaseNs = GST_CLOCK_TIME_NONE;
+    dai::gate::VideoEncoderPts inputPts;
 };
