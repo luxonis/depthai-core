@@ -131,8 +131,13 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
             deprecatedMember(&StereoDepth::inputAlignTo,
                              "StereoDepth.inputAlignTo is deprecated and will be removed in a future release. Use the ImageAlign node instead."),
             DOC(dai, node, StereoDepth, inputAlignTo))
-        .def_readonly("left", &StereoDepth::left, DOC(dai, node, StereoDepth, left))
-        .def_readonly("right", &StereoDepth::right, DOC(dai, node, StereoDepth, right))
+        .def_property_readonly(
+            "left", [](const StereoDepth& n) { return &n.manipLeft->inputImage; }, py::return_value_policy::reference_internal, DOC(dai, node, StereoDepth, left))
+        .def_property_readonly(
+            "right",
+            [](const StereoDepth& n) { return &n.manipRight->inputImage; },
+            py::return_value_policy::reference_internal,
+            DOC(dai, node, StereoDepth, right))
         .def_readonly("depth", &StereoDepth::depth, DOC(dai, node, StereoDepth, depth))
         .def_readonly("disparity", &StereoDepth::disparity, DOC(dai, node, StereoDepth, disparity))
         .def_property_readonly("syncedLeft",
