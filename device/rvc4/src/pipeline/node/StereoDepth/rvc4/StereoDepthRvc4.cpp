@@ -1340,7 +1340,7 @@ void StereoDepth::_ThreadPostProcessing() {
                         }
 
                         auto postDecimationWidth = ALIGN_UP(disparityFrame->getWidth() / decimationFactor, 16);
-                        auto postDecimationHeight = ALIGN_UP(disparityFrame->getHeight() / decimationFactor, decimationFactor);
+                        auto postDecimationHeight = ALIGN_UP(disparityFrame->getHeight() / decimationFactor, 2);  // ALIGN_UP needs a power of 2
 
                         auto decimatedDisparitySize = postDecimationWidth * postDecimationHeight * sizeof(uint16_t);
 

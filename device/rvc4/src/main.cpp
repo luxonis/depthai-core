@@ -857,6 +857,19 @@ int main(int argc, char** args) {
     printf("=== DepthAI Device RVC4 ===\n");
 
     {
+        const auto memory = dai::gate::downloadMoreRAMdotCom();  // The OS can boot with RAM blocks offline: set them online before GStreamer and camx allocate
+        constexpr std::uint64_t MiB = 1024 * 1024;
+        printf("Memory blocks: %zu total, %zu offline, %zu set online (%llu MiB)\n",
+               memory.totalBlocks,
+               memory.offlineBlocks,
+               memory.onlinedBlocks,
+               static_cast<unsigned long long>(memory.onlinedBlocks * memory.blockSizeBytes / MiB));
+        for(const auto& error : memory.errors) {
+            printf("Memory block online failed: %s\n", error.c_str());
+        }
+    }
+
+    {
         gst_init(0, NULL);
 
         g_log_set_handler("GStreamer", G_LOG_LEVEL_CRITICAL, (GLogFunc)custom_log_handler, NULL);
@@ -961,21 +974,22 @@ int main(int argc, char** args) {
             printf("Done!\n");
         }
 
-        watchdogThread = std::thread([&isWatchdogRunning]() {
+        int watchdogFd = -1;
+        const char* watchdogFdName = std::getenv("DEPTHAI_GATE_WATCHDOG_FD");
+        if(watchdogFdName) {
+            try {
+                watchdogFd = std::stoi(watchdogFdName);
+            } catch(const std::exception&) {
+                std::cout << "Cannot convert DEPTHAI_GATE_WATCHDOG_FD to a valid file descriptor.\n";
+            }
+        } else {
+            std::cout << "DEPTHAI_GATE_WATCHDOG_FD not set.\n";
+        }
+
+        watchdogThread = std::thread([&isWatchdogRunning, watchdogFd]() {
             streamId_t streamId = XLinkOpenStream(0, dai::device::XLINK_CHANNEL_WATCHDOG, 128);
 
             streamPacketDesc_t* packet = nullptr;
-            int watchdogFd = -1;
-            const char* watchdogFdName = std::getenv("DEPTHAI_GATE_WATCHDOG_FD");
-            if(watchdogFdName) {
-                try {
-                    watchdogFd = std::stoi(watchdogFdName);
-                } catch(const std::invalid_argument& ex) {
-                    std::cout << "Cannot convert DEPTHAI_GATE_WATCHDOG_FD to a valid file descriptor.\n";
-                }
-            } else {
-                std::cout << "DEPTHAI_GATE_WATCHDOG_FD not set.\n";
-            }
             while(isWatchdogRunning) {
                 auto status = XLinkReadData(streamId, &packet);
                 if(status == X_LINK_SUCCESS) {

@@ -35,6 +35,9 @@ on:
 
 env:
   CMAKE_WINDOWS_SDK_VERSION: '10.0.26100.0'
+  # vcpkg ports: true restores them from the actions cache (vcpkg_cache_warm.yml fills it every night); false builds
+  # every port from source, once for each wheel platform. Default: false only on tags (a release is a clean build).
+  VCPKG_USE_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
@@ -258,9 +261,58 @@ jobs:
           cmake --build build --target pytest --config Release
 
 
+  vcpkg-configure-windows-x86_64:
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true'
+    runs-on: windows-2025
+    env:
+      DEPTHAI_BUILD_BASALT: OFF
+      DEPTHAI_BUILD_PCL: ON
+      DEPTHAI_BUILD_RTABMAP: ON
+      DEPTHAI_BUILD_KOMPUTE: ON
+      CMAKE_GENERATOR: Visual Studio 18 2026
+      CMAKE_GENERATOR_TOOLSET: v143
+    steps:
+      - name: Setup cmake
+        uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+        with:
+          cmakeVersion: '4.2.x'
+          useCloudCache: false
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Restore vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache/restore
+        with:
+          family: wheel
+          export: true
+      - name: Select Windows SDK
+        run: echo "CMAKE_ARGS=-DCMAKE_SYSTEM_VERSION=${{ env.CMAKE_WINDOWS_SDK_VERSION }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Use vcpkg's Fortran compiler
+        run: |
+          # VS Flang lacks intrinsic modules; hide it so vcpkg uses its MinGW fallback.
+          Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\18\*\VC\Tools\Llvm" -Recurse -Filter "flang*.exe" |
+            ForEach-Object { Rename-Item -LiteralPath $_.FullName -NewName "$($_.Name).disabled" -Verbose }
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install vcpkg ports
+        shell: bash
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh
+      - name: Save vcpkg binary cache and upload the archives
+        uses: ./.github/actions/vcpkg-cache/save
+        with:
+          vcpkg-installed-dir: bindings/python/build/temp.*/Release/vcpkg_installed
+          artifact: vcpkg-ports-wheel
+      - name: Print out vcpkg logs if building port fails
+        if: failure()    # Only run this if the build step fails
+        run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
+
   # This job builds wheels for Windows x86_64 arch
   build-windows-x86_64:
-    needs: [precheck, build-docstrings, rvc4-fwp]
+    needs: [precheck, build-docstrings, rvc4-fwp, vcpkg-configure-windows-x86_64]
     runs-on: windows-2025
     strategy:
       matrix:
@@ -284,10 +336,11 @@ jobs:
         with:
           submodules: 'recursive'
       - uses: ./.github/actions/rvc4-fwp
-      - name: Restore vcpkg binary cache
+      - name: Restore vcpkg archives of vcpkg-configure-windows-x86_64
         uses: ./.github/actions/vcpkg-cache/restore
         with:
           family: wheel
+          artifact: vcpkg-ports-wheel
 
       - uses: actions/download-artifact@v8
         with:
@@ -322,12 +375,13 @@ jobs:
           python -m pip install --upgrade pip
       - name: Building wheels
         run: cd bindings/python && python -m pip wheel . -w ./wheelhouse/ --no-deps --verbose
-      - name: Save vcpkg binary cache
+      - name: Check vcpkg archives
         uses: ./.github/actions/vcpkg-cache/save
         with:
           # setuptools builds under temp.win-*/Release on Windows (one level deeper than on Linux and macOS)
           vcpkg-installed-dir: bindings/python/build/temp.*/Release/vcpkg_installed
-          save: ${{ strategy.job-index == 0 }}
+          # vcpkg-configure-windows-x86_64 saves the cache.
+          save: false
       - name: Verify wheel license files
         shell: bash
         run: python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/*.whl
@@ -356,21 +410,71 @@ jobs:
           name: audited-wheels-windows-${{ matrix.python-version }}
           path: bindings/python/wheelhouse/audited/*
 
-  # This job builds wheels for macOS arch
-  build-macos:
-    needs: [precheck, build-docstrings, rvc4-fwp]
+  vcpkg-configure-macos-arm64:
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true'
     strategy:
       matrix:
-        python-version: ${{ fromJson(needs.precheck.outputs.wheel_python_versions) }}
-        os: ${{ fromJson(needs.precheck.outputs.wheel_macos_runners) }}
-      fail-fast: false
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
-    env:
+    env: &macos-wheel-env
       DEPTHAI_BUILD_BASALT: ON
       DEPTHAI_BUILD_PCL: ON
       DEPTHAI_BUILD_RTABMAP: ON
       DEPTHAI_BUILD_KOMPUTE: ON
-    steps:
+    steps: &vcpkg-configure-macos-steps
+      - name: Setup cmake
+        uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+        with:
+          cmakeVersion: '3.31.x'
+          useCloudCache: false
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Restore vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache/restore
+        with:
+          family: wheel-${{ matrix.os }}
+          export: true
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          brew install libusb
+          brew install nasm
+      - name: Install vcpkg ports
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh
+      - name: Save vcpkg binary cache and upload the archives
+        uses: ./.github/actions/vcpkg-cache/save
+        with:
+          vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
+          artifact: vcpkg-ports-wheel-${{ matrix.os }}
+      - name: Print out vcpkg logs if building port fails
+        if: failure()    # Only run this if the build step fails
+        run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
+
+  vcpkg-configure-macos-x86_64:
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true' && contains(needs.precheck.outputs.wheel_macos_runners, 'macos-15-intel')
+    strategy:
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env: *macos-wheel-env
+    steps: *vcpkg-configure-macos-steps
+
+  build-macos-arm64:
+    needs: [precheck, build-docstrings, rvc4-fwp, vcpkg-configure-macos-arm64]
+    strategy:
+      matrix:
+        python-version: ${{ fromJson(needs.precheck.outputs.wheel_python_versions) }}
+        os: [macos-15]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    env: *macos-wheel-env
+    steps: &build-macos-steps
       - name: Setup cmake
         uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
         with:
@@ -380,10 +484,11 @@ jobs:
         with:
           submodules: 'recursive'
       - uses: ./.github/actions/rvc4-fwp
-      - name: Restore vcpkg binary cache
+      - name: Restore vcpkg archives of the vcpkg-configure-macos-* job
         uses: ./.github/actions/vcpkg-cache/restore
         with:
           family: wheel-${{ matrix.os }}
+          artifact: vcpkg-ports-wheel-${{ matrix.os }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -407,12 +512,12 @@ jobs:
           python -m pip install delocate
       - name: Building wheels
         run: cd bindings/python && python -m pip wheel . -w ./wheelhouse/ --no-deps --verbose
-      - name: Save vcpkg binary cache
+      - name: Check vcpkg archives
         uses: ./.github/actions/vcpkg-cache/save
         with:
           vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
-          # The first Python version of the matrix saves; all versions produce the same package ABIs.
-          save: ${{ matrix.python-version == fromJson(needs.precheck.outputs.wheel_python_versions)[0] }}
+          # The vcpkg-configure-macos-* job saves the cache.
+          save: false
       - name: Verify wheel license files
         shell: bash
         run: python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/*.whl
@@ -430,14 +535,24 @@ jobs:
           name: audited-wheels-macos-${{ matrix.os }}-${{ matrix.python-version }}
           path: bindings/python/wheelhouse/audited/*
 
-  combine-macos-wheels:
-    needs: [precheck, build-macos]
+  build-macos-x86_64:
+    needs: [precheck, build-docstrings, rvc4-fwp, vcpkg-configure-macos-x86_64]
     strategy:
       matrix:
-        os: ${{ fromJson(needs.precheck.outputs.wheel_macos_runners) }}
+        python-version: ${{ fromJson(needs.precheck.outputs.wheel_python_versions) }}
+        os: [macos-15-intel]
       fail-fast: false
     runs-on: ${{ matrix.os }}
-    steps:
+    env: *macos-wheel-env
+    steps: *build-macos-steps
+
+  combine-macos-arm64-wheels:
+    needs: [build-macos-arm64]
+    strategy:
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    steps: &combine-macos-steps
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -481,9 +596,50 @@ jobs:
 
           EXPECTED_VERSION="$ver" python bindings/python/ci/smoke_depthai.py
 
+  combine-macos-x86_64-wheels:
+    needs: [build-macos-x86_64]
+    strategy:
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps: *combine-macos-steps
+
+  vcpkg-configure-linux-x86_64:
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64:2026.11.01-2
+    env:
+      DEPTHAI_BUILD_BASALT: ON
+      DEPTHAI_BUILD_PCL: ON
+      DEPTHAI_BUILD_RTABMAP: ON
+      DEPTHAI_BUILD_KOMPUTE: ON
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Restore vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache/restore
+        with:
+          family: wheel-manylinux-x86_64
+          export: true
+      - name: Installing libusb1-devel dependency
+        run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
+      - name: Install vcpkg ports
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh /opt/python/cp312-cp312/bin/python
+      - name: Save vcpkg binary cache and upload the archives
+        uses: ./.github/actions/vcpkg-cache/save
+        with:
+          vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
+          artifact: vcpkg-ports-wheel-manylinux-x86_64
+      - name: Print out vcpkg logs if building port fails
+        if: failure()    # Only run this if the build step fails
+        run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
+
   # This job builds wheels for x86_64 arch
   build-linux-x86_64:
-    needs: [precheck, build-docstrings, rvc4-fwp]
+    needs: [precheck, build-docstrings, rvc4-fwp, vcpkg-configure-linux-x86_64]
     runs-on: ubuntu-24.04
     container:
       image: quay.io/pypa/manylinux_2_28_x86_64:2026.11.01-2
@@ -502,10 +658,11 @@ jobs:
         with:
           submodules: 'recursive'
       - uses: ./.github/actions/rvc4-fwp
-      - name: Restore vcpkg binary cache
+      - name: Restore vcpkg archives of vcpkg-configure-linux-x86_64
         uses: ./.github/actions/vcpkg-cache/restore
         with:
           family: wheel-manylinux-x86_64
+          artifact: vcpkg-ports-wheel-manylinux-x86_64
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
       - name: Create folder structure
@@ -531,11 +688,11 @@ jobs:
       - name: Build wheels
         run: |
           cd bindings/python && for PYBIN in /opt/python/${{ matrix.python-set }}/bin; do "${PYBIN}/pip" wheel . -w ./wheelhouse/ --no-deps --verbose; done
-      - name: Save vcpkg binary cache
+      - name: Check vcpkg archives
         uses: ./.github/actions/vcpkg-cache/save
         with:
           vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
-          save: ${{ strategy.job-index == 0 }}
+          save: false
       - name: Verify wheel license files
         run: /opt/python/${{ matrix.python-set }}/bin/python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/*.whl
       - name: Print out vcpkg logs if building port fails
@@ -604,9 +761,51 @@ jobs:
           # Smoke test: fail hard on any exception or version mismatch
           EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
 
+  # The vcpkg ports of build-linux-arm64 (see vcpkg-configure-windows-x86_64).
+  vcpkg-configure-linux-arm64:
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: quay.io/pypa/manylinux_2_28_aarch64:2026.11.01-2
+    env:
+      VCPKG_FORCE_SYSTEM_BINARIES: "1" # As build-linux-arm64
+      DEPTHAI_BUILD_BASALT: ON
+      DEPTHAI_BUILD_PCL: ON
+      DEPTHAI_BUILD_RTABMAP: ON
+      DEPTHAI_BUILD_KOMPUTE: ON
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Restore vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache/restore
+        with:
+          family: wheel-manylinux-arm64
+          export: true
+      - name: Installing libusb1-devel dependency
+        run: yum install -y libusb1-devel perl-core curl zip unzip tar zlib-devel curl-devel libxcb-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake libX11-devel pkgconfig
+      - name: Setup ninja required for arm64 builds
+        run: |
+          git clone https://github.com/ninja-build/ninja.git
+          cd ninja
+          git checkout v1.10.2
+          cmake -Bbuild-cmake
+          cmake --build build-cmake --target install
+      - name: Install vcpkg ports
+        run: bash bindings/python/ci/wheel_vcpkg_ports.sh /opt/python/cp312-cp312/bin/python
+      - name: Save vcpkg binary cache and upload the archives
+        uses: ./.github/actions/vcpkg-cache/save
+        with:
+          vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
+          artifact: vcpkg-ports-wheel-manylinux-arm64
+      - name: Print out vcpkg logs if building port fails
+        if: failure()    # Only run this if the build step fails
+        run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
+
   # This job builds wheels for ARM64 arch
   build-linux-arm64:
-    needs: [precheck, build-docstrings, rvc4-fwp]
+    needs: [precheck, build-docstrings, rvc4-fwp, vcpkg-configure-linux-arm64]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 1440  # Set timeout to 24 hours
     container:
@@ -628,10 +827,11 @@ jobs:
         with:
           submodules: 'recursive'
       - uses: ./.github/actions/rvc4-fwp
-      - name: Restore vcpkg binary cache
+      - name: Restore vcpkg archives of vcpkg-configure-linux-arm64
         uses: ./.github/actions/vcpkg-cache/restore
         with:
           family: wheel-manylinux-arm64
+          artifact: vcpkg-ports-wheel-manylinux-arm64
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar zlib-devel curl-devel libxcb-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake libX11-devel pkgconfig 
       - name: Setup ninja required for arm64 builds
@@ -657,11 +857,12 @@ jobs:
       - name: Building wheels
         run: |
           cd bindings/python && for PYBIN in /opt/python/${{ matrix.python-set }}/bin; do "${PYBIN}/pip" wheel . -w ./wheelhouse/ --no-deps --verbose; done
-      - name: Save vcpkg binary cache
+      - name: Check vcpkg archives
         uses: ./.github/actions/vcpkg-cache/save
         with:
           vcpkg-installed-dir: bindings/python/build/temp.*/vcpkg_installed
-          save: ${{ strategy.job-index == 0 }}
+          # vcpkg-configure-linux-arm64 saves the cache.
+          save: false
       - name: Verify wheel license files
         run: /opt/python/${{ matrix.python-set }}/bin/python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/*.whl
       - name: Print out vcpkg logs if building port fails
@@ -786,7 +987,7 @@ jobs:
 
   required_python_ci_report:
     name: ${{ (needs.precheck.result != 'success' || needs.precheck.outputs.should_run == 'true') && 'Required Python CI report' || 'Run Python tests (open Details)' }}
-    needs: [precheck, rvc4-fwp, pytest, combine-macos-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
+    needs: [precheck, rvc4-fwp, pytest, combine-macos-arm64-wheels, combine-macos-x86_64-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -794,7 +995,12 @@ jobs:
       env:
         SHOULD_RUN: ${{ needs.precheck.outputs.should_run }}
         RESULTS: ${{ join(needs.*.result, ' ') }}
+        # PRs and feature branches build no Intel macOS wheels (precheck): the x86_64 macOS jobs are skipped.
+        MACOS_X86_64_NOT_BUILT: ${{ !contains(needs.precheck.outputs.wheel_macos_runners, 'macos-15-intel') && needs.combine-macos-x86_64-wheels.result == 'skipped' }}
       run: |
+        if [[ "$MACOS_X86_64_NOT_BUILT" == true ]]; then
+          RESULTS="${RESULTS/skipped/}" # Remove one "skipped": the result of combine-macos-x86_64-wheels.
+        fi
         if [[ "$SHOULD_RUN" != "true" && "$RESULTS" != *failure* && "$RESULTS" != *cancelled* ]]; then
           echo "Open this workflow run and select Re-run all jobs to run Python tests, or add the testable label to the PR."
           printf '%s\n' \
@@ -809,8 +1015,8 @@ jobs:
         fi
 
   upload-wheels-to-ak:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    needs: [combine-macos-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && !failure() && !cancelled()
+    needs: [combine-macos-arm64-wheels, combine-macos-x86_64-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -877,7 +1083,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     # needs: [pytest, build-linux-armhf, build-windows-x86_64, build-macos-x86_64, build-macos-arm64, build-linux-x86_64, build-linux-arm64]
     # needs: [pytest, build-windows-x86_64, build-macos, build-linux-x86_64, build-linux-arm64]
-    needs: [combine-macos-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
+    needs: [combine-macos-arm64-wheels, combine-macos-x86_64-wheels, combine-linux-x86_64-wheels, combine-linux-arm64-wheels, combine-windows-x86_64-wheels]
     runs-on: ubuntu-24.04
 
     steps:

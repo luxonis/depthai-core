@@ -1,12 +1,17 @@
 #include "OSUtils.hpp"
 
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,11 +21,59 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace fs = std::filesystem;
 
 namespace dai {
 namespace gate {
+
+namespace {
+
+constexpr const char* MEMORY_SYSFS_DIR = "/sys/devices/system/memory";
+
+std::optional<std::uint64_t> parseMemoryBlockIndex(const std::string& name) {  // "memory42" -> 42, any other name -> nullopt
+    constexpr std::string_view prefix = "memory";
+    if(name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) {
+        return std::nullopt;
+    }
+    const auto digits = name.substr(prefix.size());
+    if(!std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return std::nullopt;
+    }
+    try {
+        return std::stoull(digits);
+    } catch(const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::error_code writeSysfs(const fs::path& path, std::string_view value) {  // POSIX I/O: a sysfs store reports its error in write(), an ofstream hides errno
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if(fd < 0) {
+        return {errno, std::generic_category()};
+    }
+    const ssize_t written = ::write(fd, value.data(), value.size());
+    const int writeErrno = errno;
+    ::close(fd);
+    if(written < 0) {
+        return {writeErrno, std::generic_category()};
+    }
+    if(static_cast<std::size_t>(written) != value.size()) {
+        return std::make_error_code(std::errc::io_error);
+    }
+    return {};
+}
+
+std::string readFirstLine(const fs::path& path) {
+    std::ifstream file(path);
+    std::string line;
+    std::getline(file, line);
+    return line;
+}
+
+}  // namespace
 
 std::string unquote(std::string value) {
     if(value.size() >= 2 && ((value.front() == '"' && value.back() == '"') || (value.front() == '\'' && value.back() == '\''))) {
@@ -201,6 +254,51 @@ void enableCrashDump(bool enable) {
         return;
     }
     std::cout << "Successfully set coredump_filter to " << value;
+}
+
+MemoryOnlineResult downloadMoreRAMdotCom() {
+    MemoryOnlineResult result;
+    const fs::path memoryDir(MEMORY_SYSFS_DIR);
+
+    std::error_code ec;
+    fs::directory_iterator it(memoryDir, ec);
+    if(ec) {
+        result.errors.push_back(std::string("cannot list ") + MEMORY_SYSFS_DIR + ": " + ec.message());
+        return result;
+    }
+
+    try {
+        result.blockSizeBytes = std::stoull(readFirstLine(memoryDir / "block_size_bytes"), nullptr, 16);
+    } catch(const std::exception&) {
+        result.blockSizeBytes = 0;
+    }
+
+    std::vector<std::uint64_t> blocks;
+    for(; it != fs::directory_iterator(); it.increment(ec)) {  // increment(ec) sets the iterator to end on error, so this loop cannot spin
+        if(auto index = parseMemoryBlockIndex(it->path().filename().string())) {
+            blocks.push_back(*index);
+        }
+    }
+    if(ec) {
+        result.errors.push_back(std::string("cannot list ") + MEMORY_SYSFS_DIR + ": " + ec.message());
+    }
+    std::sort(blocks.begin(), blocks.end());  // Online in ascending order, the same as the reference script (ls | sort -n)
+    result.totalBlocks = blocks.size();
+
+    for(const auto index : blocks) {
+        const auto blockName = "memory" + std::to_string(index);
+        const auto statePath = memoryDir / blockName / "state";
+        if(readFirstLine(statePath) != "offline") {
+            continue;
+        }
+        ++result.offlineBlocks;
+        if(const auto err = writeSysfs(statePath, "online")) {
+            result.errors.push_back(blockName + ": " + err.message());
+        } else {
+            ++result.onlinedBlocks;
+        }
+    }
+    return result;
 }
 
 }  // namespace gate

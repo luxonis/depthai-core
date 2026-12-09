@@ -2,6 +2,9 @@
 
 #include <pybind11/attr.h>
 #include <pybind11/gil.h>
+#ifdef __GLIBCXX__
+    #include <cxxabi.h>
+#endif
 #include <pybind11/stl/filesystem.h>
 
 #include "DeviceBindings.hpp"
@@ -87,6 +90,22 @@ static void stopStartedPipelines() {
             pipeline.wait();
         }
     }
+}
+
+template <typename F>
+static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destructor is noexcept
+    PyThreadState* state = PyEval_SaveThread();
+    try {
+        f();
+#ifdef __GLIBCXX__
+    } catch(abi::__forced_unwind&) {  // A Python task in f() hit pthread_exit during finalization: taking the GIL again would exit twice
+        throw;
+#endif
+    } catch(...) {
+        PyEval_RestoreThread(state);
+        throw;
+    }
+    PyEval_RestoreThread(state);  // During finalization, CPython < 3.14 pthread_exits here; pybind11 rethrows the forced unwind
 }
 
 static std::string pyQualifiedTypeName(py::handle type) {
@@ -509,11 +528,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 py::object colorCameraClass = py::module::import("depthai").attr("node").attr("ColorCamera");
                 py::object monoCameraClass = py::module::import("depthai").attr("node").attr("MonoCamera");
                 if(class_.is(colorCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
                 }
 
                 if(class_.is(monoCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
                 }
                 if(isSubclass && !isFromBindings) {
                     setImplicitPipeline(&p);
@@ -553,11 +572,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  trackStartedPipeline(p);
                  p.start();
              })
-        .def("wait",
-             [](Pipeline& p) {
-                 py::gil_scoped_release release;
-                 p.wait();
-             })
+        .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
@@ -566,12 +581,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      py::gil_scoped_release release;
                      p.start();
                  }
-                 constexpr double timeoutSeconds = 0.1;
+                 static constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
-                     {
-                         py::gil_scoped_release release;
-                         p.processTasks(false, timeoutSeconds);
-                     }
+                     callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
                  p.stop();
