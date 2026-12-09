@@ -1289,6 +1289,8 @@ TEST_CASE("VH10 sync runs on the device", "[record][device]") {
     auto cameras = addCameras(pipeline, 1280, 720, 10.f, 4, false);
     (void)cameras;
     pipeline.enableHolisticRecord(config);
+    // Implicit AutoCalibration inserts its own host Sync. HC-6 is the holistic pair.
+    pipeline.setAutoCalibrationMode(dai::Pipeline::AutoCalibrationMode::OFF);
     pipeline.start();
     int syncs = 0;
     int demuxes = 0;

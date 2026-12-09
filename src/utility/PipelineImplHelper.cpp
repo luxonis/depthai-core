@@ -41,8 +41,9 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
     // TODO: Refactor this function to reduce complexity
     if(pipeline->buildingOnHost) {
         if(pipeline->defaultDevice) {
-            auto recordPath = std::filesystem::path(utility::getEnvAs<std::string>("DEPTHAI_RECORD", ""));
-            auto replayPath = std::filesystem::path(utility::getEnvAs<std::string>("DEPTHAI_REPLAY", ""));
+            // cache=false: an earlier read while the variable is unset would hide a later EnvGuard.
+            auto recordPath = std::filesystem::path(utility::getEnvAs<std::string>("DEPTHAI_RECORD", "", false));
+            auto replayPath = std::filesystem::path(utility::getEnvAs<std::string>("DEPTHAI_REPLAY", "", false));
 
             if((pipeline->enableHolisticRecordReplay || !recordPath.empty() || !replayPath.empty()) && pipeline->getAllAssignedDevices().size() > 1) {
                 throw std::runtime_error("Holistic record/replay is not supported with multiple devices yet");  // Keep outside the try below: it only warns
