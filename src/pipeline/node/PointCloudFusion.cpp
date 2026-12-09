@@ -29,6 +29,10 @@ Point3f position(const PointT& p) {
     return {p.x, p.y, p.z};
 }
 
+std::array<float, 3> axis(const View& view, int r) {
+    return {view.toCamera[r][0], view.toCamera[r][1], view.toCamera[r][2]};
+}
+
 std::array<float, 3> difference(const Point3f& a, const Point3f& b) {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
@@ -45,6 +49,7 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
     const unsigned w = view.width;
     const unsigned h = view.height;
     const size_t n = static_cast<size_t>(w) * h;
+    const auto opticalAxis = axis(view, 2);
     Prepared prep;
     prep.measured.assign(n, 0);
     prep.z.assign(n, 0.f);
@@ -54,7 +59,7 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
         std::memcpy(&depth, view.depth + k * sizeof(depth), sizeof(depth));
         if(depth == 0) continue;
         prep.measured[k] = 1;
-        prep.z[k] = matrix::transformPoint3f(view.toCamera, position(dense[k])).z;
+        prep.z[k] = matrix::dot(opticalAxis, difference(position(dense[k]), view.center));
     }
     for(unsigned row = 0; row < h; ++row) {
         for(unsigned col = 0; col < w; ++col) {
@@ -109,11 +114,11 @@ void fuseView(size_t i,
             if(j == i) continue;
             const auto& other = prepared[j];
             const auto& view = views[j];
-            const Point3f c = matrix::transformPoint3f(view.toCamera, p);
-            const float z = c.z;
+            const auto rel = difference(p, view.center);
+            const float z = matrix::dot(axis(view, 2), rel);
             if(z <= 0.f) continue;
-            const float x = c.x / z;
-            const float y = c.y / z;
+            const float x = matrix::dot(axis(view, 0), rel) / z;
+            const float y = matrix::dot(axis(view, 1), rel) / z;
             if(x < view.minX || x > view.maxX || y < view.minY || y > view.maxY) continue;
             const auto ray = distortPoint({x, y, 1.f}, view.model, view.distortion);
             const auto u = static_cast<int>(std::lround(view.fx * ray[0] / ray[2] + view.cx));
