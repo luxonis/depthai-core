@@ -263,7 +263,7 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
                 desc.camera.height = 800;
             }
             type = dai::CameraSensorType::MONO;
-        } else if(sensorName.find("OG05B1B") != std::string::npos || sensorName.find("OG01A1B") != std::string::npos) {
+        } else if(sensorName.find("OG05B1B") != std::string::npos) {
             type = dai::CameraSensorType::MONO;
         } else if(sensorName.find("SAMSUNG33D") != std::string::npos) {
             type = dai::CameraSensorType::TOF;
