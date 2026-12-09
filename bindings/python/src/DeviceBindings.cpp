@@ -151,12 +151,12 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM).value("PRE_DECODE", ReplayDecodeMode::PRE_DECODE);
     replayCacheKind.value("SOURCE", ReplayCacheKind::SOURCE).value("DECODED", ReplayCacheKind::DECODED);
     replayCacheEntry.def(py::init<>())
-        .def_readwrite("key", &ReplayCacheEntry::key)
-        .def_readwrite("kind", &ReplayCacheEntry::kind)
-        .def_readwrite("sourceHash", &ReplayCacheEntry::sourceHash)
-        .def_readwrite("sizeBytes", &ReplayCacheEntry::sizeBytes)
-        .def_readwrite("lastUseMs", &ReplayCacheEntry::lastUseMs)
-        .def_readwrite("inUse", &ReplayCacheEntry::inUse);
+        .def_readwrite("key", &ReplayCacheEntry::key, DOC(dai, ReplayCacheEntry, key))
+        .def_readwrite("kind", &ReplayCacheEntry::kind, DOC(dai, ReplayCacheEntry, kind))
+        .def_readwrite("sourceHash", &ReplayCacheEntry::sourceHash, DOC(dai, ReplayCacheEntry, sourceHash))
+        .def_readwrite("sizeBytes", &ReplayCacheEntry::sizeBytes, DOC(dai, ReplayCacheEntry, sizeBytes))
+        .def_readwrite("lastUseMs", &ReplayCacheEntry::lastUseMs, DOC(dai, ReplayCacheEntry, lastUseMs))
+        .def_readwrite("inUse", &ReplayCacheEntry::inUse, DOC(dai, ReplayCacheEntry, inUse));
     replayCacheInfo.def(py::init<>())
         .def_readwrite("limitBytes", &ReplayCacheInfo::limitBytes)
         .def_readwrite("usedBytes", &ReplayCacheInfo::usedBytes)

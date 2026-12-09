@@ -69,7 +69,7 @@ class ByteRecorder {
 
         initialized = true;
 #else
-        throw std::runtime_error("ByteRecorder not supported without protobuf support");
+        throw std::runtime_error("Recording an .mcap protobuf channel requires protobuf support");
 #endif
     }
     void write(const std::vector<uint8_t>& data) {

@@ -451,13 +451,13 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
 
 namespace {
 
-enum class HolisticLayout { Video, Frames, Mcap, Missing };
+enum class HolisticLayout { VIDEO, FRAMES, MCAP, MISSING };
 
 HolisticLayout layoutOf(const replay::NamedArchiveEntry& selected) {
-    if(selected.kind == replay::NamedArchiveEntry::Kind::Video) return HolisticLayout::Video;
-    if(selected.kind == replay::NamedArchiveEntry::Kind::Frames) return HolisticLayout::Frames;
-    if(selected.kind == replay::NamedArchiveEntry::Kind::Mcap) return HolisticLayout::Mcap;
-    return HolisticLayout::Missing;
+    if(selected.kind == replay::NamedArchiveEntry::Kind::VIDEO) return HolisticLayout::VIDEO;
+    if(selected.kind == replay::NamedArchiveEntry::Kind::FRAMES) return HolisticLayout::FRAMES;
+    if(selected.kind == replay::NamedArchiveEntry::Kind::MCAP) return HolisticLayout::MCAP;
+    return HolisticLayout::MISSING;
 }
 
 std::optional<nlohmann::json> readRecordConfig(const std::filesystem::path& replayPath, const RecordingIndex& index) {
@@ -500,13 +500,9 @@ std::filesystem::path materialize(const std::filesystem::path& replayPath,
     return replayPath / entry;
 }
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
 double nominalFromDai(const std::filesystem::path& first, const std::filesystem::path& last, std::size_t frameCount) {
     if(frameCount < 2) return 1.0 / 30.0;
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-    (void)first;
-    (void)last;
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
-#else
     ImgFrame firstFrame;
     ImgFrame lastFrame;
     firstFrame.load(first);
@@ -514,8 +510,8 @@ double nominalFromDai(const std::filesystem::path& first, const std::filesystem:
     const auto delta = lastFrame.getTimestampDevice() - firstFrame.getTimestampDevice();
     const auto seconds = std::chrono::duration<double>(delta).count() / static_cast<double>(frameCount - 1);
     return seconds > 0.0 ? seconds : 1.0 / 30.0;
-#endif
 }
+#endif
 
 struct MediaProbe {
     int width = 0;
@@ -532,10 +528,8 @@ MediaProbe probeFrameMedia(const std::vector<std::filesystem::path>& local,
     if(local.empty()) throw std::runtime_error("Recording does not match the pipeline configuration.");
     if(extension == ".dai") {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
-        (void)config;
-        (void)name;
         (void)frameCount;
-        throw std::runtime_error("ReplayVideo node requires protobuf support");
+        throw std::runtime_error("ReplayVideo of .dai frames requires protobuf support");
 #else
         ImgFrame first;
         first.load(local.front());
@@ -648,16 +642,16 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         const auto selected = replay::selectNamedArchiveEntry(index.names, name, !camera);
         const auto layout = layoutOf(selected);
         if(!camera) {
-            if(layout != HolisticLayout::Mcap) throw std::runtime_error("Recording does not match the pipeline configuration.");
-            layouts[name] = HolisticLayout::Mcap;
+            if(layout != HolisticLayout::MCAP) throw std::runtime_error("Recording does not match the pipeline configuration.");
+            layouts[name] = HolisticLayout::MCAP;
             selectedByName[name] = selected;
             continue;
         }
-        if(layout == HolisticLayout::Missing) throw std::runtime_error("Recording does not match the pipeline configuration.");
+        if(layout == HolisticLayout::MISSING) throw std::runtime_error("Recording does not match the pipeline configuration.");
         layouts[name] = layout;
         selectedByName[name] = selected;
         MediaProbe probe;
-        if(layout == HolisticLayout::Video) {
+        if(layout == HolisticLayout::VIDEO) {
             const auto video = materialize(replayPath, index, selected.path, probeDir);
             const auto [width, height, fps] = utility::getVideoSize(video.string());
             probe.width = static_cast<int>(width);
@@ -673,7 +667,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
                     }
                 }
             }
-        } else if(layout == HolisticLayout::Frames) {
+        } else if(layout == HolisticLayout::FRAMES) {
             if(selected.frames.empty()) throw std::runtime_error("Recording does not match the pipeline configuration.");
             std::vector<std::filesystem::path> local;
             local.push_back(materialize(replayPath, index, selected.frames.front(), probeDir));
@@ -702,7 +696,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         const auto name = source->getNodeRecordParams().name;
         const auto layout = layouts[name];
         const auto archiveEntry = selectedByName[name].archiveEntry;
-        const bool camera = layout == HolisticLayout::Video || layout == HolisticLayout::Frames;
+        const bool camera = layout == HolisticLayout::VIDEO || layout == HolisticLayout::FRAMES;
         if(camera) {
             auto replay = pipeline.create<dai::node::ReplayVideo>();
             replay->setPersistentUpload(false);
@@ -781,7 +775,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             std::string name;
             bool camera = false;
             replay::NamedArchiveEntry selected;
-            HolisticLayout layout = HolisticLayout::Missing;
+            HolisticLayout layout = HolisticLayout::MISSING;
         };
         std::vector<PlannedSource> planned;
         planned.reserve(sources.size());
@@ -797,9 +791,9 @@ bool setupHolisticReplay(Pipeline pipeline,
             DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
             item.selected = replay::selectNamedArchiveEntry(index.names, item.name, !item.camera);
             item.layout = layoutOf(item.selected);
-            if(item.layout == HolisticLayout::Missing) throw std::runtime_error("Recording does not match the pipeline configuration.");
-            if(!item.camera && item.layout != HolisticLayout::Mcap) throw std::runtime_error("Recording does not match the pipeline configuration.");
-            if(item.layout == HolisticLayout::Frames && item.selected.frames.empty()) {
+            if(item.layout == HolisticLayout::MISSING) throw std::runtime_error("Recording does not match the pipeline configuration.");
+            if(!item.camera && item.layout != HolisticLayout::MCAP) throw std::runtime_error("Recording does not match the pipeline configuration.");
+            if(item.layout == HolisticLayout::FRAMES && item.selected.frames.empty()) {
                 throw std::runtime_error("Recording does not match the pipeline configuration.");
             }
             planned.push_back(std::move(item));
@@ -811,7 +805,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             const auto& nodeName = item.name;
             const auto& selected = item.selected;
             const auto layout = item.layout;
-            if(!item.camera || layout == HolisticLayout::Mcap) {
+            if(!item.camera || layout == HolisticLayout::MCAP) {
                 const auto metadata = place({selected.path}).front();
                 auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
                 replay->setPersistentUpload(false);
@@ -828,7 +822,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                 replay->out.link(nodeS->getReplayInput());
                 continue;
             }
-            if(layout == HolisticLayout::Video) {
+            if(layout == HolisticLayout::VIDEO) {
                 std::vector<std::string> relatives{selected.path};
                 if(selected.hasMetadata) relatives.push_back(selected.metadataPath);
                 const auto placed = place(relatives);

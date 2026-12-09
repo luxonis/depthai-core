@@ -19,7 +19,6 @@
 
 namespace dai {
 namespace replay {
-namespace {
 
 bool escapesArchive(const std::filesystem::path& path) {
     if(path.empty() || path.is_absolute() || path.has_root_name()) return true;
@@ -28,6 +27,54 @@ bool escapesArchive(const std::filesystem::path& path) {
     }
     return false;
 }
+
+std::string lowerExtension(const std::filesystem::path& path) {
+    auto ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    auto lowered = path.filename().string();
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    if(lowered.size() >= 7 && lowered.compare(lowered.size() - 7, 7, ".tar.gz") == 0) return ".tar.gz";
+    if(lowered.size() >= 7 && lowered.compare(lowered.size() - 7, 7, ".tar.xz") == 0) return ".tar.xz";
+    return ext;
+}
+
+bool isArchiveName(const std::filesystem::path& path) {
+    const auto ext = lowerExtension(path);
+    return ext == ".tar" || ext == ".tgz" || ext == ".tar.gz" || ext == ".tar.xz";
+}
+
+std::string sanitizeReplayCacheKey(const std::string& key) {
+    std::string cleaned;
+    cleaned.reserve(key.size());
+    for(const char character : key) {
+        const auto asUnsigned = static_cast<unsigned char>(character);
+        if(std::isalnum(asUnsigned) != 0 || character == '_' || character == '-' || character == '.')
+            cleaned.push_back(character);
+        else
+            cleaned.push_back('_');
+    }
+    if(cleaned.empty()) throw std::runtime_error("Replay cache key is empty");
+    return cleaned;
+}
+
+std::optional<FrameFileName> classifyFrameFileName(const std::string& filename) {
+    if(filename.empty() || filename.front() == '.') return std::nullopt;
+    auto ext = lowerExtension(filename);
+    if(ext == ".jpeg") ext = ".jpg";
+    if(ext != ".dai" && ext != ".jpg" && ext != ".png") return std::nullopt;
+    const auto stem = std::filesystem::path(filename).stem().string();
+    const auto split = stem.rfind('_');
+    if(split == std::string::npos || split == 0 || split + 1 >= stem.size()) return std::nullopt;
+    const auto seqText = stem.substr(split + 1);
+    if(!std::all_of(seqText.begin(), seqText.end(), [](unsigned char character) { return std::isdigit(character) != 0; })) return std::nullopt;
+    FrameFileName parsed;
+    parsed.sequence = std::stoll(seqText);
+    parsed.prefix = stem.substr(0, split);
+    parsed.extension = std::move(ext);
+    return parsed;
+}
+
+namespace {
 
 std::filesystem::path memberPath(const char* name) {
     if(name == nullptr || escapesArchive(name)) throw std::runtime_error("ReplayVideo archive entry escapes: " + std::string(name == nullptr ? "" : name));
@@ -100,8 +147,7 @@ std::filesystem::path selectReplayArchiveSource(const std::filesystem::path& roo
             if(name.empty() || name.front() == '.' || entry.is_symlink()) continue;
             if(entry.is_directory()) directories.push_back(entry.path());
             if(!entry.is_regular_file()) continue;
-            auto ext = entry.path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+            const auto ext = lowerExtension(entry.path());
             if(ext == ".dai" || ext == ".jpg" || ext == ".jpeg" || ext == ".png") frames = true;
             if(ext == ".mp4" || ext == ".avi") videos.push_back(entry.path());
             if(ext == ".mcap") metadata.push_back(entry.path());
@@ -124,16 +170,6 @@ std::string normalizeEntryName(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
     while(path.rfind("./", 0) == 0) path.erase(0, 2);
     return path;
-}
-
-std::string lowerExtension(const std::string& name) {
-    const auto slash = name.find_last_of('/');
-    const auto base = slash == std::string::npos ? name : name.substr(slash + 1);
-    const auto dot = base.find_last_of('.');
-    if(dot == std::string::npos) return {};
-    auto ext = base.substr(dot);
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    return ext;
 }
 
 bool hasFile(const std::vector<std::string>& names, const std::string& path) {
@@ -166,29 +202,21 @@ FramePick pickFrames(const std::vector<std::string>& names, const std::string& e
         if(name.rfind(prefix, 0) != 0) continue;
         const auto file = name.substr(prefix.size());
         if(file.empty() || file.find('/') != std::string::npos || file.front() == '.') continue;
-        auto ext = lowerExtension(file);
-        if(ext == ".jpeg") ext = ".jpg";
-        if(ext != ".dai" && ext != ".jpg" && ext != ".png") continue;
-        const auto stem = std::filesystem::path(file).stem().string();
-        const auto split = stem.rfind('_');
-        if(split == std::string::npos || split == 0 || split + 1 >= stem.size()) continue;
-        const auto seqText = stem.substr(split + 1);
-        if(!std::all_of(seqText.begin(), seqText.end(), [](unsigned char character) { return std::isdigit(static_cast<unsigned char>(character)) != 0; }))
-            continue;
-        std::int64_t sequence = 0;
+        std::optional<FrameFileName> parsed;
         try {
-            sequence = std::stoll(seqText);
+            parsed = classifyFrameFileName(file);
         } catch(const std::exception&) {
             pick.blocked = true;
             return pick;
         }
-        if(!seen.insert(sequence).second) {
+        if(!parsed) continue;
+        if(!seen.insert(parsed->sequence).second) {
             pick.blocked = true;
             return pick;
         }
-        prefixes.insert(stem.substr(0, split));
-        extensions.insert(ext);
-        frames.emplace_back(sequence, name);
+        prefixes.insert(parsed->prefix);
+        extensions.insert(parsed->extension);
+        frames.emplace_back(parsed->sequence, name);
     }
     if(frames.empty()) return pick;
     if(prefixes.size() != 1 || extensions.size() != 1) {
@@ -203,10 +231,10 @@ FramePick pickFrames(const std::vector<std::string>& names, const std::string& e
     return pick;
 }
 
-enum class AttemptKind { Miss, Blocked, Hit };
+enum class AttemptKind { MISS, BLOCKED, HIT };
 
 struct Attempt {
-    AttemptKind kind = AttemptKind::Miss;
+    AttemptKind kind = AttemptKind::MISS;
     NamedArchiveEntry entry;
 };
 
@@ -215,8 +243,8 @@ Attempt selectAt(const std::vector<std::string>& names, const std::string& entry
     if(metadataOnly) {
         const auto mcap = entry + ".mcap";
         if(!hasFile(names, mcap)) return result;
-        result.kind = AttemptKind::Hit;
-        result.entry.kind = NamedArchiveEntry::Kind::Mcap;
+        result.kind = AttemptKind::HIT;
+        result.entry.kind = NamedArchiveEntry::Kind::MCAP;
         result.entry.archiveEntry = entry;
         result.entry.path = mcap;
         result.entry.extension = ".mcap";
@@ -225,11 +253,11 @@ Attempt selectAt(const std::vector<std::string>& names, const std::string& entry
     if(directoryPresent(names, entry)) {
         const auto frames = pickFrames(names, entry);
         if(!frames.valid) {
-            result.kind = AttemptKind::Blocked;
+            result.kind = AttemptKind::BLOCKED;
             return result;
         }
-        result.kind = AttemptKind::Hit;
-        result.entry.kind = NamedArchiveEntry::Kind::Frames;
+        result.kind = AttemptKind::HIT;
+        result.entry.kind = NamedArchiveEntry::Kind::FRAMES;
         result.entry.archiveEntry = entry;
         result.entry.path = entry;
         result.entry.extension = frames.extension;
@@ -244,14 +272,14 @@ Attempt selectAt(const std::vector<std::string>& names, const std::string& entry
     for(const char* ext : {".mp4", ".avi", ".mcap"}) {
         const auto path = entry + ext;
         if(!hasFile(names, path)) continue;
-        result.kind = AttemptKind::Hit;
+        result.kind = AttemptKind::HIT;
         result.entry.archiveEntry = entry;
         result.entry.path = path;
         result.entry.extension = ext;
         if(std::string(ext) == ".mcap") {
-            result.entry.kind = NamedArchiveEntry::Kind::Mcap;
+            result.entry.kind = NamedArchiveEntry::Kind::MCAP;
         } else {
-            result.entry.kind = NamedArchiveEntry::Kind::Video;
+            result.entry.kind = NamedArchiveEntry::Kind::VIDEO;
             const auto mcap = entry + ".mcap";
             if(hasFile(names, mcap)) {
                 result.entry.hasMetadata = true;
@@ -297,14 +325,26 @@ NamedArchiveEntry selectNamedArchiveEntry(const std::vector<std::string>& entrie
     }
     std::string prefix;
     auto attempt = selectAt(names, name, metadataOnly);
-    while(attempt.kind == AttemptKind::Miss) {
+    while(attempt.kind == AttemptKind::MISS) {
         const auto outer = commonOuterUnder(names, prefix);
         if(!outer.has_value()) break;
         prefix = prefix.empty() ? *outer : prefix + "/" + *outer;
         attempt = selectAt(names, prefix + "/" + name, metadataOnly);
     }
-    if(attempt.kind != AttemptKind::Hit) return NamedArchiveEntry{};
+    if(attempt.kind != AttemptKind::HIT) return NamedArchiveEntry{};
     return attempt.entry;
+}
+
+void rejectOpenDaiRecording(const std::filesystem::path& directory, const std::string& stream) {
+    for(const auto& dir : {directory, directory.parent_path()}) {
+        const auto marker = dir / (".dai_closed_" + stream);
+        if(!std::filesystem::exists(marker)) continue;
+        std::ifstream input(marker);
+        std::string text;
+        std::getline(input, text);
+        while(!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
+        if(text == "open") throw std::runtime_error("ReplayVideo recording is still open: " + marker.string());
+    }
 }
 
 std::filesystem::path uniqueReplayTempDirectory() {

@@ -35,10 +35,10 @@ struct CacheSlot {
 std::filesystem::path hostCacheDirectory(bool standalone);
 void setReplayCacheStandalone(bool standalone);
 
-std::string sha256OfBytes(const std::uint8_t* data, std::size_t size);
-std::string sha256OfFile(const std::filesystem::path& path);
-std::string sha256OfDirectory(const std::filesystem::path& directory);
-std::string sha256OfFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata);
+std::string sha1OfBytes(const std::uint8_t* data, std::size_t size);
+std::string sha1OfFile(const std::filesystem::path& path);
+std::string sha1OfDirectory(const std::filesystem::path& directory);
+std::string sha1OfFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata);
 
 /// Evicts if needed and either returns the existing entry or a path the caller must fill.
 CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool persistent, const CacheSlotRequest& request);
@@ -56,8 +56,8 @@ struct ListedFrame {
 };
 
 struct ListedSource {
-    enum class Kind { Video, Frames, Mcap };
-    Kind kind = Kind::Video;
+    enum class Kind { VIDEO, FRAMES, MCAP };
+    Kind kind = Kind::VIDEO;
     std::filesystem::path path;
     std::string stream;
     std::vector<ListedFrame> frames;

@@ -9,14 +9,14 @@ extern "C" const char* __asan_default_options() {
 #include "../../../helpers/replay_test_support.hpp"
 
 TEST_CASE("data replay helpers", "[replay][data]") {
-    const auto abc = test_hash::sha256Hex(std::vector<std::uint8_t>{'a', 'b', 'c'});
-    CHECK(abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    const auto abc = test_hash::sha1Hex(std::vector<std::uint8_t>{'a', 'b', 'c'});
+    CHECK(abc == "a9993e364706816aba3e25717850c26c9cd0d89d");
 
     replay_test::TempDir dir;
     std::ofstream(dir.path / "a", std::ios::binary) << "1";
     std::ofstream(dir.path / "b", std::ios::binary) << "2";
     const std::vector<std::uint8_t> blob{'a', 0, '1', 'b', 0, '2'};
-    CHECK(replay_test::hashDir(dir.path) == test_hash::sha256Hex(blob));
+    CHECK(replay_test::hashDir(dir.path) == test_hash::sha1Hex(blob));
 
     const auto bytes = replay_test::makeDaiFrame(dir.path / "cam_0.dai", 64, 48, 0, 0, dai::ImgFrame::Type::NV12);
     auto loaded = record_test::loadImg(dir.path / "cam_0.dai");

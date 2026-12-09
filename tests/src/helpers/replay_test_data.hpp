@@ -18,7 +18,7 @@
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "depthai/utility/Compression.hpp"
 #include "record_test_data.hpp"
-#include "test_sha256.hpp"
+#include "test_sha1.hpp"
 
 namespace replay_test {
 
@@ -66,17 +66,17 @@ inline bool replayDataAvailable() {
 #endif
 }
 
-inline std::string sha256(const std::vector<std::uint8_t>& bytes) {
-    return test_hash::sha256Hex(bytes);
+inline std::string sha1(const std::vector<std::uint8_t>& bytes) {
+    return test_hash::sha1Hex(bytes);
 }
 inline std::string hashFile(const std::filesystem::path& path) {
-    return test_hash::sha256File(path);
+    return test_hash::sha1File(path);
 }
 inline std::string hashDir(const std::filesystem::path& dir) {
-    return test_hash::sha256Dir(dir);
+    return test_hash::sha1Dir(dir);
 }
 inline std::string hashFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata) {
-    return test_hash::sha256FileAndMetadata(file, metadata);
+    return test_hash::sha1FileAndMetadata(file, metadata);
 }
 
 inline int bytesPerPixel(dai::ImgFrame::Type type) {

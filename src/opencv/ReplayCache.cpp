@@ -20,6 +20,7 @@
 #include "ReplayInternal.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
+#include "utility/sha1.hpp"
 
 #if defined(_WIN32)
     #ifndef NOMINMAX
@@ -36,120 +37,6 @@
 namespace dai {
 namespace replay {
 namespace {
-
-class Sha256 {
-   public:
-    Sha256() {
-        state[0] = 0x6a09e667u;
-        state[1] = 0xbb67ae85u;
-        state[2] = 0x3c6ef372u;
-        state[3] = 0xa54ff53au;
-        state[4] = 0x510e527fu;
-        state[5] = 0x9b05688cu;
-        state[6] = 0x1f83d9abu;
-        state[7] = 0x5be0cd19u;
-    }
-
-    void update(const std::uint8_t* data, std::size_t len) {
-        for(std::size_t i = 0; i < len; i++) {
-            buffer[bufferLen++] = data[i];
-            if(bufferLen == 64) {
-                transform(buffer);
-                bitLen += 512;
-                bufferLen = 0;
-            }
-        }
-    }
-
-    void update(const std::string& text) {
-        update(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
-    }
-
-    std::string hex() {
-        const std::uint64_t totalBits = bitLen + static_cast<std::uint64_t>(bufferLen) * 8u;
-        buffer[bufferLen++] = 0x80u;
-        if(bufferLen > 56) {
-            while(bufferLen < 64) buffer[bufferLen++] = 0;
-            transform(buffer);
-            bufferLen = 0;
-        }
-        while(bufferLen < 56) buffer[bufferLen++] = 0;
-        for(int i = 7; i >= 0; i--) buffer[bufferLen++] = static_cast<std::uint8_t>((totalBits >> (i * 8)) & 0xffu);
-        transform(buffer);
-        static const char* kHex = "0123456789abcdef";
-        std::string out(64, '0');
-        for(int i = 0; i < 8; i++) {
-            for(int b = 0; b < 4; b++) {
-                const auto value = static_cast<std::uint8_t>((state[i] >> (24 - b * 8)) & 0xffu);
-                out[static_cast<std::size_t>(i * 8 + b * 2)] = kHex[value >> 4];
-                out[static_cast<std::size_t>(i * 8 + b * 2 + 1)] = kHex[value & 0x0f];
-            }
-        }
-        return out;
-    }
-
-   private:
-    static std::uint32_t rotr(std::uint32_t value, std::uint32_t bits) {
-        return (value >> bits) | (value << (32 - bits));
-    }
-
-    void transform(const std::uint8_t chunk[64]) {
-        static const std::uint32_t k[64] = {
-            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u, 0x243185beu,
-            0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau,
-            0x5cb0a9dcu, 0x76f988dau, 0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u, 0x27b70a85u,
-            0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u, 0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
-            0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
-            0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
-        std::uint32_t w[64];
-        for(int i = 0; i < 16; i++) {
-            w[i] = (std::uint32_t(chunk[i * 4]) << 24) | (std::uint32_t(chunk[i * 4 + 1]) << 16) | (std::uint32_t(chunk[i * 4 + 2]) << 8)
-                   | std::uint32_t(chunk[i * 4 + 3]);
-        }
-        for(int i = 16; i < 64; i++) {
-            const auto s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const auto s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        auto a = state[0];
-        auto b = state[1];
-        auto c = state[2];
-        auto d = state[3];
-        auto e = state[4];
-        auto f = state[5];
-        auto g = state[6];
-        auto h = state[7];
-        for(int i = 0; i < 64; i++) {
-            const auto S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-            const auto ch = (e & f) ^ ((~e) & g);
-            const auto temp1 = h + S1 + ch + k[i] + w[i];
-            const auto S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-            const auto maj = (a & b) ^ (a & c) ^ (b & c);
-            const auto temp2 = S0 + maj;
-            h = g;
-            g = f;
-            f = e;
-            e = d + temp1;
-            d = c;
-            c = b;
-            b = a;
-            a = temp1 + temp2;
-        }
-        state[0] += a;
-        state[1] += b;
-        state[2] += c;
-        state[3] += d;
-        state[4] += e;
-        state[5] += f;
-        state[6] += g;
-        state[7] += h;
-    }
-
-    std::uint32_t state[8]{};
-    std::uint64_t bitLen = 0;
-    std::uint8_t buffer[64]{};
-    std::size_t bufferLen = 0;
-};
 
 struct Hold {
     std::uint64_t nodeId = 0;
@@ -368,13 +255,11 @@ std::filesystem::path indexPath(const std::filesystem::path& dir) {
     return dir / "index.json";
 }
 
-nlohmann::json holdJson(const Hold& hold) {
-    return nlohmann::json{{"node", hold.nodeId}, {"token", hold.token}, {"pid", hold.pid}};
-}
-
 nlohmann::json entryJson(const Entry& entry) {
     nlohmann::json holds = nlohmann::json::array();
-    for(const auto& hold : entry.holds) holds.push_back(holdJson(hold));
+    for(const auto& hold : entry.holds) {
+        holds.push_back(nlohmann::json{{"node", hold.nodeId}, {"token", hold.token}, {"pid", hold.pid}});
+    }
     return nlohmann::json{{"key", entry.key},
                           {"kind", static_cast<int>(entry.kind)},
                           {"sourceHash", entry.sourceHash},
@@ -523,14 +408,10 @@ void ensureSpace(const std::filesystem::path& dir, const CacheSlotRequest& reque
 }
 
 void addHold(Entry& entry, std::uint64_t nodeId, std::uint64_t token, bool persistent) {
-    for(const auto& hold : entry.holds) {
-        if(hold.nodeId == nodeId && hold.token == token) {
-            entry.lastUseMs = nowMs();
-            if(persistent) entry.persistent = true;
-            return;
-        }
-    }
-    entry.holds.push_back(Hold{nodeId, token, currentPid()});
+    const auto same = std::find_if(entry.holds.begin(), entry.holds.end(), [&](const Hold& hold) {
+        return hold.nodeId == nodeId && hold.token == token;
+    });
+    if(same == entry.holds.end()) entry.holds.push_back(Hold{nodeId, token, currentPid()});
     entry.lastUseMs = nowMs();
     if(persistent) entry.persistent = true;
 }
@@ -556,19 +437,6 @@ void dropHolds(const std::filesystem::path& dir, const std::function<bool(const 
         gIndex.entries.end());
 }
 
-std::filesystem::path safeRelative(const std::string& key) {
-    std::string cleaned;
-    cleaned.reserve(key.size());
-    for(const char character : key) {
-        const auto asUnsigned = static_cast<unsigned char>(character);
-        if(std::isalnum(asUnsigned) || character == '_' || character == '-' || character == '.')
-            cleaned.push_back(character);
-        else
-            cleaned.push_back('_');
-    }
-    return cleaned;
-}
-
 }  // namespace
 
 void setReplayCacheStandalone(bool standalone) {
@@ -582,25 +450,21 @@ std::filesystem::path hostCacheDirectory(bool standalone) {
     return platform::getDaiCacheDir() / "replay-cache";
 }
 
-std::string sha256OfBytes(const std::uint8_t* data, std::size_t size) {
-    Sha256 hash;
+std::string sha1OfBytes(const std::uint8_t* data, std::size_t size) {
+    SHA1 hash;
     hash.update(data, size);
-    return hash.hex();
+    return hash.final();
 }
 
-std::string sha256OfFile(const std::filesystem::path& path) {
+std::string sha1OfFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if(!in) throw std::runtime_error("ReplayVideo source cannot be read: " + path.string());
-    Sha256 hash;
-    std::vector<char> buffer(1 << 20);
-    while(in) {
-        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if(in.gcount() > 0) hash.update(reinterpret_cast<const std::uint8_t*>(buffer.data()), static_cast<std::size_t>(in.gcount()));
-    }
-    return hash.hex();
+    SHA1 hash;
+    hash.update(in);
+    return hash.final();
 }
 
-std::string sha256OfDirectory(const std::filesystem::path& directory) {
+std::string sha1OfDirectory(const std::filesystem::path& directory) {
     std::vector<std::filesystem::path> files;
     for(const auto& entry : std::filesystem::directory_iterator(directory)) {
         if(!entry.is_regular_file()) continue;
@@ -611,47 +475,37 @@ std::string sha256OfDirectory(const std::filesystem::path& directory) {
     std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
         return a.filename().string() < b.filename().string();
     });
-    Sha256 hash;
+    SHA1 hash;
+    const char zero = 0;
     for(const auto& file : files) {
         const auto name = file.filename().string();
         hash.update(name);
-        hash.update(reinterpret_cast<const std::uint8_t*>("\0"), 1);
+        hash.update(&zero, 1);
         std::ifstream in(file, std::ios::binary);
         if(!in) throw std::runtime_error("ReplayVideo source cannot be read: " + file.string());
-        std::vector<char> buffer(1 << 20);
-        while(in) {
-            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            if(in.gcount() > 0) hash.update(reinterpret_cast<const std::uint8_t*>(buffer.data()), static_cast<std::size_t>(in.gcount()));
-        }
+        hash.update(in);
     }
-    return hash.hex();
+    return hash.final();
 }
 
-std::string sha256OfFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata) {
-    Sha256 hash;
+std::string sha1OfFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata) {
+    SHA1 hash;
+    const char zero = 0;
     const auto fileName = file.filename().string();
     hash.update(fileName);
-    hash.update(reinterpret_cast<const std::uint8_t*>("\0"), 1);
+    hash.update(&zero, 1);
     {
         std::ifstream in(file, std::ios::binary);
         if(!in) throw std::runtime_error("ReplayVideo source cannot be read: " + file.string());
-        std::vector<char> buffer(1 << 20);
-        while(in) {
-            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            if(in.gcount() > 0) hash.update(reinterpret_cast<const std::uint8_t*>(buffer.data()), static_cast<std::size_t>(in.gcount()));
-        }
+        hash.update(in);
     }
     const auto metaName = metadata.filename().string();
     hash.update(metaName);
-    hash.update(reinterpret_cast<const std::uint8_t*>("\0"), 1);
+    hash.update(&zero, 1);
     std::ifstream in(metadata, std::ios::binary);
     if(!in) throw std::runtime_error("ReplayVideo metadata file is missing: " + metadata.string());
-    std::vector<char> buffer(1 << 20);
-    while(in) {
-        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if(in.gcount() > 0) hash.update(reinterpret_cast<const std::uint8_t*>(buffer.data()), static_cast<std::size_t>(in.gcount()));
-    }
-    return hash.hex();
+    hash.update(in);
+    return hash.final();
 }
 
 CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool persistent, const CacheSlotRequest& request) {
@@ -687,7 +541,7 @@ CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, boo
                 saveIndex(dir);
                 slot.hit = false;
                 if(request.ownsFiles) {
-                    slot.path = dir / safeRelative(request.key);
+                    slot.path = dir / sanitizeReplayCacheKey(request.key);
                     if(!claimOwnerPid(slot.path)) {
                         blocked = true;
                         gPending.erase(request.key);
@@ -727,7 +581,7 @@ void commitCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool pe
         entry.persistent = persistent;
         entry.createdToken = pipelineToken;
         entry.ownsFiles = request.ownsFiles;
-        entry.relativePath = request.ownsFiles ? safeRelative(request.key).string() : "";
+        entry.relativePath = request.ownsFiles ? sanitizeReplayCacheKey(request.key) : "";
         entry.externalPath = request.ownsFiles ? "" : request.externalPath.string();
         entry.ownerPid = currentPid();
         entry.holds.push_back(Hold{nodeId, pipelineToken, entry.ownerPid});
@@ -755,7 +609,7 @@ void abortCacheEntry(const std::string& key) {
     IndexFileLock fileLock(dir);
     loadIndex(dir);
     gPending.erase(key);
-    const auto folder = dir / safeRelative(key);
+    const auto folder = dir / sanitizeReplayCacheKey(key);
     const auto stamped = readOwnerPid(folder);
     if(stamped == currentPid()) {
         std::error_code error;

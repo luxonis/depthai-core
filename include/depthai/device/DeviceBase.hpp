@@ -651,7 +651,7 @@ class DeviceBase {
 
     /**
      * Acquires a cached RVC4 file or reserves space for its upload.
-     * @param hash Lowercase SHA-256 of the file bytes.
+     * @param hash Lowercase SHA-1 of the file bytes.
      * @param totalBytes Exact file size.
      * @return Cache hit, destination device path, and file size.
      * On a miss the path becomes usable after replayCacheCommit. A hit or
@@ -663,7 +663,7 @@ class DeviceBase {
     /**
      * Acquires an RVC4 directory source or starts its upload using direct filenames and byte sizes.
      * The content hash covers sorted filenames, a zero byte after each name, and file contents.
-     * @param hash Lowercase SHA-256 of the directory contents.
+     * @param hash Lowercase SHA-1 of the directory contents.
      * @param files Filenames and exact file sizes; nested paths and links are not accepted.
      * @return Cache hit, destination device path, and total file bytes.
      * On a miss the path becomes usable after replayCacheCommit.

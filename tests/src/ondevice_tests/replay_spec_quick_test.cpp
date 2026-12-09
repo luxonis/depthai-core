@@ -51,7 +51,7 @@ void metadata(const std::filesystem::path& path, int count) {
 }
 
 std::pair<std::string, std::string> upload(dai::Device& device, const std::filesystem::path& directory) {
-    const auto hash = dai::replay::sha256OfDirectory(directory);
+    const auto hash = dai::replay::sha1OfDirectory(directory);
     std::map<std::string, std::uint64_t> files;
     for(const auto& entry : std::filesystem::directory_iterator(directory)) files.emplace(entry.path().filename().string(), entry.file_size());
     const auto prepared = device.replayCacheBeginDirectory(hash, files);
@@ -74,7 +74,7 @@ TEST_CASE("RVC4 quick fixes preserve metadata and strict numeric order", "[spec-
     image(files.path / "cam_2147483648.png", 180);
     image(files.path / "cam_3abc.png", 100);
     metadata(files.path / "cam.mcap", 2);
-    const auto hash = dai::replay::sha256OfDirectory(files.path);
+    const auto hash = dai::replay::sha1OfDirectory(files.path);
     auto device = openRvc4();
     if(!device) SKIP("No RVC4 connected");
     {

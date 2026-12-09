@@ -67,7 +67,7 @@ static guint get_auto_bitrate(const int width, const int height, const int fps) 
         bitrateAt30Fps = lower->bitrate + ratio * (upper->bitrate - lower->bitrate);
     }
 
-    const double bitrate = bitrateAt30Fps * static_cast<double>(fps) / 30.0;
+    const double bitrate = bitrateAt30Fps * fps / 30.0;
     return static_cast<guint>(std::clamp(bitrate, 0.0, static_cast<double>(std::numeric_limits<guint>::max())));
 }
 

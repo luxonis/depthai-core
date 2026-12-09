@@ -1406,6 +1406,22 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF)
     dai_set_test_labels(replay_node_catalog_device_test ondevice rvc4 ci noreplayci)
     dai_set_test_labels(replay_node_perf_test ondevice rvc4 ci_nightly noreplayci)
     set_tests_properties(record_node_catalog_device_test record_node_perf_test replay_node_catalog_device_test replay_node_perf_test PROPERTIES RESOURCE_LOCK device)
+
+    dai_add_test(replay_convert_perf_test src/onhost_tests/replay_convert_perf_test.cpp)
+    dai_set_test_labels(replay_convert_perf_test onhost ci)
+    target_include_directories(replay_convert_perf_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/__LOCAL__/record-replay-examples/videos/perf3840x2160at30/frames.mp4")
+        target_compile_definitions(replay_convert_perf_test PRIVATE REPLAY_PERF_VIDEOS="${CMAKE_SOURCE_DIR}/__LOCAL__/record-replay-examples/videos")
+    endif()
+
+    dai_add_test(replay_convert_perf_device_test src/ondevice_tests/pipeline/node/replay_convert_perf_test.cpp)
+    dai_set_test_labels(replay_convert_perf_device_test ondevice rvc4)
+    target_include_directories(replay_convert_perf_device_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/helpers)
+    target_link_libraries(replay_convert_perf_device_test PRIVATE messages LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+    set_tests_properties(replay_convert_perf_device_test PROPERTIES RESOURCE_LOCK device)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/__LOCAL__/record-replay-examples/videos/perf3840x2160at30/frames.mp4")
+        target_compile_definitions(replay_convert_perf_device_test PRIVATE REPLAY_PERF_VIDEOS="${CMAKE_SOURCE_DIR}/__LOCAL__/record-replay-examples/videos")
+    endif()
 endif()
 
 # Camera tests

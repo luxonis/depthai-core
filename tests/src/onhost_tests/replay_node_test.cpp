@@ -196,11 +196,11 @@ TEST_CASE("stored dai bytes match the written file") {
 
 TEST_CASE("Replay hash and properties") {
     const std::uint8_t abc[] = {'a', 'b', 'c'};
-    REQUIRE(dai::replay::sha256OfBytes(abc, 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    REQUIRE(dai::replay::sha1OfBytes(abc, 3) == "a9993e364706816aba3e25717850c26c9cd0d89d");
     const auto empty = cacheDir() / "empty.bin";
     std::filesystem::create_directories(cacheDir());
     { std::ofstream output(empty, std::ios::binary); }
-    REQUIRE(dai::replay::sha256OfFile(empty) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    REQUIRE(dai::replay::sha1OfFile(empty) == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
 
     dai::ReplayVideoProperties properties;
     properties.sourcePath = "clip.mp4";
@@ -495,7 +495,7 @@ TEST_CASE("S7 cache hit keeps a predecoded source") {
     std::vector<Spec> frames;
     for(int index = 0; index < 8; index++) frames.push_back(Spec{index, index, index * 100, static_cast<std::uint8_t>(20 + index)});
     const auto source = writeStream("s7", 64, 48, frames);
-    const auto hash = dai::replay::sha256OfDirectory(source);
+    const auto hash = dai::replay::sha1OfDirectory(source);
     auto run = [&]() {
         dai::Pipeline pipeline(false);
         auto replay = pipeline.create<dai::node::ReplayVideo>();
@@ -577,9 +577,9 @@ TEST_CASE("S8 eviction") {
         REQUIRE(queue->get<dai::ImgFrame>() != nullptr);
         pipeline.stop();
     };
-    const auto hashA = dai::replay::sha256OfDirectory(sourceA);
-    const auto hashB = dai::replay::sha256OfDirectory(sourceB);
-    const auto hashC = dai::replay::sha256OfDirectory(sourceC);
+    const auto hashA = dai::replay::sha1OfDirectory(sourceA);
+    const auto hashB = dai::replay::sha1OfDirectory(sourceB);
+    const auto hashC = dai::replay::sha1OfDirectory(sourceC);
     play(sourceA);
     std::uint64_t decoded = 0;
     for(const auto& entry : dai::node::ReplayVideo::getReplayCacheInfo().entries) {

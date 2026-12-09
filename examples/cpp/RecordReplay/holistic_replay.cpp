@@ -11,7 +11,6 @@
 // On RVC4 the pipeline builds one device ReplayVideo per camera and one
 // ReplayMetadataOnly for the IMU, from a single uploaded recording.
 // On RVC2 the recording is extracted and replayed on the host.
-// Video and metadata counts must match. recording.tar from CI does not (119 vs 140).
 int main(int argc, char** argv) {
     if(argc < 2) {
         std::cout << "usage: holistic_replay <recording>\n";

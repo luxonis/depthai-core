@@ -55,7 +55,9 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     # spdlog for library and device logging
     find_package(spdlog ${_QUIET} CONFIG REQUIRED)
 
-    if(DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
+    # Replay directory hashing uses libcrypto. Curl and remote connection use it too.
+    # The RVC4 firmware compiles the same source and does not link libcrypto.
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
         find_package(OpenSSL REQUIRED)
     endif()
     # Log collection dependencies

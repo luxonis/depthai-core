@@ -55,7 +55,7 @@ std::uint64_t directoryBytes(const std::filesystem::path& path) {
 
 std::string hashText(const std::string& text) {
     const std::vector<std::uint8_t> bytes(text.begin(), text.end());
-    return dai::replay::sha256OfBytes(bytes.data(), bytes.size());
+    return dai::replay::sha1OfBytes(bytes.data(), bytes.size());
 }
 
 void writeImages(const std::filesystem::path& root, const std::string& extension) {
@@ -131,7 +131,7 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
     const auto frames = source.path / "frames.tar";
     std::filesystem::create_directory(frames);
     writeImages(frames, extension);
-    const auto hash = dai::replay::sha256OfDirectory(frames);
+    const auto hash = dai::replay::sha1OfDirectory(frames);
     const auto bytes = directoryBytes(frames);
     {
         auto device = openRvc4();
@@ -177,7 +177,7 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
         pipeline.stop();
     }
     std::ofstream(frames / "readme.txt", std::ios::app) << "changed";
-    const auto changed = dai::replay::sha256OfDirectory(frames);
+    const auto changed = dai::replay::sha1OfDirectory(frames);
     REQUIRE(changed != hash);
     {
         auto device = openRvc4();
@@ -211,7 +211,7 @@ TEST_CASE("RVC4 directory uploads reject invalid requests and discard partial da
     std::ofstream(source.path / "b", std::ios::binary) << "de";
     const auto nonce = "nonce_" + source.path.filename().string();
     std::ofstream(source.path / nonce).close();
-    const auto hash = dai::replay::sha256OfDirectory(source.path);
+    const auto hash = dai::replay::sha1OfDirectory(source.path);
     AbortUpload abort{device, hash};
     const std::map<std::string, std::uint64_t> files{{"a", 3}, {"b", 2}, {nonce, 0}};
     REQUIRE_THROWS(device->replayCacheBeginDirectory(hash, {{"../outside", 1}}));
@@ -272,7 +272,7 @@ TEST_CASE("RVC4 cache reserves pending uploads against its quota", "[directory][
     device->replayCacheAbort(second);
     device->setReplayCacheLimit(200);
     const std::vector<std::uint8_t> data(nonce.begin(), nonce.end());
-    const auto fileHash = dai::replay::sha256OfBytes(data.data(), data.size());
+    const auto fileHash = dai::replay::sha1OfBytes(data.data(), data.size());
     AbortUpload abortFile{device, fileHash};
     REQUIRE_FALSE(std::get<0>(device->replayCachePrepareFile(fileHash, data.size())));
     device->replayCacheWrite(fileHash, 0, data);
@@ -291,7 +291,7 @@ TEST_CASE("RVC4 keeps prepared directory sources under quota pressure", "[direct
     std::ofstream(second.path / "extra") << "different source";
     const auto firstBytes = directoryBytes(first.path);
     const auto secondBytes = directoryBytes(second.path);
-    const auto hash = dai::replay::sha256OfDirectory(first.path);
+    const auto hash = dai::replay::sha1OfDirectory(first.path);
     auto device = openRvc4();
     if(!device) SKIP("No RVC4 connected");
     RestoreLimit restore{device, device->getReplayCacheInfo().limitBytes};
@@ -380,7 +380,7 @@ TEST_CASE("RVC4 directory replay uses automatic and explicit metadata sidecars",
     }
     auto device = openRvc4();
     REQUIRE(device);
-    REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha256OfDirectory(frames))) == persistent);
-    if(explicitMetadata) REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha256OfFile(external))) == persistent);
+    REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha1OfDirectory(frames))) == persistent);
+    if(explicitMetadata) REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha1OfFile(external))) == persistent);
     device->clearReplayCache();
 }

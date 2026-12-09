@@ -16,7 +16,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "depthai/utility/RecordReplay.hpp"
-#include "test_sha256.hpp"
+#include "test_sha1.hpp"
 #include "utility/RecordReplayImpl.hpp"
 
 namespace record_test {

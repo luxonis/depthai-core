@@ -61,12 +61,10 @@
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
 #include "vendor/dai_device_calibration.h"
-#ifdef TARGET_DEVICE_RVC4
-    #include "pipeline/node/Record/Record.hpp"
-    #include "pipeline/node/Replay/Replay.hpp"
-    #include "utilities/RecordingStoreDevice.hpp"
-    #include "utilities/ReplayCacheDevice.hpp"
-#endif
+#include "pipeline/node/Record/Record.hpp"
+#include "pipeline/node/Replay/Replay.hpp"
+#include "utilities/RecordingStoreDevice.hpp"
+#include "utilities/ReplayCacheDevice.hpp"
 
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "pipeline/node/Measurements.hpp"
@@ -1058,7 +1056,6 @@ int main(int argc, char** args) {
         });
 
         rpcHandle(*mainRpc, "isRunning", []() { return true; });
-#ifdef TARGET_DEVICE_RVC4
         rpcHandle(*mainRpc, "recordStoreList", []() { return dai::gate::recordingStore()->list(); });
         rpcHandle(*mainRpc, "recordStoreListFiles", [](std::string name) { return dai::gate::recordingStore()->listFiles(name); });
         rpcHandle(*mainRpc, "recordStoreReadChunk", [](std::string name, std::string relative, std::uint64_t offset, std::uint64_t length) {
@@ -1110,7 +1107,6 @@ int main(int argc, char** args) {
             dai::gate::replayCacheRelease(keys);
         });
         rpcHandle(*mainRpc, "replayCacheSourceSize", [](std::string absolutePath) { return dai::gate::replayCacheSourceSize(absolutePath); });
-#endif
         rpcHandle(*mainRpc, "hasCrashDump", []() { return false; });
 
         rpcHandle(*mainRpc, "crashDevice", crashDevice);

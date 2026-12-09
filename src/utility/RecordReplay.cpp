@@ -180,7 +180,7 @@ std::optional<std::tuple<uint32_t, uint32_t>> BytePlayer::getVideoSize(const std
     return std::nullopt;
 #else
     (void)filePath;
-    throw std::runtime_error("BytePlayer::getVideoSize requires protobuf support");
+    throw std::runtime_error("Reading video size from .mcap metadata requires protobuf support");
 #endif
 }
 

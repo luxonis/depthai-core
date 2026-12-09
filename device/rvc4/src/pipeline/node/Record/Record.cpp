@@ -21,7 +21,9 @@
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
-#include "depthai/schemas/ImgFrame.pb.h"
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+    #include "depthai/schemas/ImgFrame.pb.h"
+#endif
 #include "depthai/utility/ProtoSerializable.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -110,12 +112,6 @@ std::optional<double> fpsFromInput(const Pipeline::NodeConnectionMap& connection
     return std::nullopt;
 }
 
-std::optional<double> upstreamCameraFps(RecordVideo& node) {
-    const auto connections = node.getParentPipeline().getConnectionMap();
-    std::unordered_set<const Node::Input*> seen;
-    return fpsFromInput(connections, &node.input, 0, seen);
-}
-
 }  // namespace
 
 struct RecordVideo::State {
@@ -163,7 +159,9 @@ struct RecordVideo::State {
         if(videoFpsReady) return;
         videoFpsReady = true;
         if(config.fpsSet) return;
-        if(const auto rate = upstreamCameraFps(node)) {
+        const auto connections = node.getParentPipeline().getConnectionMap();
+        std::unordered_set<const Node::Input*> seen;
+        if(const auto rate = fpsFromInput(connections, &node.input, 0, seen)) {
             videoFps = *rate;
             logger->debug("Record video fps {} from the upstream camera", videoFps);
         }
@@ -281,11 +279,6 @@ struct RecordVideo::State {
         }
         pending = std::move(kept);
         waitingForIdr = !seenIdr;
-    }
-
-    bool sizeReached() const {
-        if(maxSizeKb <= 0) return false;
-        return segmentBytes >= static_cast<std::uint64_t>(maxSizeKb) * 1024ULL;
     }
 
     void begin(std::int32_t frames, std::int32_t duration, std::int32_t sizeKb, bool manualStart) {
@@ -433,6 +426,10 @@ struct RecordVideo::State {
     }
 
     void writeRaw(const std::shared_ptr<Buffer>& frame) {
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+        (void)frame;
+        throw std::runtime_error("RecordVideo of .dai frames requires protobuf support");
+#else
         const auto sequence = frame->getSequenceNum();
         if(sequence < 0) throw std::runtime_error("Record sequenceNum " + std::to_string(sequence) + " is below 0");
         std::ostringstream filename;
@@ -450,15 +447,15 @@ struct RecordVideo::State {
             std::filesystem::remove(temporary, error);
             throw;
         }
+#endif
     }
 
     void openVideo(const std::shared_ptr<EncodedFrame>& frame) {
         width = frame->getWidth();
         height = frame->getHeight();
         profile = frame->getProfile();
-        const auto suffix = latest.segment == 0 ? "" : "_s" + std::to_string(latest.segment);
-        const auto videoPath = directory / (stream + suffix + ".mp4");
-        const auto metadataPath = directory / (stream + suffix + ".mcap");
+        const auto videoPath = pathWithSegment(directory / (stream + ".mp4"), latest.segment);
+        const auto metadataPath = pathWithSegment(directory / (stream + ".mcap"), latest.segment);
         store->claimFiles(config.recordingName, {videoPath.filename().string(), metadataPath.filename().string()});
         video = std::make_unique<utility::EncodedVideoRecorder>();
         const bool mjpeg = profile == EncodedFrame::Profile::JPEG;
@@ -468,9 +465,13 @@ struct RecordVideo::State {
         // until a limit or STOP closes the segment.
         if(!mjpeg && !h264Sps.empty() && !h264Pps.empty()) video->setH264ParameterSets(h264Sps, h264Pps);
         videoOpened = true;
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+        throw std::runtime_error("RecordVideo of .mcap metadata requires protobuf support");
+#else
         metadata = std::make_unique<utility::ByteRecorder>();
         const auto compression = static_cast<RecordConfig::CompressionLevel>(config.compressionLevel);
         metadata->init<proto::img_frame::ImgFrame>(metadataPath.string(), compression, "video");
+#endif
     }
 
     bool writeVideo(const std::shared_ptr<Buffer>& frame) {
@@ -483,7 +484,11 @@ struct RecordVideo::State {
         const bool stored = video->write(encoded->getData());
         if(profile == EncodedFrame::Profile::AVC) rememberH264ParameterSets();
         if(!stored) return false;
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+        throw std::runtime_error("RecordVideo of .mcap metadata requires protobuf support");
+#else
         metadata->write(encoded->getImgFrameMeta().serializeProto(true));
+#endif
         return true;
     }
 
@@ -517,14 +522,11 @@ struct RecordVideo::State {
             return;
         }
         if(waitingForIdr) {
-            if(!avc) {
-                waitingForIdr = false;
-            } else if(!idr) {
+            if(avc && !idr) {
                 dropUntilKeyframe(frame);
                 return;
-            } else {
-                waitingForIdr = false;
             }
+            waitingForIdr = false;
         }
         if(latest.frameCount == 0) {
             ensureVideoFps();
@@ -540,7 +542,10 @@ struct RecordVideo::State {
         countFrame(frame.message->getSequenceNum());
         segmentBytes += frame.bytes;
         logger->debug("Record wrote frame {}", frame.message->getSequenceNum());
-        if((maxFrames > 0 && latest.frameCount >= maxFrames) || sizeReached()) end();
+        if((maxFrames > 0 && latest.frameCount >= maxFrames)
+           || (maxSizeKb > 0 && segmentBytes >= static_cast<std::uint64_t>(maxSizeKb) * 1024ULL)) {
+            end();
+        }
     }
 
     void loop() {

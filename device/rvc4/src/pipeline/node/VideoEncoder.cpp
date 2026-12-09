@@ -294,7 +294,7 @@ void VideoEncoder::run() {
     // jpegenc encodes MJPEG from the mapped camera buffer. qtijpegenc does not
     // return while the camera holds QMMF, and the offline JPEG CHI postproc faults
     // inside DoEncode.
-    const auto useGstreamer = true;
+    const auto useGstreamer = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
     if(useGstreamer) {
         auto pipeline = std::make_shared<GstVaapiEnc>(properties, logger);
         if(pipeline->encoder == nullptr || pipeline->src == nullptr || pipeline->appsink == nullptr) {

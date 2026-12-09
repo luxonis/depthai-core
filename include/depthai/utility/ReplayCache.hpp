@@ -22,14 +22,20 @@ enum class ReplayCacheKind : std::int32_t { SOURCE = 0, DECODED = 1 };
 
 /**
  * One replay-cache entry.
- * `key` is internal. `sourceHash` is lowercase hexadecimal SHA-256.
+ * `key` is internal. `sourceHash` is lowercase hexadecimal SHA-1.
  */
 struct ReplayCacheEntry {
+    /** Internal cache key. */
     std::string key;
+    /** SOURCE for the uploaded recording, DECODED for a pre-decoded frame set. */
     ReplayCacheKind kind = ReplayCacheKind::SOURCE;
+    /** Lowercase hexadecimal SHA-1 of the source. */
     std::string sourceHash;
+    /** Bytes occupied by this entry. */
     std::uint64_t sizeBytes = 0;
+    /** Unix time in milliseconds of the last use. */
     std::int64_t lastUseMs = 0;
+    /** True while a replay holds the entry. */
     bool inUse = false;
 };
 

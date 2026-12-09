@@ -39,24 +39,8 @@ namespace {
     throw std::runtime_error(message);
 }
 
-std::string lowerExt(const std::filesystem::path& path) {
-    auto ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    const auto name = path.filename().string();
-    auto lowered = name;
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    if(lowered.size() >= 7 && lowered.substr(lowered.size() - 7) == ".tar.gz") return ".tar.gz";
-    if(lowered.size() >= 7 && lowered.substr(lowered.size() - 7) == ".tar.xz") return ".tar.xz";
-    return ext;
-}
-
-bool isArchiveName(const std::filesystem::path& path) {
-    const auto ext = lowerExt(path);
-    return ext == ".tar" || ext == ".tgz" || ext == ".tar.gz" || ext == ".tar.xz";
-}
-
 bool isVideoName(const std::filesystem::path& path) {
-    const auto ext = lowerExt(path);
+    const auto ext = lowerExtension(path);
     return ext == ".mp4" || ext == ".avi" || ext == ".mkv" || ext == ".mov" || ext == ".m4v";
 }
 
@@ -91,10 +75,6 @@ std::pair<int, int> pngSize(const std::filesystem::path& path) {
     return {static_cast<int>(width), static_cast<int>(height)};
 }
 
-void checkPngHeader(const std::filesystem::path& path) {
-    pngSize(path);
-}
-
 std::pair<int, int> jpegSize(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     unsigned char marker[2] = {};
@@ -126,6 +106,7 @@ std::pair<int, int> jpegSize(const std::filesystem::path& path) {
     fail("ReplayVideo jpeg header is not valid: " + path.string());
 }
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
 class ProtoCursor {
     std::ifstream& in;
 
@@ -194,6 +175,7 @@ bool readKey(ProtoCursor& cursor, std::uint64_t& budget, ProtoKey& key) {
     key.wire = raw & 7u;
     return key.field != 0;
 }
+#endif
 
 struct DaiHeader {
     int width = 0;
@@ -207,6 +189,7 @@ struct DaiHeader {
     std::optional<std::chrono::system_clock::time_point> timestampSystem;
 };
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
 struct ClockParts {
     bool present = false;
     std::int64_t sec = 0;
@@ -277,11 +260,12 @@ bool dimension(std::uint32_t value, int& out) {
     out = static_cast<int>(value);
     return true;
 }
+#endif
 
 DaiHeader readDaiHeader(const std::filesystem::path& path) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     (void)path;
-    fail("ReplayVideo node requires protobuf support");
+    fail("ReplayVideo of .dai frames requires protobuf support");
 #else
     const auto bytes = fileSizeOf(path);
     std::ifstream file(path, std::ios::binary);
@@ -447,7 +431,7 @@ void copyPlaybackInfo(ImgFrame& dst, const ImgFrame& src) {
 std::shared_ptr<ImgFrame> readDai(const std::filesystem::path& path) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     (void)path;
-    fail("ReplayVideo node requires protobuf support");
+    fail("ReplayVideo of .dai frames requires protobuf support");
 #else
     std::ifstream file(path, std::ios::binary);
     if(!file) fail("ReplayVideo source cannot be read: " + path.string());
@@ -499,19 +483,13 @@ ListedSource listFrameDirectory(const std::filesystem::path& directory) {
         const auto filename = entry.path().filename().string();
         if(filename.empty() || filename.front() == '.') continue;
         directoryBytes += fileSizeOf(entry.path());
-        auto ext = lowerExt(entry.path());
-        if(ext == ".jpeg") ext = ".jpg";
-        if(ext != ".dai" && ext != ".jpg" && ext != ".png") continue;
-        const auto stem = entry.path().stem().string();
-        const auto split = stem.rfind('_');
-        if(split == std::string::npos || split == 0 || split + 1 >= stem.size()) continue;
-        const auto seqText = stem.substr(split + 1);
-        if(!std::all_of(seqText.begin(), seqText.end(), [](unsigned char character) { return std::isdigit(character) != 0; })) continue;
+        const auto parsed = classifyFrameFileName(filename);
+        if(!parsed) continue;
         Item item;
         item.path = entry.path();
-        item.sequence = std::stoll(seqText);
-        item.prefix = stem.substr(0, split);
-        item.ext = ext;
+        item.sequence = parsed->sequence;
+        item.prefix = parsed->prefix;
+        item.ext = parsed->extension;
         frames.push_back(std::move(item));
     }
     if(frames.empty()) fail("ReplayVideo source is empty: " + directory.string());
@@ -538,7 +516,7 @@ ListedSource listFrameDirectory(const std::filesystem::path& directory) {
     }
     std::sort(frames.begin(), frames.end(), [](const auto& a, const auto& b) { return a.sequence < b.sequence; });
     ListedSource source;
-    source.kind = ListedSource::Kind::Frames;
+    source.kind = ListedSource::Kind::FRAMES;
     source.path = directory;
     source.stream = *prefixes.begin();
     source.dai = *extensions.begin() == ".dai";
@@ -631,7 +609,7 @@ ListedSource probeLibav(const std::filesystem::path& path) {
     openLibav(video, path);
     AVStream* stream = video.format->streams[video.streamIndex];
     ListedSource source;
-    source.kind = ListedSource::Kind::Video;
+    source.kind = ListedSource::Kind::VIDEO;
     source.path = path;
     source.stream = path.stem().string();
     source.width = video.codec->width;
@@ -762,7 +740,7 @@ ListedSource probeOpenCv(const std::filesystem::path& path) {
     cv::VideoCapture capture(path.string(), cv::CAP_FFMPEG);
     if(!capture.isOpened()) fail("ReplayVideo missing decoder support for " + path.string());
     ListedSource source;
-    source.kind = ListedSource::Kind::Video;
+    source.kind = ListedSource::Kind::VIDEO;
     source.path = path;
     source.stream = path.stem().string();
     source.width = static_cast<int>(capture.get(cv::CAP_PROP_FRAME_WIDTH));
@@ -1141,9 +1119,9 @@ ListedSource inspectReplaySource(const std::filesystem::path& path) {
     if(!std::filesystem::exists(path)) fail("ReplayVideo source is missing: " + path.string());
     if(std::filesystem::is_directory(path)) return listFrameDirectory(path);
     if(isArchiveName(path)) fail("ReplayVideo archive must be extracted before inspection: " + path.string());
-    if(lowerExt(path) == ".mcap") {
+    if(lowerExtension(path) == ".mcap") {
         ListedSource source;
-        source.kind = ListedSource::Kind::Mcap;
+        source.kind = ListedSource::Kind::MCAP;
         source.path = path;
         source.stream = path.stem().string();
         source.bytes = fileSizeOf(path);
@@ -1206,7 +1184,7 @@ void FrameReader::open(const ListedSource& source) {
     ListedSource kept = source;
     state = std::make_unique<State>();
     state->source = std::move(kept);
-    if(state->source.kind == ListedSource::Kind::Video) {
+    if(state->source.kind == ListedSource::Kind::VIDEO) {
 #ifdef DEPTHAI_HAVE_LIBAV
         state->libav = std::make_unique<LibavVideo>();
         openLibav(*state->libav, state->source.path);
@@ -1227,15 +1205,15 @@ int FrameReader::count() const {
 std::shared_ptr<ImgFrame> FrameReader::read(int index) {
     if(!state) fail("ReplayVideo reader is not open");
     if(index < state->next) open(state->source);
-    if(state->source.kind == ListedSource::Kind::Frames) {
+    if(state->source.kind == ListedSource::Kind::FRAMES) {
         if(index < 0 || index >= static_cast<int>(state->source.frames.size())) fail("ReplayVideo frame is missing");
         const auto& path = state->source.frames[static_cast<std::size_t>(index)].path;
-        const auto ext = lowerExt(path);
+        const auto ext = lowerExtension(path);
         std::shared_ptr<ImgFrame> frame;
         if(ext == ".dai") {
             frame = readDai(path);
         } else {
-            if(ext == ".png") checkPngHeader(path);
+            if(ext == ".png") pngSize(path);
             cv::Mat image = cv::imread(path.string(), cv::IMREAD_UNCHANGED | cv::IMREAD_IGNORE_ORIENTATION);
             if(image.empty()) fail("ReplayVideo image cannot be read: " + path.string());
             if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);

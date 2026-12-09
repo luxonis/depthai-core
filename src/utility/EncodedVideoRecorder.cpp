@@ -128,9 +128,10 @@ struct EncodedVideoRecorder::State {
             // A triggered segment can start before the next SPS/keyframe. Keep its
             // samples; a later SPS supplies the decoder configuration for this track.
             const auto profileSource = sps.size() >= 4 ? sps : span<const uint8_t>(cachedSps);
-            const uint8_t avcProfile = profileSource.size() >= 4 ? profileSource[1] : 77;
-            const uint8_t compatibility = profileSource.size() >= 4 ? profileSource[2] : 0;
-            const uint8_t level = profileSource.size() >= 4 ? profileSource[3] : 40;
+            const bool haveProfile = profileSource.size() >= 4;
+            const uint8_t avcProfile = haveProfile ? profileSource[1] : 77;
+            const uint8_t compatibility = haveProfile ? profileSource[2] : 0;
+            const uint8_t level = haveProfile ? profileSource[3] : 40;
             mp4Track = MP4AddH264VideoTrack(mp4Writer, MP4V2_TIMESCALE, duration, width, height, avcProfile, compatibility, level, 3);
         }
         if(mp4Track == MP4_INVALID_TRACK_ID) throw std::runtime_error("Failed to create MP4 video track");

@@ -71,6 +71,10 @@ class FrameAlignment {
             return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0;
         }
 
+        static bool gray8ReadyForAccelerator(const dai::ImgFrame& frame) {
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0;
+        }
+
    public:
     // Converts only NV12 and GRAY8. Leaves the rest as is.
     static ImgFrame convertImgFrameMeta(const dai::ImgFrame& frame) {
@@ -88,7 +92,7 @@ class FrameAlignment {
                 break;
             }
             case dai::ImgFrame::Type::GRAY8: {
-                if(frame.getStride() != alignedWidth(frame.getStride()) || getFirstPlaneSize(frame) % 4096 != 0) {
+                if(!gray8ReadyForAccelerator(frame)) {
                     dst.fb.stride = alignedWidth(frame.getStride());
                     dst.fb.p2Offset = frame.fb.p1Offset + dst.fb.stride * alignedHeight(frame.fb.height);
                     dst.fb.p3Offset = dst.fb.p2Offset;
@@ -163,7 +167,7 @@ class FrameAlignment {
                 break;
             }
             case dai::ImgFrame::Type::GRAY8: {
-                if(frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0) {
+                if(gray8ReadyForAccelerator(frame)) {
                     dst.data = AcceleratorMemory::convert(frame.data);
                 } else {
                     auto mem = dai::AcceleratorMemory::create(dst.fb.p2Offset);

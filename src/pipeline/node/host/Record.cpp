@@ -58,7 +58,7 @@ namespace node {
 
 namespace {
 
-enum class FrameKind { None, Image, Encoded };
+enum class FrameKind { NONE, IMAGE, ENCODED };
 
 struct HeldFrame {
     std::shared_ptr<Buffer> message;
@@ -160,7 +160,7 @@ unsigned measuredContainerFps(const std::vector<std::chrono::steady_clock::time_
 struct RecordHostState {
     RecordVideo& node;
     std::shared_ptr<spdlog::async_logger> logger;
-    enum class Phase { Idle, Recording } phase = Phase::Idle;
+    enum class Phase { IDLE, RECORDING } phase = Phase::IDLE;
     bool fatal = false;
     bool stopRequested = false;
     bool pt4Checked = false;
@@ -169,7 +169,7 @@ struct RecordHostState {
     bool warnedH265 = false;
     bool filesOpen = false;
     bool videoOpened = false;
-    FrameKind kind = FrameKind::None;
+    FrameKind kind = FrameKind::NONE;
     std::int32_t segmentIndex = -1;
     std::int32_t lastClosedSegment = -1;
     std::int32_t statusSequence = 0;
@@ -265,7 +265,7 @@ struct RecordHostState {
             if(videoOpened && text.find("storage is full") != std::string::npos && text.find("mp4 close ") == std::string::npos) {
                 error += mp4Ok ? "; mp4 close succeeded" : "; mp4 close failed";
             }
-            const bool idle = phase != Phase::Recording;
+            const bool idle = phase != Phase::RECORDING;
             removeMarker();
             publish(RecordStatus::State::ERROR, error, idle, std::chrono::steady_clock::now());
             logger->error("{}", error);
@@ -366,8 +366,8 @@ struct RecordHostState {
         if(image && image->getType() == ImgFrame::Type::BITSTREAM) {
             fail("Record BITSTREAM ImgFrame is not supported");
         }
-        const FrameKind messageKind = image ? FrameKind::Image : FrameKind::Encoded;
-        if(kind == FrameKind::None) {
+        const FrameKind messageKind = image ? FrameKind::IMAGE : FrameKind::ENCODED;
+        if(kind == FrameKind::NONE) {
             kind = messageKind;
         } else if(kind != messageKind) {
             fail("Record message type changed");
@@ -421,18 +421,17 @@ struct RecordHostState {
             videoPath = pathWithSegment(node.resolved.recordVideoFile, segmentIndex);
             metadataPath = pathWithSegment(node.resolved.recordMetadataFile, segmentIndex);
         } else {
-            const std::string suffix = segmentIndex > 0 ? "_s" + std::to_string(segmentIndex) : "";
             const auto directory = recordingDirectory();
-            const bool image = kind == FrameKind::Image;
-            videoPath = directory / (node.resolved.streamName + suffix + (image ? ".avi" : ".mp4"));
-            metadataPath = directory / (node.resolved.streamName + suffix + ".mcap");
+            const bool image = kind == FrameKind::IMAGE;
+            videoPath = pathWithSegment(directory / (node.resolved.streamName + (image ? ".avi" : ".mp4")), segmentIndex);
+            metadataPath = pathWithSegment(directory / (node.resolved.streamName + ".mcap"), segmentIndex);
         }
         if(!videoPath.empty()) {
             createDirectories(videoPath.parent_path());
             ensureSpace(videoPath.parent_path(), message->getData().size());
             video = std::make_unique<utility::VideoRecorder>();
             const auto fps = containerFps();
-            if(kind == FrameKind::Encoded) {
+            if(kind == FrameKind::ENCODED) {
                 const auto encoded = std::dynamic_pointer_cast<EncodedFrame>(message);
                 const auto codec =
                     encoded->getProfile() == EncodedFrame::Profile::JPEG ? utility::VideoRecorder::VideoCodec::MJPEG : utility::VideoRecorder::VideoCodec::H264;
@@ -455,7 +454,7 @@ struct RecordHostState {
         }
 #else
         if(!metadataPath.empty()) {
-            fail("RecordVideo requires protobuf support");
+            fail("RecordVideo of .mcap metadata requires protobuf support");
         }
 #endif
         filesOpen = true;
@@ -465,7 +464,7 @@ struct RecordHostState {
         openWriters(message);
         if(!video) return;
         ensureSpace(recordingDirectory(), message->getData().size());
-        if(kind == FrameKind::Image) {
+        if(kind == FrameKind::IMAGE) {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             const auto image = std::dynamic_pointer_cast<ImgFrame>(message);
             const cv::Mat source = utility::getCvFrameView(*image);
@@ -502,7 +501,7 @@ struct RecordHostState {
     void writeRaw(const std::shared_ptr<Buffer>& message) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
         (void)message;
-        fail("RecordVideo RAW_FRAMES requires protobuf support");
+        fail("RecordVideo of .dai frames requires protobuf support");
 #else
         const auto sequence = message->getSequenceNum();
         if(sequence < 0) {
@@ -685,18 +684,13 @@ struct RecordHostState {
     }
 
     bool pastDuration(std::chrono::steady_clock::time_point received) const {
-        if(maxDurationLimit < 0 || phase != Phase::Recording) return false;
+        if(maxDurationLimit < 0 || phase != Phase::RECORDING) return false;
         return received >= segmentStart + std::chrono::milliseconds(maxDurationLimit);
-    }
-
-    bool durationReached() const {
-        if(maxDurationLimit < 0 || phase != Phase::Recording) return false;
-        return std::chrono::steady_clock::now() >= segmentStart + std::chrono::milliseconds(maxDurationLimit);
     }
 
     void beginSegment(std::int32_t maxFrames, std::int32_t maxDurationMs, std::int32_t maxSizeKb) {
         ++segmentIndex;
-        phase = Phase::Recording;
+        phase = Phase::RECORDING;
         segmentStart = std::chrono::steady_clock::now();
         maxFramesLimit = maxFrames;
         maxDurationLimit = maxDurationMs;
@@ -758,7 +752,7 @@ struct RecordHostState {
     }
 
     void closeSegment() {
-        if(phase != Phase::Recording) {
+        if(phase != Phase::RECORDING) {
             stopRequested = false;
             return;
         }
@@ -778,7 +772,7 @@ struct RecordHostState {
         }
         removeMarker();
         publish(RecordStatus::State::STOPPED, "", false, stoppedAt);
-        phase = Phase::Idle;
+        phase = Phase::IDLE;
         lastClosedSegment = segmentIndex;
         stopRequested = false;
         maxFramesLimit = -1;
@@ -812,15 +806,12 @@ struct RecordHostState {
             return;
         }
         if(waitingForIdr) {
-            if(!avc) {
-                waitingForIdr = false;
-            } else if(!idr) {
+            if(avc && !idr) {
                 dropUntilKeyframe(held);
                 handoffIncoming();
                 return;
-            } else {
-                waitingForIdr = false;
             }
+            waitingForIdr = false;
         }
         if(needsMeasuredFps()) {
             measuredHold.push_back(std::move(held));
@@ -854,14 +845,14 @@ struct RecordHostState {
     void apply(const std::shared_ptr<RecordControl>& control) {
         if(!control) return;
         if(control->command == RecordControl::Command::STOP) {
-            if(phase == Phase::Idle) {
+            if(phase == Phase::IDLE) {
                 logger->debug("Record ignored stop");
             } else {
                 stopRequested = true;
             }
             return;
         }
-        if(phase == Phase::Recording || stopRequested) {
+        if(phase == Phase::RECORDING || stopRequested) {
             logger->warn("Record start ignored");
             return;
         }
@@ -874,13 +865,13 @@ struct RecordHostState {
 
     void flushPending() {
         if(pending.empty() && !incoming.empty()) pending.swap(incoming);
-        while(phase == Phase::Recording && !pending.empty()) writeOne();
+        while(phase == Phase::RECORDING && !pending.empty()) writeOne();
     }
 
     void drainControls() {
         while(auto control = node.inputControl.tryGet<RecordControl>()) {
             if(!node.mainLoop()) break;
-            if(stopRequested && phase == Phase::Recording) {
+            if(stopRequested && phase == Phase::RECORDING) {
                 flushPending();
                 closeSegment();
             }
@@ -892,7 +883,7 @@ struct RecordHostState {
     void noteFrame(const std::shared_ptr<Buffer>& message, std::chrono::steady_clock::time_point received) {
         accept(message);
         HeldFrame held{message, received, message->getData().size()};
-        if(phase == Phase::Idle) {
+        if(phase == Phase::IDLE) {
             logger->debug("Record idle frame {}", message->getSequenceNum());
             pushIdle(held);
             return;
@@ -911,9 +902,9 @@ struct RecordHostState {
             removeEmptyRecordingTree();
             return;
         }
-        if(phase == Phase::Recording) {
+        if(phase == Phase::RECORDING) {
             flushPending();
-            if(phase == Phase::Recording) {
+            if(phase == Phase::RECORDING) {
                 try {
                     while(auto message = node.input.tryGet<Buffer>()) {
                         noteFrame(message, std::chrono::steady_clock::now());
@@ -921,7 +912,7 @@ struct RecordHostState {
                 } catch(const MessageQueue::QueueException&) {
                 }
                 flushPending();
-                if(phase == Phase::Recording) closeSegment();
+                if(phase == Phase::RECORDING) closeSegment();
             }
         } else {
             pretrigger.clear();
@@ -932,24 +923,21 @@ struct RecordHostState {
     }
 
     void run() {
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-        fail("RecordVideo requires protobuf support");
-#endif
         if(!node.resolved.waitForTrigger) beginSegment(-1, -1, -1);
         while(node.mainLoop() && !fatal) {
             try {
                 drainControls();
-                if(phase == Phase::Recording && pretriggerRemaining > 0 && !stopRequested) pullIncoming();
+                if(phase == Phase::RECORDING && pretriggerRemaining > 0 && !stopRequested) pullIncoming();
                 if(pending.empty() && !measuredHold.empty() && needsMeasuredFps() && pretriggerRemaining == 0) handoffIncoming();
                 if(!pending.empty()) {
                     writeOne();
                     continue;
                 }
-                if(stopRequested && phase == Phase::Recording) {
+                if(stopRequested && phase == Phase::RECORDING) {
                     closeSegment();
                     continue;
                 }
-                if(durationReached()) {
+                if(pastDuration(std::chrono::steady_clock::now())) {
                     closeSegment();
                     continue;
                 }
@@ -1459,7 +1447,7 @@ void RecordMetadataOnly::run() {
         byteRecorder.write(serializable->serializeProto());
     }
 #else
-    throw std::runtime_error("RecordMetadataOnly node requires protobuf support");
+    throw std::runtime_error("RecordMetadataOnly of .mcap recordings requires protobuf support");
 #endif
 }
 

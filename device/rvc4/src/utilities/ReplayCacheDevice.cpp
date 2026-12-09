@@ -18,122 +18,15 @@
 #include <unordered_set>
 #include <vector>
 
+#include "utility/ReplayArchive.hpp"
+#include "utility/sha1.hpp"
+
 namespace dai {
 namespace gate {
 namespace {
 
 constexpr const char* kCacheDir = "/data/depthai/replay_cache";
 constexpr std::uint64_t kDefaultLimit = 32ull << 30;
-
-class Sha256 {
-   public:
-    Sha256() {
-        state[0] = 0x6a09e667u;
-        state[1] = 0xbb67ae85u;
-        state[2] = 0x3c6ef372u;
-        state[3] = 0xa54ff53au;
-        state[4] = 0x510e527fu;
-        state[5] = 0x9b05688cu;
-        state[6] = 0x1f83d9abu;
-        state[7] = 0x5be0cd19u;
-    }
-
-    void update(const std::uint8_t* data, std::size_t len) {
-        for(std::size_t i = 0; i < len; i++) {
-            buffer[bufferLen++] = data[i];
-            if(bufferLen == 64) {
-                transform(buffer);
-                bitLen += 512;
-                bufferLen = 0;
-            }
-        }
-    }
-
-    std::string hex() {
-        const std::uint64_t totalBits = bitLen + static_cast<std::uint64_t>(bufferLen) * 8u;
-        buffer[bufferLen++] = 0x80u;
-        if(bufferLen > 56) {
-            while(bufferLen < 64) buffer[bufferLen++] = 0;
-            transform(buffer);
-            bufferLen = 0;
-        }
-        while(bufferLen < 56) buffer[bufferLen++] = 0;
-        for(int i = 7; i >= 0; i--) buffer[bufferLen++] = static_cast<std::uint8_t>((totalBits >> (i * 8)) & 0xffu);
-        transform(buffer);
-        static const char* kHex = "0123456789abcdef";
-        std::string out(64, '0');
-        for(int i = 0; i < 8; i++) {
-            for(int b = 0; b < 4; b++) {
-                const auto value = static_cast<std::uint8_t>((state[i] >> (24 - b * 8)) & 0xffu);
-                out[static_cast<std::size_t>(i * 8 + b * 2)] = kHex[value >> 4];
-                out[static_cast<std::size_t>(i * 8 + b * 2 + 1)] = kHex[value & 0x0f];
-            }
-        }
-        return out;
-    }
-
-   private:
-    static std::uint32_t rotr(std::uint32_t value, std::uint32_t bits) {
-        return (value >> bits) | (value << (32 - bits));
-    }
-
-    void transform(const std::uint8_t chunk[64]) {
-        static const std::uint32_t k[64] = {
-            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u, 0x243185beu,
-            0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau,
-            0x5cb0a9dcu, 0x76f988dau, 0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u, 0x27b70a85u,
-            0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u, 0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
-            0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
-            0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
-        std::uint32_t w[64];
-        for(int i = 0; i < 16; i++) {
-            w[i] = (std::uint32_t(chunk[i * 4]) << 24) | (std::uint32_t(chunk[i * 4 + 1]) << 16) | (std::uint32_t(chunk[i * 4 + 2]) << 8)
-                   | std::uint32_t(chunk[i * 4 + 3]);
-        }
-        for(int i = 16; i < 64; i++) {
-            const auto s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const auto s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        auto a = state[0];
-        auto b = state[1];
-        auto c = state[2];
-        auto d = state[3];
-        auto e = state[4];
-        auto f = state[5];
-        auto g = state[6];
-        auto h = state[7];
-        for(int i = 0; i < 64; i++) {
-            const auto s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-            const auto ch = (e & f) ^ ((~e) & g);
-            const auto temp1 = h + s1 + ch + k[i] + w[i];
-            const auto s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-            const auto maj = (a & b) ^ (a & c) ^ (b & c);
-            const auto temp2 = s0 + maj;
-            h = g;
-            g = f;
-            f = e;
-            e = d + temp1;
-            d = c;
-            c = b;
-            b = a;
-            a = temp1 + temp2;
-        }
-        state[0] += a;
-        state[1] += b;
-        state[2] += c;
-        state[3] += d;
-        state[4] += e;
-        state[5] += f;
-        state[6] += g;
-        state[7] += h;
-    }
-
-    std::uint32_t state[8]{};
-    std::uint64_t bitLen = 0;
-    std::uint8_t buffer[64]{};
-    std::size_t bufferLen = 0;
-};
 
 struct Entry {
     std::string key;
@@ -172,20 +65,6 @@ std::filesystem::path cacheDir() {
     return kCacheDir;
 }
 
-std::string safeName(const std::string& key) {
-    std::string cleaned;
-    cleaned.reserve(key.size());
-    for(const char character : key) {
-        const auto asUnsigned = static_cast<unsigned char>(character);
-        if(std::isalnum(asUnsigned) || character == '_' || character == '-' || character == '.')
-            cleaned.push_back(character);
-        else
-            cleaned.push_back('_');
-    }
-    if(cleaned.empty()) throw std::runtime_error("Replay cache key is empty");
-    return cleaned;
-}
-
 std::int64_t nowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -195,11 +74,11 @@ std::filesystem::path indexPath() {
 }
 
 std::filesystem::path blobPath(const std::string& key) {
-    return cacheDir() / safeName(key);
+    return cacheDir() / replay::sanitizeReplayCacheKey(key);
 }
 
 std::filesystem::path partialPath(const std::string& key) {
-    return cacheDir() / (safeName(key) + ".partial");
+    return cacheDir() / (replay::sanitizeReplayCacheKey(key) + ".partial");
 }
 
 std::uint64_t freeBytes() {
@@ -360,32 +239,28 @@ void loadIndex() {
     }
 }
 
-void hashFileBytes(Sha256& hash, const std::filesystem::path& path) {
+void hashFileBytes(SHA1& hash, const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     if(!input) throw std::runtime_error("Replay cache upload cannot be read");
-    std::vector<char> buffer(1 << 20);
-    while(input) {
-        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if(input.gcount() > 0) hash.update(reinterpret_cast<const std::uint8_t*>(buffer.data()), static_cast<std::size_t>(input.gcount()));
-    }
+    hash.update(input);
     if(input.bad()) throw std::runtime_error("Replay cache upload read failed");
 }
 
 std::string hashFile(const std::filesystem::path& path) {
-    Sha256 hash;
+    SHA1 hash;
     hashFileBytes(hash, path);
-    return hash.hex();
+    return hash.final();
 }
 
 std::string hashNamed(const std::filesystem::path& path, const std::vector<std::string>& names) {
-    Sha256 hash;
-    const std::uint8_t zero = 0;
+    SHA1 hash;
+    const char zero = 0;
     for(const auto& name : names) {
-        hash.update(reinterpret_cast<const std::uint8_t*>(name.data()), name.size());
+        hash.update(name.data(), name.size());
         hash.update(&zero, 1);
         hashFileBytes(hash, path / name);
     }
-    return hash.hex();
+    return hash.final();
 }
 
 std::string hashDirectory(const std::filesystem::path& path, const std::map<std::string, std::uint64_t>& files) {
@@ -400,7 +275,7 @@ bool validFilename(const std::string& name) {
 }
 
 bool validHash(const std::string& hash) {
-    return hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == std::string::npos;
+    return hash.size() == 40 && hash.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
 Entry* sourceAtPath(const std::string& pathString) {
@@ -484,10 +359,10 @@ void ensureSpace(std::uint64_t sizeBytes) {
             std::error_code error;
             std::filesystem::remove_all(blobPath(key), error);
         }
-        gBook.entries.erase(std::remove_if(gBook.entries.begin(),
-                                           gBook.entries.end(),
-                                           [&](const Entry& entry) { return std::find(keys.begin(), keys.end(), entry.key) != keys.end(); }),
-                            gBook.entries.end());
+        gBook.entries.erase(
+            std::remove_if(
+                gBook.entries.begin(), gBook.entries.end(), [&](const Entry& entry) { return std::find(keys.begin(), keys.end(), entry.key) != keys.end(); }),
+            gBook.entries.end());
         saveIndex();
     }
 }
@@ -834,8 +709,7 @@ void releaseHold(const std::string& key) {
     std::error_code error;
     std::filesystem::remove_all(blobPath(entry->key), error);
     const auto drop = entry->key;
-    gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == drop; }),
-                        gBook.entries.end());
+    gBook.entries.erase(std::remove_if(gBook.entries.begin(), gBook.entries.end(), [&](const Entry& item) { return item.key == drop; }), gBook.entries.end());
 }
 
 void replayCacheRelease(const std::vector<std::string>& keys) {
@@ -904,12 +778,12 @@ std::string replayCacheContentHash(const std::string& absolutePath) {
 }
 
 std::string replayCacheDecodedKey(const std::string& sourceHash, const std::string& identity) {
-    Sha256 hash;
-    const std::uint8_t zero = 0;
-    hash.update(reinterpret_cast<const std::uint8_t*>(sourceHash.data()), sourceHash.size());
+    SHA1 hash;
+    const char zero = 0;
+    hash.update(sourceHash.data(), sourceHash.size());
     hash.update(&zero, 1);
-    hash.update(reinterpret_cast<const std::uint8_t*>(identity.data()), identity.size());
-    return hash.hex();
+    hash.update(identity.data(), identity.size());
+    return hash.final();
 }
 
 std::tuple<bool, std::string> replayCacheLookup(const std::string& key) {
@@ -937,11 +811,7 @@ void replayCacheHold(const std::string& key) {
     saveIndex();
 }
 
-void replayCacheCommitDecoded(const std::string& key,
-                              const std::string& sourceHash,
-                              std::uint64_t sizeBytes,
-                              const std::string& directory,
-                              bool persistent) {
+void replayCacheCommitDecoded(const std::string& key, const std::string& sourceHash, std::uint64_t sizeBytes, const std::string& directory, bool persistent) {
     std::lock_guard<std::mutex> lock(gMutex);
     loadIndex();
     if(!validHash(key)) throw std::runtime_error("Replay cache invalid decoded key");

@@ -38,6 +38,7 @@
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#include "utility/ReplayArchive.hpp"
 #include "utility/ReplayPacing.hpp"
 #include "utility/ReplayPlayback.hpp"
 
@@ -99,7 +100,6 @@ void releaseToken(const void* key) {
     if(found != gLeases.end() && --found->second.holders == 0) gLeases.erase(found);
 }
 
-#ifdef DEPTHAI_ENABLE_PROTOBUF
 void joinPipelineStop(const void* key) {
     std::lock_guard<std::mutex> lock(gLeaseMutex);
     const auto found = gLeases.find(key);
@@ -114,7 +114,6 @@ bool leavePipelineStop(const void* key) {
     if(found->second.stopPending > 0) --found->second.stopPending;
     return found->second.stopPending == 0;
 }
-#endif
 
 void registerLoopSpan(const void* key, Steady::duration span, std::int64_t seqStride) {
     if(seqStride < 1) seqStride = 1;
@@ -217,10 +216,6 @@ void checkSnap(const FileSnap& snap) {
     }
 }
 
-void checkSnaps(const std::vector<FileSnap>& snaps) {
-    for(const auto& snap : snaps) checkSnap(snap);
-}
-
 void checkCurrentSnap(const std::vector<FileSnap>& snaps, int index) {
     if(snaps.empty()) return;
     if(snaps.size() == 1) {
@@ -231,22 +226,12 @@ void checkCurrentSnap(const std::vector<FileSnap>& snaps, int index) {
     checkSnap(snaps[static_cast<std::size_t>(index)]);
 }
 
-bool archiveNameEscapes(const char* name) {
-    if(name == nullptr || name[0] == '\0') return true;
-    const std::filesystem::path path(name);
-    if(path.is_absolute() || path.has_root_name()) return true;
-    for(const auto& part : path) {
-        if(part == "..") return true;
-    }
-    return false;
-}
-
 void rejectEscapingArchiveLinks(const std::filesystem::path& archive) {
     utility::ArchiveSession session(archive, "ReplayVideo archive");
     session.forEachEntry([&](struct archive_entry* entry) {
         const char* link = archive_entry_symlink(entry);
         if(link == nullptr) link = archive_entry_hardlink(entry);
-        if(link != nullptr && archiveNameEscapes(link)) {
+        if(link != nullptr && replay::escapesArchive(link)) {
             const char* name = archive_entry_pathname(entry);
             const std::string member = name == nullptr ? std::string(link) : std::string(name);
             throw std::runtime_error("ReplayVideo archive entry escapes: " + member);
@@ -329,7 +314,6 @@ struct ReplayRuntime {
 
 namespace {
 
-#ifdef DEPTHAI_ENABLE_PROTOBUF
 void armPipelineStop(ReplayRuntime& runtime) {
     if(runtime.stopJoined || !runtime.onHost || runtime.loop || !runtime.stopAtEnd) return;
     joinPipelineStop(runtime.pipelineKey);
@@ -348,6 +332,7 @@ bool finishPipelineStop(ReplayRuntime& runtime, bool natural) {
     return natural && leavePipelineStop(runtime.pipelineKey);
 }
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
 std::shared_ptr<Buffer> getMessage(const std::shared_ptr<google::protobuf::Message> metadata, DatatypeEnum datatype) {
     switch(datatype) {
         case DatatypeEnum::ImgFrame: {
@@ -631,6 +616,26 @@ void offsetRGBDChildFrameMetadata(const std::shared_ptr<Buffer>& buffer,
     offsetFrameMetadata(rgbdData->getDepthFrame());
 }
 
+template <typename Write>
+void readUploadChunks(const std::filesystem::path& path, std::uint64_t size, bool rejectTrailing, Write&& write) {
+    std::ifstream input(path, std::ios::binary);
+    if(!input) throw std::runtime_error("ReplayVideo source cannot be read: " + path.string());
+    std::vector<std::uint8_t> chunk(static_cast<std::size_t>(replay::kUploadChunk));
+    std::uint64_t offset = 0;
+    while(offset < size) {
+        const auto count = std::min<std::uint64_t>(chunk.size(), size - offset);
+        input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(count));
+        if(input.gcount() != static_cast<std::streamsize>(count) || input.bad()) {
+            throw std::runtime_error("ReplayVideo source changed: " + path.string());
+        }
+        write(offset, std::vector<std::uint8_t>(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count)));
+        offset += count;
+    }
+    if(rejectTrailing && (input.bad() || input.peek() != std::char_traits<char>::eof())) {
+        throw std::runtime_error("ReplayVideo source changed: " + path.string());
+    }
+}
+
 std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logger>& logger, const std::filesystem::path& file, const std::string& hash) {
     const auto total = static_cast<std::uint64_t>(std::filesystem::file_size(file));
     std::tuple<bool, std::string, std::uint64_t> prepared;
@@ -651,21 +656,11 @@ std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logge
             if(logger) logger->info("Replay cache hit {}", hash);
             return std::get<1>(prepared);
         }
-        std::ifstream input(file, std::ios::binary);
-        if(!input) throw std::runtime_error("ReplayVideo source cannot be read: " + file.string());
-        std::uint64_t offset = 0;
         int lastBucket = 0;
-        std::vector<std::uint8_t> chunk(static_cast<std::size_t>(replay::kUploadChunk));
-        while(input) {
-            input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
-            const auto count = input.gcount();
-            if(count <= 0) break;
-            std::vector<std::uint8_t> bytes(chunk.begin(), chunk.begin() + count);
+        readUploadChunks(file, total, true, [&](std::uint64_t offset, std::vector<std::uint8_t> bytes) {
             device.replayCacheWrite(hash, offset, bytes);
-            offset += static_cast<std::uint64_t>(count);
-            logUploadBoundaries(logger, hash, offset, total, lastBucket);
-        }
-        if(input.bad() || offset != total) throw std::runtime_error("ReplayVideo source changed: " + file.string());
+            logUploadBoundaries(logger, hash, offset + static_cast<std::uint64_t>(bytes.size()), total, lastBucket);
+        });
         device.replayCacheCommit(hash);
         completed = true;
         logUploadBoundaries(logger, hash, total, total, lastBucket);
@@ -692,10 +687,7 @@ void checkDirectoryClosed(const std::filesystem::path& directory) {
         if(!entry.is_regular_file()) continue;
         const auto filename = entry.path().filename().string();
         if(filename.empty() || filename.front() == '.') continue;
-        auto extension = entry.path().extension().string();
-        std::transform(
-            extension.begin(), extension.end(), extension.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-        if(extension != ".dai") continue;
+        if(replay::lowerExtension(entry.path()) != ".dai") continue;
         const auto stem = entry.path().stem().string();
         const auto split = stem.rfind('_');
         if(split == std::string::npos || split == 0) continue;
@@ -703,28 +695,12 @@ void checkDirectoryClosed(const std::filesystem::path& directory) {
         break;
     }
     if(stream.empty()) return;
-    for(const auto& dir : {directory, directory.parent_path()}) {
-        const auto marker = dir / (".dai_closed_" + stream);
-        if(!std::filesystem::exists(marker)) continue;
-        std::ifstream input(marker);
-        std::string text;
-        std::getline(input, text);
-        while(!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
-        if(text == "open") throw std::runtime_error("ReplayVideo recording is still open: " + marker.string());
-    }
+    replay::rejectOpenDaiRecording(directory, stream);
 }
 
 void checkRecordingClosed(const replay::ListedSource& source) {
-    if(source.kind != replay::ListedSource::Kind::Frames || !source.dai) return;
-    for(const auto& directory : {source.path, source.path.parent_path()}) {
-        const auto marker = directory / (".dai_closed_" + source.stream);
-        if(!std::filesystem::exists(marker)) continue;
-        std::ifstream input(marker);
-        std::string text;
-        std::getline(input, text);
-        while(!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
-        if(text == "open") throw std::runtime_error("ReplayVideo recording is still open: " + marker.string());
-    }
+    if(source.kind != replay::ListedSource::Kind::FRAMES || !source.dai) return;
+    replay::rejectOpenDaiRecording(source.path, source.stream);
 }
 
 std::pair<std::string, std::string> uploadDirectory(Device& device,
@@ -745,7 +721,7 @@ std::pair<std::string, std::string> uploadDirectory(Device& device,
         files.emplace(name, size);
     }
     checkDirectoryClosed(directory);
-    const auto hash = replay::sha256OfDirectory(directory);
+    const auto hash = replay::sha1OfDirectory(directory);
     const auto prepared = device.replayCacheBeginDirectory(hash, files);
     bool completed = std::get<0>(prepared);
     try {
@@ -755,23 +731,13 @@ std::pair<std::string, std::string> uploadDirectory(Device& device,
         }
         std::uint64_t done = 0;
         int lastBucket = 0;
-        std::vector<std::uint8_t> chunk(static_cast<std::size_t>(replay::kUploadChunk));
         for(const auto& file : files) {
             const auto path = directory / file.first;
-            std::ifstream input(path, std::ios::binary);
-            if(!input) throw std::runtime_error("ReplayVideo source cannot be read: " + path.string());
-            std::uint64_t offset = 0;
-            while(offset < file.second) {
-                const auto count = std::min<std::uint64_t>(chunk.size(), file.second - offset);
-                input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(count));
-                if(input.gcount() != static_cast<std::streamsize>(count)) throw std::runtime_error("ReplayVideo source changed: " + path.string());
-                const std::vector<std::uint8_t> bytes(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+            readUploadChunks(path, file.second, true, [&](std::uint64_t offset, std::vector<std::uint8_t> bytes) {
                 device.replayCacheWriteFile(hash, file.first, offset, bytes);
-                offset += count;
-                done += count;
+                done += static_cast<std::uint64_t>(bytes.size());
                 logUploadBoundaries(logger, hash, done, total, lastBucket);
-            }
-            if(input.peek() != std::char_traits<char>::eof() || input.bad()) throw std::runtime_error("ReplayVideo source changed: " + path.string());
+            });
         }
         device.replayCacheCommit(hash);
         completed = true;
@@ -813,22 +779,12 @@ std::pair<std::string, std::string> uploadFilePair(Device& device,
         }
         std::uint64_t done = 0;
         int lastBucket = 0;
-        std::vector<std::uint8_t> chunk(static_cast<std::size_t>(replay::kUploadChunk));
         for(const auto& file : {std::make_pair(video, videoName), std::make_pair(metadata, metadataName)}) {
-            std::ifstream input(file.first, std::ios::binary);
-            if(!input) throw std::runtime_error("ReplayVideo source cannot be read: " + file.first.string());
-            const auto size = files.at(file.second);
-            std::uint64_t offset = 0;
-            while(offset < size) {
-                const auto count = std::min<std::uint64_t>(chunk.size(), size - offset);
-                input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(count));
-                if(input.gcount() != static_cast<std::streamsize>(count)) throw std::runtime_error("ReplayVideo source changed: " + file.first.string());
-                const std::vector<std::uint8_t> bytes(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+            readUploadChunks(file.first, files.at(file.second), false, [&](std::uint64_t offset, std::vector<std::uint8_t> bytes) {
                 device.replayCacheWriteFile(hash, file.second, offset, bytes);
-                offset += count;
-                done += count;
+                done += static_cast<std::uint64_t>(bytes.size());
                 logUploadBoundaries(logger, hash, done, total, lastBucket);
-            }
+            });
         }
         device.replayCacheCommit(hash);
         completed = true;
@@ -871,9 +827,7 @@ std::filesystem::path automaticMetadata(const std::filesystem::path& sourcePath)
     std::error_code error;
     if(std::filesystem::is_directory(sourcePath, error)) return replay::inspectReplaySource(sourcePath).autoMetadata;
     if(error) return {};
-    auto extension = sourcePath.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    if(extension == ".mcap") return {};
+    if(replay::lowerExtension(sourcePath) == ".mcap") return {};
     const auto metadata = sourcePath.parent_path() / (sourcePath.stem().string() + ".mcap");
     if(!std::filesystem::is_regular_file(metadata)) return {};
     return metadata;
@@ -980,7 +934,7 @@ McapScan scanMcap(const std::filesystem::path& path, bool imgFramesOnly, const c
             first = false;
         } else {
             const auto sequence = buffer->getSequenceNum();
-            if(sequence < previousSeq || sequence == previousSeq) {
+            if(sequence <= previousSeq) {
                 throw std::runtime_error(std::string(nodeName) + " sequence numbers do not increase: " + std::to_string(previousSeq) + " then "
                                          + std::to_string(sequence));
             }
@@ -1053,6 +1007,7 @@ std::vector<std::shared_ptr<ImgFrame>> alignMetadata(const McapScan& scan, int f
 }
 #endif
 
+#ifdef DEPTHAI_ENABLE_PROTOBUF
 void noteDaiTiming(ReplayRuntime& runtime, const ImgFrame& frame, int index) {
     if(index == 0) {
         runtime.seqFirst = frame.getSequenceNum();
@@ -1065,6 +1020,7 @@ void noteDaiTiming(ReplayRuntime& runtime, const ImgFrame& frame, int index) {
     runtime.seqLast = frame.getSequenceNum();
     runtime.deviceLast = frame.getTimestampDevice();
 }
+#endif
 
 std::shared_ptr<ImgFrame> frameFromPixels(const std::shared_ptr<ImgFrame>& raw, const ReplayRuntime& runtime, const std::shared_ptr<ImgFrame>& metadata) {
     const bool passthrough = runtime.passthrough || !replay::isReplayOutType(raw->getType());
@@ -1245,11 +1201,11 @@ static std::shared_ptr<Buffer> bridgeNextRecordedBuffer(utility::BytePlayer& pla
 }
 #else
 static std::int32_t bridgeDatatypeFromSchema(const std::string&) {
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
+    throw std::runtime_error("Reading a recorded protobuf schema requires protobuf support");
 }
 
 static std::shared_ptr<Buffer> bridgeNextRecordedBuffer(utility::BytePlayer&, std::int32_t) {
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
+    throw std::runtime_error("Reading a recorded protobuf message requires protobuf support");
 }
 #endif
 
@@ -1268,7 +1224,7 @@ std::shared_ptr<Buffer> nextRecordedBuffer(utility::BytePlayer& player, std::int
 std::uint64_t storedDaiBytes(const ImgFrame& frame) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     (void)frame;
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
+    throw std::runtime_error("ReplayVideo of .dai frames requires protobuf support");
 #else
     const auto varintBytes = [](std::uint64_t value) {
         std::uint64_t bytes = 1;
@@ -1499,9 +1455,6 @@ bool ReplayVideo::runOnHost() const {
 }
 
 void ReplayVideo::buildStage1() {
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
-#else
     auto& logger = pimpl->logger;
     try {
         if(prepared) return;
@@ -1539,35 +1492,29 @@ void ReplayVideo::buildStage1() {
         runtime->fps = properties.fps;
         runtime->device = getDevice();
 
-        if(!onHost) {
-            if(location == ReplaySourceLocation::DEVICE) {
-                properties.resolvedPath = sourcePath.string();
-                properties.resolvedOnHost = false;
-                properties.sourceHash.clear();
-                if(!properties.sizeSet) {
-                    const auto size = getDevice()->replayCacheSourceSize(sourcePath.string());
-                    properties.resolvedWidth = std::get<0>(size);
-                    properties.resolvedHeight = std::get<1>(size);
-                    properties.resolvedFps = static_cast<float>(std::get<2>(size));
-                }
-                prepared = true;
-                return;
+        if(!onHost && location == ReplaySourceLocation::DEVICE) {
+            properties.resolvedPath = sourcePath.string();
+            properties.resolvedOnHost = false;
+            properties.sourceHash.clear();
+            if(!properties.sizeSet) {
+                const auto size = getDevice()->replayCacheSourceSize(sourcePath.string());
+                properties.resolvedWidth = std::get<0>(size);
+                properties.resolvedHeight = std::get<1>(size);
+                properties.resolvedFps = static_cast<float>(std::get<2>(size));
             }
+            prepared = true;
+            return;
         }
 
         if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::setReplayCacheStandalone(true);
 
         std::filesystem::path local = sourcePath;
         std::string hash;
-        const bool archive = !std::filesystem::is_directory(sourcePath) && ([&]() {
-            auto ext = sourcePath.filename().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-            return ext.size() >= 4 && (ext.rfind(".tar") != std::string::npos || ext.rfind(".tgz") != std::string::npos);
-        })();
+        const bool archive = !std::filesystem::is_directory(sourcePath) && replay::isArchiveName(sourcePath);
         if(!std::filesystem::exists(sourcePath)) throw std::runtime_error("ReplayVideo source is missing: " + sourcePath.string());
 
         if(onHost && archive) {
-            hash = replay::sha256OfFile(sourcePath);
+            hash = replay::sha1OfFile(sourcePath);
             rejectEscapingArchiveLinks(sourcePath);
             const auto extracted = replay::archivePayloadBytes(sourcePath);
             replay::CacheSlotRequest request;
@@ -1596,7 +1543,7 @@ void ReplayVideo::buildStage1() {
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(slot.path, properties.archiveEntry, false)
                                                : replay::selectReplayArchiveSource(slot.path);
         } else if(onHost && std::filesystem::is_directory(sourcePath)) {
-            hash = replay::sha256OfDirectory(sourcePath);
+            hash = replay::sha1OfDirectory(sourcePath);
             replay::CacheSlotRequest request;
             request.key = hash;
             request.kind = ReplayCacheKind::SOURCE;
@@ -1610,8 +1557,8 @@ void ReplayVideo::buildStage1() {
             (void)slot;
         } else if(onHost) {
             std::filesystem::path metadata = properties.metadataPathSet ? std::filesystem::path(properties.metadataPath) : std::filesystem::path{};
-            hash = (!metadata.empty() && std::filesystem::exists(metadata)) ? replay::sha256OfFileAndMetadata(sourcePath, metadata)
-                                                                            : replay::sha256OfFile(sourcePath);
+            hash =
+                (!metadata.empty() && std::filesystem::exists(metadata)) ? replay::sha1OfFileAndMetadata(sourcePath, metadata) : replay::sha1OfFile(sourcePath);
             replay::CacheSlotRequest request;
             request.key = hash;
             request.kind = ReplayCacheKind::SOURCE;
@@ -1635,7 +1582,7 @@ void ReplayVideo::buildStage1() {
                 if(!automatic.empty() && std::filesystem::is_regular_file(automatic)) pairedMetadata = automatic;
             }
             if(!directory && !pairedMetadata.empty()) {
-                hash = replay::sha256OfFileAndMetadata(sourcePath, pairedMetadata);
+                hash = replay::sha1OfFileAndMetadata(sourcePath, pairedMetadata);
                 const auto uploaded = uploadFilePair(*getDevice(), logger, sourcePath, pairedMetadata, hash);
                 const std::filesystem::path cacheDirectory(uploaded.second);
                 properties.resolvedPath = (cacheDirectory / sourcePath.filename()).string();
@@ -1643,7 +1590,7 @@ void ReplayVideo::buildStage1() {
             } else if(directory) {
                 std::tie(hash, properties.resolvedPath) = uploadDirectory(*getDevice(), logger, sourcePath);
             } else {
-                hash = replay::sha256OfFile(sourcePath);
+                hash = replay::sha1OfFile(sourcePath);
                 properties.resolvedPath = uploadFile(*getDevice(), logger, sourcePath, hash);
             }
             properties.sourceHash = hash;
@@ -1684,7 +1631,7 @@ void ReplayVideo::buildStage1() {
             runtime->outH = properties.sizeSet ? properties.height : runtime->listed.height;
         }
         runtime->count = runtime->listed.frameCount;
-        if(runtime->listed.kind == replay::ListedSource::Kind::Mcap) {
+        if(runtime->listed.kind == replay::ListedSource::Kind::MCAP) {
             throw std::runtime_error("ReplayVideo source is metadata only: " + local.string());
         }
 
@@ -1701,6 +1648,9 @@ void ReplayVideo::buildStage1() {
             metadataPath = runtime->listed.autoMetadata;
         }
         if(!metadataPath.empty()) {
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+            throw std::runtime_error("ReplayVideo of .mcap metadata requires protobuf support");
+#else
             auto scan = scanMcap(metadataPath, true, "ReplayVideo");
             auto aligned = alignMetadata(scan, runtime->listed.frameCount, runtime->listed.frames);
             const auto message = aligned.front();
@@ -1715,16 +1665,22 @@ void ReplayVideo::buildStage1() {
             runtime->deviceLast = aligned.back()->getTimestampDevice();
             runtime->metadata = std::move(aligned);
             runtime->recorded = true;
+#endif
         }
 
-        if(runtime->listed.kind == replay::ListedSource::Kind::Video) runtime->snaps.push_back(snapOf(runtime->listed.path));
+        if(runtime->listed.kind == replay::ListedSource::Kind::VIDEO) runtime->snaps.push_back(snapOf(runtime->listed.path));
         for(const auto& frame : runtime->listed.frames) runtime->snaps.push_back(snapOf(frame.path));
 
         runtime->reader.open(runtime->listed);
         if(predecode || runtime->listed.dai) {
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+            throw std::runtime_error(runtime->listed.dai ? "ReplayVideo of .dai frames requires protobuf support"
+                                                         : "ReplayVideo predecode to .dai frames requires protobuf support");
+#else
             preparePredecoded(*runtime, logger, hash, predecode, metadataPath);
+#endif
         } else {
-            checkSnaps(runtime->snaps);
+            for(const auto& snap : runtime->snaps) checkSnap(snap);
             runtime->reader.read(0);
         }
         if(runtime->recorded) {
@@ -1746,13 +1702,9 @@ void ReplayVideo::buildStage1() {
         releaseAfterStop();
         throw;
     }
-#endif
 }
 
 void ReplayVideo::run() {
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-    throw std::runtime_error("ReplayVideo node requires protobuf support");
-#else
     auto& logger = pimpl->logger;
     if((!prepared || runtime == nullptr) && runOnHost()) buildStage1();
     if(rearmPipelineStop && runOnHost() && runtime != nullptr) {
@@ -1770,16 +1722,17 @@ void ReplayVideo::run() {
     int sent = 0;
     while(mainLoop()) {
         const int index = runtime->count == 0 ? 0 : sent % runtime->count;
-        if(sent > 0 && index == 0) {
-            if(!runtime->loop) {
-                naturalEnd = true;
-                break;
-            }
+        if(sent > 0 && index == 0 && !runtime->loop) {
+            naturalEnd = true;
+            break;
         }
         checkCurrentSnap(runtime->snaps, index);
         std::shared_ptr<ImgFrame> frame;
         RecordedTiming timing;
         if(runtime->usePredecoded) {
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+            throw std::runtime_error("ReplayVideo of .dai frames requires protobuf support");
+#else
             char name[32];
             std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
             frame = std::make_shared<ImgFrame>();
@@ -1789,6 +1742,7 @@ void ReplayVideo::run() {
             timing.timestamp = frame->getTimestamp();
             timing.timestampDevice = frame->getTimestampDevice();
             timing.timestampSystem = frame->getTimestampSystem();
+#endif
         } else {
             auto pixels = runtime->reader.read(index);
             const auto metadata = index < static_cast<int>(runtime->metadata.size()) ? runtime->metadata[static_cast<std::size_t>(index)] : nullptr;
@@ -1841,7 +1795,6 @@ void ReplayVideo::run() {
         if(logger) logger->info("Replay finished");
     }
     if(stopNow) stopPipeline();
-#endif
 }
 
 ReplayMetadataOnly::ReplayMetadataOnly() = default;
@@ -1953,9 +1906,6 @@ bool ReplayMetadataOnly::runOnHost() const {
 }
 
 void ReplayMetadataOnly::buildStage1() {
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-    throw std::runtime_error("ReplayMetadataOnly node requires protobuf support");
-#else
     auto& logger = pimpl->logger;
     try {
         if(prepared) return;
@@ -1994,7 +1944,7 @@ void ReplayMetadataOnly::buildStage1() {
         if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::setReplayCacheStandalone(true);
         std::filesystem::path local = sourcePath;
         if(onHost && std::filesystem::is_directory(sourcePath)) {
-            const auto hash = replay::sha256OfDirectory(sourcePath);
+            const auto hash = replay::sha1OfDirectory(sourcePath);
             replay::CacheSlotRequest request;
             request.key = hash;
             request.sourceHash = hash;
@@ -2006,11 +1956,8 @@ void ReplayMetadataOnly::buildStage1() {
             acquireSlot(*runtime, logger, request, false);
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(sourcePath, properties.archiveEntry, true) : sourcePath;
         } else if(onHost) {
-            auto ext = sourcePath.filename().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-            const bool archive = ext.rfind(".tar") != std::string::npos || ext.rfind(".tgz") != std::string::npos;
-            if(archive) {
-                const auto hash = replay::sha256OfFile(sourcePath);
+            if(replay::isArchiveName(sourcePath)) {
+                const auto hash = replay::sha1OfFile(sourcePath);
                 rejectEscapingArchiveLinks(sourcePath);
                 const auto extracted = replay::archivePayloadBytes(sourcePath);
                 replay::CacheSlotRequest request;
@@ -2038,7 +1985,7 @@ void ReplayMetadataOnly::buildStage1() {
                 local = properties.archiveEntrySet ? replay::resolveArchiveEntry(slot.path, properties.archiveEntry, true)
                                                    : replay::selectReplayArchiveSource(slot.path);
             } else {
-                const auto hash = replay::sha256OfFile(sourcePath);
+                const auto hash = replay::sha1OfFile(sourcePath);
                 replay::CacheSlotRequest request;
                 request.key = hash;
                 request.sourceHash = hash;
@@ -2053,7 +2000,7 @@ void ReplayMetadataOnly::buildStage1() {
             if(std::filesystem::is_directory(sourcePath)) {
                 throw std::runtime_error("ReplayMetadataOnly directory source must be archived before device replay: " + sourcePath.string());
             }
-            const auto hash = replay::sha256OfFile(sourcePath);
+            const auto hash = replay::sha1OfFile(sourcePath);
             properties.resolvedPath = uploadFile(*getDevice(), logger, sourcePath, hash);
             properties.sourceHash = hash;
             properties.resolvedOnHost = false;
@@ -2067,6 +2014,10 @@ void ReplayMetadataOnly::buildStage1() {
             else
                 throw std::runtime_error("ReplayMetadataOnly source is not an mcap file: " + local.string());
         }
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+        (void)local;
+        throw std::runtime_error("ReplayMetadataOnly of .mcap recordings requires protobuf support");
+#else
         auto scan = scanMcap(local, false, "ReplayMetadataOnly");
         runtime->mcapPath = local;
         runtime->count = scan.count;
@@ -2080,22 +2031,18 @@ void ReplayMetadataOnly::buildStage1() {
         runtime->loopJoined = true;
         runtime->snaps.push_back(snapOf(local));
         properties.resolvedPath = local.string();
-        properties.sourceHash = replay::sha256OfFile(std::filesystem::is_directory(sourcePath) ? local : sourcePath);
+        properties.sourceHash = replay::sha1OfFile(std::filesystem::is_directory(sourcePath) ? local : sourcePath);
         properties.resolvedOnHost = true;
         armPipelineStop(*runtime);
         prepared = true;
+#endif
     } catch(...) {
         releaseAfterStop();
         throw;
     }
-#endif
 }
 
 void ReplayMetadataOnly::run() {
-#ifndef DEPTHAI_ENABLE_PROTOBUF
-    throw std::runtime_error("ReplayMetadataOnly node requires protobuf support");
-#else
-    auto& logger = pimpl->logger;
     if((!prepared || runtime == nullptr) && runOnHost()) buildStage1();
     if(rearmPipelineStop && runOnHost() && runtime != nullptr) {
         armPipelineStop(*runtime);
@@ -2103,6 +2050,10 @@ void ReplayMetadataOnly::run() {
     }
     if(!prepared || runtime == nullptr || runtime->mcapPath.empty()) throw std::runtime_error("ReplayMetadataOnly source is not prepared");
     if(!runtime->onHost) throw std::runtime_error("ReplayMetadataOnly device execution is running on the device");
+#ifndef DEPTHAI_ENABLE_PROTOBUF
+    throw std::runtime_error("ReplayMetadataOnly of .mcap recordings requires protobuf support");
+#else
+    auto& logger = pimpl->logger;
     if(runtime->loopJoined) noteLoopStart(runtime->pipelineKey);
     utility::BytePlayer player;
     const auto schema = player.init(runtime->mcapPath.string());

@@ -845,6 +845,7 @@ if(DEPTHAI_BUILD_ZOO_HELPER)
         yaml-cpp::yaml-cpp
         CURL::libcurl
         cpr::cpr
+        OpenSSL::Crypto
     )
     add_executable(zoo_helper ${ZOO_HELPER_SOURCES})
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ENABLE_CURL)
@@ -1200,6 +1201,9 @@ target_link_libraries(${TARGET_CORE_NAME}
         lz4::lz4
         Eigen3::Eigen
 )
+if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
+endif()
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1451,6 +1455,9 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
     depthai_link_libav(${TARGET_OPENCV_NAME})
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
+    endif()
     if(DEPTHAI_HAVE_OPENCV_STITCHING)
         target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()

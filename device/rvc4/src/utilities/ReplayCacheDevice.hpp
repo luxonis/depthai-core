@@ -36,7 +36,7 @@ void replayCacheRelease(const std::vector<std::string>& keys);
 /// TR-1 hash of a file or directory that stays where it is. Does not create an entry.
 std::string replayCacheContentHash(const std::string& absolutePath);
 
-/// 64-hex key for one pre-decoded set. `identity` is output type and size.
+/// 40-hex key for one pre-decoded set. `identity` is output type and size.
 std::string replayCacheDecodedKey(const std::string& sourceHash, const std::string& identity);
 
 /// (hit, directory). A hit updates lastUse and does not take a hold.
