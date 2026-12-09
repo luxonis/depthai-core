@@ -12,6 +12,7 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/node/Thermal.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utilities/ClockOffset.hpp"
 
 namespace dai {
 namespace gate {
@@ -43,11 +44,8 @@ class Thermal : public node::Thermal {
     uint32_t multiDeviceGeneration{0};
     bool warnedForMultiDeviceMismatch{false};
     bool warnedForNoCalibration{false};
-    struct Timestamps {
-        uint64_t seq{UINT64_MAX};
-        std::chrono::nanoseconds device{}, host{};
-        std::optional<std::chrono::nanoseconds> system;
-    } timestamps;
+    uint64_t timestampsSeq{UINT64_MAX};
+    FrameTimestamps timestamps;
 
     void sendFrame(CameraSensor::FrameCallbackArgs args);
 };

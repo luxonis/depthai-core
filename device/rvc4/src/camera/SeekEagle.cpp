@@ -53,6 +53,7 @@
 #include "camera/HalUtil.hpp"
 #include "camera/LuxonisSidechannel.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "utilities/ClockOffset.hpp"
 #include "utilities/DeviceTreeDiscovery.hpp"
 
 namespace dai {
@@ -792,11 +793,6 @@ void noteI2c(State& s, int fd, size_t readBytes) {
     s.lastI2c = std::chrono::steady_clock::now();
     s.i2cReadBytes += readBytes;
 }
-int64_t qtimerNs() {
-    uint64_t ticks = 0;
-    asm volatile("mrs %0, cntvct_el0" : "=r"(ticks));
-    return static_cast<int64_t>(ticks * 10000 / 192);
-}
 bool noteI2cWrite(State& s, int fd, const uint8_t* d, size_t n) {
     if(n < 3 || !contains(s.i2cFds, fd)) return false;
     const uint16_t reg = static_cast<uint16_t>((d[0] << 8) | d[1]);
@@ -808,7 +804,7 @@ bool noteI2cWrite(State& s, int fd, const uint8_t* d, size_t n) {
             s.flashAddr = (s.flashAddr & ~(0xffu << shift)) | (uint32_t{d[i]} << shift);
         } else if(r == kFlashStartReg && d[i] == 1 && s.flashAddr != s.flashReadAddr) {
             s.flashReadAddr = s.flashAddr;
-            s.flashReadStart = qtimerNs();
+            s.flashReadStart = static_cast<int64_t>(qtimerTicksToNs(qtimerGetTicks()));
             s.flashPrev.clear();
             s.flashGood.clear();
         } else if(r == kQspiPassthroughReg && d[i] == 0) {

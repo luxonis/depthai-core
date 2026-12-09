@@ -8,7 +8,6 @@
 #include <stdexcept>
 #include <utility>
 
-#include "Timesync.hpp"
 #include "camera/SeekEagle.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -17,7 +16,6 @@
 #include "pipeline/node/ImgTransformationUtils.hpp"
 #include "utilities/CameraDiscovery.hpp"
 #include "utilities/ClockOffset.hpp"
-#include "utilities/OSUtils.hpp"
 
 extern std::string getSerialNumber();
 
@@ -101,18 +99,9 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
         multiDeviceGeneration = snapshot.generation;
     }
 
-    if(args.sequenceNumber != timestamps.seq) {
-        const nanoseconds qtimer = seconds(args.ts.sec) + nanoseconds(args.ts.nsec);
-        timestamps.seq = args.sequenceNumber;
-        timestamps.system.reset();
-        if(getOSVersion() >= dai::Version(1, 21, 0)) {
-            timestamps.device = qtimer + SteadyToQTimerOffset::instance().offset();
-            timestamps.system = qtimer + SystemToQTimerOffset::instance().offset();
-        } else {
-            timestamps.device = qtimer + SteadyToRawOffset::instance().offset();
-        }
-        const auto offset = Timesync::getDefaultSynchronizedOffset();
-        timestamps.host = timestamps.device + seconds(offset.tv_sec) + nanoseconds(offset.tv_nsec);
+    if(args.sequenceNumber != timestampsSeq) {  // the outputs of one Seek frame get the same times
+        timestampsSeq = args.sequenceNumber;
+        timestamps = frameTimestamps(seconds(args.ts.sec) + nanoseconds(args.ts.nsec));
     }
 
     auto frame = std::make_shared<dai::ImgFrame>();
@@ -128,11 +117,9 @@ void Thermal::sendFrame(CameraSensor::FrameCallbackArgs args) {
     frame->fb.stride = args.wstride;
     if(args.format == "NV12") frame->fb.p2Offset = frame->fb.p3Offset = static_cast<unsigned int>(args.wstride * args.height);
     frame->setSequenceNum(args.sequenceNumber);
-    frame->setTimestampDevice(time_point<steady_clock, steady_clock::duration>{duration_cast<steady_clock::duration>(timestamps.device)});
-    frame->setTimestamp(time_point<steady_clock, steady_clock::duration>{duration_cast<steady_clock::duration>(timestamps.host)});
-    if(timestamps.system) {
-        frame->setTimestampSystem(time_point<system_clock, system_clock::duration>{duration_cast<system_clock::duration>(*timestamps.system)});
-    }
+    frame->setTimestampDevice(timestamps.device);
+    frame->setTimestamp(timestamps.host);
+    if(timestamps.system) frame->setTimestampSystem(*timestamps.system);
     frame->transformation = transformation;
     if(args.flipHorizontal) frame->transformation.addFlipHorizontal();
     if(args.flipVertical) frame->transformation.addFlipVertical();

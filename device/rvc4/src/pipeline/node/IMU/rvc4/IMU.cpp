@@ -100,7 +100,7 @@ static void applyImuRotationToQuaternion(float& x, float& y, float& z, float& w)
 
 dai::Timestamp getTimestamp(uint64_t qtimerNs) {
     using namespace std::chrono;
-    const auto steadyDuration = duration_cast<steady_clock::duration>(nanoseconds(qtimerNs) + SteadyToQTimerOffset::instance().offset());
+    const auto steadyDuration = qtimerToSteady(nanoseconds(qtimerNs)).time_since_epoch();
     const auto secs = duration_cast<seconds>(steadyDuration);
 
     dai::Timestamp daiTimestamp;
@@ -120,9 +120,7 @@ dai::Timestamp getTimestampSystem(uint64_t nsSinceEpoch) {
 
 static dai::Timestamp getHostTimestamp(dai::Timestamp deviceTimestamp) {
     using namespace std::chrono;
-    auto offset = Timesync::getDefaultSynchronizedOffset();
-    auto tpTimestamp =
-        time_point<steady_clock, steady_clock::duration>{seconds(deviceTimestamp.sec + offset.tv_sec) + nanoseconds(deviceTimestamp.nsec + offset.tv_nsec)};
+    const auto tpTimestamp = steadyToHost(deviceTimestamp.get());
     dai::Timestamp hostTimestamp;
     hostTimestamp.sec = duration_cast<seconds>(tpTimestamp.time_since_epoch()).count();
     hostTimestamp.nsec = duration_cast<nanoseconds>(tpTimestamp.time_since_epoch()).count() % 1000000000;

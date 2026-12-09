@@ -616,27 +616,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
     const auto startTime = high_resolution_clock::now();
 #endif
     logger->trace("Received frame for '{}': exposure={}, seqNum={}\n", args.output.c_str(), args.cam.exposureTimeUs, args.sequenceNumber);
-    std::chrono::nanoseconds steadyClockDiff;
-    std::chrono::nanoseconds systemClockDiff;
-    std::optional<dai::Timestamp> tsSystem = std::nullopt;
-    if(getOSVersion() >= dai::Version(1, 21, 0)) {
-        steadyClockDiff = SteadyToQTimerOffset::instance().offset();
-        systemClockDiff = SystemToQTimerOffset::instance().offset();
-
-        auto systemClockSec = duration_cast<seconds>(systemClockDiff).count();
-        auto systemClockNsec = duration_cast<nanoseconds>(systemClockDiff - seconds(systemClockSec)).count();
-        tsSystem.emplace();
-        auto nsec = args.ts.nsec + systemClockNsec;
-        tsSystem->nsec = nsec % 1000000000;
-        tsSystem->sec = args.ts.sec + systemClockSec + nsec / 1000000000;
-    } else {
-        steadyClockDiff = SteadyToRawOffset::instance().offset();
-    }
-
-    auto steadyClockSec = duration_cast<seconds>(steadyClockDiff).count();
-    auto steadyClockNsec = duration_cast<nanoseconds>(steadyClockDiff - seconds(steadyClockSec)).count();
-    args.ts.sec += steadyClockSec;
-    args.ts.nsec += steadyClockNsec;
+    const FrameTimestamps timestamps = frameTimestamps(seconds(args.ts.sec) + nanoseconds(args.ts.nsec));
 
     const std::string dynOut{"dynOut"};
     if(args.output.rfind(dynOut, 0) == 0) {
@@ -671,7 +651,8 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 
         // TODO(jakgra) get format and other things from specs array augmented size
         int size = args.wstride * args.hstride * 3 / 2;
-        std::shared_ptr<dai::ImgFrame> NV12frame = makeFrame(args, tsSystem, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
+        std::shared_ptr<dai::ImgFrame> NV12frame =
+            makeFrame(args, timestamps, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
         if(outIndex == maxResolutionIndex) {
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
@@ -756,7 +737,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         } else if(!rawTransformation.isValid()) {
             rawTransformation = ImgTransformation(args.width, args.height);
         }
-        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, tsSystem, type, false, socket, rawTransformation);
+        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, timestamps, type, false, socket, rawTransformation);
         {
             auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -779,7 +760,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 }
 
 std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs args,
-                                                 std::optional<dai::Timestamp> tsSystem,
+                                                 const FrameTimestamps& timestamps,
                                                  dai::ImgFrame::Type type,
                                                  bool interleaved,
                                                  dai::CameraBoardSocket socket,
@@ -795,17 +776,9 @@ std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs
     frame->fb.p2Offset = args.wstride * args.hstride * 1;
     frame->fb.p3Offset = args.wstride * args.hstride * 2;
 
-    using namespace std::chrono;
-    auto offset = Timesync::getDefaultSynchronizedOffset();
-    auto tpHost = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec + offset.tv_sec) + nanoseconds(args.ts.nsec + offset.tv_nsec)};
-    auto tpDevice = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec) + nanoseconds(args.ts.nsec)};
-
-    if(tsSystem.has_value()) {
-        auto tpSystem = time_point<system_clock, system_clock::duration>{seconds(tsSystem->sec) + nanoseconds(tsSystem->nsec)};
-        frame->setTimestampSystem(tpSystem);
-    }
-    frame->setTimestamp(tpHost);
-    frame->setTimestampDevice(tpDevice);
+    if(timestamps.system) frame->setTimestampSystem(*timestamps.system);
+    frame->setTimestamp(timestamps.host);
+    frame->setTimestampDevice(timestamps.device);
     frame->setSequenceNum(args.sequenceNumber);
     frame->setWidth(args.width);
     frame->setHeight(args.height);
