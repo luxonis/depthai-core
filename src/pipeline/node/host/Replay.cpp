@@ -29,16 +29,17 @@
 #include "depthai/pipeline/datatype/RGBDData.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
-#include "depthai/utility/ReplayPlayback.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "nanorpc/core/exception.h"
 #include "opencv/ReplayInternal.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 #include "utility/ArchiveSession.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/ReplayPacing.hpp"
+#include "utility/ReplayPlayback.hpp"
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <google/protobuf/message.h>

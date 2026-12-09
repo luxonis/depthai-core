@@ -14,9 +14,6 @@ namespace node {
 
 struct ReplayRuntime;
 
-/** Drops replay-cache holds when pipeline build fails before the nodes start. */
-void releaseEveryReplayPrepare(Pipeline& pipeline);
-
 /**
  * @brief Replays a video, a frame directory, or an archive as ImgFrame messages.
  *

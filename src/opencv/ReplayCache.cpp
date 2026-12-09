@@ -678,10 +678,7 @@ CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, boo
                     slot.path = dir / existing->relativePath;
                 else
                     slot.path = existing->externalPath;
-                if(existing->kind == ReplayCacheKind::SOURCE)
-                    slot.logs.push_back("Replay cache hit " + existing->sourceHash);
-                else
-                    slot.logs.push_back("Replay cache hit " + existing->sourceHash);
+                slot.logs.push_back("Replay cache hit " + existing->sourceHash);
                 return slot;
             }
             ensureSpace(dir, request);
@@ -779,16 +776,6 @@ void releaseReplayNode(std::uint64_t nodeId, std::uint64_t pipelineToken) {
     IndexFileLock fileLock(dir);
     loadIndex(dir);
     dropHolds(dir, [&](const Hold& hold) { return hold.nodeId == nodeId && hold.token == pipelineToken; });
-    saveIndex(dir);
-}
-
-void releaseReplayToken(std::uint64_t pipelineToken) {
-    const auto dir = hostCacheDirectory(false);
-    std::lock_guard<std::mutex> lock(gMutex);
-    if(!std::filesystem::exists(dir)) return;
-    IndexFileLock fileLock(dir);
-    loadIndex(dir);
-    dropHolds(dir, [&](const Hold& hold) { return hold.token == pipelineToken; });
     saveIndex(dir);
 }
 

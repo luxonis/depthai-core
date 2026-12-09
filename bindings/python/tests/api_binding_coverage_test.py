@@ -396,6 +396,12 @@ def test_record_configuration_enums():
     assert config.state == dai.RecordConfig.RecordReplayState.RECORD
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.FASTEST
     assert config.replayOnEnd == dai.HolisticReplayOnEnd.STOP
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.LOOP) == "loop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.STOP) == "stop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.NOTHING) == "nothing"
+    assert dai.holisticReplayOnEndFromString(" STOP ") == dai.HolisticReplayOnEnd.STOP
+    with pytest.raises(ValueError, match="loop, stop, or nothing"):
+        dai.holisticReplayOnEndFromString("sideways")
 
 
 def test_binary_asset_overloads():

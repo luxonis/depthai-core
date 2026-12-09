@@ -6,6 +6,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "utility/RecordingStoreInternal.hpp"
+
 namespace dai {
 namespace {
 

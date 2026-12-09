@@ -115,6 +115,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<std::shared_ptr<Node>> getSourceNodes();
 
    private:
+    /// Apply recorded camera features on the default device. No-op without a device.
+    void mockDefaultDeviceCameraFeatures(const std::filesystem::path& replayPath);
+
     static std::string createTelemetryPipelineId();
 
     // static functions

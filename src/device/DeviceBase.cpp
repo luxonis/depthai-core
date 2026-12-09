@@ -34,6 +34,7 @@
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 
 // project
 #include "DeviceLogger.hpp"

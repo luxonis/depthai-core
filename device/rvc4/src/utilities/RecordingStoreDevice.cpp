@@ -7,7 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
-#include "depthai/utility/RecordingStore.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 
 namespace dai {
 namespace gate {

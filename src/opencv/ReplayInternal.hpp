@@ -45,7 +45,6 @@ CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, boo
 void commitCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool persistent, const CacheSlotRequest& request);
 void abortCacheEntry(const std::string& key);
 void releaseReplayNode(std::uint64_t nodeId, std::uint64_t pipelineToken);
-void releaseReplayToken(std::uint64_t pipelineToken);
 
 ReplayCacheInfo readHostCacheInfo();
 void writeHostCacheLimit(std::uint64_t bytes);

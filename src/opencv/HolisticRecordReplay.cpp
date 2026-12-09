@@ -749,8 +749,6 @@ bool setupHolisticReplay(Pipeline pipeline,
         return false;
     }
 
-    pipeline.getDefaultDevice()->mockCameraFeatures(replayPath);
-
     const bool onRvc4 = pipeline.getDefaultDevice()->getPlatform() == Platform::RVC4;
     if(onRvc4) return setupHolisticReplayDevice(pipeline, replayPath, legacy, onEnd);
 

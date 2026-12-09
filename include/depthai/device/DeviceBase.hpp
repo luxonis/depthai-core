@@ -1419,11 +1419,6 @@ class DeviceBase {
      */
     void setExternalStrobeEnable(dai::CameraBoardSocket exposureMasterSocket);
 
-    /**
-     * Mock camera features from a recording. Used for holistic record and replay.
-     */
-    void mockCameraFeatures(const std::filesystem::path& replayPath);
-
    protected:
     std::shared_ptr<XLinkConnection> connection;
 
@@ -1575,7 +1570,8 @@ class DeviceBase {
     // Report this device's pipeline-level state to the pipeline (no-op without a pipeline)
     void notifyPipelineDeviceState(DeviceState state);
 
-    // Mock features
+    // Apply camera features and calibration from a holistic recording. A later call does nothing.
+    void mockCameraFeatures(const std::filesystem::path& replayPath);
     bool hasMockedFeatures = false;
 };
 }  // namespace dai

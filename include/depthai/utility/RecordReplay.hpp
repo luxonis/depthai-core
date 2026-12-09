@@ -41,6 +41,12 @@ enum class HolisticReplayOnEnd : std::int32_t {
     NOTHING = 2
 };
 
+/**
+ * Name stored for a holistic replay ending.
+ * @param onEnd Ending selected for the recording.
+ * @returns "loop", "stop", or "nothing", the spelling used by record_config.json and DEPTHAI_REPLAY_ON_END.
+ * @throws std::invalid_argument when onEnd is not one of the three values.
+ */
 inline const char* holisticReplayOnEndName(HolisticReplayOnEnd onEnd) {
     switch(onEnd) {
         case HolisticReplayOnEnd::LOOP:
@@ -53,6 +59,12 @@ inline const char* holisticReplayOnEndName(HolisticReplayOnEnd onEnd) {
     throw std::invalid_argument("Holistic replay on end must be loop, stop, or nothing");
 }
 
+/**
+ * Parse a holistic replay ending. Leading and trailing spaces are ignored and the match is case-insensitive.
+ * @param text One of "loop", "stop", or "nothing".
+ * @returns The ending named by the text.
+ * @throws std::invalid_argument when text is not one of those names.
+ */
 inline HolisticReplayOnEnd holisticReplayOnEndFromString(const std::string& text) {
     std::size_t begin = 0;
     while(begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin])) != 0) ++begin;

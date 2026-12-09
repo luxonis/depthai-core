@@ -30,7 +30,6 @@
 #include "depthai/pipeline/datatype/RGBDData.hpp"
 #include "depthai/utility/Clock.hpp"
 #include "depthai/utility/Compression.hpp"
-#include "depthai/utility/ReplayPlayback.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/GstBufferMemory.hpp"
 #include "utilities/RecordingStoreDevice.hpp"
@@ -38,6 +37,7 @@
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/ReplayArchive.hpp"
 #include "utility/ReplayPacing.hpp"
+#include "utility/ReplayPlayback.hpp"
 
 namespace dai {
 namespace gate {

@@ -23,7 +23,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "depthai/utility/ProtoSerializable.hpp"
-#include "depthai/utility/RecordingStore.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/VideoEncoder.hpp"
@@ -31,6 +30,7 @@
 #include "utilities/RecordingStoreDevice.hpp"
 #include "utility/EncodedVideoRecorder.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 
 namespace dai {
 namespace gate {

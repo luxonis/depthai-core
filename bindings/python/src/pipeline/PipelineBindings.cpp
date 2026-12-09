@@ -196,6 +196,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     holisticReplayOnEnd.value("LOOP", HolisticReplayOnEnd::LOOP, DOC(dai, HolisticReplayOnEnd, LOOP))
         .value("STOP", HolisticReplayOnEnd::STOP, DOC(dai, HolisticReplayOnEnd, STOP))
         .value("NOTHING", HolisticReplayOnEnd::NOTHING, DOC(dai, HolisticReplayOnEnd, NOTHING));
+    m.def("holisticReplayOnEndName", &holisticReplayOnEndName, py::arg("onEnd"), DOC(dai, holisticReplayOnEndName));
+    m.def("holisticReplayOnEndFromString", &holisticReplayOnEndFromString, py::arg("text"), DOC(dai, holisticReplayOnEndFromString));
     recordStreamConfig.def(py::init<>()).def_readwrite("fps", &RecordConfig::StreamConfig::fps, DOC(dai, RecordConfig, StreamConfig, fps));
 
     recordConfig.def(py::init<>())

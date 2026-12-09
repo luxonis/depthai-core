@@ -16,7 +16,6 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
-#include "depthai/utility/RecordingStore.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "utility/Compression.hpp"
 #include "utility/Environment.hpp"
@@ -26,8 +25,10 @@
 #include "utility/PipelineImplHelper.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "depthai/pipeline/node/host/Replay.hpp"
+    #include "pipeline/node/host/ReplayPrepare.hpp"
 #endif
 #include "utility/Serialization.hpp"
 #include "utility/Telemetry.hpp"
@@ -2730,9 +2731,11 @@ void Pipeline::enableHolisticReplay(const std::string& pathToRecording, std::opt
     impl()->recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
     impl()->holisticReplayOnEnd = onEnd;
     impl()->enableHolisticRecordReplay = true;
-    if(getDefaultDevice() != nullptr) {
-        getDefaultDevice()->mockCameraFeatures(pathToRecording);
-    }
+    impl()->mockDefaultDeviceCameraFeatures(pathToRecording);
+}
+
+void PipelineImpl::mockDefaultDeviceCameraFeatures(const std::filesystem::path& replayPath) {
+    if(defaultDevice != nullptr) defaultDevice->mockCameraFeatures(replayPath);
 }
 
 bool Pipeline::isHolisticRecordEnabled() const {

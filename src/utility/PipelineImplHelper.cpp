@@ -102,6 +102,7 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
                     } else if(!replayPath.empty()) {
                         if(platform::checkPathExists(replayPath)) {
                             const auto onEnd = requestedHolisticOnEnd(pipeline->enableHolisticRecordReplay, pipeline->holisticReplayOnEnd);
+                            pipeline->mockDefaultDeviceCameraFeatures(replayPath);
                             if(utility::setupHolisticReplay(dai::Pipeline(pipeline),
                                                             replayPath,
                                                             pipeline->defaultDeviceId,

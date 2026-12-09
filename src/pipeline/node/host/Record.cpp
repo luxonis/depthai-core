@@ -40,6 +40,7 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/imgproc.hpp>
@@ -1221,7 +1222,7 @@ void RecordVideo::buildStage1() {
                 std::ifstream marker(recordingDir / (".dai_closed_" + resolved.streamName));
                 std::string markerState;
                 marker >> markerState;
-                if (markerState != "open") throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
+                if(markerState != "open") throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
             }
             std::filesystem::create_directories(resolved.outputDirectory);
             std::filesystem::create_directory(recordingDir);
