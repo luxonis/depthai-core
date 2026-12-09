@@ -2,9 +2,11 @@
 #include <cstdint>
 #include <depthai/common/ModelType.hpp>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 
+#include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/device/Device.hpp"  // For platform enum
 #include "depthai/nn_archive/NNArchiveEntry.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
@@ -15,17 +17,7 @@
 namespace dai {
 
 struct NNArchiveOptions {
-    // General parameters
     DEPTAHI_ARG_DEFAULT(NNArchiveEntry::Compression, compression, NNArchiveEntry::Compression::AUTO);
-
-    // Blob parameters
-    // ...
-
-    // Superblob parameters
-    // ...
-
-    // Parameters for other formats, ONNX, PT, etc..
-    // ...
 };
 
 class NNArchive {
@@ -35,6 +27,7 @@ class NNArchive {
      *
      * @param archivePath: Path to the archive file
      * @param options: Archive options such as compression, number of shaves, etc. See NNArchiveOptions.
+     * @note An archive can bundle native libraries (see getRuntimeLibraries()) that run on RVC4 devices. Only use archives from trusted sources.
      */
     NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options = {});
 
@@ -89,6 +82,13 @@ class NNArchive {
     std::optional<uint32_t> getInputHeight(uint32_t index = 0) const;
 
     /**
+     * @brief Get resize mode of the model input
+     * @param index: Index of input
+     * @return std::optional<ImgResizeMode>: Resize mode, or nullopt if the archive does not specify one
+     */
+    std::optional<ImgResizeMode> getInputResizeMode(uint32_t index = 0) const;
+
+    /**
      * @brief Get supported platforms
      *
      * @return std::vector<dai::Platform>: Supported platforms
@@ -119,24 +119,26 @@ class NNArchive {
      */
     model::ModelType getModelType() const;
 
+    /**
+     * @brief Get declared runtime libraries indexed by their archive paths.
+     * @return Library bytes owned by this archive. Libraries are never executed on the host.
+     */
+    const std::map<std::string, std::vector<uint8_t>>& getRuntimeLibraries() const;
+
    private:
-    // Read model from archive
     std::vector<uint8_t> readModelFromArchive(const std::filesystem::path& archivePath, const std::string& modelPathInArchive) const;
 
     model::ModelType modelType;
     NNArchiveOptions archiveOptions;
 
-    // Archive config
     std::shared_ptr<NNArchiveVersionedConfig> archiveVersionedConfigPtr;
 
-    // Blob related stuff
     std::shared_ptr<OpenVINO::Blob> blobPtr;
 
-    // Superblob related stuff
     std::shared_ptr<OpenVINO::SuperBlob> superblobPtr;
 
-    // Other formats
     std::shared_ptr<std::vector<uint8_t>> otherModelFormatPtr;
+    std::shared_ptr<std::map<std::string, std::vector<uint8_t>>> runtimeLibraries = std::make_shared<std::map<std::string, std::vector<uint8_t>>>();
 };
 
 }  // namespace dai

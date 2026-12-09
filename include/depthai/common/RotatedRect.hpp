@@ -1,9 +1,7 @@
 #pragma once
 
-// std
 #include <cstdint>
 
-// shared
 #include "depthai/common/Point2f.hpp"
 #include "depthai/common/Rect.hpp"
 #include "depthai/common/Size2f.hpp"
@@ -37,6 +35,11 @@ struct RotatedRect {
           size(rect.width, rect.height, rect.isNormalized()),
           angle(angle) {}
 
+    /**
+     * Returns the outer non-rotated rectangle as a Rect.
+     * @note For a normalized rectangle, the result is correct only when the angle is 0 or 180 degrees, or the frame is square.
+     * Else use getOuterRectInFrame().
+     */
     operator Rect() const {
         const auto [minx, miny, maxx, maxy] = getOuterRect();
         return Rect(minx, miny, maxx - minx, maxy - miny);
@@ -81,6 +84,8 @@ struct RotatedRect {
 
     /**
      * Get the 4 corner points of the rotated rectangle
+     * @note For a normalized rectangle, the points are correct only when the angle is 0 or 180 degrees, or the frame is square.
+     * Else use denormalize() first.
      * @return 4 corner points
      */
     std::array<dai::Point2f, 4> getPoints() const {
@@ -89,18 +94,15 @@ struct RotatedRect {
         float halfWidth = size.width / 2.0f;
         float halfHeight = size.height / 2.0f;
 
-        // Precompute sin and cos of the angle
         float cosAngle = std::cos(angleRad);
         float sinAngle = std::sin(angleRad);
 
-        // Corners relative to the center before rotation
         std::array<dai::Point2f, 4> corners;
         corners[0] = {-halfWidth, -halfHeight};
         corners[1] = {halfWidth, -halfHeight};
         corners[2] = {halfWidth, halfHeight};
         corners[3] = {-halfWidth, halfHeight};
 
-        // Rotate each corner and translate it back to the center position
         for(auto& corner : corners) {
             float x = corner.x;
             float y = corner.y;
@@ -114,6 +116,8 @@ struct RotatedRect {
     }
     /**
      * Returns the outer non-rotated rectangle
+     * @note For a normalized rectangle, the result is correct only when the angle is 0 or 180 degrees, or the frame is square.
+     * Else use getOuterRectInFrame().
      * @return [minx, miny, maxx, maxy]
      */
     std::array<float, 4> getOuterRect() const {
@@ -126,7 +130,23 @@ struct RotatedRect {
     }
 
     /**
+     * Returns the outer non-rotated rectangle in a frame of the given size.
+     * A normalized rectangle is rotated in pixels (as denormalize() does) and the result is normalized again.
+     * getOuterRect() rotates the normalized values, which is not correct for rotated rectangles in non-square frames.
+     * @param width Frame width in pixels
+     * @param height Frame height in pixels
+     * @return [minx, miny, maxx, maxy], in the units of the rectangle
+     */
+    std::array<float, 4> getOuterRectInFrame(unsigned int width, unsigned int height) const {
+        if(!isNormalized()) return getOuterRect();
+        const auto [minx, miny, maxx, maxy] = denormalize(width, height).getOuterRect();
+        return {minx / width, miny / height, maxx / width, maxy / height};
+    }
+
+    /**
      * Returns the outer non-rotated rectangle in the COCO (xmin, ymin, width, height) format.
+     * @note For a normalized rectangle, the result is correct only when the angle is 0 or 180 degrees, or the frame is square.
+     * Else use getOuterRectInFrame().
      * @return (top-left point, size)
      */
     std::tuple<dai::Point2f, dai::Size2f> getOuterXYWH() const {
@@ -136,6 +156,8 @@ struct RotatedRect {
 
     /**
      * Returns the outer non-rotated rectangle in the YOLO (xcenter, ycenter, width, height) format.
+     * @note For a normalized rectangle, the result is correct only when the angle is 0 or 180 degrees, or the frame is square.
+     * Else use getOuterRectInFrame().
      * @return (center point, size)
      */
     std::tuple<dai::Point2f, dai::Size2f> getOuterCXCYWH() const {
@@ -144,6 +166,6 @@ struct RotatedRect {
     }
 };
 
-DEPTHAI_SERIALIZE_EXT(RotatedRect, center, size, angle);
+DEPTHAI_SERIALIZE_EXT_DECL(RotatedRect, center, size, angle);
 
 }  // namespace dai

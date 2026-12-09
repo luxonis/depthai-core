@@ -13,8 +13,7 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
     using namespace dai;
     using DCC = dai::DynamicCalibrationControl;
 
-    // Owning message FIRST
-    auto cls = py::class_<DCC, Buffer, std::shared_ptr<DCC>>(m, "DynamicCalibrationControl");
+    auto cls = py::class_<DCC, Py<DCC>, Buffer, py::smart_holder>(m, "DynamicCalibrationControl");
     auto cmds = py::class_<DCC::Commands>(cls, "Commands");
 
     py::enum_<DCC::PerformanceMode>(cls, "PerformanceMode")
@@ -26,7 +25,6 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
         .value("RELAXED_COVERAGE", DCC::PerformanceMode::RELAXED_COVERAGE)
         .export_values();
 
-    // Aliases for readability
     using Calibrate = DCC::Commands::Calibrate;
     using CalibrationQuality = DCC::Commands::CalibrationQuality;
     using StartCalibration = DCC::Commands::StartCalibration;
@@ -35,19 +33,19 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
     using ApplyCalibration = DCC::Commands::ApplyCalibration;
     using ResetData = DCC::Commands::ResetData;
     using SetPerformanceMode = DCC::Commands::SetPerformanceMode;
-    using ComputeCalibrationMetrics = DCC::Commands::ComputeCalibrationMetrics;
+    using ComputeCalibrationMetrics = dai::DynamicCalibrationControl::Commands::ComputeCalibrationMetrics;
 
-    // ---- Commands nested inside DynamicCalibrationControl ----
     py::class_<Calibrate, std::shared_ptr<Calibrate>>(cmds, "Calibrate")
         .def(py::init<bool, bool>(), py::arg("force") = false, py::arg("keepCameraCenters") = true)
         .def_readwrite("force", &Calibrate::force)
         .def_readwrite("keepCameraCenters", &Calibrate::keepCameraCenters);
 
     py::class_<ComputeCalibrationMetrics, std::shared_ptr<ComputeCalibrationMetrics>>(cmds, "ComputeCalibrationMetrics")
+        .def(py::init<>())
         .def(py::init<dai::CalibrationHandler&>(), py::arg("calibration"))
         .def_readwrite("calibration", &ComputeCalibrationMetrics::calibration);
 
-    py::class_<CalibrationQuality, std::shared_ptr<CalibrationQuality>>(cmds, "CalibrationQuality")
+    py::class_<CalibrationQuality, py::smart_holder>(cmds, "CalibrationQuality")
         .def(py::init<bool>(), py::arg("force") = false)
         .def_readwrite("force", &CalibrationQuality::force);
 
@@ -73,7 +71,6 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
         .def(py::init<dai::DynamicCalibrationControl::PerformanceMode>(), py::arg("performanceMode"))
         .def_readwrite("performanceMode", &SetPerformanceMode::performanceMode);
 
-    // ---- Constructors on the owner type (for variant dispatch) ----
     cls.def(py::init<>())
         .def(py::init<const Calibrate&>())
         .def(py::init<const CalibrationQuality&>())
@@ -83,7 +80,6 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
         .def(py::init<const ApplyCalibration&>())
         .def(py::init<const ResetData&>())
         .def(py::init<const SetPerformanceMode&>());
-    // Pythonic names + docstrings; defaults match C++.
     // clang-format off
     cls.def_static(
            "calibrate",
@@ -132,7 +128,6 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
            py::arg("mode") = dai::DynamicCalibrationControl::PerformanceMode::DEFAULT,
            "Create a DynamicCalibrationControl with a SetPerformanceMode command.");
     // clang-format on
-    // Call remaining stack
     auto* callstack = static_cast<Callstack*>(pCallstack);
     auto cb = callstack->top();
     callstack->pop();

@@ -7,11 +7,11 @@ on:
         description: 'run identifier'
         required: false
       reservation_name:
-          description: 'Reservation name - usually usually unique identifier of root CI run'
+          description: 'Reservation name - usually unique identifier of root CI run. Used only on attempt 1, a re-run reserves under its own run'
           required: false
           type: string
       hold_reservation:
-        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use'
+        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use. Only on attempt 1, a re-run frees the testbed'
         required: false
         type: boolean
       depthai:
@@ -36,7 +36,7 @@ on:
 jobs:
   id:
     name: Workflow ID Provider
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'workflow_dispatch'
     steps:
       - name: echo distinct ID ${{ github.event.inputs.distinct_id }}
@@ -48,13 +48,32 @@ jobs:
     outputs:
         tag: ${{ steps.build_and_push.outputs.tag }}
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
 
     - name: Checkout source code from tag
-      uses: actions/checkout@v3
+      uses: actions/checkout@v7
       with:
             ref: ${{ github.event.inputs.depthai }}
             path: depthai-core
+
+    - name: Download the RVC4 firmware package of that commit
+      run: |
+        pin=$(sed -n 's/^set(DEPTHAI_DEVICE_RVC4_VERSION "\([^"]*\)".*/\1/p' depthai-core/cmake/Depthai/DepthaiDeviceRVC4Config.cmake)
+        if [ -z "$pin" ]; then
+          version=$(ci/device-rvc4-fwp-ak.sh version depthai-core)
+          # The ref is a branch: its newest commit can still be in the publish workflow
+          for attempt in $(seq 24); do
+            status=0
+            ci/device-rvc4-fwp-ak.sh download "$version" rvc4 depthai-core/rvc4-fwp || status=$?
+            [ "$status" = 2 ] || break
+            echo "No RVC4 firmware package $version on Artifact Keeper yet (attempt $attempt of 24)"
+            [ "$attempt" = 24 ] || sleep 300
+          done
+          if [ "$status" = 2 ]; then
+            echo "::error::No RVC4 firmware package $version on Artifact Keeper. The workflow 'RVC4 firmware package publish' makes it for each push to develop, main and release branches. For another commit, start that workflow on it."
+          fi
+          exit "$status"
+        fi
 
     - name: Build and push
       id: build_and_push
@@ -87,19 +106,19 @@ jobs:
       runs-on: ['self-hosted', 'testbed-runner']
 
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Configure, Build and Test
         run: |
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
-          if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
+          if [[ -n "${{ github.event.inputs.reservation_name }}" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
             RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
           else
             export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-depthai-bom"
             RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
           fi
 
-          if [[ "${{ github.event.inputs.hold_reservation }}" == 'true' ]]; then
+          if [[ "${{ github.event.inputs.hold_reservation }}" == 'true' && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
             HOLD_RESERVATION="--hold-reservation"
           fi
 

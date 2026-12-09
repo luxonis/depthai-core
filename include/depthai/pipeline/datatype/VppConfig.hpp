@@ -21,7 +21,6 @@ class VppConfig : public Buffer {
         float confidenceThreshold = 0.5;
         int morphologyIterations = 5;
         bool useMorphology = true;
-        // Getters and setters with docstrings
         /**
          * @brief Check if injection is enabled
          * False: all possible pixels will be used.
@@ -120,7 +119,7 @@ class VppConfig : public Buffer {
         }
 
         // clang-format off
-        DEPTHAI_SERIALIZE(
+        DEPTHAI_SERIALIZE_DECL(
 	    InjectionParameters,
 	    useInjection,
 	    kernelSize,
@@ -143,7 +142,6 @@ class VppConfig : public Buffer {
     VppConfig() = default;
     virtual ~VppConfig();
 
-    // Getters and setters with docstrings
     /**
      * @brief Get blending factor between 0 and 1
      * @return Current blending value
@@ -273,12 +271,9 @@ class VppConfig : public Buffer {
         maxFPS = value;
     }
 
-    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override {
-        metadata = utility::serialize(*this);
-        datatype = DatatypeEnum::VppConfig;
-    };
+    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 
-    DEPTHAI_SERIALIZE(VppConfig, blending, distanceGamma, maxPatchSize, patchColoringType, uniformPatch, injectionParameters, maxNumThreads, maxFPS);
+    DEPTHAI_SERIALIZE_DECL(VppConfig, blending, distanceGamma, maxPatchSize, patchColoringType, uniformPatch, injectionParameters, maxNumThreads, maxFPS);
 };
 
 }  // namespace dai

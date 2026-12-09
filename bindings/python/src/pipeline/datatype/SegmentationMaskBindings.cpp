@@ -3,11 +3,9 @@
 
 #include "DatatypeBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "ndarray_converter.h"
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -39,22 +37,13 @@ py::array_t<std::uint8_t> toNumpyMask(const dai::SegmentationMask& mask, const s
 void bind_segmentationmask(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<SegmentationMask, Py<SegmentationMask>, Buffer, ProtoSerializable, Transformable, std::shared_ptr<SegmentationMask>> segmentationMask(
+    py::class_<SegmentationMask, Py<SegmentationMask>, Buffer, ProtoSerializable, Transformable, py::smart_holder> segmentationMask(
         m, "SegmentationMask", DOC(dai, SegmentationMask));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-
-    // Actual bindings
-    /////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     segmentationMask.def(py::init<>())
         .def(py::init<const std::vector<std::uint8_t>&, size_t, size_t>(),
@@ -62,6 +51,21 @@ void bind_segmentationmask(pybind11::module& m, void* pCallstack) {
              py::arg("width"),
              py::arg("height"),
              DOC(dai, SegmentationMask, SegmentationMask))
+        .def("setSize", &dai::SegmentationMask::setSize, py::arg("width"), py::arg("height"), DOC(dai, SegmentationMask, setSize))
+        .def(
+            "prepareMask",
+            [](py::object self, size_t width, size_t height) {
+                auto& mask = self.cast<SegmentationMask&>();
+                if(mask.data.use_count() > 1) {
+                    const auto previous = mask.getData();
+                    mask.setData(std::vector<std::uint8_t>(previous.begin(), previous.end()));
+                }
+                mask.prepareMask(width, height);
+                return self.attr("getData")();
+            },
+            py::arg("width"),
+            py::arg("height"),
+            DOC(dai, SegmentationMask, prepareMask))
         .def("__repr__", &SegmentationMask::str)
         .def("getWidth", &SegmentationMask::getWidth, DOC(dai, SegmentationMask, getWidth))
         .def("getHeight", &SegmentationMask::getHeight, DOC(dai, SegmentationMask, getHeight))
@@ -77,16 +81,28 @@ void bind_segmentationmask(pybind11::module& m, void* pCallstack) {
                     }
                     converted.push_back(static_cast<std::uint8_t>(value));
                 }
+                if(self.data.use_count() > 1) {
+                    const auto previous = self.getData();
+                    self.setData(std::vector<std::uint8_t>(previous.begin(), previous.end()));
+                }
                 self.setMask(converted, width, height);
             },
             py::arg("mask"),
             py::arg("width"),
             py::arg("height"),
             DOC(dai, SegmentationMask, setMask))
-        .def("setMask",
-             static_cast<void (SegmentationMask::*)(dai::ImgFrame&)>(&SegmentationMask::setMask),
-             py::arg("frame"),
-             DOC(dai, SegmentationMask, setMask, 2))
+        .def(
+            "setMask",
+            [](SegmentationMask& self, ImgFrame& frame) {
+                if(self.data.use_count() > 1) {
+                    const auto previous = self.getData();
+                    self.setData(std::vector<std::uint8_t>(previous.begin(), previous.end()));
+                }
+                self.setMask(frame);
+                self.setSize(frame.getWidth(), frame.getHeight());
+            },
+            py::arg("frame"),
+            DOC(dai, SegmentationMask, setMask, 2))
         .def(
             "getMaskData", [](SegmentationMask& self) { return toNumpyMask(self, self.getMaskData()); }, DOC(dai, SegmentationMask, getMaskData))
         .def("getFrame", &SegmentationMask::getFrame, DOC(dai, SegmentationMask, getFrame))

@@ -29,6 +29,7 @@
 #include "depthai/pipeline/node/BenchmarkOut.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
+#include "depthai/pipeline/node/ToF.hpp"
 #include "pipeline/Pipeline.hpp"
 #include "utility/Logging.hpp"
 
@@ -48,15 +49,34 @@ constexpr auto POWER_SUPPLY_IR_RAMP_INTERVAL = std::chrono::milliseconds(100);
 constexpr auto POWER_SUPPLY_POLL_INTERVAL = std::chrono::milliseconds(100);
 constexpr auto BANDWIDTH_RECONNECT_TIMEOUT = std::chrono::seconds(10);
 constexpr auto BANDWIDTH_RECONNECT_POLL_INTERVAL = std::chrono::milliseconds(100);
+constexpr auto STOP_POLL_INTERVAL = std::chrono::milliseconds(100);
+
+struct HealthCheckStopRequested {};  // Not a std::exception on purpose: the step handlers would report it as a failed check
+
+void throwIfStopRequested(const std::function<bool()>& shouldStop) {
+    if(shouldStop && shouldStop()) {
+        throw HealthCheckStopRequested{};
+    }
+}
 
 template <typename T>
-std::shared_ptr<T> getUntil(const std::shared_ptr<MessageQueue>& queue, std::chrono::steady_clock::time_point deadline, bool& timedOut) {
-    const auto now = std::chrono::steady_clock::now();
-    if(deadline <= now) {
-        timedOut = true;
-        return nullptr;
+std::shared_ptr<T> getUntil(const std::shared_ptr<MessageQueue>& queue,
+                            std::chrono::steady_clock::time_point deadline,
+                            bool& timedOut,
+                            const std::function<bool()>& shouldStop) {
+    while(true) {
+        throwIfStopRequested(shouldStop);
+        const auto now = std::chrono::steady_clock::now();
+        if(deadline <= now) {
+            timedOut = true;
+            return nullptr;
+        }
+        const auto wait = std::min(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now), STOP_POLL_INTERVAL);
+        auto message = queue->get<T>(wait, timedOut);
+        if(!timedOut) {
+            return message;
+        }
     }
-    return queue->get<T>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now), timedOut);
 }
 
 std::string socketToString(CameraBoardSocket socket) {
@@ -200,8 +220,9 @@ struct IrPowerGuard {
     }
 };
 
-bool rampIrIntensity(const std::function<bool(float)>& setIntensityFunction, IrPowerGuard& guard) {
+bool rampIrIntensity(const std::function<bool(float)>& setIntensityFunction, IrPowerGuard& guard, const std::function<bool()>& shouldStop) {
     for(std::uint32_t step = 1; step <= POWER_SUPPLY_IR_RAMP_STEPS; ++step) {
+        throwIfStopRequested(shouldStop);
         const float intensity = MAX_POWER_IR_INTENSITY * static_cast<float>(step) / static_cast<float>(POWER_SUPPLY_IR_RAMP_STEPS);
         if(!setIntensityFunction(intensity)) {
             return false;
@@ -215,7 +236,7 @@ bool rampIrIntensity(const std::function<bool(float)>& setIntensityFunction, IrP
     return true;
 }
 
-void enablePowerSupplyLoad(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, IrPowerGuard& guard) {
+void enablePowerSupplyLoad(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, IrPowerGuard& guard, const std::function<bool()>& shouldStop) {
     try {
         const auto irDrivers = device->getIrDrivers();
         if(irDrivers.empty()) {
@@ -227,13 +248,13 @@ void enablePowerSupplyLoad(const std::shared_ptr<Device>& device, HealthCheckMet
         bool laserEnabled = false;
         bool floodEnabled = false;
         try {
-            laserEnabled = rampIrIntensity([&](float intensity) { return device->setIrLaserDotProjectorIntensity(intensity); }, guard);
+            laserEnabled = rampIrIntensity([&](float intensity) { return device->setIrLaserDotProjectorIntensity(intensity); }, guard, shouldStop);
         } catch(const std::exception& ex) {
             metrics.issues.emplace_back(
                 HealthCheckIssueType::Warning, HealthCheckIssueStage::PowerSupply, std::string("Failed to enable IR laser dot projector: ") + ex.what());
         }
         try {
-            floodEnabled = rampIrIntensity([&](float intensity) { return device->setIrFloodLightIntensity(intensity); }, guard);
+            floodEnabled = rampIrIntensity([&](float intensity) { return device->setIrFloodLightIntensity(intensity); }, guard, shouldStop);
         } catch(const std::exception& ex) {
             metrics.issues.emplace_back(
                 HealthCheckIssueType::Warning, HealthCheckIssueStage::PowerSupply, std::string("Failed to enable IR flood light: ") + ex.what());
@@ -250,7 +271,10 @@ void enablePowerSupplyLoad(const std::shared_ptr<Device>& device, HealthCheckMet
     }
 }
 
-bool waitForPowerSupplyLoad(const std::shared_ptr<Device>& device, std::chrono::steady_clock::time_point deadline, HealthCheckMetrics& metrics) {
+bool waitForPowerSupplyLoad(const std::shared_ptr<Device>& device,
+                            std::chrono::steady_clock::time_point deadline,
+                            HealthCheckMetrics& metrics,
+                            const std::function<bool()>& shouldStop) {
     const auto isDeviceAvailable = [&]() {
         try {
             if(device->hasCrashed()) {
@@ -270,6 +294,7 @@ bool waitForPowerSupplyLoad(const std::shared_ptr<Device>& device, std::chrono::
     };
 
     while(std::chrono::steady_clock::now() < deadline) {
+        throwIfStopRequested(shouldStop);
         if(!isDeviceAvailable()) {
             return false;
         }
@@ -426,8 +451,10 @@ bool verifyImuCalibrationMetadata(const std::string& imuName, const std::optiona
 void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                            const HealthCheckConfig& config,
                            const std::vector<CameraBoardSocket>& connectedCameras,
+                           const std::vector<CameraBoardSocket>& tofSockets,
                            const std::string& imuName,
-                           HealthCheckMetrics& metrics) {
+                           HealthCheckMetrics& metrics,
+                           const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
     std::vector<std::pair<CameraBoardSocket, std::shared_ptr<MessageQueue>>> cameraQueues;
     std::shared_ptr<MessageQueue> imuQueue;
@@ -435,11 +462,14 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
     const bool shouldCreateCameraStreams = (config.verifyCameraFunctionality && metrics.cameraFunctionality == HealthCheckResult::NOT_RUN)
                                            || (config.verifyPowerSupply && metrics.powerSupplyFunctionality == HealthCheckResult::NOT_RUN);
 
-    // Prepare camera streams for camera verification and power-supply load
     if(shouldCreateCameraStreams) {
         for(auto socket : connectedCameras) {
-            auto camera = pipeline.create<node::Camera>()->build(socket);
-            auto* output = camera->requestFullResolutionOutput();
+            Node::Output* output = nullptr;
+            if(std::find(tofSockets.begin(), tofSockets.end(), socket) != tofSockets.end()) {
+                output = &pipeline.create<node::ToF>()->build(socket)->tofBase->depth;
+            } else {
+                output = pipeline.create<node::Camera>()->build(socket)->requestFullResolutionOutput();
+            }
             if(output == nullptr) {
                 if(config.verifyCameraFunctionality && metrics.cameraFunctionality == HealthCheckResult::NOT_RUN) {
                     metrics.cameraFunctionality = HealthCheckResult::FAIL;
@@ -459,7 +489,6 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
         }
     }
 
-    // Prepare IMU verification
     if(config.verifyImuFunctionality && !imuName.empty()) {
         auto imu = pipeline.create<node::IMU>();
         imu->enableIMUSensor(IMUSensor::ACCELEROMETER_RAW, IMU_REPORT_RATE);
@@ -469,7 +498,6 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
         imuQueue = imu->out.createOutputQueue(10, false);
     }
 
-    // Prepare power supply verification
     if(config.verifyPowerSupply && metrics.powerSupplyFunctionality == HealthCheckResult::NOT_RUN && cameraQueues.empty()) {
         metrics.powerSupplyFunctionality = HealthCheckResult::FAIL;
         metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::PowerSupply, "No camera streams were created for power supply load.");
@@ -479,12 +507,11 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
     try {
         pipeline.start();
 
-        // Verify camera streaming and keep the same streams active for power-supply validation
         if(!cameraQueues.empty() && shouldCreateCameraStreams) {
             bool allCamerasStreaming = true;
             for(auto& socketAndQueue : cameraQueues) {
                 bool timedOut = false;
-                auto frame = getUntil<ImgFrame>(socketAndQueue.second, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut);
+                auto frame = getUntil<ImgFrame>(socketAndQueue.second, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut, shouldStop);
                 if(timedOut || frame == nullptr || frame->getData().empty()) {
                     allCamerasStreaming = false;
                     if(config.verifyCameraFunctionality && metrics.cameraFunctionality == HealthCheckResult::NOT_RUN) {
@@ -506,10 +533,9 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
             }
         }
 
-        // Verify IMU
         if(imuQueue) {
             bool timedOut = false;
-            auto imuData = getUntil<IMUData>(imuQueue, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut);
+            auto imuData = getUntil<IMUData>(imuQueue, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut, shouldStop);
             if(timedOut || imuData == nullptr || imuData->packets.empty()) {
                 metrics.imuFunctionality = HealthCheckResult::FAIL;
                 metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::ImuFunctionality, "IMU did not stream packets.");
@@ -518,10 +544,9 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
             }
         }
 
-        // Verify power supply
         if(config.verifyPowerSupply && metrics.powerSupplyFunctionality == HealthCheckResult::NOT_RUN) {
-            enablePowerSupplyLoad(device, metrics, irGuard);
-            bool sufficientPower = waitForPowerSupplyLoad(device, std::chrono::steady_clock::now() + config.powerSupplyCheckDuration, metrics);
+            enablePowerSupplyLoad(device, metrics, irGuard, shouldStop);
+            bool sufficientPower = waitForPowerSupplyLoad(device, std::chrono::steady_clock::now() + config.powerSupplyCheckDuration, metrics, shouldStop);
             if(!sufficientPower) {
                 metrics.powerSupplyFunctionality = HealthCheckResult::FAIL;
             }
@@ -561,7 +586,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
     }
 }
 
-void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics) {
+void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
 
     auto benchmarkOut = pipeline.create<node::BenchmarkOut>();
@@ -587,7 +612,7 @@ void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics&
         bandwidthInputQueue->send(frame);
 
         bool timedOut = false;
-        auto report = getUntil<BenchmarkReport>(bandwidthReportQueue, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut);
+        auto report = getUntil<BenchmarkReport>(bandwidthReportQueue, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut, shouldStop);
         if(timedOut || report == nullptr || report->fps <= 0.0f) {
             metrics.bandwidthMbps = 0.0f;
             metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::Bandwidth, "Timed out waiting for bandwidth benchmark report.");
@@ -606,18 +631,14 @@ void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics&
     }
 }
 
-HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const HealthCheckConfig& config) {
-    HealthCheckMetrics metrics;
-
-    // Create a device object for a health check, check its availability
+HealthCheckMetrics runChecks(const DeviceInfo& devInfo, const HealthCheckConfig& config, const std::function<bool()>& shouldStop, HealthCheckMetrics& metrics) {
     logger::info("Health check: Connecting to device and checking availability");
     std::shared_ptr<Device> device;
     try {
         device = std::make_shared<Device>(devInfo);
     } catch(const std::exception& ex) {
         const std::string errorMessage = ex.what();
-        // devInfo can have stale/unresolved values in some cases and does not necessarily contain the correct state values - parse error message
-        metrics.deviceInUse =
+        metrics.deviceInUse =  // devInfo can hold stale state values, so parse the error message
             errorMessage.find("X_LINK_DEVICE_ALREADY_IN_USE") != std::string::npos || errorMessage.find("Device is already used") != std::string::npos;
         metrics.missingUdevRules = errorMessage.find("X_LINK_INSUFFICIENT_PERMISSIONS") != std::string::npos;
         metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::Connection, errorMessage);
@@ -626,7 +647,6 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         return metrics;
     }
 
-    // Perform basic device info check
     metrics.deviceInUse = device->getDeviceInfo().status == X_LINK_DEVICE_ALREADY_IN_USE;
     metrics.deviceInSetupMode = device->getDeviceInfo().state == X_LINK_GATE_SETUP;
     metrics.missingUdevRules = device->getDeviceInfo().status == X_LINK_INSUFFICIENT_PERMISSIONS;
@@ -635,7 +655,7 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         return metrics;
     }
 
-    // USB speed and generation check
+    throwIfStopRequested(shouldStop);
     if(config.checkUsbGeneration) {
         logger::info("Health check: Checking USB generation");
         if(device->getDeviceInfo().protocol == X_LINK_TCP_IP || device->getDeviceInfo().protocol == X_LINK_TCP_IP_OR_LOCAL_SHDMEM
@@ -650,7 +670,7 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         }
     }
 
-    // Read the calibration
+    throwIfStopRequested(shouldStop);
     std::optional<CalibrationHandler> calibration;
     if(config.verifyCameraCalibration || config.verifyImuCalibration) {
         logger::info("Health check: Reading calibration");
@@ -672,13 +692,15 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         }
     }
 
-    // Query cameras for camera verification and power-supply load
+    throwIfStopRequested(shouldStop);
     std::vector<CameraBoardSocket> connectedCameras;
+    std::vector<CameraBoardSocket> tofSockets;
     std::vector<StereoPair> deviceStereoPairs;
     if(config.verifyCameraFunctionality || config.verifyCameraCalibration || config.verifyPowerSupply) {
         logger::info("Health check: Querying connected cameras");
         try {
             connectedCameras = device->getConnectedCameras();
+            tofSockets = device->getConnectedCameras(CameraSensorType::TOF);
             if(connectedCameras.empty()) {
                 if(config.verifyCameraFunctionality) {
                     metrics.cameraFunctionality = HealthCheckResult::FAIL;
@@ -702,7 +724,6 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         }
     }
 
-    // Verify camera calibration metadata
     if(config.verifyCameraCalibration) {
         logger::info("Health check: Verifying camera calibration");
         try {
@@ -718,7 +739,7 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         }
     }
 
-    // Verify IMU functionality and calibration metadata
+    throwIfStopRequested(shouldStop);
     std::string imuName;
     if(config.verifyImuFunctionality || config.verifyImuCalibration) {
         logger::info("Health check: Verifying IMU");
@@ -740,12 +761,13 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         }
     }
 
+    throwIfStopRequested(shouldStop);
     if(config.verifyCameraFunctionality || config.verifyImuFunctionality || config.verifyPowerSupply) {
         logger::info("Health check: Running diagnostic pipeline");
-        runDiagnosticPipeline(device, config, connectedCameras, imuName, metrics);
+        runDiagnosticPipeline(device, config, connectedCameras, tofSockets, imuName, metrics, shouldStop);
     }
 
-    // Measure the bandwidth
+    throwIfStopRequested(shouldStop);
     if(config.measureBandwidth) {
         logger::info("Health check: Measuring bandwidth");
         device.reset();
@@ -753,6 +775,7 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
         std::string lastErrorMessage;
         auto deadline = std::chrono::steady_clock::now() + BANDWIDTH_RECONNECT_TIMEOUT;
         while(std::chrono::steady_clock::now() < deadline) {
+            throwIfStopRequested(shouldStop);
             try {
                 device = std::make_shared<Device>(devInfo);
                 break;
@@ -767,9 +790,20 @@ HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const Healt
             metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::Bandwidth, lastErrorMessage);
             return metrics;
         }
-        measureBandwidth(device, metrics);
+        throwIfStopRequested(shouldStop);
+        measureBandwidth(device, metrics, shouldStop);
     }
 
+    return metrics;
+}
+
+HealthCheckMetrics DeviceHealthCheck::run(const DeviceInfo& devInfo, const HealthCheckConfig& config, const std::function<bool()>& shouldStop) {
+    HealthCheckMetrics metrics;
+    try {
+        return runChecks(devInfo, config, shouldStop, metrics);
+    } catch(const HealthCheckStopRequested&) {
+        logger::info("Health check: Stopped on request, the remaining checks did not run");
+    }
     return metrics;
 }
 

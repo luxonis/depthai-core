@@ -1,7 +1,6 @@
 // IWYU pragma: private, include "depthai/depthai.hpp"
 #pragma once
 
-// all the data types
 #include "datatype/ADatatype.hpp"
 #include "datatype/AprilTagConfig.hpp"
 #include "datatype/AprilTags.hpp"
@@ -41,8 +40,10 @@
 #include "datatype/Tracklets.hpp"
 #include "datatype/TransformData.hpp"
 #include "datatype/Transformable.hpp"
+#include "depthai/config/config.hpp"
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "datatype/DynamicCalibrationControl.hpp"
     #include "datatype/DynamicCalibrationResults.hpp"
 #endif
+#include "datatype/ImgDetectionsFilterConfig.hpp"
 #include "datatype/VppConfig.hpp"

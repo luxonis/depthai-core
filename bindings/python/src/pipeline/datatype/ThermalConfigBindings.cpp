@@ -1,33 +1,23 @@
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
-
-// #include "spdlog/spdlog.h"
 
 void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<ThermalConfig, Py<ThermalConfig>, Buffer, std::shared_ptr<ThermalConfig>> thermalConfig(m, "ThermalConfig", DOC(dai, ThermalConfig));
+    py::class_<ThermalConfig, Py<ThermalConfig>, Buffer, py::smart_holder> thermalConfig(m, "ThermalConfig", DOC(dai, ThermalConfig));
     py::class_<ThermalConfig::ThermalImageParams> thermalImageParams(m, "ThermalImageParams", DOC(dai, ThermalConfig, ThermalImageParams));
     py::class_<ThermalConfig::ThermalFFCParams> thermalFFCParams(m, "ThermalFFCParams", DOC(dai, ThermalConfig, ThermalFFCParams));
     py::class_<ThermalConfig::ThermalAmbientParams> thermalAmbientParams(m, "ThermalAmbientParams", DOC(dai, ThermalConfig, ThermalAmbientParams));
 
     py::enum_<ThermalConfig::ThermalGainMode> thermalGainMode(m, "ThermalGainMode", DOC(dai, ThermalConfig, ThermalGainMode));
+    py::enum_<ThermalConfig::ThermalImageOrientation> thermalOrientation(m, "ThermalImageOrientation", DOC(dai, ThermalConfig, ThermalImageOrientation));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     thermalAmbientParams.def(py::init<>())
         .def_readwrite("distance", &ThermalConfig::ThermalAmbientParams::distance, DOC(dai, ThermalConfig, ThermalAmbientParams, distance))
@@ -78,7 +68,11 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     thermalGainMode.value("LOW", ThermalConfig::ThermalGainMode::LOW, DOC(dai, ThermalConfig, ThermalGainMode, LOW))
         .value("HIGH", ThermalConfig::ThermalGainMode::HIGH, DOC(dai, ThermalConfig, ThermalGainMode, HIGH));
 
-    // ThermalConfig bindings
+    thermalOrientation.value("Normal", ThermalConfig::Normal)
+        .value("Mirror", ThermalConfig::Mirror)
+        .value("Flip", ThermalConfig::Flip)
+        .value("MirrorFlip", ThermalConfig::MirrorFlip);
+
     thermalConfig.def(py::init<>())
         .def("__repr__", &ThermalConfig::str)
         .def_readwrite("ambientParams", &ThermalConfig::ambientParams, DOC(dai, ThermalConfig, ambientParams))

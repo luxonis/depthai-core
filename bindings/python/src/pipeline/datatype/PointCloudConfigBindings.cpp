@@ -3,47 +3,26 @@
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // py::class_<RawPointCloudConfig, RawBuffer, std::shared_ptr<RawPointCloudConfig>> rawConfig(m, "RawPointCloudConfig", DOC(dai, RawPointCloudConfig));
-    py::class_<PointCloudConfig, Py<PointCloudConfig>, Buffer, std::shared_ptr<PointCloudConfig>> config(m, "PointCloudConfig", DOC(dai, PointCloudConfig));
+    py::class_<PointCloudConfig, Py<PointCloudConfig>, Buffer, py::smart_holder> config(m, "PointCloudConfig", DOC(dai, PointCloudConfig));
 
     py::enum_<PointCloudConfig::CoordinateSystemType>(config, "CoordinateSystemType")
         .value("DEFAULT", PointCloudConfig::CoordinateSystemType::DEFAULT)
         .value("CAMERA_SOCKET", PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET)
         .value("HOUSING", PointCloudConfig::CoordinateSystemType::HOUSING);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // // Metadata / raw
-    // rawConfig
-    //     .def(py::init<>())
-    //     .def_readwrite("sparse", &RawPointCloudConfig::sparse, DOC(dai, RawPointCloudConfig, sparse))
-    //     .def_readwrite("transformationMatrix", &RawPointCloudConfig::transformationMatrix, DOC(dai, RawPointCloudConfig, transformationMatrix))
-    //     ;
-
-    // Message
     config.def(py::init<>())
         .def("__repr__", &PointCloudConfig::str)
         .def("getOrganized", &PointCloudConfig::getOrganized, DOC(dai, PointCloudConfig, getOrganized))
@@ -67,9 +46,20 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
              py::overload_cast<HousingCoordinateSystem>(&PointCloudConfig::setTargetCoordinateSystem),
              py::arg("housingCS"),
              DOC(dai, PointCloudConfig, setTargetCoordinateSystem, 2))
+        .def("setTargetCoordinateSystem",
+             py::overload_cast<const std::string&, CameraBoardSocket>(&PointCloudConfig::setTargetCoordinateSystem),
+             py::arg("targetDeviceId"),
+             py::arg("targetCamera"),
+             DOC(dai, PointCloudConfig, setTargetCoordinateSystem, 3))
+        .def("setTargetCoordinateSystem",
+             py::overload_cast<const std::string&, HousingCoordinateSystem>(&PointCloudConfig::setTargetCoordinateSystem),
+             py::arg("targetDeviceId"),
+             py::arg("housingCS"),
+             DOC(dai, PointCloudConfig, setTargetCoordinateSystem, 4))
         .def("getCoordinateSystemType", &PointCloudConfig::getCoordinateSystemType, DOC(dai, PointCloudConfig, getCoordinateSystemType))
         .def("getTargetCameraSocket", &PointCloudConfig::getTargetCameraSocket, DOC(dai, PointCloudConfig, getTargetCameraSocket))
         .def("getTargetHousingCS", &PointCloudConfig::getTargetHousingCS, DOC(dai, PointCloudConfig, getTargetHousingCS))
+        .def("getTargetDeviceId", &PointCloudConfig::getTargetDeviceId, DOC(dai, PointCloudConfig, getTargetDeviceId))
         .def("getUseSpecTranslation", &PointCloudConfig::getUseSpecTranslation, DOC(dai, PointCloudConfig, getUseSpecTranslation))
         .def("setTargetCoordinateSystem",
              py::overload_cast<CameraBoardSocket, bool>(&PointCloudConfig::setTargetCoordinateSystem),
@@ -81,11 +71,10 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
              py::arg("housingCS"),
              py::arg("useSpecTranslation"),
              "**Deprecated:** Use setTargetCoordinateSystem(housingCS) instead.")
-        // Deprecated
         .def(
             "getSparse",
             [](const PointCloudConfig& cfg) {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "getSparse() is deprecated, use getOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "getSparse() is deprecated, use getOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return !cfg.getOrganized();
             },
@@ -93,12 +82,10 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .def(
             "setSparse",
             [](PointCloudConfig& cfg, bool sparse) -> PointCloudConfig& {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "setSparse() is deprecated, use setOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "setSparse() is deprecated, use setOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return cfg.setOrganized(!sparse);
             },
             py::arg("sparse"),
             "**Deprecated:** Use setOrganized() instead (sparse == !organized).");
-
-    // add aliases
 }

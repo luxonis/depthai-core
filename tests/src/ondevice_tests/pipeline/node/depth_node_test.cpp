@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <set>
 #include <utility>
 #include <variant>
 
@@ -28,17 +30,12 @@ struct DepthTestAccess {
                                                                     float targetFps,
                                                                     const std::vector<Depth::Algorithm>& supportedAlgorithms,
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {}) {
-        const auto selection = Depth::selectBackend(resolution, targetFps, supportedAlgorithms, modelFilter);
+        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter);
         return {selection.algorithm, selection.config};
     }
 
     static bool exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height) {
         return Depth::exceedsStereoDepthMaxResolution(width, height);
-    }
-
-    static std::vector<Depth::Algorithm> getSupportedAlgorithms(const Depth& depth, const std::shared_ptr<Device>& device) {
-        const auto models = device->getPlatform() == Platform::RVC4 ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
-        return depth.getSupportedAlgorithms(device, models);
     }
 };
 
@@ -146,6 +143,9 @@ StereoPair requireFirstStereoPairForTest(const std::shared_ptr<Device>& device) 
 void requireDepthAutoBackend(const node::Depth& depth, Platform platform, bool hasTofSensor) {
     if(platform == Platform::RVC4) {
         switch(depth.getResolvedAlgorithm()) {
+            case node::Depth::Algorithm::TOF:
+                requireDepthSingleBackendChild(depth, "ToF");
+                break;
             case node::Depth::Algorithm::NEURAL:
                 requireDepthSingleBackendChild(depth, "NeuralDepth");
                 break;
@@ -378,12 +378,22 @@ void requireUserAndDepthFrameSizes(const std::shared_ptr<Device>& device,
         if(resolved == node::Depth::Algorithm::NEURAL) {
             const auto [expectedW, expectedH] = node::NeuralDepth::getInputSize(std::get<DeviceModelZoo>(depth->getResolvedConfig()));
             requireDepthSingleBackendChild(*depth, "NeuralDepth");
+            REQUIRE(depth->hasRectifiedOutputs());
+            const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralDepth>(depth->getNodeMap().front());
+            REQUIRE(rectifiedBackend != nullptr);
+            REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+            REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
             REQUIRE((depthFrame->getWidth() != static_cast<int>(kUserStereoSensorResolution.first)
                      || depthFrame->getHeight() != static_cast<int>(kUserStereoSensorResolution.second)));
             REQUIRE(depthFrame->getWidth() == expectedW);
             REQUIRE(depthFrame->getHeight() == expectedH);
         } else if(resolved == node::Depth::Algorithm::NEURAL_ASSISTED_STEREO) {
             requireDepthSingleBackendChild(*depth, "NeuralAssistedStereo");
+            REQUIRE(depth->hasRectifiedOutputs());
+            const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralAssistedStereo>(depth->getNodeMap().front());
+            REQUIRE(rectifiedBackend != nullptr);
+            REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+            REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
             REQUIRE(depthFrame->getWidth() > 0);
             REQUIRE(depthFrame->getHeight() > 0);
         } else {
@@ -453,12 +463,91 @@ TEST_CASE("Depth: host-only pipeline cannot create node") {
     REQUIRE_THROWS_AS(pipeline.create<node::Depth>(), std::runtime_error);
 }
 
+TEST_CASE("Depth: available methods can be queried before creating a pipeline", "[available-methods]") {
+    const auto device = std::make_shared<Device>();
+    const bool hasStereoPair = !device->getStereoPairs().empty();
+    const bool isRvc4 = device->getPlatform() == Platform::RVC4;
+    const bool hasTof = deviceReportsTofSensor(device);
+    const auto models = isRvc4 && hasStereoPair ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
+    std::vector<node::Depth::Algorithm> expected;
+    if(hasStereoPair) {
+        expected.push_back(node::Depth::Algorithm::STEREO);
+    }
+    if(hasStereoPair && isRvc4 && device->isNeuralDepthSupported()) {
+        const std::vector<DeviceModelZoo> neuralModels = {
+            DeviceModelZoo::NEURAL_DEPTH_1248X780,
+            DeviceModelZoo::NEURAL_DEPTH_768X480,
+            DeviceModelZoo::NEURAL_DEPTH_576X360,
+            DeviceModelZoo::NEURAL_DEPTH_480X300,
+            DeviceModelZoo::NEURAL_DEPTH_384X240,
+            DeviceModelZoo::NEURAL_DEPTH_1056X660,
+            DeviceModelZoo::NEURAL_DEPTH_960X600,
+            DeviceModelZoo::NEURAL_DEPTH_864X540,
+            DeviceModelZoo::NEURAL_DEPTH_288X180,
+            DeviceModelZoo::NEURAL_DEPTH_192X120,
+        };
+        if(std::find_first_of(models.begin(), models.end(), neuralModels.begin(), neuralModels.end()) != models.end()) {
+            expected.push_back(node::Depth::Algorithm::NEURAL);
+        }
+        if(std::find(models.begin(), models.end(), DeviceModelZoo::NEURAL_DEPTH_NANO) != models.end()) {
+            expected.push_back(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+        }
+    }
+    if(deviceSupportsGpuStereo(device)) {
+        expected.push_back(node::Depth::Algorithm::GPU_STEREO);
+    }
+    if(hasTof) {
+        expected.push_back(node::Depth::Algorithm::TOF);
+    }
+    if(isRvc4 && hasStereoPair && hasTof && std::find(models.begin(), models.end(), DeviceModelZoo::NEURAL_DEPTH_MEDIUM) != models.end()
+       && std::find(models.begin(), models.end(), DeviceModelZoo::TOF_NEURAL_FUSION_672X804) != models.end()) {
+        expected.push_back(node::Depth::Algorithm::TOF_STEREO_FUSION);
+    }
+
+    REQUIRE(node::Depth::getSupportedAlgorithms(device) == expected);
+}
+
 TEST_CASE("Depth: depth/confidence outputs exist before pipeline.build") {
     Pipeline pipeline;
     (void)requireDefaultDevice(pipeline);
     auto depth = pipeline.create<node::Depth>();
     REQUIRE_NOTHROW((void)&depth->depth());
     REQUIRE_NOTHROW((void)&depth->confidence());
+}
+
+TEST_CASE("Depth: default algorithm query matches AUTO before creating a pipeline", "[default-algorithm]") {
+    const auto device = std::make_shared<Device>();
+    const auto supported = node::Depth::getSupportedAlgorithms(device);
+    if(device->getStereoPairs().empty() && !deviceReportsTofSensor(device)) {
+        REQUIRE_THROWS(node::Depth::getDefaultAlgorithm(device));
+        return;
+    }
+
+    const auto algorithm = node::Depth::getDefaultAlgorithm(device);
+    REQUIRE(algorithm != node::Depth::Algorithm::AUTO);
+    REQUIRE(std::find(supported.begin(), supported.end(), algorithm) != supported.end());
+
+    Pipeline pipeline(device);
+    auto depth = pipeline.create<node::Depth>();
+    (void)depth->depth();
+    REQUIRE(depth->getResolvedAlgorithm() == algorithm);
+}
+
+TEST_CASE("Depth: RVC4 ToF-only default query matches AUTO wiring", "[default-algorithm][tof-only]") {
+    const auto device = std::make_shared<Device>();
+    if(device->getPlatform() != Platform::RVC4 || !device->getStereoPairs().empty() || !deviceReportsTofSensor(device)) {
+        SKIP("Requires an RVC4 device with ToF and no stereo pair.");
+    }
+    REQUIRE(node::Depth::getSupportedAlgorithms(device) == std::vector{node::Depth::Algorithm::TOF});
+    const auto algorithm = node::Depth::getDefaultAlgorithm(device);
+    REQUIRE(algorithm == node::Depth::Algorithm::TOF);
+
+    Pipeline pipeline(device);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::AUTO);
+    REQUIRE_NOTHROW((void)depth->depth());
+    REQUIRE_NOTHROW((void)depth->confidence());
+    REQUIRE(depth->getResolvedAlgorithm() == algorithm);
+    requireDepthSingleBackendChild(*depth, "ToF");
 }
 
 TEST_CASE("Depth: build(algorithm) exposes algorithm via getRequestedAlgorithm") {
@@ -468,12 +557,107 @@ TEST_CASE("Depth: build(algorithm) exposes algorithm via getRequestedAlgorithm")
     REQUIRE(depth->getRequestedAlgorithm() == node::Depth::Algorithm::TOF);
 }
 
+TEST_CASE("Depth: selected stereo pair is used by every stereo backend", "[stereo-pair]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    const auto pairs = device->getStereoPairs();
+    if(pairs.empty()) {
+        SKIP("Requires a device with a stereo pair.");
+    }
+    auto supported = node::Depth::getSupportedAlgorithms(device);
+    supported.erase(std::remove(supported.begin(), supported.end(), node::Depth::Algorithm::TOF), supported.end());
+    if(device->getPlatform() != Platform::RVC2 || !deviceReportsTofSensor(device)) {
+        supported.push_back(node::Depth::Algorithm::AUTO);
+    }
+    const auto algorithm = GENERATE_COPY(Catch::Generators::from_range(supported));
+    // Exercise a non-default pair whenever the device offers more than one.
+    const auto pair = pairs.back();
+    const auto depth = pipeline.create<node::Depth>()->build(algorithm, 15.f, std::make_pair(640u, 400u));
+    depth->setStereoPair(pair);
+    REQUIRE_FALSE(depth->getResolvedStereoPair().has_value());
+    REQUIRE_NOTHROW((void)depth->depth());
+    const auto resolved = depth->getResolvedStereoPair();
+    REQUIRE(resolved.has_value());
+    REQUIRE(resolved->left == pair.left);
+    REQUIRE(resolved->right == pair.right);
+    REQUIRE(resolved->baseline == pair.baseline);
+    REQUIRE(resolved->isVertical == pair.isVertical);
+    std::set<CameraBoardSocket> cameraSockets;
+    for(const auto& node : pipeline.getAllNodes()) {
+        if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
+            cameraSockets.insert(camera->getBoardSocket());
+        }
+    }
+    REQUIRE(cameraSockets.count(pair.left) == 1);
+    REQUIRE(cameraSockets.count(pair.right) == 1);
+    if(algorithm != node::Depth::Algorithm::TOF_STEREO_FUSION) {
+        REQUIRE(cameraSockets.size() == 2);
+    }
+    REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
+    REQUIRE_THROWS_WITH(depth->setStereoPair(pairs.front()), Catch::Matchers::ContainsSubstring("before the graph is wired"));
+    REQUIRE_THROWS_WITH(depth->setStereoPair(std::nullopt), Catch::Matchers::ContainsSubstring("before the graph is wired"));
+}
+
+TEST_CASE("Depth: ToF ignores a requested stereo pair", "[stereo-pair]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    if(!deviceReportsTofSensor(device)) {
+        SKIP("Requires a connected ToF sensor.");
+    }
+    // Request a pair the device does not report, so the test fails if the ToF path validates the request.
+    const auto pairs = device->getStereoPairs();
+    const auto unreported =
+        pairs.empty() ? StereoPair{CameraBoardSocket::CAM_G, CameraBoardSocket::CAM_H} : StereoPair{pairs.front().right, pairs.front().left};
+    const auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::TOF);
+    depth->setStereoPair(unreported);
+    REQUIRE_NOTHROW((void)depth->depth());
+    REQUIRE(depth->getRequestedStereoPair().has_value());
+    REQUIRE_FALSE(depth->getResolvedStereoPair().has_value());
+}
+
+TEST_CASE("Depth: unreported stereo pair fails at wiring", "[stereo-pair]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    const auto pairs = device->getStereoPairs();
+    if(pairs.empty()) {
+        SKIP("Requires a device with a stereo pair.");
+    }
+    const auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::DEFAULT, 15.f);
+    depth->setStereoPair(StereoPair{pairs.front().right, pairs.front().left});
+    REQUIRE_THROWS_WITH((void)depth->depth(), Catch::Matchers::ContainsSubstring("not reported by Device::getStereoPairs()"));
+    REQUIRE_FALSE(depth->getResolvedStereoPair().has_value());
+}
+
+TEST_CASE("Depth: rectified outputs come from the selected stereo pair", "[stereo-pair]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    const auto pairs = device->getStereoPairs();
+    if(pairs.empty()) {
+        SKIP("Requires a device with a stereo pair.");
+    }
+    const auto pair = pairs.back();
+    const auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::DEFAULT, 15.f);
+    depth->setStereoPair(pair);
+    REQUIRE(depth->hasRectifiedOutputs());
+    REQUIRE(depth->getResolvedStereoPair()->left == pair.left);
+    REQUIRE(depth->getResolvedStereoPair()->right == pair.right);
+    std::set<CameraBoardSocket> cameraSockets;
+    for(const auto& n : pipeline.getAllNodes()) {
+        if(const auto camera = std::dynamic_pointer_cast<node::Camera>(n)) {
+            cameraSockets.insert(camera->getBoardSocket());
+        }
+    }
+    REQUIRE(cameraSockets == std::set<CameraBoardSocket>{pair.left, pair.right});
+    REQUIRE_NOTHROW((void)depth->rectifiedLeft());
+    REQUIRE_NOTHROW((void)depth->rectifiedRight());
+}
+
 TEST_CASE("Depth: AUTO selects backend by platform and sensors") {
     Pipeline pipeline;
     auto device = requireDefaultDevice(pipeline);
     const auto platform = device->getPlatform();
     const auto hasTofSensor = deviceReportsTofSensor(device);
-    if(platform != Platform::RVC2 || !hasTofSensor) {
+    if(!hasTofSensor) {
         (void)requireFirstStereoPairForTest(device);
     }
 
@@ -565,6 +749,11 @@ TEST_CASE("Depth: fusion validates existing camera FPS before adding a backend",
     depth->build(node::Depth::Algorithm::TOF_STEREO_FUSION, 15.f);
     REQUIRE_NOTHROW((void)depth->depth());
     requireDepthSingleBackendChild(*depth, "ToFStereoFusion");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<dai::beta::node::ToFStereoFusion>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->neuralDepth->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->neuralDepth->rectification->output2);
 }
 
 TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]") {
@@ -593,6 +782,11 @@ TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]")
     auto confidenceQueue = depth->confidence().createOutputQueue(4, false);
     REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::TOF_STEREO_FUSION);
     requireDepthSingleBackendChild(*depth, "ToFStereoFusion");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<dai::beta::node::ToFStereoFusion>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->neuralDepth->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->neuralDepth->rectification->output2);
     PipelineStopGuard guard(pipeline);
     pipeline.start();
     auto previousDepth = requireStreamFrame(depthQueue, kDepthFrameTimeout);
@@ -646,6 +840,10 @@ TEST_CASE("Depth: TOF confidence output maps to ToF confidence output") {
     REQUIRE(tof != nullptr);
     REQUIRE(&depth->confidence() == &tof->confidence);
     REQUIRE(&depth->confidence() != &tof->amplitude);
+    REQUIRE_FALSE(depth->hasRectifiedOutputs());
+    REQUIRE_THROWS_WITH(depth->rectifiedLeft(), Catch::Matchers::ContainsSubstring("unavailable for the TOF backend"));
+    REQUIRE_THROWS_WITH(depth->rectifiedRight(), Catch::Matchers::ContainsSubstring("unavailable for the TOF backend"));
+    REQUIRE(&depth->confidence() == &tof->confidence);
 }
 
 TEST_CASE("Depth: GPU_STEREO requires RVC4") {
@@ -734,6 +932,11 @@ TEST_CASE("Depth: explicit NEURAL wires NeuralDepth when device supports it") {
     auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL);
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
     requireDepthSingleBackendChild(*depth, "NeuralDepth");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralDepth>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
 TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejected off RVC4") {
@@ -760,6 +963,11 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO wires NeuralAssistedStereo on RVC4") {
     auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO);
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
     requireDepthSingleBackendChild(*depth, "NeuralAssistedStereo");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralAssistedStereo>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
 TEST_CASE("Depth: TOF algorithm wires ToF backend when ToF sensor present") {
@@ -794,6 +1002,13 @@ TEST_CASE("Depth: GPU_STEREO wires GPUStereo on RVC4 when build and device allow
     }
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
     requireDepthSingleBackendChild(*depth, "GPUStereo");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto backend = std::dynamic_pointer_cast<node::GPUStereo>(depth->getNodeMap().front());
+    REQUIRE(backend != nullptr);
+    REQUIRE(backend->rectification != nullptr);
+    auto& rectification = *backend->rectification;
+    REQUIRE(&depth->rectifiedLeft() == &rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectification->output2);
 }
 
 TEST_CASE("Depth: stereo cameras created after Depth still reuse pipeline cameras") {
@@ -880,7 +1095,7 @@ TEST_CASE("Depth: RVC4 AUTO selects neural model from size and fps") {
     (void)requireFirstStereoPairForTest(device);
 
     auto depth = pipeline.create<node::Depth>();
-    const auto supported = node::DepthTestAccess::getSupportedAlgorithms(*depth, device);
+    const auto supported = node::Depth::getSupportedAlgorithms(device);
     const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, supported, device->getSupportedDeviceModels());
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
     REQUIRE(std::get<DeviceModelZoo>(expected.second) == DeviceModelZoo::NEURAL_DEPTH_576X360);
@@ -890,6 +1105,11 @@ TEST_CASE("Depth: RVC4 AUTO selects neural model from size and fps") {
     REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::NEURAL);
     REQUIRE(std::get<DeviceModelZoo>(depth->getResolvedConfig()) == std::get<DeviceModelZoo>(expected.second));
     requireDepthSingleBackendChild(*depth, "NeuralDepth");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralDepth>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
 TEST_CASE("Depth: RVC4 AUTO uses requested output size from existing stereo cameras") {
@@ -915,12 +1135,39 @@ TEST_CASE("Depth: RVC4 AUTO uses requested output size from existing stereo came
     (void)rightQueue;
 
     auto depth = pipeline.create<node::Depth>();
-    const auto expected = node::DepthTestAccess::selectBackend(
-        std::make_pair(640u, 400u), 20.f, node::DepthTestAccess::getSupportedAlgorithms(*depth, device), device->getSupportedDeviceModels());
+    const auto expected =
+        node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 20.f, node::Depth::getSupportedAlgorithms(device), device->getSupportedDeviceModels());
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
 
     REQUIRE_NOTHROW((void)&depth->depth());
     REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::NEURAL);
     REQUIRE(std::get<DeviceModelZoo>(depth->getResolvedConfig()) == std::get<DeviceModelZoo>(expected.second));
     requireDepthSingleBackendChild(*depth, "NeuralDepth");
+    REQUIRE(depth->hasRectifiedOutputs());
+    const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralDepth>(depth->getNodeMap().front());
+    REQUIRE(rectifiedBackend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
+}
+
+TEST_CASE("Depth STEREO rectified access wires and streams the backend pair", "[Depth][RectifiedOutputs]") {
+    Pipeline pipeline;
+    auto device = requireDefaultDevice(pipeline);
+    (void)requireFirstStereoPairForTest(device);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, 5.f, std::make_pair(640U, 400U));
+    // The capability query is the first access and must resolve/wire the backend.
+    REQUIRE(depth->hasRectifiedOutputs());
+    REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::STEREO);
+    const auto backend = std::dynamic_pointer_cast<node::StereoDepth>(depth->getNodeMap().front());
+    REQUIRE(backend != nullptr);
+    REQUIRE(&depth->rectifiedLeft() == &backend->rectifiedLeft);
+    REQUIRE(&depth->rectifiedRight() == &backend->rectifiedRight);
+    auto leftQueue = depth->rectifiedLeft().createOutputQueue();
+    auto rightQueue = depth->rectifiedRight().createOutputQueue();
+    PipelineStopGuard guard(pipeline);
+    pipeline.start();
+    const auto left = requireStreamFrame(leftQueue, std::chrono::seconds(15));
+    const auto right = requireStreamFrame(rightQueue, std::chrono::seconds(15));
+    REQUIRE(left->getWidth() == 640);
+    REQUIRE(right->getHeight() == 400);
 }

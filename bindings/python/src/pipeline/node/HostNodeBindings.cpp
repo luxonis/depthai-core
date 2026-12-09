@@ -25,7 +25,25 @@ using namespace dai::node;
     throw;
 }
 
-class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode, false> {
+namespace {
+
+void installThreadingHooks() {
+    auto threading = py::module_::import("threading");
+    const bool hasGetters = py::hasattr(threading, "gettrace");
+    py::object trace = hasGetters ? threading.attr("gettrace")() : py::getattr(threading, "_trace_hook", py::none());
+    py::object profile = hasGetters ? threading.attr("getprofile")() : py::getattr(threading, "_profile_hook", py::none());
+    if(trace.is_none() && profile.is_none()) return;
+    threading.attr("current_thread")();
+    auto sys = py::module_::import("sys");
+    if(!trace.is_none() && sys.attr("gettrace")().is_none()) sys.attr("settrace")(trace);
+    if(!profile.is_none() && sys.attr("getprofile")().is_none()) sys.attr("setprofile")(profile);
+}
+
+thread_local bool isHostNodeThread = false;
+
+}  // namespace
+
+class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode, false>, public py::trampoline_self_life_support {
     std::string nodeName = ThreadedHostNode::NAME;
 
    public:
@@ -39,6 +57,8 @@ class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode,
 
     void run() override {
         try {
+            py::gil_scoped_acquire gil;
+            installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(void, ThreadedHostNode, run);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
@@ -52,7 +72,7 @@ class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode,
     }
 };
 
-class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false> {
+class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false>, public py::trampoline_self_life_support {
     std::string nodeName = ThreadedHostNode::NAME;
 
    public:
@@ -64,8 +84,15 @@ class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false> {
         nodeName = std::move(name);
     }
 
+    void run() override {
+        isHostNodeThread = true;
+        HostNode::run();
+    }
+
     std::shared_ptr<Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {
         try {
+            py::gil_scoped_acquire gil;
+            if(isHostNodeThread) installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(std::shared_ptr<Buffer>, HostNode, processGroup, in);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
@@ -87,34 +114,30 @@ void setPythonNodeName(ThreadedHostNode& node, std::string name) {
     }
 }
 
-void bind_hostnode(pybind11::module& m, void* pCallstack) {
-    // declare upfront
-    auto threadedHostNode = py::class_<ThreadedHostNode, PyThreadedHostNode, ThreadedNode, std::shared_ptr<ThreadedHostNode>>(
-        daiNodeModule, "ThreadedHostNode", DOC(dai, node, ThreadedHostNode));
-    auto hostNode = py::class_<HostNode, PyHostNode, ThreadedHostNode, std::shared_ptr<HostNode>>(daiNodeModule, "HostNode", DOC(dai, node, HostNode));
+struct AddHostNodeToPipeline {};
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
+namespace pybind11 {
+namespace detail {
+template <>
+struct process_attribute<AddHostNodeToPipeline> : process_attribute_default<AddHostNodeToPipeline> {
+    static void postcall(function_call& call, handle) {  // smart_holder is installed here; register now so Python constructors can use getParentPipeline()
+        getImplicitPipeline()->add(py::cast<std::shared_ptr<dai::Node>>(call.init_self));
+    }
+};
+}  // namespace detail
+}  // namespace pybind11
+
+void bind_hostnode(pybind11::module& m, void* pCallstack) {
+    auto threadedHostNode =
+        py::class_<ThreadedHostNode, PyThreadedHostNode, ThreadedNode, py::smart_holder>(daiNodeModule, "ThreadedHostNode", DOC(dai, node, ThreadedHostNode));
+    auto hostNode = py::class_<HostNode, PyHostNode, ThreadedHostNode, py::smart_holder>(daiNodeModule, "HostNode", DOC(dai, node, HostNode));
+
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    threadedHostNode
-        .def(py::init<>([]() {
-            if(!isCreatingNodeFromPipelineCreate()) {
-                PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing ThreadedHostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-            }
-            auto node = std::make_shared<PyThreadedHostNode>();
-            getImplicitPipeline()->add(node);
-            return node;
-        }))
+    threadedHostNode.def(py::init<>([]() { return std::make_unique<PyThreadedHostNode>(); }), AddHostNodeToPipeline{})
         .def("run", &ThreadedHostNode::run)
         .def("onStart", &ThreadedHostNode::onStart)
         .def("onStop", &ThreadedHostNode::onStop)
@@ -147,15 +170,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
             py::arg("possibleDatatypes") = Node::OutputDescription{}.types,
             py::keep_alive<1, 0>());
 
-    hostNode
-        .def(py::init([]() {
-            if(!isCreatingNodeFromPipelineCreate()) {
-                PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing HostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-            }
-            auto node = std::make_shared<PyHostNode>();
-            getImplicitPipeline()->add(node);
-            return node;
-        }))
+    hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
         .def_property_readonly(
             "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)

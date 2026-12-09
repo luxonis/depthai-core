@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "depthai/config/config.hpp"
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
 
@@ -41,30 +42,23 @@ class DetectionNetwork : public DeviceNodeGroup {
      * @param input: Camera node
      * @param model: Neural network model description, NNArchive or HubAI model id string
      * @param fps: Desired frames per second
-     * @param resizeMode: Resize mode for input frames
+     * @param resizeMode: Override the archive's resize mode. If omitted, CROP resize mode is used.
      * @returns Shared pointer to DetectionNetwork node
      */
     std::shared_ptr<DetectionNetwork> build(const std::shared_ptr<Camera>& input,
                                             const Model& model,
                                             std::optional<float> fps = std::nullopt,
-                                            std::optional<dai::ImgResizeMode> resizeMode = dai::ImgResizeMode::CROP);
+                                            std::optional<dai::ImgResizeMode> resizeMode = std::nullopt);
 
     /**
      * @brief Build DetectionNetwork node. Connect Camera output to this node's input and configure the inference model.
      * @param input: Camera node
      * @param model: Neural network model description, NNArchive or HubAI model id string
-     * @param capability: Camera capabilities
+     * @param capability: Camera capabilities override
      * @returns Shared pointer to DetectionNetwork node
      */
     std::shared_ptr<DetectionNetwork> build(const std::shared_ptr<Camera>& input, const Model& model, const ImgFrameCapability& capability);
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    /*
-     * @brief Build DetectionNetwork node. Connect ReplayVideo output to this node's input and configure the inference model.
-     * @param input: ReplayVideo node
-     * @param model: Neural network model description, NNArchive or HubAI model id string
-     * @param fps: Desired frames per second
-     * @returns Shared pointer to DetectionNetwork node
-     */
     std::shared_ptr<DetectionNetwork> build(const std::shared_ptr<ReplayVideo>& input, const Model& model, std::optional<float> fps = std::nullopt);
 #endif
     Subnode<NeuralNetwork> neuralNetwork{*this, "neuralNetwork"};
@@ -125,7 +119,6 @@ class DetectionNetwork : public DeviceNodeGroup {
      */
     void setFromModelZoo(NNModelDescription description, int numShaves, bool useCached = true);
 
-    // Specify local filesystem path to load the blob (which gets loaded at loadAssets)
     /**
      * Load network blob into assets and use once pipeline is started.
      *

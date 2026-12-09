@@ -1,21 +1,17 @@
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 
-// standard
-#include <memory>
-#include <sstream>
-
-// libraries
 #include <XLink/XLinkPublicDefines.h>
 #include <spdlog/spdlog.h>
 
-// project
+#include <memory>
+#include <sstream>
+
 #ifdef DEPTHAI_HAVE_BETA
     #include "depthai/beta/datatype/ClassificationSequenceParserConfig.hpp"
     #include "depthai/beta/datatype/Classifications.hpp"
     #include "depthai/beta/datatype/Clusters.hpp"
     #include "depthai/beta/datatype/FastSAMParserConfig.hpp"
     #include "depthai/beta/datatype/HRNetParserConfig.hpp"
-    #include "depthai/beta/datatype/ImgDetectionsFilterConfig.hpp"
     #include "depthai/beta/datatype/Keypoints.hpp"
     #include "depthai/beta/datatype/Lines.hpp"
     #include "depthai/beta/datatype/MLSDParserConfig.hpp"
@@ -51,6 +47,7 @@
 #endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
 #include "PacketizedData.hpp"
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
+#include "depthai/pipeline/datatype/DatatypeEnum.hpp"
 #include "depthai/pipeline/datatype/DetectionParserConfig.hpp"
 #include "depthai/pipeline/datatype/EdgeDetectorConfig.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
@@ -63,6 +60,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgAnnotations.hpp"
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
+#include "depthai/pipeline/datatype/ImgDetectionsFilterConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/MapData.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
@@ -87,38 +85,27 @@
 #include "depthai/pipeline/datatype/Tracklets.hpp"
 #include "depthai/pipeline/datatype/TransformData.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
-// shared
-#include "depthai/pipeline/datatype/DatatypeEnum.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "pipeline/datatype/ObjectTrackerConfig.hpp"
 #include "utility/SharedMemory.hpp"
 #include "utility/VectorMemory.hpp"
 #include "xlink/XLinkStream.hpp"
 
-// StreamPacket structure ->  || imgframepixels... , serialized_object, object_type, serialized_object_size ||
-// object_type -> DataType(int), serialized_object_size -> int
-
 namespace dai {
 
 static constexpr std::array<uint8_t, 16> endOfPacketMarker = {0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45, 0x67, 0x89, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0};
 
-// Reads int from little endian format
 inline int readIntLE(const uint8_t* data) {
     return static_cast<int>(static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) | (static_cast<uint32_t>(data[2]) << 16)
                             | (static_cast<uint32_t>(data[3]) << 24));
 }
 
 template <class T>
-inline std::shared_ptr<T> parseDatatype(std::uint8_t* metadata, size_t size, std::vector<uint8_t>& data, long fd) {
+inline std::shared_ptr<T> parseDatatype(std::uint8_t* metadata, size_t size, const std::shared_ptr<Memory>& data) {
     auto tmp = std::make_shared<T>();
 
-    // deserialize
     utility::deserialize(metadata, size, *tmp);
-    if(fd < 0) {
-        tmp->data = std::make_shared<dai::VectorMemory>(std::move(data));
-    } else {
-        tmp->data = std::make_shared<dai::SharedMemory>(fd);
-    }
+    tmp->data = data;
 
     return tmp;
 }
@@ -140,7 +127,6 @@ static std::tuple<DatatypeEnum, size_t, size_t> parseHeader(streamPacketDesc_t* 
         for(std::uint32_t i = 0; i < endOfPacketMarker.size(); i++) {
             hex += fmt::format("{:02X}", marker[i]);
         }
-        // logger::warn("StreamMessageParser end-of-packet marker mismatch, got: " + hex);
     }
 
     const auto info = fmt::format(", total size {}, type {}, metadata size {}", packet->length, (int32_t)objectType, serializedObjectSize);
@@ -167,33 +153,31 @@ static std::tuple<DatatypeEnum, size_t, size_t> parseHeader(streamPacketDesc_t* 
 }
 
 std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t* const packet) {
+    const auto header = parseHeader(packet);
+    const auto bufferLength = std::get<2>(header);
+    std::shared_ptr<Memory> data;
+    if(packet->fd >= 0) {
+        data = std::make_shared<SharedMemory>(packet->fd);
+    } else {
+        data = std::make_shared<VectorMemory>(std::vector<uint8_t>(packet->data, packet->data + bufferLength));
+    }
+    return parseMessage(packet, data);
+}
+
+std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t* packet, const std::shared_ptr<Memory>& data) {
     DatatypeEnum objectType;
     size_t serializedObjectSize;
     size_t bufferLength;
-    long fd;
     std::tie(objectType, serializedObjectSize, bufferLength) = parseHeader(packet);
     auto* const metadataStart = packet->data + bufferLength;
 
-    // copy data part
-    if(packet->data == nullptr && bufferLength > 0) {
-        throw std::runtime_error("Bad packet, couldn't parse (null data buffer)");
-    }
-    std::vector<uint8_t> data;
-    if(bufferLength > 0) {
-        data.assign(packet->data, packet->data + bufferLength);
-    }
-
-    fd = packet->fd;
-
-    // Create corresponding object
     switch(objectType) {
-        // ADatatype is a special case, since no metadata is actually serialized
-        case DatatypeEnum::ADatatype: {
+        case DatatypeEnum::ADatatype: {  // No metadata is serialized for ADatatype
             auto pBuf = std::make_shared<ADatatype>();
             return pBuf;
         }
         case DatatypeEnum::Buffer:
-            return parseDatatype<Buffer>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<Buffer>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::Transformable:
@@ -202,214 +186,213 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
                 "Transformable messages");
 
         case DatatypeEnum::ImgFrame:
-            return parseDatatype<ImgFrame>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImgFrame>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SegmentationMask:
-            return parseDatatype<SegmentationMask>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SegmentationMask>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::EncodedFrame:
-            return parseDatatype<EncodedFrame>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<EncodedFrame>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::NNData:
-            return parseDatatype<NNData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<NNData>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::ImageManipConfig:
-            return parseDatatype<ImageManipConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImageManipConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::ImageAlignConfig:
-            return parseDatatype<ImageAlignConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImageAlignConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AlignConfig:
-            return parseDatatype<AlignConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<AlignConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::CameraControl:
-            return parseDatatype<CameraControl>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<CameraControl>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::GateControl:
-            return parseDatatype<GateControl>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<GateControl>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::ImgDetections:
-            return parseDatatype<ImgDetections>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImgDetections>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SpatialImgDetections:
-            return parseDatatype<SpatialImgDetections>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SpatialImgDetections>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SystemInformation:
-            return parseDatatype<SystemInformation>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SystemInformation>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SystemInformationRVC4:
-            return parseDatatype<SystemInformationRVC4>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SystemInformationRVC4>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SpatialLocationCalculatorData:
-            return parseDatatype<SpatialLocationCalculatorData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SpatialLocationCalculatorData>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::SpatialLocationCalculatorConfig:
-            return parseDatatype<SpatialLocationCalculatorConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SpatialLocationCalculatorConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::DetectionParserConfig:
-            return parseDatatype<DetectionParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<DetectionParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SegmentationParserConfig:
-            return parseDatatype<SegmentationParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<SegmentationParserConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AprilTags:
-            return parseDatatype<AprilTags>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<AprilTags>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AprilTagConfig:
-            return parseDatatype<AprilTagConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<AprilTagConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::Tracklets:
-            return parseDatatype<Tracklets>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<Tracklets>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::IMUData:
-            return parseDatatype<IMUData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<IMUData>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::StereoDepthConfig:
-            return parseDatatype<StereoDepthConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<StereoDepthConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::NeuralDepthConfig:
-            return parseDatatype<NeuralDepthConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<NeuralDepthConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::GPUStereoConfig:
-            return parseDatatype<GPUStereoConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<GPUStereoConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::EdgeDetectorConfig:
-            return parseDatatype<EdgeDetectorConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<EdgeDetectorConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::TrackedFeatures:
-            return parseDatatype<TrackedFeatures>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<TrackedFeatures>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::FeatureTrackerConfig:
-            return parseDatatype<FeatureTrackerConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<FeatureTrackerConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::BenchmarkReport:
-            return parseDatatype<BenchmarkReport>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<BenchmarkReport>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ThermalConfig:
-            return parseDatatype<ThermalConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ThermalConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ToFConfig:
-            return parseDatatype<ToFConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ToFConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::PointCloudConfig:
-            return parseDatatype<PointCloudConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PointCloudConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::PointCloudData:
-            return parseDatatype<PointCloudData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PointCloudData>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::MapData:
-            return parseDatatype<MapData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<MapData>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::PipelineEvent:
-            return parseDatatype<PipelineEvent>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PipelineEvent>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::PipelineState:
-            return parseDatatype<PipelineState>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PipelineState>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::PipelineEventAggregationConfig:
-            return parseDatatype<PipelineEventAggregationConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PipelineEventAggregationConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::MessageGroup:
-            return parseDatatype<MessageGroup>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<MessageGroup>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::TransformData:
-            return parseDatatype<TransformData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<TransformData>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::Odometry:
-            return parseDatatype<Odometry>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<Odometry>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ImgAnnotations:
-            return parseDatatype<ImgAnnotations>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImgAnnotations>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ImageFiltersConfig:
-            return parseDatatype<ImageFiltersConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ImageFiltersConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ToFDepthConfidenceFilterConfig:
-            return parseDatatype<ToFDepthConfidenceFilterConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ToFDepthConfidenceFilterConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::RGBDData:
-            return parseDatatype<RGBDData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<RGBDData>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::ObjectTrackerConfig:
-            return parseDatatype<ObjectTrackerConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<ObjectTrackerConfig>(metadataStart, serializedObjectSize, data);
             break;
         case DatatypeEnum::VppConfig: {
-            return parseDatatype<VppConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<VppConfig>(metadataStart, serializedObjectSize, data);
             break;
         }
+        case DatatypeEnum::ImgDetectionsFilterConfig:
+            return parseDatatype<ImgDetectionsFilterConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::PacketizedData: {
-            return parseDatatype<PacketizedData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<PacketizedData>(metadataStart, serializedObjectSize, data);
         } break;
 #ifdef DEPTHAI_HAVE_BETA
-        case DatatypeEnum::ImgDetectionsFilterConfig:
-            return parseDatatype<beta::ImgDetectionsFilterConfig>(metadataStart, serializedObjectSize, data, fd);
         case DatatypeEnum::Classifications:
-            return parseDatatype<beta::Classifications>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Classifications>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::Keypoints:
-            return parseDatatype<beta::Keypoints>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Keypoints>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::Clusters:
-            return parseDatatype<beta::Clusters>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Clusters>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::Map2D:
-            return parseDatatype<beta::Map2D>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Map2D>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::Lines:
-            return parseDatatype<beta::Lines>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Lines>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::Predictions:
-            return parseDatatype<beta::Predictions>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::Predictions>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::FastSAMParserConfig:
-            return parseDatatype<beta::FastSAMParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::FastSAMParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::HRNetParserConfig:
-            return parseDatatype<beta::HRNetParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::HRNetParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::MLSDParserConfig:
-            return parseDatatype<beta::MLSDParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::MLSDParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::MPPalmDetectionParserConfig:
-            return parseDatatype<beta::MPPalmDetectionParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::MPPalmDetectionParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::PPTextDetectionParserConfig:
-            return parseDatatype<beta::PPTextDetectionParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::PPTextDetectionParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::RFDETRParserConfig:
-            return parseDatatype<beta::RFDETRParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::RFDETRParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SCRFDParserConfig:
-            return parseDatatype<beta::SCRFDParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::SCRFDParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SuperAnimalParserConfig:
-            return parseDatatype<beta::SuperAnimalParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::SuperAnimalParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::YuNetParserConfig:
-            return parseDatatype<beta::YuNetParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::YuNetParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::ClassificationSequenceParserConfig:
-            return parseDatatype<beta::ClassificationSequenceParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::ClassificationSequenceParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::MapOutputParserConfig:
-            return parseDatatype<beta::MapOutputParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::MapOutputParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::XFeatMonoParserConfig:
-            return parseDatatype<beta::XFeatMonoParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::XFeatMonoParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::XFeatStereoParserConfig:
-            return parseDatatype<beta::XFeatStereoParserConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::XFeatStereoParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::MultiDeviceCalibrationControl:
-            return parseDatatype<beta::MultiDeviceCalibrationControl>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::MultiDeviceCalibrationControl>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::MultiDeviceCalibrationResult:
-            return parseDatatype<beta::MultiDeviceCalibrationResult>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<beta::MultiDeviceCalibrationResult>(metadataStart, serializedObjectSize, data);
 #else
-        case DatatypeEnum::ImgDetectionsFilterConfig:
         case DatatypeEnum::Classifications:
         case DatatypeEnum::Keypoints:
         case DatatypeEnum::Clusters:
@@ -435,34 +418,33 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
 #endif  // DEPTHAI_HAVE_BETA
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
         case DatatypeEnum::DynamicCalibrationControl:
-            return parseDatatype<DynamicCalibrationControl>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<DynamicCalibrationControl>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AutoCalibrationConfig:
-            return parseDatatype<AutoCalibrationConfig>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<AutoCalibrationConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::DynamicCalibrationResult:
-            return parseDatatype<DynamicCalibrationResult>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<DynamicCalibrationResult>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AutoCalibrationResult:
-            return parseDatatype<AutoCalibrationResult>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<AutoCalibrationResult>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::CalibrationMetrics:
-            return parseDatatype<CalibrationMetrics>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<CalibrationMetrics>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::CalibrationQuality:
-            return parseDatatype<CalibrationQuality>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<CalibrationQuality>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::CoverageData:
-            return parseDatatype<CoverageData>(metadataStart, serializedObjectSize, data, fd);
+            return parseDatatype<CoverageData>(metadataStart, serializedObjectSize, data);
             break;
 #else
-        // Explicitly enum these in this switch state:
         case DatatypeEnum::DynamicCalibrationControl:
         case DatatypeEnum::DynamicCalibrationResult:
         case DatatypeEnum::AutoCalibrationConfig:
@@ -481,23 +463,32 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
 }
 
 std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(StreamPacketDesc packet) {
-    return parseMessage(&packet);
+    if(packet.fd >= 0) return parseMessage(&packet);
+    const auto header = parseHeader(&packet);
+    auto data = std::make_shared<StreamPacketMemory>(std::move(packet));
+    auto message = parseMessage(data.get(), data);
+    data->setSize(std::get<2>(header));
+    return message;
+}
+
+std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(std::vector<uint8_t> packet) {
+    auto data = std::make_shared<VectorMemory>(std::move(packet));
+    streamPacketDesc_t descriptor{};
+    descriptor.data = data->getData().data();
+    descriptor.length = static_cast<uint32_t>(data->getSize());
+    descriptor.fd = -1;
+    const auto header = parseHeader(&descriptor);
+    auto message = parseMessage(&descriptor, data);
+    data->setSize(std::get<2>(header));
+    return message;
 }
 
 std::vector<std::uint8_t> StreamMessageParser::serializeMetadata(const ADatatype& message) {
-    // Serialization:
-    // 1. fill vector with bytes from message.data
-    // 2. serialize and append metadata
-    // 3. append datatype enum (4B LE)
-    // 4. append size (4B LE) of serialized metadata
-    // 5. append 16-byte marker/canary
-
-    DatatypeEnum datatype;
+    DatatypeEnum datatype;  // Wire format: data, metadata, datatype (4B LE), metadata size (4B LE), 16-byte marker
     std::vector<std::uint8_t> metadata;
     message.serialize(metadata, datatype);
     uint32_t metadataSize = static_cast<uint32_t>(metadata.size());
 
-    // 4B datatype & 4B metadata size
     std::array<std::uint8_t, 4> leDatatype;
     std::array<std::uint8_t, 4> leMetadataSize;
     for(int i = 0; i < 4; i++) leDatatype[i] = (static_cast<std::int32_t>(datatype) >> (i * 8)) & 0xFF;
@@ -518,39 +509,6 @@ std::vector<std::uint8_t> StreamMessageParser::serializeMetadata(const std::shar
     return serializeMetadata(*data);
 }
 
-// std::vector<std::uint8_t> StreamMessageParser::serializeMessage(const ADatatype& message) {
-//     // Serialization:
-//     // 1. fill vector with bytes from data.data
-//     // 2. serialize and append metadata
-//     // 3. append datatype enum (4B LE)
-//     // 4. append size (4B LE) of serialized metadata
-
 //     throw std::invalid_argument("TODO");
-
-//     std::vector<std::uint8_t> metadata = serializeMetadata(message);
-//     return metadata;
-
-//     // std::vector<std::uint8_t> ser;
-//     // ser.reserve(data.data.size() + metadata.size() + leDatatype.size() + leMetadataSize.size());
-//     // ser.insert(ser.end(), data.data.begin(), data.data.end());
-//     // ser.insert(ser.end(), metadata.begin(), metadata.end());
-//     // ser.insert(ser.end(), leDatatype.begin(), leDatatype.end());
-//     // ser.insert(ser.end(), leMetadataSize.begin(), leMetadataSize.end());
-//     // return ser;
-// }
-
-// std::vector<std::uint8_t> StreamMessageParser::serializeMessage(const std::shared_ptr<const ADatatype>& data) {
-//     if(!data) return {};
-//     return serializeMessage(*data);
-// }
-
-// std::vector<std::uint8_t> StreamMessageParser::serializeMessage(const ADatatype& data) {
-//     return serializeMessage(data.serialize());
-// }
-
-// std::vector<std::uint8_t> StreamMessageParser::serializeMessage(const std::shared_ptr<const ADatatype>& data) {
-//     if(!data) return {};
-//     return serializeMessage(*data);
-// }
 
 }  // namespace dai

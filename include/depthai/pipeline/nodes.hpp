@@ -1,6 +1,6 @@
 #pragma once
 
-// all the nodes
+#include "depthai/config/config.hpp"
 #include "node/Align.hpp"
 #include "node/AprilTag.hpp"
 #include "node/BenchmarkIn.hpp"
@@ -52,6 +52,7 @@
 #endif
 #include "ThreadedHostNode.hpp"
 #include "node/ImageAlign.hpp"
+#include "node/Stitching.hpp"
 #include "node/host/HostNode.hpp"
 #ifdef DEPTHAI_HAVE_RTABMAP_SUPPORT
     #include "depthai/rtabmap/RTABMapSLAM.hpp"
@@ -61,7 +62,7 @@
     #include "depthai/basalt/BasaltVIO.hpp"
 #endif
 
-// Internal nodes
+#include "node/ImgDetectionsFilter.hpp"
 #include "node/internal/XLinkIn.hpp"
 #include "node/internal/XLinkInHost.hpp"
 #include "node/internal/XLinkOut.hpp"

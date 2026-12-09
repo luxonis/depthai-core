@@ -1,13 +1,10 @@
 #include "depthai/pipeline/node/DetectionNetwork.hpp"
 
-// libraries
 #include <nlohmann/json.hpp>
 #include <openvino/BlobReader.hpp>
 
 #include "archive.h"
 #include "archive_entry.h"
-
-// internal
 #include "common/ModelType.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/depthai.hpp"
@@ -23,27 +20,18 @@
 namespace dai {
 namespace node {
 
-//--------------------------------------------------------------------
-// Base Detection Network Class
-//--------------------------------------------------------------------
-
 DetectionNetwork::DetectionNetwork(const std::shared_ptr<Device>& device)
     : DeviceNodeGroup(device),
       out{detectionParser->out},
       outNetwork{neuralNetwork->out},
       input{neuralNetwork->input},
       passthrough{neuralNetwork->passthrough} {};
-// -------------------------------------------------------------------
-// Neural Network API
-// -------------------------------------------------------------------
 
 void DetectionNetwork::buildInternal() {
-    // Default confidence threshold
     detectionParser->setConfidenceThreshold(0.5f);
     neuralNetwork->out.link(detectionParser->input);
 
-    // No "internal" buffering to keep interface similar to monolithic nodes
-    detectionParser->input.setBlocking(true);
+    detectionParser->input.setBlocking(true);  // No internal buffering, to behave like the monolithic nodes
     detectionParser->input.setMaxSize(1);
 }
 
@@ -57,10 +45,11 @@ std::shared_ptr<DetectionNetwork> DetectionNetwork::build(const std::shared_ptr<
                                                           const Model& model,
                                                           std::optional<float> fps,
                                                           std::optional<dai::ImgResizeMode> resizeMode) {
-    ImgFrameCapability cap;
-    if(fps.has_value()) cap.fps.value = *fps;
-    if(resizeMode.has_value()) cap.resizeMode = *resizeMode;
-    return build(camera, model, cap);
+    neuralNetwork->build(camera, model, fps, resizeMode);
+    auto nnArchive = neuralNetwork->getNNArchive();
+    DAI_CHECK(nnArchive.has_value(), "NeuralNetwork NNArchive is not set after build.");
+    detectionParser->setNNArchive(*nnArchive);
+    return std::static_pointer_cast<DetectionNetwork>(shared_from_this());
 }
 
 std::shared_ptr<DetectionNetwork> DetectionNetwork::build(const std::shared_ptr<Camera>& camera, const Model& model, const ImgFrameCapability& capability) {
@@ -82,7 +71,6 @@ std::shared_ptr<DetectionNetwork> DetectionNetwork::build(const std::shared_ptr<
 #endif
 
 NNArchive DetectionNetwork::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set.");
         modelDesc.platform = getDevice()->getPlatformAsString();
@@ -131,7 +119,6 @@ void DetectionNetwork::setNNArchive(const NNArchive& nnArchive, int numShaves) {
 }
 
 void DetectionNetwork::setFromModelZoo(NNModelDescription description, bool useCached) {
-    // Download model from zoo
     if(description.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set. Use setDevice(...) first.");
         description.platform = getDevice()->getPlatformAsString();
@@ -140,33 +127,51 @@ void DetectionNetwork::setFromModelZoo(NNModelDescription description, bool useC
     setModelPath(path);
 }
 
+void DetectionNetwork::setFromModelZoo(NNModelDescription description, int numShaves, bool useCached) {
+    if(description.platform.empty()) {
+        DAI_CHECK(getDevice() != nullptr, "Device is not set. Use setDevice(...) first.");
+        description.platform = getDevice()->getPlatformAsString();
+    }
+    const auto path = getModelFromZoo(description, useCached);
+    setNNArchive(NNArchive(path), numShaves);
+}
+
 void DetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
-    neuralNetwork->setNNArchive(nnArchive);
+    bool parserAccepted = false;
     try {
-        detectionParser->setNNArchive(nnArchive);
+        detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() {
+            parserAccepted = true;
+            neuralNetwork->setNNArchive(nnArchive);
+        });
     } catch(const std::exception& e) {
-        std::cerr << "Error setting NNArchive in DetectionParser: " << e.what() << std::endl;
-        std::cerr << "In case your model has no parser heads, try switching to NeuralNetwork node instead." << std::endl;
+        if(!parserAccepted) {
+            std::cerr << "Error setting NNArchive in DetectionParser: " << e.what() << std::endl;
+            std::cerr << "In case your model has no parser heads, try switching to NeuralNetwork node instead." << std::endl;
+        }
         throw;
     }
 }
 
 void DetectionNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    neuralNetwork->setNNArchive(nnArchive, numShaves);
+    bool parserAccepted = false;
     try {
-        detectionParser->setNNArchive(nnArchive);
+        detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() {
+            parserAccepted = true;
+            neuralNetwork->setNNArchive(nnArchive, numShaves);
+        });
     } catch(const std::exception& e) {
-        std::cerr << "Error setting NNArchive in DetectionParser: " << e.what() << std::endl;
-        std::cerr << "In case your model has no parser heads, try switching to NeuralNetwork node instead." << std::endl;
+        if(!parserAccepted) {
+            std::cerr << "Error setting NNArchive in DetectionParser: " << e.what() << std::endl;
+            std::cerr << "In case your model has no parser heads, try switching to NeuralNetwork node instead." << std::endl;
+        }
         throw;
     }
 }
 
 void DetectionNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void DetectionNetwork::setBlobPath(const std::filesystem::path& path) {

@@ -10,10 +10,6 @@
 namespace dai {
 namespace node {
 
-//--------------------------------------------------------------------
-// Base Detection Network Class
-//--------------------------------------------------------------------
-
 SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& device)
     : DeviceNodeGroup(device, std::make_unique<Properties>(), false),
       properties(static_cast<Properties&>(*propertiesHolder))
@@ -101,10 +97,8 @@ SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& 
 };
 
 void SpatialDetectionNetwork::buildInternal() {
-    // Default confidence threshold
     detectionParser->setConfidenceThreshold(0.5f);
 
-    // Mirror SpatialDetectionNetwork properties onto the SpatialLocationCalculator initial config
     auto& initialConfig = *spatialLocationCalculator->initialConfig;
     initialConfig.setDepthThresholds(properties.depthThresholds.lowerThreshold, properties.depthThresholds.upperThreshold);
     initialConfig.setCalculationAlgorithm(properties.calculationAlgorithm);
@@ -113,8 +107,7 @@ void SpatialDetectionNetwork::buildInternal() {
     neuralNetwork->out.link(detectionParser->input);
     detectionParser->out.link(spatialLocationCalculator->inputDetections);
 
-    // No "internal" buffering to keep interface similar to monolithic nodes
-    detectionParser->input.setBlocking(true);
+    detectionParser->input.setBlocking(true);  // No internal buffering, to behave like the monolithic nodes
     detectionParser->input.setMaxSize(1);
     spatialLocationCalculator->inputDetections.setBlocking(true);
     spatialLocationCalculator->inputDetections.setMaxSize(1);
@@ -125,11 +118,22 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
                                                                         const Model& model,
                                                                         std::optional<float> fps,
                                                                         std::optional<dai::ImgResizeMode> resizeMode) {
+    NNArchive archive = decodeModel(model);
+
     ImgFrameCapability cap;
     if(fps.has_value()) cap.fps.value = *fps;
-    if(resizeMode.has_value()) cap.resizeMode = *resizeMode;
+    if(resizeMode.has_value()) {
+        cap.resizeMode = *resizeMode;
+    } else {
+        cap.resizeMode = archive.getInputResizeMode().value_or(ImgResizeMode::CROP);
+    }
     cap.enableUndistortion = true;  // default for SpatialDetectionNetwork
-    return build(inputRgb, depthSource, model, cap);
+    neuralNetwork->build(inputRgb, archive, cap);
+    auto nnArchive = neuralNetwork->getNNArchive();
+    DAI_CHECK(nnArchive.has_value(), "NeuralNetwork NNArchive is not set after build.");
+    detectionParser->setNNArchive(nnArchive.value());
+    alignDepth(depthSource, inputRgb);
+    return std::static_pointer_cast<SpatialDetectionNetwork>(shared_from_this());
 }
 
 std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const std::shared_ptr<Camera>& inputRgb,
@@ -147,7 +151,6 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
 }
 
 NNArchive SpatialDetectionNetwork::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set.");
         modelDesc.platform = getDevice()->getPlatformAsString();
@@ -158,6 +161,24 @@ NNArchive SpatialDetectionNetwork::createNNArchive(NNModelDescription& modelDesc
               "Model from zoo is not NNArchive - it needs to be a NNArchive to use build(Camera, NNModelDescription, float) method");
     auto nnArchive = dai::NNArchive(path);
     return nnArchive;
+}
+
+NNArchive SpatialDetectionNetwork::decodeModel(const Model& model) {
+    std::optional<NNArchive> nnArchive;
+
+    if(const auto* s = std::get_if<std::string>(&model)) {
+        NNModelDescription description;
+        description.model = *s;
+        nnArchive = createNNArchive(description);
+    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
+        NNModelDescription tmpDesc = *desc;
+        nnArchive = createNNArchive(tmpDesc);
+    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
+        nnArchive = *archive;
+    }
+
+    DAI_CHECK(nnArchive.has_value(), "Unsupported model type passed to SpatialDetectionNetwork::build");
+    return *nnArchive;
 }
 
 void SpatialDetectionNetwork::alignDepth(const DepthSource& depthSource, const std::shared_ptr<Camera>& camera) {
@@ -215,10 +236,6 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<ToF>& tof, co
     throw std::runtime_error("ToF with SpatialDetectionNetwork is not supported yet.");
 }
 
-// -------------------------------------------------------------------
-// Neural Network API
-// -------------------------------------------------------------------
-
 void SpatialDetectionNetwork::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
 
@@ -256,7 +273,6 @@ void SpatialDetectionNetwork::setNNArchive(const NNArchive& nnArchive, int numSh
 }
 
 void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bool useCached) {
-    // Download model from zoo
     if(description.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set. Use setDevice(...) first.");
         description.platform = getDevice()->getPlatformAsString();
@@ -267,20 +283,17 @@ void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bo
 
 void SpatialDetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive, numShaves);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive, numShaves); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setBlobPath(const std::filesystem::path& path) {

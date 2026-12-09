@@ -3,21 +3,17 @@
 #include <depthai/pipeline/DeviceNodeGroup.hpp>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/node/Camera.hpp>
+#include <depthai/pipeline/node/Depth.hpp>
 #include <depthai/pipeline/node/DetectionNetwork.hpp>
 #include <depthai/pipeline/node/ImageAlign.hpp>
-#include <depthai/pipeline/node/SpatialLocationCalculator.hpp>
-#include <variant>
-
-// depth map source nodes
-#include <depthai/pipeline/node/Depth.hpp>
 #include <depthai/pipeline/node/NeuralDepth.hpp>
+#include <depthai/pipeline/node/SpatialLocationCalculator.hpp>
 #include <depthai/pipeline/node/StereoDepth.hpp>
 #include <depthai/pipeline/node/ToF.hpp>
+#include <depthai/properties/SpatialDetectionNetworkProperties.hpp>
+#include <variant>
 
 #include "depthai/openvino/OpenVINO.hpp"
-
-// shared
-#include <depthai/properties/SpatialDetectionNetworkProperties.hpp>
 
 namespace dai {
 namespace node {
@@ -61,7 +57,7 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
      * @param depthSource Depth source node (StereoDepth, NeuralDepth, ToF, or Depth)
      * @param model: Neural network model description, NNArchive or HubAI model id string
      * @param fps Desired frames per second
-     * @param resizeMode Resize mode for input color frames
+     * @param resizeMode Override the archive's resize mode. If omitted, CROP resize mode is used.
      * @returns Shared pointer to SpatialDetectionNetwork node
      */
     std::shared_ptr<SpatialDetectionNetwork> build(const std::shared_ptr<Camera>& inputRgb,
@@ -76,7 +72,7 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
      * @param inputRgb Camera node
      * @param depthSource Depth source node (StereoDepth, NeuralDepth, ToF, or Depth)
      * @param model: Neural network model description, NNArchive or HubAI model id string
-     * @param capability: Camera capabilities
+     * @param capability Camera capabilities override
      * @returns Shared pointer to SpatialDetectionNetwork node
      */
     std::shared_ptr<SpatialDetectionNetwork> build(const std::shared_ptr<Camera>& inputRgb,
@@ -115,12 +111,6 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
      */
     Input& inputDepth;
 
-    // /**
-    //  * Input SpatialLocationCalculatorConfig message with ability to modify parameters in runtime.
-    //  * Default queue is non-blocking with size 4.
-    //  */
-    // Input& inputConfig;
-
     /**
      * Outputs ImgDetections message that carries parsed detection results.
      */
@@ -158,7 +148,6 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
     void setNNArchive(const NNArchive& nnArchive, int numShaves);
 
     /** Backwards compatibility interface **/
-    // Specify local filesystem path to load the blob (which gets loaded at loadAssets)
     /**
      * Load network blob into assets and use once pipeline is started.
      *
@@ -285,11 +274,10 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
     void setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves);
     void setNNArchiveOther(const NNArchive& nnArchive);
     NNArchive createNNArchive(NNModelDescription& modelDesc);
+    NNArchive decodeModel(const Model& model);
 
-    // Unified depth alignment helper
     void alignDepth(const DepthSource& depthSource, const std::shared_ptr<Camera>& camera);
 
-    // Type-specific alignment implementations
     void alignDepthImpl(const std::shared_ptr<Depth>& depth, const std::shared_ptr<Camera>& camera);
     void alignDepthImpl(const std::shared_ptr<StereoDepth>& stereo, const std::shared_ptr<Camera>& camera);
     void alignDepthImpl(const std::shared_ptr<NeuralDepth>& neuralDepth, const std::shared_ptr<Camera>& camera);

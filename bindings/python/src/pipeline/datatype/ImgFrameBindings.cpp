@@ -5,67 +5,27 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "pipeline/CommonBindings.hpp"
-// depthai
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/ColorizeDepthFrame.hpp"
 #include "ndarray_converter.h"
-// pybind
 #include <pybind11/cast.h>
 #include <pybind11/chrono.h>
 
 void bind_imgframe(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // py::class_<RawImgFrame, RawBuffer, std::shared_ptr<RawImgFrame>> rawImgFrame(m, "RawImgFrame", DOC(dai, RawImgFrame));
-    py::class_<ImgFrame, Py<ImgFrame>, Buffer, ProtoSerializable, std::shared_ptr<ImgFrame>> imgFrame(m, "ImgFrame", DOC(dai, ImgFrame));
+    py::class_<ImgFrame, Py<ImgFrame>, Buffer, ProtoSerializable, py::smart_holder> imgFrame(m, "ImgFrame", DOC(dai, ImgFrame));
     py::enum_<ImgFrame::Type> imgFrameType(imgFrame, "Type");
     py::enum_<ImgFrame::Fsync> imgFrameFsync(imgFrame, "Fsync");
+    py::class_<ImgFrame::CameraSettings> cameraSettings(imgFrame, "CameraSettings", DOC(dai, ImgFrame, CameraSettings));
     py::class_<ImgFrame::Specs> imgFrameSpecs(imgFrame, "Specs", DOC(dai, ImgFrame, Specs));
     py::class_<ImgTransformation> imgTransformation(m, "ImgTransformation", DOC(dai, ImgTransformation));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-
-    // Metadata / raw
-
-    // rawImgFrame
-    //     .def(py::init<>())
-    //     .def_readwrite("fb", &RawImgFrame::fb)
-    //     .def_readwrite("category", &RawImgFrame::category)
-    //     .def_readwrite("instanceNum", &RawImgFrame::instanceNum)
-    //     .def_readwrite("sequenceNum", &RawImgFrame::sequenceNum)
-    //     .def_property("ts",
-    //         [](const RawImgFrame& o){
-    //             double ts = o.ts.sec + o.ts.nsec / 1000000000.0;
-    //             return ts;
-    //         },
-    //         [](RawImgFrame& o, double ts){
-    //             o.ts.sec = ts;
-    //             o.ts.nsec = (ts - o.ts.sec) * 1000000000.0;
-    //         }
-    //     )
-    //     .def_property("tsDevice",
-    //         [](const RawImgFrame& o){
-    //             double ts = o.tsDevice.sec + o.tsDevice.nsec / 1000000000.0;
-    //             return ts;
-    //         },
-    //         [](RawImgFrame& o, double ts){
-    //             o.tsDevice.sec = ts;
-    //             o.tsDevice.nsec = (ts - o.tsDevice.sec) * 1000000000.0;
-    //         }
-    //     )
-    //     ;
 
     imgFrameType.value("YUV422i", ImgFrame::Type::YUV422i)
         .value("YUV444p", ImgFrame::Type::YUV444p)
@@ -107,6 +67,17 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
         .value("OUTPUT", ImgFrame::Fsync::OUTPUT)
         .value("PTP", ImgFrame::Fsync::PTP);
 
+    cameraSettings.def(py::init<>())
+        .def_readwrite("exposureTimeUs", &dai::ImgFrame::CameraSettings::exposureTimeUs, DOC(dai, ImgFrame, CameraSettings, exposureTimeUs))
+        .def_readwrite("sensitivityIso", &dai::ImgFrame::CameraSettings::sensitivityIso, DOC(dai, ImgFrame, CameraSettings, sensitivityIso))
+        .def_readwrite("lensPosition", &dai::ImgFrame::CameraSettings::lensPosition, DOC(dai, ImgFrame, CameraSettings, lensPosition))
+        .def_readwrite("wbColorTemp", &dai::ImgFrame::CameraSettings::wbColorTemp, DOC(dai, ImgFrame, CameraSettings, wbColorTemp))
+        .def_readwrite("lensPositionRaw", &dai::ImgFrame::CameraSettings::lensPositionRaw, DOC(dai, ImgFrame, CameraSettings, lensPositionRaw))
+        .def_readwrite("fsync", &dai::ImgFrame::CameraSettings::fsync, DOC(dai, ImgFrame, CameraSettings, fsync))
+        .def_readwrite("sensorMode", &dai::ImgFrame::CameraSettings::sensorMode, DOC(dai, ImgFrame, CameraSettings, sensorMode))
+        .def_readwrite("fps", &dai::ImgFrame::CameraSettings::fps, DOC(dai, ImgFrame, CameraSettings, fps))
+        .def_readwrite("sensorTemperatureC", &dai::ImgFrame::CameraSettings::sensorTemperatureC, DOC(dai, ImgFrame, CameraSettings, sensorTemperatureC));
+
     imgFrameSpecs.def(py::init<>())
         .def_readwrite("type", &ImgFrame::Specs::type)
         .def_readwrite("width", &ImgFrame::Specs::width)
@@ -145,6 +116,21 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
              py::arg("distortionCoefficients"),
              py::arg("extrinsics"),
              DOC(dai, ImgTransformation, ImgTransformation, 6))
+        .def("getTranslationVectorTo",
+             &ImgTransformation::getTranslationVectorTo,
+             py::arg("to"),
+             py::arg("useSpecTranslation") = false,
+             py::arg("sourceUnit") = LengthUnit::CENTIMETER,
+             DOC(dai, ImgTransformation, getTranslationVectorTo))
+        .def("projectRectTo",
+             &dai::ImgTransformation::projectRectTo,
+             py::arg("to"),
+             py::arg("rect"),
+             py::arg("depth"),
+             DOC(dai, ImgTransformation, projectRectTo));
+
+    imgTransformation
+        .def("getRotationMatrixTo", &dai::ImgTransformation::getRotationMatrixTo, py::arg("to"), DOC(dai, ImgTransformation, getRotationMatrixTo))
 
         .def("getTransformationMatrix", &ImgTransformation::getTransformationMatrix, DOC(dai, ImgTransformation, getTransformationMatrix))
         .def("__repr__", &ImgTransformation::str)
@@ -223,11 +209,59 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
 
     // TODO add RawImgFrame::CameraSettings
 
-    // Message
     imgFrame.def(py::init<>())
         .def(py::init<size_t>())
-        .def("__repr__", &ImgFrame::str)
-        // getters
+        .def_readwrite("cam", &dai::ImgFrame::cam, DOC(dai, ImgFrame, cam))
+        .def_readwrite("fb", &dai::ImgFrame::fb, DOC(dai, ImgFrame, fb))
+        .def_readwrite("sourceFb", &dai::ImgFrame::sourceFb, DOC(dai, ImgFrame, sourceFb))
+        .def_readwrite("category", &dai::ImgFrame::category, DOC(dai, ImgFrame, category))
+        .def_readwrite("instanceNum", &dai::ImgFrame::instanceNum, DOC(dai, ImgFrame, instanceNum))
+        .def_readwrite("event", &dai::ImgFrame::event, DOC(dai, ImgFrame, event))
+        .def_readwrite("transformation", &dai::ImgFrame::transformation, DOC(dai, ImgFrame, transformation))
+        .def("setSourceSize",
+             py::overload_cast<unsigned int, unsigned int>(&dai::ImgFrame::setSourceSize),
+             py::arg("width"),
+             py::arg("height"),
+             py::return_value_policy::reference_internal,
+             DOC(dai, ImgFrame, setSourceSize))
+        .def("setSourceSize",
+             py::overload_cast<std::tuple<unsigned int, unsigned int>>(&dai::ImgFrame::setSourceSize),
+             py::arg("size"),
+             py::return_value_policy::reference_internal,
+             DOC(dai, ImgFrame, setSourceSize))
+        .def("setMetadata",
+             py::overload_cast<const ImgFrame&>(&dai::ImgFrame::setMetadata),
+             py::arg("sourceFrame"),
+             py::return_value_policy::reference_internal,
+             DOC(dai, ImgFrame, setMetadata))
+        .def("copyDataFrom",
+             py::overload_cast<const ImgFrame&>(&dai::ImgFrame::copyDataFrom),
+             py::arg("sourceFrame"),
+             py::return_value_policy::reference_internal,
+             DOC(dai, ImgFrame, copyDataFrom))
+        .def("clone", &dai::ImgFrame::clone, DOC(dai, ImgFrame, clone))
+        .def("remapPointFromSource", &dai::ImgFrame::remapPointFromSource, py::arg("point"), DOC(dai, ImgFrame, remapPointFromSource))
+        .def("remapPointToSource", &dai::ImgFrame::remapPointToSource, py::arg("point"), DOC(dai, ImgFrame, remapPointToSource))
+        .def("remapRectFromSource", &dai::ImgFrame::remapRectFromSource, py::arg("rect"), DOC(dai, ImgFrame, remapRectFromSource))
+        .def("remapRectToSource", &dai::ImgFrame::remapRectToSource, py::arg("rect"), DOC(dai, ImgFrame, remapRectToSource))
+        .def_static("remapPointBetweenFrames",
+                    &dai::ImgFrame::remapPointBetweenFrames,
+                    py::arg("originPoint"),
+                    py::arg("originFrame"),
+                    py::arg("destFrame"),
+                    DOC(dai, ImgFrame, remapPointBetweenFrames))
+        .def_static("remapRectBetweenFrames",
+                    &dai::ImgFrame::remapRectBetweenFrames,
+                    py::arg("originRect"),
+                    py::arg("originFrame"),
+                    py::arg("destFrame"),
+                    DOC(dai, ImgFrame, remapRectBetweenFrames))
+        .def_static("typeToBpp", &dai::ImgFrame::typeToBpp, py::arg("type"), DOC(dai, ImgFrame, typeToBpp))
+        .def_static("isInterleaved", &dai::ImgFrame::isInterleaved, py::arg("type"), DOC(dai, ImgFrame, isInterleaved))
+        .def_static("toPlanar", &dai::ImgFrame::toPlanar, py::arg("type"), DOC(dai, ImgFrame, toPlanar))
+        .def_static("toInterleaved", &dai::ImgFrame::toInterleaved, py::arg("type"), DOC(dai, ImgFrame, toInterleaved));
+
+    imgFrame.def("__repr__", &ImgFrame::str)
         .def("getTimestamp", py::overload_cast<>(&ImgFrame::Buffer::getTimestamp, py::const_), DOC(dai, Buffer, getTimestamp))
         .def("getTimestampDevice", py::overload_cast<>(&ImgFrame::Buffer::getTimestampDevice, py::const_), DOC(dai, Buffer, getTimestampDevice))
         .def("getTimestampSystem", py::overload_cast<>(&ImgFrame::Buffer::getTimestampSystem, py::const_), DOC(dai, Buffer, getTimestampSystem))
@@ -245,7 +279,7 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
         .def("getWidth", &ImgFrame::getWidth, DOC(dai, ImgFrame, getWidth))
         .def("getStride", &ImgFrame::getStride, DOC(dai, ImgFrame, getStride))
         .def("getHeight", &ImgFrame::getHeight, DOC(dai, ImgFrame, getHeight))
-        .def("getPlaneStride", &ImgFrame::getPlaneStride, py::arg("planeIndex"), DOC(dai, ImgFrame, getPlaneStride))
+        .def("getPlaneStride", &ImgFrame::getPlaneStride, py::arg("planeIndex") = 0, DOC(dai, ImgFrame, getPlaneStride))
         .def("getPlaneHeight", &ImgFrame::getPlaneHeight, DOC(dai, ImgFrame, getPlaneHeight))
         .def("getType", &ImgFrame::getType, DOC(dai, ImgFrame, getType))
         .def("getBytesPerPixel", &ImgFrame::getBytesPerPixel, DOC(dai, ImgFrame, getBytesPerPixel))
@@ -267,9 +301,10 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
         .def("validateTransformations", &ImgFrame::validateTransformations, DOC(dai, ImgFrame, validateTransformations))
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-        // The cast function itself does a copy, so we can avoid two copies by always not copying
-        .def(
-            "getFrame", [](ImgFrame& self) { return self.getFrame(false); }, DOC(dai, ImgFrame, getFrame))
+        .def(  // getFrame(false): the cast already copies, so this avoids a second copy
+            "getFrame",
+            [](ImgFrame& self) { return self.getFrame(false); },
+            DOC(dai, ImgFrame, getFrame))
         .def("setFrame", &ImgFrame::setFrame, py::arg("array"), DOC(dai, ImgFrame, setFrame))
         .def(
             "getCvFrame", [](ImgFrame& self) { return self.getCvFrame(&g_numpyAllocator); }, DOC(dai, ImgFrame, getCvFrame))
@@ -303,7 +338,6 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
             py::arg("type"),
             DOC(dai, ImgFrame, setCvFrame))
 #endif
-        // setters
         .def("setInstanceNum", &ImgFrame::setInstanceNum, py::arg("instance"), DOC(dai, ImgFrame, setInstanceNum))
         .def("setCategory", &ImgFrame::setCategory, py::arg("category"), DOC(dai, ImgFrame, setCategory))
         .def("setWidth", &ImgFrame::setWidth, py::arg("width"), DOC(dai, ImgFrame, setWidth))
@@ -319,12 +353,7 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
              py::arg("sizer"),
              DOC(dai, ImgFrame, setSize, 2))
         .def("setType", &ImgFrame::setType, py::arg("type"), DOC(dai, ImgFrame, setType))
-        .def("setTransformation", &ImgFrame::setTransformation, py::arg("transformation"), DOC(dai, ImgFrame, setTransformation))
-        // .def("set", &ImgFrame::set, py::arg("type"), DOC(dai, ImgFrame, set))
-        ;
-    // add aliases dai.ImgFrame.Type and dai.ImgFrame.Specs
-    // m.attr("ImgFrame").attr("Type") = m.attr("RawImgFrame").attr("Type");
-    // m.attr("ImgFrame").attr("Specs") = m.attr("RawImgFrame").attr("Specs");
+        .def("setTransformation", &ImgFrame::setTransformation, py::arg("transformation"), DOC(dai, ImgFrame, setTransformation));
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     auto utility = m.def_submodule("utility", "Utility functions");

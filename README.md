@@ -6,6 +6,10 @@
 
 DepthAI library for interfacing with Luxonis DepthAI hardware. It's written in C++ and offers Python bindings out of the box.
 
+<p align="center">
+  <img src="./images/oak_scan.gif" alt="OAK camera scanning an object" width="600">
+</p>
+
 >  **Important — You’re viewing the `v3.x.y` branch.**
 >
 > * For production projects that still rely on **v2**, check out the
@@ -16,6 +20,8 @@ DepthAI library for interfacing with Luxonis DepthAI hardware. It's written in C
 Documentation is available over at [Luxonis DepthAI API](https://docs.luxonis.com/software-v3/depthai/)
 
 ## Examples
+For the complete model-description YAML format, see [nn_model_description.yaml](./examples/models/nn_model_description.yaml).
+
 Examples for both C++ and Python are available in the `examples` folder. To see how to build and run them see [README.md](./examples/README.md) for more information.
 To build the examples in C++ configure with the following option added:
 ```
@@ -33,13 +39,13 @@ Beta features are well-developed, but minor API and behavioral changes may occur
 In C++, beta nodes are available under `dai::beta::node`:
 
 ```cpp
-auto node = pipeline.create<dai::beta::node::ImgDetectionsFilter>();
+auto node = pipeline.create<dai::beta::node::ClassificationParser>();
 ```
 
 In Python, they are available under `dai.beta.node`:
 
 ```python
-node = pipeline.create(dai.beta.node.ImgDetectionsFilter)
+node = pipeline.create(dai.beta.node.ClassificationParser)
 ```
 
 On-device execution of Beta nodes is supported only on RVC4. If running Beta nodes on RVC2, DepthAI
@@ -124,6 +130,7 @@ MacOS: `brew install pcl`
 Linux: `sudo apt install libpcl-dev`
 
 ## Using Python bindings
+
 Installing the latest pre-released version of the library can be done with:
 ```
 python3 -m pip install --extra-index-url https://artifacts.luxonis.com/artifactory/luxonis-python-release-local/ --pre -U depthai
@@ -165,6 +172,29 @@ To build a dynamic version of the library configure with the following option ad
 cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
+
+## Building the FW
+
+The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
+that folder and embeds it, so the firmware always matches the host library of the same commit.
+
+* The firmware compiles in the public build container
+  [`ghcr.io/luxonis/depthai-device-sdk`](https://github.com/luxonis/depthai-core/pkgs/container/depthai-device-sdk).
+  The build pulls it: you need an x86-64 host with bash and a running Docker engine.
+* The firmware links a prebuilt vendor module. Read its End User License Agreement first
+  ([device/rvc4](device/rvc4/README.md#building)), then accept it and the license terms of the Qualcomm AI Runtime SDK:
+
+  ```
+  cmake -S . -B build -D DEPTHAI_ACCEPT_VENDOR_EULA=yes -D DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes
+  cmake --build build --parallel [num CPU cores]
+  ```
+
+* To skip the firmware build, download a published package with `-D DEPTHAI_DEVICE_RVC4_VERSION=<version>`, use your
+  own with `-D DEPTHAI_DEVICE_RVC4_FWP_PATH=<path>/depthai-device-rvc4-fwp.tar.xz`, or build without the RVC4 firmware
+  with `-D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF`.
+* To run another firmware package without a new build, set `DEPTHAI_DEVICE_RVC4_FWP=<path>`
+  (see [Environment variables](#environment-variables)).
+
 
 ## Installation and Integration
 Installation of the DepthAI library is currently only available as a dynamic library. To install the library, use the following command:
@@ -217,6 +247,27 @@ If library was installed to default search path like `/usr/local` on Linux, spec
 ### Vcpkg integration
 For VCPKG integration, check out the example [here](https://github.com/luxonis/depthai_vcpkg_example).
 Note that the VCPKG integration is using a custom branch of DepthAI and we plan to integrate the support for it into the main branch in the future and add it to the official VCPKG repository.
+
+
+### Using without CMake
+You can use the installed library from other build systems (Make, Meson, Bazel, an IDE project, ...). First install the library as described in [Installation and Integration](#installation-and-integration) section.
+
+The install writes `include/depthai/build/definitions.hpp`. This header has the public compile definitions of `depthai::core`, for example OpenCV and protobuf support, and the DepthAI headers include it. You do not need to set `-D` flags. Use the headers and the library of the same install: the header records the definitions of that build.
+
+Compile with C++17 and add:
+- `-I[path/to/install/dir]/include`, and the include folder of OpenCV if the library has OpenCV support (for example `/usr/include/opencv4`). If the library has PCL, RTAB-Map or Basalt support, also add the include folders of those libraries.
+- `-L[path/to/install/dir]/lib -ldepthai-core`, and the OpenCV libraries that your program uses (for example `-lopencv_core`).
+
+```
+g++ -std=c++17 main.cpp -o main \
+    -I[path/to/install/dir]/include -I/usr/include/opencv4 \
+    -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
+    -ldepthai-core -lopencv_core
+```
+
+`definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
+
+The device manager library (`-ldepthai-device-manager`) does not use `definitions.hpp`. Set `-DDEPTHAI_DEVICE_MANAGER_ONLY` when you compile against it.
 
 
 ### Telemetry
@@ -297,7 +348,7 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_DEVICE_ID_LIST               | Alias to MXID list. Lists filter results in an "AND" manner and not "OR"                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | DEPTHAI_DEVICE_NAME_LIST             | Restricts default search to the specified NAMEs. Accepts comma separated list of NAMEs. Lists filter results in an "AND" manner and not "OR". It also looks for NAMEs outside of the host's subnet in case of tcpip.                                                                                                                                                                                                                                                                              |
 | DEPTHAI_DEVICE_BINARY                | Overrides device Firmware binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| DEPTHAI_DEVICE_RVC4_FWP              | Overrides device RVC4 Firmware binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| DEPTHAI_DEVICE_RVC4_FWP              | Overrides device RVC4 Firmware binary at run time with the firmware package at this path. See also the CMake option `DEPTHAI_DEVICE_RVC4_FWP_PATH`.                                                                                                                                                                                                                                                                                                                                               |
 | DEPTHAI_BOOTLOADER_BINARY_USB        | Overrides device USB Bootloader binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | DEPTHAI_BOOTLOADER_BINARY_ETH        | Overrides device Network Bootloader binary. Mostly for internal debugging purposes.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | DEPTHAI_ALLOW_FACTORY_FLASHING       | Internal use only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -309,6 +360,8 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_TELEMETRY_URL                | Overrides the telemetry capture URL.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | DEPTHAI_TELEMETRY_API_KEY            | Overrides the telemetry API key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | DEPTHAI_DISABLE_CRASHDUMP_COLLECTION | Disables automatic crash dump collection used to improve the library                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| DEPTHAI_DISABLE_STARTUP_NOTIFICATIONS| Startup notifications are enabled by default when CURL support is available. Set to `1` or `true` to disable fetching and displaying them. |
+| DEPTHAI_STARTUP_NOTIFICATIONS_URL    | Overrides the startup notification JSON URL. Defaults to `https://depthai-releases.luxonis.com/startup_notifications.json`. Requires CURL support. |
 | DEPTHAI_HUB_EVENTS_BASE_URL          | URL for events of the Luxonis Hub                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | DEPTHAI_HUB_API_KEY                  | API key for the Luxonis Hub                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | DEPTHAI_ZOO_INTERNET_CHECK           | (Default) 1 - perform internet check, if available, download the newest model version 0 - skip internet check and use cached model                                                                                                                                                                                                                                                                                                                                                                |
@@ -321,7 +374,25 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_PIPELINE_DEBUGGING           | Enables pipeline debugging with state dumps. DEPTHAI_LEVEL=trace is required to print the state dumps.                                                                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_AUTOCALIBRATION              | Runs recalibration of the stereo pair and, by default, flashes successful calibration to non-volatile memory (EEPROM). `CONTINUOUS`: runs check repetitively; `ON_START`: runs calibration only at the start of the pipeline; `OFF`: no recalibration. The same mode can be configured from code with `pipeline.setAutoCalibrationMode(...)`. If this environment variable is set, it overrides the pipeline-set value. AutoCalibration currently initializes only for stereo inputs at 1280x800. |
 
+
 ## Running tests
+
+For pull requests targeting `main` or `develop`, expand the successful checks
+in the PR merge panel and open **Details** beside **Run C++ tests** or
+**Run Python tests**. The check summary links to its
+workflow run; select **Re-run all jobs** there to run the full suite.
+You can also open the latest workflow run directly from GitHub Actions.
+No `testable` label is needed for a manual rerun of these suites.
+HIL tests do not run when a PR is opened. Adding the `testable` label runs them,
+and each later push runs them again while the label is on the PR. A new push
+cancels a HIL run that is still in progress. Without the label, open
+**Details** beside **Run HIL tests** after a push and select **Re-run all jobs**
+to run them on the new commit. To rerun failed HIL tests, select
+**Re-run all jobs** in that run.
+Adding the `testable` label also starts the full C++ and Python suites. PR
+updates and approvals do not start them, even while the label remains on the PR.
+After pushing new commits, select the new run; rerunning an older run tests
+its original commit. Lightweight style and binding checks still run on PR updates.
 
 To run the tests build the library with the following options
 ```

@@ -12,7 +12,6 @@ namespace dai {
 Tracklets::~Tracklets() = default;
 
 SpatialImgDetection createSpatialDetection(const ImgDetection& detection, const Point3f spatialCoordinates) {
-    // local function because it also sets spatial coordinates to keypoints.
     SpatialImgDetection spatialDetection(detection.getBoundingBox(), spatialCoordinates, detection.labelName, detection.confidence, detection.label);
 
     std::vector<Keypoint> keypoints = detection.getKeypoints();
@@ -47,11 +46,15 @@ void Tracklet::transform(const ImgTransformation& source, const ImgTransformatio
     auto rotatedRoi = dai::RotatedRect(roi);
     bool hasNormalized = roi.hasNormalized;
     bool isNormalized = roi.normalized;
+    RotatedRect transformedRoi;
     if(depth > 0) {
-        roi = source.projectRectTo(target, rotatedRoi, depth);
+        transformedRoi = source.projectRectTo(target, rotatedRoi, depth);
     } else {
-        roi = source.remapRectTo(target, rotatedRoi);
+        transformedRoi = source.remapRectTo(target, rotatedRoi);
     }
+    const auto size = target.getSize();
+    const auto [minx, miny, maxx, maxy] = transformedRoi.getOuterRectInFrame(static_cast<unsigned int>(size.first), static_cast<unsigned int>(size.second));
+    roi = Rect(minx, miny, maxx - minx, maxy - miny);
     roi.hasNormalized = hasNormalized;
     roi.normalized = isNormalized;
 }

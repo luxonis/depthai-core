@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/PPText/PPTextUtils.hpp"
 #include "depthai/common/ModelType.hpp"
@@ -18,8 +19,6 @@
 
 namespace dai {
 namespace beta {
-
-PPTextDetectionParserProperties::~PPTextDetectionParserProperties() = default;
 
 namespace node {
 
@@ -32,42 +31,7 @@ PPTextDetectionParser::Properties& PPTextDetectionParser::getProperties() {
     return properties;
 }
 
-namespace {
-
-/**
- * Predictions tensor values in NCHW orientation together with the tensor shape.
- */
-struct NchwTensorData {
-    /// Tensor values in row-major order over dims.
-    std::vector<float> values;
-    /// Tensor shape in NCHW orientation.
-    std::vector<std::size_t> dims;
-};
-
-/**
- * Retrieve a tensor from NNData as dequantized FP32 values in NCHW orientation, matching the
- * source parser's output.getTensor(name, StorageOrder.NCHW, dequantize=True). The tensor's
- * stored order is honored; the data is permuted to NCHW, not just re-labeled.
- */
-NchwTensorData getNchwTensorData(dai::NNData& nnData, const std::string& tensorName) {
-#ifdef DEPTHAI_XTENSOR_SUPPORT
-    xt::xarray<float> tensor = nnData.getTensor<float>(tensorName, TensorInfo::StorageOrder::NCHW, true);
-    NchwTensorData result;
-    result.dims.assign(tensor.shape().begin(), tensor.shape().end());
-    result.values.assign(tensor.begin(), tensor.end());
-    return result;
-#else
-    (void)nnData;
-    (void)tensorName;
-    throw std::runtime_error(
-        "PPTextDetectionParser requires xtensor support to convert the predictions tensor to NCHW orientation, but xtensor support is not available.");
-#endif
-}
-
-}  // namespace
-
 NNArchive PPTextDetectionParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         auto device = getParentPipeline().getDefaultDevice();
         DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
@@ -149,19 +113,13 @@ void PPTextDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
         setMaxDetections(static_cast<int>(*head.metadata.maxDet));
     }
 
-    // The mask threshold has no typed metadata field and lives in the head metadata extra
-    // parameters.
     const auto& extraParams = head.metadata.extraParams;
     if(extraParams.is_object() && extraParams.contains("mask_threshold") && !extraParams.at("mask_threshold").is_null()) {
         const auto& maskThresholdJson = extraParams.at("mask_threshold");
         DAI_CHECK(maskThresholdJson.is_number(), "Mask threshold must be a float.");
         setMaskThreshold(maskThresholdJson.get<float>());
     }
-
-    // The head's declared output names are intentionally not consumed: the source parser
-    // resolves the output layer from the runtime NN results, which keeps archives whose head
-    // output name differs from the model's declared output name working.
-}
+}  // Head output names are not used, as in the source: the layer comes from the runtime NN results
 
 void PPTextDetectionParser::setOutputLayerName(const std::string& outputLayerName) {
     properties.outputLayerName = outputLayerName;
@@ -207,12 +165,10 @@ void PPTextDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    PPTextDetectionParserConfig activeConfig = getProperties().initialConfig;
+    PPTextDetectionParserConfig activeConfig = *initialConfig;
     DAI_CHECK(activeConfig.validate(), "PPTextDetectionParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
-    // The resolved layer name persists across messages once auto-selected from a
-    // single-tensor NNData, mirroring the source parser behavior.
     std::string resolvedOutputLayerName = properties.outputLayerName;
 
     while(mainLoop()) {
@@ -246,23 +202,19 @@ void PPTextDetectionParser::run() {
 
         const PPTextDetectionParserConfig config = activeConfig;
 
-        // Extract
         const auto layerNames = nnData->getAllLayerNames();
         if(resolvedOutputLayerName.empty()) {
             DAI_CHECK_V(layerNames.size() == 1, "Expected 1 output layer, got {} layers. Please provide the output_layer_name.", layerNames.size());
             resolvedOutputLayerName = layerNames.front();
         }
-        auto predictions = getNchwTensorData(*nnData, resolvedOutputLayerName);
+        auto predictions = utilities::ClassificationUtils::getNchwTensorData(*nnData, resolvedOutputLayerName);
 
-        // Compute. The probability map height/width are derived from the tensor shape.
         const auto detections = utilities::PPTextUtils::parsePaddleDetectionOutputs(
             predictions.values, predictions.dims, config.maskThreshold, config.confidenceThreshold, config.maxDetections);
 
-        // Emit. The detections carry no labels, mirroring the source
-        // create_detection_message(bboxes, scores, angles=angles) call.
         auto message = utilities::DetectionUtils::createDetectionMessage(detections.bboxes, detections.scores, detections.angles);
         if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

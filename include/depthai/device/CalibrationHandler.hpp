@@ -502,7 +502,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name.
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -525,7 +525,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name. Not supported anymore
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -611,7 +611,7 @@ class CalibrationHandler {
      * Sets the distortion Coefficients obtained from camera calibration
      *
      * @param cameraId Camera Id of the camera for which distortion coefficients are computed
-     * @param distortionCoefficients Distortion Coefficients of the respective Camera.
+     * @param distortionCoefficients Distortion Coefficients of the respective Camera. At most 14; fewer are padded with zeros to 14.
      */
     void setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients);
 
@@ -764,14 +764,6 @@ class CalibrationHandler {
     std::vector<std::vector<float>> getExtrinsicsToOrigin(CameraBoardSocket cameraId, bool useSpecTranslation, CameraBoardSocket& originSocket) const;
 
    private:
-    /** when the user is writing extrinsics do we validate if
-     * the connection between all the cameras exists ?
-     * Some users might not need that connection so they might ignore adding
-     * that in that case if the user calls the extrinsics betwwn those cameras it
-     * fails We can provide an appropriate error that connection doesn't exist between the requested camera id's..
-     * And other option is making sure the connection exists all the time by validating the links.
-     */
-    // bool isCameraArrayConnected;
     dai::EepromData eepromData;
     std::vector<std::vector<float>> computeExtrinsicMatrix(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera, bool useSpecTranslation = false) const;
     bool checkExtrinsicsLink(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera) const;
@@ -793,7 +785,7 @@ class CalibrationHandler {
                                              std::vector<float> translation,
                                              LengthUnit unit = LengthUnit::CENTIMETER);
 
-    DEPTHAI_SERIALIZE(CalibrationHandler, eepromData);
+    DEPTHAI_SERIALIZE_DECL(CalibrationHandler, eepromData);
     void scaleTranslationInPlace(std::vector<std::vector<float>>& mat, LengthUnit unit) const;
     void validateIntrinsicsMatrix(CameraBoardSocket cameraId) const;
     friend dai::node::DclUtils;

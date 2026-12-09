@@ -1,8 +1,6 @@
 #pragma once
 
 #include <depthai/pipeline/DeviceNode.hpp>
-
-// shared
 #include <depthai/properties/AlignProperties.hpp>
 
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
@@ -48,6 +46,7 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
 
     /**
      * Outputs the input message aligned to the inputAlignTo message. Output message will be of the same type as input message.
+     * RAW16 depth values represent axial Z in the target camera coordinate system; zero remains invalid.
      */
     Output outputAligned{*this, {"outputAligned", DEFAULT_GROUP, {{DatatypeEnum::ImgFrame, false}, {DatatypeEnum::Transformable, true}}}};
 
@@ -61,6 +60,17 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
      * Specify number of frames in the pool
      */
     Align& setNumFramesPool(int numFramesPool);
+
+    /**
+     * Set interpolation for both image remap stages before starting the pipeline.
+     * AUTO preserves the backend default: nearest-neighbor on device; on host,
+     * bilinear for NV12/YUV420p and nearest-neighbor for other image formats.
+     * RAW16 depth and typed segmentation masks always use nearest-neighbor.
+     * Plain ImgFrame masks must explicitly select NEAREST_NEIGHBOR.
+     * @param interpolation AUTO, NEAREST_NEIGHBOR, BILINEAR, or BICUBIC.
+     * @return This node for chaining.
+     */
+    Align& setInterpolation(Interpolation interpolation);
 
     /**
      * Specify whether to run on host or device

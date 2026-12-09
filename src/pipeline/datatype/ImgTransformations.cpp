@@ -9,6 +9,7 @@
 #include <depthai/utility/matrixOps.hpp>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -51,7 +52,15 @@ void validateRebaseExtrinsics(const Extrinsics& extrinsics, const char* name) {
 
 constexpr float ROUND_UP_EPS = 1e-3f;
 
-// Function to check if a point is inside a rotated rectangle
+inline dai::RotatedRect keepSourceAngle(dai::RotatedRect fitted, float sourceAngle) {  // The fitter wraps angles to [0, 90) and swaps the sides when it wraps
+    const long quarterTurns = std::lround((sourceAngle - fitted.angle) / 90.0f);
+    fitted.angle += 90.0f * static_cast<float>(quarterTurns);
+    if(quarterTurns % 2 != 0) {
+        std::swap(fitted.size.width, fitted.size.height);
+    }
+    return fitted;
+}
+
 inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedRect& rect) {
     auto theta = -rect.angle * (float)M_PI / 180.0f;
     float hw = rect.size.width / 2.0f;
@@ -61,24 +70,14 @@ inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedR
     float hvx = -std::sin(theta);
     float hvy = std::cos(theta);
 
-    // Translate point relative to the center of rectangle
     float ptx = p.x - rect.center.x;
     float pty = p.y - rect.center.y;
 
     std::array<std::array<float, 2>, 2> basis = {{{wvx, hvx}, {wvy, hvy}}};
 
-    // Rotate point to the rectangle's coordinate system
     auto transformed = impl::matvecmul(basis, {ptx, pty});
 
     return std::abs(transformed[0]) <= hw && std::abs(transformed[1]) <= hh;
-}
-inline bool RRinRR(const dai::RotatedRect& in, const dai::RotatedRect& out) {
-    for(auto point : in.getPoints()) {
-        if(!isPointInRotatedRectangle(point, out)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 dai::Point2f interSourceFrameTransform(dai::Point2f sourcePt, const ImgTransformation& from, const ImgTransformation& to) {
@@ -111,36 +110,31 @@ dai::RotatedRect interSourceFrameTransform(const dai::RotatedRect& sourceRect, c
         auto point = interSourceFrameTransform(points[i], from, to);
         vPoints[i] = {point.x, point.y};
     }
-    return impl::getOuterRotatedRect(vPoints);
+    return keepSourceAngle(impl::getOuterRotatedRect(vPoints), sourceRect.angle);
 }
 
 void ImgTransformation::calcCrops() {
     if(cropsValid) return;
     const uint32_t inWidth = srcWidth;
     const uint32_t inHeight = srcHeight;
-    // The following is done in ImageManip to get the source region of interest that is transformed
-    size_t sourceMinX = 0;
-    size_t sourceMaxX = inWidth;
-    size_t sourceMinY = 0;
-    size_t sourceMaxY = inHeight;
+    float sourceMinX = 0.0f;  // Same source region of interest as ImageManip computes
+    float sourceMaxX = (float)inWidth;
+    float sourceMinY = 0.0f;
+    float sourceMaxY = (float)inHeight;
     for(const auto& crop : srcCrops) {
         auto corners = crop.getPoints();
         auto [minx, maxx, miny, maxy] =
             impl::getOuterRect({{corners[0].x, corners[0].y}, {corners[1].x, corners[1].y}, {corners[2].x, corners[2].y}, {corners[3].x, corners[3].y}});
-        minx = std::max(minx, 0.0f);
-        maxx = std::min(maxx, (float)inWidth);
-        miny = std::max(miny, 0.0f);
-        maxy = std::min(maxy, (float)inHeight);
-        sourceMinX = std::max(sourceMinX, (size_t)std::floor(minx));
-        sourceMinY = std::max(sourceMinY, (size_t)std::floor(miny));
-        sourceMaxX = std::min(sourceMaxX, (size_t)std::ceil(maxx));
-        sourceMaxY = std::min(sourceMaxY, (size_t)std::ceil(maxy));
+        sourceMinX = std::max(sourceMinX, std::floor(minx));
+        sourceMinY = std::max(sourceMinY, std::floor(miny));
+        sourceMaxX = std::min(sourceMaxX, std::ceil(maxx));
+        sourceMaxY = std::min(sourceMaxY, std::ceil(maxy));
     }
-    srcCrop.center = {(float)(sourceMinX + sourceMaxX) / 2.0f, (float)(sourceMinY + sourceMaxY) / 2.0f};
-    srcCrop.size = {(float)(sourceMaxX - sourceMinX), (float)(sourceMaxY - sourceMinY)};
-    srcCrop.angle = 0.0f;
-    // Calculate the destination crop from the source region of interest
-    dstCrop = transformRect(srcCrop);
+    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);  // e.g. a crop that covers only padding
+    srcCrop = empty
+                  ? RotatedRect{}
+                  : RotatedRect{{(sourceMinX + sourceMaxX) / 2.0f, (sourceMinY + sourceMaxY) / 2.0f}, {sourceMaxX - sourceMinX, sourceMaxY - sourceMinY}, 0.0f};
+    dstCrop = empty ? srcCrop : transformRect(srcCrop);
     cropsValid = true;
 }
 
@@ -170,7 +164,7 @@ dai::RotatedRect ImgTransformation::transformRect(const dai::RotatedRect& rect) 
         auto point = transformPoint(points[i]);
         vPoints[i] = {point.x, point.y};
     }
-    return impl::getOuterRotatedRect(vPoints);
+    return keepSourceAngle(impl::getOuterRotatedRect(vPoints), rect.angle);
 }
 dai::Point2f ImgTransformation::invTransformPoint(dai::Point2f point) const {
     auto transformed = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrixInv, {point.x, point.y, 1}));
@@ -183,7 +177,7 @@ dai::RotatedRect ImgTransformation::invTransformRect(const dai::RotatedRect& rec
         auto point = invTransformPoint(points[i]);
         vPoints[i] = {point.x, point.y};
     }
-    return impl::getOuterRotatedRect(vPoints);
+    return keepSourceAngle(impl::getOuterRotatedRect(vPoints), rect.angle);
 }
 
 std::pair<size_t, size_t> ImgTransformation::getSize() const {
@@ -221,26 +215,20 @@ float ImgTransformation::getDFov(bool source) const {
     }
     float HFovDegrees = getHFov(source);
 
-    // Calculate the diagonal ratio (DR)
     float dr = std::sqrt(std::pow(fovWidth, 2) + std::pow(fovHeight, 2));
 
-    // Validate the horizontal FOV
     if(HFovDegrees <= 0 || HFovDegrees >= 180) {
         throw std::runtime_error(fmt::format("Horizontal FOV is invalid. Horizontal FOV: {}", HFovDegrees));
     }
 
     float HFovRadians = HFovDegrees * (static_cast<float>(M_PI) / 180.0f);
 
-    // Calculate the tangent of half of the HFOV
     float tanHFovHalf = std::tan(HFovRadians / 2);
 
-    // Calculate the tangent of half of the diagonal FOV
     float tanDiagonalFovHalf = (dr / fovWidth) * tanHFovHalf;
 
-    // Calculate the diagonal FOV in radians
     float diagonalFovRadians = 2 * std::atan(tanDiagonalFovHalf);
 
-    // Convert diagonal FOV to degrees
     float diagonalFovDegrees = diagonalFovRadians * (180.0f / static_cast<float>(M_PI));
     return diagonalFovDegrees;
 }
@@ -248,20 +236,16 @@ float ImgTransformation::getHFov(bool source) const {
     float fx = source ? getSourceIntrinsicMatrix()[0][0] : getIntrinsicMatrix()[0][0];
     float fovWidth = source ? srcWidth : width;
 
-    // Calculate horizontal FoV (in radians)
     float horizontalFoV = 2 * atan(fovWidth / (2.0f * fx));
 
-    // Convert radians to degrees
     return horizontalFoV * 180.0f / (float)M_PI;
 }
 float ImgTransformation::getVFov(bool source) const {
     float fy = source ? getSourceIntrinsicMatrix()[1][1] : getIntrinsicMatrix()[1][1];
     float fovHeight = source ? srcHeight : height;
 
-    // Calculate vertical FoV (in radians)
     float verticalFoV = 2 * atan(fovHeight / (2.0f * fy));
 
-    // Convert radians to degrees
     return verticalFoV * 180.0f / (float)M_PI;
 }
 CameraModel ImgTransformation::getDistortionModel() const {
@@ -278,11 +262,11 @@ std::vector<dai::RotatedRect> ImgTransformation::getSrcCrops() const {
 }
 bool ImgTransformation::getSrcMaskPt(size_t x, size_t y) {
     calcCrops();
-    return isPointInRotatedRectangle({(float)x, (float)y}, srcCrop);
+    return srcCrop.size.width > 0 && isPointInRotatedRectangle({(float)x, (float)y}, srcCrop);  // The empty crop still contains its center
 };
 bool ImgTransformation::getDstMaskPt(size_t x, size_t y) {
     calcCrops();
-    return isPointInRotatedRectangle({(float)x, (float)y}, dstCrop);
+    return srcCrop.size.width > 0 && isPointInRotatedRectangle({(float)x, (float)y}, dstCrop);
 };
 
 ImgTransformation& ImgTransformation::addTransformation(const std::array<std::array<float, 3>, 3>& matrix) {
@@ -382,7 +366,7 @@ ImgTransformation& ImgTransformation::rebaseExtrinsics(const Extrinsics& localOr
 
     const auto sourceToLocal = extrinsics.getTransformationMatrix(false, LengthUnit::CENTIMETER);
     const auto localToTarget = localOriginToTarget.getTransformationMatrix(false, LengthUnit::CENTIMETER);
-    auto sourceToTarget = matrix::matMul(localToTarget, sourceToLocal);
+    const auto sourceToTarget = matrix::rebaseTransformation(sourceToLocal, localToTarget);
 
     Extrinsics rebased(sourceToTarget, localOriginToTarget.toCameraSocket, LengthUnit::CENTIMETER);
     rebased.toDeviceId = localOriginToTarget.toDeviceId;
@@ -444,7 +428,9 @@ dai::RotatedRect ImgTransformation::remapRectTo(const ImgTransformation& to, dai
         auto point = remapPointTo(to, points[i]);
         vPoints[i] = {point.x, point.y};
     }
-    auto transformed = impl::getOuterRotatedRect(vPoints);
+    auto transformed = keepSourceAngle(impl::getOuterRotatedRect(vPoints), rect.angle);
+    transformed.center.hasNormalized = transformed.size.hasNormalized = true;
+    transformed.center.normalized = transformed.size.normalized = false;
     if(normalized) {
         transformed = transformed.normalize(to.width, to.height);
     }
@@ -467,15 +453,11 @@ dai::Point2f ImgTransformation::projectPointTo(const ImgTransformation& to, dai:
         copyPoint.normalized = false;
     }
 
-    // frame coordintates -> sensor coordinates
     auto sourcePointFrom = invTransformPoint(copyPoint);
 
-    // sensor coordinates -> undistorted source ray
     auto thisRay = pixelToRay(sourcePointFrom, *this);
 
-    // extrinsics transform
-    // center subtraction (-cx, -cy) and normalization by focal length (fx, fy) is already done in pixelToRay
-    auto xMm = thisRay[0] * depth;
+    auto xMm = thisRay[0] * depth;  // pixelToRay already subtracts (cx, cy) and divides by (fx, fy)
     auto yMm = thisRay[1] * depth;
     dai::Point3f source3dPoint = {xMm, yMm, depth};
 
@@ -490,10 +472,8 @@ dai::Point2f ImgTransformation::projectPointTo(const ImgTransformation& to, dai:
 
     std::array<float, 3> targetRay = {target3dPoint.x / target3dPoint.z, target3dPoint.y / target3dPoint.z, 1.0f};
 
-    // target ray -> target sensor coords
     const auto distortedTargetSourcePoint = rayToPixel(targetRay, to);
 
-    // target sensor coords -> target frame coordinates
     dai::Point2f targetPoint = to.transformPoint(distortedTargetSourcePoint);
     if(normalized) {
         targetPoint.x /= to.width;
@@ -504,7 +484,7 @@ dai::Point2f ImgTransformation::projectPointTo(const ImgTransformation& to, dai:
     return targetPoint;
 }
 
-dai::RotatedRect ImgTransformation::projectRectTo(const ImgTransformation& to, RotatedRect& rect, float depth) const {
+dai::RotatedRect ImgTransformation::projectRectTo(const ImgTransformation& to, RotatedRect rect, float depth) const {
     bool normalized = rect.isNormalized();
     if(normalized) {
         rect = rect.denormalize(width, height);
@@ -517,7 +497,7 @@ dai::RotatedRect ImgTransformation::projectRectTo(const ImgTransformation& to, R
         auto projectedPoint = projectPointTo(to, points[i], depth);
         projectedPoints[i] = {projectedPoint.x, projectedPoint.y};
     }
-    dai::RotatedRect transformed = impl::getOuterRotatedRect(projectedPoints);
+    dai::RotatedRect transformed = keepSourceAngle(impl::getOuterRotatedRect(projectedPoints), rect.angle);
     if(normalized) {
         auto targetSize = to.getSize();
         transformed = transformed.normalize(targetSize.first, targetSize.second);

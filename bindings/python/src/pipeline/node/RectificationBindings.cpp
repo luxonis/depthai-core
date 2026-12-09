@@ -8,30 +8,22 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // Node and Properties declare upfront
     py::class_<RectificationProperties> RectificationProperties(m, "RectificationProperties", DOC(dai, RectificationProperties));
 
-    // Declare node upfront
     auto rectification = ADD_NODE(Rectification);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Properties
-    RectificationProperties.def_readwrite("outputWidth", &RectificationProperties::outputWidth, DOC(dai, RectificationProperties, outputWidth))
+    RectificationProperties.def(py::init<>());
+
+    RectificationProperties
+        .def_readwrite("enableRectification", &dai::RectificationProperties::enableRectification, DOC(dai, RectificationProperties, enableRectification))
+        .def_readwrite("outputWidth", &RectificationProperties::outputWidth, DOC(dai, RectificationProperties, outputWidth))
         .def_readwrite("outputHeight", &RectificationProperties::outputHeight, DOC(dai, RectificationProperties, outputHeight));
 
-    // Nodes
     rectification.def_readonly("passthrough1", &Rectification::passthrough1, DOC(dai, node, Rectification, passthrough1))
         .def_readonly("passthrough2", &Rectification::passthrough2, DOC(dai, node, Rectification, passthrough2))
         .def_readonly("output1", &Rectification::output1, DOC(dai, node, Rectification, output1))
@@ -50,6 +42,5 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
              py::arg("size"),
              DOC(dai, node, Rectification, setOutputSize, 2));
 
-    // Keep the Properties class attached to the node type
     daiNodeModule.attr("Rectification").attr("Properties") = RectificationProperties;
 }

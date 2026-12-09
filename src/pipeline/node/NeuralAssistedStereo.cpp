@@ -16,7 +16,6 @@ NeuralAssistedStereo::NeuralAssistedStereo(const std::shared_ptr<Device>& device
 NeuralAssistedStereo::~NeuralAssistedStereo() = default;
 
 void NeuralAssistedStereo::setInitialValues() {
-    // vpp parameters
     vpp->initialConfig->blending = 0.3;
     vpp->initialConfig->maxPatchSize = 4;
     vpp->initialConfig->uniformPatch = false;
@@ -27,7 +26,6 @@ void NeuralAssistedStereo::setInitialValues() {
 
     neuralDepth->initialConfig->setConfidenceThreshold(static_cast<int>(0.14 * 255));
 
-    // // Stereo node (fixed config for now)
     stereoDepth->setRectification(false);
     stereoDepth->setExtendedDisparity(true);
     stereoDepth->setLeftRightCheck(true);
@@ -71,16 +69,15 @@ void NeuralAssistedStereo::setInitialValues() {
 }
 
 std::shared_ptr<NeuralAssistedStereo> NeuralAssistedStereo::build(Output& leftInput, Output& rightInput, DeviceModelZoo neuralModel, bool rectifyImages) {
-    // Link camera inputs to rectification
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    leftInput.link(left);
-    rightInput.link(right);
-#endif
-
     if(rectifyImages) {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+        leftInput.link(left);
+        rightInput.link(right);
+#endif
         neuralDepth->build(rectification->output1, rectification->output2, neuralModel);
         vpp->build(rectification->output1, rectification->output2, neuralDepth->disparity, neuralDepth->confidence);
     } else {
+        neuralDepth->build(leftInput, rightInput, neuralModel);
         vpp->build(leftInput, rightInput, neuralDepth->disparity, neuralDepth->confidence);
     }
 

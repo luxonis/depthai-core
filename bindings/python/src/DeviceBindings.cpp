@@ -1,6 +1,5 @@
 #include "DeviceBindings.hpp"
 
-// depthai
 #include "depthai/device/Device.hpp"
 #include "depthai/device/EepromError.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -8,48 +7,21 @@
 #include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
-// pybind11_json
 #include "pybind11_json/pybind11_json.hpp"
 
-// std
 #include <filesystem>
+#include <optional>
 
-// std::chrono bindings
 #include <pybind11/chrono.h>
-// py::detail
 #include <pybind11/detail/common.h>
-// hedley
 #include <hedley/hedley.h>
-// STL Bind
 #include <pybind11/numpy.h>
 #include <pybind11/pytypes.h>
 #include <pybind11/stl_bind.h>
 
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>);
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::UART>);
-
-// static std::vector<std::string> deviceGetQueueEventsHelper(dai::Device& d, const std::vector<std::string>& queueNames, std::size_t maxNumEvents,
-// std::chrono::microseconds timeout){
-//     using namespace std::chrono;
-
-//     // if timeout < 0, unlimited timeout
-//     bool unlimitedTimeout = timeout < microseconds(0);
-//     auto startTime = steady_clock::now();
-//     do {
-//         {
-//             // releases python GIL
-//             py::gil_scoped_release release;
-//             // block for 100ms
-//             auto events = d.getQueueEvents(queueNames, maxNumEvents, std::chrono::milliseconds(100));
-//             if(!events.empty()) return events;
-//         }
-//         // reacquires python GIL for PyErr_CheckSignals call
-//         // check if interrupt triggered in between
-//         if (PyErr_CheckSignals() != 0) throw py::error_already_set();
-//     } while(unlimitedTimeout || steady_clock::now() - startTime < timeout);
-
-//     return std::vector<std::string>();
-// }
+PYBIND11_MAKE_OPAQUE(std::unordered_map<dai::CameraBoardSocket, dai::BoardConfig::Camera>);
 
 template <typename D, typename ARG>
 static void bindConstructors(ARG& arg) {
@@ -97,7 +69,6 @@ static void bindConstructors(ARG& arg) {
              py::arg("deviceInfo"),
              DOC(dai, DeviceBase, DeviceBase, 6))
 
-        // DeviceInfo version
         .def(py::init([](const DeviceInfo& deviceInfo) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(deviceInfo);
@@ -112,7 +83,6 @@ static void bindConstructors(ARG& arg) {
              py::arg("maxUsbSpeed"),
              DOC(dai, DeviceBase, DeviceBase, 8))
 
-        // name or device id version
         .def(py::init([](std::string nameOrDeviceId) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(std::move(nameOrDeviceId));
@@ -131,10 +101,9 @@ static void bindConstructors(ARG& arg) {
 void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // Type definitions
     py::class_<DeviceBase, std::shared_ptr<DeviceBase>> deviceBase(m, "DeviceBase", DOC(dai, DeviceBase));
     py::class_<Device, DeviceBase, std::shared_ptr<Device>> device(m, "Device", DOC(dai, Device));
-    py::class_<Device::Config> deviceConfig(device, "Config", DOC(dai, DeviceBase, Config));
+    py::class_<DeviceBase::Config> deviceConfig(device, "Config", DOC(dai, DeviceBase, Config));
     py::class_<HealthCheckConfig> healthCheckConfig(m, "HealthCheckConfig", DOC(dai, HealthCheckConfig));
     py::class_<HealthCheckIssue> healthCheckIssue(m, "HealthCheckIssue", DOC(dai, HealthCheckIssue));
     py::class_<HealthCheckMetrics> healthCheckMetrics(m, "HealthCheckMetrics", DOC(dai, HealthCheckMetrics));
@@ -143,6 +112,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<UsbGeneration> usbGeneration(m, "UsbGeneration", DOC(dai, UsbGeneration));
     py::enum_<HealthCheckResult> healthCheckResult(m, "HealthCheckResult", DOC(dai, HealthCheckResult));
     py::class_<BoardConfig> boardConfig(m, "BoardConfig", DOC(dai, BoardConfig));
+    py::class_<BoardConfig::Camera> boardCamera(boardConfig, "Camera", DOC(dai, BoardConfig, Camera));
+    py::class_<BoardConfig::IMU> boardImu(boardConfig, "IMU", DOC(dai, BoardConfig, IMU));
     py::class_<BoardConfig::USB> boardConfigUsb(boardConfig, "USB", DOC(dai, BoardConfig, USB));
     py::class_<BoardConfig::Network> boardConfigNetwork(boardConfig, "Network", DOC(dai, BoardConfig, Network));
     py::class_<BoardConfig::GPIO> boardConfigGpio(boardConfig, "GPIO", DOC(dai, BoardConfig, GPIO));
@@ -159,27 +130,82 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::bind_map<std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>>(boardConfig, "GPIOMap");
     py::bind_map<std::unordered_map<std::int8_t, dai::BoardConfig::UART>>(boardConfig, "UARTMap");
+    using CameraMap = std::unordered_map<CameraBoardSocket, BoardConfig::Camera>;
+    auto boardCameraMap = py::bind_map<CameraMap>(boardConfig, "CameraMap");
 
-    // pybind11 limitation of having actual classes as exceptions
-    // Possible but requires a larger workaround
-    // https://stackoverflow.com/questions/62087383/how-can-you-bind-exceptions-with-custom-fields-and-constructors-in-pybind11-and
+    auto eepromError = py::register_exception<EepromError>(m, "EepromError", PyExc_RuntimeError);  // pybind11 cannot bind exception classes with fields
 
-    // Bind EepromError
-    auto eepromError = py::register_exception<EepromError>(m, "EepromError", PyExc_RuntimeError);
-
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    deviceBase
+        .def("isCalibrationAvailable",
+             &dai::DeviceBase::isCalibrationAvailable,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, isCalibrationAvailable))
+        .def(
+            "tryGetCalibration",
+            [](DeviceBase& self) -> std::optional<CalibrationHandler> {
+                auto calibration = self.tryGetCalibration();
+                if(!calibration) return std::nullopt;
+                return *calibration;
+            },
+            py::call_guard<py::gil_scoped_release>(),
+            DOC(dai, DeviceBase, tryGetCalibration))
+        .def("getNodeLogLevel",
+             &dai::DeviceBase::getNodeLogLevel,
+             py::arg("id"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, getNodeLogLevel))
+        .def("setNodeLogLevel",
+             &dai::DeviceBase::setNodeLogLevel,
+             py::arg("id"),
+             py::arg("level"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setNodeLogLevel))
+        .def("setCameraTuningBlob",
+             &dai::DeviceBase::setCameraTuningBlob,
+             py::arg("uri"),
+             py::arg("size"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setCameraTuningBlob))
+        .def("setCameraSocketTuningBlob",
+             &dai::DeviceBase::setCameraSocketTuningBlob,
+             py::arg("socket"),
+             py::arg("uri"),
+             py::arg("size"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setCameraSocketTuningBlob))
+        .def("setCameraSocketTuningBlobs",
+             &dai::DeviceBase::setCameraSocketTuningBlobs,
+             py::arg("blobs"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setCameraSocketTuningBlobs))
+        .def_static("getDefaultSearchTime", &dai::DeviceBase::getDefaultSearchTime, DOC(dai, DeviceBase, getDefaultSearchTime));
 
-    // Bind BoardConfig::USB
+    boardCamera.def(py::init<>())
+        .def_readwrite("name", &dai::BoardConfig::Camera::name, DOC(dai, BoardConfig, Camera, name))
+        .def_readwrite("sensorType", &dai::BoardConfig::Camera::sensorType, DOC(dai, BoardConfig, Camera, sensorType))
+        .def_readwrite("orientation", &dai::BoardConfig::Camera::orientation, DOC(dai, BoardConfig, Camera, orientation));
+
+    boardCameraMap.def(py::init([](const py::dict& cameras) {
+        CameraMap map;
+        for(auto item : cameras) {
+            map.emplace(item.first.cast<CameraBoardSocket>(), item.second.cast<BoardConfig::Camera>());
+        }
+        return map;
+    }));
+    py::implicitly_convertible<py::dict, CameraMap>();
+
+    boardImu.def(py::init<>())
+        .def_readwrite("bus", &dai::BoardConfig::IMU::bus, DOC(dai, BoardConfig, IMU, bus))
+        .def_readwrite("interrupt", &dai::BoardConfig::IMU::interrupt, DOC(dai, BoardConfig, IMU, interrupt))
+        .def_readwrite("wake", &dai::BoardConfig::IMU::wake, DOC(dai, BoardConfig, IMU, wake))
+        .def_readwrite("csGpio", &dai::BoardConfig::IMU::csGpio, DOC(dai, BoardConfig, IMU, csGpio))
+        .def_readwrite("boot", &dai::BoardConfig::IMU::boot, DOC(dai, BoardConfig, IMU, boot))
+        .def_readwrite("reset", &dai::BoardConfig::IMU::reset, DOC(dai, BoardConfig, IMU, reset));
+
     boardConfigUsb.def(py::init<>())
         .def_readwrite("vid", &BoardConfig::USB::vid)
         .def_readwrite("pid", &BoardConfig::USB::pid)
@@ -189,12 +215,11 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("productName", &BoardConfig::USB::productName)
         .def_readwrite("manufacturer", &BoardConfig::USB::manufacturer);
 
-    // Bind BoardConfig::Network
     boardConfigNetwork.def(py::init<>())
         .def_readwrite("mtu", &BoardConfig::Network::mtu)
-        .def_readwrite("xlinkTcpNoDelay", &BoardConfig::Network::xlinkTcpNoDelay);
+        .def_readwrite("xlinkTcpNoDelay", &BoardConfig::Network::xlinkTcpNoDelay)
+        .def_readwrite("forceEnable", &BoardConfig::Network::forceEnable);
 
-    // GPIO Mode
     boardConfigGpioMode.value("ALT_MODE_0", BoardConfig::GPIO::ALT_MODE_0, DOC(dai, BoardConfig, GPIO, Mode, ALT_MODE_0))
         .value("ALT_MODE_1", BoardConfig::GPIO::ALT_MODE_1, DOC(dai, BoardConfig, GPIO, Mode, ALT_MODE_1))
         .value("ALT_MODE_2", BoardConfig::GPIO::ALT_MODE_2, DOC(dai, BoardConfig, GPIO, Mode, ALT_MODE_2))
@@ -205,31 +230,26 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("DIRECT", BoardConfig::GPIO::DIRECT, DOC(dai, BoardConfig, GPIO, Mode, DIRECT))
         .export_values();
 
-    // GPIO Direction
     boardConfigGpioDirection.value("INPUT", BoardConfig::GPIO::INPUT, DOC(dai, BoardConfig, GPIO, Direction, INPUT))
         .value("OUTPUT", BoardConfig::GPIO::OUTPUT, DOC(dai, BoardConfig, GPIO, Direction, OUTPUT))
         .export_values();
 
-    // GPIO Level
     boardConfigGpioLevel.value("LOW", BoardConfig::GPIO::LOW, DOC(dai, BoardConfig, GPIO, Level, LOW))
         .value("HIGH", BoardConfig::GPIO::HIGH, DOC(dai, BoardConfig, GPIO, Level, HIGH))
         .export_values();
 
-    // GPIO Pull
     boardConfigGpioPull.value("NO_PULL", BoardConfig::GPIO::NO_PULL, DOC(dai, BoardConfig, GPIO, Pull, NO_PULL))
         .value("PULL_UP", BoardConfig::GPIO::PULL_UP, DOC(dai, BoardConfig, GPIO, Pull, PULL_UP))
         .value("PULL_DOWN", BoardConfig::GPIO::PULL_DOWN, DOC(dai, BoardConfig, GPIO, Pull, PULL_DOWN))
         .value("BUS_KEEPER", BoardConfig::GPIO::BUS_KEEPER, DOC(dai, BoardConfig, GPIO, Pull, BUS_KEEPER))
         .export_values();
 
-    // GPIO Drive
     boardConfigGpioDrive.value("MA_2", BoardConfig::GPIO::MA_2, DOC(dai, BoardConfig, GPIO, Drive, MA_2))
         .value("MA_4", BoardConfig::GPIO::MA_4, DOC(dai, BoardConfig, GPIO, Drive, MA_4))
         .value("MA_8", BoardConfig::GPIO::MA_8, DOC(dai, BoardConfig, GPIO, Drive, MA_8))
         .value("MA_12", BoardConfig::GPIO::MA_12, DOC(dai, BoardConfig, GPIO, Drive, MA_12))
         .export_values();
 
-    // Bind BoardConfig::GPIO
     boardConfigGpio.def(py::init<>())
         .def(py::init<BoardConfig::GPIO::Direction>())
         .def(py::init<BoardConfig::GPIO::Direction, BoardConfig::GPIO::Level>())
@@ -244,10 +264,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("schmitt", &BoardConfig::GPIO::schmitt)
         .def_readwrite("slewFast", &BoardConfig::GPIO::slewFast);
 
-    // Bind BoardConfig::UART
     boardConfigUart.def(py::init<>()).def_readwrite("tmp", &BoardConfig::UART::tmp);
 
-    // Bind BoardConfig::UVC
     boardConfigUvc.def(py::init<>())
         .def(py::init<uint16_t, uint16_t>())
         .def_readwrite("cameraName", &BoardConfig::UVC::cameraName)
@@ -256,14 +274,17 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("frameType", &BoardConfig::UVC::frameType)
         .def_readwrite("enable", &BoardConfig::UVC::enable);
 
-    // Bind Device::ReconnectionStatus
     enumReconnectionStatus.value("RECONNECT_FAILED", Device::ReconnectionStatus::RECONNECT_FAILED);
     enumReconnectionStatus.value("RECONNECTED", Device::ReconnectionStatus::RECONNECTED);
     enumReconnectionStatus.value("RECONNECTING", Device::ReconnectionStatus::RECONNECTING);
 
-    // Bind BoardConfig
     boardConfig.def(py::init<>())
-        .def_readwrite("usb", &BoardConfig::usb, DOC(dai, BoardConfig, usb))
+        .def_readwrite("camera", &dai::BoardConfig::camera, DOC(dai, BoardConfig, camera))
+        .def_readwrite("imu", &dai::BoardConfig::imu, DOC(dai, BoardConfig, imu))
+        .def_readwrite("defaultImuExtr", &dai::BoardConfig::defaultImuExtr, DOC(dai, BoardConfig, defaultImuExtr))
+        .def_readwrite("nonExclusiveMode", &dai::BoardConfig::nonExclusiveMode, DOC(dai, BoardConfig, nonExclusiveMode));
+
+    boardConfig.def_readwrite("usb", &BoardConfig::usb, DOC(dai, BoardConfig, usb))
         .def_readwrite("network", &BoardConfig::network, DOC(dai, BoardConfig, network))
         .def_readwrite("sysctl", &BoardConfig::sysctl, DOC(dai, BoardConfig, sysctl))
         .def_readwrite("watchdogTimeoutMs", &BoardConfig::watchdogTimeoutMs, DOC(dai, BoardConfig, watchdogTimeoutMs))
@@ -274,21 +295,21 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("usb3PhyInternalClock", &BoardConfig::usb3PhyInternalClock, DOC(dai, BoardConfig, usb3PhyInternalClock))
         .def_readwrite("mipi4LaneRgb", &BoardConfig::mipi4LaneRgb, DOC(dai, BoardConfig, mipi4LaneRgb))
         .def_readwrite("emmc", &BoardConfig::emmc, DOC(dai, BoardConfig, emmc))
+        .def_readwrite("eepromData", &BoardConfig::eepromData, DOC(dai, BoardConfig, eepromData))
         .def_readwrite("logPath", &BoardConfig::logPath, DOC(dai, BoardConfig, logPath))
         .def_readwrite("logSizeMax", &BoardConfig::logSizeMax, DOC(dai, BoardConfig, logSizeMax))
         .def_readwrite("logVerbosity", &BoardConfig::logVerbosity, DOC(dai, BoardConfig, logVerbosity))
         .def_readwrite("logDevicePrints", &BoardConfig::logDevicePrints, DOC(dai, BoardConfig, logDevicePrints))
         .def_readwrite("uvc", &BoardConfig::uvc, DOC(dai, BoardConfig, uvc));
 
-    // Bind Device::Config
     deviceConfig.def(py::init<>())
-        .def_readwrite("version", &Device::Config::version)
-        .def_readwrite("board", &Device::Config::board)
-        .def_readwrite("nonExclusiveMode", &Device::Config::nonExclusiveMode)
-        .def_readwrite("outputLogLevel", &Device::Config::outputLogLevel)
-        .def_readwrite("logLevel", &Device::Config::logLevel);
+        .def_readwrite("version", &DeviceBase::Config::version)
+        .def_readwrite("board", &DeviceBase::Config::board)
+        .def_readwrite("nonExclusiveMode", &DeviceBase::Config::nonExclusiveMode)
+        .def_readwrite("outputLogLevel", &DeviceBase::Config::outputLogLevel)
+        .def_readwrite("logLevel", &DeviceBase::Config::logLevel)
+        .def_readwrite("dangerousIrPowerOverride", &DeviceBase::Config::dangerousIrPowerOverride, DOC(dai, DeviceBase, Config, dangerousIrPowerOverride));
 
-    // Bind UsbGeneration
     usbGeneration.value("UNKNOWN", UsbGeneration::UNKNOWN, DOC(dai, UsbGeneration, UNKNOWN))
         .value("USB_1_0", UsbGeneration::USB_1_0, DOC(dai, UsbGeneration, USB_1_0))
         .value("USB_1_1", UsbGeneration::USB_1_1, DOC(dai, UsbGeneration, USB_1_1))
@@ -296,16 +317,13 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("USB_3_0", UsbGeneration::USB_3_0, DOC(dai, UsbGeneration, USB_3_0))
         .value("USB_3_1", UsbGeneration::USB_3_1, DOC(dai, UsbGeneration, USB_3_1));
 
-    // Bind HealthCheckResult
     healthCheckResult.value("NOT_RUN", HealthCheckResult::NOT_RUN, DOC(dai, HealthCheckResult, NOT_RUN))
         .value("PASS", HealthCheckResult::PASS, DOC(dai, HealthCheckResult, PASS))
         .value("FAIL", HealthCheckResult::FAIL, DOC(dai, HealthCheckResult, FAIL));
 
-    // Bind HealthCheckIssueType
     healthCheckIssueType.value("Warning", HealthCheckIssueType::Warning, DOC(dai, HealthCheckIssueType, Warning))
         .value("Error", HealthCheckIssueType::Error, DOC(dai, HealthCheckIssueType, Error));
 
-    // Bind HealthCheckIssueStage
     healthCheckIssueStage.value("Connection", HealthCheckIssueStage::Connection, DOC(dai, HealthCheckIssueStage, Connection))
         .value("DeviceAvailability", HealthCheckIssueStage::DeviceAvailability, DOC(dai, HealthCheckIssueStage, DeviceAvailability))
         .value("UsbGeneration", HealthCheckIssueStage::UsbGeneration, DOC(dai, HealthCheckIssueStage, UsbGeneration))
@@ -316,13 +334,11 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("ImuCalibration", HealthCheckIssueStage::ImuCalibration, DOC(dai, HealthCheckIssueStage, ImuCalibration))
         .value("PowerSupply", HealthCheckIssueStage::PowerSupply, DOC(dai, HealthCheckIssueStage, PowerSupply));
 
-    // Bind HealthCheckIssue
     healthCheckIssue.def(py::init<HealthCheckIssueType, HealthCheckIssueStage, const std::string&>(), py::arg("type"), py::arg("stage"), py::arg("message"))
         .def_readwrite("type", &HealthCheckIssue::type, DOC(dai, HealthCheckIssue, type))
         .def_readwrite("stage", &HealthCheckIssue::stage, DOC(dai, HealthCheckIssue, stage))
         .def_readwrite("message", &HealthCheckIssue::message, DOC(dai, HealthCheckIssue, message));
 
-    // Bind HealthCheckConfig
     healthCheckConfig
         .def(py::init<bool, bool, bool, bool, bool, bool, bool, std::chrono::milliseconds>(),
              py::arg("checkUsbGeneration") = true,
@@ -342,7 +358,6 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("verifyPowerSupply", &HealthCheckConfig::verifyPowerSupply, DOC(dai, HealthCheckConfig, verifyPowerSupply))
         .def_readwrite("powerSupplyCheckDuration", &HealthCheckConfig::powerSupplyCheckDuration, DOC(dai, HealthCheckConfig, powerSupplyCheckDuration));
 
-    // Bind HealthCheckMetrics
     healthCheckMetrics.def(py::init<>())
         .def_readwrite("usbGeneration", &HealthCheckMetrics::usbGeneration, DOC(dai, HealthCheckMetrics, usbGeneration))
         .def_readwrite("bandwidthMbps", &HealthCheckMetrics::bandwidthMbps, DOC(dai, HealthCheckMetrics, bandwidthMbps))
@@ -359,12 +374,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("__repr__", &HealthCheckMetrics::toString)
         .def("__str__", &HealthCheckMetrics::toString);
 
-    // Bind constructors
     bindConstructors<DeviceBase>(deviceBase);
-    // Bind the rest
-    deviceBase
-        // Python only methods
-        .def("__enter__", [](DeviceBase& d) -> DeviceBase& { return d; })
+    deviceBase.def("__enter__", [](DeviceBase& d) -> DeviceBase& { return d; })
         .def("__exit__",
              [](DeviceBase& d, py::object type, py::object value, py::object traceback) {
                  py::gil_scoped_release release;
@@ -391,8 +402,6 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("callback") = py::none(),
              DOC(dai, DeviceBase, setMaxReconnectionAttempts))
 
-        // dai::Device methods
-        // static
         .def_static(
             "getAnyAvailableDevice",
             [](std::chrono::milliseconds ms) {
@@ -467,14 +476,23 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_static(
             "performHealthCheck",
             [](const DeviceInfo& deviceInfo, const HealthCheckConfig& config) {
-                py::gil_scoped_release release;
-                return DeviceBase::performHealthCheck(deviceInfo, config);
+                std::optional<py::error_already_set> pendingError;  // Python runs signal handlers only between bytecodes; the C++ call checks them itself
+                HealthCheckMetrics metrics;
+                {
+                    py::gil_scoped_release release;
+                    metrics = DeviceBase::performHealthCheck(deviceInfo, config, [&pendingError]() {
+                        py::gil_scoped_acquire acquire;
+                        if(!pendingError && PyErr_CheckSignals() != 0) pendingError.emplace();
+                        return pendingError.has_value();
+                    });
+                }
+                if(pendingError) throw *pendingError;
+                return metrics;
             },
             py::arg("deviceInfo"),
             py::arg("config") = HealthCheckConfig(),
             DOC(dai, DeviceBase, performHealthCheck))
 
-        // methods
         .def("getBootloaderVersion", &DeviceBase::getBootloaderVersion, DOC(dai, DeviceBase, getBootloaderVersion))
         .def(
             "getOSVersion",
@@ -491,11 +509,9 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBase, isPipelineRunning))
 
-        // Doesn't require GIL release (eg, don't do RPC or long blocking things in background)
-        .def("setLogOutputLevel", &DeviceBase::setLogOutputLevel, py::arg("level"), DOC(dai, DeviceBase, setLogOutputLevel))
+        .def("setLogOutputLevel", &DeviceBase::setLogOutputLevel, py::arg("level"), DOC(dai, DeviceBase, setLogOutputLevel))  // No RPC, so no GIL release
         .def("getLogOutputLevel", &DeviceBase::getLogOutputLevel, DOC(dai, DeviceBase, getLogOutputLevel))
 
-        // Requires GIL release
         .def(
             "setLogLevel",
             [](DeviceBase& d, LogLevel l) {
@@ -709,14 +725,11 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def(
             "registerCrashdumpCallback",
             [](DeviceBase& d, std::function<void(std::shared_ptr<CrashDump>)> callback) {
-                // Create a python-compatible callback function that acquires the GIL
                 auto pythonCallback = [callback](std::shared_ptr<CrashDump> dump) {
                     py::gil_scoped_acquire acquire;
-                    // Keep one stable Python wrapper alive across callback and sync.
-                    py::object pyDump = py::cast(dump);
+                    py::object pyDump = py::cast(dump);  // One stable Python wrapper alive across callback and sync
                     callback(dump);
 
-                    // After callback, sync _extra_dict to native extra
                     if(py::hasattr(pyDump, "_extra_dict")) {
                         dump->extra = pyjson::to_json(pyDump.attr("_extra_dict"));
                     }
@@ -749,7 +762,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def(
             "getMxId",
             [](DeviceBase& d) {
-                PyErr_WarnEx(PyExc_DeprecationWarning, "Use getDeviceId() instead.", 1);
+                PyErr_WarnEx(PyExc_FutureWarning, "Use getDeviceId() instead.", 1);
                 py::gil_scoped_release release;
                 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
                 return d.getMxId();
@@ -817,6 +830,27 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.getXLinkChunkSize();
             },
             DOC(dai, DeviceBase, getXLinkChunkSize))
+        .def(
+            "getEthernetLinkSpeed",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.getEthernetLinkSpeed();
+            },
+            DOC(dai, DeviceBase, getEthernetLinkSpeed))
+        .def(
+            "getEthernetLinkDuplex",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.getEthernetLinkDuplex();
+            },
+            DOC(dai, DeviceBase, getEthernetLinkDuplex))
+        .def(
+            "getEmmcMemorySize",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.getEmmcMemorySize();
+            },
+            DOC(dai, DeviceBase, getEmmcMemorySize))
         .def(
             "setProperties",
             [](DeviceBase& d, const DeviceProperties& properties) {
@@ -922,6 +956,11 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.setCalibration(ch);
             },
             DOC(dai, DeviceBase, setCalibration))
+        .def("setCalibration",
+             py::overload_cast<const std::optional<EepromData>&>(&DeviceBase::setCalibration),
+             py::arg("eepromData"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setCalibration, 2))
         .def(
             "setMultiDeviceCalibration",
             [](DeviceBase& d, std::optional<std::vector<MultiDeviceExtrinsics>> graph) {
@@ -1129,7 +1168,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 py::gil_scoped_release release;
                 return d.setExternalFrameSyncRole(role);
             },
-            py::arg("role"),
+            py::arg("role") = ExternalFrameSyncRole::AUTO_DETECT,
             DOC(dai, DeviceBase, setExternalFrameSyncRole))
         .def(
             "getExternalFrameSyncRole",
@@ -1220,10 +1259,10 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.getSupportedDeviceModels();
             },
             DOC(dai, DeviceBase, getSupportedDeviceModels))
+        .def("getProtocol", &DeviceBase::getProtocol, DOC(dai, DeviceBase, getProtocol))
         .def("getPlatform", &DeviceBase::getPlatform, DOC(dai, DeviceBase, getPlatform))
         .def("getPlatformAsString", &DeviceBase::getPlatformAsString, DOC(dai, DeviceBase, getPlatformAsString));
 
-    // Bind constructors
     bindConstructors<Device>(device);
 
     clock.def("now", &Clock::now);

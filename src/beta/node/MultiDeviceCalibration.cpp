@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "beta/node/MultiDeviceCalibrationUtils.hpp"
+#include "utility/ImgFrameView.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/calib3d.hpp>
@@ -97,8 +98,7 @@ class MultiDeviceCalibration::Impl {
     std::map<std::string, CalibrationHandler> calibrations;
     std::vector<KnownDistance> knownDistances;
     std::vector<MultiDeviceExtrinsics> initialGuesses;
-    // initialGuesses converted to local-origin-to-local-origin transforms for the current cycle
-    std::vector<detail::PairwiseDeviceTransform> originGuesses;
+    std::vector<detail::PairwiseDeviceTransform> originGuesses;  // initialGuesses as local-origin-to-local-origin transforms, for the current cycle
     std::vector<StereoPair> stereoPairs;
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -236,7 +236,6 @@ void MultiDeviceCalibration::setInitialGuess(const MultiDeviceExtrinsics& guess)
 
     std::lock_guard<std::mutex> lock(pimpl->mutex);
     pimpl->requireIdle("initial guess");
-    // One guess per device pair, in either direction: the last one set wins
     const auto existing = std::find_if(pimpl->initialGuesses.begin(), pimpl->initialGuesses.end(), [&](const MultiDeviceExtrinsics& initial) {
         return (initial.fromDeviceId == fromDeviceId && initial.extrinsics.toDeviceId == toDeviceId)
                || (initial.fromDeviceId == toDeviceId && initial.extrinsics.toDeviceId == fromDeviceId);
@@ -334,8 +333,6 @@ bool MultiDeviceCalibration::initializeCycle(const std::shared_ptr<MessageGroup>
         }
     }
 
-    // Convert the initial guesses, given between arbitrary sockets, to local-origin-to-local-origin
-    // transforms: originGuess = (toSocket -> toOrigin) * guess * (fromOrigin -> fromSocket)
     std::map<std::string, CameraBoardSocket> originBySocketDevice;
     for(const auto& camera : pimpl->cameras) originBySocketDevice.emplace(camera.deviceId, camera.localOrigin);
     pimpl->originGuesses.clear();
@@ -399,7 +396,7 @@ bool MultiDeviceCalibration::initializeCycle(const std::shared_ptr<MessageGroup>
             error = "the first synchronized group is missing " + camera.inputName;
             return false;
         }
-        const auto image = frame->getCvFrame();
+        const auto image = frame->getFrame();
         if(image.empty()) {
             error = "the first synchronized group contains an empty image for " + camera.inputName;
             return false;
@@ -442,7 +439,7 @@ bool MultiDeviceCalibration::loadCompleteGroup(const std::shared_ptr<MessageGrou
             error = "synchronized group is incomplete";
             return false;
         }
-        const auto image = frame->getCvFrame();
+        const auto image = utility::getCvFrameView(*frame);
         if(image.empty()) {
             error = "synchronized group contains an empty image for " + camera.inputName;
             return false;
@@ -671,7 +668,7 @@ void MultiDeviceCalibration::run() {
         bool complete = true;
         for(const auto& camera : pimpl->cameras) {
             const auto frame = group->get<ImgFrame>(camera.inputName);
-            if(!frame || frame->getCvFrame().empty()) {
+            if(!frame || frame->getFrame().empty()) {
                 complete = false;
                 break;
             }
