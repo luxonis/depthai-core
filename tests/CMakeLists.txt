@@ -953,6 +953,12 @@ dai_set_test_labels(device_id_test ondevice rvc2_all rvc4 ci)
 dai_add_test(device_properties_test src/ondevice_tests/device_properties_test.cpp)
 dai_set_test_labels(device_properties_test ondevice rvc2_all rvc4 ci)
 
+# DeviceBootloader DEPTHAI_WATCHDOG handling (read-only)
+dai_add_test(bootloader_watchdog_env_test src/ondevice_tests/bootloader_watchdog_env_test.cpp)
+dai_set_test_labels(bootloader_watchdog_env_test ondevice rvc2 usb ci)
+dai_add_test(bootloader_watchdog_disabled_test src/ondevice_tests/bootloader_watchdog_disabled_test.cpp)  # Own process: getEnvAs caches DEPTHAI_WATCHDOG
+dai_set_test_labels(bootloader_watchdog_disabled_test ondevice rvc2 usb ci)
+
 # Filesystem test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(filesystem_test src/ondevice_tests/filesystem_test.cpp)
