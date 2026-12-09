@@ -30,6 +30,7 @@ extern "C" {
 #include "../ImgTransformationUtils.hpp"
 #include "Timesync.hpp"
 #include "camera/CameraSingleton.hpp"
+#include "camera/CameraStreamLimits.hpp"
 #include "camera/LuxonisSidechannel.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraFeatures.hpp"
@@ -1165,6 +1166,16 @@ void Camera::setupResizers(const SensorConfig& config) {
         ++specIndex;
     }
     if(!mockIspEnabled) {
+        std::vector<CameraStreamRequest> streams;
+        if(numRaw > 0) {
+            streams.push_back({static_cast<uint32_t>(config.mode.width), static_cast<uint32_t>(config.mode.height), true});
+        }
+        for(const auto& outSize : outSizes) {
+            streams.push_back({std::get<0>(outSize), std::get<1>(outSize), false});
+        }
+        if(const auto error = checkWideStreams(toString(properties.boardSocket), streams)) {
+            throw std::runtime_error(*error);
+        }
         cameraSensor->setupDynamicOutputs(outSizes);
     }
     maxResolutionIndex = findMaxResolutionIndex();

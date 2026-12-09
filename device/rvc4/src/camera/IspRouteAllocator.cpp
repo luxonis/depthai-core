@@ -1,5 +1,7 @@
 #include "IspRouteAllocator.hpp"
 
+#include "CameraStreamLimits.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -13,7 +15,6 @@ namespace {
 
 constexpr double kPoolBudgetPixPerSec = 550e6;  // Pool: 785 MHz peak (~1 pix/clk) derated for the serving overhead between frames
 constexpr double kBpsBudgetPixPerSec = 650e6;
-constexpr uint32_t kMaxSingleIfeWidth = 5760;  // Widest frame one IFE processes inline; wider needs two front ends or the BPS
 
 constexpr int kNumFullIfe = 3;
 constexpr int kNumPoolIfe = 2;  // Only IFE 0 and 1 host pools: offline fetch is SFE BUS_RD -> same-index CSID -> IFE, no SFE2

@@ -40,6 +40,9 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @param type Type of the output (NV12, BGR, ...) - by default it's auto-selected for best performance
      * @param fps FPS of the output - by default it's auto-selected to highest possible that a sensor config support or 30, whichever is lower
      * @param useHighestResolution If true, the function will use the highest resolution available on the sensor, even if it's higher than 5000x4000
+     *
+     * On RVC4, an output wider than 5760 pixels (8000x6000 on IMX586) must be the only output of its camera: another output or the
+     * raw output next to it makes the pipeline start fail with an error. To also get smaller images, link this output to an ImageManip node.
      */
     Node::Output* requestFullResolutionOutput(std::optional<ImgFrame::Type> type = std::nullopt,
                                               std::optional<float> fps = std::nullopt,
