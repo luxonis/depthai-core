@@ -32,7 +32,12 @@
         }
     ],
     "default-features": [
-        "usb"
+        "usb",
+        "recording",
+        {
+            "name": "curl-support",
+            "platform": "windows | !(x86 | arm32)"
+        }
     ],
     "overrides": [
     {
