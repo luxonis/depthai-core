@@ -79,7 +79,6 @@ M8HintReading waitWhilePending(const std::function<M8HintReading()>& read,
                                const std::function<void(std::chrono::milliseconds)>& sleep);
 DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector);
 
-// detected comes from resolveAutoDetect(), std::nullopt when the M8 hint was not read
 ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<ExternalFrameSyncRole> detected);
 uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);

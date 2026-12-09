@@ -152,7 +152,6 @@ ExternalFrameSyncRole reportedRole(const std::optional<RoleState>& state,
     if(state) {
         return effectiveRole(*state);
     }
-    // No wait for a pending hint: the host reads the role before every multi-device start
     return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, supportsExternalSync, resolveAutoDetect(readHint(), boardHasConnector).role);
 }
 
