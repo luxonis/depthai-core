@@ -25,6 +25,8 @@ class LogCallbackSink : public spdlog::sinks::sink {
     int addCallback(Callback callback);
     bool removeCallback(int id);
 
+    void resetInForkChild();
+
     void log(const spdlog::details::log_msg& msg) override;
     void flush() override {}
     void set_pattern(const std::string&) override {}

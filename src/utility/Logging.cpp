@@ -1,5 +1,11 @@
 #include "Logging.hpp"
 
+#include <new>
+
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
+
 #include "Environment.hpp"
 
 namespace dai {
@@ -74,6 +80,19 @@ bool LogCallbackSink::removeCallback(int id) {
     callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
     return true;
 }
+
+void LogCallbackSink::resetInForkChild() {  // The threads that were in a callback do not exist in the child
+    new(&mtx) std::mutex();
+    new(&callEnded) std::condition_variable();
+    for(auto& kv : callbacks) kv.second->calls = 0;
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(  // Not locked in prepare: the Resources prepare handler joins threads that log
+    nullptr,
+    nullptr,
+    [] { Logging::getInstance().callbackSink->resetInForkChild(); });
+#endif
 
 void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
     if(runningLogCallback) return;  // A log call inside a callback must not call the callbacks again
