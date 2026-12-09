@@ -211,6 +211,7 @@ struct State {
     int cameraId{-1};
     int flashSensorMode{-1};     // the driver's sensor mode of the flash capture, as discovery found it
     bool startCancelled{false};  // cancelStart(): the node stopped while start() waits
+    std::string startError;      // why the SDK could not start capturing after it connected; start() throws it
     int csiPhy{-1};  // CSIPHY of the Eagle's socket (its "csi" in the camera configuration)
     bool flashCloseRequested{false};
     uint32_t flashAddr{0}, flashReadAddr{UINT32_MAX};
@@ -1533,14 +1534,22 @@ void onEvent(void* camera, int event, int status, void* user) {
         s.camera = camera;
         initialConfig = s.initialConfig;
     }
-    s.sdk.registerFrameAvailableCallback(camera, onFrame, user);
+    const auto startFailed = [&s](std::string why) {  // start() throws it; after the start (an SDK reconnect) it is only logged
+        SEEK_LOG(error, "Seek Eagle: {}, the Thermal outputs get no frames", why);
+        std::lock_guard<std::mutex> l(s.m);
+        s.startError = std::move(why);
+        s.cv.notify_all();
+    };
+    const int cb = s.sdk.registerFrameAvailableCallback(camera, onFrame, user);
+    if(cb != 0) return startFailed(fmt::format("seekcamera_register_frame_available_callback failed: {}", s.sdk.errorGetStr(cb)));
     sdkSet(camera, "seekcamera_set_temperature_unit", kTemperatureUnitCelsius);
     sdkSet(camera, "seekcamera_set_color_palette", kColorPaletteWhiteHot);
     loadPalette(camera, kColorPaletteWhiteHot);
     readDefaults(camera);
     applyConfig(camera, initialConfig);
     const int r = s.sdk.captureSessionStart(camera, kFormats);
-    SEEK_LOG(info, "Seek Eagle: SDK capture session start (formats {:#x}): {}", kFormats, s.sdk.errorGetStr(r));
+    if(r != 0) return startFailed(fmt::format("seekcamera_capture_session_start failed: {}", s.sdk.errorGetStr(r)));
+    SEEK_LOG(info, "Seek Eagle: SDK capture session started (formats {:#x})", kFormats);
 }
 
 int findCsiPhy(int daiSocket) {
@@ -1737,6 +1746,7 @@ bool waitForImaging(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs,
             s.logger->info("Seek Eagle: start cancelled, the node stopped");
             return false;
         }
+        if(!s.startError.empty()) throw std::runtime_error("Seek Eagle: " + s.startError);
         const auto now = std::chrono::steady_clock::now();
         const auto lastActivity = std::max(s.lastI2c, t0);
         if(now - lastActivity >= idle || now - t0 >= kStartMaxWait) {
@@ -2044,6 +2054,7 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
     auto& s = st();
     std::lock_guard<std::mutex> l(s.m);
     s.startCancelled = false;
+    s.startError.clear();
     s.publishTemperature = temperature;
     s.publishColor = color;
     s.publishRaw = raw;
