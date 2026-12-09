@@ -73,10 +73,6 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
     REQUIRE(device->getPlatform() == dai::Platform::RVC4);
-    const auto osVersion = device->getOSVersion();
-    if(dai::Version(osVersion) < dai::Version(1, 51, 0)) {
-        SKIP("More than 3 outputs per sensor need OS 1.51.0 or newer, the device runs " << osVersion);
-    }
 
     auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, std::nullopt, kFps);
     std::vector<std::shared_ptr<dai::MessageQueue>> queues;
@@ -90,6 +86,13 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
     rawCounter->sendReportEveryNMessages(kFramesPerOutput);
     camera->raw.link(rawCounter->input);
     auto rawReports = rawCounter->report.createOutputQueue();
+    const auto osVersion = device->getOSVersion();
+    if(dai::Version(osVersion) < dai::Version(1, 51, 0)) {
+        // Older OS versions run max. 3 outputs per sensor, the raw output included: the pipeline doesn't start
+        INFO("The device runs OS " << osVersion);
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("Update the OS"));
+        return;
+    }
     p.start();
 
     // Every output delivers frames of its size. Reading the outputs in turn keeps each queue at the frame rate, so the
@@ -105,10 +108,14 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
             sequenceNumbers[i].insert(frame->getSequenceNum());
         }
     }
-    bool timedOut = false;
-    auto rawReport = rawReports->get<dai::BenchmarkReport>(kFrameTimeout, timedOut);
-    if(timedOut) FAIL("No report of " << kFramesPerOutput << " raw frames in " << kFrameTimeout.count() << " s");
-    REQUIRE(rawReport->numMessagesReceived >= kFramesPerOutput);
+    // The first report includes the start of the stream, the second one shows the rate it keeps
+    std::shared_ptr<dai::BenchmarkReport> rawReport;
+    for(int report = 0; report < 2; report++) {
+        bool timedOut = false;
+        rawReport = rawReports->get<dai::BenchmarkReport>(kFrameTimeout, timedOut);
+        if(timedOut) FAIL("No report of " << kFramesPerOutput << " raw frames in " << kFrameTimeout.count() << " s");
+    }
+    REQUIRE(rawReport->fps > 0.8f * kFps);
 
     for(size_t i = 1; i < kSizes.size(); i++) {
         std::vector<int64_t> common;
