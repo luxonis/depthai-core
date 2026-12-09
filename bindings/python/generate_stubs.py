@@ -109,7 +109,7 @@ try:
 
         final_stubs = re.sub(r"import depthai\.\S*", "", stubs_import)
 
-        final_lines = []  # Else the stub of depthai.node gets all lines of the depthai stub too
+        final_lines = []
 
         link_args_doc = ''
         if includeDocstrings:
@@ -118,7 +118,7 @@ try:
                 cwd=stubgen_root, env=env, text=True).strip()
         for line in final_stubs.split('\n'):
             if line.strip() == 'link_args: ClassVar[Callable] = ...':
-                continue  # stubgen writes a Python function of a pybind11 class as ClassVar; the def below replaces it
+                continue
             final_lines.append(line)
             if "class HostNode(ThreadedHostNode):" in line:
                 if link_args_doc:
