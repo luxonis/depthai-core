@@ -186,6 +186,8 @@ class StereoDepthConfig : public Buffer {
 
     /**
      * Filters the stereo matcher runs on each match, before the post-processing filters. RVC2NG only.
+     * The host does not check the valid ranges below. RVC2NG refuses a value outside them. From initialConfig, the
+     * pipeline fails to start. In a runtime config, the node logs a warning and keeps its previous config.
      */
     struct MatcherFilters {
         /**
