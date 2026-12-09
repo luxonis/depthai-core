@@ -277,14 +277,18 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
     auto rightCamera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
     auto neuralDepth = pipeline.create<dai::node::NeuralDepth>();
     neuralDepth->build(*leftCamera->requestFullResolutionOutput(), *rightCamera->requestFullResolutionOutput(), kModel);
+    neuralDepth->initialConfig->setConfidenceThreshold(0);
+    neuralDepth->initialConfig->setEdgeThreshold(255);
     auto depthQueue = neuralDepth->depth.createOutputQueue(4, false);
     auto disparityQueue = neuralDepth->disparity.createOutputQueue(4, false);
     auto configQueue = neuralDepth->inputConfig.createInputQueue();
 
     // depth = multiplier / disparity, so depth * disparity recovers the disparity-to-depth multiplier independently of the scene
     auto medianDepthMultiplier = [&](size_t numFrames) {
+        constexpr size_t kMaxFrames = 60;
         std::vector<double> multipliers;
-        for(size_t i = 0; i < numFrames; ++i) {
+        size_t framesWithMatches = 0;
+        for(size_t i = 0; i < kMaxFrames && framesWithMatches < numFrames; ++i) {
             auto depth = depthQueue->get<dai::ImgFrame>();
             auto disparity = disparityQueue->get<dai::ImgFrame>();
             while(depth->getSequenceNum() != disparity->getSequenceNum()) {
@@ -296,15 +300,19 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
             }
             const cv::Mat depthMat = depth->getFrame();
             const cv::Mat disparityMat = disparity->getFrame();  // 16 subpixel levels
+            const size_t matchesBefore = multipliers.size();
             for(size_t px = 0; px < depthMat.total(); ++px) {
                 const auto depthValue = depthMat.ptr<uint16_t>()[px];
                 const auto disparityValue = disparityMat.ptr<uint16_t>()[px];
                 if(disparityValue >= 32 && depthValue > 0 && depthValue < 60000) {
-                    multipliers.push_back(static_cast<double>(depthValue) * disparityValue / 16.0);
+                    multipliers.push_back((depthValue + 0.5) * disparityValue / 16.0);
                 }
             }
+            if(multipliers.size() > matchesBefore) {
+                ++framesWithMatches;
+            }
         }
-        REQUIRE_FALSE(multipliers.empty());
+        REQUIRE(framesWithMatches == numFrames);
         std::nth_element(multipliers.begin(), multipliers.begin() + multipliers.size() / 2, multipliers.end());
         return multipliers[multipliers.size() / 2];
     };

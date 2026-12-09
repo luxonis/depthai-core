@@ -15,7 +15,6 @@ void EncodedFrame::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& 
     datatype = DatatypeEnum::EncodedFrame;
 }
 
-// getters
 unsigned int EncodedFrame::getInstanceNum() const {
     return instanceNum;
 }
@@ -64,18 +63,20 @@ bool EncodedFrame::getLossless() const {
 EncodedFrame::FrameType EncodedFrame::getFrameType() {
     if(type == FrameType::Unknown) {
         utility::SliceType frameType = utility::SliceType::Unknown;
+        std::vector<utility::SliceType> types;
         switch(profile) {
             case EncodedFrame::Profile::JPEG:
                 frameType = utility::SliceType::I;
                 break;
             case EncodedFrame::Profile::AVC:
                 // TODO(Morato) - change this to zero copy
-                frameType = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true)[0];
+                types = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
                 break;
             case EncodedFrame::Profile::HEVC:
-                frameType = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true)[0];
+                types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
                 break;
         }
+        if(!types.empty()) frameType = types[0];
         switch(frameType) {
             case utility::SliceType::P:
                 type = FrameType::P;
@@ -154,8 +155,7 @@ ImgFrame EncodedFrame::getImgFrameMeta() const {
     frame.setHeight(height);
     frame.setType(ImgFrame::Type::BITSTREAM);
     frame.setSourceSize(transformation.getSourceSize());
-    // Important to set the transformation last as setting the source size resets it
-    frame.transformation = transformation;
+    frame.transformation = transformation;  // Set last: setSourceSize() resets the transformation
     frame.setBufferMetadataFrom(this);
     return frame;
 }

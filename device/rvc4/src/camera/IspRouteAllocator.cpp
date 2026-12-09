@@ -11,27 +11,14 @@ namespace dai {
 
 namespace {
 
-// Pixel-rate budgets. A shared offline pool serves its members sequentially,
-// so its usable rate is the engine's peak (785 MHz, ~1 pix/clk) derated for
-// the serving overhead between frames. The Bayer processing stage strips wide
-// frames internally but tops out lower once striping overlap is counted.
-constexpr double kPoolBudgetPixPerSec = 550e6;
+constexpr double kPoolBudgetPixPerSec = 650e6;  // Pool: one pool served 3x 2592x1944@60 (907 Mpx/s) without drops; two such sensors at 60 fps fit
 constexpr double kBpsBudgetPixPerSec = 650e6;
-// Widest frame a single image front end processes inline; above this a sensor
-// needs a pair of front ends or the Bayer processing stage.
-constexpr uint32_t kMaxSingleIfeWidth = 5760;
+constexpr uint32_t kMaxSingleIfeWidth = 5760;  // Widest frame one IFE processes inline; wider needs two front ends or the BPS
 
 constexpr int kNumFullIfe = 3;
-// Only front ends 0 and 1 can host shared pools: the offline fetch is SFE
-// BUS_RD -> same-index CSID -> image front end, and there is no SFE2.
-constexpr int kNumPoolIfe = 2;
+constexpr int kNumPoolIfe = 2;  // Only IFE 0 and 1 host pools: offline fetch is SFE BUS_RD -> same-index CSID -> IFE, no SFE2
 
-// Ingress slots for members of a pool or of the Bayer processing stage, in
-// assignment preference order. The lites are otherwise idle; SFE RDI writes
-// coexist with the SFE's BUS_RD fetch duty, but SFE_n shares CSID_n's receiver
-// with a dedicated pixel path on front end n, so a dedicated front end n blocks
-// sfe_n ingress.
-const std::array<const char*, 4> kIngressNames = {"ife-lite0", "ife-lite1", "sfe0", "sfe1"};
+const std::array<const char*, 4> kIngressNames = {"ife-lite0", "ife-lite1", "sfe0", "sfe1"};  // Preference order; a dedicated IFE n blocks sfe_n ingress
 constexpr int kIngressSfe0 = 2;
 constexpr int kIngressSfe1 = 3;
 
@@ -71,7 +58,7 @@ double sensorLoad(const IspSensorRequest& req) {
 
 struct ParsedShared {
     int ingress{-1};       // index into kIngressNames, -1 = unknown token
-    std::vector<int> ifes;  // processor image front end indices
+    std::vector<int> ifes;  // processor IFE indices
     bool bps{false};
     bool valid{false};
 };
@@ -172,12 +159,9 @@ IspRouteDecision manualDecision(const IspSensorRequest& req) {
     return decision;
 }
 
-// Result of trying to pack a set of automatic sensors into the open pools
-// (and, only when pools cannot take them, the Bayer processing stage).
 struct Packing {
     bool ok{false};
-    // socket -> (pool front end index, ingress slot); Bayer processing stage entries use pool -1
-    std::map<int, std::pair<int, int>> placement;
+    std::map<int, std::pair<int, int>> placement;  // socket -> (pool front end index, ingress slot); pool -1 = Bayer processing stage
 };
 
 Packing tryPack(const FleetState& base, const std::vector<const IspSensorRequest*>& pooled, bool allowBps) {
@@ -187,7 +171,6 @@ Packing tryPack(const FleetState& base, const std::vector<const IspSensorRequest
     std::vector<const IspSensorRequest*> toPool = pooled;
 
     while(true) {
-        // LPT: heaviest first into the least-loaded open pool.
         bool fits = true;
         FleetState attempt = state;
         std::map<int, std::pair<int, int>> placement;
@@ -244,7 +227,6 @@ Packing tryPack(const FleetState& base, const std::vector<const IspSensorRequest
             packing.placement = std::move(placement);
             return packing;
         }
-        // Pools cannot take the set: spill the lightest sensor to the Bayer processing stage and retry.
         if(!allowBps || toPool.empty()) {
             return packing;
         }
@@ -267,14 +249,14 @@ std::optional<int32_t> encodeFullIfeRoute(const std::string& value) {
     for(const auto& token : splitTokens(value)) {
         const std::string normalized = normalizeToken(token);
         if(normalized.size() != 1 || normalized[0] < '0' || normalized[0] > '2') {
-            spdlog::error("Invalid beta-full-ife entry '{}', expected image front end indices 0..2", token);
+            spdlog::error("Invalid beta-full-ife entry '{}', expected IFE indices 0..2", token);
             return std::nullopt;
         }
         route |= 1U << static_cast<uint32_t>(normalized[0] - '0');
         anyIfe = true;
     }
     if(!anyIfe) {
-        spdlog::error("beta-full-ife control has no image front end indices");
+        spdlog::error("beta-full-ife control has no IFE indices");
         return std::nullopt;
     }
     return static_cast<int32_t>(route);
@@ -324,7 +306,6 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
     bool anyManual = false;
     bool anyWide = false;
 
-    // Pin manual routes first: they consume their resources verbatim.
     for(auto& req : fleet) {
         if(!req.manualFullIfe.empty() || !req.manualSharedIsp.empty()) {
             anyManual = true;
@@ -359,7 +340,6 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         }
     }
 
-    // Deterministic order: heaviest first, socket index breaking ties.
     std::sort(autos.begin(), autos.end(), [](const IspSensorRequest* a, const IspSensorRequest* b) {
         const double loadA = sensorLoad(*a);
         const double loadB = sensorLoad(*b);
@@ -369,9 +349,6 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         return a->socket < b->socket;
     });
 
-    // With no manual routes, no wide sensors, and one free full image front end
-    // per camera, keep the legacy realtime path: the camera stack picks the
-    // physical front end itself and nothing needs coordinating.
     if(!anyManual && !anyWide && static_cast<int>(autos.size()) <= kNumFullIfe) {
         for(const auto* req : autos) {
             IspRouteDecision decision;
@@ -394,10 +371,7 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         return decisions;
     };
 
-    // Wide sensors first: they have the largest regret. A free pair of front
-    // ends beats the Bayer processing stage (no RAW round-trip); the pairing
-    // prefers to include front end 2 so a pool-capable front end survives.
-    std::vector<IspSensorRequest*> normals;
+    std::vector<IspSensorRequest*> normals;  // Wide first (largest regret); an IFE pair beats BPS (no RAW round-trip); pairs prefer IFE 2
     for(auto* req : autos) {
         if(req->width <= kMaxSingleIfeWidth) {
             normals.push_back(req);
@@ -429,7 +403,7 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
                 }
             }
             if(slot < 0 || state.bpsLoad + sensorLoad(*req) > kBpsBudgetPixPerSec) {
-                return fail("no free pair of image front ends and no Bayer processing stage capacity for wide sensor");
+                return fail("no dual-IFE pair or BPS capacity for wide sensor");
             }
             state.ingressUsed[slot] = true;
             state.bpsLoad += sensorLoad(*req);
@@ -439,19 +413,13 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
         decisions[req->socket] = decision;
     }
 
-    // Dedication is a luxury, granted only while everyone left still fits the
-    // pools: try the largest number of dedicated sensors first and back off.
-    // Front end 2 is handed out first (it can never host a pool), front end 0
-    // last (its dedication also blocks sfe0 ingress).
-    std::vector<int> dedicationOrder;
+    std::vector<int> dedicationOrder;  // Most dedications first; IFE 2 first (never hosts a pool), IFE 0 last (blocks sfe0 ingress)
     for(const int n : {2, 1, 0}) {
         if(state.ifeFree(n)) {
             dedicationOrder.push_back(n);
         }
     }
 
-    // First pass keeps everyone off the Bayer processing stage; only if no dedication level packs
-    // the pools does the second pass allow spilling the lightest sensors.
     const int maxDedicated = std::min(static_cast<int>(dedicationOrder.size()), static_cast<int>(normals.size()));
     for(const bool allowBps : {false, true}) {
     for(int k = maxDedicated; k >= 0; k--) {
@@ -487,7 +455,7 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
     }
     }
 
-    return fail("fleet exceeds ISP capacity (pools and Bayer processing stage full)");
+    return fail("fleet exceeds ISP capacity (pools and BPS full)");
 }
 
 IspRouteAllocator& IspRouteAllocator::getInstance() {

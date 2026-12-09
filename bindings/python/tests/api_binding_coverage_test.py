@@ -1,4 +1,5 @@
 """Exercise Python access to the public C++ APIs covered by the binding audit."""
+import inspect
 from datetime import timedelta
 
 import depthai as dai
@@ -366,7 +367,8 @@ def test_image_coordinate_remapping():
 def test_host_camera_and_display_connections():
     with dai.Pipeline(False) as pipeline:
         camera = pipeline.create(dai.node.HostCamera)
-        display = dai.node.Display("binding test")
+        display = pipeline.create(dai.node.Display)
+        display.setWindowName("binding test")
         camera.out.link(display.input)
         assert display.input.isConnected()
         assert len(pipeline.getConnections()) == 1
@@ -440,3 +442,41 @@ def test_camera_control_parameters():
     control.setAutoExposureRegion(dai.Rect(0.5, 0.5, 0.25, 0.25), binned)
     assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (4000, 3000, 2000, 1500)
     control.setStrobeExternal(3, 1)
+
+
+def test_external_frame_sync_role_isolated():
+    assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
+    assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
+
+
+def test_host_node_link_args_is_documented_on_host_node():
+    link_args = dai.node.HostNode.__dict__["link_args"]
+    assert "process" in link_args.__doc__
+    assert list(inspect.signature(link_args).parameters) == ["self", "args"]
+
+
+def test_host_node_link_args_links_and_checks_types():
+    class FrameSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    class NNDataSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, data: dai.NNData):
+            pass
+
+    with dai.Pipeline(False) as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.setRunOnHost()
+        sink = pipeline.create(FrameSink)
+        assert sink.build(manip.out) is sink
+        assert sink.inputs["frame"].isConnected()
+        with pytest.raises(AssertionError, match="Number of arguments"):
+            sink.link_args(manip.out, manip.out)
+        with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
+            pipeline.create(NNDataSink).build(manip.out)

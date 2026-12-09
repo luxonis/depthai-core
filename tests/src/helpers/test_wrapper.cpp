@@ -2,6 +2,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -12,6 +13,76 @@
 
 #ifndef DEVICE_SEARCH_TIMEOUT_SECONDS
     #define DEVICE_SEARCH_TIMEOUT_SECONDS 30
+#endif
+
+#ifdef _WIN32
+static std::wstring toWide(const std::string& text) {
+    if(text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring wide(size, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+    return wide;
+}
+
+static HANDLE inheritableStdHandle(DWORD id) {
+    HANDLE handle = GetStdHandle(id);
+    if(handle != nullptr && handle != INVALID_HANDLE_VALUE) SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    return handle;
+}
+
+class ChildProcess {
+   public:
+    explicit ChildProcess(const std::vector<std::string>& args) {
+        std::wstring commandLine;
+        for(const auto& arg : args) {
+            subprocess::util::quote_argument(toWide(arg), commandLine, false);
+            commandLine += L' ';
+        }
+        STARTUPINFOW startupInfo{};
+        startupInfo.cb = sizeof(startupInfo);
+        startupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startupInfo.hStdInput = inheritableStdHandle(STD_INPUT_HANDLE);
+        startupInfo.hStdOutput = inheritableStdHandle(STD_OUTPUT_HANDLE);
+        startupInfo.hStdError = inheritableStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION processInfo{};
+        if(!CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &processInfo)) {
+            throw std::runtime_error("CreateProcessW failed with error " + std::to_string(GetLastError()));
+        }
+        CloseHandle(processInfo.hThread);
+        process = processInfo.hProcess;
+    }
+
+    ChildProcess(const ChildProcess&) = delete;
+    ChildProcess& operator=(const ChildProcess&) = delete;
+
+    ~ChildProcess() {
+        CloseHandle(process);
+    }
+
+    int poll() {
+        if(WaitForSingleObject(process, 0) != WAIT_OBJECT_0) return -1;
+        DWORD exitCode = 0;
+        if(!GetExitCodeProcess(process, &exitCode)) {
+            throw std::runtime_error("GetExitCodeProcess failed with error " + std::to_string(GetLastError()));
+        }
+        returnCode = exitCode == 0xFFFFFFFFu ? 255 : static_cast<int>(exitCode);
+        return returnCode;
+    }
+
+    void kill(int exitCode = 9) {
+        TerminateProcess(process, static_cast<UINT>(exitCode));
+    }
+
+    int retcode() const {
+        return returnCode;
+    }
+
+   private:
+    HANDLE process = nullptr;
+    int returnCode = -1;
+};
+#else
+using ChildProcess = subprocess::Popen;
 #endif
 
 int main(int argc, char* argv[]) {
@@ -76,11 +147,10 @@ int main(int argc, char* argv[]) {
         // Re-baseline after potential filtering via DEPTHAI_DEVICE_ID_LIST.
         devicesBefore = static_cast<int>(dai::Device::getAllAvailableDevices().size());
 
-        // Run the process with captured output and timeout
         auto start = std::chrono::steady_clock::now();
         bool timedOut = false;
 
-        subprocess::Popen proc(args);
+        ChildProcess proc(args);
 
         // Wait for the specified timeout
         std::cout << "Running with timeout of " << timeout << " seconds" << std::endl;
@@ -108,18 +178,29 @@ int main(int argc, char* argv[]) {
 
             if(proc.poll() == -1) {
                 std::cerr << "Process still reported as running after TerminateProcess attempt." << std::endl;
-                // No further escalation possible with this library's API on Windows.
             }
 
 #else
             std::cerr << "Sending SIGINT..." << std::endl;
+            const auto sigintTime = std::chrono::steady_clock::now();
             proc.kill(SIGINT);                                     // Try graceful termination first
             std::this_thread::sleep_for(std::chrono::seconds(7));  // Wait for it to exit
 
-            if(proc.poll() == -1) {  // Check if it's still running
+            constexpr auto SIGINT_EXIT_TIMEOUT = std::chrono::seconds(15);
+            bool stillRunning = proc.poll() == -1;
+            const bool slowExit = stillRunning;
+            while(stillRunning && std::chrono::steady_clock::now() - sigintTime < SIGINT_EXIT_TIMEOUT) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                stillRunning = proc.poll() == -1;
+            }
+
+            if(stillRunning) {
                 std::cerr << "Process still running after SIGINT, sending SIGKILL..." << std::endl;
                 proc.kill(SIGKILL);                                    // Force kill
                 std::this_thread::sleep_for(std::chrono::seconds(1));  // Short wait after SIGKILL
+            } else if(slowExit) {
+                const auto exitMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sigintTime).count();
+                std::cerr << "Process exited " << exitMs << " ms after SIGINT" << std::endl;
             }
 #endif
             std::cerr << "Process terminated." << std::endl;
@@ -143,12 +224,16 @@ int main(int argc, char* argv[]) {
             try {
                 bool found = false;
                 dai::DeviceInfo deviceInfo;
+                dai::DeviceInfo sweepTarget;
+                sweepTarget.deviceId = targetDeviceId;
+                sweepTarget.protocol = targetDeviceInfo.protocol;
                 auto startSweep = std::chrono::steady_clock::now();
                 while(!found && std::chrono::steady_clock::now() - startSweep < std::chrono::seconds(15)) {
                     if(!targetDeviceId.empty()) {
-                        std::tie(found, deviceInfo) = dai::Device::getDeviceById(targetDeviceId);
-                        if(!found) {
-                            std::tie(found, deviceInfo) = dai::XLinkConnection::getDeviceById(targetDeviceId, X_LINK_ANY_STATE, false);
+                        deviceDesc_t desc = {};
+                        found = dai::XLinkConnection::findFirstSuitableDevice(sweepTarget, desc) == X_LINK_SUCCESS;
+                        if(found) {
+                            deviceInfo = dai::DeviceInfo(desc);
                         }
                     } else {
                         break;

@@ -1,6 +1,5 @@
 #include "FsyncController.hpp"
 
-// std
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -21,15 +20,14 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-// libraries
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
 
-// project
 #include <fsync-stm/fsync-stm.h>
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
+#include "utilities/AuxConnector.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/DeviceModel.hpp"
 #include "utilities/CameraDiscovery.hpp"
@@ -39,21 +37,6 @@ namespace dai {
 namespace gate {
 
 namespace {
-    uint32_t constexpr FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT = 0;
-    uint32_t constexpr FSYNC_STM_CONFIG_MASTER_MODE_WITH_OUTPUT = 1;
-    uint32_t constexpr FSYNC_STM_CONFIG_SLAVE_MODE = 2;
-
-    uint32_t convertRoleToConfig(ExternalFrameSyncRole &role) {
-        switch(role) {
-        case ExternalFrameSyncRole::SLAVE:
-            return FSYNC_STM_CONFIG_SLAVE_MODE;
-        case ExternalFrameSyncRole::MASTER:
-            return FSYNC_STM_CONFIG_MASTER_MODE_WITH_OUTPUT;
-        default:
-            throw std::invalid_argument("Cannot convert role " + dai::toString(role) + " to register value!");
-        }
-    }
-
     uint32_t constexpr FSYNC_STM_FPS_FIXED_POINT = 16;
     uint32_t constexpr FSYNC_STM_FPS_FIXED_POINT_SCALE = (1UL << FSYNC_STM_FPS_FIXED_POINT);
 
@@ -69,8 +52,7 @@ FsyncControllerLed::FsyncControllerLed(const char* ledName, const char* label, s
     auto err = errno;
 
     if(fd == -1) {
-        if (err == ENOENT) {
-            // If device file not found, no need to log, since the device model does not support this led.
+        if(err == ENOENT) {
             DAI_INFO("Failed to open fsync_stm led: {}{}. Device probably doesn't have IR leds.", FSYNC_STM_LED_NAME, ledName);
         } else {
             DAI_ERROR("Failed to open fsync_stm led: {}{}. Reason: {} (code: {})", FSYNC_STM_LED_NAME, ledName, strerror(err), err);
@@ -124,8 +106,6 @@ FsyncController::FsyncController()
 :
     dotProjector("ir_dot", "IR dot projector", mtx),
     floodLight("ir_flood", "IR flood light", mtx),
-    m_role(ExternalFrameSyncRole::AUTO_DETECT),
-    m_roleSetExplicitly(false),
     stmFd(-1),
     m_ioctl_failure(false),
     m_disabled(false),
@@ -140,29 +120,18 @@ FsyncController::FsyncController()
     DeviceModel::Model deviceModel = DeviceModel::get();
     std::optional<std::uint32_t> deviceRevision = DeviceModel::getRevision();
 
-    if ((deviceModel == DeviceModel::Model::OAK4_S && deviceRevision.has_value() && deviceRevision.value() == 1)
-        || (deviceModel == DeviceModel::Model::FAST_STATION_CAMERA)
-    )
-    {
-        // OAK4-S R3 is presented as OAK4-S R1.
-        // OAK4-S R3 does not have fsync lines connected to the CCM.
-        // We therefore disable fsync controller for OAK4-S R1 and R3 devices.
-
-        // FAST STATION CAMERA fsync stm was not brought up, since they use only one camera and no external fsync.
-        // We therefore disable fsync controller for FAST STATION CAMERA devices.
-        m_disabled = true;
-
-        // Set role so we don't leak AUTO_DETECT
-        m_role = dai::ExternalFrameSyncRole::MASTER;
+    if((deviceModel == DeviceModel::Model::OAK4_S && deviceRevision.has_value() && deviceRevision.value() == 1)
+       || (deviceModel == DeviceModel::Model::FAST_STATION_CAMERA)) {
+        m_disabled = true;  // OAK4-S R3 reports as R1 and has no fsync lines to the CCM; FAST STATION CAMERA has no fsync stm
         DAI_INFO("FSYNC controller is not supported on OAK4-S R1 and R3 devices.");
         return;
     }
 
-    // Hog the file descriptor, because shutdown hook will be executed when file is closed
-    stmFd = open("/dev/fsync-stm", O_RDWR);
+    stmFd = open("/dev/fsync-stm", O_RDWR);  // Keep the fd open: the shutdown hook runs when the file is closed
     auto err = errno;
     if(stmFd < 0) {
         m_ioctl_failure = true;
+        m_openErrno = err;
         DAI_ERROR("Failed to open the fsync-stm device {} (code: {})", strerror(err), err);
     }
 
@@ -170,9 +139,8 @@ FsyncController::FsyncController()
     auto ret = ioctl(stmFd, GET_CLOSEST_FREQUENCY, &test);
     err = errno;
     if (ret == -1) {
-        if (err == EBADRQC) {
-            // Ioctl failed, because external fsync is not supported on this OS.
-            m_supportsExternalFrameSyncMode = false;
+        if(err == EBADRQC) {
+            m_supportsExternalFrameSyncMode = false;  // EBADRQC: this OS does not support external fsync
         } else {
             m_ioctl_failure = true;
             DAI_ERROR("Failed to detect if the device supports external Fsync slave mode. {} (code: {})", strerror(err), err);
@@ -181,14 +149,10 @@ FsyncController::FsyncController()
         m_supportsExternalFrameSyncMode = true;
     }
 
-    setExternalFrameSyncRole(dai::ExternalFrameSyncRole::AUTO_DETECT, false);
+    writeConfig(FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT);
 
-    if (m_supportsExternalFrameSyncMode) {
-        // We need to turn off external fsync output when we finish.
-        // If we don't do this and we set a different device to be external Fsync master on the next run,
-        // there will be two masters driving the Fsync line, and slaves won't be able to lock on.
-        // This shutdown hook is executed by the OS if depthai_device crashes.
-        struct fsync_stm_ioctl_shutdown_hook_data shutdown_hooks = {0};
+    if(m_supportsExternalFrameSyncMode) {
+        struct fsync_stm_ioctl_shutdown_hook_data shutdown_hooks = {0};  // Stops fsync output on exit/crash, else 2 masters drive the line on the next run
         shutdown_hooks.enable_hook = 1;
         shutdown_hooks.restore_config_reg = FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT;
         auto ret = ioctl(stmFd, SHUTDOWN_HOOK, &shutdown_hooks);
@@ -203,54 +167,107 @@ void FsyncController::addFsyncConsumer(dai::CameraBoardSocket socket)
     m_fsyncConsumers.emplace(socket);
 }
 
-void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role, bool setExplicit) {
-    struct fsync_stm_ioctl_info_data infoData = {0};
+void FsyncController::setExternalFrameSyncRole(dai::ExternalFrameSyncRole role) {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    if (role == dai::ExternalFrameSyncRole::AUTO_DETECT) {
-        m_roleSetExplicitly = false;
-        if (!m_supportsExternalFrameSyncMode) {
-            m_role = ExternalFrameSyncRole::MASTER;
-        } else {
-            auto ret = getM8State();
-            
-            if(ret == std::nullopt) {
-                DAI_WARN("Failed to determine if the device is running as a slave or master, assuming master.");
-                m_role = ExternalFrameSyncRole::MASTER;
-            } else if (ret == M8ConnectorState::DISCONNECTED) {
-                m_role = ExternalFrameSyncRole::MASTER;
-            } else if (ret == M8ConnectorState::CONNECTED) {
-                m_role = ExternalFrameSyncRole::SLAVE;
-            } else {
-                throw std::runtime_error("Illegal M8 state detected!");
+    std::optional<M8ConnectorState> m8State;
+    if(role == ExternalFrameSyncRole::AUTO_DETECT && m_supportsExternalFrameSyncMode) {
+        m8State = getM8State();
+        if(!m8State) {
+            DAI_WARN("Failed to determine if the device is running as a slave or master, assuming master.");
+        }
+    }
+    ExternalFrameSyncRole resolved = resolveRole(role, m_supportsExternalFrameSyncMode, m8State);
+    bool forced = role == ExternalFrameSyncRole::MASTER || role == ExternalFrameSyncRole::SLAVE;
+    if(role == ExternalFrameSyncRole::SLAVE && resolved != ExternalFrameSyncRole::SLAVE && !m_disabled) {
+        DAI_WARN("This OS version doesn't support external Fsync slave mode. Please update your OS.");
+        DAI_WARN("External frame sync role set to MASTER.");
+    }
+
+    bool isExplicit = role != ExternalFrameSyncRole::AUTO_DETECT;
+    if(forced && m_disabled) {
+        m_roleState = RoleState{role, resolved, NoExternalFrameSync{}};
+    } else if(isExplicit && m_openErrno) {
+        m_roleState = RoleState{role, resolved, DeviceOpenFailure{*m_openErrno}};
+    } else if(isExplicit && m_ioctl_failure) {
+        m_roleState = RoleState{role, resolved, EarlierControllerFailure{}};
+    } else {
+        m_roleState = RoleState{role, resolved, writeConfig(configFor(resolved))};
+    }
+    m_roleSetSinceStart = true;
+    if(auto warning = autoWarning(*m_roleState)) {
+        DAI_WARN("{}", *warning);
+    }
+    if(auto error = setRoleError(*m_roleState)) {
+        throw std::runtime_error(*error);
+    }
+}
+
+void FsyncController::applyPendingRole() {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    if(startAppliesAutoDetect(m_roleState, m_roleSetSinceStart)) {
+        setExternalFrameSyncRole(ExternalFrameSyncRole::AUTO_DETECT);
+    }
+    m_roleSetSinceStart = false;
+}
+
+namespace {
+
+PinUnavailable describeBusyPin() {
+    auto pins = aux::readConnector();
+    if(const auto* read = std::get_if<std::vector<aux::Pin>>(&pins)) {
+        return aux::busyFsyncPin(*read);
+    }
+    int err = std::get<int>(pins);
+    if(err != ENOENT) {
+        DAI_INFO("Cannot read the aux connector to name the holder of the FSYNC pin: {} ({})", strerror(err), err);
+    }
+    return PinUnavailable{PinProblem::Busy};
+}
+
+std::optional<uint32_t> readConfig(int stmFd) {
+    struct fsync_stm_ioctl_info_data info = {0};
+    if(ioctl(stmFd, GET_INFO, &info) != 0) {
+        return std::nullopt;
+    }
+    return info.config_reg;
+}
+
+}  // namespace
+
+SetInfoResult FsyncController::writeConfig(uint32_t configReg) {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    if(stmFd < 0) {
+        return Applied{};
+    }
+    struct fsync_stm_ioctl_info_data infoData = {0};
+    infoData.config_reg = configReg;
+    if(ioctl(stmFd, SET_INFO, &infoData) != 0) {
+        int err = errno;
+        if(configReg != FSYNC_STM_CONFIG_MASTER_MODE_WITH_INPUT) {  // CONFIG 0 never asks the aux connector for the FSYNC pin
+            bool linked = aux::fsyncLinkedToConnector();
+            if(auto problem = classifySetInfoError(err, linked, linked && aux::connectorBound(), readConfig(stmFd))) {
+                return *problem == PinProblem::Busy ? describeBusyPin() : PinUnavailable{*problem};
             }
         }
-
-    } else if (role == dai::ExternalFrameSyncRole::MASTER)
-    {
-        m_role = role;
-        m_roleSetExplicitly = setExplicit;
-    } else if (role == dai::ExternalFrameSyncRole::SLAVE)
-    {
-        if (!m_supportsExternalFrameSyncMode) {
-            DAI_WARN("This OS version doesn't support external Fsync slave mode. Please update your OS.");
-            DAI_WARN("External frame sync role set to MASTER.");
-            role = dai::ExternalFrameSyncRole::MASTER;
-        }
-        m_roleSetExplicitly = setExplicit;
-        m_role = role;
-    } else {
-        throw std::invalid_argument("Invalid external frame sync role specified.");
+        m_ioctl_failure = true;
+        DAI_ERROR("Failed to write info to the fsync-stm device: {} ({})", strerror(err), err);
+        return ControllerFailure{err};
     }
+    return Applied{};
+}
 
+dai::ExternalFrameSyncRole FsyncController::getExternalFrameSyncRole() const {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    if (stmFd >= 0) {
-        infoData.config_reg = convertRoleToConfig(m_role);
-        auto ret = ioctl(stmFd, SET_INFO, &infoData);
-        if(ret != 0) {
-            m_ioctl_failure = true;
-            DAI_ERROR("Failed to write info to the fsync-stm device: {} ({})", strerror(errno), errno);
-        }
+    if(m_roleState) {
+        return effectiveRole(*m_roleState);
     }
+    return resolveRole(ExternalFrameSyncRole::AUTO_DETECT, m_supportsExternalFrameSyncMode, getM8State());
+}
+
+std::optional<RoleState> FsyncController::getRoleState() const {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    return m_roleState;
 }
 
 FsyncController& FsyncController::getInstance() {
@@ -281,7 +298,6 @@ int FsyncController::getDutyCycle(int stmFd) {
 }
 
 float FsyncController::getFps(int id) {
-    // Lock for this length of operation
     if(fsync.count(id) > 0) {
         return fsync[id].fps;
     }
@@ -293,18 +309,17 @@ void FsyncController::registerChannelForExposureUpdates(int id) {
 }
 
 void FsyncController::setFps(int id, float fps) {
-    if(m_role == ExternalFrameSyncRole::SLAVE) {
+    if(getExternalFrameSyncRole() == ExternalFrameSyncRole::SLAVE) {
         std::unique_lock<std::recursive_mutex> lock(mtx);
         DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
 
-        // In slave mode, we still need to do the ioctl. Only polarity/duty are used, fps is ignored. We must also set this->fps in order for exposure updates to work.
         struct fsync_stm_ioctl_pin_data ioctl_data = {
             .id = id,
             .fps = *((int*)&fps),
             .polarity = 0,
             .duty = getDutyCycle(stmFd),
             .locked = false,
-        };
+        };  // Slave mode still needs this ioctl (only polarity/duty used); this->fps is needed for exposure updates
 
         if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
             m_ioctl_failure = true;
@@ -314,11 +329,9 @@ void FsyncController::setFps(int id, float fps) {
         return;
     }
 
-    // Lock for this length of operation
     std::unique_lock<std::recursive_mutex> lock(mtx);
     configCount++;
 
-    // Default-constructs if it doesn't exist (may be called by multiple users with same `id`)
     FsyncDescription& desc = fsync[id];
     desc.isFsyncStm = std::filesystem::exists("/dev/fsync-stm");  // if /dev/fsync-stm exists, then we have fsync STM controller available
     desc.id = id;
@@ -400,9 +413,6 @@ float FsyncController::getClosestFpsIoctl(float wantedFrequency)
 float FsyncController::stopSetAndQueryActualFrequency(int pinId, float wantedFrequency) {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    // if(m_role == ExternalFrameSyncRole::SLAVE) {
-    //     return wantedFrequency;
-    // }
     if(stmFd < 0) {
         return wantedFrequency;
     }
@@ -454,15 +464,10 @@ float FsyncController::slaveMeasureFrequency() {
 
 void FsyncController::start() {
     printf("Starting FSYNC controller.\n");
-    // Lock for this length of operation
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    // 'dequeue' config state, and only when last user calls start, then do start
-    // (as we don't want signal generation to start prior to all cameras being configured)
-    configCount--;
-    if(configCount > 0) return;
-
-    // Nothing else to do, fsync-stm is started when setFps is called
+    configCount--;               // Start only at the last user's call: no fsync signal before all cameras are configured
+    if(configCount > 0) return;  // fsync-stm itself starts in setFps
 }
 void FsyncController::cleanup() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
@@ -474,7 +479,6 @@ void FsyncController::cleanup() {
 }
 
 void FsyncController::stop() {
-    // Lock for this length of operation
     std::unique_lock<std::recursive_mutex> lock(mtx);
     if (dotProjector.isOk()) {
         dotProjector.setIntensity(0);

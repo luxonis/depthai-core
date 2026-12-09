@@ -13,6 +13,7 @@
 
 #include "FsyncController.hpp"
 #include "utilities/ErrorMacros.hpp"
+#include "utilities/OSUtils.hpp"
 #include "camera/LuxonisSidechannel.hpp"
 #include <luxonis_sidechannel_data.h>
 
@@ -53,8 +54,7 @@ void DeviceTreeDiscovery::EnumerateCams()
                 std::stringstream aliasPath;
                 aliasPath << alias.rdbuf();
                 alias.close();
-                // NOTE: DTS names have \0 appended, the above file contains \0. We need to get rid of it.
-                absPath = std::string(aliasPath.str().c_str());
+                absPath = std::string(aliasPath.str().c_str());  // DTS names end with \0; going through c_str() drops it
             } catch(...) {
                 DAI_ERROR("DeviceTreeDiscovery: Error reading alias file for cam_{}!", index);
                 continue;
@@ -130,20 +130,13 @@ void DeviceTreeDiscovery::EnumerateSTMFSync()
         return;
     }
 
-    std::string absPath;
-    try {
-        std::ifstream alias(fsyncAlias.c_str(), std::ios::binary);
-        std::stringstream aliasPath;
-        aliasPath << alias.rdbuf();
-        alias.close();
-        // NOTE: DTS names have \0 appended, the above file contains \0. We need to get rid of it.
-        absPath = std::string(aliasPath.str().c_str());
-    } catch(...) {
+    auto absPath = gate::readDeviceTreeString(fsyncAlias);
+    if(!absPath) {
         DAI_ERROR("Error reading stm fsync alias file!")
         return;
     }
 
-    std::string extFsyncOutProperty = deviceTreePath + absPath + "/external-output-pin";
+    std::string extFsyncOutProperty = deviceTreePath + *absPath + "/external-output-pin";
 
     if (!fs::exists(extFsyncOutProperty)) {
         DAI_ERROR("external-output-pin property not found for stm_fsync!");
