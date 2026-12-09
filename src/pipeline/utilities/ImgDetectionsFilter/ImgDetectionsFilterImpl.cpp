@@ -84,7 +84,7 @@ class DetectionRound {
     const std::optional<ImgTransformation>& reference;
     const std::vector<std::shared_ptr<ImgFrame>>& sourceMasks;
     std::vector<MaskRemapCache>& maskRemaps;
-    const bool geometry;
+    const bool geometry, withinInputs;
     std::shared_ptr<ImgDetections> output = std::make_shared<ImgDetections>();
     std::pair<std::size_t, std::size_t> size{0, 0};
     bool upright = false;
@@ -228,7 +228,7 @@ class DetectionRound {
     }
     void prepare() {
         if(messages.empty()) throw std::invalid_argument("ImgDetectionsFilter requires at least one linked input");
-        if(reference || geometry)
+        if(reference || geometry || withinInputs)
             for(const auto& message : messages) checkTransformation(*message);
         const auto newest =  // The first message wins timestamp ties
             std::max_element(messages.begin(), messages.end(), [](const auto& a, const auto& b) { return a->getTimestamp() < b->getTimestamp(); });
@@ -358,7 +358,7 @@ class DetectionRound {
                 Candidate candidate{message->detections[index], {}, key, {{key, index}}, 1.0, {key}};
                 const auto& detection = candidate.detection;
                 if(rejectedByLabelOrConfidence(detection)) continue;
-                if(reference || geometry) {
+                if(reference || geometry || withinInputs) {
                     auto box = detection.getBoundingBox();
                     const bool pixels = detection.boundingBox && box.center.hasNormalized && !box.center.normalized;
                     box.center = {box.center.x, box.center.y, !pixels};  // Unmarked coordinates are normalized, also values outside [0,1]
@@ -417,24 +417,25 @@ class DetectionRound {
         leader.box = standardize(mean);
         writeBox(leader);
     }
-    std::optional<std::size_t> bestDuplicate(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
-        std::optional<std::size_t> best;
-        float bestIou = config.overlapIouThreshold;
+    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
+        std::vector<std::pair<float, std::size_t>> found;
         for(const auto index : ranked) {
             const auto& candidate = candidates[index];
             if(grouped[index] || candidate.key != key || candidate.detection.label != leader.detection.label) continue;
             const float intersection = overlap(leader.box, candidate.box);
             const float unionArea = leader.box.size.width * leader.box.size.height + candidate.box.size.width * candidate.box.size.height - intersection;
             const float iou = unionArea > 0 ? intersection / unionArea : 0;
-            if(iou > bestIou) {
-                best = index;
-                bestIou = iou;
-            }
+            if(iou > config.overlapIouThreshold) found.emplace_back(iou, index);
         }
-        return best;
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if(!withinInputs && found.size() > 1) found.resize(1);
+        std::vector<std::size_t> indices;
+        indices.reserve(found.size());
+        for(const auto& entry : found) indices.push_back(entry.second);
+        return indices;
     }
     void suppress() {
-        if(messages.size() == 1 || config.overlapMode == ImgDetectionsFilterConfig::OverlapMode::OFF) return;
+        if((messages.size() == 1 && !withinInputs) || config.overlapMode == ImgDetectionsFilterConfig::OverlapMode::OFF) return;
         auto leaders = ranked;  // Copy: ranked stays confidence-ordered for output sorting and count limits
         std::stable_sort(leaders.begin(), leaders.end(), [this](auto a, auto b) { return candidates[a].visibility > candidates[b].visibility; });
         std::vector<bool> grouped(candidates.size(), false);
@@ -442,14 +443,16 @@ class DetectionRound {
             if(grouped[leaderIndex]) continue;
             grouped[leaderIndex] = true;
             std::vector<std::size_t> members{leaderIndex};
+            auto& viewers = candidates[leaderIndex].viewers;
             for(std::size_t key = 0; key < messages.size(); ++key) {
-                if(key == candidates[leaderIndex].key) continue;
-                const auto best = bestDuplicate(candidates[leaderIndex], key, grouped);
-                if(!best) continue;
-                grouped[*best] = true;
-                removed[*best] = true;
-                members.push_back(*best);
-                candidates[leaderIndex].viewers.push_back(candidates[*best].key);
+                if(key == candidates[leaderIndex].key && !withinInputs) continue;
+                const auto found = duplicates(candidates[leaderIndex], key, grouped);
+                for(const auto index : found) {
+                    grouped[index] = true;
+                    removed[index] = true;
+                    members.push_back(index);
+                }
+                if(!found.empty() && std::find(viewers.begin(), viewers.end(), key) == viewers.end()) viewers.push_back(key);
             }
             if(config.overlapMode == ImgDetectionsFilterConfig::OverlapMode::AVERAGE && members.size() > 1) average(members);
         }
@@ -578,7 +581,8 @@ class DetectionRound {
           reference(reference),
           sourceMasks(sourceMasks),
           maskRemaps(maskRemaps),
-          geometry(config.hasGeometryFilters() || std::any_of(sourceMasks.begin(), sourceMasks.end(), [](const auto& mask) { return mask != nullptr; })) {}
+          geometry(config.hasGeometryFilters() || std::any_of(sourceMasks.begin(), sourceMasks.end(), [](const auto& mask) { return mask != nullptr; })),
+          withinInputs(config.suppressWithinInputs && config.overlapMode != ImgDetectionsFilterConfig::OverlapMode::OFF) {}
     std::shared_ptr<ImgDetections> process() {
         prepare();
         collect();

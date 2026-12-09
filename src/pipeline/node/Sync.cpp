@@ -293,7 +293,7 @@ void Sync::run() {
     };
     auto receive = [this, &anySourceNotRunning](const std::string& name) -> std::shared_ptr<dai::Buffer> {  // nullptr: source device degraded or node stopping
         auto& input = inputs[name];
-        while(mainLoop()) {
+        while(isRunning()) {
             auto msg = input.tryGet<dai::Buffer>();
             if(msg != nullptr) return msg;
             if(anySourceNotRunning()) return nullptr;

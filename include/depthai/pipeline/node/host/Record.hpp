@@ -5,6 +5,7 @@
 #include <depthai/properties/internal/XLinkOutProperties.hpp>
 #include <depthai/utility/RecordReplay.hpp>
 
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 
 #ifndef DEPTHAI_HAVE_OPENCV_SUPPORT

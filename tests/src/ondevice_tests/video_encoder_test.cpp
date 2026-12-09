@@ -1,7 +1,14 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <opencv2/opencv.hpp>
+#include <random>
+#include <string>
+#include <system_error>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
@@ -343,4 +350,247 @@ TEST_CASE("Test VideoEncoder H264 & H265 profiles comparison") {
 
     // Clear the encoded video file
     std::filesystem::remove(encodedPath);
+}
+
+namespace {
+
+enum class InputTimestamps : std::uint8_t { DEVICE_AND_HOST, HOST_ONLY, NONE, GO_BACK };
+
+constexpr unsigned int TIMESTAMP_TEST_FRAMES = 100;
+constexpr float TIMESTAMP_TEST_FPS = 25.0f;
+constexpr auto FRAME_TIMEOUT = std::chrono::seconds(10);
+
+const char* toString(InputTimestamps timestamps) {
+    switch(timestamps) {
+        case InputTimestamps::DEVICE_AND_HOST:
+            return "device and host timestamps";
+        case InputTimestamps::HOST_ONLY:
+            return "host timestamps only";
+        case InputTimestamps::NONE:
+            return "no timestamps";
+        case InputTimestamps::GO_BACK:
+            return "timestamps that go back";
+    }
+    return "unknown";
+}
+
+struct EncodedStream {
+    unsigned int sent = 0;
+    unsigned int frames = 0;
+    std::uintmax_t bytes = 0;
+    double psnr = 0.0;
+};
+
+std::vector<cv::Mat> loadVideoFrames(const std::filesystem::path& path, unsigned int count, cv::Size size) {
+    cv::VideoCapture capture(path.string());
+    REQUIRE(capture.isOpened());
+    std::vector<cv::Mat> frames;
+    cv::Mat frame;
+    while(frames.size() < count && capture.read(frame)) {
+        cv::Mat resized;
+        cv::resize(frame, resized, size);
+        frames.push_back(resized);
+    }
+    REQUIRE(frames.size() == count);
+    return frames;
+}
+
+// A frame that the host makes, as an application does that creates ImgFrames itself, with the given timestamps
+std::shared_ptr<dai::ImgFrame> makeHostFrame(const cv::Mat& image,
+                                             int64_t sequenceNum,
+                                             std::chrono::steady_clock::time_point timestamp,
+                                             InputTimestamps timestamps) {
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setCvFrame(image, dai::ImgFrame::Type::NV12);
+    frame->setSequenceNum(sequenceNum);
+    if(timestamps != InputTimestamps::NONE) {
+        frame->setTimestamp(timestamp);
+    }
+    if(timestamps == InputTimestamps::DEVICE_AND_HOST || timestamps == InputTimestamps::GO_BACK) {
+        frame->setTimestampDevice(timestamp);
+    }
+    return frame;
+}
+
+// A stalled encoder stops taking input: the timeout lets the test fail instead of blocking in send()
+unsigned int sendFrames(dai::InputQueue& queue, const std::vector<cv::Mat>& frames, float fps, InputTimestamps timestamps) {
+    const auto start = std::chrono::steady_clock::time_point(std::chrono::seconds(1000));
+    const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / fps));
+    for(size_t i = 0; i < frames.size(); ++i) {
+        // The second half of the GO_BACK frames starts again at the timestamp of the first frame
+        const size_t position = timestamps == InputTimestamps::GO_BACK ? i % (frames.size() / 2) : i;
+        const auto frame = makeHostFrame(frames[i], static_cast<int64_t>(i), start + interval * static_cast<int64_t>(position), timestamps);
+        const auto deadline = std::chrono::steady_clock::now() + FRAME_TIMEOUT;
+        while(!queue.trySend(frame)) {
+            if(std::chrono::steady_clock::now() > deadline) {
+                return static_cast<unsigned int>(i);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    return static_cast<unsigned int>(frames.size());
+}
+
+unsigned int receiveFrames(dai::MessageQueue& queue, unsigned int count, const std::filesystem::path& encodedPath) {
+    std::ofstream file(encodedPath, std::ios::binary);
+    REQUIRE(file.is_open());
+    unsigned int received = 0;
+    while(received < count) {
+        bool timedOut = false;
+        auto encoded = queue.get<dai::EncodedFrame>(FRAME_TIMEOUT, timedOut);
+        if(timedOut || encoded == nullptr) {
+            break;
+        }
+        file.write(reinterpret_cast<const char*>(encoded->getData().data()), static_cast<std::streamsize>(encoded->getData().size()));
+        ++received;
+    }
+    return received;
+}
+
+double averagePsnr(const std::vector<cv::Mat>& frames, const std::filesystem::path& encodedPath, unsigned int count) {
+    cv::VideoCapture capture(encodedPath.string());
+    REQUIRE(capture.isOpened());
+    double psnrSum = 0.0;
+    unsigned int decoded = 0;
+    cv::Mat frame;
+    while(decoded < count && capture.read(frame)) {
+        psnrSum += cv::PSNR(frames[decoded], frame);
+        ++decoded;
+    }
+    REQUIRE(decoded == count);
+    return decoded > 0 ? psnrSum / decoded : 0.0;
+}
+
+EncodedStream encodeHostFrames(const std::vector<cv::Mat>& frames,
+                               dai::VideoEncoderProperties::Profile profile,
+                               float fps,
+                               InputTimestamps timestamps,
+                               const std::filesystem::path& encodedPath) {
+    dai::Pipeline pipeline;
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setDefaultProfilePreset(fps, profile);
+    encoder->setBitrate(1000000);
+    encoder->input.setBlocking(true);
+    encoder->input.setMaxSize(4);
+    auto inputQueue = encoder->input.createInputQueue(4, true);
+    auto outputQueue = encoder->out.createOutputQueue(static_cast<unsigned int>(frames.size()), true);
+    pipeline.start();
+
+    EncodedStream stream;
+    stream.sent = sendFrames(*inputQueue, frames, fps, timestamps);
+    stream.frames = receiveFrames(*outputQueue, stream.sent, encodedPath);
+    pipeline.stop();
+    pipeline.wait();
+
+    stream.bytes = std::filesystem::file_size(encodedPath);
+    stream.psnr = averagePsnr(frames, encodedPath, stream.frames);
+    return stream;
+}
+
+// Unique per run, so that test processes that run at the same time do not write the same file
+class TemporaryEncodedFile {
+   public:
+    explicit TemporaryEncodedFile(const std::string& extension)
+        : path(std::filesystem::temp_directory_path()
+               / ("video_encoder_test_timestamps_" + std::to_string(std::random_device{}()) + "_"
+                  + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + extension)) {}
+    TemporaryEncodedFile(const TemporaryEncodedFile&) = delete;
+    TemporaryEncodedFile& operator=(const TemporaryEncodedFile&) = delete;
+    TemporaryEncodedFile(TemporaryEncodedFile&&) = delete;
+    TemporaryEncodedFile& operator=(TemporaryEncodedFile&&) = delete;
+    ~TemporaryEncodedFile() {
+        std::error_code error;
+        std::filesystem::remove(path, error);
+    }
+    const std::filesystem::path path;
+};
+
+void checkMatchesReference(const EncodedStream& stream, const EncodedStream& reference) {
+    CAPTURE(stream.sent, stream.frames, reference.bytes, stream.bytes, reference.psnr, stream.psnr);
+    REQUIRE(stream.frames == reference.frames);
+    CHECK(stream.psnr >= reference.psnr - 0.5);
+    CHECK(static_cast<double>(stream.bytes) >= 0.8 * static_cast<double>(reference.bytes));
+    CHECK(static_cast<double>(stream.bytes) <= 1.25 * static_cast<double>(reference.bytes));
+}
+
+}  // namespace
+
+TEST_CASE("Test VideoEncoder H264 & H265 with missing or wrong input timestamps") {
+    // Without a device timestamp the RVC4 encoder used to give all frames the same presentation time: the rate control
+    // then spent less than half of the bitrate and the quality dropped. Timestamps that go back stopped the encoder.
+    // "No timestamps" frames still have the host timestamp of their creation, which is not a presentation time here:
+    // the frames are made faster than the frame rate.
+    std::filesystem::path path(VIDEO_PATH);
+    REQUIRE(std::filesystem::exists(path));
+
+    const auto profile = GENERATE(dai::VideoEncoderProperties::Profile::H264_MAIN, dai::VideoEncoderProperties::Profile::H265_MAIN);
+    CAPTURE(profile);
+    const auto frames = loadVideoFrames(path, TIMESTAMP_TEST_FRAMES, cv::Size(1280, 720));
+    const TemporaryEncodedFile encoded(profile == dai::VideoEncoderProperties::Profile::H265_MAIN ? ".h265" : ".h264");
+    const auto& encodedPath = encoded.path;
+
+    const auto reference = encodeHostFrames(frames, profile, TIMESTAMP_TEST_FPS, InputTimestamps::DEVICE_AND_HOST, encodedPath);
+    CAPTURE(reference.sent, reference.frames);
+    REQUIRE(reference.frames == TIMESTAMP_TEST_FRAMES);
+    REQUIRE(reference.psnr > 30.0);
+
+    for(const auto timestamps : {InputTimestamps::HOST_ONLY, InputTimestamps::NONE, InputTimestamps::GO_BACK}) {
+        CAPTURE(toString(timestamps));
+        checkMatchesReference(encodeHostFrames(frames, profile, TIMESTAMP_TEST_FPS, timestamps, encodedPath), reference);
+    }
+}
+
+TEST_CASE("Test VideoEncoder node RVC4 4000x3000 noise frames") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("The test covers the RVC4 VideoEncoder implementation");
+    }
+
+    const auto profile = GENERATE(dai::VideoEncoderProperties::Profile::H264_MAIN, dai::VideoEncoderProperties::Profile::H265_MAIN);
+    CAPTURE(profile);
+
+    constexpr unsigned int width = 4000;
+    constexpr unsigned int height = 3000;
+    constexpr unsigned int numFrames = 4;
+
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setDefaultProfilePreset(30.0f, profile);
+    encoder->setKeyframeFrequency(2);
+    encoder->input.setBlocking(true);
+    encoder->input.setMaxSize(numFrames);
+    auto inputQueue = encoder->input.createInputQueue(numFrames, true);
+    auto outputQueue = encoder->out.createOutputQueue(numFrames, false);
+
+    std::vector<std::uint8_t> noise(width * height * 3 / 2);
+    cv::Mat noiseView(1, static_cast<int>(noise.size()), CV_8UC1, noise.data());
+    cv::RNG(1).fill(noiseView, cv::RNG::UNIFORM, 0, 256);
+
+    pipeline.start();
+    const auto start = std::chrono::steady_clock::now();
+    for(unsigned int i = 0; i < numFrames; ++i) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(dai::ImgFrame::Type::NV12);
+        frame->setSize(width, height);
+        frame->setData(noise);
+        frame->setSequenceNum(i);
+        frame->setTimestamp(start + std::chrono::milliseconds(33 * i));
+        frame->setTimestampDevice(start + std::chrono::milliseconds(33 * i));
+        inputQueue->send(frame);
+    }
+
+    unsigned int received = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while(received < numFrames && std::chrono::steady_clock::now() < deadline) {
+        bool timedOut = false;
+        auto encoded =
+            outputQueue->get<dai::EncodedFrame>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), timedOut);
+        if(timedOut || encoded == nullptr) {
+            break;
+        }
+        ++received;
+    }
+    pipeline.stop();
+    pipeline.wait();
+
+    REQUIRE(received == numFrames);
 }

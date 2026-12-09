@@ -61,8 +61,8 @@ void openDspSession(dai_status (*open)(void), const char* call);
 /// DAI_FRAME_FORMAT_* of a frame type; DAI_FRAME_FORMAT_UNKNOWN for the types that the accelerators do not take
 uint32_t toDeviceFormat(ImgFrame::Type type);
 
-/// DAI_INTERPOLATION_* of an interpolation; throws "Unsupported interpolation type: <n>" for the others (the hardware
-/// has only bilinear and bicubic)
+/// DAI_INTERPOLATION_* of an interpolation (AUTO is bilinear); throws a "Warp: ..." error that names the supported modes
+/// for the others (the hardware has only bilinear and bicubic)
 uint32_t toDeviceInterpolation(Interpolation interpolation);
 
 /// The image of a frame in `memory` (the accelerator buffer of the frame data)

@@ -112,6 +112,8 @@ int bspatch_mem(const uint8_t* oldfile_bin, const int64_t oldfile_size, const ui
     bzdatalen = offtin(header + 16);
     newsize = offtin(header + 24);
     if((bzctrllen < 0) || (bzdatalen < 0) || (newsize < 0)) return -1;
+    /* The compressed blocks must lie inside the patch, else bzip2 reads past its end */
+    if(bzctrllen > patchfile_size - 32 || bzdatalen > patchfile_size - 32 - bzctrllen) return -1;
 
     /* Close patch file and re-open it via libbzip2 at the right places */
     cpOffset = sizeof(header);
@@ -175,8 +177,14 @@ int bspatch_mem(const uint8_t* oldfile_bin, const int64_t oldfile_size, const ui
         };
         if(error) break;
 
+        /* Negative lengths reach memcpy; the checks below subtract so that huge ones cannot overflow */
+        if(ctrl[0] < 0 || ctrl[1] < 0) {
+            error = -1;
+            break;
+        }
+
         /* Sanity-check */
-        if(newpos + ctrl[0] > newsize) {
+        if(ctrl[0] > newsize - newpos) {
             for(int i = 0; i < NUM_BLOCKS; i++) {
                 free(p_decompressed_block_original[i]);
             }
@@ -184,7 +192,7 @@ int bspatch_mem(const uint8_t* oldfile_bin, const int64_t oldfile_size, const ui
         }
 
         /* Read diff string */
-        if(p_decompressed_block[DIFF_BLOCK] + ctrl[0] > p_decompressed_block_end[DIFF_BLOCK]) {
+        if(ctrl[0] > p_decompressed_block_end[DIFF_BLOCK] - p_decompressed_block[DIFF_BLOCK]) {
             error = -1;
             break;
         }
@@ -203,13 +211,13 @@ int bspatch_mem(const uint8_t* oldfile_bin, const int64_t oldfile_size, const ui
         oldpos += ctrl[0];
 
         /* Sanity-check */
-        if(newpos + ctrl[1] > newsize) {
+        if(ctrl[1] > newsize - newpos) {
             error = -1;
             break;
         }
 
         /* Read extra string */
-        if(p_decompressed_block[EXTRA_BLOCK] + ctrl[1] > p_decompressed_block_end[EXTRA_BLOCK]) {
+        if(ctrl[1] > p_decompressed_block_end[EXTRA_BLOCK] - p_decompressed_block[EXTRA_BLOCK]) {
             for(int i = 0; i < NUM_BLOCKS; i++) {
                 free(p_decompressed_block_original[i]);
             }

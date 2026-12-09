@@ -3,15 +3,12 @@
 #include <cstdint>
 #include <filesystem>
 
+#include "depthai/config/config.hpp"
 #include "depthai/properties/VideoEncoderProperties.hpp"
 #include "nlohmann/json.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/opencv.hpp>
-#endif
-
-#ifndef MCAP_COMPRESSION_NO_ZSTD
-    #define MCAP_COMPRESSION_NO_ZSTD
 #endif
 
 namespace dai {

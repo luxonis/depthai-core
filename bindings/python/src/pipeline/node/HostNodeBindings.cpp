@@ -25,6 +25,24 @@ using namespace dai::node;
     throw;
 }
 
+namespace {
+
+void installThreadingHooks() {
+    auto threading = py::module_::import("threading");
+    const bool hasGetters = py::hasattr(threading, "gettrace");
+    py::object trace = hasGetters ? threading.attr("gettrace")() : py::getattr(threading, "_trace_hook", py::none());
+    py::object profile = hasGetters ? threading.attr("getprofile")() : py::getattr(threading, "_profile_hook", py::none());
+    if(trace.is_none() && profile.is_none()) return;
+    threading.attr("current_thread")();
+    auto sys = py::module_::import("sys");
+    if(!trace.is_none() && sys.attr("gettrace")().is_none()) sys.attr("settrace")(trace);
+    if(!profile.is_none() && sys.attr("getprofile")().is_none()) sys.attr("setprofile")(profile);
+}
+
+thread_local bool isHostNodeThread = false;
+
+}  // namespace
+
 class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode, false>, public py::trampoline_self_life_support {
     std::string nodeName = ThreadedHostNode::NAME;
 
@@ -39,6 +57,8 @@ class PyThreadedHostNode : public NodeCRTP<ThreadedHostNode, PyThreadedHostNode,
 
     void run() override {
         try {
+            py::gil_scoped_acquire gil;
+            installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(void, ThreadedHostNode, run);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
@@ -64,8 +84,15 @@ class PyHostNode : public NodeCRTP<HostNode, PyHostNode, false>, public py::tram
         nodeName = std::move(name);
     }
 
+    void run() override {
+        isHostNodeThread = true;
+        HostNode::run();
+    }
+
     std::shared_ptr<Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {
         try {
+            py::gil_scoped_acquire gil;
+            if(isHostNodeThread) installThreadingHooks();
             PYBIND11_OVERRIDE_PURE(std::shared_ptr<Buffer>, HostNode, processGroup, in);
         } catch(py::error_already_set& e) {
             rethrowAsCpp(e);
@@ -110,14 +137,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    threadedHostNode
-        .def(py::init<>([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing ThreadedHostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-                 }
-                 return std::make_unique<PyThreadedHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    threadedHostNode.def(py::init<>([]() { return std::make_unique<PyThreadedHostNode>(); }), AddHostNodeToPipeline{})
         .def("run", &ThreadedHostNode::run)
         .def("onStart", &ThreadedHostNode::onStart)
         .def("onStop", &ThreadedHostNode::onStop)
@@ -150,14 +170,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
             py::arg("possibleDatatypes") = Node::OutputDescription{}.types,
             py::keep_alive<1, 0>());
 
-    hostNode
-        .def(py::init([]() {
-                 if(!isCreatingNodeFromPipelineCreate()) {
-                     PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing HostNode directly is deprecated. Use pipeline.create(...) instead.", 1);
-                 }
-                 return std::make_unique<PyHostNode>();
-             }),
-             AddHostNodeToPipeline{})
+    hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
         .def_property_readonly(
             "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)
@@ -211,6 +224,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                             raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output type: {hierarchy.datatype}")
                     arg.link(self.inputs[name])
                 return self
+            link_args.__doc__ = node.HostNode.link_args.__doc__
             cls.link_args = link_args
 
             def __init__(self, *args):
@@ -220,6 +234,33 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                 cls.__init__ = __init__
 
         node.HostNode.__init_subclass__ = classmethod(__init_subclass__)
+
+        def link_args(self, *args: Node.Output) -> node.HostNode:
+            """
+            Link outputs to the inputs of this host node, one output for each parameter of `process`.
+
+            The outputs are in the same order as the parameters of `process` (without `self`).
+            Each output links to the input that has the name of its parameter, so that
+            `process` gets the messages of that output. If a parameter has a message type
+            annotation (for example `frame: dai.ImgFrame`), the output must be able to send
+            that type or a subtype of it. Usually you call it in `build`.
+
+            Args:
+                *args: Outputs to link, one for each parameter of `process`.
+
+            Returns:
+                This node.
+
+            Raises:
+                AssertionError: The number of outputs is not the same as the number of `process` parameters.
+                TypeError: An output cannot send the message type of its `process` parameter.
+            """
+            if not isinstance(self, node.HostNode) or type(self).link_args is node.HostNode.link_args:
+                raise TypeError("link_args needs an instance of a HostNode subclass that defines 'process'")
+            return type(self).link_args(self, *args)
+
+        node.HostNode.link_args = link_args
+        del link_args
 
         # Create a subnode as part of this user node
         def createSubnode(self, class_, *args, **kwargs):
