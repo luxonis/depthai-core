@@ -69,18 +69,23 @@ void ConnectorGpio::setup(const std::string& name, gpio::Direction direction, Bi
     requestLine(name, record->second, direction);
 }
 
-bool ConnectorGpio::write(const std::string& name, int value) {
+const gpio::Line* ConnectorGpio::lineOf(const std::string& name) const {
     auto held = lines.find(name);
-    if(held == lines.end() || !held->second.line) {
+    return held == lines.end() || !held->second.line ? nullptr : &*held->second.line;
+}
+
+bool ConnectorGpio::write(const std::string& name, int value) {
+    const auto* line = lineOf(name);
+    if(!line) {
         return false;
     }
-    held->second.line->setValue(value);
+    line->setValue(value);
     return true;
 }
 
 int ConnectorGpio::read(const std::string& name) {
-    auto held = lines.find(name);
-    return held == lines.end() || !held->second.line ? -1 : held->second.line->getValue();
+    const auto* line = lineOf(name);
+    return line ? line->getValue() : -1;
 }
 
 }  // namespace aux

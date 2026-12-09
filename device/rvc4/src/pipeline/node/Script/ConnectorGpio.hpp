@@ -35,6 +35,8 @@ class ConnectorGpio {
 
     void requestLine(const std::string& name, ConnectorLine& held, gpio::Direction direction);
 
+    const gpio::Line* lineOf(const std::string& name) const;
+
     std::function<void(const std::string&)> warn;
     GpioPins pins;
     std::unordered_map<std::string, ConnectorLine> lines;  // Declared after pins, so the lines close before the connector file
