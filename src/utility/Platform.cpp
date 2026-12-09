@@ -107,7 +107,6 @@ std::string getIPv4AddressAsString(std::uint32_t binary) {
 }
 
 bool isIPv4Address(const std::string& address) {
-    // Own parser, not inet_pton: the inet_pton of some platforms (macOS) accepts a leading zero ("01.2.3.4")
     int parts = 0;
     size_t i = 0;
     while(true) {
