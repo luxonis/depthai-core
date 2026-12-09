@@ -1,7 +1,5 @@
 #include "PointCloudFusion.hpp"
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -10,6 +8,7 @@
 
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/Point3fRGBA.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 
 namespace dai {
@@ -26,8 +25,12 @@ constexpr float MIN_COS_INCIDENCE = 0.25f;         // Caps sigma growth at ~75 d
 constexpr unsigned EDGE_RADIUS = 2;
 
 template <typename PointT>
-Eigen::Vector3f xyz(const PointT& p) {
+Point3f position(const PointT& p) {
     return {p.x, p.y, p.z};
+}
+
+std::array<float, 3> difference(const Point3f& a, const Point3f& b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
 struct Prepared {
@@ -42,7 +45,6 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
     const unsigned w = view.width;
     const unsigned h = view.height;
     const size_t n = static_cast<size_t>(w) * h;
-    const Eigen::Vector3f opticalAxis = view.rotation.col(2);
     Prepared prep;
     prep.measured.assign(n, 0);
     prep.z.assign(n, 0.f);
@@ -52,7 +54,7 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
         std::memcpy(&depth, view.depth + k * sizeof(depth), sizeof(depth));
         if(depth == 0) continue;
         prep.measured[k] = 1;
-        prep.z[k] = opticalAxis.dot(xyz(dense[k]) - view.translation);
+        prep.z[k] = matrix::transformPoint3f(view.toCamera, position(dense[k])).z;
     }
     for(unsigned row = 0; row < h; ++row) {
         for(unsigned col = 0; col < w; ++col) {
@@ -61,10 +63,11 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
             float cosIncidence = 1.f;
             if(col > 0 && col + 1 < w && row > 0 && row + 1 < h && prep.measured[k - 1] && prep.measured[k + 1] && prep.measured[k - w]
                && prep.measured[k + w]) {
-                const Eigen::Vector3f normal = (xyz(dense[k + 1]) - xyz(dense[k - 1])).cross(xyz(dense[k + w]) - xyz(dense[k - w]));
-                const Eigen::Vector3f ray = xyz(dense[k]) - view.translation;
-                const float denom = normal.norm() * ray.norm();
-                if(denom > 0.f) cosIncidence = std::abs(normal.dot(ray)) / denom;
+                const auto normal =
+                    matrix::cross(difference(position(dense[k + 1]), position(dense[k - 1])), difference(position(dense[k + w]), position(dense[k - w])));
+                const auto ray = difference(position(dense[k]), view.center);
+                const float denom = std::sqrt(matrix::dot(normal, normal) * matrix::dot(ray, ray));
+                if(denom > 0.f) cosIncidence = std::abs(matrix::dot(normal, ray)) / denom;
             }
             prep.sigma[k] = view.relativeNoise * prep.z[k] / std::max(cosIncidence, MIN_COS_INCIDENCE);
         }
@@ -98,18 +101,19 @@ void fuseView(size_t i,
     const auto& points = *dense[i];
     for(size_t k = 0; k < points.size(); ++k) {
         if(!own.valid[k]) continue;
+        const Point3f p = position(points[k]);
         float weight = 1.f / (own.sigma[k] * own.sigma[k]);
-        Eigen::Vector3f sum = weight * xyz(points[k]);
+        std::array<float, 3> sum = {weight * p.x, weight * p.y, weight * p.z};
         bool keep = true;
         for(size_t j = 0; j < views.size() && keep; ++j) {
             if(j == i) continue;
             const auto& other = prepared[j];
             const auto& view = views[j];
-            const Eigen::Vector3f c = view.rotation.transpose() * (xyz(points[k]) - view.translation);
-            const float z = c.z();
+            const Point3f c = matrix::transformPoint3f(view.toCamera, p);
+            const float z = c.z;
             if(z <= 0.f) continue;
-            const float x = c.x() / z;
-            const float y = c.y() / z;
+            const float x = c.x / z;
+            const float y = c.y / z;
             if(x < view.minX || x > view.maxX || y < view.minY || y > view.maxY) continue;
             const auto ray = distortPoint({x, y, 1.f}, view.model, view.distortion);
             const auto u = static_cast<int>(std::lround(view.fx * ray[0] / ray[2] + view.cx));
@@ -123,16 +127,18 @@ void fuseView(size_t i,
                 keep = !other.valid[q];  // The other view sees through this point, unless its pixel may be a mixed one
             } else if(difference >= -gate) {
                 const float w = 1.f / (other.sigma[q] * other.sigma[q]);
-                sum += w * xyz((*dense[j])[q]);
+                const auto& o = (*dense[j])[q];
+                sum[0] += w * o.x;
+                sum[1] += w * o.y;
+                sum[2] += w * o.z;
                 weight += w;
             }
         }
         if(!keep) continue;
-        sum /= weight;
         PointT fused = points[k];
-        fused.x = sum.x();
-        fused.y = sum.y();
-        fused.z = sum.z();
+        fused.x = sum[0] / weight;
+        fused.y = sum[1] / weight;
+        fused.z = sum[2] / weight;
         out.push_back(fused);
     }
 }

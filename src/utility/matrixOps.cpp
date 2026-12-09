@@ -40,12 +40,16 @@ std::array<float, 3> matVecMul(const std::array<std::array<float, 3>, 3>& matrix
     return res;
 }
 
+float dot(const std::array<float, 3>& a, const std::array<float, 3>& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
 std::array<float, 3> cross(const std::array<float, 3>& a, const std::array<float, 3>& b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
 std::array<float, 3> normalize(const std::array<float, 3>& vec) {
-    const float norm = std::sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2]);
+    const float norm = std::sqrt(dot(vec, vec));
     return {vec[0] / norm, vec[1] / norm, vec[2] / norm};
 }
 

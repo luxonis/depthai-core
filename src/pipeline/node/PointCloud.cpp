@@ -71,12 +71,13 @@ fusion::View PointCloud::Impl::fusionView() const {
             view.maxY = std::max(view.maxY, ray.y);
         }
     }
+    std::array<std::array<float, 4>, 4> toTarget = {{{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, 0.f}, {0.f, 0.f, 0.f, 1.f}}};
     if(hasExtrinsics) {
-        for(int r = 0; r < 3; ++r) {
-            for(int c = 0; c < 3; ++c) view.rotation(r, c) = extrinsics[r][c];
-            view.translation(r) = extrinsics[r][3];
-        }
+        for(int r = 0; r < 4; ++r)
+            for(int c = 0; c < 4; ++c) toTarget[r][c] = extrinsics[r][c];
     }
+    view.toCamera = matrix::invertSe3Matrix4x4(toTarget);
+    view.center = {toTarget[0][3], toTarget[1][3], toTarget[2][3]};
     return view;
 }
 

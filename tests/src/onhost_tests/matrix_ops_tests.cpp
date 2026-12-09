@@ -8,7 +8,8 @@
     #include <opencv2/imgproc.hpp>
 #endif
 
-TEST_CASE("Cross product and normalization of 3-vectors") {
+TEST_CASE("Dot and cross product and normalization of 3-vectors") {
+    REQUIRE(dai::matrix::dot({1.0f, 2.0f, 3.0f}, {4.0f, -5.0f, 6.0f}) == 12.0f);
     REQUIRE(dai::matrix::cross({1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}) == std::array<float, 3>{0.0f, 0.0f, 1.0f});
     REQUIRE(dai::matrix::cross({0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}) == std::array<float, 3>{0.0f, 0.0f, -1.0f});
     const auto unit = dai::matrix::normalize({3.0f, 0.0f, -4.0f});
