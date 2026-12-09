@@ -39,6 +39,7 @@
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
+#include "device/DeviceCloseHelpers.hpp"
 #include "device/DeviceGate.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
@@ -594,15 +595,30 @@ DeviceBase::DeviceBase(const Config& config, const DeviceInfo& devInfo) : device
 }
 
 void DeviceBase::close() {
-    std::unique_lock<std::mutex> lock(closedMtx);
-    if(!closed) {
-        if(telemetryLifecycleStarted) {
-            telemetryEventRunning = false;  // Stop now, join only after closeImpl() unblocks the XLink reads
-        }
-        closeImpl();
-        stopTelemetryLifecycle();
-        closed = true;
-    }
+    detail::closeOnce(  // Also if closeImpl() throws: the telemetry thread is joined and the device is closed, then the exception is rethrown
+        closedMtx,
+        closed,
+        [this]() {
+            if(telemetryLifecycleStarted) {
+                telemetryEventRunning = false;  // Stop now, join only after closeImpl() unblocks the XLink reads
+            }
+            closeImpl();
+        },
+        [this]() {  // Each step runs even if an earlier one throws; a failure is logged
+            const auto logFailure = [this](const char* what) { pimpl->logger.warn("Device close: {}", what); };
+            detail::TeardownErrors::runBestEffort(
+                [this]() {
+                    if(connection) connection->close();  // No-op if closeImpl() closed it; else it unblocks a telemetry stream read
+                },
+                logFailure);
+            detail::TeardownErrors::runBestEffort(
+                [this]() {
+                    std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
+                    telemetryEventStream.reset();
+                },
+                logFailure);
+            detail::TeardownErrors::runBestEffort([this]() { stopTelemetryLifecycle(); }, logFailure);
+        });
 }
 
 void DeviceBase::telemetryEventLoop() {
@@ -704,14 +720,20 @@ void DeviceBase::stopTelemetryLifecycle() {
         return;
     }
 
-    telemetryEventRunning = false;
-    if(telemetryEventThread.joinable()) {
-        telemetryEventThread.join();
+    {
+        detail::ScopeExit markStopped([this]() { telemetryLifecycleStarted = false; });  // Also if the join throws
+        telemetryEventRunning = false;
+        if(telemetryEventThread.joinable()) {
+            telemetryEventThread.join();
+        }
     }
 
-    const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - telemetryCreatedAt).count();
-    dai::utility::Telemetry::getInstance().event(*this, "depthai_device_destructor", nlohmann::json{{"duration_ms", durationMs}});
-    telemetryLifecycleStarted = false;
+    detail::TeardownErrors::runBestEffort(
+        [this]() {
+            const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - telemetryCreatedAt).count();
+            dai::utility::Telemetry::getInstance().event(*this, "depthai_device_destructor", nlohmann::json{{"duration_ms", durationMs}});
+        },
+        [this](const char* what) { pimpl->logger.debug("Failed to emit device destructor telemetry: {}", what); });
 }
 
 unsigned int getCrashdumpTimeout(XLinkProtocol_t protocol) {
@@ -902,10 +924,15 @@ void DeviceBase::closeImpl() {
         }
     }
 
-    connection->close();  // Close first: XLink calls then unblock semaphore waits, which unblocks the queues
+    detail::TeardownErrors errors;  // The steps below all run, even if one throws; the first exception is rethrown at the end
+    auto logBestEffortError = [this](const char* what) { pimpl->logger.warn("Device close: {}", what); };
+
+    if(connection) {
+        errors.run([this]() { connection->close(); });  // Close first: XLink calls then unblock semaphore waits, which unblocks the queues
+    }
 
     if(gate && !waitForGate) {
-        gate->destroySession();
+        errors.runBestEffort([this]() { gate->destroySession(); }, logBestEffortError);
     }
     {
         std::lock_guard<std::mutex> lock(watchdogMtx);
@@ -913,25 +940,29 @@ void DeviceBase::closeImpl() {
         watchdogCondVar.notify_all();
     }
 
-    if(monitorThread.joinable() && monitorThread.get_id() != std::this_thread::get_id()) monitorThread.join();  // First: it re-creates the threads below
+    errors.join(monitorThread);  // First: it re-creates the threads below. The calling thread (close() from a callback) is skipped
 
-    if(watchdogThread.joinable()) watchdogThread.join();
+    errors.join(watchdogThread);
 
     timesyncRunning = false;
     loggingRunning = false;
     profilingRunning = false;
 
-    if(timesyncThread.joinable()) timesyncThread.join();
-    if(loggingThread.joinable()) loggingThread.join();
-    if(profilingThread.joinable()) profilingThread.join();
-    if(pimpl->startupNotificationsThread.joinable()) pimpl->startupNotificationsThread.join();
+    errors.join(timesyncThread);
+    errors.join(loggingThread);
+    errors.join(profilingThread);
+    errors.join(pimpl->startupNotificationsThread);
 
     if(gate && waitForGate) {
-        if(crashDumpCollectionEnabled) {
-            waitForGateAndCollectCrashDump();
-        } else {
-            gate->waitForSessionEnd();
-        }
+        errors.runBestEffort(
+            [this, crashDumpCollectionEnabled]() {
+                if(crashDumpCollectionEnabled) {
+                    waitForGateAndCollectCrashDump();
+                } else {
+                    gate->waitForSessionEnd();
+                }
+            },
+            logBestEffortError);
     } else if(gate) {
         try {
             if(auto waited = waitForDestroyedSessionExit(*gate, GATE_SESSION_EXIT_TIMEOUT)) {
@@ -954,7 +985,7 @@ void DeviceBase::closeImpl() {
     if(!dumpOnly) {
         if(shouldGetCrashDump && crashDumpCollectionEnabled && !crashDumpHandled.load()) {
             pimpl->logger.debug("Getting crash dump...");
-            waitForRebootAndCollectCrashDump();
+            errors.runBestEffort([this]() { waitForRebootAndCollectCrashDump(); }, logBestEffortError);  // The link can drop again during it
         } else if(shouldGetCrashDump && !crashDumpHandled.load()) {
             pimpl->logger.warn("Device crashed. Crash dump retrieval disabled.");
         } else if(timeout == 0) {
@@ -963,6 +994,7 @@ void DeviceBase::closeImpl() {
 
         pimpl->logger.debug("Device closed, {}", duration_cast<milliseconds>(steady_clock::now() - t1).count());
     }
+    errors.rethrow();
 }
 
 void DeviceBase::setMaxReconnectionAttempts(int maxAttempts, std::function<void(ReconnectionStatus)> callback) {
@@ -980,7 +1012,28 @@ bool DeviceBase::hasCrashed() const {
 }
 
 DeviceBase::~DeviceBase() {
-    DeviceBase::close();
+    detail::closeNoexcept([this]() { DeviceBase::close(); }, [this](const char* what) { pimpl->logger.warn("Device close failed: {}", what); });
+
+    // close() does not join the thread it was called from (a callback), and a throw in closeImpl() can skip joins.
+    // Stop and join what is left: a joinable std::thread member would call std::terminate().
+    isClosing = true;
+    watchdogRunning = false;
+    timesyncRunning = false;
+    loggingRunning = false;
+    profilingRunning = false;
+    telemetryEventRunning = false;
+    try {
+        std::lock_guard<std::mutex> lock(watchdogMtx);
+        watchdogCondVar.notify_all();
+    } catch(...) {  // NOLINT(bugprone-empty-catch): nothing may leave a destructor
+    }
+    for(std::thread* t :
+        {&monitorThread, &watchdogThread, &timesyncThread, &loggingThread, &profilingThread, &pimpl->startupNotificationsThread, &telemetryEventThread}) {
+        try {
+            if(t->joinable() && t->get_id() != std::this_thread::get_id()) t->join();
+        } catch(...) {  // NOLINT(bugprone-empty-catch): nothing may leave a destructor
+        }
+    }
 }
 
 void DeviceBase::init(UsbSpeed maxUsbSpeed, const std::filesystem::path& pathToMvcmd) {

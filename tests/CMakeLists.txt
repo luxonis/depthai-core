@@ -596,6 +596,11 @@ dai_set_test_labels(depth_unit_test onhost ci)
 dai_add_test(message_queue_test src/onhost_tests/message_queue_test.cpp)
 dai_set_test_labels(message_queue_test onhost ci)
 
+# Device teardown helpers (exception safety of close() and the destructors)
+dai_add_test(device_teardown_test src/onhost_tests/device_teardown_test.cpp)
+target_include_directories(device_teardown_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+dai_set_test_labels(device_teardown_test onhost ci)
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
