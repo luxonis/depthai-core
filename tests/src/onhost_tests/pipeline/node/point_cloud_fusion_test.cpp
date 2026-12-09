@@ -34,7 +34,7 @@ constexpr float F = 300.f, CX = 160.f, CY = 120.f;
 constexpr float MAX_DEPTH = 3000.f;
 constexpr std::array<float, 3> BOX_HALF = {100.f, 75.f, 75.f};
 constexpr std::array<float, 3> BOX_CENTER = {0.f, 0.f, 75.f};  // Box stands on the floor z = 0
-constexpr float REGION_RADIUS = 350.f;                         // Region around the box
+constexpr float REGION_RADIUS = 350.f;
 
 using Vec = std::array<float, 3>;
 using Mat = std::array<Vec, 3>;  // Rows
@@ -117,7 +117,7 @@ std::vector<uint16_t> degrade(const std::vector<float>& exact, const Noise& nois
                 }
             }
             float measured = z;
-            if(hi - lo > 0.03f * z && uniform(rng) < noise.flyingShare) measured = lo + uniform(rng) * (hi - lo);  // Mixed pixel
+            if(hi - lo > 0.03f * z && uniform(rng) < noise.flyingShare) measured = lo + uniform(rng) * (hi - lo);
             measured = measured * (1.f + noise.scaleBias) + gauss(rng) * (noise.relativeSigma * z + noise.constantSigma);
             out[v * W + u] = static_cast<uint16_t>(std::clamp(std::lround(measured), 1L, 65535L));
         }
@@ -154,7 +154,6 @@ std::shared_ptr<dai::ImgFrame> makeFrame(const std::vector<uint16_t>& depth,
     return frame;
 }
 
-/// Points of one camera in world coordinates, as the node computes them for a single stream.
 std::vector<dai::Point3f> deproject(const std::vector<uint16_t>& depth, const Camera& cam) {
     std::vector<dai::Point3f> points;
     for(unsigned v = 0; v < H; ++v) {
@@ -170,7 +169,6 @@ std::vector<dai::Point3f> deproject(const std::vector<uint16_t>& depth, const Ca
     return points;
 }
 
-/// Closest point of the scene surface (floor z = 0 or the box) to `p`.
 dai::Point3f closestSurfacePoint(const dai::Point3f& p) {
     const Vec rel = {p.x - BOX_CENTER[0], p.y - BOX_CENTER[1], p.z - BOX_CENTER[2]};
     Vec onBox{};
@@ -179,7 +177,7 @@ dai::Point3f closestSurfacePoint(const dai::Point3f& p) {
         onBox[a] = std::clamp(rel[a], -BOX_HALF[a], BOX_HALF[a]);
         inside = inside && onBox[a] == rel[a];
     }
-    if(inside) {  // Push to the nearest face
+    if(inside) {
         int axis = 0;
         for(int a = 1; a < 3; ++a)
             if(BOX_HALF[a] - std::abs(rel[a]) < BOX_HALF[axis] - std::abs(rel[axis])) axis = a;
@@ -276,11 +274,11 @@ void requireFusionBeatsBestCamera(const std::vector<Noise>& noise, const std::ve
     INFO("best single mean " << best.mean << " p95 " << best.p95 << " outliers " << best.outlierShare);
     INFO("concatenated mean " << concatenated.mean << " p95 " << concatenated.p95 << " outliers " << concatenated.outlierShare);
     INFO("fused mean " << fused.mean << " p95 " << fused.p95 << " outliers " << fused.outlierShare);
-    CHECK(concatenated.p95 > best.p95);  // The problem fusion solves: concatenation is worse than the best camera
+    CHECK(concatenated.p95 > best.p95);
     CHECK(fused.p95 <= best.p95);
     // Never worse on average; a systematic (scale) error of the best camera stays after averaging, hence 1 %
     CHECK(fused.mean <= 1.01f * best.mean);
-    CHECK(fused.outlierShare < 0.5f * concatenated.outlierShare);  // Flying pixels and see-through outliers are removed
+    CHECK(fused.outlierShare < 0.5f * concatenated.outlierShare);
 }
 
 }  // namespace

@@ -123,7 +123,6 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
 
         bool usesGPU() const;
 
-        /// Camera model and camera -> target pose of the stream, for multi-stream fusion.
         fusion::View fusionView() const;
 
         LengthUnit targetLengthUnit = LengthUnit::MILLIMETER;

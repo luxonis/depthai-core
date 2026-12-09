@@ -61,7 +61,7 @@ fusion::View PointCloud::Impl::fusionView() const {
     if(hasDistortion) view.distortion = distortionCoefficients;
     view.minX = view.minY = std::numeric_limits<float>::max();
     view.maxX = view.maxY = std::numeric_limits<float>::lowest();
-    for(unsigned row = 0; row < height; ++row) {  // The extreme rays lie on the image border
+    for(unsigned row = 0; row < height; ++row) {
         const unsigned step = row == 0 || row + 1 == height ? 1u : std::max(1u, width - 1);
         for(unsigned col = 0; col < width; col += step) {
             const auto& ray = undistortedRays[static_cast<size_t>(row) * width + col];
@@ -71,8 +71,12 @@ fusion::View PointCloud::Impl::fusionView() const {
             view.maxY = std::max(view.maxY, ray.y);
         }
     }
-    for(int r = 0; r < 3; ++r)
-        for(int c = 0; c < 4; ++c) view.toTarget[r][c] = hasExtrinsics ? extrinsics[r][c] : (r == c ? 1.f : 0.f);
+    if(hasExtrinsics) {
+        for(int r = 0; r < 3; ++r) {
+            for(int c = 0; c < 3; ++c) view.rotation(r, c) = extrinsics[r][c];
+            view.translation(r) = extrinsics[r][3];
+        }
+    }
     return view;
 }
 
@@ -1191,7 +1195,7 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
     constexpr bool colored = std::is_same_v<PointT, Point3fRGBA>;
     const size_t count = frames.size();
     const bool fusing = fusionMode != Fusion::NONE && count > 1;
-    const bool dense = organized || fusing;  // Fusion associates pixels across streams, so it needs every stream's dense grid
+    const bool dense = organized || fusing;
     std::vector<DepthStream*> streams;
     streams.reserve(count);
     for(const auto& stream : frames) streams.push_back(&getDepthStream(stream.name));
@@ -1242,7 +1246,7 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
         for(size_t i = 0; i < count; ++i) computeOne(i);
     }
 
-    std::vector<std::vector<PointT>> fused;  // The dense per-stream buffers stay untouched, so they are reused next frame
+    std::vector<std::vector<PointT>> fused;
     if(fusing) {
         std::vector<fusion::View> views;
         std::vector<const std::vector<PointT>*> grids;
@@ -1316,7 +1320,7 @@ void PointCloud::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        const bool organized = latestConfig->getOrganized() && !(fusionMode != Fusion::NONE && multiStream);  // Fused output is unorganized
+        const bool organized = latestConfig->getOrganized() && (fusionMode == Fusion::NONE || !multiStream);
 
         const uint32_t latestEepromId = readEepromId();
         if(latestEepromId > currentEepromId) {
