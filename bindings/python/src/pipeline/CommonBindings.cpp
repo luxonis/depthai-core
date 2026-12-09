@@ -561,6 +561,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("configs", &CameraFeatures::configs)
         .def_readwrite("calibrationResolution", &CameraFeatures::calibrationResolution)
         .def_readwrite("hasHardwareFrameSync", &CameraFeatures::hasHardwareFrameSync)
+        .def_readwrite("hasTemperatureReadout", &CameraFeatures::hasTemperatureReadout)
         .def("__repr__", [](CameraFeatures& camera) {
             std::stringstream stream;
             stream << camera;
