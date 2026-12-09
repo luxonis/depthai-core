@@ -14,7 +14,8 @@ namespace dai {
  */
 struct DeviceModelAsset {
     /**
-     * Path of the file on the device
+     * Path of the file on the device. Most models are files of the device OS, with an absolute path. A model that comes
+     * with the firmware package (for example TOF_NEURAL_FUSION_672X804) has a path relative to the folder of the firmware.
      */
     std::string path;
     /**
