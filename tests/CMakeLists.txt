@@ -1342,6 +1342,9 @@ dai_set_test_labels(video_encoder_latency_test ondevice rvc4 rvc4ffc rvc4rgb ci 
 # XLinkIn test
 dai_add_test(xlink_test src/ondevice_tests/xlink_test.cpp)
 dai_set_test_labels(xlink_test ondevice rvc2_all rvc4 rvc4rgb ci)
+# RVC2: host messages larger than the LeonOS heap, and messages that fit in no device memory
+dai_add_test(xlink_rx_memory_test src/ondevice_tests/xlink_rx_memory_test.cpp)
+dai_set_test_labels(xlink_rx_memory_test ondevice rvc2_all ci)
 
 # runtime_calibration_test test
 dai_add_test(runtime_calibration_test src/ondevice_tests/runtime_calibration_test.cpp)
@@ -1374,6 +1377,9 @@ dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)
 dai_set_test_labels(crashdump_test ondevice rvc2_all rvc4 ci noreplayci)
+# RVC2 PoE opened by name: close() after a crash and a failed reconnect
+dai_add_test(device_close_after_failed_reconnect_test src/ondevice_tests/device_close_after_failed_reconnect_test.cpp)
+dai_set_test_labels(device_close_after_failed_reconnect_test ondevice rvc2 poe ci noreplayci nousb)
 
 set(FILTER_TEST_DIR src/onhost_tests/pipeline/node)
 dai_add_test(img_detections_filter_helpers_test ${FILTER_TEST_DIR}/img_detections_filter_helpers_test.cpp)
