@@ -42,6 +42,9 @@ void runAutoCalibration() {
     autoCalibration->initialConfig->mode = dai::AutoCalibrationConfig::Mode::CONTINUOUS;
     autoCalibration->initialConfig->sleepingTime = 1;
     autoCalibration->initialConfig->maxImagesPerRecalibration = 5;
+    // The first result comes after maxIterations validations, and a validation that passes the data check but not the
+    // calibration check adds a recalibration (about 17 s). One iteration bounds this to about 20 s, five can exceed 60 s.
+    autoCalibration->initialConfig->maxIterations = 1;
     auto results = autoCalibration->output.createOutputQueue();
     pipeline.start();
     const auto deadline = std::chrono::steady_clock::now() + 60s;
