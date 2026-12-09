@@ -1,7 +1,8 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -105,6 +106,17 @@ std::shared_ptr<dai::Device> makeRvc4DeviceOrSkip() {
         SKIP("These metadata fsync tests are intended for RVC4 only");
     }
     return device;
+}
+
+void skipUnlessHardwareFrameSync(dai::Device& device) {
+    for(const auto& features : device.getConnectedCameraFeatures()) {
+        if((features.socket == dai::CameraBoardSocket::CAM_A || features.socket == dai::CameraBoardSocket::CAM_B
+            || features.socket == dai::CameraBoardSocket::CAM_C)
+           && !features.hasHardwareFrameSync) {
+            SKIP(dai::toString(features.socket) << " " << features.sensorName
+                                                << " has no hardware frame sync input, so AUTO does not put it on the fsync pulse");
+        }
+    }
 }
 
 std::map<dai::CameraBoardSocket, std::shared_ptr<dai::ImgFrame>> collectOneFramePerCamera(const std::vector<CameraRequest>& requests,
@@ -326,6 +338,7 @@ void testFsyncIntegrated(float fps) {
     // Create device
     auto device = std::make_shared<dai::Device>();
     if(device->getPlatform() == dai::Platform::RVC4) {
+        skipUnlessHardwareFrameSync(*device);
         testFsync(fps, RVC4_THRESHOLDS, device);
     } else if(device->getPlatform() == dai::Platform::RVC2) {
         testFsync(fps, RVC2_THRESHOLDS, device);
@@ -343,6 +356,7 @@ TEST_CASE("Test Fsync with different FPS values", "[fsync]") {
 
 TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
     auto device = makeRvc4DeviceOrSkip();
+    skipUnlessHardwareFrameSync(*device);
     const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::ISOLATED);
     CAPTURE(reason);
     REQUIRE(applied);
@@ -379,8 +393,104 @@ TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
     requireExpectedMetadata(frames, expectations);
 }
 
+TEST_CASE("Falling-edge sensors get the inverted fsync pulse", "[fsync][edge]") {
+    // The IMX586 starts its frame on the falling edge of the fsync pulse, the other sensors on the rising edge. The sensor
+    // XML declares the edge, CamX reports it, and the firmware inverts the STM pulse of a falling-edge sensor, so that all
+    // synced sensors start together.
+    auto device = makeRvc4DeviceOrSkip();
+    std::vector<CameraRequest> requests;
+    std::map<dai::CameraBoardSocket, bool> fallingEdge;
+    for(const auto& features : device->getConnectedCameraFeatures()) {
+        if(features.socket != dai::CameraBoardSocket::CAM_A && features.socket != dai::CameraBoardSocket::CAM_B
+           && features.socket != dai::CameraBoardSocket::CAM_C) {
+            continue;
+        }
+        if(!features.hasHardwareFrameSync) {
+            continue;
+        }
+        std::string sensorName = features.sensorName;
+        std::transform(sensorName.begin(), sensorName.end(), sensorName.begin(), [](unsigned char c) { return std::tolower(c); });
+        requests.push_back({features.socket, 30.0f, dai::CameraControl::FrameSyncMode::AUTO});
+        fallingEdge.emplace(features.socket, sensorName.find("imx586") != std::string::npos);
+    }
+    if(requests.empty()) {
+        SKIP("No sensor on CAM_A, CAM_B or CAM_C has a hardware frame sync input");
+    }
+
+    const std::string edgeLine = "FSync edge of ";
+    const std::string notReported = "not reported by CamX";
+    const std::vector<std::string> cannotInvert = {"does not support an inverted fsync pulse", "is shared by sensors that trigger on different edges"};
+    auto logs = std::make_shared<DeviceLogLines>();
+    device->setLogLevel(dai::LogLevel::INFO);  // Each Camera node with an fsync input logs the fsync edge of its sensor at INFO while the pipeline starts
+    device->addLogCallback([logs](dai::LogMessage message) { logs->add(message.payload); });
+
+    bool fsyncInUse = true;
+    bool edgeReported = true;
+    collectOneFramePerCamera(requests, {}, device->getStereoPairs(), device, [&]() {
+        if(!logs->waitForCount(edgeLine, fallingEdge.size(), std::chrono::seconds(10)) && logs->count(edgeLine) == 0) {
+            fsyncInUse = false;  // FSYNC disabled on this device (e.g. OAK4-S R1): no camera gets an fsync input
+            return;
+        }
+        for(const auto& [socket, falling] : fallingEdge) {
+            const std::string prefix = edgeLine + dai::toString(socket) + ": ";
+            CAPTURE(dai::toString(socket), falling);
+            REQUIRE(logs->count(prefix) == 1);
+            if(logs->count(prefix + notReported) != 0) {
+                edgeReported = false;
+                continue;
+            }
+            if(!falling) {
+                REQUIRE(logs->count(prefix + "rising, normal pulse") == 1);
+                continue;
+            }
+            const bool inverted = logs->count(prefix + "falling, inverted pulse") == 1;
+            const bool explainedNormal =
+                logs->count(prefix + "falling, normal pulse") == 1
+                && std::any_of(cannotInvert.begin(), cannotInvert.end(), [&](const std::string& reason) { return logs->count(reason) != 0; });
+            REQUIRE((inverted || explainedNormal));
+        }
+    });
+    if(!fsyncInUse) {
+        SKIP("No camera uses an fsync input on this device");
+    }
+    if(!edgeReported) {
+        SKIP("The OS does not report the fsync edge of its sensors (CamX without lux_sc_sensor_get_fsync_falling_edge)");
+    }
+}
+
+TEST_CASE("AUTO frame sync uses TIME_PTP for sensors without hardware frame sync", "[fsync][ptp]") {
+    auto device = makeRvc4DeviceOrSkip();
+    std::vector<CameraRequest> requests;
+    std::map<dai::CameraBoardSocket, bool> hardwareSync;
+    for(const auto& features : device->getConnectedCameraFeatures()) {
+        requests.push_back({features.socket, 30.0f, dai::CameraControl::FrameSyncMode::AUTO});
+        hardwareSync.emplace(features.socket, features.hasHardwareFrameSync);
+    }
+    if(std::all_of(hardwareSync.begin(), hardwareSync.end(), [](const auto& entry) { return entry.second; })) {
+        SKIP("Every connected sensor has a hardware frame sync input");
+    }
+
+    const std::string noPtpLine = "PTP is not enabled in the OS, so AUTO frame sync leaves it free-running";
+    auto logs = std::make_shared<DeviceLogLines>();
+    device->setLogLevel(dai::LogLevel::INFO);
+    device->addLogCallback([logs](dai::LogMessage message) { logs->add(message.payload); });
+
+    const auto frames = collectOneFramePerCamera(requests, {}, device->getStereoPairs(), device);
+    for(const auto& [socket, hasHardwareSync] : hardwareSync) {
+        const auto fsync = frames.at(socket)->getFsync();
+        CAPTURE(dai::toString(socket), hasHardwareSync, toString(fsync));
+        if(hasHardwareSync) {
+            REQUIRE(fsync == dai::ImgFrame::Fsync::INPUT);
+        } else if(fsync != dai::ImgFrame::Fsync::PTP) {
+            REQUIRE(fsync == dai::ImgFrame::Fsync::NONE);
+            REQUIRE(logs->count(noPtpLine) != 0);
+        }
+    }
+}
+
 TEST_CASE("Fsync metadata state selection", "[fsync][metadata]") {
     auto device = makeRvc4DeviceOrSkip();
+    skipUnlessHardwareFrameSync(*device);
     const auto stereoPairs = device->getStereoPairs();
 
     SECTION("A-A@30 | B-A@30 | C-A@30") {

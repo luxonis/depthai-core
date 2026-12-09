@@ -44,8 +44,8 @@ extern "C" {
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/properties/CameraProperties.hpp"
 #include "luxonis_sidechannel_data.h"
-#include "pipeline/NodeTiming.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
+#include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/CameraDiscovery.hpp"
 #include "utilities/ClockOffset.hpp"
@@ -55,6 +55,7 @@ extern "C" {
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
+#include "utilities/PtpUtils.hpp"
 #include "utilities/StereoPairs.hpp"
 
 #ifndef ALIGN_UP
@@ -919,13 +920,17 @@ void Camera::buildStage1() {
     }
     if(!mockIspEnabled) {
         DAI_CHECK_IN(sensorConfig);
-        CameraSingleton::getInstance().registerSensorConfig(properties.boardSocket,
-                                                            properties.initialControl.frameSyncMode,
-                                                            CameraSingleton::SensorConfigInfo{
-                                                                .modeIndex = (*sensorConfig).modeIndex,
-                                                                .mode = (*sensorConfig).mode,
-                                                                .fps = (*sensorConfig).fps,
-                                                            });
+        const bool autoWithoutHardwareSync =
+            properties.initialControl.frameSyncMode == dai::CameraControl::FrameSyncMode::AUTO
+            && !CameraDiscovery::getInstance().getCameraFeatures(properties.cameraName, properties.boardSocket).hasHardwareFrameSync;
+        CameraSingleton::getInstance().registerSensorConfig(
+            properties.boardSocket,
+            autoWithoutHardwareSync ? dai::CameraControl::FrameSyncMode::OFF : properties.initialControl.frameSyncMode,
+            CameraSingleton::SensorConfigInfo{
+                .modeIndex = (*sensorConfig).modeIndex,
+                .mode = (*sensorConfig).mode,
+                .fps = (*sensorConfig).fps,
+            });
     }
     camSyncType = ImgFrame::Fsync::NONE;
 
@@ -1262,7 +1267,19 @@ void Camera::buildStage2() {
             throw std::invalid_argument(fmt::format("Cannot find camera given socket: {}", (int)properties.boardSocket));
         }
 
-        if(properties.initialControl.frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP) {
+        if(properties.initialControl.frameSyncMode == dai::CameraControl::FrameSyncMode::AUTO && !features.hasHardwareFrameSync) {
+            if(dai::gate::getPtpEnabled()) {
+                logger->info("{} {} has no hardware frame sync input, AUTO frame sync uses TIME_PTP", toString(properties.boardSocket), features.sensorName);
+                camSyncType = ImgFrame::Fsync::PTP;
+            } else {
+                logger->warn(
+                    "{} {} has no hardware frame sync input and PTP is not enabled in the OS, so AUTO frame sync leaves it free-running. "
+                    "Enable PTP (PTP_ENABLE and PTP_SYNC_FRAMES in /etc/luxonis-ptp.conf) to sync it with TIME_PTP.",
+                    toString(properties.boardSocket),
+                    features.sensorName);
+                camSyncType = ImgFrame::Fsync::NONE;
+            }
+        } else if(properties.initialControl.frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP) {
             const auto requestedFsyncEnable = CameraSingleton::getInstance().isFsyncEnabled(properties.boardSocket);
             if(FsyncController::getInstance().isOk()) {
                 if(FsyncController::getInstance().supportsExternalFrameSyncMode()) {
@@ -1341,7 +1358,15 @@ void Camera::buildStage2() {
             (*sensorConfig).fps = wantedStmFps;
             logger->trace("Camera socket: {}, setting explicit fsync id: {}, fps: {}\n", static_cast<int>(properties.boardSocket), fsyncId, wantedStmFps);
 #ifndef FSYNC_DONT_WRITE
-            FsyncController::getInstance().setFps(fsyncId, wantedStmFps);
+            auto* sidechannel = LuxonisSidechannel::tryGetInstance();
+            const int fallingEdge = (sidechannel != nullptr && sidechannel->ops.sensor_get_fsync_falling_edge != nullptr)
+                                        ? sidechannel->ops.sensor_get_fsync_falling_edge(static_cast<uint32_t>(properties.boardSocket))
+                                        : -1;
+            const int fsyncPolarity = FsyncController::getInstance().setFps(fsyncId, wantedStmFps, fallingEdge == 1 ? 1 : 0);
+            logger->info("FSync edge of {}: {}, {} pulse",
+                         toString(properties.boardSocket),
+                         fallingEdge == 1 ? "falling" : (fallingEdge == 0 ? "rising" : "not reported by CamX"),
+                         fsyncPolarity == 1 ? "inverted" : "normal");
             FsyncController::getInstance().addFsyncConsumer(properties.boardSocket);
 #endif
 
