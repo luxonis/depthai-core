@@ -224,6 +224,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                             raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output type: {hierarchy.datatype}")
                     arg.link(self.inputs[name])
                 return self
+            link_args.__doc__ = node.HostNode.link_args.__doc__
             cls.link_args = link_args
 
             def __init__(self, *args):
@@ -233,6 +234,35 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                 cls.__init__ = __init__
 
         node.HostNode.__init_subclass__ = classmethod(__init_subclass__)
+
+        # Each subclass gets its own link_args from __init_subclass__. This one is on HostNode only so that
+        # the API reference and the stubs show it.
+        def link_args(self, *args: Node.Output) -> node.HostNode:
+            """
+            Link outputs to the inputs of this host node, one output for each parameter of `process`.
+
+            The outputs are in the same order as the parameters of `process` (without `self`).
+            Each output links to the input that has the name of its parameter, so that
+            `process` gets the messages of that output. If a parameter has a message type
+            annotation (for example `frame: dai.ImgFrame`), the output must be able to send
+            that type or a subtype of it. Usually you call it in `build`.
+
+            Args:
+                *args: Outputs to link, one for each parameter of `process`.
+
+            Returns:
+                This node.
+
+            Raises:
+                AssertionError: The number of outputs is not the same as the number of `process` parameters.
+                TypeError: An output cannot send the message type of its `process` parameter.
+            """
+            if type(self) is node.HostNode or not isinstance(self, node.HostNode):
+                raise TypeError("link_args needs an instance of a HostNode subclass that defines 'process'")
+            return type(self).link_args(self, *args)
+
+        node.HostNode.link_args = link_args
+        del link_args
 
         # Create a subnode as part of this user node
         def createSubnode(self, class_, *args, **kwargs):
