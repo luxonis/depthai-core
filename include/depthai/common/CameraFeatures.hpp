@@ -81,6 +81,12 @@ struct CameraFeatures {
      */
     bool hasHardwareFrameSync = true;
 
+    /**
+     * Whether the sensor reports its temperature (ImgFrame::getSensorTemperature()).
+     * Empty when the device does not report it (RVC2, or an RVC4 OS without the CamX sidechannel function).
+     */
+    std::optional<bool> hasTemperatureReadout = std::nullopt;
+
     DEPTHAI_SERIALIZE_DECL(CameraFeatures,
                            socket,
                            sensorName,
@@ -94,7 +100,8 @@ struct CameraFeatures {
                            additionalNames,
                            configs,
                            calibrationResolution,
-                           hasHardwareFrameSync);
+                           hasHardwareFrameSync,
+                           hasTemperatureReadout);
 };
 
 }  // namespace dai
@@ -115,6 +122,7 @@ inline std::ostream& operator<<(std::ostream& out, const dai::CameraFeatures& ca
     out << "hasAutofocus: " << camera.hasAutofocus << ", ";
     out << "hasAutofocusIC: " << camera.hasAutofocusIC << ", ";
     out << "hasHardwareFrameSync: " << camera.hasHardwareFrameSync << ", ";
+    out << "hasTemperatureReadout: " << (camera.hasTemperatureReadout ? (*camera.hasTemperatureReadout ? "1" : "0") : "unknown") << ", ";
     out << "name: " << camera.name << "}";
 
     return out;

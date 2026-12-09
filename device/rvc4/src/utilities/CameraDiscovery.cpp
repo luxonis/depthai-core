@@ -257,6 +257,10 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
         if(sidechannel != nullptr && sidechannel->ops.sensor_get_fsync_slave_supported != nullptr) {
             desc.camera.hasHardwareFrameSync = sidechannel->ops.sensor_get_fsync_slave_supported(static_cast<uint32_t>(desc.camera.socket)) != 0;
         }
+        if(sidechannel != nullptr && sidechannel->ops.sensor_get_temperature_supported != nullptr) {
+            const auto supported = sidechannel->ops.sensor_get_temperature_supported(static_cast<uint32_t>(desc.camera.socket));
+            if(supported >= 0) desc.camera.hasTemperatureReadout = supported != 0;
+        }
 
         dai::CameraSensorType type = dai::CameraSensorType::COLOR;
 

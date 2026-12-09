@@ -88,6 +88,7 @@ LuxonisSidechannel::LuxonisSidechannel(void* camxDlopenHandle) {
         ops.camera_brightness_set = (lux_sc_camera_brightness_set_cb_t)dlsym(camxDlopenHandle, "lux_sc_camera_brightness_set");
         ops.sensor_get_fsync_falling_edge = (lux_sc_sensor_get_fsync_falling_edge_fn)dlsym(camxDlopenHandle, "lux_sc_sensor_get_fsync_falling_edge");
         ops.sensor_get_fsync_slave_supported = (lux_sc_sensor_get_fsync_slave_supported_fn)dlsym(camxDlopenHandle, "lux_sc_sensor_get_fsync_slave_supported");
+        ops.sensor_get_temperature_supported = (lux_sc_sensor_get_temperature_supported_fn)dlsym(camxDlopenHandle, "lux_sc_sensor_get_temperature_supported");
     } else {
         sidechannelThread = std::thread(&LuxonisSidechannel::listenToLuxonisSidechannel, this);  // Not in the initializer list: thread would start too early
     }
