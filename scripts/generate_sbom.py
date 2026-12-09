@@ -125,9 +125,7 @@ VENDORED = (  # (path, name, (version file, regex), license, upstream, source-mo
      ("bindings/python/external/hedley/include/hedley/hedley.h", r"#define HEDLEY_VERSION (\d+)"),
      "CC0-1.0", "https://github.com/nemequ/hedley", "optional", "DEPTHAI_BUILD_PYTHON=ON",
      lambda cache: on(cache, "DEPTHAI_BUILD_PYTHON")),
-    ("bindings/python/external/pybind11_json", "pybind11_json",
-     ("bindings/python/external/pybind11_json/CMakeLists.txt", r"pybind11_json release ([0-9.]+)"),
-     "BSD-3-Clause", "https://github.com/pybind/pybind11_json",
+    ("bindings/python/external/pybind11_json", "pybind11_json", None, "BSD-3-Clause", "https://github.com/pybind/pybind11_json",
      "optional", "DEPTHAI_BUILD_PYTHON=ON", lambda cache: on(cache, "DEPTHAI_BUILD_PYTHON")),
 )
 
