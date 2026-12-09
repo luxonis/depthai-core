@@ -35,6 +35,17 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Get a high resolution output with full FOV on the sensor.
+     *
+     * Frames at the highest resolution are large (an 8000x6000 NV12 frame is 72 MB), so the link to the host is often slower
+     * than the sensor (on RVC4 with IMX586: approximately 1.5 frames per second on 1 Gbps Ethernet and 5 on USB 3).
+     * The host then gets only some of the sensor frames, and each frame waits on the device until the link is free: up to 3 frames
+     * wait in the device queue of the output, so a frame can be some seconds old when it arrives. The camera controls, 3A and
+     * autofocus run on each sensor frame, but the host sees the result of a control only in a later frame, and it does not see
+     * each lens position of an autofocus sweep. To get newer frames, set the device queue of the output to non-blocking with
+     * size 1 after Pipeline::build() and before Pipeline::start(): output->getXLinkBridge()->xLinkOut->input.setBlocking(false)
+     * and setMaxSize(1). To adjust the focus, you can also run autofocus on a smaller output first, then request this output and
+     * set the lens position that you found with CameraControl::setManualFocus().
+     *
      * By default the function will not use the resolutions higher than 5000x4000, as those often need a lot of resources,
      * making them hard to use in combination with other nodes.
      * @param type Type of the output (NV12, BGR, ...) - by default it's auto-selected for best performance
