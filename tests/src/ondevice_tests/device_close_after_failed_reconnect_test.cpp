@@ -1,6 +1,8 @@
 // A DeviceInfo made from a device name has no platform until the device connects. After a crash and a reconnect
 // that failed, the host restored that DeviceInfo, so close() took an RVC2 for a device with a gate (RVC4) and
 // called its gate, which an RVC2 does not have: the host crashed (null pointer) and got no crash dump.
+// With a state set as well, the host connects without a search and did not learn the platform or the device id: close()
+// skipped the crash dump of an RVC2, and with the platform alone it searched for the rebooted device without an id.
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
@@ -44,39 +46,40 @@ class ScopedEnvVar {
     std::optional<std::string> previous;
 };
 
-}  // namespace
+// Only RVC2 has no gate, and a USB device is back within the reconnect timeout, so its reconnect succeeds.
+// A PoE device stays in use for a few seconds after the previous test closed it, and needs time to boot after a crash.
+std::optional<dai::DeviceInfo> findPoeRvc2() {
+    const auto searchDeadline = std::chrono::steady_clock::now() + 30s;
+    while(std::chrono::steady_clock::now() < searchDeadline) {
+        for(const auto& info : dai::Device::getAllAvailableDevices()) {
+            if(info.platform == X_LINK_MYRIAD_X && info.protocol == X_LINK_TCP_IP) return info;
+        }
+        std::this_thread::sleep_for(1s);
+    }
+    return std::nullopt;
+}
 
-TEST_CASE("RVC2 opened by name closes after a crash and a failed reconnect") {
+void checkCloseAfterCrashAndFailedReconnect(bool withState) {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
     ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "1");  // ms: a PoE device needs seconds to reboot, so the reconnect fails
     ScopedEnvVar crashdump("DEPTHAI_CRASHDUMP", std::nullopt);        // Crash dump collection on
     ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", "30000");
 
-    // Only RVC2 has no gate, and a USB device is back within the reconnect timeout, so its reconnect succeeds.
-    // A PoE device stays in use for a few seconds after the previous test closed it.
-    std::optional<dai::DeviceInfo> poeRvc2;
-    const auto searchDeadline = std::chrono::steady_clock::now() + 30s;
-    while(!poeRvc2 && std::chrono::steady_clock::now() < searchDeadline) {
-        for(const auto& info : dai::Device::getAllAvailableDevices()) {
-            if(info.platform == X_LINK_MYRIAD_X && info.protocol == X_LINK_TCP_IP) {
-                poeRvc2 = info;
-                break;
-            }
-        }
-        if(!poeRvc2) std::this_thread::sleep_for(1s);
-    }
+    const auto poeRvc2 = findPoeRvc2();
     if(!poeRvc2) {
         SKIP("Needs an RVC2 PoE device");
     }
-    const dai::DeviceInfo byName(poeRvc2->name);
-    REQUIRE(byName.platform == X_LINK_ANY_PLATFORM);
+    dai::DeviceInfo openWith(poeRvc2->name);
+    if(withState) openWith.state = poeRvc2->state;  // With a protocol and a state, the host connects without a search
+    REQUIRE(openWith.platform == X_LINK_ANY_PLATFORM);
 
     std::mutex dumpMutex;  // Before the device: its callbacks use them
     int dumps = 0;
     std::atomic<bool> reconnected{false};
-    auto device = std::make_shared<dai::Device>(byName);
+    auto device = std::make_shared<dai::Device>(openWith);
     REQUIRE(device->getDeviceInfo().platform == X_LINK_MYRIAD_X);
+    REQUIRE(device->getDeviceInfo().getDeviceId() == poeRvc2->getDeviceId());
     device->setMaxReconnectionAttempts(1, [&](dai::DeviceBase::ReconnectionStatus status) {
         if(status == dai::DeviceBase::ReconnectionStatus::RECONNECTED) reconnected = true;
     });
@@ -110,4 +113,14 @@ TEST_CASE("RVC2 opened by name closes after a crash and a failed reconnect") {
     REQUIRE(device->isClosed());
     std::lock_guard<std::mutex> lock(dumpMutex);
     REQUIRE(dumps == 1);  // close() of an RVC2 collects the crash dump of the failed reconnect
+}
+
+}  // namespace
+
+TEST_CASE("RVC2 opened by name closes after a crash and a failed reconnect") {
+    checkCloseAfterCrashAndFailedReconnect(false);
+}
+
+TEST_CASE("RVC2 opened by name and state without a search closes after a crash and a failed reconnect") {
+    checkCloseAfterCrashAndFailedReconnect(true);
 }

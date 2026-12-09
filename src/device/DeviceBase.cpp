@@ -1171,9 +1171,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     }
 
     {
+        const DeviceInfo connectedDeviceInfo = connection->getDeviceInfo();
         std::lock_guard<std::mutex> lock(deviceInfoMtx);
         deviceInfo.state = expectedBootState;
-        deviceInfo.protocol = connection->getDeviceInfo().protocol;
+        deviceInfo.protocol = connectedDeviceInfo.protocol;
+        deviceInfo.deviceId = connectedDeviceInfo.deviceId;  // Without a search above, only the connection knows the id and the platform
+        if(connectedDeviceInfo.protocol != X_LINK_LOCAL_SHDMEM) deviceInfo.platform = connectedDeviceInfo.platform;  // XLink reports a local device as RVC2
     }
 
     pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
