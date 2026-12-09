@@ -235,8 +235,6 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
         node.HostNode.__init_subclass__ = classmethod(__init_subclass__)
 
-        # Each subclass gets its own link_args from __init_subclass__. This one is on HostNode only so that
-        # the API reference and the stubs show it.
         def link_args(self, *args: Node.Output) -> node.HostNode:
             """
             Link outputs to the inputs of this host node, one output for each parameter of `process`.
@@ -257,7 +255,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                 AssertionError: The number of outputs is not the same as the number of `process` parameters.
                 TypeError: An output cannot send the message type of its `process` parameter.
             """
-            if type(self) is node.HostNode or not isinstance(self, node.HostNode):
+            if not isinstance(self, node.HostNode) or type(self).link_args is node.HostNode.link_args:
                 raise TypeError("link_args needs an instance of a HostNode subclass that defines 'process'")
             return type(self).link_args(self, *args)
 

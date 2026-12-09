@@ -111,7 +111,6 @@ try:
 
         final_lines = []  # Else the stub of depthai.node gets all lines of the depthai stub too
 
-        # stubgen writes Python functions of a pybind11 class as `ClassVar[Callable]`, so write link_args by hand
         link_args_doc = ''
         if includeDocstrings:
             link_args_doc = subprocess.check_output(
@@ -119,7 +118,7 @@ try:
                 cwd=stubgen_root, env=env, text=True).strip()
         for line in final_stubs.split('\n'):
             if line.strip() == 'link_args: ClassVar[Callable] = ...':
-                continue
+                continue  # stubgen writes a Python function of a pybind11 class as ClassVar; the def below replaces it
             final_lines.append(line)
             if "class HostNode(ThreadedHostNode):" in line:
                 if link_args_doc:
