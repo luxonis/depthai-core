@@ -51,10 +51,12 @@
 
 #include "camera/CameraSingleton.hpp"
 #include "camera/HalUtil.hpp"
-#include "camera/LuxonisSidechannel.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "eeprom.h"
+#include "pipeline/PipelineBuilder.hpp"
 #include "utilities/ClockOffset.hpp"
 #include "utilities/DeviceTreeDiscovery.hpp"
+#include "utilities/OSUtils.hpp"
 
 namespace dai {
 namespace gate {
@@ -76,9 +78,6 @@ constexpr unsigned kV4lMajor = 81;
 constexpr unsigned kVideoMinor = 200;
 constexpr unsigned kSensorI2cAddress = 0x10;  // the SDK finds its media device by the sensor entity "sefpa <bus>-0010"
 constexpr uint32_t kPitchAlignment = 16;      // bytesperline alignment of the RP1 CFE capture node
-constexpr unsigned kFlashPassthroughWidth = 324;
-constexpr uint32_t kFlashWireWidth = 2 * kFlashPassthroughWidth;
-constexpr uint32_t kFlashCaptureHeight = 492;
 constexpr int kFlashBuffers = 4;
 constexpr auto kFlashWarmup = std::chrono::milliseconds(500);  // longest wait for a new flash session's first frame
 constexpr int kFlashReadAttempts = 4;                          // SDK reads of a table over MIPI before it uses I2C
@@ -703,6 +702,11 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
         }
         self->pool->returnBuffer(&b);
     }
+}
+
+std::string i2cDeviceOf(uint32_t csi) {  // the I2C adapter of the port's CCI master
+    const auto bus = DeviceTreeDiscovery::i2cBusForCsi(csi);
+    return bus ? "/dev/i2c-" + std::to_string(*bus) : std::string();
 }
 
 std::vector<MediaEntity> makeMediaGraph(const std::string& i2cDevice) {
@@ -1589,16 +1593,6 @@ void onEvent(void* camera, int event, int status, void* user) {
     SEEK_LOG(info, "Seek Eagle: SDK capture session started (formats {:#x})", kFormats);
 }
 
-int findCsiPhy(int daiSocket) {
-    auto* sidechannel = LuxonisSidechannel::tryGetInstance();
-    const auto socketForCsi = sidechannel != nullptr ? sidechannel->ops.camera_socket_for_csi_get : nullptr;
-    for(int csi = 0; socketForCsi != nullptr && csi < LUX_SC_MAX_CAMERA_SOCKETS; ++csi) {
-        const auto result = static_cast<lux_sc_camera_socket_for_csi_get_ret_t>(socketForCsi(csi));
-        if(result.found && static_cast<int>(result.depthai_socket) == daiSocket) return csi;
-    }
-    return -1;
-}
-
 template <int I, auto Hook>
 struct AsEagleHook;
 template <int I, typename R, typename... A, R (*Hook)(A...)>
@@ -1695,11 +1689,12 @@ bool load() {
     };
     std::error_code ec;
     const auto dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / kPackageSubdir;
-    s.csiPhy = findCsiPhy(s.socket);
-    if(s.csiPhy < 0) return failed(fmt::format("socket {} is not in the camera configuration", s.socket));
-    const auto node = DeviceTreeDiscovery::sensorNode(static_cast<uint32_t>(s.csiPhy));
+    const auto csi = DeviceTreeDiscovery::csiForSocket(static_cast<CameraBoardSocket>(s.socket));
+    if(!csi) return failed(fmt::format("socket {} is not in the camera configuration", s.socket));
+    s.csiPhy = static_cast<int>(*csi);
+    const auto node = DeviceTreeDiscovery::sensorNode(*csi);
     if(node.empty()) return failed(fmt::format("no sensor node for CSI {} in the device tree", s.csiPhy));
-    s.i2cDevice = DeviceTreeDiscovery::i2cDevice(node);
+    s.i2cDevice = i2cDeviceOf(*csi);
     if(s.i2cDevice.empty()) return failed(fmt::format("no I2C adapter for the CCI master of {}", node.string()));
     const auto reset = DeviceTreeDiscovery::resetGpio(node);
     if(!reset) return failed(fmt::format("no reset line for CSI {} in the device tree", s.csiPhy));
@@ -1823,9 +1818,8 @@ std::vector<int> eagleSlots() {
     const auto defs = file.value("$defs", nlohmann::json::object());
     auto config = file;
     if(!custom) {
-        std::ifstream m(kDeviceTreeModel);
-        std::string model, device;
-        std::getline(m, model, '\0');
+        const auto model = readDeviceTreeString(kDeviceTreeModel).value_or("");
+        std::string device;
         for(const auto& entry : file.at("devices").items()) {
             if(model.find(entry.key()) != std::string::npos && entry.key().size() > device.size()) device = entry.key();
         }
@@ -1919,15 +1913,6 @@ struct Rail {
     }
 };
 
-std::optional<uint16_t> readModelId(int fd) {
-    uint8_t reg[2] = {static_cast<uint8_t>(kModelIdReg >> 8), static_cast<uint8_t>(kModelIdReg & 0xFF)};
-    uint8_t value[2] = {};
-    i2c_msg msgs[2] = {{static_cast<__u16>(kSensorI2cAddress), 0, sizeof reg, reg}, {static_cast<__u16>(kSensorI2cAddress), I2C_M_RD, sizeof value, value}};
-    i2c_rdwr_ioctl_data data{msgs, 2};
-    if(ioctl(fd, I2C_RDWR, &data) != 2) return std::nullopt;
-    return static_cast<uint16_t>(value[0] << 8 | value[1]);
-}
-
 template <typename... Args>
 void supplyLog(fmt::format_string<Args...> format, Args&&... args) {
     std::printf("Seek Eagle: %s\n", fmt::format(format, std::forward<Args>(args)...).c_str());
@@ -1959,7 +1944,7 @@ bool prepareSlot(int csi) {
         supplyLog("CSI {}: VIN ({}) already at {} mV{}", csi, ioName, vin.microvolts() / 1000, kept ? "" : ", but it could not be held");
         return true;
     }
-    const auto i2cDevice = DeviceTreeDiscovery::i2cDevice(node);
+    const auto i2cDevice = i2cDeviceOf(static_cast<uint32_t>(csi));
     const auto& [resetChip, resetLine] = *resetGpio;
     gpiod_chip* chip = gpiod_chip_open_by_label(resetChip.c_str());
     gpiod_line* reset = chip != nullptr ? gpiod_chip_get_line(chip, resetLine) : nullptr;
@@ -1978,10 +1963,11 @@ bool prepareSlot(int csi) {
         const auto t0 = std::chrono::steady_clock::now();
         int n = 0;
         do {
-            const auto value = readModelId(i2c);
-            const int err = errno;
+            uint8_t bytes[2] = {};
+            const auto error = i2c_eeprom_read(i2c, kSensorI2cAddress, bytes, sizeof bytes, kModelIdReg);
+            const auto value = error.empty() ? std::optional<uint16_t>(bytes[0] << 8 | bytes[1]) : std::nullopt;
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-            if(n++ == 0 || value != id) reads += fmt::format(" {:.1f} ms: {}", ms, value ? fmt::format("{:#06x}", *value) : std::string(strerror(err)));
+            if(n++ == 0 || value != id) reads += fmt::format(" {:.1f} ms: {}", ms, value ? fmt::format("{:#06x}", *value) : error);
             id = value;
             if(id == kEagleModelId) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));

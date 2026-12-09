@@ -2,6 +2,7 @@
 
 #include <luxonis_sidechannel_data.h>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -166,18 +168,119 @@ std::filesystem::path DeviceTreeDiscovery::sensorNode(uint32_t csi) {
     return {};
 }
 
-std::string DeviceTreeDiscovery::i2cDevice(const std::filesystem::path& sensorNode) {
-    const auto cci = readCell(sensorNode.parent_path() / "cell-index");
-    const auto master = readCell(sensorNode / "cci-master");
-    if(!cci || !master) return {};
-    const std::string adapter = "cam-cci" + std::to_string(*cci) + "-m" + std::to_string(*master);
-    std::error_code ec;
-    for(const auto& e : std::filesystem::directory_iterator("/sys/bus/i2c/devices", ec)) {
-        std::ifstream f(e.path() / "name");
-        std::string name;
-        if(std::getline(f, name) && name == adapter) return "/dev/" + e.path().filename().string();
+std::optional<uint32_t> DeviceTreeDiscovery::csiForSocket(CameraBoardSocket socket) {
+    auto* sidechannel = LuxonisSidechannel::tryGetInstance();
+    const auto socketForCsi = sidechannel != nullptr ? sidechannel->ops.camera_socket_for_csi_get : nullptr;
+    if(socketForCsi == nullptr) return std::nullopt;
+    for(const auto& cam : cameraNodes()) {
+        const auto result = static_cast<lux_sc_camera_socket_for_csi_get_ret_t>(socketForCsi(cam.csi));
+        if(result.found && static_cast<CameraBoardSocket>(result.depthai_socket) == socket) return cam.csi;
     }
-    return {};
+    return std::nullopt;
+}
+
+namespace {
+
+std::optional<std::pair<int, std::string>> parseCciNode(const std::string& cciNodeName) {
+    constexpr std::string_view prefix = "qcom,cci";
+    const auto prefixPos = cciNodeName.find(prefix);
+    const auto atPos = cciNodeName.find('@');
+    if(prefixPos == std::string::npos || atPos == std::string::npos || atPos <= prefixPos + prefix.size()) {
+        return std::nullopt;
+    }
+
+    try {
+        const int cciIndex = std::stoi(cciNodeName.substr(prefixPos + prefix.size(), atPos - (prefixPos + prefix.size())));
+        return std::pair<int, std::string>{cciIndex, cciNodeName.substr(atPos + 1)};
+    } catch(const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::vector<int> getI2cBusesForCci(const std::filesystem::path& cciSysPath) {
+    std::vector<int> buses;
+    if(!std::filesystem::exists(cciSysPath)) {
+        return buses;
+    }
+
+    for(const auto& entry : std::filesystem::directory_iterator(cciSysPath)) {
+        if(!entry.is_directory()) {
+            continue;
+        }
+        const auto name = entry.path().filename().string();
+        constexpr std::string_view prefix = "i2c-";
+        if(name.rfind(prefix.data(), 0) != 0) {
+            continue;
+        }
+        try {
+            buses.push_back(std::stoi(name.substr(prefix.size())));
+        } catch(const std::exception&) {
+        }
+    }
+
+    std::sort(buses.begin(), buses.end());
+    return buses;
+}
+
+}  // namespace
+
+std::map<uint32_t, int> DeviceTreeDiscovery::i2cBusesForCsis() {
+    namespace fs = std::filesystem;
+
+    std::map<uint32_t, int> busesForCsis;
+    const fs::path dtSoc = fs::path(kDeviceTree) / "soc";
+    if(!fs::exists(dtSoc)) {
+        return busesForCsis;
+    }
+
+    for(const auto& cciEntry : fs::directory_iterator(dtSoc)) {
+        if(!cciEntry.is_directory()) {
+            continue;
+        }
+        const auto parsedCci = parseCciNode(cciEntry.path().filename().string());
+        if(!parsedCci.has_value()) {
+            continue;
+        }
+
+        const auto& [cciIndex, addr] = *parsedCci;
+        const fs::path cciSys = fs::path("/sys/devices/platform/soc") / (addr + ".qcom,cci" + std::to_string(cciIndex));
+        const auto buses = getI2cBusesForCci(cciSys);
+        if(buses.empty()) {
+            continue;
+        }
+
+        for(const auto& sensorEntry : fs::directory_iterator(cciEntry.path())) {
+            if(!sensorEntry.is_directory()) {
+                continue;
+            }
+            const auto sensorName = sensorEntry.path().filename().string();
+            if(sensorName.rfind("qcom,cam-sensor", 0) != 0) {
+                continue;
+            }
+
+            const auto csiIndex = readCell(sensorEntry.path() / "csiphy-sd-index");
+            const auto masterIndex = readCell(sensorEntry.path() / "cci-master");
+            if(!csiIndex.has_value() || !masterIndex.has_value()) {
+                continue;
+            }
+            if(*masterIndex >= buses.size()) {
+                DAI_WARN("CSI{} uses CCI master {} but only found buses {}", *csiIndex, *masterIndex, buses.size());
+                continue;
+            }
+            busesForCsis.emplace(*csiIndex, buses[*masterIndex]);
+        }
+    }
+
+    return busesForCsis;
+}
+
+std::optional<int> DeviceTreeDiscovery::i2cBusForCsi(uint32_t csi) {
+    const auto busesForCsis = i2cBusesForCsis();
+    const auto entry = busesForCsis.find(csi);
+    if(entry == busesForCsis.end()) {
+        return std::nullopt;
+    }
+    return entry->second;
 }
 
 std::optional<std::pair<std::string, unsigned>> DeviceTreeDiscovery::resetGpio(const std::filesystem::path& sensorNode) {

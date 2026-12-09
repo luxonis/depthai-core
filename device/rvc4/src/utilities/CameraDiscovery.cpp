@@ -287,7 +287,9 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
         };
         std::vector<ModeKey> modeSeen;
         const bool eagle = isThermalSensor(desc.camera);
-        const auto eagleFlashMode = [eagle](const cam_config_t& c) { return eagle && c.width == 648 && c.height == 492; };
+        const auto eagleFlashMode = [eagle](const cam_config_t& c) {
+            return eagle && c.width == seek_eagle::kFlashWireWidth && c.height == seek_eagle::kFlashCaptureHeight;
+        };
         for(const auto& config : camera.configs) {
             if(!eagle || eagleFlashMode(config)) continue;
             desc.camera.width = config.width;

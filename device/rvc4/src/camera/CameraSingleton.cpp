@@ -31,6 +31,7 @@
 #include "SeekEagle.hpp"
 #include "eeprom.h"
 #include "utilities/CbaSensorDriver.hpp"
+#include "utilities/DeviceTreeDiscovery.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -50,9 +51,6 @@ extern dai::EepromData getCalibration();
 namespace {
 
 constexpr float FSYNC_FPS_TOLERANCE = 0.05f;
-constexpr std::string_view DT_SOC_PATH = "/sys/firmware/devicetree/base/soc";
-constexpr std::string_view DT_ALIASES_PATH = "/sys/firmware/devicetree/base/aliases";
-constexpr std::string_view SYS_SOC_PATH = "/sys/devices/platform/soc";
 
 bool fpsClose(float lhs, float rhs) {
     return std::fabs(lhs - rhs) <= FSYNC_FPS_TOLERANCE;
@@ -66,185 +64,12 @@ bool isStereoPair(const std::vector<dai::StereoPair>& stereoPairs, dai::CameraBo
            != stereoPairs.end();
 }
 
-std::optional<uint32_t> readBe32(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if(!input.is_open()) {
-        return std::nullopt;
-    }
-
-    std::uint8_t bytes[4] = {};
-    input.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
-    if(input.gcount() != static_cast<std::streamsize>(sizeof(bytes))) {
-        return std::nullopt;
-    }
-
-    return (static_cast<uint32_t>(bytes[0]) << 24) | (static_cast<uint32_t>(bytes[1]) << 16) | (static_cast<uint32_t>(bytes[2]) << 8)
-           | static_cast<uint32_t>(bytes[3]);
-}
-
-std::optional<std::string> readDtString(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if(!input.is_open()) {
-        return std::nullopt;
-    }
-
-    std::stringstream buffer;
-    buffer << input.rdbuf();
-    return std::string(buffer.str().c_str());
-}
-
-std::optional<std::pair<int, std::string>> parseCciNode(const std::string& cciNodeName) {
-    constexpr std::string_view prefix = "qcom,cci";
-    const auto prefixPos = cciNodeName.find(prefix);
-    const auto atPos = cciNodeName.find('@');
-    if(prefixPos == std::string::npos || atPos == std::string::npos || atPos <= prefixPos + prefix.size()) {
-        return std::nullopt;
-    }
-
-    try {
-        const int cciIndex = std::stoi(cciNodeName.substr(prefixPos + prefix.size(), atPos - (prefixPos + prefix.size())));
-        return std::pair<int, std::string>{cciIndex, cciNodeName.substr(atPos + 1)};
-    } catch(const std::exception&) {
-        return std::nullopt;
-    }
-}
-
-std::vector<int> getI2cBusesForCci(const std::filesystem::path& cciSysPath) {
-    std::vector<int> buses;
-    if(!std::filesystem::exists(cciSysPath)) {
-        return buses;
-    }
-
-    for(const auto& entry : std::filesystem::directory_iterator(cciSysPath)) {
-        if(!entry.is_directory()) {
-            continue;
-        }
-        const auto name = entry.path().filename().string();
-        constexpr std::string_view prefix = "i2c-";
-        if(name.rfind(prefix.data(), 0) != 0) {
-            continue;
-        }
-        try {
-            buses.push_back(std::stoi(name.substr(prefix.size())));
-        } catch(const std::exception&) {
-        }
-    }
-
-    std::sort(buses.begin(), buses.end());
-    return buses;
-}
-
-std::map<uint32_t, int> findI2cBusesForCsis() {
-    namespace fs = std::filesystem;
-
-    std::map<uint32_t, int> busesForCsis;
-    const fs::path dtSoc(DT_SOC_PATH);
-    if(!fs::exists(dtSoc)) {
-        return busesForCsis;
-    }
-
-    for(const auto& cciEntry : fs::directory_iterator(dtSoc)) {
-        if(!cciEntry.is_directory()) {
-            continue;
-        }
-        const auto parsedCci = parseCciNode(cciEntry.path().filename().string());
-        if(!parsedCci.has_value()) {
-            continue;
-        }
-
-        const auto& [cciIndex, addr] = *parsedCci;
-        const fs::path cciSys = fs::path(SYS_SOC_PATH) / (addr + ".qcom,cci" + std::to_string(cciIndex));
-        const auto buses = getI2cBusesForCci(cciSys);
-        if(buses.empty()) {
-            continue;
-        }
-
-        for(const auto& sensorEntry : fs::directory_iterator(cciEntry.path())) {
-            if(!sensorEntry.is_directory()) {
-                continue;
-            }
-            const auto sensorName = sensorEntry.path().filename().string();
-            if(sensorName.rfind("qcom,cam-sensor", 0) != 0) {
-                continue;
-            }
-
-            const auto csiIndex = readBe32(sensorEntry.path() / "csiphy-sd-index");
-            const auto masterIndex = readBe32(sensorEntry.path() / "cci-master");
-            if(!csiIndex.has_value() || !masterIndex.has_value()) {
-                continue;
-            }
-            if(*masterIndex >= buses.size()) {
-                DAI_WARN("CSI{} uses CCI master {} but only found buses {}", *csiIndex, *masterIndex, buses.size());
-                continue;
-            }
-            busesForCsis.emplace(*csiIndex, buses[*masterIndex]);
-        }
-    }
-
-    return busesForCsis;
-}
-
 std::map<int, std::vector<uint32_t>> findCsisPerI2cBus() {  // Includes ports without a camera; same-address EEPROMs on a shared bus can't be told apart
     std::map<int, std::vector<uint32_t>> csisPerBus;
-    for(const auto& [csi, bus] : findI2cBusesForCsis()) {
+    for(const auto& [csi, bus] : dai::DeviceTreeDiscovery::i2cBusesForCsis()) {
         csisPerBus[bus].push_back(csi);
     }
     return csisPerBus;
-}
-
-std::optional<int> findI2cBusForCsi(uint32_t targetCsi) {
-    const auto busesForCsis = findI2cBusesForCsis();
-    const auto entry = busesForCsis.find(targetCsi);
-    if(entry == busesForCsis.end()) {
-        return std::nullopt;
-    }
-    return entry->second;
-}
-
-std::optional<uint32_t> findCsiForSocket(dai::CameraBoardSocket socket) {
-    namespace fs = std::filesystem;
-
-    const fs::path aliases(DT_ALIASES_PATH);
-    if(!fs::exists(aliases)) {
-        return std::nullopt;
-    }
-
-    auto* sidechannel = LuxonisSidechannel::tryGetInstance();
-    if(sidechannel == nullptr) {
-        return std::nullopt;
-    }
-
-    auto cb = sidechannel->ops.camera_socket_for_csi_get;
-    if(cb == nullptr) {
-        return std::nullopt;
-    }
-
-    for(const auto& aliasEntry : fs::directory_iterator(aliases)) {
-        if(!aliasEntry.is_regular_file()) {
-            continue;
-        }
-        const auto filename = aliasEntry.path().filename().string();
-        if(filename.rfind("cam_", 0) != 0) {
-            continue;
-        }
-
-        const auto aliasTarget = readDtString(aliasEntry.path());
-        if(!aliasTarget.has_value()) {
-            continue;
-        }
-
-        const auto csiIndex = readBe32(fs::path("/sys/firmware/devicetree/base" + *aliasTarget) / "csiphy-sd-index");
-        if(!csiIndex.has_value()) {
-            continue;
-        }
-
-        const auto result = static_cast<lux_sc_camera_socket_for_csi_get_ret_t>(cb(*csiIndex));
-        if(result.found && static_cast<dai::CameraBoardSocket>(result.depthai_socket) == socket) {
-            return csiIndex;
-        }
-    }
-
-    return std::nullopt;
 }
 
 std::string cameraSocketNames(const std::vector<uint32_t>& csis) {
@@ -348,7 +173,7 @@ std::optional<CbaSensorSelection> selectSensorDriverFromCbaEeprom(uint32_t csi, 
 }
 
 std::string selectSensorDriversFromCbaEeproms() {
-    const auto busesForCsis = findI2cBusesForCsis();
+    const auto busesForCsis = dai::DeviceTreeDiscovery::i2cBusesForCsis();
     std::string value;
     for(const auto& [csi, bus] : busesForCsis) {
         const auto selection = selectSensorDriverFromCbaEeprom(csi, bus, busesForCsis);
@@ -646,7 +471,7 @@ void CameraSingleton::checkCcmEepromBuses() {
 }
 
 int CameraSingleton::getCcmEepromBus(dai::CameraBoardSocket socket) {
-    const auto csi = findCsiForSocket(socket);
+    const auto csi = dai::DeviceTreeDiscovery::csiForSocket(socket);
     if(csi.has_value()) {
         for(const auto& [bus, csis] : findCsisPerI2cBus()) {
             if(std::find(csis.begin(), csis.end(), *csi) == csis.end()) {
@@ -655,7 +480,7 @@ int CameraSingleton::getCcmEepromBus(dai::CameraBoardSocket socket) {
             if(csis.size() > 1) {
                 std::vector<uint32_t> activeCsis;  // On a shared bus, 0x50 is the EEPROM of the powered modules, i.e. the active cameras
                 for(const auto active : getActiveCameras()) {
-                    const auto activeCsi = findCsiForSocket(active);
+                    const auto activeCsi = dai::DeviceTreeDiscovery::csiForSocket(active);
                     if(activeCsi.has_value() && std::find(csis.begin(), csis.end(), *activeCsi) != csis.end()) {
                         activeCsis.push_back(*activeCsi);
                     }
@@ -724,12 +549,12 @@ void CameraSingleton::probeCbaEeproms() {
 
     std::map<int, std::optional<uint16_t>> addressByBus;
     for(const auto socket : socketsToProbe) {
-        const auto csiIndex = findCsiForSocket(socket);
+        const auto csiIndex = dai::DeviceTreeDiscovery::csiForSocket(socket);
         if(!csiIndex.has_value()) {
             continue;
         }
 
-        const auto bus = findI2cBusForCsi(*csiIndex);
+        const auto bus = dai::DeviceTreeDiscovery::i2cBusForCsi(*csiIndex);
         if(!bus.has_value()) {
             DAI_LOG("Skipping optional CBA EEPROM probing for socket {}: couldn't determine I2C bus for CSI{}", dai::toString(socket), *csiIndex);
             continue;

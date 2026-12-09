@@ -821,7 +821,7 @@ void Camera::buildStage1() {
     logger->debug("Camera: mock isp enabled {}", mockIspEnabled);
     if(!mockIspEnabled) {
         const auto features = CameraDiscovery::getInstance().getCameraFeatures(properties.cameraName, properties.boardSocket);
-        if(std::find(features.supportedTypes.begin(), features.supportedTypes.end(), dai::CameraSensorType::THERMAL) != features.supportedTypes.end()) {
+        if(isThermalSensor(features)) {
             throw std::invalid_argument(fmt::format("The camera on socket {} is a thermal camera, use the Thermal node", dai::toString(properties.boardSocket)));
         }
     }
