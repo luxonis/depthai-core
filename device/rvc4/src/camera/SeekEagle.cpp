@@ -2140,7 +2140,7 @@ void prepareSupplies() {
     for(const int csi : slots) {
         if(!prepareSlot(csi)) fixed += fmt::format(" {}", csi);
     }
-    if(!fixed.empty()) supplyLog(spdlog::level::warn, "CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
+    if(!fixed.empty()) supplyLog(spdlog::level::info, "CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
 }
 
 void shutdown() {
