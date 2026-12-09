@@ -277,6 +277,8 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
     auto rightCamera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
     auto neuralDepth = pipeline.create<dai::node::NeuralDepth>();
     neuralDepth->build(*leftCamera->requestFullResolutionOutput(), *rightCamera->requestFullResolutionOutput(), kModel);
+    neuralDepth->initialConfig->setConfidenceThreshold(0);
+    neuralDepth->initialConfig->setEdgeThreshold(255);
     auto depthQueue = neuralDepth->depth.createOutputQueue(4, false);
     auto disparityQueue = neuralDepth->disparity.createOutputQueue(4, false);
     auto configQueue = neuralDepth->inputConfig.createInputQueue();
@@ -303,7 +305,7 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
                 const auto depthValue = depthMat.ptr<uint16_t>()[px];
                 const auto disparityValue = disparityMat.ptr<uint16_t>()[px];
                 if(disparityValue >= 32 && depthValue > 0 && depthValue < 60000) {
-                    multipliers.push_back(static_cast<double>(depthValue) * disparityValue / 16.0);
+                    multipliers.push_back((depthValue + 0.5) * disparityValue / 16.0);
                 }
             }
             if(multipliers.size() > matchesBefore) {

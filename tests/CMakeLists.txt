@@ -632,6 +632,14 @@ dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
 
+# XLINK_LEVEL parsing test: it reads XLink's log level, which a shared libdepthai-core exports only when it keeps
+# the symbols of its static libraries (not on Windows, not with DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
+if(NOT (BUILD_SHARED_LIBS AND (WIN32 OR DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)))
+    dai_add_test(xlink_level_test src/onhost_tests/utility/xlink_level_test.cpp)
+    dai_set_test_labels(xlink_level_test onhost ci)
+    set_property(TEST xlink_level_test APPEND PROPERTY ENVIRONMENT "XLINK_LEVEL=INFO")
+endif()
+
 ## Dummy filesystem lock process for `platform_test`
 add_executable(fslock_dummy src/onhost_tests/utility/fslock_dummy.cpp)
 add_default_flags(fslock_dummy LEAN)
@@ -654,6 +662,13 @@ endif()
 # Telemetry fork safety test
 dai_add_test(telemetry_fork_test src/onhost_tests/utility/telemetry_fork_test.cpp)
 dai_set_test_labels(telemetry_fork_test onhost ci nowindows)
+if(NOT WIN32)
+    dai_add_test(fork_child_test src/onhost_tests/utility/fork_child_test.cpp)
+    dai_set_test_labels(fork_child_test onhost ci nowindows)
+    dai_add_test(fork_device_test src/ondevice_tests/fork_device_test.cpp)
+    # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
+    dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
+endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     add_executable(telemetry_exit_test_child src/onhost_tests/utility/telemetry_exit_test_child.cpp)
@@ -669,6 +684,9 @@ dai_add_test(archive_util_test src/onhost_tests/utility/archive_util_test.cpp)
 target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
 dai_set_test_labels(archive_util_test onhost ci)
+
+dai_add_test(imu_failure_telemetry_test src/onhost_tests/utility/imu_failure_telemetry_test.cpp)
+dai_set_test_labels(imu_failure_telemetry_test onhost ci)
 
 # Circular buffer test
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
@@ -700,6 +718,10 @@ dai_set_test_labels(imgdetections_test onhost ci)
 #ImgFrame tests
 dai_add_test(imgframe_test src/onhost_tests/pipeline/datatype/imgframe_test.cpp)
 dai_set_test_labels(imgframe_test onhost ci)
+
+# EncodedFrame tests
+dai_add_test(encoded_frame_type_test src/onhost_tests/pipeline/datatype/encoded_frame_type_test.cpp)
+dai_set_test_labels(encoded_frame_type_test onhost ci)
 
 # ToF configuration transport tests
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
@@ -918,6 +940,14 @@ dai_set_test_labels(device_usbspeed_test_17 ondevice rvc2 usb ci)
 
 dai_add_test(device_usbspeed_test_20 src/ondevice_tests/device_usbspeed_test.cpp CXX_STANDARD 20)
 dai_set_test_labels(device_usbspeed_test_20 ondevice rvc2 usb ci)
+
+# DeviceBootloader user bootloader check (read-only)
+dai_add_test(bootloader_user_test src/ondevice_tests/bootloader_user_test.cpp)
+dai_set_test_labels(bootloader_user_test ondevice rvc2 usb ci)
+
+# Device ID test
+dai_add_test(device_id_test src/ondevice_tests/device_id_test.cpp)
+dai_set_test_labels(device_id_test ondevice rvc2_all rvc4 ci)
 
 # Device Properties test
 dai_add_test(device_properties_test src/ondevice_tests/device_properties_test.cpp)
@@ -1148,6 +1178,8 @@ dai_set_test_labels(bridge_large_messages ondevice rvc4 rvc4ffc rvc4rgb ci)
 dai_add_test(image_align_node_test src/ondevice_tests/image_align_node_test.cpp)
 target_include_directories(image_align_node_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 dai_set_test_labels(image_align_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
+dai_add_test(image_align_rvc4_test src/ondevice_tests/image_align_rvc4_test.cpp)
+dai_set_test_labels(image_align_rvc4_test ondevice rvc4 ci)
 # Serialization and depth-helper cases need no OpenCV; host pipeline runs and the fused CPU helpers do.
 set(image_align_host_test_filter "ImageAlign axial depth*,ImageAlign backend preferences*")
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
@@ -1160,6 +1192,8 @@ set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRON
 # MDK hardware warp regression tests (camera-independent synthetic frames)
 dai_add_test(warp_node_test src/ondevice_tests/warp_node_test.cpp)
 dai_set_test_labels(warp_node_test ondevice rvc2_all ci noreplayci)
+dai_add_test(warp_node_interpolation_test src/ondevice_tests/warp_node_interpolation_test.cpp)
+dai_set_test_labels(warp_node_interpolation_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # Align test
 dai_add_test(align_node_test src/ondevice_tests/align_node_test.cpp)
@@ -1196,6 +1230,11 @@ dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_manip_regression_test src/onhost_tests/image_manip_regression_test.cpp)
+    dai_set_test_labels(image_manip_regression_test onhost ci)
+endif()
+
 # ImageManip test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
@@ -1222,6 +1261,9 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)
+dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
+set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
 
 # ObjectTracker tests
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
@@ -1364,3 +1406,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     dai_add_test(poe_link_reset_test src/ondevice_tests/poe_link_reset_test.cpp)
     dai_set_test_labels(poe_link_reset_test ondevice rvc2 poe rvc4 rvc4ffc ci noreplayci nousb)
 endif()
+
+# Device OS version cache: the reconnect case drops the link
+dai_add_test(device_os_version_test src/ondevice_tests/device_os_version_test.cpp)
+dai_set_test_labels(device_os_version_test ondevice rvc2_all rvc4 ci noreplayci)

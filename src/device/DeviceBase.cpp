@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -52,6 +53,7 @@
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
+#include "utility/ImuFailureTelemetry.hpp"
 #include "utility/Initialization.hpp"
 #include "utility/LogCollection.hpp"
 #include "utility/Logging.hpp"
@@ -382,10 +384,45 @@ class DeviceBase::Impl {
 
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
+    nlohmann::json activeTelemetryImuNode = nlohmann::json::object();
+    std::set<std::string> sentImuFailures;  // One event per failure type: a failing driver can log in a loop
+
+    void reportImuFailure(const DeviceBase& device, const std::string& nodeIdName, const std::string& message) {
+        if(!utility::Telemetry::isTelemetryEnabled()) {
+            return;
+        }
+        auto imuFailure = utility::imuFailureTelemetry(nodeIdName, message);
+        if(imuFailure.is_null()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(activeTelemetryPipelineIdMtx);
+            if(!sentImuFailures.insert(imuFailure.at("error_type").get<std::string>()).second) {
+                return;
+            }
+            imuFailure.update(activeTelemetryImuNode);
+        }
+        try {
+            utility::Telemetry::getInstance().event(device, "depthai_imu_error", std::move(imuFailure));
+        } catch(const std::exception& ex) {
+            logger.debug("IMU failure telemetry exception caught: {}", ex.what());
+        }
+    }
+
+    std::mutex deviceIdMtx;
+    std::string deviceId;  // Cached: the ID cannot change while connected
+
+    mutable std::mutex osVersionMtx;
+    std::optional<std::string> osVersion;
 
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+
+    std::string getOSVersionString() const {
+        std::lock_guard<std::mutex> lock(osVersionMtx);
+        return osVersion.value_or("");
+    }
 
     void setLogLevel(LogLevel level);
     LogLevel getLogLevel();
@@ -652,7 +689,7 @@ void DeviceBase::startTelemetryLifecycle(bool reconnect) {
             {"protocol_speed", telemetryProtocolSpeed(deviceInfo.protocol, getUsbSpeed())},
             {"standalone", isLoopbackDeviceName(deviceInfo.name) || deviceInfo.protocol == X_LINK_LOCAL_SHDMEM},
         };
-        properties["device_os_version"] = getOSVersion();
+        if(auto osVersion = pimpl->getOSVersionString(); !osVersion.empty()) properties["device_os_version"] = std::move(osVersion);
         dai::utility::Telemetry::getInstance().event(*this, "depthai_device_constructor", std::move(properties));
     } catch(const std::exception& ex) {
         pimpl->logger.debug("Failed to emit device constructor telemetry: {}", ex.what());
@@ -1273,6 +1310,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
 
                         for(const auto& msg : messages) {
                             pimpl->logger.logMessage(msg);
+                            pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
                         {
@@ -1352,6 +1390,15 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                     pimpl->logger.warn("Could not determine Ethernet link speed: {}", ex.what());
                 }
             }
+            {
+                std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+            }
+            try {
+                getOSVersion();
+            } catch(const std::exception& ex) {
+                pimpl->logger.debug("Could not read device OS version: {}", ex.what());
+            }
             startTelemetryLifecycle(reconnect);
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1363,20 +1410,19 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             try {
                 const auto disableNotificationsEnv = utility::getEnvAs<std::string>("DEPTHAI_DISABLE_STARTUP_NOTIFICATIONS", "");
                 if(disableNotificationsEnv != "1" && disableNotificationsEnv != "true") {
-                    pimpl->startupNotificationsThread = std::thread([this, platform = getPlatform(), protocol = getProtocol()]() {
-                        try {
-                            if(isClosing) return;
-                            const auto osVersion = pimpl->rpcCallChecked<std::string>("getOSVersion");  // Locks closedMtx; close() holds it while joining us
-                            if(isClosing) return;
-                            const auto deviceSKU = getProductName();
-                            if(isClosing) return;
-                            utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
-                        } catch(const std::exception& ex) {
-                            if(!isClosing) {
-                                pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                    pimpl->startupNotificationsThread =
+                        std::thread([this, platform = getPlatform(), protocol = getProtocol(), osVersion = pimpl->getOSVersionString()]() {
+                            try {
+                                if(isClosing) return;
+                                const auto deviceSKU = getProductName();
+                                if(isClosing) return;
+                                utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
+                            } catch(const std::exception& ex) {
+                                if(!isClosing) {
+                                    pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                                }
                             }
-                        }
-                    });
+                        });
                 }
             } catch(const std::exception& ex) {
                 pimpl->logger.debug("Startup notification print failed: {}", ex.what());
@@ -1562,11 +1608,15 @@ void DeviceBase::notifyPipelineDeviceState(DeviceState state) {
 }
 
 std::string DeviceBase::getMxId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    return getDeviceId();
 }
 
 std::string DeviceBase::getDeviceId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    std::lock_guard<std::mutex> lock(pimpl->deviceIdMtx);
+    if(pimpl->deviceId.empty()) {
+        pimpl->deviceId = pimpl->rpcCallChecked<std::string>("getMxId");
+    }
+    return pimpl->deviceId;
 }
 
 std::string DeviceBase::getTemporaryTelemetryDeviceId() const {
@@ -1584,9 +1634,10 @@ std::optional<std::string> DeviceBase::getActiveTelemetryPipelineId() const {
     return pimpl->activeTelemetryPipelineId;
 }
 
-void DeviceBase::setActiveTelemetryPipelineId(std::string telemetryPipelineId) {
+void DeviceBase::setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode) {
     std::lock_guard<std::mutex> lock(pimpl->activeTelemetryPipelineIdMtx);
     pimpl->activeTelemetryPipelineId = std::move(telemetryPipelineId);
+    pimpl->activeTelemetryImuNode = std::move(imuNode);
 }
 
 std::vector<CameraBoardSocket> DeviceBase::getConnectedCameras() {
@@ -1761,8 +1812,11 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 }
 
 std::string DeviceBase::getOSVersion() {
-    isClosed();
-    return pimpl->rpcCallChecked<std::string>("getOSVersion");
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    if(!pimpl->osVersion) {
+        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    }
+    return *pimpl->osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {
@@ -2504,6 +2558,8 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
     if(success) {
         pimpl->rpcCallCheckedVoid("startPipeline");
     } else {
+        const auto buildErrorNodeIdName = errorMsg.substr(0, errorMsg.find(' '));
+        pimpl->reportImuFailure(*this, buildErrorNodeIdName, errorMsg);
         throw std::runtime_error("Device " + getDeviceId() + " error: " + errorMsg);
         return false;
     }
