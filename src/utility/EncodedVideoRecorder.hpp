@@ -25,8 +25,6 @@ class EncodedVideoRecorder {
     // can then be decoded without waiting for the encoder to repeat them in-band.
     void setH264ParameterSets(span<const std::uint8_t> sps, span<const std::uint8_t> pps);
     H264ParameterSets copyH264ParameterSets() const;
-    // When true, samples before the first IDR are not written. Parameter sets are still kept.
-    void setWaitForKeyframe(bool wait);
     // Reads SPS and PPS out of an Annex-B access unit. Absent sets are empty.
     // Does not open a file, so a recorder can remember them before the first segment.
     static H264ParameterSets peekH264ParameterSets(span<const std::uint8_t> data);
@@ -34,7 +32,7 @@ class EncodedVideoRecorder {
     // intra slice is not a segment start: later P slices can still reference
     // pictures from before it.
     static bool containsIdr(span<const std::uint8_t> data);
-    // False when the frame was dropped while waiting for an IDR.
+    // Writes one access unit. Throws when the sample cannot be stored.
     bool write(span<const uint8_t> data);
     void close();
 

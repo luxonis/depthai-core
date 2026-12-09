@@ -95,7 +95,7 @@ TEST_CASE("Encoded recorder reads H264 parameter sets without opening a file") {
     REQUIRE(predicted.pps.empty());
 }
 
-TEST_CASE("Encoded recorder starts a later H264 segment on a cached keyframe") {
+TEST_CASE("Encoded recorder installs cached H264 parameter sets on a later segment") {
     RecordingFile first;
     dai::utility::EncodedVideoRecorder writer;
     writer.init(first.path.string(), 64, 48, 30, false);
@@ -108,10 +108,9 @@ TEST_CASE("Encoded recorder starts a later H264 segment on a cached keyframe") {
 
     RecordingFile second;
     writer.init(second.path.string(), 64, 48, 30, false);
-    writer.setWaitForKeyframe(true);
     writer.setH264ParameterSets(sets.sps, sets.pps);
-    // A mid-GOP P slice must not become the first sample of the new file.
-    REQUIRE(writer.write(kPredicted) == false);
+    // Record drops slices until an IDR before they reach this writer. The new file
+    // starts on that IDR and still carries the parameter sets cached from the previous segment.
     REQUIRE(writer.write(kIdrOnly) == true);
     REQUIRE(writer.write(kPredicted) == true);
     const auto copied = writer.copyH264ParameterSets();

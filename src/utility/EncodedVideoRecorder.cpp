@@ -86,8 +86,6 @@ struct EncodedVideoRecorder::State {
     unsigned int height = 0;
     MP4Duration duration = 0;
     bool mjpeg = false;
-    bool waitForKeyframe = false;
-    bool sawKeyframe = false;
     bool spsInstalled = false;
     bool ppsInstalled = false;
     std::vector<uint8_t> cachedSps;
@@ -181,16 +179,8 @@ struct EncodedVideoRecorder::State {
             sample.push_back(static_cast<uint8_t>(size));
             sample.insert(sample.end(), nal->data.begin(), nal->data.end());
         }
-        if(sample.empty()) {
-            if(waitForKeyframe && !sawKeyframe) return false;
-            throw std::runtime_error("Record H264 frame contains no sample");
-        }
-        // A short segment that starts mid-GOP cannot be decoded. Hold those slices
-        // until the IDR requested for this file arrives. The first written frame is
-        // then the keyframe, so the segment's skip count stays zero.
-        if(waitForKeyframe && !sawKeyframe && !sync) return false;
+        if(sample.empty()) throw std::runtime_error("Record H264 frame contains no sample");
         writeSample(sample, sync);
-        if(sync) sawKeyframe = true;
         return true;
     }
 
@@ -286,16 +276,6 @@ bool EncodedVideoRecorder::containsIdr(span<const uint8_t> data) {
         if(nal->type == NALU::I) return true;
     }
     return false;
-}
-
-void EncodedVideoRecorder::setWaitForKeyframe(bool wait) {
-#ifdef DEPTHAI_ENABLE_MP4V2
-    if(!state) throw std::runtime_error("EncodedVideoRecorder not initialized");
-    state->waitForKeyframe = wait;
-#else
-    (void)wait;
-    throw std::runtime_error("Encoded video requires DEPTHAI_ENABLE_MP4V2=ON");
-#endif
 }
 
 bool EncodedVideoRecorder::write(span<const uint8_t> data) {
