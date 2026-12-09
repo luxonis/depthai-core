@@ -1794,7 +1794,10 @@ void ReplayVideo::run() {
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
     }
-    if(stopNow) stopPipeline();
+    if(stopNow) {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        stopPipeline();
+    }
 }
 
 ReplayMetadataOnly::ReplayMetadataOnly() = default;
@@ -2124,7 +2127,10 @@ void ReplayMetadataOnly::run() {
     if(naturalEnd && mainLoop()) {
         if(logger) logger->info("Replay finished");
     }
-    if(stopNow) stopPipeline();
+    if(stopNow) {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        stopPipeline();
+    }
 #endif
 }
 
