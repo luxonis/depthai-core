@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <cmath>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_set>
 
+#include "depthai/utility/ImageAlignDepth.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
     #include <opencv2/calib3d.hpp>
     #include <opencv2/imgproc/imgproc.hpp>
 
+    #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
     #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #endif
 
@@ -49,13 +52,26 @@ ImageAlign& ImageAlign::setNumFramesPool(int numFramesPool) {
     return *this;
 }
 
+ImageAlign& ImageAlign::setBackend(Backend backend) {
+    switch(backend) {
+        case Backend::CPU:
+        case Backend::GPU:
+        case Backend::AUTO:
+        case Backend::HW:
+            properties.backend = backend;
+            return *this;
+    }
+    throw std::invalid_argument("Unknown ImageAlign backend");
+}
+
+ImageAlign::Backend ImageAlign::getBackend() const {
+    return properties.backend;
+}
+
 void ImageAlign::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool ImageAlign::runOnHost() const {
     return runOnHostVar;
 }
@@ -70,7 +86,6 @@ namespace {
 
 cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
     cv::Mat cvMat = cv::Mat(rows, cols, type);
-    // An empty vector (e.g. no distortion coefficients) gives an empty cv::Mat with null data
     if(!orig.empty()) {
         memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
     }
@@ -110,38 +125,15 @@ std::string matToString(const cv::Mat& mat) {
     return oss.str();
 }
 
-void shiftDepthImg(const cv::Mat& input, cv::Mat& output, const std::array<int, 65536>& depthLut, bool shiftPositive) {
-    const int width = input.cols;
-    const int height = input.rows;
-    output.create(input.size(), input.type());
-
-    for(int i = 0; i < height; i++) {
-        const uint16_t* currentLine = input.ptr<uint16_t>(i);
-        uint16_t* alignedLine = output.ptr<uint16_t>(i);
-
-        memset(alignedLine, 0, width * sizeof(uint16_t));
-
-        for(int j = shiftPositive ? width - 1 : 0; j >= 0 && j < width; j += shiftPositive ? -1 : 1) {
-            const uint16_t depth = currentLine[j];
-            if(depth == 0) continue;
-            if(depthLut[depth] == 0) {
-                alignedLine[j] = depth;
-                continue;
-            }
-            const int u = j + depthLut[depth];
-            for(const int x : {u, u + (shiftPositive ? 1 : -1)}) {
-                if(x >= 0 && x < width) alignedLine[x] = depth;
-            }
-        }
-    }
-}
-
 }  // namespace
 
 void ImageAlign::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+
+    if(properties.backend == Backend::GPU) logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
+    if(properties.backend == Backend::HW) logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
 
     bool calibrationSet = false;
     std::array<std::array<float, 3>, 3> depthSourceIntrinsics;
@@ -162,7 +154,12 @@ void ImageAlign::run() {
     cv::Mat map_x_2, map_y_2;
 
     cv::Mat depthImgRectifiedFrame, shiftedOutput;
-    std::array<int, 65536> depthShiftLut{};
+    std::vector<float> depthShiftLut(detail::kDepthShiftLutSize);  // Heap: 256 KB would overflow small thread stacks
+    std::vector<float> rectifiedRayZ, alignedDepthScales;
+    float alignedDepthOffset = 0.0f;
+    std::vector<std::ptrdiff_t> rectifiedOffsets, alignedOffsets;
+    size_t cachedInputStride = 0;
+    bool depthMapsDirty = true;
 
     std::unordered_set<ImgFrame::Type> hwSupportedFrameTypes = {ImgFrame::Type::YUV420p, ImgFrame::Type::NV12, ImgFrame::Type::GRAY8, ImgFrame::Type::RAW8};
     std::unordered_set<ImgFrame::Type> supportedFrameTypes = hwSupportedFrameTypes;
@@ -178,6 +175,7 @@ void ImageAlign::run() {
 
     auto extractCalibrationData = [&](int depthWidth, int depthHeight, int alignWidth, int alignHeight) {
         if(calibrationSet) return;
+        depthMapsDirty = true;
 
         if(depthDistortionCoefficients.empty()) {
             depthDistortionCoefficients.assign(14, 0.0f);
@@ -205,8 +203,7 @@ void ImageAlign::run() {
         auto cv_targetCamMatrix = cv_M1.clone();
         const auto bounds = detail::rectifiedBounds(imageSize, cv_M1, cv_d1, cv_R1, {alignWidth, alignHeight}, cv_M2, cv_R2, logger.get());
         auto rectifiedSize = bounds.size();
-        // Chroma planes require even intermediate dimensions for NV12 and YUV420p.
-        if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
+        if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {  // Chroma planes need even intermediate dimensions
             rectifiedSize.width += rectifiedSize.width % 2;
             rectifiedSize.height += rectifiedSize.height % 2;
         }
@@ -228,19 +225,24 @@ void ImageAlign::run() {
             depthToAlignExtrinsics[i][3] = cv_newT.at<float>(i);
         }
 
-        const float shift = depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0];
-        for(size_t i = 1; i < depthShiftLut.size(); ++i) depthShiftLut[i] = static_cast<int>(std::round(shift / static_cast<float>(i)));
+        detail::fillDepthShiftLut(depthShiftLut, depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0]);
 
         cv::Mat cv_combinedExtrinsics = cv::Mat::eye(4, 4, CV_32F);
         cv_newR.copyTo(cv_combinedExtrinsics(cv::Rect(0, 0, 3, 3)));
         cv_newT.copyTo(cv_combinedExtrinsics(cv::Rect(3, 0, 1, 3)));
 
-        // Rotate the depth to the RGB frame
         cv::Mat cv_R_back = cv_R2.t();
 
         cv_meshSize = cv::Size(alignWidth, alignHeight);
 
         cv::initUndistortRectifyMap(cv_targetCamMatrix, cv_dNone, cv_R_back, cv_M2, cv_meshSize, CV_32FC1, map_x_2, map_y_2);
+
+        if(inputFrameType == ImgFrame::Type::RAW16) {
+            auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, rectifiedSize, cv_R, cv_M2, cv_T, {alignWidth, alignHeight});
+            rectifiedRayZ = std::move(tables.rectifiedRayZ);
+            alignedDepthScales = std::move(tables.alignedDepthScales);
+            alignedDepthOffset = tables.alignedDepthOffset;
+        }
 
         logger->debug("R = {}", matToString(cv_R));
         logger->debug("T = {}", matToString(cv_T));
@@ -281,7 +283,6 @@ void ImageAlign::run() {
 
     alignWidth = properties.alignWidth;
     alignHeight = properties.alignHeight;
-    // bool keepAspectRatio = properties.outKeepAspectRatio;
 
     bool initialized = false;
 
@@ -301,9 +302,7 @@ void ImageAlign::run() {
             auto blockEvent = this->inputBlockEvent();
 
             inputImg = input.get<ImgFrame>();
-            // Non-blocking, so that a lower inputAlignTo frequency doesn't stall the main input. The queue holds a single,
-            // non-blocking slot, so this always yields the most recent alignTo frame. Only the very first frame is awaited.
-            auto newInputAlignToImg = inputAlignTo.tryGet<ImgFrame>();
+            auto newInputAlignToImg = inputAlignTo.tryGet<ImgFrame>();  // Non-blocking: a slower inputAlignTo must not stall the main input
             if(newInputAlignToImg) {
                 inputAlignToImg = newInputAlignToImg;
             } else if(inputAlignToImg == nullptr) {
@@ -333,8 +332,7 @@ void ImageAlign::run() {
                 }
 
                 alignTo = static_cast<CameraBoardSocket>(inputAlignToImg->getInstanceNum());
-                // Re-derive on every (re)initialization, the alignTo frame may have changed resolution.
-                alignWidth = properties.alignWidth;
+                alignWidth = properties.alignWidth;  // Re-derived on each init: the alignTo frame may have changed resolution
                 alignHeight = properties.alignHeight;
                 if(alignWidth == 0 || alignHeight == 0) {
                     alignWidth = inputAlignToImg->getWidth();
@@ -413,6 +411,7 @@ void ImageAlign::run() {
         int currentShiftFactor = constantShiftFactor - previousShiftFactor;
 
         if(currentShiftFactor != 0) {
+            depthMapsDirty = true;
             shiftMesh(map_x_1, -currentShiftFactor);
         }
 
@@ -423,19 +422,28 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        // warp1
         const auto inputFrame = inputImg->getFrame();
 
-        if(inputFrameBpp == 1.5f) {
-            if(inputImg->getType() == ImgFrame::Type::NV12) {
-                remapNv12(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
-            } else if(inputImg->getType() == ImgFrame::Type::YUV420p) {
-                remapYuv420(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
-            } else {
-                logger->error("Unsupported frame type for NV12/YUV420 remapping: {}", (int)inputImg->getType());
+        const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
+        if(fusedDepth) {
+            if(depthMapsDirty || cachedInputStride != inputFrame.step1()) {
+                rectifiedOffsets = detail::nearestDepthOffsets(map_x_1, map_y_1, inputFrame.size(), inputFrame.step1());
+                alignedOffsets = detail::nearestDepthOffsets(map_x_2, map_y_2, map_x_1.size(), map_x_1.cols);
+                cachedInputStride = inputFrame.step1();
+                depthMapsDirty = false;
             }
         } else {
-            cv::remap(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+            if(inputFrameBpp == 1.5f) {
+                if(inputImg->getType() == ImgFrame::Type::NV12) {
+                    remapNv12(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
+                } else if(inputImg->getType() == ImgFrame::Type::YUV420p) {
+                    remapYuv420(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
+                } else {
+                    logger->error("Unsupported frame type for NV12/YUV420 remapping: {}", (int)inputImg->getType());
+                }
+            } else {
+                cv::remap(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+            }
         }
 
         if(PRINT_DEBUG) {
@@ -452,7 +460,8 @@ void ImageAlign::run() {
 
         if(inputIsDepth && staticDepthPlane == 0) {
             auto startProcessing = high_resolution_clock::now();
-            shiftDepthImg(depthImgRectifiedFrame, shiftedOutput, depthShiftLut, depthToAlignExtrinsics[0][3] > 0);
+            detail::remapAndShiftDepth(
+                inputFrame, shiftedOutput, map_x_1.size(), rectifiedOffsets, depthShiftLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ);
 
             auto stopProcessing = high_resolution_clock::now();
 
@@ -472,7 +481,6 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        // warp2
         auto alignedImg = std::make_shared<ImgFrame>();
         alignedImg->setData(std::vector<uint8_t>(static_cast<size_t>(alignWidth * alignHeight * inputFrameBpp)));
         if(PRINT_DEBUG) {
@@ -482,7 +490,6 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        // manually set metadata
         alignedImg->cam = inputImg->cam;
         alignedImg->category = inputImg->category;
         alignedImg->event = inputImg->event;
@@ -503,7 +510,9 @@ void ImageAlign::run() {
         }
 
         auto alignedImgFrame = alignedImg->getFrame();
-        if(inputFrameBpp == 1.5f) {
+        if(fusedDepth) {
+            detail::remapAndConvertDepth(warp2InputFrame, alignedImgFrame, alignedOffsets, alignedDepthScales, alignedDepthOffset);
+        } else if(inputFrameBpp == 1.5f) {
             if(alignedImg->getType() == ImgFrame::Type::NV12) {
                 remapNv12(warp2InputFrame, alignedImgFrame, map_x_2, map_y_2);
             } else if(alignedImg->getType() == ImgFrame::Type::YUV420p) {
@@ -518,6 +527,10 @@ void ImageAlign::run() {
             t2 = steady_clock::now();
             auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
             logger->warn("Align step3 took '{}' ms.", elapsed);
+        }
+
+        if(inputIsDepth && !fusedDepth) {
+            impl::imageAlignConvertDepth(alignedImgFrame.data, alignWidth, alignHeight, alignedImgFrame.step, alignedDepthScales.data(), alignedDepthOffset);
         }
 
         alignedImg->setInstanceNum((uint32_t)alignTo);

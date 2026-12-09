@@ -8,8 +8,6 @@
 #include <opencv2/imgproc.hpp>
 #include <utility>
 
-// #include "spdlog/spdlog.h"
-
 namespace dai {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
@@ -28,7 +26,6 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
 }
 
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
-    // Convert to cv::Mat. If deepCopy enabled, then copy pixel data, otherwise reference only
     cv::Mat mat;
     cv::Size size = {0, 0};
     int type = 0;
@@ -100,36 +97,25 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
             break;
     }
 
-    // Check if enough data
     long requiredSize = CV_ELEM_SIZE(type) * size.area();
 
-    // TMP TMP
-    // long actualSize = static_cast<long>(img.data.size());
     long actualSize = static_cast<long>(data->getSize());
 
     if(actualSize < requiredSize) {
         throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
                                  + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
     } else if(actualSize > requiredSize) {
-        // FIXME doesn't build on Windows (multiple definitions during link)
-        // logger::warn("ImgFrame has excess data: actual {}, expected {}", actualSize, requiredSize);
     }
     if(getWidth() <= 0 || getHeight() <= 0) {
         throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
     }
 
-    // Copy or reference to existing data
     if(deepCopy) {
-        // Create new image data
         mat.create(size, type);
 
-        // TMPTMP
-        // Copy number of bytes that are available by Mat space or by img data size
-        // std::memcpy(mat.data, img.data.data(), std::min((long)(img.data.size()), (long)(mat.dataend - mat.datastart)));
         std::memcpy(mat.data, data->getData().data(), std::min((long)(data->getSize()), (long)(mat.dataend - mat.datastart)));
         // TODO stride handling
     } else {
-        // TMP TMP
         if(fb.stride == 0) {
             mat = cv::Mat(size, type, data->getData().data());
         } else {
@@ -268,7 +254,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
     setSize(mat.cols, mat.rows);
     unsigned int size = mat.cols * mat.rows;
 
-    // Matching depths can share the input until the final copy into ImgFrame.
     auto convertInputDepth = [&](int depth) {
         if(mat.depth() == depth) return mat;
         cv::Mat converted;
@@ -412,6 +397,36 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize + uvSize);  // if NV12: V plane, if NV21: U plane
             std::vector<cv::Mat> channels = {chromaPlane1, chromaPlane2};
             cv::merge(channels, uvDest);
+            setData(std::move(dataVec));
+        } break;
+
+        case Type::YUV422i: {
+            CV_Assert(mat.cols % 2 == 0);
+            fb.stride = mat.cols * 2;
+            fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
+            if(mat.channels() == 2) {
+                CV_Assert(mat.depth() == CV_8U);
+                setFrame(mat);
+                break;
+            }
+            CV_Assert(mat.channels() == 3);
+            const cv::Mat input = convertInputDepth(CV_8U);
+            std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
+            for(int y = 0; y < input.rows; ++y) {
+                const auto* src = input.ptr<cv::Vec3b>(y);
+                uint8_t* dst = dataVec.data() + static_cast<size_t>(y) * fb.stride;
+                for(int x = 0; x < input.cols; x += 2) {
+                    int u = 0, v = 0;
+                    for(int i = 0; i < 2; ++i) {
+                        const int b = src[x + i][0], g = src[x + i][1], r = src[x + i][2];
+                        dst[2 * (x + i)] = cv::saturate_cast<uint8_t>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                        u += -38 * r - 74 * g + 112 * b;
+                        v += 112 * r - 94 * g - 18 * b;
+                    }
+                    dst[2 * x + 1] = cv::saturate_cast<uint8_t>(((u / 2 + 128) >> 8) + 128);
+                    dst[2 * x + 3] = cv::saturate_cast<uint8_t>(((v / 2 + 128) >> 8) + 128);
+                }
+            }
             setData(std::move(dataVec));
         } break;
 

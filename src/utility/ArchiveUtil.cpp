@@ -1,6 +1,8 @@
 #include "ArchiveUtil.hpp"
 
-// c std
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -201,39 +203,38 @@ void ArchiveUtil::readEntry(struct archive_entry* entry, std::vector<uint8_t>& o
     DAI_CHECK_IN(aPtr);
     out.clear();
 
-    // Read size, 16KiB
-    auto readSize = static_cast<int64_t>(16 * 1024);
-    if(archive_entry_size_is_set(entry) != 0) {
-        // if size is specified, use that for read size
-        readSize = archive_entry_size(entry);
-    }
+    const auto readData = [this](uint8_t* buffer, size_t size) {
+        const auto bytesRead = archive_read_data(aPtr, buffer, size);
+        DAI_CHECK(bytesRead >= 0, fmt::format("Errors occurred when reading from archive using libarchive. Error - {}", bytesRead));
+        return static_cast<size_t>(bytesRead);
+    };
 
-    // Record number of bytes actually read
-    int64_t finalSize = 0;
-
-    while(true) {
-        // Current size, as a offset to write next data to
-        auto currentSize = out.size();
-
-        // Resize to accommodate extra data
-        out.resize(currentSize + readSize);
-        // data() instead of &out[currentSize]: the vector is empty for an empty entry (readSize 0)
-        int64_t size = archive_read_data(aPtr, out.data() + currentSize, readSize);
-
-        // Check that no errors occurred
-        DAI_CHECK(size >= 0, fmt::format("Errors occurred when reading from archive using libarchive. Error - {}", size));
-
-        // Append number of bytes actually read to finalSize
-        finalSize += size;
-
-        // All bytes were read
-        if(size == 0) {
-            break;
+    const auto entrySize = archive_entry_size_is_set(entry) != 0 ? archive_entry_size(entry) : 0;
+    if(entrySize > 0) {
+        constexpr size_t MAX_ALLOCATION_FROM_ENTRY_HEADER = 256 * 1024 * 1024;
+        const auto size = static_cast<size_t>(entrySize);
+        size_t allocation = std::min(size, MAX_ALLOCATION_FROM_ENTRY_HEADER);
+        size_t filled = 0;
+        while(true) {
+            out.reserve(allocation);
+            out.resize(allocation);
+            while(filled < out.size()) {
+                const auto bytesRead = readData(out.data() + filled, out.size() - filled);
+                if(bytesRead == 0) break;
+                filled += bytesRead;
+            }
+            if(filled < out.size() || out.size() == size) break;
+            allocation = out.size() > size - out.size() ? size : 2 * out.size();
         }
+        out.resize(filled);
     }
 
-    // Resize vector to actual read size
-    out.resize(finalSize);
+    std::array<uint8_t, 16 * 1024> chunk{};
+    while(true) {
+        const auto bytesRead = readData(chunk.data(), chunk.size());
+        if(bytesRead == 0) break;
+        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(bytesRead));
+    }
 }
 
 bool ArchiveUtil::readEntry(const std::string& entryName, std::vector<uint8_t>& out) {

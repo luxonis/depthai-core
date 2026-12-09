@@ -104,7 +104,6 @@ void VideoPlayer::init(const std::string& filePath) {
     if(initialized) {
         throw std::runtime_error("VideoPlayer already initialized");
     }
-    // Check if file exists
     if(filePath.empty()) {
         throw std::runtime_error("VideoPlayer file path is empty");
     }

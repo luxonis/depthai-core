@@ -1,18 +1,15 @@
 #include "PipelineBuilder.hpp"
 
-// libraries
 #include <spdlog/fmt/fmt.h>
 #include <stdexcept>
 #include <string>
 
-// project
 #include "MultiDeviceCalibrationStore.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
 #include "depthai/utility/Memory.hpp"
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
 
-// nodes
 #include "IMU.hpp"
 #include "node/AprilTag/AprilTag.hpp"
 #include "node/Benchmark.hpp"
@@ -58,6 +55,8 @@
 #include "node/SpatialLocationCalculator.hpp"
 #include "node/StereoDepth/StereoDepth.hpp"
 #include "node/Stitching/Stitching.hpp"
+#include "node/AutoCalibration/AutoCalibration.hpp"
+#include "node/DynamicCalibration/DynamicCalibration.hpp"
 #include "node/Sync/Sync.hpp"
 #include "node/SystemLogger.hpp"
 #include "node/ToF/ToF.hpp"
@@ -86,11 +85,15 @@ void installMultiDeviceCalibration(const Pipeline& pipeline) {
     if(pipeline.isCalibrationDataAvailable()) {
         localCalibration = pipeline.getCalibrationData();
     }
-    // Validates the graph and this device's local origin; a mismatch is a hard build error.
     MultiDeviceCalibrationStore::getInstance().set(pipeline.getMultiDeviceCalibration(), localCalibration, getSerialNumber());
 }
 
 void validateFsync1() {
+    auto roleState = FsyncController::getInstance().getRoleState();
+    if(auto error = roleState && externalRoleForced(*roleState) ? setRoleError(*roleState) : std::nullopt) {
+        throw std::runtime_error(*error);
+    }
+
     auto isExternalStrobeEnabled = FsyncController::getInstance().getExternalStrobeEnable();
     auto fsyncRole = FsyncController::getInstance().getExternalFrameSyncRole();
     auto fsyncOk = FsyncController::getInstance().isOk();
@@ -98,13 +101,17 @@ void validateFsync1() {
     if ((fsyncRole != ExternalFrameSyncRole::MASTER || !fsyncOk) &&
         isExternalStrobeEnabled)
     {
+        if(auto error = roleState ? strobeNeedsPinError(*roleState) : std::nullopt) {
+            throw std::runtime_error(*error);
+        }
         throw std::runtime_error("External strobe requires the device to be set in MASTER mode.");
     }
 }
 
 void validateFsync2() {
     auto numFsyncConsumers = FsyncController::getInstance().getNumFsyncConsumers();
-    auto isExternalFsyncExplicit = FsyncController::getInstance().isExternalFrameSyncRoleSetExplicitly();
+    auto roleState = FsyncController::getInstance().getRoleState();
+    bool isExternalFsyncExplicit = roleState && externalRoleForced(*roleState);
     auto isExternalStrobeEnabled = FsyncController::getInstance().getExternalStrobeEnable();
     auto fsyncOk = FsyncController::getInstance().isOk();
 
@@ -169,6 +176,8 @@ decltype(ReplayMetadataOnly::NAME) constexpr ReplayMetadataOnly::NAME;
 #endif
 decltype(Gate::NAME) constexpr Gate::NAME;
 decltype(Stitching::NAME) constexpr Stitching::NAME;
+decltype(DynamicCalibration::NAME) constexpr DynamicCalibration::NAME;
+decltype(AutoCalibration::NAME) constexpr AutoCalibration::NAME;
 
 decltype(ToFBase::NAME) constexpr ToFBase::NAME;
 
@@ -177,7 +186,6 @@ decltype(MessageDemux::NAME) constexpr MessageDemux::NAME;
 template <typename N>
 inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::NodeObjInfo& nodeInfo) {
     if(nodeInfo.name == N::NAME) {
-        // deserialize props
         auto props = std::make_unique<typename N::Properties>();
         if(props == nullptr) throw std::runtime_error(fmt::format("Couldn't create properties for node with name: '{}'", N::NAME));
 
@@ -185,11 +193,6 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
         auto node = std::make_shared<N>(std::move(props));
         node->id = nodeInfo.id;
 
-        // Deserialize into properties afterwards
-        // auto node = std::make_shared<N>(pipeline.impl()->shared_from_this(), nodeInfo.id, std::move(props));
-        // dai::utility::deserialize(nodeInfo.properties, node->properties);
-
-        // Create ios
         for(auto& ioInfoPair : nodeInfo.ioInfo) {
             auto ioInfo = ioInfoPair.second;
             std::string group = std::get<0>(ioInfoPair.first);
@@ -287,6 +290,8 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[ReplayMetadataOnly::NAME] = nodeHelper<ReplayMetadataOnly>;
 #endif
     handler[Stitching::NAME] = nodeHelper<Stitching>;
+    handler[DynamicCalibration::NAME] = nodeHelper<DynamicCalibration>;
+    handler[AutoCalibration::NAME] = nodeHelper<AutoCalibration>;
     handler[Sync::NAME] = nodeHelper<Sync>;
     handler[ImageManip::NAME] = nodeHelper<ImageManip>;
     handler[IMU::NAME] = nodeHelper<IMU>;
@@ -315,17 +320,13 @@ void PipelineBuilder::setNodeHandler(NodeHandler handler) {
 }
 
 void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
-    // Set global properties
     pipeline.setGlobalProperties(schema.globalProperties);
     installMultiDeviceCalibration(pipeline);
 
-    // Create all nodes
     for(const auto& kv : schema.nodes) {
         const auto& nodeInfo = kv.second;
-        // Create the node
         if(nodeHandler.count(nodeInfo.name) > 0) {
             auto node = nodeHandler.at(nodeInfo.name)(pipeline, nodeInfo);
-            // Create the logger
             std::string loggerName = fmt::format("{}({})", node->getName(), nodeInfo.id);
             node->pimpl->logger =
                 std::make_shared<spdlog::async_logger>(loggerName, sinks.begin(), sinks.end(), spdlog::thread_pool(), spdlog::async_overflow_policy::block);
@@ -342,7 +343,6 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
         }
     }
 
-    // Connect all nodes
     for(const auto& conn : schema.connections) {
         auto outNode = pipeline.getNode(conn.node1Id);
         auto inNode = pipeline.getNode(conn.node2Id);
@@ -363,7 +363,6 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
                 fmt::format("No input with name: '{}', group: '{}' found on node '{}'.", conn.node2Input, conn.node2InputGroup, inNode->getName()));
         }
 
-        // Link
         output->link(*input);
     }
 }
@@ -371,14 +370,11 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 void PipelineBuilder::start(Pipeline& pipeline) {
     dai::CameraBoardSocket lastColorCamSocket = dai::CameraBoardSocket::CAM_A;
     int lastColorCamId = 0;
-    // PipelineRequirements req;
 
     validateFsync1();
-    // Build the pipeline
     pipeline.buildDevice();
     validateFsync2();
 
-    // Afterwards, start Pipeline
     pipeline.start();
 }
 
@@ -407,16 +403,13 @@ void PipelineBuilder::setLogEventCallback(std::function<void(dai::LogMessage)> c
 void PipelineBuilder::setLogLevelCallback(dai::LogLevel level) {
     currentLogLevelLoggers = daiLogLevelToSpdlogLevel(level);
 
-    // Set the level for all node loggers
     for(auto& element : nodeLoggers) {
         auto nodeLogger = element.second;
         nodeLogger->set_level(currentLogLevelLoggers);
     }
 
-    // Everything has the same level, remove node-specific levels
     nodeIdToLogLevel.clear();
 
-    // Set the level for the system logger
     assert(systemLogger && "Logger has to exist, before setting its level.");
     systemLogger->set_level(currentLogLevelLoggers);
 }
@@ -424,7 +417,6 @@ void PipelineBuilder::setLogLevelCallback(dai::LogLevel level) {
 void PipelineBuilder::setNodeLogLevelCallback(int64_t nodeId, dai::LogLevel level) {
     nodeIdToLogLevel[nodeId] = daiLogLevelToSpdlogLevel(level);
 
-    // Set the level for the node logger
     if(nodeLoggers.count(nodeId) > 0 && nodeLoggers[nodeId] != nullptr) {
         nodeLoggers[nodeId]->set_level(nodeIdToLogLevel[nodeId]);
     }
@@ -445,12 +437,10 @@ dai::LogLevel PipelineBuilder::getLogLevelCallback() {
 }
 
 dai::LogLevel PipelineBuilder::getNodeLogLevelCallback(int64_t nodeId) {
-    // Return global level if nodeId is not set
     if(nodeIdToLogLevel.count(nodeId) == 0) {
         return getLogLevelCallback();
     }
 
-    // Return node level if set
     return spdlogLevelToDaiLogLevel(nodeIdToLogLevel[nodeId]);
 }
 
@@ -466,32 +456,6 @@ PipelineBuilder& PipelineBuilder::getInstance() {
 PipelineBuilder::PipelineBuilder() {}
 
 PipelineBuilder::~PipelineBuilder(){};
-
-// // Extracts camera settings and assigns IDs
-
-//     for(const auto& kv : pipeline.getNodeMap()) {
-
-//         if(node->getName() == ColorCamera::NAME) {
-//             auto color = std::static_pointer_cast<ColorCamera>(node);
-
-//             int camId = static_cast<int>(color->getBoardSocket());
-//             if(camId == static_cast<int>(dai::CameraBoardSocket::AUTO)) {
-//                 camId = lastColorCamId++;
-//             }
-//             PipelineRequirements colorReq;
-//             colorReq.colorCamera = true;
-//             colorReq.colorConfig.fps = color->getFps();
-//             colorReq.colorConfig.width = color->getResolutionWidth();
-//             colorReq.colorConfig.height = color->getResolutionHeight();
-//             colorReq.colorConfig.height = color->getResolutionHeight();
-
-//             req.add(PipelineRequirements::)
-
-//         } else if(node->getName() == MonoCamera::NAME) {
-
-//         }
-//     }
-// }
 
 }  // namespace gate
 }  // namespace dai

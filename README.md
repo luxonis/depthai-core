@@ -19,10 +19,8 @@ DepthAI library for interfacing with Luxonis DepthAI hardware. It's written in C
 ## Documentation
 Documentation is available over at [Luxonis DepthAI API](https://docs.luxonis.com/software-v3/depthai/)
 
-For platform differences when reading tensors in Script, see [NNData inside Script](docs/ScriptNNData.md).
-
 ## Examples
-For the complete model-description YAML format, see the [model zoo reference](docs/ModelZoo.md).
+For the complete model-description YAML format, see [nn_model_description.yaml](./examples/models/nn_model_description.yaml).
 
 Examples for both C++ and Python are available in the `examples` folder. To see how to build and run them see [README.md](./examples/README.md) for more information.
 To build the examples in C++ configure with the following option added:
@@ -30,10 +28,6 @@ To build the examples in C++ configure with the following option added:
 cmake -S. -Bbuild -D'DEPTHAI_BUILD_EXAMPLES=ON'
 cmake --build build
 ```
-
-## Detection filtering and calibrated panoramas
-
-Use `dai::node::ImgDetectionsFilter` / `dai.node.ImgDetectionsFilter` to filter detections or combine synchronized camera detections on a calibrated panorama. See the [node guide and multi-device examples](docs/ImgDetectionsFilter.md).
 
 ## Beta features
 The `beta` namespace is a staging area for experimental DepthAI features. It
@@ -137,8 +131,6 @@ Linux: `sudo apt install libpcl-dev`
 
 ## Using Python bindings
 
-To use Python bindings already installed in a container, see the [Docker guide](docs/Docker.md).
-
 Installing the latest pre-released version of the library can be done with:
 ```
 python3 -m pip install --extra-index-url https://artifacts.luxonis.com/artifactory/luxonis-python-release-local/ --pre -U depthai
@@ -153,8 +145,6 @@ For more specific information about Python bindings, see [Python README](./bindi
 
 
 ## Building
-
-To use the installed SDK and build tools in a container, see the [Docker guide](docs/Docker.md).
 
 Make sure submodules are updated
 ```
@@ -182,6 +172,29 @@ To build a dynamic version of the library configure with the following option ad
 cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
+
+## Building the FW
+
+The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
+that folder and embeds it, so the firmware always matches the host library of the same commit.
+
+* The firmware compiles in the public build container
+  [`ghcr.io/luxonis/depthai-device-sdk`](https://github.com/luxonis/depthai-core/pkgs/container/depthai-device-sdk).
+  The build pulls it: you need an x86-64 host with bash and a running Docker engine.
+* The firmware links a prebuilt vendor module. Read its End User License Agreement first
+  ([device/rvc4](device/rvc4/README.md#building)), then accept it and the license terms of the Qualcomm AI Runtime SDK:
+
+  ```
+  cmake -S . -B build -D DEPTHAI_ACCEPT_VENDOR_EULA=yes -D DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes
+  cmake --build build --parallel [num CPU cores]
+  ```
+
+* To skip the firmware build, download a published package with `-D DEPTHAI_DEVICE_RVC4_VERSION=<version>`, use your
+  own with `-D DEPTHAI_DEVICE_RVC4_FWP_PATH=<path>/depthai-device-rvc4-fwp.tar.xz`, or build without the RVC4 firmware
+  with `-D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF`.
+* To run another firmware package without a new build, set `DEPTHAI_DEVICE_RVC4_FWP=<path>`
+  (see [Environment variables](#environment-variables)).
+
 
 ## Installation and Integration
 Installation of the DepthAI library is currently only available as a dynamic library. To install the library, use the following command:
@@ -236,6 +249,27 @@ For VCPKG integration, check out the example [here](https://github.com/luxonis/d
 Note that the VCPKG integration is using a custom branch of DepthAI and we plan to integrate the support for it into the main branch in the future and add it to the official VCPKG repository.
 
 
+### Using without CMake
+You can use the installed library from other build systems (Make, Meson, Bazel, an IDE project, ...). First install the library as described in [Installation and Integration](#installation-and-integration) section.
+
+The install writes `include/depthai/build/definitions.hpp`. This header has the public compile definitions of `depthai::core`, for example OpenCV and protobuf support, and the DepthAI headers include it. You do not need to set `-D` flags. Use the headers and the library of the same install: the header records the definitions of that build.
+
+Compile with C++17 and add:
+- `-I[path/to/install/dir]/include`, and the include folder of OpenCV if the library has OpenCV support (for example `/usr/include/opencv4`). If the library has PCL, RTAB-Map or Basalt support, also add the include folders of those libraries.
+- `-L[path/to/install/dir]/lib -ldepthai-core`, and the OpenCV libraries that your program uses (for example `-lopencv_core`).
+
+```
+g++ -std=c++17 main.cpp -o main \
+    -I[path/to/install/dir]/include -I/usr/include/opencv4 \
+    -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
+    -ldepthai-core -lopencv_core
+```
+
+`definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
+
+The device manager library (`-ldepthai-device-manager`) does not use `definitions.hpp`. Set `-DDEPTHAI_DEVICE_MANAGER_ONLY` when you compile against it.
+
+
 ### Telemetry
 We collect some anonymized telemetry to understand how users use the library so we can improve it. This mainly includes which nodes are used most often, how long sessions last, and similar usage information. If you prefer, you can disable telemetry by setting the environment variable `DEPTHAI_TELEMETRY=0`.
 
@@ -281,30 +315,6 @@ In your non-CMake project (new Visual Studio project, ...)
 
 > ℹ️ Check `build/depthai-core-integration.txt` or `build/depthai-opencv-integration.txt` for up to date define options.
 The generated integration file also specifies include paths without requiring installation. -->
-
-## RVC4 device firmware
-
-The device-side firmware of RVC4 devices is part of this repository: see [device/rvc4](device/rvc4/README.md). It
-compiles the node definitions and message types of the same commit as the host library. The firmware package that a
-host build embeds is one of:
-
-* by default, a build of `device/rvc4` of this checkout: each build of the library builds the firmware in its build
-  container, so the build needs bash and Docker ([device/rvc4](device/rvc4/README.md), Building);
-* with `-D DEPTHAI_DEVICE_RVC4_VERSION=<version>`, the package of that version, downloaded from the artifact server
-  (`cmake/Depthai/DepthaiDeviceRVC4Config.cmake` sets no version);
-* with `-D DEPTHAI_DEVICE_RVC4_FWP_PATH=<path>/depthai-device-rvc4-fwp.tar.xz`, a package that you have.
-
-In the default case, each configure step of the library also configures the firmware build in its build container:
-an error of the firmware configuration stops the configure step and not the build
-(`-D DEPTHAI_DEVICE_RVC4_FWP_CONFIGURE=OFF` leaves it to the build). The license agreements of the firmware build
-([device/rvc4](device/rvc4/README.md), Building) are the environment variables or the CMake cache entries
-`DEPTHAI_ACCEPT_VENDOR_EULA` and `DEPTHAI_ACCEPT_QUALCOMM_LICENSE`. The cache entries `DEPTHAI_DEVICE_SDK_IMAGE`,
-`DEPTHAI_DEVICE_RVC4_VENDOR` and `DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR` also go to the firmware build as these
-environment variables, for example from your own preset in `CMakeUserPresets.json` (not committed), which can inherit
-the presets of `CMakePresets.json`. The configure preset `dev-rvc4-fw` of
-`CMakePresets.json` (for example in the CMake Tools extension of VS Code) builds the library, its tests, examples and
-Python bindings in `build/` with this firmware. It sets `DEPTHAI_ACCEPT_VENDOR_EULA=yes`: select it only after you
-read and accept the Luxonis DepthAI Vendor Module End User License Agreement.
 
 ## CMake options
 Many features of the library can be disabled or enabled using CMake options.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "depthai/capabilities/ImgFrameCapability.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
@@ -10,11 +11,8 @@
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "depthai/pipeline/node/host/Replay.hpp"
 #endif
-// standard
-#include <fstream>
-
-// shared
 #include <depthai/properties/NeuralNetworkProperties.hpp>
+#include <fstream>
 
 namespace dai {
 namespace node {
@@ -108,6 +106,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
 
     /**
      * @brief Set NNArchive for this Node. If the archive's type is SUPERBLOB, use default number of shaves.
+     * @note Native runtime libraries bundled in trusted archives are loaded on RVC4 during pipeline initialization.
      *
      * @param nnArchive: NNArchive to set
      */
@@ -129,7 +128,6 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
      */
     void setFromModelZoo(NNModelDescription description, bool useCached = true);
 
-    // Specify local filesystem path to load the blob (which gets loaded at loadAssets)
     /**
      * Load network blob into assets and use once pipeline is started.
      *
@@ -173,6 +171,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
      * Load a network model into assets. DLC and other custom model files are loaded lazily and must remain available and unchanged until the
      * pipeline has been built.
      * @param modelPath Path to the neural network model file.
+     * @note Native runtime libraries bundled in an NNArchive are loaded on RVC4 during pipeline initialization. Only use trusted archives.
      */
     void setModelPath(const std::filesystem::path& modelPath);
 

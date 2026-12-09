@@ -7,17 +7,6 @@
 
 namespace dai {
 
-// class Mutex : public std::mutex {
-//    public:
-//     using std::mutex::mutex;
-//     Mutex() = default;
-//     ~Mutex() = default;
-//     Mutex(const Mutex&) : Mutex() {}
-//     Mutex& operator=(const Mutex&) = delete;
-//     Mutex(Mutex&&) : Mutex() {}
-//     Mutex& operator=(Mutex&&) = delete;
-// };
-
 enum class LockingQueueState { SUCCESS, BLOCKED, CANCELLED };
 
 template <typename T>
@@ -50,39 +39,33 @@ class LockingQueue {
     }
 
     void setMaxSize(unsigned sz) {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         maxSize = sz;
         signalPop.notify_all();
     }
 
     void setBlocking(bool bl) {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         blocking = bl;
         signalPop.notify_all();
     }
 
     unsigned getMaxSize() const {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         return maxSize;
     }
 
     unsigned getSize() const {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         return queue.size();
     }
 
     unsigned isFull() const {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         return queue.size() >= maxSize;
     }
 
     bool getBlocking() const {
-        // Lock first
         std::unique_lock<std::mutex> lock(guard);
         return blocking;
     }
@@ -123,7 +106,6 @@ class LockingQueue {
             signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
             if(queue.empty()) return false;
 
-            // Continue here if and only if queue has any elements
             while(!queue.empty()) {
                 callback(queue.front());
                 queue.pop();
@@ -172,8 +154,7 @@ class LockingQueue {
             std::unique_lock<std::mutex> lock(guard);
             if(destructed) return false;
             if(maxSize == 0) {
-                // necessary if maxSize was changed
-                while(!queue.empty()) {
+                while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
@@ -206,8 +187,7 @@ class LockingQueue {
             std::unique_lock<std::mutex> lock(guard);
             if(destructed) return false;
             if(maxSize == 0) {
-                // necessary if maxSize was changed
-                while(!queue.empty()) {
+                while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
@@ -242,8 +222,7 @@ class LockingQueue {
             std::unique_lock<std::mutex> lock(guard);
             if(destructed) return false;
             if(maxSize == 0) {
-                // necessary if maxSize was changed
-                while(!queue.empty()) {
+                while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
@@ -278,8 +257,7 @@ class LockingQueue {
             std::unique_lock<std::mutex> lock(guard);
             if(destructed) return false;
             if(maxSize == 0) {
-                // necessary if maxSize was changed
-                while(!queue.empty()) {
+                while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
@@ -364,11 +342,6 @@ class LockingQueue {
         }
         signalPop.notify_all();
         return true;
-    }
-
-    void waitEmpty() {
-        std::unique_lock<std::mutex> lock(guard);
-        signalPop.wait(lock, [this]() { return queue.empty() || destructed; });
     }
 
    private:

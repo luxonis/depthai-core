@@ -214,7 +214,6 @@ bool setupHolisticRecord(Pipeline pipeline,
         if(!std::filesystem::is_directory(recordPath)) {
             throw std::runtime_error("Record output path " + recordPath.string() + " is not a directory.");
         }
-        // Get max requested fps & create sync and demux nodes
         float maxRequestedFps = 0.0f;
         const bool syncCameraOutputs = recordConfig.syncCameraOutputs;
         std::shared_ptr<dai::node::Sync> sync = nullptr;
@@ -246,7 +245,6 @@ bool setupHolisticRecord(Pipeline pipeline,
             }
         }
 
-        // Check if video encoding can be used (recorded output sizes must be aligned)
         for(auto& node : sources) {
             if(std::dynamic_pointer_cast<node::Camera>(node) != nullptr) {
                 size_t camWidth = 1920;
@@ -370,15 +368,12 @@ bool setupHolisticRecord(Pipeline pipeline,
         spdlog::warn("Record disabled: {}", e.what());
         return false;
     }
-    // Write recordConfig and camera info to output dir
     try {
-        // Config
         std::filesystem::path pathConfig = platform::joinPaths(recordPath, deviceId + "_record_config.json");
         std::ofstream file(pathConfig);
         json j = recordConfig;
         file << j.dump(4);
         file.close();
-        // Camera info
         std::filesystem::path pathCamInfo = platform::joinPaths(recordPath, deviceId + "_camera_info.json");
         auto calibData = pipeline.getDefaultDevice()->getCalibration().eepromToJson();
         auto cameraFeatures = pipeline.getDefaultDevice()->getConnectedCameraFeatures();

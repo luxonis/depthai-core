@@ -1,17 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <depthai/device/Device.hpp>
+#include <depthai/device/DeviceBootloader.hpp>
+#include <depthai/openvino/OpenVINO.hpp>
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
-
-// project
-#include <depthai/device/Device.hpp>
-#include <depthai/device/DeviceBootloader.hpp>
-#include <depthai/openvino/OpenVINO.hpp>
 
 #include "archive.h"
 
@@ -21,10 +19,8 @@ namespace fs = std::filesystem;
 
 class TarXzAccessor {
    public:
-    // Constructor takes a tar.gz file in memory (std::vector<std::uint8_t>)
     TarXzAccessor(const std::vector<std::uint8_t>& tarGzFile);
 
-    // Function to get file data by path
     std::optional<std::vector<std::uint8_t>> getFile(const std::string& path) const;
 
    private:
@@ -32,7 +28,6 @@ class TarXzAccessor {
 };
 
 class Resources {
-    // private constructor
     Resources();
     ~Resources();
 
@@ -49,12 +44,14 @@ class Resources {
     std::unordered_map<std::string, std::vector<std::uint8_t>> resourceMapBootloader;
     std::vector<std::uint8_t> getDeviceFwp(const std::string& fwPath, const std::string& envPath) const;
 
+    std::mutex joinMutex;  // concurrent forks, or a fork during exit, would join the same thread twice
+
    public:
     static Resources& getInstance();
+    void joinLazyThreads();  // also before fork(): the unpack threads do not exist in the child
     Resources(Resources const&) = delete;
     void operator=(Resources const&) = delete;
 
-    // Available resources
     std::vector<std::uint8_t> getDeviceFirmware(bool usb2Mode, OpenVINO::Version version = OpenVINO::VERSION_UNIVERSAL) const;
     std::vector<std::uint8_t> getDeviceFirmware(Device::Config config, std::filesystem::path pathToMvcmd = std::filesystem::path()) const;
     std::vector<std::uint8_t> getBootloaderFirmware(DeviceBootloader::Type type = DeviceBootloader::Type::USB) const;

@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 
 namespace dai {

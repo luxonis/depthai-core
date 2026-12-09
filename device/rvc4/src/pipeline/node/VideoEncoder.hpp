@@ -8,7 +8,6 @@
 #include "depthai/utility/LockingQueue.hpp"
 #include "rvc4/GstVaapiEncRvc4.hpp"
 #include "utilities/ErrorMacros.hpp"
-// shared
 #include "pipeline/ThreadedNodeImpl.hpp"
 
 namespace dai {
@@ -44,16 +43,13 @@ class VideoEncoder : public node::VideoEncoder {
         }
     };
 
-    /// One frame queued at the JPEG encoder; handed to OfflineJpegEncoder as the job tag.
     struct JpegJob {
         GstBuffer* outputBuffer{nullptr};
         PassthroughMessage msg;
     };
 
     VideoEncoder() : VideoEncoder(std::make_unique<VideoEncoder::Properties>()) {}
-    VideoEncoder(std::unique_ptr<VideoEncoder::Properties> props) : node::VideoEncoder(std::move(props)) {
-        // override that this is a host node
-    }
+    VideoEncoder(std::unique_ptr<VideoEncoder::Properties> props) : node::VideoEncoder(std::move(props)) {}
     bool runOnHost() const override {
         return true;
     }
@@ -71,7 +67,6 @@ class VideoEncoder : public node::VideoEncoder {
     OfflineJpegEncoder jpegEncoder{[this](void* jobTag, uint32_t encodedSize) { notifyJpegData(static_cast<JpegJob*>(jobTag), encodedSize); }};
     GstBufferPool* outpool{nullptr};
     GstBufferPool* fdMemoryPool{nullptr};
-    GstClockTime vencFrameBaseNs{GST_CLOCK_TIME_NONE};
     void initialize(const int width, const int height, const int fps, dai::ImgFrame::Type type);
     std::tuple<bool, std::string> copyFrame(std::shared_ptr<dai::ImgFrame> frame, GstBuffer** bufferPtr);
 };

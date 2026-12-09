@@ -12,19 +12,10 @@ void bind_record(pybind11::module& m, void* pCallstack) {
     auto recordVideo = ADD_NODE(RecordVideo);
     auto recordMessage = ADD_NODE_DERIVED(RecordMetadataOnly, ThreadedHostNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Node
     recordVideo.def_readonly("input", &RecordVideo::input, DOC(dai, node, RecordVideo, input))
         .def_readonly("inputControl", &RecordVideo::inputControl, DOC(dai, node, RecordVideo, inputControl))
         .def_readonly("status", &RecordVideo::status, DOC(dai, node, RecordVideo, status))

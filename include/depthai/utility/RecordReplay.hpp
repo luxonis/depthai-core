@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "depthai/config/config.hpp"
 #include "depthai/properties/VideoEncoderProperties.hpp"
 #include "nlohmann/json.hpp"
 
