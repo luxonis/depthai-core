@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "camera/SeekEagle.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
@@ -23,15 +24,26 @@ namespace dai {
 namespace gate {
 
 void Thermal::buildStage2() {
+    std::vector<CameraBoardSocket> usedSockets;  // cameras that Thermal nodes built before this one started; one node per camera
+    for(const auto& node : getParentPipeline().getAllNodes()) {
+        const auto other = std::dynamic_pointer_cast<Thermal>(node);
+        if(other && other.get() != this && other->cameraSensor) usedSockets.push_back(other->socket);
+    }
+    const auto inUse = [&usedSockets](CameraBoardSocket s) { return std::find(usedSockets.begin(), usedSockets.end(), s) != usedSockets.end(); };
     socket = properties.boardSocket;
     if(socket == CameraBoardSocket::AUTO) {
         for(const auto& features : CameraDiscovery::getInstance().getConnectedCameraFeatures()) {
-            if(isThermalSensor(features)) {
+            if(isThermalSensor(features) && !inUse(features.socket)) {
                 socket = features.socket;
                 break;
             }
         }
-        if(socket == CameraBoardSocket::AUTO) throw std::invalid_argument("No thermal camera connected");
+        if(socket == CameraBoardSocket::AUTO) {
+            throw std::invalid_argument(usedSockets.empty() ? "No thermal camera connected"
+                                                            : "Every thermal camera is already used by another Thermal node of the pipeline");
+        }
+    } else if(inUse(socket)) {
+        throw std::invalid_argument(fmt::format("Thermal camera on socket {} is already used by another Thermal node of the pipeline", dai::toString(socket)));
     }
     const auto cam = CameraDiscovery::getInstance().getCameraDescription("", socket);
     const auto features = CameraDiscovery::getInstance().getCameraFeatures("", socket);
