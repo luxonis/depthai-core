@@ -486,7 +486,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     void computeColorized(Impl& impl, const ImgFrame& depthFrame, const ImgFrame& colorFrame, bool organized, std::vector<Point3fRGBA>& points);
 
     template <typename PointT>  // Host: one thread per extra stream; device and GPU: sequential. Returns point count
-    size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, bool fusing, PointCloudData& output);
+    size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output);
 
     Fusion fusionMode = Fusion::NONE;
     std::map<std::string, float> depthNoise;

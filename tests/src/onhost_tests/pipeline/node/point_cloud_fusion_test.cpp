@@ -315,6 +315,23 @@ TEST_CASE("Consensus fusion keeps the color of each stream", "[PointCloud][Fusio
     REQUIRE(fromFirst < points.size());
 }
 
+TEST_CASE("Consensus fusion drops points another camera sees through", "[PointCloud][Fusion]") {
+    const std::vector<Camera> cams = {lookAt({0.f, -900.f, 800.f}, BOX_CENTER), lookAt({900.f, 0.f, 800.f}, BOX_CENTER)};
+    const Noise clean = {0.f, 0.f, 0.f, 0.f};
+    std::vector<std::vector<uint16_t>> depths = {degrade(render(cams[0]), clean, 1), degrade(render(cams[1]), clean, 2)};
+    // An outlier blob floating in front of the box in camera 0; camera 1 looks through that space from the side
+    for(unsigned v = CY - 7; v <= CY + 7; ++v)
+        for(unsigned u = CX - 7; u <= CX + 7; ++u) depths[0][v * W + u] = static_cast<uint16_t>(depths[0][v * W + u] * 7 / 10);
+    const auto floating = [](const std::vector<dai::Point3f>& points) {
+        return std::count_if(points.begin(), points.end(), [](const dai::Point3f& p) {
+            const auto s = closestSurfacePoint(p);
+            return std::hypot(p.x - s.x, p.y - s.y, p.z - s.z) > 100.f;
+        });
+    };
+    REQUIRE(floating(runNode(dai::node::PointCloud::Fusion::NONE, depths, cams, {0.01f, 0.01f})->getPoints()) >= 81);
+    REQUIRE(floating(runNode(dai::node::PointCloud::Fusion::CONSENSUS, depths, cams, {0.01f, 0.01f})->getPoints()) == 0);
+}
+
 TEST_CASE("Fusion settings", "[PointCloud][Fusion]") {
     dai::Pipeline pipeline(false);
     auto pc = pipeline.create<dai::node::PointCloud>();

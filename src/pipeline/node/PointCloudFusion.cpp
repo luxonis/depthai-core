@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <functional>
 #include <future>
 
 #include "depthai/common/Point3f.hpp"
@@ -62,7 +64,9 @@ Prepared prepare(const View& view, const std::vector<PointT>& dense) {
     prep.z.assign(n, 0.f);
     prep.sigma.assign(n, 0.f);
     for(size_t k = 0; k < n; ++k) {
-        if(view.depth[k] == 0) continue;
+        uint16_t depth = 0;
+        std::memcpy(&depth, view.depth + k * sizeof(depth), sizeof(depth));
+        if(depth == 0) continue;
         prep.measured[k] = 1;
         prep.z[k] = dot(prep.axis[2], sub(xyz(dense[k]), prep.center));
     }
@@ -110,7 +114,6 @@ void fuseView(size_t i,
               std::vector<PointT>& out) {
     const auto& own = prepared[i];
     const auto& points = *dense[i];
-    out.clear();
     for(size_t k = 0; k < points.size(); ++k) {
         if(!own.valid[k]) continue;
         const Vec3 p = xyz(points[k]);
@@ -124,7 +127,9 @@ void fuseView(size_t i,
             const Vec3 rel = sub(p, other.center);
             const float z = dot(other.axis[2], rel);
             if(z <= 0.f) continue;
-            const auto ray = distortPoint({dot(other.axis[0], rel), dot(other.axis[1], rel), z}, view.model, view.distortion);
+            const float x = dot(other.axis[0], rel) / z, y = dot(other.axis[1], rel) / z;
+            if(x < view.minX || x > view.maxX || y < view.minY || y > view.maxY) continue;
+            const auto ray = distortPoint({x, y, 1.f}, view.model, view.distortion);
             const long u = std::lround(view.fx * ray[0] / ray[2] + view.cx);
             const long v = std::lround(view.fy * ray[1] / ray[2] + view.cy);
             if(u < 0 || v < 0 || u >= static_cast<long>(view.width) || v >= static_cast<long>(view.height)) continue;
@@ -153,26 +158,26 @@ void fuseView(size_t i,
 }  // namespace
 
 template <typename PointT>
-void fuse(const std::vector<View>& views, const std::vector<std::vector<PointT>*>& clouds) {
+std::vector<std::vector<PointT>> fuse(const std::vector<View>& views, const std::vector<const std::vector<PointT>*>& dense) {
     const size_t count = views.size();
-    std::vector<const std::vector<PointT>*> dense(clouds.begin(), clouds.end());
     std::vector<Prepared> prepared(count);
     {
         std::vector<std::future<Prepared>> jobs;
-        for(size_t i = 0; i < count; ++i) jobs.push_back(std::async(std::launch::async, [&, i] { return prepare(views[i], *dense[i]); }));
+        for(size_t i = 0; i < count; ++i) jobs.push_back(std::async(std::launch::async, prepare<PointT>, std::cref(views[i]), std::cref(*dense[i])));
         for(size_t i = 0; i < count; ++i) prepared[i] = jobs[i].get();
     }
     std::vector<std::vector<PointT>> fused(count);
     {
         std::vector<std::future<void>> jobs;
-        for(size_t i = 0; i < count; ++i) jobs.push_back(std::async(std::launch::async, [&, i] { fuseView(i, views, dense, prepared, fused[i]); }));
+        for(size_t i = 0; i < count; ++i)
+            jobs.push_back(std::async(std::launch::async, fuseView<PointT>, i, std::cref(views), std::cref(dense), std::cref(prepared), std::ref(fused[i])));
         for(auto& job : jobs) job.get();
     }
-    for(size_t i = 0; i < count; ++i) clouds[i]->swap(fused[i]);  // Only after every view read every dense cloud
+    return fused;
 }
 
-template void fuse(const std::vector<View>&, const std::vector<std::vector<Point3f>*>&);
-template void fuse(const std::vector<View>&, const std::vector<std::vector<Point3fRGBA>*>&);
+template std::vector<std::vector<Point3f>> fuse(const std::vector<View>&, const std::vector<const std::vector<Point3f>*>&);
+template std::vector<std::vector<Point3fRGBA>> fuse(const std::vector<View>&, const std::vector<const std::vector<Point3fRGBA>*>&);
 
 }  // namespace fusion
 }  // namespace node

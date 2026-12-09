@@ -59,6 +59,18 @@ fusion::View PointCloud::Impl::fusionView() const {
     view.cy = cy;
     view.model = distortionModel;
     if(hasDistortion) view.distortion = distortionCoefficients;
+    view.minX = view.minY = std::numeric_limits<float>::max();
+    view.maxX = view.maxY = std::numeric_limits<float>::lowest();
+    for(unsigned row = 0; row < height; ++row) {  // The extreme rays lie on the image border
+        const unsigned step = row == 0 || row + 1 == height ? 1u : std::max(1u, width - 1);
+        for(unsigned col = 0; col < width; col += step) {
+            const auto& ray = undistortedRays[static_cast<size_t>(row) * width + col];
+            view.minX = std::min(view.minX, ray.x);
+            view.maxX = std::max(view.maxX, ray.x);
+            view.minY = std::min(view.minY, ray.y);
+            view.maxY = std::max(view.maxY, ray.y);
+        }
+    }
     for(int r = 0; r < 3; ++r)
         for(int c = 0; c < 4; ++c) view.toTarget[r][c] = hasExtrinsics ? extrinsics[r][c] : (r == c ? 1.f : 0.f);
     return view;
@@ -1175,9 +1187,10 @@ void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const 
 }
 
 template <typename PointT>
-size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, bool fusing, PointCloudData& output) {
+size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output) {
     constexpr bool colored = std::is_same_v<PointT, Point3fRGBA>;
     const size_t count = frames.size();
+    const bool fusing = fusionMode != Fusion::NONE && count > 1;
     const bool dense = organized || fusing;  // Fusion associates pixels across streams, so it needs every stream's dense grid
     std::vector<DepthStream*> streams;
     streams.reserve(count);
@@ -1229,25 +1242,27 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
         for(size_t i = 0; i < count; ++i) computeOne(i);
     }
 
+    std::vector<std::vector<PointT>> fused;  // The dense per-stream buffers stay untouched, so they are reused next frame
     if(fusing) {
         std::vector<fusion::View> views;
-        std::vector<std::vector<PointT>*> clouds;
+        std::vector<const std::vector<PointT>*> grids;
         for(size_t i = 0; i < count; ++i) {
             views.push_back(getImpl(*streams[i]).fusionView());
-            views.back().depth = reinterpret_cast<const uint16_t*>(frames[i].depth->getData().data());
+            views.back().depth = frames[i].depth->getData().data();
             const auto noise = depthNoise.find(frames[i].name);
             if(noise != depthNoise.end()) views.back().relativeNoise = noise->second;
-            clouds.push_back(&bufferOf(*streams[i]));
+            grids.push_back(&bufferOf(*streams[i]));
         }
-        fusion::fuse(views, clouds);
+        fused = fusion::fuse(views, grids);
     }
+    auto pointsOf = [&](size_t i) -> const std::vector<PointT>& { return fusing ? fused[i] : bufferOf(*streams[i]); };
 
     size_t total = 0;
-    for(auto* stream : streams) total += bufferOf(*stream).size();
+    for(size_t i = 0; i < count; ++i) total += pointsOf(i).size();
     std::vector<uint8_t> data(total * sizeof(PointT));
     size_t offset = 0;
-    for(auto* stream : streams) {
-        const auto& points = bufferOf(*stream);
+    for(size_t i = 0; i < count; ++i) {
+        const auto& points = pointsOf(i);
         const size_t bytes = points.size() * sizeof(PointT);
         if(bytes > 0) std::memcpy(data.data() + offset, points.data(), bytes);
         offset += bytes;
@@ -1301,8 +1316,7 @@ void PointCloud::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        const bool fusing = fusionMode != Fusion::NONE && multiStream;
-        const bool organized = latestConfig->getOrganized() && !fusing;
+        const bool organized = latestConfig->getOrganized() && !(fusionMode != Fusion::NONE && multiStream);  // Fused output is unorganized
 
         const uint32_t latestEepromId = readEepromId();
         if(latestEepromId > currentEepromId) {
@@ -1359,8 +1373,7 @@ void PointCloud::run() {
         const auto& primaryState = getDepthStream(primary.name);
 
         const auto computeStart = std::chrono::steady_clock::now();
-        const size_t totalPoints =
-            colorize ? computeStreams<Point3fRGBA>(frames, organized, fusing, *pc) : computeStreams<Point3f>(frames, organized, fusing, *pc);
+        const size_t totalPoints = colorize ? computeStreams<Point3fRGBA>(frames, organized, *pc) : computeStreams<Point3f>(frames, organized, *pc);
         computeTimeSum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - computeStart).count();
         if(++computeTimeCount >= COMPUTE_TIME_LOG_INTERVAL) {
             pimpl->logger->debug("PointCloud: compute {:.2f} ms per group on average over {} groups ({} streams, {} points, {})",
