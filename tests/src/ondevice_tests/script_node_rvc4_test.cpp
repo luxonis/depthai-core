@@ -180,6 +180,12 @@ std::string detAttached(const std::string& label) {
     return "pin " + label + " is busy: something is attached to DET. Unplug it to use pin " + label + " as GPIO";
 }
 
+void skipUnlessDetIsFree(const std::string& answer, const ConnectorPins& pins) {
+    if(answer == setupRefusal(pins.det, noDriver) || answer == setupRefusal(pins.det, detAttached(pins.det))) {
+        SKIP(answer);
+    }
+}
+
 TEST_CASE("Script GPIO sets up connector pins by name and refuses with reasons") {
     dai::Pipeline pipeline;
     const auto pins = isolatedConnectorPins(pipeline.getDefaultDevice());
@@ -247,16 +253,12 @@ send(output_round_trip(det_pin))
     auto out = script->outputs["out"].createOutputQueue();
     pipeline.start();
 
-    using Catch::Matchers::Equals;
     auto det = nextText(out);
-    REQUIRE_THAT(det,
-                 Equals("0; 0; 0; 1; 0; 0; 0; Failed to write GPIO line value: Operation not permitted; 0; 1") || Equals(setupRefusal(pins.det, noDriver))
-                     || Equals(setupRefusal(pins.det, detAttached(pins.det))));
+    skipUnlessDetIsFree(det, pins);
+    REQUIRE(det == "0; 0; 0; 1; 0; 0; 0; Failed to write GPIO line value: Operation not permitted; 0; 1");
 }
 
 TEST_CASE("Script GPIO pins that a session leaves set up are free in the next session") {
-    using Catch::Matchers::Equals;
-    using Catch::Matchers::Matches;
     std::string deviceId;
     ConnectorPins pins;
     {
@@ -273,7 +275,8 @@ except Exception as error:
         auto out = script->outputs["out"].createOutputQueue();
         pipeline.start();
         auto firstSession = nextText(out);
-        REQUIRE_THAT(firstSession, Equals("0") || Equals(setupRefusal(pins.det, noDriver)) || Equals(setupRefusal(pins.det, detAttached(pins.det))));
+        skipUnlessDetIsFree(firstSession, pins);
+        REQUIRE(firstSession == "0");
     }
 
     auto device = std::make_shared<dai::Device>(dai::DeviceInfo(deviceId));
@@ -303,5 +306,5 @@ except Exception as error:
     auto out = script->outputs["out"].createOutputQueue();
     pipeline.start();
     auto secondSession = nextText(out);
-    REQUIRE_THAT(secondSession, Matches("0; [01]; 0") || Equals(setupRefusal(pins.det, noDriver)) || Equals(setupRefusal(pins.det, detAttached(pins.det))));
+    REQUIRE_THAT(secondSession, Catch::Matchers::Matches("0; [01]; 0"));
 }
