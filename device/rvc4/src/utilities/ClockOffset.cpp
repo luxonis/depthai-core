@@ -53,6 +53,11 @@ std::chrono::steady_clock::time_point qtimerToSteady(std::chrono::nanoseconds qt
     return steady_clock::time_point(duration_cast<steady_clock::duration>(qtimer + SteadyToQTimerOffset::instance().offset()));
 }
 
+std::chrono::system_clock::time_point qtimerToSystem(std::chrono::nanoseconds qtimer) {
+    using namespace std::chrono;
+    return system_clock::time_point(duration_cast<system_clock::duration>(qtimer + SystemToQTimerOffset::instance().offset()));
+}
+
 std::chrono::steady_clock::time_point steadyToHost(std::chrono::steady_clock::time_point device) {
     using namespace std::chrono;
     const auto offset = Timesync::getDefaultSynchronizedOffset();
@@ -65,7 +70,7 @@ FrameTimestamps frameTimestamps(std::chrono::nanoseconds sensorTime) {
     FrameTimestamps t;
     if(qtimer) {
         t.device = qtimerToSteady(sensorTime);
-        t.system = system_clock::time_point(duration_cast<system_clock::duration>(sensorTime + SystemToQTimerOffset::instance().offset()));
+        t.system = qtimerToSystem(sensorTime);
     } else {
         t.device = steady_clock::time_point(duration_cast<steady_clock::duration>(sensorTime + SteadyToRawOffset::instance().offset()));
     }

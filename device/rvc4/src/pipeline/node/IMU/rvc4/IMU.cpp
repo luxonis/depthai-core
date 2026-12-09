@@ -109,12 +109,14 @@ dai::Timestamp getTimestamp(uint64_t qtimerNs) {
     return daiTimestamp;
 }
 
-dai::Timestamp getTimestampSystem(uint64_t nsSinceEpoch) {
+dai::Timestamp getTimestampSystem(uint64_t qtimerNs) {
     using namespace std::chrono;
-    auto systemTime = system_clock::time_point(nanoseconds(nsSinceEpoch));
+    const auto systemDuration = qtimerToSystem(nanoseconds(qtimerNs)).time_since_epoch();
+    const auto secs = duration_cast<seconds>(systemDuration);
+
     dai::Timestamp daiTimestamp;
-    daiTimestamp.sec = duration_cast<seconds>(systemTime.time_since_epoch()).count();
-    daiTimestamp.nsec = duration_cast<nanoseconds>(systemTime.time_since_epoch()).count() % 1000000000;
+    daiTimestamp.sec = secs.count();
+    daiTimestamp.nsec = duration_cast<nanoseconds>(systemDuration - secs).count();
     return daiTimestamp;
 }
 
