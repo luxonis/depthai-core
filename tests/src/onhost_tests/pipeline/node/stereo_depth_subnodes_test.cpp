@@ -17,8 +17,7 @@ bool linksOnlyTo(dai::Node::Output& out, const dai::Node& node, const std::strin
 }  // namespace
 
 TEST_CASE("StereoDepth rectifies and syncs with subnodes") {
-    dai::Pipeline pipeline(false);
-    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    auto stereo = dai::node::StereoDepth::create();
 
     // left/right are the inputs of the grayscale conversion
     REQUIRE(&stereo->left == &stereo->manipLeft->inputImage);
@@ -41,8 +40,7 @@ TEST_CASE("StereoDepth rectifies and syncs with subnodes") {
 }
 
 TEST_CASE("StereoDepth custom meshes are rejected") {
-    dai::Pipeline pipeline(false);
-    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    auto stereo = dai::node::StereoDepth::create();
     DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     REQUIRE_THROWS(stereo->loadMeshData({}, {}));
     DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
