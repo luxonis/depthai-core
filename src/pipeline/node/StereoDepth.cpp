@@ -9,6 +9,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -35,9 +36,13 @@ std::shared_ptr<StereoDepth> StereoDepth::build(bool autoCreateCameras, PresetMo
         *left->requestOutput(size, std::nullopt, ImgResizeMode::CROP, fps), *right->requestOutput(size, std::nullopt, ImgResizeMode::CROP, fps), presetMode);
 }
 
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 StereoDepth::StereoDepth(std::unique_ptr<Properties> props)
     : DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthProperties>(std::move(props)),
       initialConfig(std::make_shared<decltype(properties.initialConfig)>(properties.initialConfig)) {}
+
+StereoDepth::~StereoDepth() = default;
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
 StereoDepth::Properties& StereoDepth::getProperties() {
     properties.initialConfig = *initialConfig;
@@ -77,7 +82,9 @@ void StereoDepth::loadMeshFiles(const std::filesystem::path& pathLeft, const std
     }
     std::vector<std::uint8_t> dataRight = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(streamRight), {});
 
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     loadMeshData(dataLeft, dataRight);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
 void StereoDepth::setMeshStep(int width, int height) {
@@ -90,7 +97,8 @@ void StereoDepth::setInputResolution(int width, int height) {
     properties.height = height;
 }
 void StereoDepth::setInputResolution(const std::tuple<int, int>& resolution) {
-    setInputResolution(std::get<0>(resolution), std::get<1>(resolution));
+    properties.width = std::get<0>(resolution);
+    properties.height = std::get<1>(resolution);
 }
 void StereoDepth::setOutputSize(int width, int height) {
     auto device = getDevice();
@@ -156,7 +164,7 @@ void StereoDepth::useHomographyRectification(bool useHomographyRectification) {
 }
 
 void StereoDepth::enableDistortionCorrection(bool enableDistortionCorrection) {
-    useHomographyRectification(!enableDistortionCorrection);
+    properties.useHomographyRectification = !enableDistortionCorrection;
 }
 
 void StereoDepth::setBaseline(float baseline) {
@@ -255,7 +263,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(3);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_7x7);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_7x7);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -282,7 +290,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 15000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::FACE: {
@@ -291,7 +300,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(5);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -318,7 +327,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 30;
             initialConfig->postProcessing.thresholdFilter.maxRange = 3000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::HIGH_DETAIL: {
@@ -327,7 +337,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(5);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -354,7 +364,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 15000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::ROBOTICS: {
@@ -363,7 +374,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(3);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_7x7);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_7x7);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -390,7 +401,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 10000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         default:
@@ -433,7 +445,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
 
             initialConfig->setConfidenceThreshold(20);
             initialConfig->setLeftRightCheckThreshold(4);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_5x5);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_5x5);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setLeftRightCheck(false);
         } break;
@@ -472,7 +484,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.speckleFilter.speckleRange = 200;
 
             initialConfig->setConfidenceThreshold(97);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setLeftRightCheck(true);
         } break;

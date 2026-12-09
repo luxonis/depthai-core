@@ -17,6 +17,7 @@
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 
@@ -284,7 +285,9 @@ std::shared_ptr<RGBD> RGBD::build(bool autocreate, StereoDepth::PresetMode mode,
         align->outputAligned.link(inDepth);
     } else {
         colorCamOutput->link(inColor);
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         colorCamOutput->link(stereo->inputAlignTo);
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
         stereo->depth.link(inDepth);
     }
     return build();
@@ -479,7 +482,9 @@ void RGBD::alignDepthImpl(const std::shared_ptr<StereoDepth>& stereo,
             align->outputAligned.link(inDepth);
         } else if(platform == Platform::RVC2) {
             colorCamOutput->link(inColor);
+            DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
             colorCamOutput->link(stereo->inputAlignTo);
+            DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
             stereo->depth.link(inDepth);
         } else {
             throw std::runtime_error("Unsupported platform for RGBD with StereoDepth");
@@ -488,7 +493,9 @@ void RGBD::alignDepthImpl(const std::shared_ptr<StereoDepth>& stereo,
         auto* colorCamOutput = camera->requestOutput(frameSize, colorCamOutputType, ImgResizeMode::CROP, fps, true);
         colorCamOutput->link(inColor);
         stereo->depth.link(inDepth);
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         stereo->setDepthAlign(camera->getBoardSocket());
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
     }
 }
 

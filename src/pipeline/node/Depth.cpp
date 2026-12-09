@@ -10,6 +10,7 @@
 #include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImageFiltersConfig.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -809,7 +810,9 @@ void Depth::wireAlignment(Algorithm active, const std::shared_ptr<Device>& devic
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
 
     if(!isRvc4 && active == Algorithm::STEREO) {
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         alignToOutput_->link((*stereoBackend_)->inputAlignTo);
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
         return;
     }
 

@@ -5,6 +5,37 @@
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
+// Whole file: the bindings below intentionally reference the deprecated StereoDepth API
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+
+namespace {
+
+void warnDeprecated(const char* message) {
+    if(PyErr_WarnEx(PyExc_FutureWarning, message, 1) < 0) {
+        throw pybind11::error_already_set();
+    }
+}
+
+// Wraps a deprecated StereoDepth method so that calling it from Python emits a FutureWarning
+template <typename... Args>
+auto deprecatedMethod(void (dai::node::StereoDepth::*method)(Args...), const char* message) {
+    return [method, message](dai::node::StereoDepth& self, Args... args) {
+        warnDeprecated(message);
+        (self.*method)(std::forward<Args>(args)...);
+    };
+}
+
+// Wraps a deprecated StereoDepth input/output so that accessing it from Python emits a FutureWarning
+template <typename T>
+auto deprecatedMember(T dai::node::StereoDepth::*member, const char* message) {
+    return [member, message](dai::node::StereoDepth& self) -> T& {
+        warnDeprecated(message);
+        return self.*member;
+    };
+}
+
+}  // namespace
+
 void bind_stereodepth(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
@@ -75,7 +106,11 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
         .value("DENSITY", StereoDepth::PresetMode::DENSITY)
         .value("ACCURACY", StereoDepth::PresetMode::ACCURACY);
 
-    stereoDepth.def("setFrameSync", &dai::node::StereoDepth::setFrameSync, py::arg("enableFrameSync"), DOC(dai, node, StereoDepth, setFrameSync))
+    stereoDepth
+        .def("setFrameSync",
+             deprecatedMethod(&dai::node::StereoDepth::setFrameSync, "StereoDepth.setFrameSync is deprecated and will be removed in a future release."),
+             py::arg("enableFrameSync"),
+             DOC(dai, node, StereoDepth, setFrameSync))
         .def("build",
              static_cast<std::shared_ptr<StereoDepth> (StereoDepth::*)(Node::Output&, Node::Output&, StereoDepth::PresetMode)>(&StereoDepth::build),
              py::arg("left"),
@@ -91,76 +126,161 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
              py::arg("fps") = std::nullopt)
         .def_readonly("initialConfig", &StereoDepth::initialConfig, DOC(dai, node, StereoDepth, initialConfig))
         .def_readonly("inputConfig", &StereoDepth::inputConfig, DOC(dai, node, StereoDepth, inputConfig))
-        .def_readonly("inputAlignTo", &StereoDepth::inputAlignTo, DOC(dai, node, StereoDepth, inputAlignTo))
+        .def_property_readonly(
+            "inputAlignTo",
+            deprecatedMember(&StereoDepth::inputAlignTo,
+                             "StereoDepth.inputAlignTo is deprecated and will be removed in a future release. Use the ImageAlign node instead."),
+            DOC(dai, node, StereoDepth, inputAlignTo))
         .def_readonly("left", &StereoDepth::left, DOC(dai, node, StereoDepth, left))
         .def_readonly("right", &StereoDepth::right, DOC(dai, node, StereoDepth, right))
         .def_readonly("depth", &StereoDepth::depth, DOC(dai, node, StereoDepth, depth))
         .def_readonly("disparity", &StereoDepth::disparity, DOC(dai, node, StereoDepth, disparity))
-        .def_readonly("syncedLeft", &StereoDepth::syncedLeft, DOC(dai, node, StereoDepth, syncedLeft))
-        .def_readonly("syncedRight", &StereoDepth::syncedRight, DOC(dai, node, StereoDepth, syncedRight))
+        .def_property_readonly("syncedLeft",
+                               deprecatedMember(&StereoDepth::syncedLeft, "StereoDepth.syncedLeft is deprecated and will be removed in a future release."),
+                               DOC(dai, node, StereoDepth, syncedLeft))
+        .def_property_readonly("syncedRight",
+                               deprecatedMember(&StereoDepth::syncedRight, "StereoDepth.syncedRight is deprecated and will be removed in a future release."),
+                               DOC(dai, node, StereoDepth, syncedRight))
         .def_readonly("rectifiedLeft", &StereoDepth::rectifiedLeft, DOC(dai, node, StereoDepth, rectifiedLeft))
         .def_readonly("rectifiedRight", &StereoDepth::rectifiedRight, DOC(dai, node, StereoDepth, rectifiedRight))
-        .def_readonly("outConfig", &StereoDepth::outConfig, DOC(dai, node, StereoDepth, outConfig))
-        .def_readonly("debugDispLrCheckIt1", &StereoDepth::debugDispLrCheckIt1, DOC(dai, node, StereoDepth, debugDispLrCheckIt1))
-        .def_readonly("debugDispLrCheckIt2", &StereoDepth::debugDispLrCheckIt2, DOC(dai, node, StereoDepth, debugDispLrCheckIt2))
-        .def_readonly("debugExtDispLrCheckIt1", &StereoDepth::debugExtDispLrCheckIt1, DOC(dai, node, StereoDepth, debugExtDispLrCheckIt1))
-        .def_readonly("debugExtDispLrCheckIt2", &StereoDepth::debugExtDispLrCheckIt2, DOC(dai, node, StereoDepth, debugExtDispLrCheckIt2))
-        .def_readonly("debugDispCostDump", &StereoDepth::debugDispCostDump, DOC(dai, node, StereoDepth, debugDispCostDump))
+        .def_property_readonly("outConfig",
+                               deprecatedMember(&StereoDepth::outConfig, "StereoDepth.outConfig is deprecated and will be removed in a future release."),
+                               DOC(dai, node, StereoDepth, outConfig))
+        .def_property_readonly(
+            "debugDispLrCheckIt1",
+            deprecatedMember(&StereoDepth::debugDispLrCheckIt1, "StereoDepth.debugDispLrCheckIt1 is deprecated and will be removed in a future release."),
+            DOC(dai, node, StereoDepth, debugDispLrCheckIt1))
+        .def_property_readonly(
+            "debugDispLrCheckIt2",
+            deprecatedMember(&StereoDepth::debugDispLrCheckIt2, "StereoDepth.debugDispLrCheckIt2 is deprecated and will be removed in a future release."),
+            DOC(dai, node, StereoDepth, debugDispLrCheckIt2))
+        .def_property_readonly(
+            "debugExtDispLrCheckIt1",
+            deprecatedMember(&StereoDepth::debugExtDispLrCheckIt1, "StereoDepth.debugExtDispLrCheckIt1 is deprecated and will be removed in a future release."),
+            DOC(dai, node, StereoDepth, debugExtDispLrCheckIt1))
+        .def_property_readonly(
+            "debugExtDispLrCheckIt2",
+            deprecatedMember(&StereoDepth::debugExtDispLrCheckIt2, "StereoDepth.debugExtDispLrCheckIt2 is deprecated and will be removed in a future release."),
+            DOC(dai, node, StereoDepth, debugExtDispLrCheckIt2))
+        .def_property_readonly(
+            "debugDispCostDump",
+            deprecatedMember(&StereoDepth::debugDispCostDump, "StereoDepth.debugDispCostDump is deprecated and will be removed in a future release."),
+            DOC(dai, node, StereoDepth, debugDispCostDump))
         .def_readonly("confidenceMap", &StereoDepth::confidenceMap, DOC(dai, node, StereoDepth, confidenceMap))
 #if 0  // will be enabled when confidence map RGB alignment/LR-check support will be added
         .def_readonly("debugConfMapLrCheckIt1", &StereoDepth::debugConfMapLrCheckIt1, DOC(dai, node, StereoDepth, debugConfMapLrCheckIt1))
         .def_readonly("debugConfMapLrCheckIt2", &StereoDepth::debugConfMapLrCheckIt2, DOC(dai, node, StereoDepth, debugConfMapLrCheckIt2))
 #endif
-        .def("loadMeshFiles", &StereoDepth::loadMeshFiles, py::arg("pathLeft"), py::arg("pathRight"), DOC(dai, node, StereoDepth, loadMeshFiles))
-        .def("loadMeshData", &StereoDepth::loadMeshData, py::arg("dataLeft"), py::arg("dataRight"), DOC(dai, node, StereoDepth, loadMeshData))
-        .def("setMeshStep", &StereoDepth::setMeshStep, py::arg("width"), py::arg("height"), DOC(dai, node, StereoDepth, setMeshStep))
+        .def("loadMeshFiles",
+             deprecatedMethod(&StereoDepth::loadMeshFiles, "StereoDepth.loadMeshFiles is deprecated and will be removed in a future release."),
+             py::arg("pathLeft"),
+             py::arg("pathRight"),
+             DOC(dai, node, StereoDepth, loadMeshFiles))
+        .def("loadMeshData",
+             deprecatedMethod(&StereoDepth::loadMeshData, "StereoDepth.loadMeshData is deprecated and will be removed in a future release."),
+             py::arg("dataLeft"),
+             py::arg("dataRight"),
+             DOC(dai, node, StereoDepth, loadMeshData))
+        .def("setMeshStep",
+             deprecatedMethod(&StereoDepth::setMeshStep, "StereoDepth.setMeshStep is deprecated and will be removed in a future release."),
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, node, StereoDepth, setMeshStep))
         .def("setInputResolution",
-             static_cast<void (StereoDepth::*)(int, int)>(&StereoDepth::setInputResolution),
+             deprecatedMethod(static_cast<void (StereoDepth::*)(int, int)>(&StereoDepth::setInputResolution),
+                              "StereoDepth.setInputResolution is deprecated and will be removed in a future release."),
              py::arg("width"),
              py::arg("height"),
              DOC(dai, node, StereoDepth, setInputResolution))
         .def("setInputResolution",
-             static_cast<void (StereoDepth::*)(const std::tuple<int, int>&)>(&StereoDepth::setInputResolution),
+             deprecatedMethod(static_cast<void (StereoDepth::*)(const std::tuple<int, int>&)>(&StereoDepth::setInputResolution),
+                              "StereoDepth.setInputResolution is deprecated and will be removed in a future release."),
              py::arg("resolution"),
              DOC(dai, node, StereoDepth, setInputResolution, 2))
-        .def("setOutputSize", &StereoDepth::setOutputSize, py::arg("width"), py::arg("height"), DOC(dai, node, StereoDepth, setOutputSize))
-        .def("setOutputKeepAspectRatio", &StereoDepth::setOutputKeepAspectRatio, py::arg("keep"), DOC(dai, node, StereoDepth, setOutputKeepAspectRatio))
+        .def("setOutputSize",
+             deprecatedMethod(&StereoDepth::setOutputSize, "StereoDepth.setOutputSize is deprecated and will be removed in a future release."),
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, node, StereoDepth, setOutputSize))
+        .def("setOutputKeepAspectRatio",
+             deprecatedMethod(&StereoDepth::setOutputKeepAspectRatio,
+                              "StereoDepth.setOutputKeepAspectRatio is deprecated and will be removed in a future release."),
+             py::arg("keep"),
+             DOC(dai, node, StereoDepth, setOutputKeepAspectRatio))
         .def("setDepthAlign",
-             static_cast<void (StereoDepth::*)(StereoDepthProperties::DepthAlign)>(&StereoDepth::setDepthAlign),
+             deprecatedMethod(static_cast<void (StereoDepth::*)(StereoDepthProperties::DepthAlign)>(&StereoDepth::setDepthAlign),
+                              "StereoDepth.setDepthAlign is deprecated and will be removed in a future release. Use the ImageAlign node instead."),
              py::arg("align"),
              DOC(dai, node, StereoDepth, setDepthAlign))
         .def("setDepthAlign",
-             static_cast<void (StereoDepth::*)(CameraBoardSocket)>(&StereoDepth::setDepthAlign),
+             deprecatedMethod(static_cast<void (StereoDepth::*)(CameraBoardSocket)>(&StereoDepth::setDepthAlign),
+                              "StereoDepth.setDepthAlign is deprecated and will be removed in a future release. Use the ImageAlign node instead."),
              py::arg("camera"),
              DOC(dai, node, StereoDepth, setDepthAlign, 2))
-        .def("setRectification", &StereoDepth::setRectification, py::arg("enable"), DOC(dai, node, StereoDepth, setRectification))
-        .def("setLeftRightCheck", &StereoDepth::setLeftRightCheck, py::arg("enable"), DOC(dai, node, StereoDepth, setLeftRightCheck))
-        .def("setSubpixel", &StereoDepth::setSubpixel, py::arg("enable"), DOC(dai, node, StereoDepth, setSubpixel))
+        .def("setRectification",
+             deprecatedMethod(&StereoDepth::setRectification, "StereoDepth.setRectification is deprecated and will be removed in a future release."),
+             py::arg("enable"),
+             DOC(dai, node, StereoDepth, setRectification))
+        .def("setLeftRightCheck",
+             deprecatedMethod(
+                 &StereoDepth::setLeftRightCheck,
+                 "StereoDepth.setLeftRightCheck is deprecated and will be removed in a future release. Use initialConfig.setLeftRightCheck() instead."),
+             py::arg("enable"),
+             DOC(dai, node, StereoDepth, setLeftRightCheck))
+        .def("setSubpixel",
+             deprecatedMethod(&StereoDepth::setSubpixel,
+                              "StereoDepth.setSubpixel is deprecated and will be removed in a future release. Use initialConfig.setSubpixel() instead."),
+             py::arg("enable"),
+             DOC(dai, node, StereoDepth, setSubpixel))
         .def("setSubpixelFractionalBits",
-             &StereoDepth::setSubpixelFractionalBits,
+             deprecatedMethod(&StereoDepth::setSubpixelFractionalBits,
+                              "StereoDepth.setSubpixelFractionalBits is deprecated and will be removed in a future release. Use "
+                              "initialConfig.setSubpixelFractionalBits() instead."),
              py::arg("subpixelFractionalBits"),
              DOC(dai, node, StereoDepth, setSubpixelFractionalBits))
         .def("setExtendedDisparity", &StereoDepth::setExtendedDisparity, py::arg("enable"), DOC(dai, node, StereoDepth, setExtendedDisparity))
-        .def("setRectifyEdgeFillColor", &StereoDepth::setRectifyEdgeFillColor, py::arg("color"), DOC(dai, node, StereoDepth, setRectifyEdgeFillColor))
-        .def("setRuntimeModeSwitch", &StereoDepth::setRuntimeModeSwitch, DOC(dai, node, StereoDepth, setRuntimeModeSwitch))
+        .def("setRectifyEdgeFillColor",
+             deprecatedMethod(&StereoDepth::setRectifyEdgeFillColor,
+                              "StereoDepth.setRectifyEdgeFillColor is deprecated and will be removed in a future release."),
+             py::arg("color"),
+             DOC(dai, node, StereoDepth, setRectifyEdgeFillColor))
+        .def("setRuntimeModeSwitch",
+             deprecatedMethod(&StereoDepth::setRuntimeModeSwitch, "StereoDepth.setRuntimeModeSwitch is deprecated and will be removed in a future release."),
+             DOC(dai, node, StereoDepth, setRuntimeModeSwitch))
         .def("setNumFramesPool", &StereoDepth::setNumFramesPool, DOC(dai, node, StereoDepth, setNumFramesPool))
         .def("setPostProcessingHardwareResources",
-             &StereoDepth::setPostProcessingHardwareResources,
+             deprecatedMethod(&StereoDepth::setPostProcessingHardwareResources,
+                              "StereoDepth.setPostProcessingHardwareResources is deprecated and will be removed in a future release."),
              DOC(dai, node, StereoDepth, setPostProcessingHardwareResources))
         .def("setDefaultProfilePreset", &StereoDepth::setDefaultProfilePreset, DOC(dai, node, StereoDepth, setDefaultProfilePreset))
-        .def("useHomographyRectification", &StereoDepth::useHomographyRectification, DOC(dai, node, StereoDepth, useHomographyRectification))
-        .def("enableDistortionCorrection", &StereoDepth::enableDistortionCorrection, DOC(dai, node, StereoDepth, enableDistortionCorrection))
-        .def("setBaseline", &StereoDepth::setBaseline, DOC(dai, node, StereoDepth, setBaseline))
-        .def("setFocalLength", &StereoDepth::setFocalLength, DOC(dai, node, StereoDepth, setFocalLength))
+        .def("useHomographyRectification",
+             deprecatedMethod(&StereoDepth::useHomographyRectification,
+                              "StereoDepth.useHomographyRectification is deprecated and will be removed in a future release."),
+             DOC(dai, node, StereoDepth, useHomographyRectification))
+        .def("enableDistortionCorrection",
+             deprecatedMethod(&StereoDepth::enableDistortionCorrection,
+                              "StereoDepth.enableDistortionCorrection is deprecated and will be removed in a future release."),
+             DOC(dai, node, StereoDepth, enableDistortionCorrection))
+        .def("setBaseline",
+             deprecatedMethod(&StereoDepth::setBaseline, "StereoDepth.setBaseline is deprecated and will be removed in a future release."),
+             DOC(dai, node, StereoDepth, setBaseline))
+        .def("setFocalLength",
+             deprecatedMethod(&StereoDepth::setFocalLength, "StereoDepth.setFocalLength is deprecated and will be removed in a future release."),
+             DOC(dai, node, StereoDepth, setFocalLength))
         .def("setDisparityToDepthUseSpecTranslation",
-             &StereoDepth::setDisparityToDepthUseSpecTranslation,
+             deprecatedMethod(&StereoDepth::setDisparityToDepthUseSpecTranslation,
+                              "StereoDepth.setDisparityToDepthUseSpecTranslation is deprecated and will be removed in a future release."),
              DOC(dai, node, StereoDepth, setDisparityToDepthUseSpecTranslation))
         .def("setRectificationUseSpecTranslation",
-             &StereoDepth::setRectificationUseSpecTranslation,
+             deprecatedMethod(&StereoDepth::setRectificationUseSpecTranslation,
+                              "StereoDepth.setRectificationUseSpecTranslation is deprecated and will be removed in a future release."),
              DOC(dai, node, StereoDepth, setRectificationUseSpecTranslation))
         .def("setDepthAlignmentUseSpecTranslation",
-             &StereoDepth::setDepthAlignmentUseSpecTranslation,
+             deprecatedMethod(&StereoDepth::setDepthAlignmentUseSpecTranslation,
+                              "StereoDepth.setDepthAlignmentUseSpecTranslation is deprecated and will be removed in a future release."),
              DOC(dai, node, StereoDepth, setDepthAlignmentUseSpecTranslation))
         .def("setAlphaScaling", &StereoDepth::setAlphaScaling, DOC(dai, node, StereoDepth, setAlphaScaling));
     daiNodeModule.attr("StereoDepth").attr("Properties") = stereoDepthProperties;
 }
+
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING

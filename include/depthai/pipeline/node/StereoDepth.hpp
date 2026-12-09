@@ -5,6 +5,7 @@
 
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 
 namespace dai {
 namespace node {
@@ -15,7 +16,11 @@ namespace node {
 class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthProperties> {
    public:
     constexpr static const char* NAME = "StereoDepth";
+    // Constructors and the destructor touch the deprecated inputs/outputs, which must not warn
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     StereoDepth() = default;
+    ~StereoDepth() override;
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
     /**
      * Preset modes for stereo depth.
@@ -59,8 +64,10 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
                                        std::optional<float> fps = std::nullopt);
 
    protected:
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     using DeviceNodeCRTP::DeviceNodeCRTP;
     StereoDepth(std::unique_ptr<Properties> props);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
     Properties& getProperties();
 
    private:
@@ -68,7 +75,12 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setRvc4ProfilePreset(PresetMode mode);
 
    public:
-    using MedianFilter = dai::StereoDepthConfig::MedianFilter;
+    /**
+     * @deprecated This alias is deprecated and will be removed in a future release. Use StereoDepthConfig::MedianFilter instead.
+     */
+    using MedianFilter
+        [[deprecated("StereoDepth::MedianFilter is deprecated and will be removed in a future release. Use StereoDepthConfig::MedianFilter instead.")]] =
+            dai::StereoDepthConfig::MedianFilter;
 
     /**
      * Initial config to use for StereoDepth.
@@ -84,8 +96,11 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Input align to message.
      * Default queue is non-blocking with size 1.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use the ImageAlign node instead.
      */
-    Input inputAlignTo{*this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}}, true}};
+    [[deprecated("StereoDepth::inputAlignTo is deprecated and will be removed in a future release. Use the ImageAlign node instead.")]] Input inputAlignTo{
+        *this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}}, true}};
 
     /**
      * Input for left ImgFrame of left-right pair
@@ -117,13 +132,19 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
 
     /**
      * Passthrough ImgFrame message from 'left' Input.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output syncedLeft{*this, {"syncedLeft", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::syncedLeft is deprecated and will be removed in a future release.")]] Output syncedLeft{
+        *this, {"syncedLeft", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Passthrough ImgFrame message from 'right' Input.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output syncedRight{*this, {"syncedRight", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::syncedRight is deprecated and will be removed in a future release.")]] Output syncedRight{
+        *this, {"syncedRight", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries RAW8 encoded (grayscale) rectified frame data.
@@ -137,38 +158,56 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
 
     /**
      * Outputs StereoDepthConfig message that contains current stereo configuration.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output outConfig{*this, {"outConfig", DEFAULT_GROUP, {{{DatatypeEnum::StereoDepthConfig, false}}}}};
+    [[deprecated("StereoDepth::outConfig is deprecated and will be removed in a future release.")]] Output outConfig{
+        *this, {"outConfig", DEFAULT_GROUP, {{{DatatypeEnum::StereoDepthConfig, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries left-right check first iteration (before combining with second iteration) disparity map.
      * Useful for debugging/fine tuning.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output debugDispLrCheckIt1{*this, {"debugDispLrCheckIt1", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::debugDispLrCheckIt1 is deprecated and will be removed in a future release.")]] Output debugDispLrCheckIt1{
+        *this, {"debugDispLrCheckIt1", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries left-right check second iteration (before combining with first iteration) disparity map.
      * Useful for debugging/fine tuning.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output debugDispLrCheckIt2{*this, {"debugDispLrCheckIt2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::debugDispLrCheckIt2 is deprecated and will be removed in a future release.")]] Output debugDispLrCheckIt2{
+        *this, {"debugDispLrCheckIt2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries extended left-right check first iteration (downscaled frame, before combining with second iteration) disparity map.
      * Useful for debugging/fine tuning.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output debugExtDispLrCheckIt1{*this, {"debugExtDispLrCheckIt1", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::debugExtDispLrCheckIt1 is deprecated and will be removed in a future release.")]] Output debugExtDispLrCheckIt1{
+        *this, {"debugExtDispLrCheckIt1", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries extended left-right check second iteration (downscaled frame, before combining with first iteration) disparity map.
      * Useful for debugging/fine tuning.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output debugExtDispLrCheckIt2{*this, {"debugExtDispLrCheckIt2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::debugExtDispLrCheckIt2 is deprecated and will be removed in a future release.")]] Output debugExtDispLrCheckIt2{
+        *this, {"debugExtDispLrCheckIt2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries cost dump of disparity map.
      * Useful for debugging/fine tuning.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    Output debugDispCostDump{*this, {"debugDispCostDump", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
+    [[deprecated("StereoDepth::debugDispCostDump is deprecated and will be removed in a future release.")]] Output debugDispCostDump{
+        *this, {"debugDispCostDump", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries RAW8 confidence map.
@@ -190,53 +229,73 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * width: 1280 / 16 + 1 = 81
      *
      * height: 800 / 16 + 1 = 51
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void loadMeshFiles(const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight);
+    [[deprecated("StereoDepth::loadMeshFiles is deprecated and will be removed in a future release.")]] void loadMeshFiles(
+        const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight);
 
     /**
      * Specify mesh calibration data for 'left' and 'right' inputs, as vectors of bytes.
      * Overrides useHomographyRectification behavior.
      * See `loadMeshFiles` for the expected data format
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void loadMeshData(const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight);
+    [[deprecated("StereoDepth::loadMeshData is deprecated and will be removed in a future release.")]] void loadMeshData(
+        const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight);
 
     /**
      * Set the distance between mesh points. Default: (16, 16)
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setMeshStep(int width, int height);
+    [[deprecated("StereoDepth::setMeshStep is deprecated and will be removed in a future release.")]] void setMeshStep(int width, int height);
 
     /**
      * Specify input resolution size
      *
      * Optional if MonoCamera exists, otherwise necessary
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setInputResolution(int width, int height);
+    [[deprecated("StereoDepth::setInputResolution is deprecated and will be removed in a future release.")]] void setInputResolution(int width, int height);
 
     /**
      * Specify input resolution size
      *
      * Optional if MonoCamera exists, otherwise necessary
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setInputResolution(const std::tuple<int, int>& resolution);
+    [[deprecated("StereoDepth::setInputResolution is deprecated and will be removed in a future release.")]] void setInputResolution(
+        const std::tuple<int, int>& resolution);
 
     /**
      * Specify disparity/depth output resolution size, implemented by scaling.
      *
      * Currently only applicable when aligning to RGB camera
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setOutputSize(int width, int height);
+    [[deprecated("StereoDepth::setOutputSize is deprecated and will be removed in a future release.")]] void setOutputSize(int width, int height);
 
     /**
      * Specifies whether the frames resized by `setOutputSize` should preserve aspect ratio,
      * with potential cropping when enabled. Default `true`
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setOutputKeepAspectRatio(bool keep);
+    [[deprecated("StereoDepth::setOutputKeepAspectRatio is deprecated and will be removed in a future release.")]] void setOutputKeepAspectRatio(bool keep);
 
     /**
      * @param align Set the disparity/depth alignment: centered (between the 'left' and 'right' inputs),
      * or from the perspective of a rectified output stream
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use the ImageAlign node instead.
      */
-    void setDepthAlign(Properties::DepthAlign align);
+    [[deprecated("StereoDepth::setDepthAlign is deprecated and will be removed in a future release. Use the ImageAlign node instead.")]] void setDepthAlign(
+        Properties::DepthAlign align);
 
     /**
      * Align disparity/depth to the perspective of the given camera socket.
@@ -249,20 +308,28 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * RECTIFIED_RIGHT or LEFT / RIGHT instead. The RVC4 firmware does not read this setting.
      *
      * @param camera Camera from whose perspective the disparity/depth will be aligned
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use the ImageAlign node instead.
      */
-    void setDepthAlign(CameraBoardSocket camera);
+    [[deprecated("StereoDepth::setDepthAlign is deprecated and will be removed in a future release. Use the ImageAlign node instead.")]] void setDepthAlign(
+        CameraBoardSocket camera);
 
     /**
      * Rectify input images or not.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setRectification(bool enable);
+    [[deprecated("StereoDepth::setRectification is deprecated and will be removed in a future release.")]] void setRectification(bool enable);
 
     /**
      * Computes and combines disparities in both L-R and R-L directions, and combine them.
      *
      * For better occlusion handling, discarding invalid disparity values
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use initialConfig->setLeftRightCheck() instead.
      */
-    void setLeftRightCheck(bool enable);
+    [[deprecated("StereoDepth::setLeftRightCheck is deprecated and will be removed in a future release. Use initialConfig->setLeftRightCheck() instead.")]] void
+    setLeftRightCheck(bool enable);
 
     /**
      * Computes disparity with sub-pixel interpolation (by default 3 fractional bits on RVC2, 4 on RVC4).
@@ -270,8 +337,11 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      *
      * Suitable for long range.
      * On RVC4, subpixel is always enabled with 4 fractional bits.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use initialConfig->setSubpixel() instead.
      */
-    void setSubpixel(bool enable);
+    [[deprecated("StereoDepth::setSubpixel is deprecated and will be removed in a future release. Use initialConfig->setSubpixel() instead.")]] void
+    setSubpixel(bool enable);
 
     /**
      * Number of fractional bits for subpixel mode.
@@ -280,8 +350,13 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Valid values: 3,4,5.
      * Defines the number of fractional disparities: 2^x.
      * Median filter postprocessing is supported only for 3 fractional bits.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release. Use initialConfig->setSubpixelFractionalBits() instead.
      */
-    void setSubpixelFractionalBits(int subpixelFractionalBits);
+    [[deprecated(
+        "StereoDepth::setSubpixelFractionalBits is deprecated and will be removed in a future release. Use initialConfig->setSubpixelFractionalBits() "
+        "instead.")]] void
+    setSubpixelFractionalBits(int subpixelFractionalBits);
 
     /**
      * Doubles the disparity range, combined from full resolution and downscaled images.
@@ -294,14 +369,18 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Fill color for missing data at frame edges
      * @param color Grayscale 0..255, or -1 to replicate pixels
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setRectifyEdgeFillColor(int color);
+    [[deprecated("StereoDepth::setRectifyEdgeFillColor is deprecated and will be removed in a future release.")]] void setRectifyEdgeFillColor(int color);
 
     /**
      * Enable runtime stereo mode switch, e.g. from standard to LR-check.
      * Note: when enabled resources allocated for worst case to enable switching to any mode.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setRuntimeModeSwitch(bool enable);
+    [[deprecated("StereoDepth::setRuntimeModeSwitch is deprecated and will be removed in a future release.")]] void setRuntimeModeSwitch(bool enable);
 
     /**
      * Specify number of frames in pool.
@@ -314,8 +393,11 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Suitable only to increase post processing runtime.
      * @param numShaves Number of shaves.
      * @param numMemorySlices Number of memory slices.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setPostProcessingHardwareResources(int numShaves, int numMemorySlices);
+    [[deprecated("StereoDepth::setPostProcessingHardwareResources is deprecated and will be removed in a future release.")]] void
+    setPostProcessingHardwareResources(int numShaves, int numMemorySlices);
 
     /**
      * Sets a default preset based on specified option.
@@ -335,51 +417,72 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * false: sparse mesh is generated on-device from calibration data with mesh step specified with setMeshStep (Default: (16, 16)), can correct lens
      * distortion. Implementation for generating the mesh is same as opencv's initUndistortRectifyMap function. Only the first 8 distortion coefficients are
      * used from calibration data.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void useHomographyRectification(bool useHomographyRectification);
+    [[deprecated("StereoDepth::useHomographyRectification is deprecated and will be removed in a future release.")]] void useHomographyRectification(
+        bool useHomographyRectification);
 
     /**
      * Equivalent to useHomographyRectification(!enableDistortionCorrection)
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void enableDistortionCorrection(bool enableDistortionCorrection);
+    [[deprecated("StereoDepth::enableDistortionCorrection is deprecated and will be removed in a future release.")]] void enableDistortionCorrection(
+        bool enableDistortionCorrection);
 
     /**
      * Whether to enable frame syncing inside stereo node or not. Suitable if inputs are known to be synced.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setFrameSync(bool enableFrameSync);
+    [[deprecated("StereoDepth::setFrameSync is deprecated and will be removed in a future release.")]] void setFrameSync(bool enableFrameSync);
 
     /**
      * Override baseline from calibration.
      * Used only in disparity to depth conversion.
      * Units are centimeters.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setBaseline(float baseline);
+    [[deprecated("StereoDepth::setBaseline is deprecated and will be removed in a future release.")]] void setBaseline(float baseline);
 
     /**
      * Override focal length from calibration.
      * Used only in disparity to depth conversion.
      * Units are pixels.
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setFocalLength(float focalLength);
+    [[deprecated("StereoDepth::setFocalLength is deprecated and will be removed in a future release.")]] void setFocalLength(float focalLength);
 
     /**
      * Use baseline information for disparity to depth conversion from specs (design data) or from calibration.
      * Default: true
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setDisparityToDepthUseSpecTranslation(bool specTranslation);
+    [[deprecated("StereoDepth::setDisparityToDepthUseSpecTranslation is deprecated and will be removed in a future release.")]] void
+    setDisparityToDepthUseSpecTranslation(bool specTranslation);
 
     /**
      * Obtain rectification matrices using spec translation (design data) or from calibration in calculations.
      * Should be used only for debugging.
      * Default: false
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setRectificationUseSpecTranslation(bool specTranslation);
+    [[deprecated("StereoDepth::setRectificationUseSpecTranslation is deprecated and will be removed in a future release.")]] void
+    setRectificationUseSpecTranslation(bool specTranslation);
 
     /**
      * Use baseline information for depth alignment from specs (design data) or from calibration.
      * Default: true
+     *
+     * @deprecated This API is deprecated and will be removed in a future release.
      */
-    void setDepthAlignmentUseSpecTranslation(bool specTranslation);
+    [[deprecated("StereoDepth::setDepthAlignmentUseSpecTranslation is deprecated and will be removed in a future release.")]] void
+    setDepthAlignmentUseSpecTranslation(bool specTranslation);
 
     /**
      * Free scaling parameter between 0 (when all the pixels in the undistorted image are valid)
