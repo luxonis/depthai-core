@@ -910,6 +910,11 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(dynamic_calibration_cheirality_test src/onhost_tests/dynamic_calibration_cheirality_test.cpp)
     target_link_libraries(dynamic_calibration_cheirality_test PRIVATE dynamic_calibration_imported)
     dai_set_test_labels(dynamic_calibration_cheirality_test onhost ci)
+
+    # Conversion of depthai calibration data to the calibration library's handles.
+    dai_add_test(dynamic_calibration_utils_test src/onhost_tests/dynamic_calibration_utils_test.cpp)
+    target_link_libraries(dynamic_calibration_utils_test PRIVATE dynamic_calibration_imported)
+    dai_set_test_labels(dynamic_calibration_utils_test onhost ci)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
