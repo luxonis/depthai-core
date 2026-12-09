@@ -98,6 +98,7 @@ bool readRawExposureTimeNs(
 
 constexpr int kDefaultStreamBufferCount = 14;
 constexpr int kHfrStreamBufferCount = 48;
+constexpr float kHighFpsModeMinFps = 120.999999f;  // Above it a camera without a shared ISP runs in the high speed (HFR) mode
 constexpr int32_t kExtraHalBuffers = 2;
 constexpr unsigned int SENSOR_ERROR_GPIO_CHIP = 0;
 
@@ -568,9 +569,13 @@ void CameraSensor::build(dai::CameraSensorType type) {
     }
     static const dai::Version minOsVersionForNineOutputs(1, 51, 0);  // Older OS versions run max. 3 outputs, the raw one included
     const bool osSupportsNineOutputs = dai::gate::getOSVersion() >= minOsVersionForNineOutputs;
-    if(osSupportsNineOutputs && outputSpecs.size() > 9) {
+    const bool hdrOrHighFps = initialControl.enableHdr || curFps > kHighFpsModeMinFps;  // The newer OS pipelines cover neither
+    if(osSupportsNineOutputs && !hdrOrHighFps && outputSpecs.size() > 9) {
         throw std::runtime_error(
             "rvc4 currently supports max. 9 outputs and the raw output per Camera sensor. Add an ImageManip node or contact support if you need more.");
+    } else if(hdrOrHighFps && hasRaw + outputSpecs.size() > 3) {
+        throw std::runtime_error(
+            "rvc4 supports max. 3 outputs per Camera sensor, the raw output included, with HDR or above 120 fps. Add an ImageManip node if you need more.");
     } else if(!osSupportsNineOutputs && hasRaw + outputSpecs.size() > 3) {
         throw std::runtime_error("rvc4 supports max. 3 outputs per Camera sensor, the raw output included, on OS versions older than "
                                  + minOsVersionForNineOutputs.toString()
@@ -877,7 +882,7 @@ void CameraSensor::run() {
     int allStreamsSize = outputSpecs.size() + hasRaw;
     curStreams.reserve(allStreamsSize);
     curStreamsPtrs.reserve(allStreamsSize);
-    highFpsMode = curFps > 120.999999f;
+    highFpsMode = curFps > kHighFpsModeMinFps;
     const bool sharedIspRoute = explicitIspRoute.has_value() && !dai::ispRouteUsesBps(*explicitIspRoute)  // Shared ISP needs NORMAL mode: HFR ignores the route
                                 && !dai::ispRouteHasDedicatedFullIfe(*explicitIspRoute);
     hfrModeEnabled = highFpsMode && !sharedIspRoute;  // sharedIspRoute keeps kHfrStreamBufferCount: a shallow pool shows as frozen frames
