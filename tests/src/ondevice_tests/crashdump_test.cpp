@@ -21,11 +21,11 @@ using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 
 constexpr auto NO_CALLBACK_TIMEOUT = 5s;
-constexpr auto CRASH_DUMP_CALLBACK_TIMEOUT = 30s;
+constexpr auto CRASH_DUMP_CALLBACK_TIMEOUT = 60s;
 constexpr auto CRASH_DUMP_FILE_TIMEOUT = 15s;
 constexpr auto PIPELINE_RUNNING_TIMEOUT = 15s;
 constexpr auto RECONNECT_EVENT_TIMEOUT = 45s;
-constexpr auto CRASH_DETECTION_TIMEOUT = 20s;
+constexpr auto CRASH_DETECTION_TIMEOUT = 60s;
 
 class ScopedEnvVar {
    public:
@@ -263,6 +263,23 @@ TEST_CASE("Crashdump callback is invoked on device crash regardless of reconnect
         REQUIRE(observer.waitForCount(1, CRASH_DUMP_CALLBACK_TIMEOUT));
         requireCrashDumpPayload(observer.get(0));
     }
+}
+
+TEST_CASE("Crashdump callback is invoked when reconnection gives up before the device reboots") {
+    ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
+    ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
+    ScopedEnvVar crashdumpPath("DEPTHAI_CRASHDUMP", std::nullopt);
+    ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", std::nullopt);
+    ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "1");
+
+    CrashObserver observer;
+    dai::Device device;
+    skipPayloadCaseIfIncompleteOverUsb(device);
+    device.registerCrashdumpCallback([&](std::shared_ptr<dai::CrashDump> dump) { observer.callback(dump); });
+
+    device.crashDevice();
+    REQUIRE(observer.waitForCount(1, CRASH_DUMP_CALLBACK_TIMEOUT));
+    requireCrashDumpPayload(observer.get(0));
 }
 
 TEST_CASE("Crashdump callback is delivered once when processing fails") {
