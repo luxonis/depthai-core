@@ -18,7 +18,7 @@ namespace node {
 /**
  * @brief StereoDepth node. Compute stereo disparity and depth from left-right image pair.
  *
- * The node does not rectify the images itself. It creates and links these subnodes, on RVC2 and on RVC4:
+ * The node does not rectify or sync the images itself. It creates and links these subnodes, on RVC2 and on RVC4:
  *   left  -> ImageManip (GRAY8) -> Rectification -> Sync -> MessageDemux -> stereo matching
  *   right -> ImageManip (GRAY8) ->
  */
@@ -82,13 +82,6 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
    private:
     void setRvc2ProfilePreset(PresetMode mode);
     void setRvc4ProfilePreset(PresetMode mode);
-    void applyRectificationMode();
-
-    // What setRectification asked for
-    bool rectificationEnabled = true;
-    // A custom mesh can only be applied by the stereo matching node itself
-    bool customMeshLoaded = false;
-
    public:
     void buildInternal() override;
 
@@ -299,7 +292,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Overrides useHomographyRectification behavior.
      * See `loadMeshFiles` for the expected data format
      *
-     * With a custom mesh the node warps the frames with that mesh itself, and the Rectification subnode passes them through.
+     * Not supported any more and throws: the Rectification subnode rectifies from the calibration, and StereoDepth has no warp of its own.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -308,6 +301,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
 
     /**
      * Set the distance between mesh points. Default: (16, 16)
+     *
+     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -431,6 +426,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Fill color for missing data at frame edges
      * @param color Grayscale 0..255, or -1 to replicate pixels
      *
+     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
     [[deprecated("StereoDepth::setRectifyEdgeFillColor is deprecated and will be removed in a future release.")]] void setRectifyEdgeFillColor(int color);
@@ -479,6 +476,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * distortion. Implementation for generating the mesh is same as opencv's initUndistortRectifyMap function. Only the first 8 distortion coefficients are
      * used from calibration data.
      *
+     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
     [[deprecated("StereoDepth::useHomographyRectification is deprecated and will be removed in a future release.")]] void useHomographyRectification(
@@ -487,6 +486,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Equivalent to useHomographyRectification(!enableDistortionCorrection)
      *
+     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
     [[deprecated("StereoDepth::enableDistortionCorrection is deprecated and will be removed in a future release.")]] void enableDistortionCorrection(
@@ -494,6 +495,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
 
     /**
      * Whether to enable frame syncing inside stereo node or not. Suitable if inputs are known to be synced.
+     *
+     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -530,6 +533,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Obtain rectification matrices using spec translation (design data) or from calibration in calculations.
      * Should be used only for debugging.
      * Default: false
+     *
+     * Does not affect rectification any more (the Rectification subnode rectifies). RVC2 still reads it for the deprecated depth alignment.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */

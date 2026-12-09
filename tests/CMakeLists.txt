@@ -533,6 +533,10 @@ dai_set_test_labels(multi_device_pipeline_test onhost)
 dai_add_test(stop_pipeline_test src/onhost_tests/pipeline/stop_pipeline_test.cpp)
 dai_set_test_labels(stop_pipeline_test onhost ci)
 
+# StereoDepth subnode wiring test (host only)
+dai_add_test(stereo_depth_subnodes_test src/onhost_tests/pipeline/node/stereo_depth_subnodes_test.cpp)
+dai_set_test_labels(stereo_depth_subnodes_test onhost ci)
+
 # Public NNArchive head serialization (no downloaded model required)
 dai_add_test(nn_archive_head_test src/onhost_tests/nn_archive/head_test.cpp)
 dai_set_test_labels(nn_archive_head_test onhost ci)
