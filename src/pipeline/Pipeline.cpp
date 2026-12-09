@@ -29,6 +29,7 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
@@ -1586,6 +1587,10 @@ void PipelineImpl::start() {
     //         throw std::runtime_error(fmt::format("Node '{}' was not built", node->getName()));
     //     }
     // }
+
+    for(const auto& node : getAllNodes()) {
+        if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
+    }
 
     build();
 

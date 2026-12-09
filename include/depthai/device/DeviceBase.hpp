@@ -335,9 +335,11 @@ class DeviceBase {
     std::optional<Version> getBootloaderVersion();
 
     /**
-     * Gets device OS version if supported by the connected device.
+     * Gets the original OS version string cached when the connection was established.
+     * The cache is refreshed on reconnect and remains available after close.
+     * If the connection-time read failed, retries the read and propagates any error.
      *
-     * @returns OS version string, for example "1.32.0"
+     * @returns OS version string, or an empty string for unsupported devices
      */
     std::string getOSVersion();
 

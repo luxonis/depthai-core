@@ -662,6 +662,13 @@ endif()
 # Telemetry fork safety test
 dai_add_test(telemetry_fork_test src/onhost_tests/utility/telemetry_fork_test.cpp)
 dai_set_test_labels(telemetry_fork_test onhost ci nowindows)
+if(NOT WIN32)
+    dai_add_test(fork_child_test src/onhost_tests/utility/fork_child_test.cpp)
+    dai_set_test_labels(fork_child_test onhost ci nowindows)
+    dai_add_test(fork_device_test src/ondevice_tests/fork_device_test.cpp)
+    # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
+    dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
+endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     add_executable(telemetry_exit_test_child src/onhost_tests/utility/telemetry_exit_test_child.cpp)
@@ -1405,3 +1412,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     dai_add_test(poe_link_reset_test src/ondevice_tests/poe_link_reset_test.cpp)
     dai_set_test_labels(poe_link_reset_test ondevice rvc2 poe rvc4 rvc4ffc ci noreplayci nousb)
 endif()
+
+# Device OS version cache: the reconnect case drops the link
+dai_add_test(device_os_version_test src/ondevice_tests/device_os_version_test.cpp)
+dai_set_test_labels(device_os_version_test ondevice rvc2_all rvc4 ci noreplayci)
