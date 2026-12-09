@@ -1,6 +1,11 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,5 +59,62 @@ TEST_CASE("Camera: undistorted output uses the GPU, or falls back to the CPU") {
     REQUIRE(!backends.empty());
     for(const auto& backend : backends) {
         REQUIRE(backend == expectedBackend);
+    }
+}
+
+TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
+    constexpr float kFps = 10.0f;
+    constexpr int kFramesPerOutput = 10;
+    constexpr auto kFrameTimeout = std::chrono::seconds(10);
+    // Small outputs keep the host link out of the test. The raw output is counted on the device for the same reason
+    const std::vector<std::pair<uint32_t, uint32_t>> kSizes = {
+        {320, 240}, {352, 264}, {384, 288}, {416, 312}, {448, 336}, {480, 360}, {512, 384}, {544, 408}, {576, 432}};
+
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    REQUIRE(device->getPlatform() == dai::Platform::RVC4);
+    const auto osVersion = device->getOSVersion();
+    if(dai::Version(osVersion) < dai::Version(1, 51, 0)) {
+        SKIP("More than 3 outputs per sensor need OS 1.51.0 or newer, the device runs " << osVersion);
+    }
+
+    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, std::nullopt, kFps);
+    std::vector<std::shared_ptr<dai::MessageQueue>> queues;
+    for(const auto& size : kSizes) {
+        auto* output = camera->requestOutput(size, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, kFps);
+        REQUIRE(output != nullptr);
+        queues.push_back(output->createOutputQueue(4, false));
+    }
+    auto rawCounter = p.create<dai::node::BenchmarkIn>();
+    rawCounter->setRunOnHost(false);
+    rawCounter->sendReportEveryNMessages(kFramesPerOutput);
+    camera->raw.link(rawCounter->input);
+    auto rawReports = rawCounter->report.createOutputQueue();
+    p.start();
+
+    // Every output delivers frames of its size. Reading the outputs in turn keeps each queue at the frame rate, so the
+    // outputs share sequence numbers: they are views of the same sensor frames
+    std::vector<std::set<int64_t>> sequenceNumbers(kSizes.size());
+    for(int n = 0; n < kFramesPerOutput; n++) {
+        for(size_t i = 0; i < kSizes.size(); i++) {
+            bool timedOut = false;
+            auto frame = queues[i]->get<dai::ImgFrame>(kFrameTimeout, timedOut);
+            if(timedOut) FAIL("No frame " << n << " on output " << i << " in " << kFrameTimeout.count() << " s");
+            REQUIRE(frame->getWidth() == kSizes[i].first);
+            REQUIRE(frame->getHeight() == kSizes[i].second);
+            sequenceNumbers[i].insert(frame->getSequenceNum());
+        }
+    }
+    bool timedOut = false;
+    auto rawReport = rawReports->get<dai::BenchmarkReport>(kFrameTimeout, timedOut);
+    if(timedOut) FAIL("No report of " << kFramesPerOutput << " raw frames in " << kFrameTimeout.count() << " s");
+    REQUIRE(rawReport->numMessagesReceived >= kFramesPerOutput);
+
+    for(size_t i = 1; i < kSizes.size(); i++) {
+        std::vector<int64_t> common;
+        std::set_intersection(
+            sequenceNumbers[0].begin(), sequenceNumbers[0].end(), sequenceNumbers[i].begin(), sequenceNumbers[i].end(), std::back_inserter(common));
+        INFO("Output " << i << " shares no sequence number with output 0");
+        REQUIRE(!common.empty());
     }
 }

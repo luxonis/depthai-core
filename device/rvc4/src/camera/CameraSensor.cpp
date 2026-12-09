@@ -566,8 +566,15 @@ void CameraSensor::build(dai::CameraSensorType type) {
     } else {
         logger->info("NOT turning fsync slave mode on as OS is old");
     }
-    if(hasRaw + outputSpecs.size() > 3) {
-        throw std::runtime_error("rvc4 currently supports max. 3 outputs per Camera sensor. Add an ImageManip node or contact support if you need more.");
+    static const dai::Version minOsVersionForNineOutputs(1, 51, 0);  // Older OS versions run max. 3 outputs, the raw one included
+    const bool osSupportsNineOutputs = dai::gate::getOSVersion() >= minOsVersionForNineOutputs;
+    if(osSupportsNineOutputs && outputSpecs.size() > 9) {
+        throw std::runtime_error(
+            "rvc4 currently supports max. 9 outputs and the raw output per Camera sensor. Add an ImageManip node or contact support if you need more.");
+    } else if(!osSupportsNineOutputs && hasRaw + outputSpecs.size() > 3) {
+        throw std::runtime_error("rvc4 supports max. 3 outputs per Camera sensor, the raw output included, on OS versions older than "
+                                 + minOsVersionForNineOutputs.toString()
+                                 + ". Update the OS for up to 9 outputs and the raw output, or add an ImageManip node.");
     } else if(!hasRaw && outputSpecs.empty()) {
         throw std::runtime_error("CameraSensor must have at least one output. Use requestOutput() or create a link from raw output.");
     }
