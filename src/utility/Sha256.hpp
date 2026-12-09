@@ -1,4 +1,4 @@
-#pragma once  // SHA-256 of FIPS 180-4, written for depthai-core (MIT license of this repository)
+#pragma once
 
 #include <algorithm>
 #include <array>

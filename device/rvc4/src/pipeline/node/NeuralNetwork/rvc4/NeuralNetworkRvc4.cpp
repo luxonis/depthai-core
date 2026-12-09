@@ -130,7 +130,7 @@ bool isDeviceModelInstalled(const std::string& modelPath) {
 
 dai::DeviceModelAsset getDeviceModelAsset(const std::string& path) {
     static std::mutex mutex;
-    static std::unordered_map<std::string, dai::DeviceModelAsset> assets;  // The files are part of the read-only OS image
+    static std::unordered_map<std::string, dai::DeviceModelAsset> assets;
     std::lock_guard<std::mutex> lock(mutex);
     if(const auto it = assets.find(path); it != assets.end()) return it->second;
 
