@@ -10,7 +10,12 @@ namespace dai {
 namespace node {
 
 /**
- * @brief Thermal node.
+ * @brief Thermal node: temperature and color images of a thermal camera.
+ *
+ * Supported sensors: Tiny1-C on OAK-T (RVC2), and Seek Eagle on OAK4 devices (RVC4) with Luxonis OS 1.50.0 or later. With an older
+ * OS the Seek Eagle is not detected, and build() fails with "Camera socket not found on the connected device".
+ * The first start of a Seek Eagle core on a device first reads the core's calibration, in about 15 seconds; if it has to be read over
+ * I2C, it takes up to about 15 minutes, and the device log says so. Later starts take a few seconds.
  */
 class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
    public:
@@ -42,7 +47,7 @@ class Thermal : public DeviceNodeCRTP<DeviceNode, Thermal, ThermalProperties> {
     Output temperature{*this, {"temperature", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Outputs the thermal image colored with ThermalConfig's color palette: YUV422i on RVC2, NV12 on RVC4.
+     * Outputs the thermal image: grayscale YUV422i on RVC2; NV12 colored with `imageParams.colorPalette` on RVC4.
      */
     Output color{*this, {"color", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
