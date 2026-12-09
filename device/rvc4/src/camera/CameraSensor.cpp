@@ -860,12 +860,14 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
-        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.flashSensorMode, cameraDescription.camera.socket) || stopRequested)
-            return;
+        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.flashSensorMode, cameraDescription.camera.socket)) return;
+        std::lock_guard<std::mutex> stopLock(stopMtx);  // a stop() from now on finds the callback attached and detaches it
+        if(stopRequested) return;
         eagleAttached = true;
         seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
     }
     std::unique_lock<std::mutex> lock(buildMtx);
+    if(stopRequested) return;  // stop() while another camera or the Seek flash session held buildMtx: the camera is not opened
     DAI_CHECK_IN(curFps > 0.0f);
     if(!onlyOnce) {
         printf("ERROR: Why was \"void CameraSensor::run(bool runInThread)\" called more than once??? Ignoring second call.\n");
@@ -1020,7 +1022,10 @@ void CameraSensor::run() {
 
 void CameraSensor::stop() {
     logger->trace("CameraSensor stop called");
-    stopRequested = true;
+    {
+        std::lock_guard<std::mutex> stopLock(stopMtx);
+        stopRequested = true;
+    }
     if(isEagleSensor) seek_eagle::cancelStart(cameraDescription.camera.socket);
     CameraSingleton::getInstance().setCameraActive(cameraDescription.camera.socket, false);
     unregisterSensorErrorCallback();
