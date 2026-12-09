@@ -26,12 +26,11 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
     static constexpr std::chrono::seconds EXIT_DELIVERY_TIME{1};
 
     static PythonLogDispatcher& get() {
-        static auto* dispatcher = new PythonLogDispatcher();  // Never destroyed: library threads can log after static destruction
-        return *dispatcher;
+        return *instance();
     }
 
     std::shared_ptr<PythonLogCallback> makeCallback(py::function function) {
-        return std::shared_ptr<PythonLogCallback>(new PythonLogCallback{std::move(function)}, [this](PythonLogCallback* callback) { dispose(callback); });
+        return std::shared_ptr<PythonLogCallback>(new PythonLogCallback{std::move(function)}, [](PythonLogCallback* callback) { get().dispose(callback); });
     }
 
     void push(const std::shared_ptr<PythonLogCallback>& callback, dai::LogMessage message) {
@@ -90,10 +89,21 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
         freeGarbage();
     }
 
+    void afterForkInChild() {
+        auto* fresh = new PythonLogDispatcher();  // The old thread is gone but its condition variables still count it, so notify would block
+        fresh->callbacks = std::move(callbacks);
+        instance() = fresh;
+    }
+
    private:
     using Item = std::pair<std::shared_ptr<PythonLogCallback>, dai::LogMessage>;
 
     static thread_local bool onDispatcherThread;
+
+    static PythonLogDispatcher*& instance() {
+        static auto* dispatcher = new PythonLogDispatcher();  // Never destroyed: library threads can log after static destruction
+        return dispatcher;
+    }
 
     std::mutex mtx;
     std::condition_variable wake;
@@ -228,4 +238,8 @@ void LogBindings::bind(pybind11::module& m, void* pCallstack) {
         DOC(dai, removeLogCallback));
 
     py::module_::import("atexit").attr("register")(py::cpp_function([]() { PythonLogDispatcher::get().stop(); }));
+    auto os = py::module_::import("os");
+    if(py::hasattr(os, "register_at_fork")) {
+        os.attr("register_at_fork")(py::arg("after_in_child") = py::cpp_function([]() { PythonLogDispatcher::get().afterForkInChild(); }));
+    }
 }

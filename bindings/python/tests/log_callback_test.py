@@ -1,7 +1,10 @@
 """Use child processes so a GIL or exit regression fails with a timeout, not a hung suite."""
+import os
 import subprocess
 import sys
 import textwrap
+
+import pytest
 
 NODE = '''
 import threading
@@ -185,6 +188,27 @@ def test_remove_waits_for_a_running_python_call():
         assert entered.wait(5)
         assert dai.removeLogCallback(callbackId)
         assert finished == [True], finished
+    print("ok")
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_forked_child_gets_callbacks_and_exits():
+    result = run('''
+    import os, sys
+    got = threading.Event()
+    dai.addLogCallback(lambda msg: got.set())
+    dai.PointCloudConfig().setTargetCoordinateSystem(dai.CameraBoardSocket.CAM_A, True)
+    assert got.wait(5)
+    pid = os.fork()
+    if pid == 0:
+        got.clear()
+        dai.PointCloudConfig().setTargetCoordinateSystem(dai.CameraBoardSocket.CAM_A, True)
+        sys.exit(0 if got.wait(5) else 3)
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0, status
     print("ok")
     ''')
     assert result.returncode == 0, result.stderr
