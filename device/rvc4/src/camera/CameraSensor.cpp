@@ -260,6 +260,15 @@ std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t s
     return result;
 }
 
+std::optional<std::pair<bool, bool>> CameraSensor::appliedFlipMirror(dai::CameraImageOrientation orientation) {
+    using Orientation = dai::CameraImageOrientation;
+    if(orientation == Orientation::AUTO || LuxonisSidechannel::getInstance().ops.camera_mode_set_v2 == nullptr) {
+        return std::nullopt;
+    }
+    const bool rotate = orientation == Orientation::ROTATE_180_DEG;
+    return std::make_pair(rotate || orientation == Orientation::VERTICAL_FLIP, rotate || orientation == Orientation::HORIZONTAL_MIRROR);
+}
+
 void CameraSensor::setupRawOutput() {
     hasRaw = true;
     queues.push_back("raw");
@@ -321,6 +330,7 @@ CameraSensor::CameraSensor(const CameraDescription cam,
     this->fsyncMode = fsyncMode;
     logger->info("Camera node on socket {} is a stereo sensor: {}", cameraId, stereoSensor);
     sensorMode = sensorModeIndex;
+    imageOrientation = orientation;
     process_capture_result = processCaptureResultCb;
     notify = notifyCb;
     request_stream_buffers = requestStreamBuffersCb;
@@ -562,7 +572,25 @@ void CameraSensor::build(dai::CameraSensorType type) {
         mode.fsync_mode = fsyncMode;
 #endif
         mode.frame_duration = std::lround(1.0 / (double)curFps * 1.0e9);
-        LuxonisSidechannel::getInstance().setCameraMode(mode);
+        auto& sidechannel = LuxonisSidechannel::getInstance();
+        const auto flipMirror = appliedFlipMirror(imageOrientation);
+        if(flipMirror.has_value()) {
+            lux_sc_camera_mode_set_v2_t modeV2;
+            modeV2.camera_id = mode.camera_id;
+            modeV2.frame_duration = mode.frame_duration;
+            modeV2.fsync_mode = mode.fsync_mode;
+            modeV2.flip = flipMirror->first;
+            modeV2.mirror = flipMirror->second;
+            if(sidechannel.ops.camera_mode_set_v2(modeV2) != 0) {
+                throw std::invalid_argument(fmt::format(
+                    "Sensor {} on socket {} can't flip or mirror its image", cameraDescription.camera.sensorName, toString(cameraDescription.camera.socket)));
+            }
+        } else {
+            if(imageOrientation != dai::CameraImageOrientation::AUTO && imageOrientation != dai::CameraImageOrientation::NORMAL) {
+                logger->warn("Image orientation on socket {} needs a newer OS, ignoring it", toString(cameraDescription.camera.socket));
+            }
+            sidechannel.setCameraMode(mode);
+        }
     } else {
         logger->info("NOT turning fsync slave mode on as OS is old");
     }
@@ -1048,7 +1076,13 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
             height,
             name);
     }
-    return {std::min<int32_t>(region.x, width), std::min<int32_t>(region.y, height), std::min(right, width), std::min(bottom, height), weight};
+    int32_t xmin = std::min<int32_t>(region.x, width), ymin = std::min<int32_t>(region.y, height);
+    int32_t xmax = std::min(right, width), ymax = std::min(bottom, height);
+    if(const auto flipMirror = appliedFlipMirror(imageOrientation)) {
+        if(flipMirror->second) std::tie(xmin, xmax) = std::make_pair(width - xmax, width - xmin);   // mirror
+        if(flipMirror->first) std::tie(ymin, ymax) = std::make_pair(height - ymax, height - ymin);  // flip
+    }
+    return {xmin, ymin, xmax, ymax, weight};
 }
 
 void CameraSensor::applyCameraControl(dai::CameraControl control) {
