@@ -1498,6 +1498,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             std::chrono::milliseconds reconnectTimeout(reconnectionTimeoutMs);
 
             pimpl->logger.warn("Closed connection\n");
+            const XLinkProtocol_t lostProtocol = getDeviceInfo().protocol;
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
             auto restoreDeviceInfo = [this, &prev, &lostDeviceId]() {        // init2 mutates deviceInfo; pin the id so the search cannot pick another device
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
@@ -1587,7 +1588,13 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             if(!reconnected) {
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECT_FAILED);
                 pimpl->logger.warn("Reconnection unsuccessful, closing the device\n");
-                if(!gate && !isClosing && !crashDumpHandled.load()) waitForRebootAndCollectCrashDump();
+                if(!gate && !isClosing && !crashDumpHandled.load()) {
+                    {
+                        std::lock_guard<std::mutex> lock(deviceInfoMtx);
+                        deviceInfo.protocol = lostProtocol;
+                    }
+                    waitForRebootAndCollectCrashDump();
+                }
                 break;
             }
             if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTED);
