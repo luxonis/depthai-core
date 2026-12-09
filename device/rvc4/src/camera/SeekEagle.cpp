@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -87,6 +88,7 @@ constexpr uint16_t kFlashAddrReg = 0x5001;        // 3 bytes: flash address the 
 constexpr uint16_t kFlashStartReg = 0x5017;       // 1 starts the read
 constexpr uint16_t kQspiPassthroughReg = 0x4104;  // 0 ends the passthrough: the core streams imaging frames again
 constexpr auto kStartMaxWait = std::chrono::minutes(30);
+constexpr auto kShutdownWait = std::chrono::milliseconds(3000);
 constexpr auto kCalibrationLogInterval = std::chrono::seconds(60);
 
 constexpr unsigned long kResetIoctl = _IOW('s', 0x01, uint32_t);  // seekfpa SEFPA_IOCTL_SET_RESET_GPIO
@@ -2077,6 +2079,36 @@ void prepareSupplies() {
         if(!prepareSlot(csi)) fixed += fmt::format(" {}", csi);
     }
     if(!fixed.empty()) supplyLog("CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
+}
+
+void shutdown() {
+    for(int eagle = 0; eagle < kMaxEagles; eagle++) {
+        AsEagle e(eagle);
+        auto& s = st();
+        void* manager = nullptr;
+        {
+            std::lock_guard<std::mutex> l(s.m);
+            if(!s.loaded) continue;
+            manager = std::exchange(s.manager, nullptr);
+            s.startCancelled = true;
+            s.cv.notify_all();
+        }
+        auto* destroy = reinterpret_cast<int (*)(void**)>(dlsym(s.sdk.handle, "seekcamera_manager_destroy"));
+        if(manager == nullptr || destroy == nullptr) continue;
+        const auto fscDeadline = std::chrono::steady_clock::now() + kShutdownWait;  // its thread uses the camera
+        while(s.fscBusy && std::chrono::steady_clock::now() < fscDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        auto result = std::make_shared<std::promise<int>>();
+        auto done = result->get_future();
+        std::thread([destroy, manager, result]() mutable { result->set_value(destroy(&manager)); }).detach();  // the SDK's threads end in it
+        if(done.wait_for(kShutdownWait) != std::future_status::ready) {  // a stuck SDK must not keep the firmware from exiting
+            SEEK_LOG(warn, "Seek Eagle: the Seek SDK did not stop within {} ms", kShutdownWait.count());
+            continue;
+        }
+        const int r = done.get();
+        if(r != 0) SEEK_LOG(warn, "Seek Eagle: seekcamera_manager_destroy failed: {}", s.sdk.errorGetStr(r));
+        std::lock_guard<std::mutex> l(s.m);
+        s.camera = nullptr;
+    }
 }
 
 }  // namespace seek_eagle

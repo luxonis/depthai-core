@@ -39,6 +39,8 @@ unsigned long clearLenientRx();
 
 void prepareSupplies();
 
+void shutdown();  // stops the Seek SDK's threads; after the pipeline stopped, before the loggers shut down
+
 }  // namespace seek_eagle
 }  // namespace gate
 }  // namespace dai
