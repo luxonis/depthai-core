@@ -4,7 +4,6 @@
 #include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
-#include <gbm.h>
 #include <gpiod.h>
 #include <limits.h>
 #include <link.h>
@@ -680,10 +679,10 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
         const camera3_stream_buffer_t& b = result->output_buffers[i];
         if(b.status == CAMERA3_BUFFER_STATUS_OK) {
             const auto* hnd = static_cast<const CameraPool::private_handle_t*>(*b.buffer);
-            void* p = ::mmap(nullptr, hnd->size, PROT_READ, MAP_SHARED, hnd->fd, 0);
-            gbm_bo* bo = self->pool->getBo(&b);
+            const int stride = CameraPool::camxRawOpaqueStride(kFlashWireWidth);  // as CameraSensor reads the raw frames of the Eagle
+            void* p =
+                static_cast<size_t>(stride) * kFlashCaptureHeight <= hnd->size ? ::mmap(nullptr, hnd->size, PROT_READ, MAP_SHARED, hnd->fd, 0) : MAP_FAILED;
             if(p != MAP_FAILED) {
-                const int stride = bo ? static_cast<int>(gbm_bo_get_stride(bo)) : CameraPool::camxRawOpaqueStride(kFlashWireWidth);
                 int64_t sofNs = 0;
                 {
                     std::lock_guard<std::mutex> tl(self->shutterMtx);
@@ -693,6 +692,8 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
                 submitFlashFrame(static_cast<const uint8_t*>(p), stride, sofNs);
                 ::munmap(p, hnd->size);
                 self->frames++;
+            } else {
+                self->errors++;  // a buffer smaller than the rows at the camera's stride, or not mappable
             }
         } else {
             self->errors++;
