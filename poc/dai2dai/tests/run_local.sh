@@ -13,7 +13,8 @@ run() { timeout 90 env "$@" $PY $APP/main.py > /tmp/d2d-out.txt 2>&1; grep -v "U
 rm -rf /tmp/d2d-apps
 echo "threshold=1" > $APP/config.txt
 run DAI2DAI_LAUNCHER=local APP_MODE=launched APP_DEVICES=127.0.0.1:11610,127.0.0.1:11620 APP_SECONDS=2
-check "launched: first run syncs the whole folder" "synced: 3 changed files" /tmp/d2d.txt
+files=$(find $APP -type f -not -path '*/__pycache__/*' | wc -l)
+check "launched: first run syncs the whole folder" "synced: $files changed files" /tmp/d2d.txt
 check "launched: custom node on device 2 gets device 1's frames" "RESULT stats=[1-9]" /tmp/d2d.txt
 grep -h "recv" /tmp/dai2dai-serve-11620.log > /tmp/d2d-serve.txt
 check "launched: device 2 receives straight from device 1" 'recv \["a",\["n",0\],"out"\]>127.0.0.1:11620' /tmp/d2d-serve.txt
@@ -29,7 +30,7 @@ echo "threshold=1" > $APP/config.txt
 ( sleep 4; pkill -f "dai2dai.serve --port 11620" ) &
 run DAI2DAI_LAUNCHER=local APP_MODE=launched APP_DEVICES=127.0.0.1:11610,127.0.0.1:11620 APP_SECONDS=20
 wait
-check "crash: the master stops the whole pipeline" "stopping every device: 127.0.0.1:11620" /tmp/d2d.txt
+check "crash: the master stops the whole pipeline" "stopping every device:.*127.0.0.1:11620" /tmp/d2d.txt
 sleep 1
 if pgrep -f "dai2dai.serve --port 11610" > /dev/null; then echo "FAIL crash: device 1 still runs"; fail=$((fail+1)); else echo "PASS crash: device 1 stopped too"; pass=$((pass+1)); fi
 
@@ -54,6 +55,10 @@ sleep 1
 run DAI2DAI_SELF=127.0.0.1:11630 APP_MODE=group APP_DEVICES=127.0.0.1:11630,127.0.0.1:11640 APP_SECONDS=2
 wait
 check "group: a different app build is refused" "runs app build" /tmp/d2d.txt
+
+timeout 60 env DAI2DAI_LAUNCHER=local APP_DEVICES=127.0.0.1:11660 $PY $APP/echo.py > /tmp/d2d-out.txt 2>&1
+grep -v "USB protocol" /tmp/d2d-out.txt > /tmp/d2d.txt
+check "input queue: the master sends into a node on a device and gets the replies" "echo ok=50/50" /tmp/d2d.txt
 
 echo "passed $pass, failed $fail"
 [ $fail -eq 0 ]

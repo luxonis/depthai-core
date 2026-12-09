@@ -63,3 +63,21 @@ class FrameStats(dai.node.ThreadedHostNode):
 def unpackStats(msg):
     mean, seq, pid, where = struct.unpack("!dqi16s", bytes(msg.getData()))
     return mean, seq, pid, where.decode().strip()
+
+
+class Echo(dai.node.ThreadedHostNode):
+    def __init__(self):
+        super().__init__()
+        self.input = self.createInput()
+        self.out = self.createOutput()
+
+    def run(self):
+        while self.isRunning():
+            try:
+                msg = self.input.get()
+            except Exception:
+                break
+            reply = dai.Buffer()
+            reply.setData(np.frombuffer(bytes(msg.getData())[::-1], dtype=np.uint8))
+            reply.setSequenceNum(msg.getSequenceNum())
+            self.out.send(reply)
