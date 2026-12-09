@@ -1914,9 +1914,14 @@ struct Rail {
 };
 
 template <typename... Args>
-void supplyLog(fmt::format_string<Args...> format, Args&&... args) {
-    std::printf("Seek Eagle: %s\n", fmt::format(format, std::forward<Args>(args)...).c_str());
-    std::fflush(stdout);
+void supplyLog(spdlog::level::level_enum level, fmt::format_string<Args...> format, Args&&... args) {
+    const auto message = fmt::format(format, std::forward<Args>(args)...);
+    if(const auto logger = PipelineBuilder::getInstance().getSystemLogger()) {  // the host gets it too; this runs before any node exists
+        logger->log(level, "Seek Eagle: {}", message);
+    } else {
+        std::printf("Seek Eagle: %s\n", message.c_str());
+        std::fflush(stdout);
+    }
 }
 
 bool prepareSlot(int csi) {
@@ -1928,7 +1933,7 @@ bool prepareSlot(int csi) {
     const auto af = findSupplyRegulator(node, "cam_vaf");
     const auto resetGpio = DeviceTreeDiscovery::resetGpio(node);
     if(io.empty() || af.empty() || !resetGpio) {
-        supplyLog("CSI {}: no cam_vio or cam_vaf regulator in {} or no reset line", csi, kRegulatorDebugfs);
+        supplyLog(spdlog::level::warn, "CSI {}: no cam_vio or cam_vaf regulator in {} or no reset line", csi, kRegulatorDebugfs);
         return true;
     }
     const auto railName = [](const std::filesystem::path& dir) { return dir.filename().string().substr(dir.filename().string().rfind('-') + 1); };
@@ -1936,12 +1941,17 @@ bool prepareSlot(int csi) {
     const auto pmic = ioName.substr(0, ioName.find('_'));
     Rail vin{io, ioName}, pwrEn{af, railName(af)}, chipEn{regulatorDir(pmic + "-chip-en"), pmic + "-chip-en"};
     if(chipEn.dir.empty()) {
-        supplyLog("CSI {}: no {} in {}", csi, chipEn.name, kRegulatorDebugfs);
+        supplyLog(spdlog::level::warn, "CSI {}: no {} in {}", csi, chipEn.name, kRegulatorDebugfs);
         return true;
     }
     if(vin.on() && vin.microvolts() >= kVinMicrovolts) {
         const bool kept = chipEn.switchOn() && vin.up(kVinMicrovolts) && pwrEn.up(kVinMicrovolts);
-        supplyLog("CSI {}: VIN ({}) already at {} mV{}", csi, ioName, vin.microvolts() / 1000, kept ? "" : ", but it could not be held");
+        supplyLog(kept ? spdlog::level::info : spdlog::level::warn,
+                  "CSI {}: VIN ({}) already at {} mV{}",
+                  csi,
+                  ioName,
+                  vin.microvolts() / 1000,
+                  kept ? "" : ", but it could not be held");
         return true;
     }
     const auto i2cDevice = i2cDeviceOf(static_cast<uint32_t>(csi));
@@ -1953,10 +1963,10 @@ bool prepareSlot(int csi) {
     std::string reads;
     bool raised = false;
     if(reset == nullptr || i2c < 0 || gpiod_line_request_output(reset, "seek-eagle-supplies", 0) < 0) {
-        supplyLog("CSI {}: cannot open {} or the reset line {} on {}: {}", csi, i2cDevice, resetLine, resetChip, strerror(errno));
+        supplyLog(spdlog::level::warn, "CSI {}: cannot open {} or the reset line {} on {}: {}", csi, i2cDevice, resetLine, resetChip, strerror(errno));
         reset = nullptr;
     } else if(!(chipEn.switchOn() && vin.up(kIoMicrovolts) && pwrEn.up(kIoMicrovolts))) {
-        supplyLog("CSI {}: cannot switch {} on and {} and {} to {} mV", csi, chipEn.name, vin.name, pwrEn.name, kIoMicrovolts / 1000);
+        supplyLog(spdlog::level::warn, "CSI {}: cannot switch {} on and {} and {} to {} mV", csi, chipEn.name, vin.name, pwrEn.name, kIoMicrovolts / 1000);
     } else {
         std::this_thread::sleep_for(kRailSettle);
         gpiod_line_set_value(reset, 1);
@@ -1980,7 +1990,8 @@ bool prepareSlot(int csi) {
         }
     }
     if(raised) {
-        supplyLog("CSI {}: model ID 0x{:04x} at 1.8 V, VIN ({}) and PWR_EN ({}) raised to {} mV; reads after the reset release:{}",
+        supplyLog(spdlog::level::info,
+                  "CSI {}: model ID 0x{:04x} at 1.8 V, VIN ({}) and PWR_EN ({}) raised to {} mV; reads after the reset release:{}",
                   csi,
                   *id,
                   ioName,
@@ -1992,7 +2003,8 @@ bool prepareSlot(int csi) {
         pwrEn.back();
         vin.back();
         chipEn.back();
-        supplyLog("CSI {}: {}, supplies left as they were; reads after the reset release:{}",
+        supplyLog(id == kEagleModelId ? spdlog::level::warn : spdlog::level::info,  // no Eagle: another sensor of the socket's list
+                  "CSI {}: {}, supplies left as they were; reads after the reset release:{}",
                   csi,
                   id == kEagleModelId ? "Eagle core found but its supplies did not go to 3.3 V" : "no Eagle core",
                   reads);
@@ -2110,13 +2122,13 @@ void prepareSupplies() {
     try {
         slots = eagleSlots();
     } catch(const std::exception& e) {
-        supplyLog("cannot read the camera configuration: {}", e.what());
+        supplyLog(spdlog::level::warn, "cannot read the camera configuration: {}", e.what());
     }
     std::string fixed;
     for(const int csi : slots) {
         if(!prepareSlot(csi)) fixed += fmt::format(" {}", csi);
     }
-    if(!fixed.empty()) supplyLog("CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
+    if(!fixed.empty()) supplyLog(spdlog::level::warn, "CSI{}: the device tree does not let VIO and VAF reach 3.3 V, supplies left alone", fixed);
 }
 
 void shutdown() {
