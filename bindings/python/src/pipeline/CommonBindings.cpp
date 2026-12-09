@@ -23,6 +23,7 @@
 #include "depthai/common/DepthUnit.hpp"
 #include "depthai/common/DetectionNetworkType.hpp"
 #include "depthai/common/DetectionParserOptions.hpp"
+#include "depthai/common/DeviceModelInfo.hpp"
 #include "depthai/common/DeviceModelZoo.hpp"
 #include "depthai/common/EepromData.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
@@ -128,6 +129,8 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<ProfilingData> profilingData(m, "ProfilingData", DOC(dai, ProfilingData));
     py::enum_<Interpolation> interpolation(m, "Interpolation", DOC(dai, Interpolation));
     py::enum_<DeviceModelZoo> deviceModelZoo(m, "DeviceModelZoo", DOC(dai, DeviceModelZoo));
+    py::class_<DeviceModelAsset> deviceModelAsset(m, "DeviceModelAsset", DOC(dai, DeviceModelAsset));
+    py::class_<DeviceModelInfo> deviceModelInfo(m, "DeviceModelInfo", DOC(dai, DeviceModelInfo));
     py::class_<Keypoint> keypoint(m, "Keypoint", DOC(dai, Keypoint));
     py::class_<KeypointsList> keypointsList(m, "KeypointsList", DOC(dai, KeypointsList));
     py::class_<SpatialKeypoint> spatialKeypoint(m, "SpatialKeypoint", DOC(dai, SpatialKeypoint));
@@ -826,4 +829,16 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("NEURAL_DEPTH_MEDIUM", DeviceModelZoo::NEURAL_DEPTH_MEDIUM)
         .value("NEURAL_DEPTH_SMALL", DeviceModelZoo::NEURAL_DEPTH_SMALL)
         .value("NEURAL_DEPTH_NANO", DeviceModelZoo::NEURAL_DEPTH_NANO);
+
+    deviceModelAsset.def(py::init<>())
+        .def_readwrite("path", &DeviceModelAsset::path, DOC(dai, DeviceModelAsset, path))
+        .def_readwrite("size", &DeviceModelAsset::size, DOC(dai, DeviceModelAsset, size))
+        .def_readwrite("sha256", &DeviceModelAsset::sha256, DOC(dai, DeviceModelAsset, sha256))
+        .def("__repr__", [](const DeviceModelAsset& asset) {
+            return "DeviceModelAsset(path=" + asset.path + ", size=" + std::to_string(asset.size) + ", sha256=" + asset.sha256 + ")";
+        });
+
+    deviceModelInfo.def(py::init<>())
+        .def_readwrite("model", &DeviceModelInfo::model)
+        .def_readwrite("assets", &DeviceModelInfo::assets, DOC(dai, DeviceModelInfo, assets));
 }

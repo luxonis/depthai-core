@@ -1263,6 +1263,7 @@ int main(int argc, char** args) {
             }
             return supportedModels;
         });
+        rpcHandle(*mainRpc, "getDeviceModelInfo", [](dai::DeviceModelZoo model) { return dai::gate::NeuralNetwork::getDeviceModelInfo(model); });
         rpcHandle(*mainRpc, "isNeuralDepthSupported", []() {
             const std::array<dai::DeviceModelZoo, 4> requiredModels = {
                 dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
