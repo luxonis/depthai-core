@@ -49,6 +49,39 @@ StereoDepth::Properties& StereoDepth::getProperties() {
     return properties;
 }
 
+void StereoDepth::buildInternal() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    // The RVC2 hardware warp reads a single 8-bit plane, and stereo matching needs no color
+    manipLeft->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+    manipRight->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+
+    manipLeft->setRunOnHost(false);
+    manipRight->setRunOnHost(false);
+    rectification->setRunOnHost(false);
+    sync->setRunOnHost(false);
+    messageDemux->setRunOnHost(false);
+
+    manipLeft->out.link(rectification->input1);
+    manipRight->out.link(rectification->input2);
+
+    // Rectification pairs frames in arrival order, so pair them by timestamp before matching
+    rectification->output1.link(sync->inputs["left"]);
+    rectification->output2.link(sync->inputs["right"]);
+    sync->out.link(messageDemux->input);
+
+    messageDemux->outputs["left"].link(leftInternal);
+    messageDemux->outputs["right"].link(rightInternal);
+
+    applyRectificationMode();
+#endif
+}
+
+void StereoDepth::applyRectificationMode() {
+    // The Rectification subnode rectifies. Only a custom mesh is still warped by the stereo matching node itself.
+    rectification->enableRectification(rectificationEnabled && !customMeshLoaded);
+    properties.enableRectification = rectificationEnabled && customMeshLoaded;
+}
+
 void StereoDepth::loadMeshData(const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight) {
     if(dataLeft.size() != dataRight.size()) {
         throw std::runtime_error("StereoDepth | left and right mesh sizes must match");
@@ -67,6 +100,9 @@ void StereoDepth::loadMeshData(const std::vector<std::uint8_t>& dataLeft, const 
     properties.mesh.meshRightUri = assetManager.set(assetKey, meshAsset)->getRelativeUri();
 
     properties.mesh.meshSize = static_cast<uint32_t>(meshAsset.getSize());
+
+    customMeshLoaded = true;
+    applyRectificationMode();
 }
 
 void StereoDepth::loadMeshFiles(const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight) {
@@ -124,7 +160,8 @@ void StereoDepth::setDepthAlign(CameraBoardSocket camera) {
 }
 
 void StereoDepth::setRectification(bool enable) {
-    properties.enableRectification = enable;
+    rectificationEnabled = enable;
+    applyRectificationMode();
 }
 void StereoDepth::setLeftRightCheck(bool enable) {
     initialConfig->setLeftRightCheck(enable);
@@ -188,7 +225,7 @@ void StereoDepth::setDepthAlignmentUseSpecTranslation(bool specTranslation) {
 }
 
 void StereoDepth::setAlphaScaling(float alpha) {
-    properties.alphaScaling = alpha;
+    rectification->setAlphaScaling(alpha);
 }
 
 void StereoDepth::setDefaultProfilePreset(PresetMode mode) {

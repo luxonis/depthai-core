@@ -3,7 +3,12 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <memory>
 
+#include "depthai/pipeline/Subnode.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
+#include "depthai/pipeline/node/MessageDemux.hpp"
+#include "depthai/pipeline/node/Rectification.hpp"
+#include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
@@ -12,6 +17,10 @@ namespace node {
 
 /**
  * @brief StereoDepth node. Compute stereo disparity and depth from left-right image pair.
+ *
+ * The node does not rectify the images itself. It creates and links these subnodes, on RVC2 and on RVC4:
+ *   left  -> ImageManip (GRAY8) -> Rectification -> Sync -> MessageDemux -> stereo matching
+ *   right -> ImageManip (GRAY8) ->
  */
 class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthProperties> {
    public:
@@ -73,6 +82,15 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
    private:
     void setRvc2ProfilePreset(PresetMode mode);
     void setRvc4ProfilePreset(PresetMode mode);
+    void applyRectificationMode();
+
+    // What setRectification asked for
+    bool rectificationEnabled = true;
+    // A custom mesh can only be applied by the stereo matching node itself
+    bool customMeshLoaded = false;
+
+   public:
+    void buildInternal() override;
 
    public:
     /**
@@ -103,14 +121,55 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
         *this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}}, true}};
 
     /**
+     * Converts the 'left' input to GRAY8 for the Rectification subnode
+     */
+    Subnode<ImageManip> manipLeft{*this, "manipLeft"};
+
+    /**
+     * Converts the 'right' input to GRAY8 for the Rectification subnode
+     */
+    Subnode<ImageManip> manipRight{*this, "manipRight"};
+
+    /**
+     * Rectifies the grayscale left-right pair
+     */
+    Subnode<Rectification> rectification{*this, "rectification"};
+
+    /**
+     * Pairs the rectified left and right frames by timestamp
+     */
+    Subnode<Sync> sync{*this, "sync"};
+
+    /**
+     * Splits the synced pair into the internal left and right inputs
+     */
+    Subnode<MessageDemux> messageDemux{*this, "messageDemux"};
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    /**
      * Input for left ImgFrame of left-right pair
      */
-    Input left{*this, {"left", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
+    Input& left{manipLeft->inputImage};
 
     /**
      * Input for right ImgFrame of left-right pair
      */
+    Input& right{manipRight->inputImage};
+
+    /**
+     * Internal input for the rectified left ImgFrame. Linked by the node itself; the device knows it as 'left'.
+     */
+    Input leftInternal{*this, {"left", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
+
+    /**
+     * Internal input for the rectified right ImgFrame. Linked by the node itself; the device knows it as 'right'.
+     */
+    Input rightInternal{*this, {"right", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
+#else
+    // On the device the subnodes are separate nodes, so these are the inputs that 'leftInternal' and 'rightInternal' are on the host
+    Input left{*this, {"left", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
     Input right{*this, {"right", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
+#endif
 
     /**
      * Outputs ImgFrame message that carries RAW16 encoded (0..65535) depth data in depth units (millimeter by default).
@@ -240,6 +299,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Overrides useHomographyRectification behavior.
      * See `loadMeshFiles` for the expected data format
      *
+     * With a custom mesh the node warps the frames with that mesh itself, and the Rectification subnode passes them through.
+     *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
     [[deprecated("StereoDepth::loadMeshData is deprecated and will be removed in a future release.")]] void loadMeshData(
@@ -315,7 +376,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
         CameraBoardSocket camera);
 
     /**
-     * Rectify input images or not.
+     * Rectify input images or not. Turns the Rectification subnode on or off.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -490,6 +551,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * On some high distortion lenses, and/or due to rectification (image rotated) invalid areas may appear even with alpha=0,
      * in these cases alpha < 0.0 helps removing invalid areas.
      * See getOptimalNewCameraMatrix from opencv for more details.
+     *
+     * Applied by the Rectification subnode; see Rectification::setAlphaScaling.
      */
     void setAlphaScaling(float alpha);
 };
