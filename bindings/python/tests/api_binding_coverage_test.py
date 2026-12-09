@@ -43,6 +43,21 @@ def test_pipeline_and_state_json():
     assert dai.PipelineState().toJson() == {"nodeStates": []}
 
 
+def test_json_keeps_uint64_above_int64_max():
+    node = dai.NodeState()
+    stats = node.mainLoopTiming.durationStats
+    stats.maxMicros = 2**63
+    assert stats.minMicros == 2**64 - 1
+    state = dai.PipelineState()
+    state.nodeStates = {7: node}
+    [[nodeId, nodeJson]] = state.toJson()["nodeStates"]
+    assert nodeId == 7
+    statsJson = nodeJson["mainLoopTiming"]["durationStats"]
+    assert statsJson["minMicros"] == 2**64 - 1
+    assert statsJson["maxMicros"] == 2**63
+    assert statsJson["averageMicrosRecent"] == 0
+
+
 def test_device_properties_copy():
     source = dai.DeviceProperties()
     source.xlinkChunkSize = 2048
