@@ -1575,6 +1575,18 @@ void onEvent(void* camera, int event, int status, void* user) {
         initialConfig = s.initialConfig;
     }
     sanitize(initialConfig);
+    if(initialConfig.ffcParams.autoFFC == false) {  // the SDK makes its first frame after a shutter cycle: manual shutter from the first frame on
+        initialConfig.ffcParams.autoFFC.reset();
+        dai::ThermalConfig manual;
+        manual.ffcParams.autoFFC = false;
+        std::lock_guard<std::mutex> l(s.m);
+        if(s.pendingConfig) {  // the configs sent since the start win
+            nlohmann::json merged = manual;
+            overlay(merged, *s.pendingConfig);
+            merged.get_to(manual);
+        }
+        s.pendingConfig = std::move(manual);
+    }
     const auto startFailed = [&s](std::string why) {  // start() throws it; after the start (an SDK reconnect) it is only logged
         SEEK_LOG(error, "Seek Eagle: {}, the Thermal outputs get no frames", why);
         std::lock_guard<std::mutex> l(s.m);
