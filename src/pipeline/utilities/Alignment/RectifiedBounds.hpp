@@ -68,6 +68,22 @@ inline void undistortToNormalized(const std::vector<cv::Point2d>& pixels,
     cv::undistortPoints(distorted, normalized, cv::Matx33d::eye(), distortion, cv::noArray(), cv::noArray(), criteria);
 }
 
+inline cv::Rect turnedSourceFootprint(cv::Size size, const cv::Mat& sourceK, const cv::Matx33d& rectifiedK) {  // The source rectangle if the corners do not fit
+    cv::Matx33d k;
+    sourceK.convertTo(k, CV_64F);
+    const std::vector<cv::Point2d> corners{{0.0, 0.0}, {double(size.width), 0.0}, {0.0, double(size.height)}, {double(size.width), double(size.height)}};
+    std::vector<cv::Point2d> projected;
+    cv::perspectiveTransform(corners, projected, cv::Mat(rectifiedK * k.inv()));
+    std::vector<cv::Point2f> points;
+    for(const auto& point : projected) {
+        if(!(std::abs(point.x) < MAX_RECTIFIED_DIMENSION && std::abs(point.y) < MAX_RECTIFIED_DIMENSION)) return {0, 0, size.width, size.height};
+        points.emplace_back(point);
+    }
+    const cv::Rect footprint = cv::boundingRect(points);
+    return isRectifiedSizeSupported(footprint.width + footprint.width % 2, footprint.height + footprint.height % 2) ? footprint
+                                                                                                                    : cv::Rect(0, 0, size.width, size.height);
+}
+
 inline cv::Rect rectifiedBounds(cv::Size sourceSize,  // Falls back to the source image when the geometry gives no usable bounds (logged at debug)
                                 const cv::Mat& sourceK,
                                 const cv::Mat& sourceDistortion,
@@ -78,19 +94,23 @@ inline cv::Rect rectifiedBounds(cv::Size sourceSize,  // Falls back to the sourc
                                 spdlog::logger* logger = nullptr,
                                 const cv::Mat& rectifiedK = cv::Mat()) {  // Empty (ImageAlign): sourceK, read as fx, fy, cx and cy only
     const cv::Rect sourceBounds(0, 0, sourceSize.width, sourceSize.height);
+    cv::Matx33d projection;
+    (rectifiedK.empty() ? sourceK : rectifiedK).convertTo(projection, CV_64F);
     const auto useSourceBounds = [&]() {
+        const cv::Rect fallback = rectifiedK.empty() || !isRectifiedSizeSupported(sourceSize.width, sourceSize.height)
+                                      ? sourceBounds
+                                      : turnedSourceFootprint(sourceSize, sourceK, projection);
         if(logger) {
-            logger->debug(
-                "Alignment: expanded rectified bounds are not usable, using the input size {}x{} as the rectified canvas", sourceSize.width, sourceSize.height);
+            logger->debug("Alignment: expanded rectified bounds are not usable, using the input footprint {}x{} as the rectified canvas",
+                          fallback.width,
+                          fallback.height);
         }
-        return sourceBounds;
+        return fallback;
     };
     if(!isRectifiedSizeSupported(sourceSize.width, sourceSize.height) || !isRectifiedSizeSupported(targetSize.width, targetSize.height)) {
         return useSourceBounds();
     }
-    cv::Rect bounds = sourceBounds;
-    cv::Matx33d projection;
-    (rectifiedK.empty() ? sourceK : rectifiedK).convertTo(projection, CV_64F);
+    cv::Rect bounds = rectifiedK.empty() ? sourceBounds : cv::Rect();  // A turned source rectangle is not its footprint on the un-turned canvas
     const auto includeBorder = [&](cv::Size size, const cv::Mat& intrinsics, const cv::Mat& distortion, const cv::Mat& rotation) {
         std::vector<cv::Point2d> border, normalized;
         std::vector<cv::Point2f> rectified;

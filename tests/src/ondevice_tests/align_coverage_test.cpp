@@ -391,6 +391,139 @@ void runTurnedSourceTest(bool runOnHost) {
     }
 }
 
+// Non-square image, fx != fy, off-centre principal point and distortion: the plain, flipped and turned sources must all match values computed
+// from the camera model, for an image at two static depth planes (changed at run time) and for depth of a tilted plane.
+void runTurnedDistortedSourceTest(bool runOnHost) {
+    constexpr int W = 80, H = 56;
+    constexpr float BASELINE = 75.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;  // Depth plane in the target frame: Z = PLANE_Z + PLANE_TILT * X
+    const std::array<std::array<float, 3>, 3> sourceK = {{{60.0f, 0.0f, 37.0f}, {0.0f, 45.0f, 26.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::array<std::array<float, 3>, 3> targetK = {{{58.0f, 0.0f, 40.0f}, {0.0f, 44.0f, 28.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<float> distortion = {-0.12f, 0.03f, 0.002f, -0.001f, 0.0f};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics sourceExtrinsics(identity, {BASELINE, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(W, H, targetK, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    const dai::ImgTransformation plainTransformation(W, H, sourceK, dai::CameraModel::Perspective, distortion, sourceExtrinsics);
+    const cv::Mat sourceKMat = dai::matrix::matrix3x3ToCvMat(sourceK);
+    const cv::Mat distortionMat(distortion, true);
+
+    cv::Mat plainGray(H, W, CV_8UC1), plainDepth(H, W, CV_16UC1);
+    std::vector<cv::Point2f> sourcePixels;
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) sourcePixels.emplace_back(x, y);
+    }
+    std::vector<cv::Point2f> sourceRays;
+    cv::undistortPoints(sourcePixels, sourceRays, sourceKMat, distortionMat);
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) {
+            plainGray.at<uint8_t>(y, x) = static_cast<uint8_t>(std::lround(128.0 + 60.0 * std::sin(x / 8.0) * std::cos(y / 9.0)));
+            const float z = (PLANE_Z + PLANE_TILT * BASELINE) / (1.0f - PLANE_TILT * sourceRays[y * W + x].x);  // Source point X_s = X - BASELINE
+            plainDepth.at<uint16_t>(y, x) = static_cast<uint16_t>(std::lround(z));
+        }
+    }
+
+    // Plain source pixel seen by a target pixel at depth z, and whether the (turned) source image shows it with a 2 pixel margin
+    const auto sourcePixelOf = [&](const std::vector<float>& depths, std::vector<cv::Point2f>& pixels) {
+        std::vector<cv::Point3f> points;
+        for(int y = 0; y < H; ++y) {
+            for(int x = 0; x < W; ++x) {
+                const float z = depths[y * W + x];
+                points.emplace_back(((x - targetK[0][2]) / targetK[0][0]) * z - BASELINE, ((y - targetK[1][2]) / targetK[1][1]) * z, z);
+            }
+        }
+        cv::projectPoints(points, cv::Vec3d(), cv::Vec3d(), sourceKMat, distortionMat, pixels);
+    };
+    const auto shown = [&](const dai::ImgTransformation& transformation, const cv::Point2f& plainPixel) {
+        std::vector<cv::Point2f> turned;
+        cv::perspectiveTransform(std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(transformation.getMatrix()));
+        return turned[0].x >= 2.0f && turned[0].x <= W - 3.0f && turned[0].y >= 2.0f && turned[0].y <= H - 3.0f;
+    };
+
+    struct TurnCase {
+        float angle;
+        bool flip;
+    };
+    for(const auto& turn : {TurnCase{0.0f, false}, TurnCase{30.0f, true}, TurnCase{90.0f, true}}) {
+        CAPTURE(turn.angle, turn.flip);
+        auto turnedTransformation = plainTransformation;
+        if(turn.flip) turnedTransformation.addFlipHorizontal();
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2, H / 2, false));
+        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
+
+        for(const bool isDepth : {false, true}) {
+            CAPTURE(isDepth);
+            cv::Mat turned;
+            cv::warpPerspective(isDepth ? plainDepth : plainGray, turned, toTurned, {W, H}, isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+            const std::vector<uint16_t> planes = isDepth ? std::vector<uint16_t>{0} : std::vector<uint16_t>{1000, 600};
+
+            dai::Pipeline pipeline(!runOnHost);
+            auto align = pipeline.create<dai::node::Align>();
+            align->setRunOnHost(runOnHost);
+            align->setInterpolation(dai::Interpolation::BILINEAR);  // Depth always uses the nearest pixel
+            align->inputConfig.setWaitForMessage(true);
+            auto configQueue = align->inputConfig.createInputQueue();
+            auto inputQueue = align->input.createInputQueue();
+            auto targetQueue = align->inputAlignTo.createInputQueue();
+            auto outputQueue = align->outputAligned.createOutputQueue();
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(W, H);
+            target->setTransformation(targetTransformation);
+            target->setData(std::vector<uint8_t>(W * H));
+            pipeline.start();
+            for(const uint16_t plane : planes) {
+                CAPTURE(plane);
+                auto config = std::make_shared<dai::AlignConfig>();
+                config->staticDepthPlane = plane;
+                configQueue->send(config);
+                auto input = std::make_shared<dai::ImgFrame>();
+                input->setCvFrame(turned, isDepth ? dai::ImgFrame::Type::RAW16 : dai::ImgFrame::Type::GRAY8);
+                input->setTransformation(turnedTransformation);
+                targetQueue->send(target);
+                inputQueue->send(input);
+                bool timedOut = false;
+                auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+                REQUIRE_FALSE(timedOut);
+                REQUIRE(output != nullptr);
+                const cv::Mat aligned = output->getFrame(true);
+
+                std::vector<float> depths(W * H);
+                for(int y = 0; y < H; ++y) {
+                    for(int x = 0; x < W; ++x) {
+                        depths[y * W + x] = isDepth ? PLANE_Z / (1.0f - PLANE_TILT * (x - targetK[0][2]) / targetK[0][0]) : (plane == 0 ? 1e9f : plane);
+                    }
+                }
+                std::vector<cv::Point2f> plainPixels;
+                sourcePixelOf(depths, plainPixels);
+                int checked = 0, matched = 0;
+                double maxDifference = 0.0;
+                for(int y = 0; y < H; ++y) {
+                    for(int x = 0; x < W; ++x) {
+                        const auto& plainPixel = plainPixels[y * W + x];
+                        if(!shown(turnedTransformation, plainPixel)) continue;
+                        ++checked;
+                        if(isDepth) {
+                            const float expected = depths[y * W + x];
+                            const float difference = std::abs(aligned.at<uint16_t>(y, x) - expected);
+                            matched += difference <= 0.02f * expected;
+                        } else {
+                            cv::Mat sample;
+                            cv::getRectSubPix(plainGray, {1, 1}, plainPixel, sample);
+                            const double difference = std::abs(aligned.at<uint8_t>(y, x) - sample.at<uint8_t>(0, 0));
+                            matched += difference <= 4.0;
+                            maxDifference = std::max(maxDifference, difference);
+                        }
+                    }
+                }
+                CAPTURE(checked, matched, maxDifference);
+                CHECK(checked > W * H / 3);
+                CHECK(matched >= 0.95 * checked);
+            }
+            pipeline.stop();
+        }
+    }
+}
+
 struct UnusableBoundsGeometry {
     float focalLength;
     float yawDegrees;
@@ -508,6 +641,14 @@ TEST_CASE("Test Align gives the same output for a turned source image on device"
     runTurnedSourceTest(false);
 }
 
+TEST_CASE("Test Align matches the camera model for a distorted non-square turned source on host") {
+    runTurnedDistortedSourceTest(true);
+}
+
+TEST_CASE("Test Align matches the camera model for a distorted non-square turned source on device") {
+    runTurnedDistortedSourceTest(false);
+}
+
 TEST_CASE("Test Align rounds projected coordinates and only splats nonzero displacements on host") {
     runDepthShiftTest(true);
 }
@@ -611,4 +752,22 @@ TEST_CASE("Test alignment bounds of a turned source hold the whole turned image"
         CHECK(std::abs(bounds.br().x - expected.br().x) <= 1);
         CHECK(std::abs(bounds.br().y - expected.br().y) <= 1);
     }
+}
+
+TEST_CASE("Test alignment bounds of a turned source fall back to its footprint") {
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 40.0f}, {0.0f, 48.0f, 20.0f}, {0.0f, 0.0f, 1.0f}}};
+    dai::ImgTransformation turned(80, 40, k);
+    turned.addRotation(90.0f, dai::Point2f(40.0f, 20.0f, false));
+    const cv::Mat turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
+    const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
+    const double angle = 100.0 * CV_PI / 180.0;  // Target rays behind the rectified camera: the geometry gives no usable bounds
+    const cv::Mat behind = (cv::Mat_<float>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
+    const cv::Rect bounds = dai::detail::rectifiedBounds(
+        {80, 40}, turnedK, {}, identity, {80, 40}, dai::matrix::matrix3x3ToCvMat(k), behind, nullptr, dai::detail::rectifiedCameraMatrix(turnedK));
+    const cv::Rect expected(20, -20, 40, 80);  // The 80x40 image turned about its centre stands 40 wide and 80 high
+    CAPTURE(bounds);
+    CHECK(std::abs(bounds.x - expected.x) <= 1);
+    CHECK(std::abs(bounds.y - expected.y) <= 1);
+    CHECK(std::abs(bounds.br().x - expected.br().x) <= 1);
+    CHECK(std::abs(bounds.br().y - expected.br().y) <= 1);
 }

@@ -29,7 +29,6 @@
     #include <opencv2/core/types.hpp>
     #include <opencv2/imgproc/imgproc.hpp>
 
-    #include "depthai/utility/matrixOps.hpp"
     #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
     #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #endif
@@ -150,13 +149,14 @@ struct ImgFrameRunState {
     float alignedDepthOffset = 0.0f;
     bool degenerateStereoTransform = false;
     bool rotationOnlyDegenerateTransform = false;
-    std::array<std::array<float, 3>, 3> rectifiedIntrinsics = {};
     std::array<std::array<float, 4>, 4> inputToAlignExtrinsics = {};
     uint16_t staticDepthPlane = 0;
     int alignWidth = 0;
     int alignHeight = 0;
 
     cv::Size inputSize;
+    cv::Size rectifiedSize;
+    cv::Mat inputIntrinsics, inputDistortion, rectificationR1, rectifiedIntrinsics;
     cv::Mat mapX1;
     cv::Mat mapY1;
     cv::Mat mapX2;
@@ -229,6 +229,17 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(const cv::Mat& inputInt
     r2.convertTo(rectificationR2, CV_32FC1);
 
     return std::make_pair(rectificationR1, rectificationR2);
+}
+
+void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
+    auto shiftedProjection = state.rectifiedIntrinsics.clone();  // Shift the projection, not mapX1: after rotation rectified X/Y can map to both source axes
+    if(staticDepthPlane != 0) {
+        shiftedProjection.at<float>(0, 2) += state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics.at<float>(0, 0) / staticDepthPlane;
+        shiftedProjection.at<float>(1, 2) += state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics.at<float>(1, 1) / staticDepthPlane;
+    }
+    detail::initRectifyMap(
+        state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, state.mapX1, state.mapY1);
+    state.staticDepthPlane = staticDepthPlane;
 }
 
 void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& state) {
@@ -434,14 +445,11 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
 ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTransform,
                                               const ImgTransformation& alignToTransform,
-                                              uint16_t staticDepthPlane,
                                               spdlog::async_logger& logger,
                                               bool inputIsDepth) {
     ImgFrameRunState state;
-    state.staticDepthPlane = staticDepthPlane;
     state.inputIsDepth = inputIsDepth;
     try {
-        const std::array<std::array<float, 3>, 3> inputIntrinsics = inputTransform.getIntrinsicMatrix();
         std::array<std::array<float, 3>, 3> alignSourceIntrinsics = alignToTransform.getIntrinsicMatrix();
         state.inputToAlignExtrinsics = inputTransform.getExtrinsics().getExtrinsicsTransformationTo(alignToTransform.getExtrinsics());
         std::vector<float> inputDistortionCoefficients = inputTransform.getDistortionCoefficients();
@@ -460,7 +468,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int inputWidth = static_cast<int>(inputTransform.getSize().first);
         int inputHeight = static_cast<int>(inputTransform.getSize().second);
 
-        auto inputIntrinsicsMat = arrayToCvMat(inputIntrinsics);
+        auto inputIntrinsicsMat = arrayToCvMat(inputTransform.getIntrinsicMatrix());
         auto alignIntrinsicsMat = arrayToCvMat(alignSourceIntrinsics);
 
         auto inputDistortion = vecToCvMat(1, inputDistortionCoefficients.size(), CV_32FC1, inputDistortionCoefficients);
@@ -532,13 +540,11 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         auto targetCamMatrix = rectifiedK.clone();
         targetCamMatrix.at<float>(0, 2) -= bounds.x;
         targetCamMatrix.at<float>(1, 2) -= bounds.y;
-        state.rectifiedIntrinsics = dai::matrix::cvMatToMatrix3x3(targetCamMatrix);
-        auto shiftedProjection = targetCamMatrix.clone();  // Shift the projection, not mapX1: after rotation rectified X/Y can map to both source axes
-        if(staticDepthPlane != 0) {
-            shiftedProjection.at<float>(0, 2) += state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics[0][0] / staticDepthPlane;
-            shiftedProjection.at<float>(1, 2) += state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics[1][1] / staticDepthPlane;
-        }
-        detail::initRectifyMap(inputIntrinsicsMat, inputDistortion, rectificationR1, shiftedProjection, meshSize, state.mapX1, state.mapY1);
+        state.inputIntrinsics = inputIntrinsicsMat;
+        state.inputDistortion = inputDistortion;
+        state.rectificationR1 = rectificationR1;
+        state.rectifiedIntrinsics = targetCamMatrix;
+        state.rectifiedSize = meshSize;
 
         if(inputIsDepth) {
             auto tables =
@@ -546,7 +552,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
             state.rectifiedRayZ = std::move(tables.rectifiedRayZ);
             state.alignedDepthScales = std::move(tables.alignedDepthScales);
             state.alignedDepthOffset = tables.alignedDepthOffset;
-            detail::fillDepthShiftLut(state.depthShiftLut, state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics[0][0]);
+            detail::fillDepthShiftLut(state.depthShiftLut, state.inputToAlignExtrinsics[0][3] * targetCamMatrix.at<float>(0, 0));
         }
 
         meshSize = cv::Size(alignWidth, alignHeight);
@@ -717,15 +723,18 @@ void Align::run() {
         const bool transformChanged =
             !initialized || !alignToTransform.isEqualTransformation(newAlignToTransform) || !inputTransform.isEqualTransformation(newInputTransform);
 
+        if(transformChanged) warnedAboutDistortion = false;
         if(isFrameLikeDatatype(inputDatatype)) {
             const bool inputIsDepth = inputDatatype == DatatypeEnum::ImgFrame && castInput<ImgFrame>(inputMsg)->getType() == ImgFrame::Type::RAW16;
-            if(!runStateValid || transformChanged || runState.inputIsDepth != inputIsDepth || runState.staticDepthPlane != latestConfig->staticDepthPlane) {
-                if(runStateValid && transformChanged) {
+            if(!runStateValid || transformChanged || runState.inputIsDepth != inputIsDepth) {
+                if(runStateValid) {
                     logger->info("Input or alignTo transformation changed, updating rectification maps.");
                 }
-                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, latestConfig->staticDepthPlane, *logger, inputIsDepth);
+                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, *logger, inputIsDepth);
                 runStateValid = true;
-                if(transformChanged) warnedAboutDistortion = false;
+            }
+            if(runState.mapX1.empty() || runState.staticDepthPlane != latestConfig->staticDepthPlane) {
+                shiftRectifiedMap(runState, latestConfig->staticDepthPlane);
             }
         } else if(transformChanged) {
             runStateValid = false;  // Non-frame messages do not use the maps; the next frame rebuilds them from the transforms stored below.
