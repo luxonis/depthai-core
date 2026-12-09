@@ -2,7 +2,6 @@
 
 namespace dai::gate {
 
-// OpenCL source of the WarpGPUMesh kernels, compiled at runtime by WarpGPUMesh::init.
 inline const char* kWarpMeshKernelSource = R"CLC(
 inline float sample_uchar_constant_border(__global const uchar* srcBytes,
                                           __constant const ushort* borderValue,

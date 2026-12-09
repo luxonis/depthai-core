@@ -11,7 +11,6 @@
 namespace dai {
 namespace node {
 
-/// The output keeps the input type, so only the types that every backend can write back are accepted.
 inline void requireRectifiableType(ImgFrame::Type type) {
     using Type = ImgFrame::Type;
     for(const auto supported : {Type::RAW8,
