@@ -88,7 +88,7 @@ function(pybind11_mkdoc_setup_internal_combined output_path mkdoc_headers includ
     get_filename_component(output_directory "${output_path}" DIRECTORY)
     # The docstrings depend on the mkdoc arguments too. file(GENERATE) changes this file only when the
     # arguments change, so a reconfigure does not run mkdoc again or recompile the bindings.
-    set(mkdoc_args_file "${output_directory}/pybind11_mkdoc_args.txt")
+    set(mkdoc_args_file "${output_directory}/pybind11_mkdoc_args_$<CONFIG>.txt")
     set(mkdoc_warning_args "-Wno-unknown-warning-option;-Wno-missing-template-arg-list-after-template-kw")
     set(mkdoc_include_args "$<$<BOOL:${include_dirs}>:-I$<JOIN:${include_dirs},;-I>>")
     set(mkdoc_define_args "$<$<BOOL:${compile_defs}>:-D$<JOIN:${compile_defs},;-D>>")
