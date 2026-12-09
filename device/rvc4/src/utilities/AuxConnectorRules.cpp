@@ -115,6 +115,13 @@ std::optional<std::string> checkGpioPull(const std::string& label, uint32_t gpio
     return std::nullopt;
 }
 
+uint32_t gpioPull(uint32_t gpioPullCaps, Bias bias) {
+    if(bias == Bias::PullUp) {
+        return PULL_UP;
+    }
+    return bias == Bias::Disabled && (gpioPullCaps & PULL_CAP_OFF) ? PULL_OFF : PULL_DEFAULT;
+}
+
 std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias, const std::variant<Connector, int>& connector) {
     if(auto error = checkGpioRequest(name, bias)) {
         return *error;
@@ -144,12 +151,6 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias,
     if(auto error = checkGpioPull(label, pin->gpioPullCaps, bias)) {
         return *error;
     }
-    uint32_t pull = PULL_DEFAULT;
-    if(bias == Bias::PullUp) {
-        pull = PULL_UP;
-    } else if(bias == Bias::Disabled && (pin->gpioPullCaps & PULL_CAP_OFF)) {
-        pull = PULL_OFF;
-    }
 
     if(auto holder = holderOf(*pin)) {
         std::string reason = "pin " + label + " " + gate::holderText(*holder);
@@ -161,7 +162,7 @@ std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias,
     if(read.detect == DETECT_0 && hasFunction(*pin, FUNC_DETECT)) {
         return refuse("pin " + label + " is busy: something is attached to DET. Unplug it to use pin " + label + " as GPIO");
     }
-    return GpioPlan{pin->index, pull, *pin->gpio};
+    return GpioPlan{pin->index, gpioPull(pin->gpioPullCaps, bias), *pin->gpio};
 }
 
 }  // namespace aux

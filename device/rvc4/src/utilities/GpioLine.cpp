@@ -17,6 +17,10 @@ std::runtime_error systemError(const std::string& message) {
     return std::runtime_error(message + ": " + std::strerror(errno));
 }
 
+__u64 directionFlag(Direction direction) {
+    return direction == Direction::Output ? GPIO_V2_LINE_FLAG_OUTPUT : GPIO_V2_LINE_FLAG_INPUT;
+}
+
 }  // namespace
 
 Line::Line(const std::string& chipPath, unsigned int offset, const std::string& lineName, Direction direction, Bias bias, const std::string& consumer) {
@@ -29,15 +33,7 @@ Line::Line(const std::string& chipPath, unsigned int offset, const std::string& 
     request.offsets[0] = offset;
     request.num_lines = 1;
     std::snprintf(request.consumer, sizeof(request.consumer), "%s", consumer.c_str());
-
-    switch(direction) {
-        case Direction::Input:
-            request.config.flags |= GPIO_V2_LINE_FLAG_INPUT;
-            break;
-        case Direction::Output:
-            request.config.flags |= GPIO_V2_LINE_FLAG_OUTPUT;
-            break;
-    }
+    request.config.flags = directionFlag(direction);
 
     switch(bias) {
         case Bias::Disabled:
@@ -74,6 +70,15 @@ int Line::getValue() const {
     }
 
     return (values.bits & 1) ? 1 : 0;
+}
+
+void Line::setDirection(Direction direction) const {
+    gpio_v2_line_config config{};
+    config.flags = directionFlag(direction);
+
+    if(ioctl(line.fd, GPIO_V2_LINE_SET_CONFIG_IOCTL, &config) < 0) {
+        throw systemError("Failed to change the GPIO line direction");
+    }
 }
 
 void Line::setValue(int value) const {

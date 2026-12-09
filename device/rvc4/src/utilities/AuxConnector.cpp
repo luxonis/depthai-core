@@ -34,6 +34,16 @@ std::string fixedString(const char (&chars)[N]) {
     return std::string(chars, strnlen(chars, N));  // A kernel string that fills its whole array has no NUL
 }
 
+int acquireGpio(int fd, uint32_t pin, uint32_t pull) {
+    aux_request acquire{};
+    acquire.size = sizeof(acquire);
+    acquire.pin = pin;
+    acquire.function = AUX_FUNC_GPIO;
+    acquire.direction = AUX_DIR_DEFAULT;
+    acquire.pull = pull;
+    return ioctl(fd, AUX_IOC_ACQUIRE, &acquire) == 0 ? 0 : errno;
+}
+
 }  // namespace
 
 std::optional<std::filesystem::path> findChip(const std::string& label) {
@@ -166,14 +176,7 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         }
     }
 
-    aux_request acquire{};
-    acquire.size = sizeof(acquire);
-    acquire.pin = request.pin;
-    acquire.function = AUX_FUNC_GPIO;
-    acquire.direction = AUX_DIR_DEFAULT;
-    acquire.pull = request.pull;
-    if(ioctl(file.fd, AUX_IOC_ACQUIRE, &acquire) != 0) {
-        int err = errno;
+    if(int err = acquireGpio(file.fd, request.pin, request.pull)) {
         if(err == EBUSY) {
             auto whyBusy = planGpio(name, bias, readConnector());
             if(const auto* error = std::get_if<std::string>(&whyBusy)) {
@@ -184,6 +187,13 @@ std::variant<AcquiredLine, std::string> GpioPins::acquire(const std::string& nam
         return gpioSetupError(name, pin + ": " + std::strerror(err));
     }
     return AcquiredLine{request.pin, label, std::move(*chip), request.line.offset, planned->gpioPullCaps};
+}
+
+std::optional<std::string> GpioPins::acquireAgain(const std::string& name, const AcquiredLine& line, Bias bias) {
+    if(int err = acquireGpio(file.fd, line.pin, gpioPull(line.gpioPullCaps, bias))) {
+        return gpioSetupError(name, "pin " + line.label + ": " + std::strerror(err));
+    }
+    return std::nullopt;
 }
 
 std::error_code GpioPins::release(uint32_t pin) {

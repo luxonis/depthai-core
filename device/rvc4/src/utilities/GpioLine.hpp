@@ -32,6 +32,7 @@ class Line {
 
     int getValue() const;
     void setValue(int value) const;
+    void setDirection(Direction direction) const;  // Keeps the line requested and leaves the bias of the pin as it is
 
    private:
     FileDescriptor line;

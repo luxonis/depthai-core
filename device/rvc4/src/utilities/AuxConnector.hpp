@@ -120,6 +120,8 @@ std::optional<std::string> checkGpioRequest(const std::string& name, Bias bias);
 
 std::optional<std::string> checkGpioPull(const std::string& label, uint32_t gpioPullCaps, Bias bias);
 
+uint32_t gpioPull(uint32_t gpioPullCaps, Bias bias);  // The ACQUIRE pull for a bias that checkGpioPull accepts
+
 std::variant<GpioPlan, std::string> planGpio(const std::string& name, Bias bias, const std::variant<Connector, int>& connector);
 
 std::string gpioSetupError(const std::string& name, const std::string& reason);
@@ -139,6 +141,8 @@ class GpioPins {
     GpioPins& operator=(const GpioPins&) = delete;
 
     std::variant<AcquiredLine, std::string> acquire(const std::string& name, Bias bias);
+
+    std::optional<std::string> acquireAgain(const std::string& name, const AcquiredLine& line, Bias bias);  // The pin must be ours and its line closed
 
     std::error_code release(uint32_t pin);
 

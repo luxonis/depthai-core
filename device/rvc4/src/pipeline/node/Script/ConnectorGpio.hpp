@@ -33,6 +33,8 @@ class ConnectorGpio {
 
     std::error_code releasePin(const AcquiredLine& acquired);
 
+    [[noreturn]] void failSetup(const std::string& name, const std::string& setupError);
+
     void requestLine(const std::string& name, ConnectorLine& held, gpio::Direction direction);
 
     const gpio::Line* lineOf(const std::string& name) const;
