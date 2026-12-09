@@ -47,6 +47,7 @@ struct FakeDriver {
     std::vector<std::string> requests;
     std::vector<std::string> warnings;
     ReleaseOutcome releaseOutcome = ReleaseOutcome::Works;
+    bool acquireAgainFails = false;
     bool lineFails = false;
     bool directionFails = false;
 };
@@ -228,6 +229,9 @@ std::optional<std::string> GpioPins::acquireAgain(const std::string& name, const
     if(state.lineOpen) {
         return gpioSetupError(name, "pin " + line.label + ": " + message(EBUSY));
     }
+    if(std::exchange(driver.acquireAgainFails, false)) {
+        return gpioSetupError(name, "pin " + line.label + ": " + message(EIO));
+    }
     state.held = true;
     state.gpio = true;
     state.waiting = false;
@@ -374,6 +378,32 @@ TEST_CASE("A pull change closes the line and sends ACQUIRE again without a RELEA
     CHECK(gpio.read("aux-L") == 1);
     CHECK(held("L"));
     CHECK(takeRequests() == Requests{"ACQUIRE L pull 1", "REQUEST L in", "FREE L", "ACQUIRE L pull 2", "REQUEST L in"});
+}
+
+TEST_CASE("A pull change whose ACQUIRE fails requests no line and rolls back with a RELEASE", "[rvc4][script_gpio]") {
+    useBoard(m16);
+    auto gpio = script();
+    CHECK(setup(gpio, "aux-L", Direction::Input) == "0");
+    driver.acquireAgainFails = true;
+    const std::string acquireError = "Cannot set up \"aux-L\": pin L: " + message(EIO);
+
+    SECTION("The RELEASE of the rollback works") {
+        CHECK(setup(gpio, "aux-L", Direction::Input, Bias::PullUp) == acquireError);
+        CHECK_FALSE(held("L"));
+        CHECK(release(gpio, "aux-L") == "1");
+        CHECK(takeRequests() == Requests{"ACQUIRE L pull 1", "REQUEST L in", "FREE L", "ACQUIRE L pull 2", "RELEASE L"});
+    }
+    SECTION("The RELEASE of the rollback fails while the file holds the pin, and a later release sends it again") {
+        driver.releaseOutcome = ReleaseOutcome::FailsHeld;
+        CHECK(setup(gpio, "aux-L", Direction::Input, Bias::PullUp) == acquireError + ". Cannot release \"aux-L\": " + message(EINVAL));
+        CHECK(gpio.read("aux-L") == -1);
+        CHECK(held("L"));
+        driver.releaseOutcome = ReleaseOutcome::Works;
+        CHECK(release(gpio, "aux-L") == "0");
+        CHECK_FALSE(held("L"));
+        CHECK(release(gpio, "aux-L") == "1");
+        CHECK(takeRequests() == Requests{"ACQUIRE L pull 1", "REQUEST L in", "FREE L", "ACQUIRE L pull 2", "RELEASE L", "RELEASE L"});
+    }
 }
 
 TEST_CASE("A failed line request releases the pin", "[rvc4][script_gpio]") {
