@@ -13,6 +13,7 @@
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/NeuralDepthConfig.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "utility/DepthConversion.hpp"
 
 namespace {
 
@@ -39,11 +40,7 @@ void disparityToDepth(const cv::Mat& disparity, std::shared_ptr<dai::ImgFrame>& 
     uint16_t* depth = (std::uint16_t*)depthFrame->data->getData().data();
     float* disparityData = (float*)disparity.data;
     for(int i = 0; i < depthFrame->getWidth() * depthFrame->getHeight(); i++) {
-        if(disparityData[i] == 0.f) {
-            depth[i] = 0;
-        } else {
-            depth[i] = disp2DepthMult / disparityData[i];
-        }
+        depth[i] = dai::utility::disparityToDepthU16(disp2DepthMult, disparityData[i]);
     }
 }
 
