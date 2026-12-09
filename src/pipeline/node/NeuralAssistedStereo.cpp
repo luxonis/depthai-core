@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/NeuralAssistedStereo.hpp"
 
+#include "depthai/utility/CompilerWarnings.hpp"
+
 namespace dai {
 namespace node {
 
@@ -26,10 +28,12 @@ void NeuralAssistedStereo::setInitialValues() {
 
     neuralDepth->initialConfig->setConfidenceThreshold(static_cast<int>(0.14 * 255));
 
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     stereoDepth->setRectification(false);
-    stereoDepth->setExtendedDisparity(true);
-    stereoDepth->setLeftRightCheck(true);
-    stereoDepth->setSubpixel(true);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+    stereoDepth->initialConfig->setExtendedDisparity(true);
+    stereoDepth->initialConfig->setLeftRightCheck(true);
+    stereoDepth->initialConfig->setSubpixel(true);
 
     stereoDepth->initialConfig->setConfidenceThreshold(250);
     stereoDepth->initialConfig->setLeftRightCheckThreshold(3);
@@ -82,7 +86,9 @@ std::shared_ptr<NeuralAssistedStereo> NeuralAssistedStereo::build(Output& leftIn
     }
 
     neuralDepth->setRectification(false);
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
     stereoDepth->setRectification(false);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
     vpp->leftOut.link(stereoDepth->left);
     vpp->rightOut.link(stereoDepth->right);
