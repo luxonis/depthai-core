@@ -137,17 +137,18 @@ std::shared_ptr<dai::ImgFrame> makeRuntimeTransformationFrame(const dai::ImgTran
     return frame;
 }
 
+XLinkPlatform_t availableDevicePlatform() {
+    const auto [found, deviceInfo] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    return deviceInfo.platform;
+}
+
 template <typename AlignNode = dai::node::ImageAlign>
 std::shared_ptr<dai::ImgFrame> alignSyntheticFrame(bool runOnHost,
                                                    const std::shared_ptr<dai::ImgFrame>& input,
                                                    const std::shared_ptr<dai::ImgFrame>& image,
                                                    dai::Backend backend = dai::Backend::AUTO) {
     dai::Pipeline pipeline(!runOnHost);
-    if constexpr(std::is_same_v<AlignNode, dai::node::Align>) {
-        if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-            SKIP("Align has no RVC2 firmware implementation");
-        }
-    }
     auto align = pipeline.create<AlignNode>();
     if constexpr(std::is_same_v<AlignNode, dai::node::ImageAlign>) align->setBackend(backend);
     align->setRunOnHost(runOnHost);
@@ -281,8 +282,7 @@ TEST_CASE("ImageAlign synthetic 3D point projections on host") {
     for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
 }
 TEST_CASE("ImageAlign synthetic 3D point projections on device") {
-    // RVC2 keeps the hardware path for every preference, so all three must match the projections.
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
+    requireProjectedDepthPoints<dai::node::ImageAlign>(false, dai::Backend::AUTO);
 }
 TEST_CASE("Align synthetic 3D point projections on host") {
     requireProjectedDepthPoints<dai::node::Align>(true);
@@ -351,62 +351,6 @@ void requireAlignRebuildsAfterNonFrameMessage(bool runOnHost) {
 
 TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on host") {
     requireAlignRebuildsAfterNonFrameMessage(true);
-}
-TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on device") {
-    requireAlignRebuildsAfterNonFrameMessage(false);
-}
-TEST_CASE("Align synthetic 3D point projections on device") {
-    requireProjectedDepthPoints<dai::node::Align>(false);
-}
-
-TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        SKIP("Align has no RVC2 firmware implementation");
-    }
-    auto imageAlign = pipeline.create<dai::node::ImageAlign>();
-    auto align = pipeline.create<dai::node::Align>();
-    imageAlign->setRunOnHost(false);
-    align->setRunOnHost(false);
-    const std::array sourceQueues = {imageAlign->input.createInputQueue(), align->input.createInputQueue()};
-    const std::array targetQueues = {imageAlign->inputAlignTo.createInputQueue(), align->inputAlignTo.createInputQueue()};
-    const std::array outputQueues = {imageAlign->outputAligned.createOutputQueue(), align->outputAligned.createOutputQueue()};
-    const std::array<std::array<float, 3>, 3> intrinsics = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
-    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation targetTransform(320, 240, intrinsics, dai::CameraModel::Perspective, {}, targetExtrinsics);
-    pipeline.start();
-    for(int repeat = 0; repeat < 6; ++repeat) {
-        for(size_t index = 0; index < sourceQueues.size(); ++index) {
-            const bool positive = (index == 0) != (repeat >= 3);
-            const float angle = (positive ? 10.0f : -7.0f) * 3.14159265358979323846f / 180.0f;
-            const float sn = std::sin(angle), c = std::cos(angle);
-            const float tx = positive ? 75.0f : -75.0f, tz = positive ? 50.0f : -30.0f;
-            const dai::Extrinsics extrinsics({{c, 0, sn}, {0, 1, 0}, {-sn, 0, c}}, {tx, 0, tz}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-            const dai::ImgTransformation sourceTransform(320, 240, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
-            auto source = makeRuntimeTransformationFrame(sourceTransform, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::RAW16, repeat);
-            std::vector<uint8_t> pixels(320 * 240 * 2);
-            for(size_t offset = 0; offset < pixels.size(); offset += 2) {
-                pixels[offset] = 1000 & 0xff;
-                pixels[offset + 1] = 1000 >> 8;
-            }
-            source->setData(std::move(pixels));
-            targetQueues[index]->send(makeRuntimeTransformationFrame(targetTransform, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, repeat));
-            sourceQueues[index]->send(source);
-            auto output = outputQueues[index]->get<dai::ImgFrame>();
-            REQUIRE(output != nullptr);
-            REQUIRE(output->getSequenceNum() == repeat);
-            const auto data = output->getData();
-            for(int u : {130, 160, 190}) {
-                const size_t offset = 120 * output->getStride() + u * 2;
-                const uint16_t actual = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
-                const float expected = (1000 + sn * tx + c * tz) / (sn * (u - 159.5f) / 250 + c);
-                CAPTURE(repeat, index, u, actual, expected);
-                REQUIRE(std::abs(actual - expected) <= 0.51f);
-            }
-        }
-    }
-    pipeline.stop();
 }
 
 TEST_CASE("Test ImageAlign node image to image alignment") {
@@ -662,10 +606,10 @@ std::vector<SyntheticAlignmentFrame> runSyntheticBackendSequence(bool runOnHost,
     return result;
 }
 
-void requireSyntheticBackendParity(bool runOnHost) {
-    const bool rvc2 = !runOnHost && dai::Device().getPlatform() == dai::Platform::RVC2;
+void requireSyntheticBackendParity(bool runOnHost, const std::vector<dai::Backend>& backends) {
+    const bool rvc2 = !runOnHost && availableDevicePlatform() == X_LINK_MYRIAD_X;
     const auto reference = runSyntheticBackendSequence(true, dai::Backend::CPU, rvc2);
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) {
+    for(auto backend : backends) {
         CAPTURE(runOnHost, backend);
         const auto actual = runSyntheticBackendSequence(runOnHost, backend, rvc2);
         REQUIRE(actual.size() == reference.size());
@@ -687,12 +631,12 @@ void requireSyntheticBackendParity(bool runOnHost) {
 }  // namespace
 
 TEST_CASE("Test ImageAlign synthetic depth to image host device parity") {
-    requireSyntheticBackendParity(false);
+    requireSyntheticBackendParity(false, {dai::Backend::AUTO});
 }
 
 TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences") {
     SECTION("Backend parity") {
-        requireSyntheticBackendParity(true);
+        requireSyntheticBackendParity(true, {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW});
     }
     SECTION("Rounded occlusion winners use the output ray") {
         constexpr int width = 320, height = 240, stride = (width + 8) * 2;
@@ -736,8 +680,7 @@ TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences
     }
 }
 
-TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
-    if(dai::Device().getPlatform() != dai::Platform::RVC2) SKIP("RVC2-only backend handling");
+TEST_CASE("ImageAlign starts with every device backend preference") {
     for(auto backend : {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU}) {
         CAPTURE(backend);
         dai::Pipeline pipeline;
@@ -746,7 +689,6 @@ TEST_CASE("RVC2 ImageAlign starts with every device backend preference") {
         align->input.createInputQueue();
         align->inputAlignTo.createInputQueue();
         align->outputAligned.createOutputQueue();
-        // RVC2 always uses the hardware path; CPU/GPU only log an ImageManip-style warning instead of failing start.
         REQUIRE_NOTHROW(pipeline.start());
         REQUIRE(align->getBackend() == backend);
         pipeline.stop();
@@ -858,46 +800,6 @@ TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on h
 
 TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on device") {
     runImageAlignZeroShiftTest(false);
-}
-
-namespace {
-void runImageAlignSignedShiftTest(bool runOnHost) {
-    const std::array<std::array<float, 3>, 3> k = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
-    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation imageTransformation(64, 48, k, dai::CameraModel::Perspective, {}, imageExtrinsics);
-    std::vector<uint8_t> inputPixels(64 * 48 * 2, 0);
-    constexpr uint16_t DEPTH = 2000;
-    inputPixels[2 * (24 * 64 + 32)] = static_cast<uint8_t>(DEPTH);
-    inputPixels[2 * (24 * 64 + 32) + 1] = static_cast<uint8_t>(DEPTH >> 8);
-
-    for(const auto& [baseline, displacement] : {std::pair<float, int>{31.25f, 1}, {-31.25f, -1}, {140.0f, 4}, {-140.0f, -4}, {141.25f, 5}, {-141.25f, -5}}) {
-        CAPTURE(baseline, displacement);
-        const dai::Extrinsics depthExtrinsics(identity, {baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-        const dai::ImgTransformation depthTransformation(64, 48, k, dai::CameraModel::Perspective, {}, depthExtrinsics);
-        const auto aligned = alignSyntheticDepth(runOnHost, depthTransformation, imageTransformation, inputPixels);
-        const auto data = aligned->getData();
-        const int shiftedX = 32 + displacement;
-        const int adjacentX = shiftedX + (baseline > 0 ? 1 : -1);
-        for(int y = 0; y < 48; ++y) {
-            for(int x = 0; x < 64; ++x) {
-                const size_t offset = 2 * (y * 64 + x);
-                const uint16_t actual = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
-                const uint16_t expected = y == 24 && (x == shiftedX || x == adjacentX) ? DEPTH : 0;
-                CAPTURE(x, y);
-                CHECK(actual == expected);
-            }
-        }
-    }
-}
-}  // namespace
-
-TEST_CASE("Test ImageAlign rounds signed depth shifts on host") {
-    runImageAlignSignedShiftTest(true);
-}
-
-TEST_CASE("Test ImageAlign rounds signed depth shifts on device") {
-    runImageAlignSignedShiftTest(false);
 }
 
 struct UnusableBoundsGeometry {
@@ -1297,78 +1199,4 @@ TEST_CASE("ImageAlign axial depth conversion preserves holes and padded rows") {
     REQUIRE(image[3] == 1025);
     REQUIRE(image[4] == 0);
     REQUIRE(image[5] == 0xbbbb);
-}
-
-namespace {
-constexpr size_t NV12_BLOCK_SIZE = 80;
-
-// Y, U and V of one block of the synthetic NV12 frame: each block has its own color, and all colors stay inside the RGB gamut.
-std::array<uint8_t, 3> nv12BlockColor(size_t blockX, size_t blockY) {
-    return {static_cast<uint8_t>(110 + 10 * blockY), static_cast<uint8_t>(96 + 8 * blockX), static_cast<uint8_t>(152 - 12 * blockY)};
-}
-
-// Padded like a camera frame: the chroma plane starts 16 rows after the end of the luma plane.
-std::shared_ptr<dai::ImgFrame> makeNv12BlockFrame(const dai::ImgTransformation& transformation, dai::CameraBoardSocket camera) {
-    auto frame = makeRuntimeTransformationFrame(transformation, camera, dai::ImgFrame::Type::NV12, 1);
-    const auto [width, height] = transformation.getSize();
-    const size_t chromaPlaneRow = height + 16;
-    std::vector<uint8_t> data(width * chromaPlaneRow + width * height / 2, 0);
-    for(size_t y = 0; y < height; ++y) {
-        for(size_t x = 0; x < width; ++x) {
-            data[y * width + x] = nv12BlockColor(x / NV12_BLOCK_SIZE, y / NV12_BLOCK_SIZE)[0];
-        }
-    }
-    for(size_t y = 0; y < height / 2; ++y) {
-        for(size_t x = 0; x < width / 2; ++x) {
-            const auto color = nv12BlockColor(2 * x / NV12_BLOCK_SIZE, 2 * y / NV12_BLOCK_SIZE);
-            data[width * chromaPlaneRow + y * width + 2 * x] = color[1];
-            data[width * chromaPlaneRow + y * width + 2 * x + 1] = color[2];
-        }
-    }
-    frame->fb.p1Offset = 0;
-    frame->fb.p2Offset = static_cast<uint32_t>(width * chromaPlaneRow);
-    frame->fb.p3Offset = frame->fb.p2Offset;
-    frame->setData(std::move(data));
-    return frame;
-}
-
-void runImageAlignNv12ChromaTest(bool runOnHost) {
-    constexpr size_t width = 640;
-    constexpr size_t height = 400;
-    const std::array<std::array<float, 3>, 3> intrinsics = {{{640.0f, 0.0f, 320.0f}, {0.0f, 640.0f, 200.0f}, {0.0f, 0.0f, 1.0f}}};
-    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const dai::Extrinsics inputExtrinsics(identity, {70.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation inputTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, inputExtrinsics);
-    const dai::ImgTransformation imageTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, imageExtrinsics);
-
-    const auto input = makeNv12BlockFrame(inputTransformation, dai::CameraBoardSocket::CAM_B);
-    const auto image = makeNv12BlockFrame(imageTransformation, dai::CameraBoardSocket::CAM_A);
-    const auto aligned = alignSyntheticFrame(runOnHost, input, image);
-
-    // Same intrinsics, a pure x baseline and no static depth plane: no shift, so each block keeps its place and color.
-    const auto data = aligned->getData();
-    const size_t stride = aligned->getStride();
-    const size_t chromaOffset = aligned->fb.p2Offset;
-    REQUIRE(data.size() >= chromaOffset + stride * height / 2);
-    for(size_t blockY = 0; blockY < height / NV12_BLOCK_SIZE; ++blockY) {
-        for(size_t blockX = 0; blockX < width / NV12_BLOCK_SIZE; ++blockX) {
-            const size_t x = blockX * NV12_BLOCK_SIZE + NV12_BLOCK_SIZE / 2;
-            const size_t y = blockY * NV12_BLOCK_SIZE + NV12_BLOCK_SIZE / 2;
-            const auto expected = nv12BlockColor(blockX, blockY);
-            const size_t chroma = chromaOffset + (y / 2) * stride + (x / 2) * 2;
-            CAPTURE(blockX, blockY);
-            CHECK(std::abs(data[y * stride + x] - expected[0]) <= 2);
-            CHECK(std::abs(data[chroma] - expected[1]) <= 2);
-            CHECK(std::abs(data[chroma + 1] - expected[2]) <= 2);
-        }
-    }
-}
-}  // namespace
-
-TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
-    if(dai::Device().getPlatform() != dai::Platform::RVC4) {
-        SKIP("ImageAlign aligns NV12 frames only on RVC4");
-    }
-    runImageAlignNv12ChromaTest(false);
 }

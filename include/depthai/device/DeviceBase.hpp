@@ -335,9 +335,11 @@ class DeviceBase {
     std::optional<Version> getBootloaderVersion();
 
     /**
-     * Gets device OS version if supported by the connected device.
+     * Gets the original OS version string cached when the connection was established.
+     * The cache is refreshed on reconnect and remains available after close.
+     * If the connection-time read failed, retries the read and propagates any error.
      *
-     * @returns OS version string, for example "1.32.0"
+     * @returns OS version string, or an empty string for unsupported devices
      */
     std::string getOSVersion();
 
@@ -522,6 +524,9 @@ class DeviceBase {
 
     /**
      * Get DeviceId of device
+     *
+     * The ID is read from the device on the first call and cached. After close(), the cached ID is returned if it
+     * was read before; otherwise the call throws. Use getDeviceInfo().getDeviceId() for an ID that does not need a connection.
      *
      * @returns DeviceId of connected device
      */
@@ -1422,7 +1427,7 @@ class DeviceBase {
 
     int maxReconnectionAttempts = 1;
     std::weak_ptr<PipelineImpl> pipelinePtr;
-    void setActiveTelemetryPipelineId(std::string telemetryPipelineId);
+    void setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode);
     std::atomic<DeviceState> pipelineDeviceState{DeviceState::RUNNING};
     std::atomic<bool> crashDumpHandled{false};
     std::atomic<bool> isClosing{false};  // if true, don't attempt to reconnect

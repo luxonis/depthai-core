@@ -1002,6 +1002,8 @@ target_sources(${TARGET_DEVICE_EXECUTABLE}
 if(DEPTHAI_ASAN_UBSAN)
     target_compile_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
     target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
+    target_sources(${TARGET_DEVICE_EXECUTABLE} PRIVATE src/utilities/SanitizerDlopen.cpp)
+    target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE "LINKER:--export-dynamic-symbol=dlopen")
 elseif(DEPTHAI_TSAN)
     target_compile_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -fsanitize=thread)
     target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -fsanitize=thread)

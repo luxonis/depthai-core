@@ -1,4 +1,5 @@
 """Exercise Python access to the public C++ APIs covered by the binding audit."""
+import inspect
 from datetime import timedelta
 
 import depthai as dai
@@ -446,3 +447,36 @@ def test_camera_control_parameters():
 def test_external_frame_sync_role_isolated():
     assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
     assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
+
+
+def test_host_node_link_args_is_documented_on_host_node():
+    link_args = dai.node.HostNode.__dict__["link_args"]
+    assert "process" in link_args.__doc__
+    assert list(inspect.signature(link_args).parameters) == ["self", "args"]
+
+
+def test_host_node_link_args_links_and_checks_types():
+    class FrameSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    class NNDataSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, data: dai.NNData):
+            pass
+
+    with dai.Pipeline(False) as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.setRunOnHost()
+        sink = pipeline.create(FrameSink)
+        assert sink.build(manip.out) is sink
+        assert sink.inputs["frame"].isConnected()
+        with pytest.raises(AssertionError, match="Number of arguments"):
+            sink.link_args(manip.out, manip.out)
+        with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
+            pipeline.create(NNDataSink).build(manip.out)

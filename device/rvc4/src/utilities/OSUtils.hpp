@@ -1,8 +1,10 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/device/Version.hpp"
@@ -24,6 +26,16 @@ enum class DeviceState {
 DeviceState getDeviceState();
 
 std::optional<std::string> getPowerProfile();
+
+struct MemoryOnlineResult {
+    std::size_t totalBlocks = 0;       // Memory blocks found in /sys/devices/system/memory
+    std::size_t offlineBlocks = 0;     // Blocks that were offline before the call
+    std::size_t onlinedBlocks = 0;     // Offline blocks that the call set online
+    std::uint64_t blockSizeBytes = 0;  // Size of one block, 0 if unknown
+    std::vector<std::string> errors;   // One message for each failure, the call continues after a failure
+};
+
+MemoryOnlineResult downloadMoreRAMdotCom();  // Sets each offline block of /sys/devices/system/memory online, in ascending order; needs root, never throws
 
 std::optional<uint32_t> getLedBrightnessCeiling(const std::string& ledName);  // Ceiling in the range 0-255; std::nullopt if unavailable
 

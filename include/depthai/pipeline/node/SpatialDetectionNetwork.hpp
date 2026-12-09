@@ -112,7 +112,8 @@ class SpatialDetectionNetwork : public DeviceNodeGroup {
     Input& inputDepth;
 
     /**
-     * Outputs ImgDetections message that carries parsed detection results.
+     * Outputs SpatialImgDetections message that carries parsed detection results with the spatial
+     * location of each detection.
      */
     Output& out;
 

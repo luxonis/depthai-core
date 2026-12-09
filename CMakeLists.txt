@@ -86,7 +86,7 @@ else()
 endif()
 
 # Create depthai project
-project(depthai VERSION "3.12.1" LANGUAGES CXX C)
+project(depthai VERSION "3.13.0" LANGUAGES CXX C)
 set(DEPTHAI_PRE_RELEASE_TYPE "") # Valid options are "alpha", "beta", "rc", ""
 set(DEPTHAI_PRE_RELEASE_VERSION "0") # Valid options are "0", "1", "2", ...
 
@@ -459,6 +459,7 @@ set(TARGET_CORE_SOURCES
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
     src/utility/Telemetry.cpp
+    src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
