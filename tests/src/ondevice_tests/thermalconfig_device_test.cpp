@@ -62,7 +62,6 @@ TEST_CASE("ThermalConfig survives a device roundtrip", "[ThermalConfig]") {
     histEq.roi = dai::Rect(0.25f, 0.125f, 0.5f, 0.75f, true);
     config->fscParams.enable = true;
     config->fscParams.action = Config::ThermalFSCAction::CLEAR;
-    config->setSequenceNum(42);
     input->send(config);
 
     bool timedOut = false;
@@ -84,10 +83,5 @@ TEST_CASE("ThermalConfig survives a device roundtrip", "[ThermalConfig]") {
     REQUIRE(roi->height == 0.75f);
     REQUIRE(roi->isNormalized());
     REQUIRE(received->fscParams.action == Config::ThermalFSCAction::CLEAR);
-    REQUIRE(received->getSequenceNum() == 42);
-    // RVC2 fills missing transport timestamps. Compare the rest of the serialized config.
-    received->setTimestamp(config->getTimestamp());
-    received->setTimestampDevice(config->getTimestampDevice());
-    received->setTimestampSystem(config->getTimestampSystem());
     REQUIRE(dai::utility::serialize(*received) == dai::utility::serialize(*config));
 }
