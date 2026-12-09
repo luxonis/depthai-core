@@ -278,6 +278,7 @@
   "dai::node::Stitching::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::Stitching::run()": "Internal host execution loop called by the runtime; intentionally C++ only.",
   "dai::node::Stitching::setPlane(constPlane&)": "Bound through an explicit static_cast whose parameter is spelled StitchingProperties::Plane while the declaration uses the Stitching::Plane alias; the checker matches parameter spellings textually.",
+  "dai::node::Thermal::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::toString(ArucoDictionary)": "Python has the ArucoDictionary enum itself (str(enum)); C++/JSON-only helper.",
   "dai::toString(MarkerType)": "Python has the MarkerType enum itself (str(enum)); C++/JSON-only helper."
 }

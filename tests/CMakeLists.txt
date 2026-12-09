@@ -622,6 +622,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# ISP route allocation of the RVC4 firmware, built from its sources
+dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
+target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
+target_include_directories(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_isp_route_allocator_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -727,6 +733,10 @@ dai_set_test_labels(encoded_frame_type_test onhost ci)
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
 
+# Thermal configuration transport tests; no thermal camera needed
+dai_add_test(thermalconfig_device_test src/ondevice_tests/thermalconfig_device_test.cpp)
+dai_set_test_labels(thermalconfig_device_test ondevice rvc2_all rvc4 ci)
+
 #ImageManipConfig tests
 dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
 dai_set_test_labels(image_manip_config_test onhost ci)
@@ -794,6 +804,11 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
     dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
     dai_set_test_labels(fixed_blender_test onhost ci)
+endif()
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
+    dai_set_test_labels(image_align_cpu_test onhost ci)
 endif()
 
 # Remote connection tests
@@ -1304,6 +1319,10 @@ dai_set_test_labels(camera_test ondevice rvc2_all rvc4 ci noreplayci)
 
 dai_add_test(camera_test_rvc4 src/ondevice_tests/pipeline/node/camera_test_rvc4.cpp)
 dai_set_test_labels(camera_test_rvc4 ondevice rvc4 ci noreplayci)
+
+# Thermal node; skips on devices without a thermal camera
+dai_add_test(thermal_test src/ondevice_tests/pipeline/node/thermal_test.cpp)
+dai_set_test_labels(thermal_test ondevice rvc2_all rvc4 ci noreplayci)
 
 dai_add_test(camera_sensor_geometry_test src/ondevice_tests/pipeline/node/camera_sensor_geometry_test.cpp)
 dai_set_test_labels(camera_sensor_geometry_test ondevice rvc2_all ci noreplayci)

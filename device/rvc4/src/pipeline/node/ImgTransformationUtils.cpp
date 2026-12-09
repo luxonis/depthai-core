@@ -2,8 +2,27 @@
 
 #include <stdexcept>
 
+#include "depthai/utility/matrixOps.hpp"
+
 namespace dai {
 namespace gate {
+
+ImgTransformation getCalibratedTransformation(
+    const CalibrationHandler& calib, CameraBoardSocket socket, size_t sourceWidth, size_t sourceHeight, const std::shared_ptr<spdlog::logger>& logger) {
+    const auto intrinsics = matrix::vectorMatrixToMatrix3x3(calib.getCameraIntrinsics(socket, static_cast<int>(sourceWidth), static_cast<int>(sourceHeight)));
+    CameraBoardSocket originSocket = CameraBoardSocket::AUTO;  // getExtrinsicsToOrigin always writes a real socket here or throws
+    Extrinsics extrinsics(calib.getExtrinsicsToOrigin(socket, false, originSocket), originSocket, LengthUnit::CENTIMETER);
+    try {
+        const auto specTranslation = calib.getCameraTranslationVector(socket, originSocket, true, LengthUnit::CENTIMETER);
+        extrinsics.specTranslation = {specTranslation[0], specTranslation[1], specTranslation[2]};
+    } catch(const std::exception& e) {
+        logger->debug("No spec translation available for camera on socket {} to origin socket {}: {}",
+                      static_cast<int>(socket),
+                      static_cast<int>(originSocket),
+                      e.what());
+    }
+    return ImgTransformation(sourceWidth, sourceHeight, intrinsics, calib.getDistortionModel(socket), calib.getDistortionCoefficients(socket), extrinsics);
+}
 
 ImgTransformation prepareMultiDeviceTransformation(ImgTransformation transformation,
                                                    const std::string& deviceId,

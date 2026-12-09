@@ -67,6 +67,7 @@
 #include "pipeline/Pool.hpp"
 #include "utilities/FsyncController.hpp"
 #include "camera/LuxonisSidechannel.hpp"
+#include "camera/SeekEagle.hpp"
 #include "luxonis_sidechannel_data.h"
 
 namespace {
@@ -1731,6 +1732,7 @@ int main(int argc, char** args) {
     if(lowMemoryCheckThread.joinable()) lowMemoryCheckThread.join();
     pipeline.stop();
     pipeline.wait();
+    dai::gate::seek_eagle::shutdown();  // its threads log: stop them before spdlog::shutdown() and the static destructors
     dai::gate::FsyncController::getInstance().stop();
     dai::DeviceTelemetry::getInstance().stop();
 

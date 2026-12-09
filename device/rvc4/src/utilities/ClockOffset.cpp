@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "ErrorMacros.hpp"
+#include "Timesync.hpp"
+#include "utilities/OSUtils.hpp"
 
 namespace {
 
@@ -26,6 +28,16 @@ std::chrono::steady_clock::time_point readMonotonicRawClock() {
     return timespecToSteady(tsRaw);
 }
 
+template <typename Clock = std::chrono::steady_clock>
+typename Clock::time_point readQTimerClock() {
+    using namespace std::chrono;
+    const uint64_t nsSinceStart = qtimerTicksToNs(qtimerGetTicks());
+    const auto duration = duration_cast<typename Clock::duration>(nanoseconds(nsSinceStart));
+    return typename Clock::time_point(duration);
+}
+
+}  // namespace
+
 uint64_t qtimerTicksToNs(uint64_t ticks) {
     return (ticks * CAM_IFE_CSID_QTIMER_MUL_FACTOR / CAM_IFE_CSID_QTIMER_DIV_FACTOR);
 }
@@ -36,15 +48,35 @@ uint64_t qtimerGetTicks() {
     return val;
 }
 
-template <typename Clock = std::chrono::steady_clock>
-typename Clock::time_point readQTimerClock() {
+std::chrono::steady_clock::time_point qtimerToSteady(std::chrono::nanoseconds qtimer) {
     using namespace std::chrono;
-    const uint64_t nsSinceStart = qtimerTicksToNs(qtimerGetTicks());
-    const auto duration = duration_cast<typename Clock::duration>(nanoseconds(nsSinceStart));
-    return typename Clock::time_point(duration);
+    return steady_clock::time_point(duration_cast<steady_clock::duration>(qtimer + SteadyToQTimerOffset::instance().offset()));
 }
 
-}  // namespace
+std::chrono::system_clock::time_point qtimerToSystem(std::chrono::nanoseconds qtimer) {
+    using namespace std::chrono;
+    return system_clock::time_point(duration_cast<system_clock::duration>(qtimer + SystemToQTimerOffset::instance().offset()));
+}
+
+std::chrono::steady_clock::time_point steadyToHost(std::chrono::steady_clock::time_point device) {
+    using namespace std::chrono;
+    const auto offset = Timesync::getDefaultSynchronizedOffset();
+    return device + duration_cast<steady_clock::duration>(seconds(offset.tv_sec) + nanoseconds(offset.tv_nsec));
+}
+
+FrameTimestamps frameTimestamps(std::chrono::nanoseconds sensorTime) {
+    using namespace std::chrono;
+    static const bool qtimer = dai::gate::getOSVersion() >= dai::Version(1, 21, 0);
+    FrameTimestamps t;
+    if(qtimer) {
+        t.device = qtimerToSteady(sensorTime);
+        t.system = qtimerToSystem(sensorTime);
+    } else {
+        t.device = steady_clock::time_point(duration_cast<steady_clock::duration>(sensorTime + SteadyToRawOffset::instance().offset()));
+    }
+    t.host = steadyToHost(t.device);
+    return t;
+}
 
 template <typename Clock>
 ClockOffsetSynchronizer<Clock>::ClockOffsetSynchronizer(ReferenceClockReader reader) : referenceClockReader(std::move(reader)), running(true) {

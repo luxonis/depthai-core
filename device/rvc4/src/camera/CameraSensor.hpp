@@ -46,6 +46,8 @@ class CameraSensor : public camera3_callback_ops_t {
         std::string output;
         const dai::ImgFrame::CameraSettings& cam;
         uint64_t sequenceNumber;
+        bool flipHorizontal{false};  // the frame is mirrored or flipped against the sensor (Thermal orientation)
+        bool flipVertical{false};
     };
     using FrameCallback = std::function<void(FrameCallbackArgs)>;
     using SensorErrorStateCallback = std::function<void(int)>;
@@ -78,6 +80,8 @@ class CameraSensor : public camera3_callback_ops_t {
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
 
+    static std::mutex buildMtx;
+
    private:
     struct CallbackArgs {
         CameraSensor* instance;
@@ -95,7 +99,6 @@ class CameraSensor : public camera3_callback_ops_t {
         bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
     };
 
-    static std::mutex buildMtx;
     static void processCaptureResultCb(const struct camera3_callback_ops* ops, const camera3_capture_result_t* result);
     static void notifyCb(const struct camera3_callback_ops* ops, const camera3_notify_msg_t* msg);
     static camera3_buffer_request_status_t requestStreamBuffersCb(const struct camera3_callback_ops* ops,
@@ -128,6 +131,11 @@ class CameraSensor : public camera3_callback_ops_t {
     dai::CameraControl initialControl;
     std::vector<std::string> queues;
     FrameCallback handleBuffer;
+    bool isEagleSensor{false};
+    std::atomic<bool> eagleAttached{false};  // run() attached the frame callback to the Seek SDK; only then stop() and the destructor detach it
+    bool eagleRawLayoutLogged{false};
+    std::atomic<bool> stopRequested{false};  // stop() before run() opened the camera, e.g. during the Seek SDK start: run() does not open it
+    std::mutex stopMtx;                      // stop() sets stopRequested under it; run() checks it and attaches the Seek SDK callback under it
     struct SensorErrorCallbackEntry {
         SensorErrorStateCallback cb;
     };

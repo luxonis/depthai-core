@@ -50,6 +50,14 @@ class CameraPool {
 
     CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<int> maxSizePoolOutputs);
 
+    static bool isRawHalFormat(int format) {
+        return format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10 || format == HAL_PIXEL_FORMAT_RAW_OPAQUE;
+    }
+
+    static int camxRawOpaqueStride(int width) {
+        return (width * 5 / 4 + 79) / 80 * 80;
+    }
+
     camera3_stream_buffer_t getFreeBuffer(camera3_stream_t* stream);
     void returnBuffer(const camera3_stream_buffer_t* buffer);
     struct gbm_bo* getBo(const camera3_stream_buffer_t* buffer);

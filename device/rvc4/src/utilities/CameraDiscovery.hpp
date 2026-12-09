@@ -22,6 +22,8 @@ struct CameraDescription {
         std::string lens;
         // TODO flash-led, eeprom...
     } v4lpath;
+    std::vector<int> sensorModes;  // the driver's sensor mode of each camera.configs entry, discovery leaves some modes out
+    int flashSensorMode{-1};       // the driver's sensor mode of the Seek Eagle's flash capture, left out of camera.configs
 };
 
 class CameraDiscovery {
@@ -60,6 +62,8 @@ class CameraDiscovery {
     bool initialized{false};
     void maybeInit();
 };
+
+bool isThermalSensor(const dai::CameraFeatures& features);
 
 }  // namespace gate
 

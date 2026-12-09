@@ -501,6 +501,8 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
             remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1, interpolation);
         } else if(inputIsPlanarRgb) {
             remapPlanarRgb(inputImg, depthImgRectified, map_x_1, map_y_1, interpolation, borderColor);
+        } else if(frameType == ImgFrame::Type::GRAYF16) {
+            detail::remapGrayF16(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation);
         } else {
             cv::remap(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation, cv::BORDER_CONSTANT, borderColor);
         }
@@ -565,6 +567,8 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         remapFrame(*warp2Input, *alignedImg, map_x_2, map_y_2, interpolation);
     } else if(inputIsPlanarRgb) {
         remapPlanarRgb(warp2Input, alignedImg, map_x_2, map_y_2, interpolation, borderColor);
+    } else if(frameType == ImgFrame::Type::GRAYF16) {
+        detail::remapGrayF16(frameForRemap(*warp2Input), alignedImgFrame, map_x_2, map_y_2, interpolation);
     } else {
         cv::remap(frameForRemap(*warp2Input), alignedImgFrame, map_x_2, map_y_2, interpolation, cv::BORDER_CONSTANT, borderColor);
     }

@@ -17,7 +17,7 @@ with dai.Pipeline(True) as pipeline:
     thermal = pipeline.create(dai.node.Thermal)
     # Output raw: FP16 temperature data (degrees Celsius)
     qTemperature = thermal.temperature.createOutputQueue()
-    # Output color: YUV422i image data
+    # Output color: YUV422i (RVC2) or NV12 (RVC4) image data
     qColor = thermal.color.createOutputQueue()
     pipeline.start()
     MAGMA_WINDOW_NAME = "Colorized Temperature"

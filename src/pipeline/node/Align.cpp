@@ -177,7 +177,7 @@ float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
     if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) {
         return 1.0f;
     }
-    if(type == ImgFrame::Type::RAW16) {
+    if(type == ImgFrame::Type::RAW16 || type == ImgFrame::Type::GRAYF16) {
         return 2.0f;
     }
     if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::RGB888p || type == ImgFrame::Type::BGR888p) {
@@ -422,6 +422,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
                 const auto channel = dst.getType() == ImgFrame::Type::RGB888p ? 2 - plane : plane;
                 cv::remap(srcPlane, dstPlane, mapX, mapY, interp, cv::BORDER_CONSTANT, cv::Scalar(bgColor[channel]));
             }
+        } else if(dst.getType() == ImgFrame::Type::GRAYF16) {
+            detail::remapGrayF16(srcFrame, dstFrame, mapX, mapY, interp);
         } else {
             cv::remap(srcFrame, dstFrame, mapX, mapY, interp, cv::BORDER_CONSTANT, bgColor);
         }
