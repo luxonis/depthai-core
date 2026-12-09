@@ -11,7 +11,6 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/StereoDepth/PyrImgDispatcher.hpp"
 #include "pipeline/node/StereoDepth/rvc4/StereoDepthDispatcherRvc4.hpp"
-#include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 
 namespace dai {
@@ -39,8 +38,6 @@ class StereoDepth : public dai::node::StereoDepth {
     StereoDepthDispatcher stereoDepth;
     StereoDepthDispatcher stereoDepthDs;
     PyrImgDispatcher pyrImg;
-    WarpDispatcher warp;
-    bool warpInitialized = false;
 
     std::vector<std::shared_ptr<dai::ImgFrame> > outLeftPyrFrames;
     std::vector<std::shared_ptr<dai::ImgFrame> > outRightPyrFrames;
@@ -63,13 +60,11 @@ class StereoDepth : public dai::node::StereoDepth {
     bool debugDispCostDumpConnected;
     bool confidenceMapConnected;
 
-    bool enableRectification = false;
     dai::CameraBoardSocket leftSocket, rightSocket, alignedSocket;
 
     uint32_t outDisparityFrameSize;
     uint32_t outConfidenceFrameSize;
 
-    uint32_t outRectifiedFrameSize;
     bool lazyLoad = true;
     std::shared_ptr<dai::ImgFrame> _leftIn, _rightIn;
 
@@ -89,11 +84,6 @@ class StereoDepth : public dai::node::StereoDepth {
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
     void setFixedNumerator(dai::ImgTransformation& alignedTransformation, dai::ImgTransformation& nonAlignedTransformation);
-    void setRectifiedTransformations(dai::ImgTransformation& transformation, const cv::Mat& cv_R, const cv::Mat& cv_KRect) const;
-
-    std::vector<double> leftRawGridX, leftRawGridY;
-    std::vector<double> rightRawGridX, rightRawGridY;
-    int stepWidth, stepHeight, meshWidth, meshHeight, meshElemSize, meshSize, meshStride, meshStrideElems;
 
     struct PerformanceMetrics {
         std::chrono::time_point<std::chrono::steady_clock> tStartSync, tEndSync;
@@ -162,12 +152,7 @@ class StereoDepth : public dai::node::StereoDepth {
         bool primarySearchR2L);
     void confidenceInvalidation(uint16_t* inDisp, uint8_t* inConf, uint16_t* outDisp, uint32_t width, uint32_t height, uint32_t threshold);
 
-    cv::Mat map_x_l, map_y_l;
-    cv::Mat map_x_r, map_y_r;
-    cv::Mat map_x_reverse, map_y_reverse;
     bool rectifiedTransformValid = false;
-    cv::Mat cv_R_left, cv_R_right;          // rectified extrinsic rotations
-    cv::Mat cv_KRect_left, cv_KRect_right;  // rectified intrinsics
     float fixedNumerator = 0;
     bool extendedMode = false;
     dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment =

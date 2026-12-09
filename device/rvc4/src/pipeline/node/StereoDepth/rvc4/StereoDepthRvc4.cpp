@@ -5,7 +5,6 @@
 #include <array>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
 
 #include "../StereoDepth.hpp"
 #include "depthai/common/Extrinsics.hpp"
@@ -55,143 +54,6 @@ std::vector<T> flatten(const std::vector<std::vector<T>>& orig) {
     return ret;
 }
 
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<std::vector<float>>& orig) {
-    if((int)orig.size() != rows) {
-        throw std::runtime_error(fmt::format("Invalid matrix row count: expected {}, got {}", rows, orig.size()));
-    }
-    for(const auto& row : orig) {
-        if((int)row.size() != cols) {
-            throw std::runtime_error(fmt::format("Invalid matrix column count: expected {}, got {}", cols, row.size()));
-        }
-    }
-    std::vector<float> flat = flatten(orig);
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, flat.data(), flat.size() * sizeof(flat[0]));
-    return cvMat;
-}
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    if((int)orig.size() != rows * cols) {
-        throw std::runtime_error(fmt::format("Invalid matrix element count: expected {}, got {}", rows * cols, orig.size()));
-    }
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-std::array<std::array<float, 3>, 3> cvMatToArray3x3(const cv::Mat& mat) {
-    if(mat.rows != 3 || mat.cols != 3) {
-        throw std::runtime_error("Expected 3x3 matrix");
-    }
-    cv::Mat mat32f;
-    if(mat.type() == CV_32FC1) {
-        mat32f = mat;
-    } else {
-        mat.convertTo(mat32f, CV_32FC1);
-    }
-
-    std::array<std::array<float, 3>, 3> out{};
-    for(int i = 0; i < 3; ++i) {
-        for(int j = 0; j < 3; ++j) {
-            out[i][j] = mat32f.at<float>(i, j);
-        }
-    }
-    return out;
-}
-
-struct MeshPoint {
-    float y = 0.f;
-    float x = 0.f;
-    MeshPoint() {};
-    MeshPoint(float y, float x) {
-        this->y = y;
-        this->x = x;
-    };
-};
-
-std::vector<MeshPoint> downSampleMesh(
-    int imageWidth, int imageHeight, int meshWidth, int meshHeight, int stepWidth, int stepHeight, const cv::Mat& mapX, const cv::Mat& mapY) {
-    std::vector<MeshPoint> mesh;
-
-    mesh.reserve(meshWidth * meshHeight);
-
-    for(int y = 0; y <= mapX.rows; y += stepHeight) {
-        int insertedX = 0;
-        for(int x = 0; x <= mapX.cols; x += stepWidth) {
-            if(y == mapX.rows && x == mapX.cols) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y - 1, x - 1), mapX.at<float>(y - 1, x - 1));
-                mesh.push_back(pt);
-            } else if(y == mapX.rows) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y - 1, x), mapX.at<float>(y - 1, x));
-                mesh.push_back(pt);
-            } else if(x == mapX.cols) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y, x - 1), mapX.at<float>(y, x - 1));
-                mesh.push_back(pt);
-            } else {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y, x), mapX.at<float>(y, x));
-                mesh.push_back(pt);
-            }
-            insertedX++;
-        }
-        for(int i = insertedX; i < meshWidth; i++) {
-            MeshPoint pt = MeshPoint(-1, -1);
-            mesh.push_back(pt);
-        }
-    }
-
-    return mesh;
-}
-
-struct RectificationMatrices {
-    cv::Mat R1;
-    cv::Mat R2;
-    cv::Mat KRect1;
-    cv::Mat KRect2;
-};
-
-RectificationMatrices computeRectificationMatrices(cv::Mat M1,
-                                                   cv::Mat d1,
-                                                   cv::Mat M2,
-                                                   cv::Mat d2,
-                                                   cv::Size imageSize,
-                                                   cv::Mat R,
-                                                   cv::Mat T,
-                                                   cv::Size outSize,
-                                                   const std::optional<float>& alphaScaling) {
-    cv::Mat R1, R2, P1, P2, Q;
-    cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
-    M1.convertTo(_cv_M1, CV_64FC1);
-    M2.convertTo(_cv_M2, CV_64FC1);
-    d1.convertTo(_cv_d1, CV_64FC1);
-    d2.convertTo(_cv_d2, CV_64FC1);
-    R.convertTo(_cv_R, CV_64FC1);
-    T.convertTo(_cv_T, CV_64FC1);
-    _cv_T = _cv_T.t();
-
-    cv::stereoRectify(_cv_M1,
-                      _cv_d1,
-                      _cv_M2,
-                      _cv_d2,
-                      imageSize,
-                      _cv_R,
-                      _cv_T,
-                      R1,
-                      R2,
-                      P1,
-                      P2,
-                      Q,
-                      cv::CALIB_ZERO_DISPARITY,
-                      alphaScaling.value_or(-1.0),
-                      outSize);
-
-    RectificationMatrices rectification;
-    R1.convertTo(rectification.R1, CV_32FC1);
-    R2.convertTo(rectification.R2, CV_32FC1);
-    P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
-    P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
-    return rectification;
-}
-
 template <typename T>
 float translationMagnitudeMeters(const T& translationVec) {
     const auto x = static_cast<float>(translationVec[0]);
@@ -203,11 +65,6 @@ float translationMagnitudeMeters(const T& translationVec) {
 bool usesRightPrimaryAlignment(const dai::StereoDepthConfig::AlgorithmControl::DepthAlign align) {
     return align == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT
            || align == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT;
-}
-
-bool usesRectifiedOutputAlignment(const dai::StereoDepthConfig::AlgorithmControl::DepthAlign align) {
-    return align == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT
-           || align == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT;
 }
 
 dai::StereoDepthConfig::AlgorithmControl::DepthAlign resolveEffectiveAlignment(const dai::StereoDepthConfig::AlgorithmControl::DepthAlign requested,
@@ -239,22 +96,6 @@ namespace gate {
 using namespace std::chrono;
 
 void StereoDepth::_ThreadWarp() {
-    int fps = 30;  // todo
-    float syncThresholdMs = 1000.f / fps / 2;
-    std::shared_ptr<Pool<ImgFrame>> rectifiedFrameLeftPool, rectifiedFrameRightPool;
-
-    if(enableRectification) {
-        rectifiedFrameLeftPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
-        rectifiedFrameRightPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
-
-        if(rectifiedFrameLeftPool == nullptr) {
-            throw std::runtime_error(fmt::format("Stereo allocation error for rectified left frame pool"));
-        }
-        if(rectifiedFrameRightPool == nullptr) {
-            throw std::runtime_error(fmt::format("Stereo allocation error for rectified right frame pool"));
-        }
-    }
-
     uint32_t currentEepromId = getParentPipeline().getEepromId();
 
     while(isRunning() && threadsRunning) {
@@ -275,22 +116,8 @@ void StereoDepth::_ThreadWarp() {
                 _rightIn = nullptr;
                 lazyLoad = false;
             }
+            // The Sync node in front of this node pairs the frames
             tStartSync = steady_clock::now();
-            while(1) {
-                auto tsL = leftIn->getTimestampDevice();
-                auto tsR = rightIn->getTimestampDevice();
-                auto diffMs = duration_cast<milliseconds>(tsL - tsR).count();
-
-                if(std::abs(diffMs) > syncThresholdMs) {
-                    if(diffMs < 0) {
-                        leftIn = std::static_pointer_cast<const dai::ImgFrame>(left.get<dai::ImgFrame>());
-                    } else {
-                        rightIn = std::static_pointer_cast<const dai::ImgFrame>(right.get<dai::ImgFrame>());
-                    }
-                } else {
-                    break;
-                }
-            }
         }
 
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", leftIn->sequenceNum, startTs);
@@ -305,7 +132,7 @@ void StereoDepth::_ThreadWarp() {
 
         auto tEndSync = steady_clock::now();
         auto syncRuntime = duration_cast<microseconds>(tEndSync - tStartSync).count() / 1000.f;
-        logger->debug("Stereo frame sync took {} ms", syncRuntime);
+        logger->debug("Stereo input took {} ms", syncRuntime);
 
         auto syncedTs = leftIn->ts;
         if(alignedSocket == rightSocket) {
@@ -325,70 +152,18 @@ void StereoDepth::_ThreadWarp() {
         auto tWarpMemConvertEnd = steady_clock::now();
 
         auto warpConvertRuntime = duration_cast<microseconds>(tWarpMemConvertEnd - tWarpMemConvertStart).count() / 1000.f;
-        logger->debug("Stereo rectification memory convert took {} ms", warpConvertRuntime);
+        logger->debug("Stereo input memory convert took {} ms", warpConvertRuntime);
 
         auto tStartWarp = steady_clock::now();
         auto tWarpAllocationEnd = tStartWarp;
 
-        std::shared_ptr<dai::ImgFrame> rectifiedLeftFrame, rectifiedRightFrame;
-
-        if(enableRectification) {
-            rectifiedLeftFrame = rectifiedFrameLeftPool->get();
-            rectifiedLeftFrame->setMetadata(*leftIn);
-            rectifiedLeftFrame->setWidth(outFrameWidth);
-            rectifiedLeftFrame->setHeight(outFrameHeight);
-            rectifiedLeftFrame->setType(dai::ImgFrame::Type::RAW8);
-            if(rectifiedLeftFrame->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
-
-            rectifiedRightFrame = rectifiedFrameRightPool->get();
-            rectifiedRightFrame->setMetadata(*rightIn);
-            rectifiedRightFrame->setWidth(outFrameWidth);
-            rectifiedRightFrame->setHeight(outFrameHeight);
-            rectifiedRightFrame->setType(dai::ImgFrame::Type::RAW8);
-            if(rectifiedRightFrame->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
-
-            tWarpAllocationEnd = steady_clock::now();
-            tStartWarp = tWarpAllocationEnd;
-
-            if(0) {
-            } else {
-                warp.RunAsync(leftInAccel, rectifiedLeftFrame, 0);
-                warp.Wait();
-
-                warp.RunAsync(rightInAccel, rectifiedRightFrame, 1);
-                warp.Wait();
-            }
-
-            auto rectifiedLeftTransformation = rectifiedLeftFrame->transformation;
-            auto rectifiedRightTransformation = rectifiedRightFrame->transformation;
-            setRectifiedTransformations(rectifiedLeftTransformation, cv_R_left, cv_KRect_left);
-            setRectifiedTransformations(rectifiedRightTransformation, cv_R_right, cv_KRect_right);
-            setFrameTransformation(*rectifiedLeftFrame, std::move(rectifiedLeftTransformation));
-            setFrameTransformation(*rectifiedRightFrame, std::move(rectifiedRightTransformation));
-        }
-
-        auto warpAllocRuntime = duration_cast<microseconds>(tWarpAllocationEnd - tWarpAllocationStart).count() / 1000.f;
-        logger->debug("Stereo rectification memory allocation took {} ms", warpAllocRuntime);
-
         auto tEndWarp = steady_clock::now();
-        auto warpRuntime = duration_cast<microseconds>(tEndWarp - tStartWarp).count() / 1000.f;
-        logger->debug("Stereo rectification took {} ms", warpRuntime);
         WarpOut warpOutFrames;
         warpOutFrames.leftIn = leftIn;
         warpOutFrames.rightIn = rightIn;
-        if(enableRectification) {
-            warpOutFrames.rectifiedLeftFrame = rectifiedLeftFrame;
-            warpOutFrames.rectifiedRightFrame = rectifiedRightFrame;
-        } else {
-            warpOutFrames.rectifiedLeftFrame = leftInAccel;
-            warpOutFrames.rectifiedRightFrame = rightInAccel;
-        }
+        // The inputs are already rectified (Rectification node in front of this node)
+        warpOutFrames.rectifiedLeftFrame = leftInAccel;
+        warpOutFrames.rectifiedRightFrame = rightInAccel;
         warpOutFrames.performanceMetrics.tStartSync = tStartSync;
         warpOutFrames.performanceMetrics.tEndSync = tEndSync;
         warpOutFrames.performanceMetrics.tWarpAllocationStart = tWarpAllocationStart;
@@ -397,7 +172,7 @@ void StereoDepth::_ThreadWarp() {
         warpOutFrames.performanceMetrics.tEndWarp = tEndWarp;
         auto tWarpPushStart = steady_clock::now();
         auto warpTotal = duration_cast<microseconds>(tWarpPushStart - tStartSync).count() / 1000.f;
-        logger->debug("Stereo rectification (total) took {} ms", warpTotal);
+        logger->debug("Stereo input stage (total) took {} ms", warpTotal);
         warpOutFrames.performanceMetrics.tWarpPushStart = tWarpPushStart;
 
         warpOut.push(warpOutFrames);
@@ -1052,18 +827,6 @@ void StereoDepth::_ThreadStereo() {
             logger->debug("Stereo DS image took {} ms", elapsed);
         }
 
-        if((disparityConnected || depthConnected) && !usesRectifiedOutputAlignment(effectiveAlignment)) {
-            if(!map_x_reverse.empty() && !map_y_reverse.empty()) {
-                cv::remap(disparityFrame->getFrame(),
-                          disparityFrame->getFrame(),
-                          map_x_reverse,
-                          map_y_reverse,
-                          cv::INTER_NEAREST,
-                          cv::BORDER_CONSTANT,
-                          cv::Scalar(0, 0, 0));
-            }
-        }
-
         int extendedMultiplier = extendedMode ? 2 : 1;
         int maxDisparity = (64 - 1) * extendedMultiplier * 16;
 
@@ -1094,29 +857,6 @@ void StereoDepth::_ThreadStereo() {
         logger->debug("Stereo message push took {} ms", stereoPushTime);
     }
 }
-void StereoDepth::setRectifiedTransformations(dai::ImgTransformation& transformation, const cv::Mat& cv_R, const cv::Mat& cv_KRect) const {
-    const auto toDeviceId = transformation.getExtrinsics().toDeviceId;
-    if(cv_R.empty() || cv_KRect.empty()) {
-        transformation = dai::ImgTransformation();  // Custom meshes have no recoverable pinhole model: invalid is better than stale intrinsics
-        dai::Extrinsics extrinsics;
-        extrinsics.toDeviceId = toDeviceId;
-        transformation.setExtrinsics(extrinsics);
-        return;
-    }
-
-    const auto distortionModel = transformation.getDistortionModel();
-    auto currentExtrinsics = transformation.getExtrinsics();
-    if(!currentExtrinsics.rotationMatrix.empty()) {
-        auto currentRotationMat = matrix::vectorMatrixToMatrix3x3(currentExtrinsics.getRotationMatrix());
-        currentExtrinsics.rotationMatrix = matrix::matrix3x3ToVectorMatrix(matrix::matMul(currentRotationMat, cvMatToArray3x3(cv_R.t())));
-    }
-
-    transformation = dai::ImgTransformation(outFrameWidth, outFrameHeight, cvMatToArray3x3(cv_KRect));
-    transformation.setExtrinsics(currentExtrinsics);
-    transformation.setDistortionCoefficients({});
-    transformation.setDistortionModel(distortionModel);
-}
-
 bool isIdentityIntrinsics(const std::array<std::array<float, 3>, 3>& m, float eps = 1e-6f) {
     for(size_t i = 0; i < 3; ++i) {
         for(size_t j = 0; j < 3; ++j) {
@@ -1498,41 +1238,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
         calib = CalibrationHandler();
         isCalib = false;
-        if(enableRectification) {
-            logger->warn("No calibration data provided!");
-        }
     }
-
-    bool isVertical = false;
-    int baselineIdx = isVertical ? 1 : 0;
-
-    if(isCalib) {
-        try {
-            auto T = calib.getCameraTranslationVector(leftSocket, rightSocket, true);
-            isVertical = std::abs(T[1]) > std::abs(T[0]);
-            baselineIdx = std::abs(T[1]) > std::abs(T[0]);
-        } catch(const std::exception& ex) {
-        }
-    }
-
-    if(!enableRectification) isVertical = false;
-
-    if(isVertical) {
-        auto tmp = outFrameWidth;
-        outFrameWidth = outFrameHeight;
-        outFrameHeight = tmp;
-    }
-
-    stepWidth = properties.mesh.stepWidth;
-    stepHeight = properties.mesh.stepHeight;
-    meshWidth = outFrameWidth / stepWidth + 1;
-    meshHeight = outFrameHeight / stepHeight + 1;
-    meshElemSize = sizeof(MeshPoint);
-    meshSize = meshWidth * meshHeight * sizeof(MeshPoint);
-    meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
-    meshStrideElems = meshStride / meshElemSize;
-
-    bool userMeshRectification = !!properties.mesh.meshSize;
 
     autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
     if(isCalib) {
@@ -1555,14 +1261,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         nonAlignedTransformation = leftIn->transformation;
     }
 
-    float calib_H1[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    float calib_H2[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-
     float baseline = 0.075;
     float fov = 71.86;
     float focal = 0;
     float customMultiplier = 1000.f;
-    int baselineIndex = isVertical ? 1 : 0;
+    int baselineIndex = 0;
     fixedNumerator = 0;
 
     if(depthConnected) {
@@ -1612,208 +1315,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         logger->debug("Focal: {}", focal);
         logger->debug("FixedNumerator: {}", fixedNumerator);
     }
-
-    leftRawGridX.clear();
-    leftRawGridY.clear();
-    rightRawGridX.clear();
-    rightRawGridY.clear();
-    map_x_reverse.release();
-    map_y_reverse.release();
-    cv_R_left.release();
-    cv_R_right.release();
-    cv_KRect_left.release();
-    cv_KRect_right.release();
-
-    if(enableRectification) {
-        if(userMeshRectification) {
-            if(!usesRectifiedOutputAlignment(requestedAlignment)) {
-                throw std::runtime_error("LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4");
-            }
-            meshSize = *properties.mesh.meshSize;
-            int expectedMeshSize = meshWidth * meshHeight * meshElemSize;
-            if(meshSize != expectedMeshSize) {
-                throw std::runtime_error(fmt::format("Mesh size {} not matching resolution {}x{} with step {}x{}, expected {}.",
-                                                     meshSize,
-                                                     inWarpWidth,
-                                                     inWarpHeight,
-                                                     properties.mesh.stepWidth,
-                                                     properties.mesh.stepHeight,
-                                                     expectedMeshSize));
-            }
-
-            auto meshResource = loadResource(properties.mesh.meshLeftUri);
-            logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
-
-            meshResource = loadResource(properties.mesh.meshRightUri);
-            logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
-
-        } else if(isCalib) {
-            if(!leftIn || !rightIn) {  // should never trigger
-                throw std::runtime_error("Left or Right ImgFrame is nullptr, cannot initialize calibration.");
-            }
-
-            auto M1 = getIntrinsicsWithCalibrationFallback(leftIn, leftSocket, calib, inWarpWidth, inWarpHeight);
-            auto M2 = getIntrinsicsWithCalibrationFallback(rightIn, rightSocket, calib, inWarpWidth, inWarpHeight);
-
-            auto cv_M1 = vecToCvMat(3, 3, CV_32FC1, matrix::matrix3x3ToVectorMatrix(M1));
-            auto cv_M2 = vecToCvMat(3, 3, CV_32FC1, matrix::matrix3x3ToVectorMatrix(M2));
-
-            auto d1 = calib.getDistortionCoefficients(leftSocket);  // From calibration, not the transformations: replayed frames can lack metadata
-            auto d2 = calib.getDistortionCoefficients(rightSocket);
-
-            auto cv_d1 = vecToCvMat(1, d1.size(), CV_32FC1, d1);
-            auto cv_d2 = vecToCvMat(1, d2.size(), CV_32FC1, d2);
-
-            std::vector<std::vector<float>> R = calib.getCameraRotationMatrix(leftSocket, rightSocket);
-
-            auto cv_R = vecToCvMat(3, 3, CV_32FC1, R);
-            auto T = calib.getCameraTranslationVector(leftSocket, rightSocket, false);
-            auto cv_T = vecToCvMat(1, 3, CV_32FC1, {T[0], T[1], T[2]});
-
-            cv::Size imageSize = cv::Size(inWarpWidth, inWarpHeight);
-            auto rectification = computeRectificationMatrices(
-                cv_M1, cv_d1, cv_M2, cv_d2, imageSize, cv_R, cv_T, cv::Size(outFrameWidth, outFrameHeight), properties.alphaScaling);
-            auto cv_meshSize = cv::Size(outFrameWidth, outFrameHeight);
-            auto cv_R1 = rectification.R1.clone();
-            auto cv_R2 = rectification.R2.clone();
-            auto cv_targetCamMatrix = usesRightPrimaryAlignment(requestedAlignment) ? rectification.KRect2.clone() : rectification.KRect1.clone();
-
-            if(isVertical) {
-                // TODO rather rotate matrix to avoid floating point errors
-                std::vector<std::vector<float>> rot90_cw = {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-                auto cv_rot90cw = vecToCvMat(3, 3, CV_32FC1, rot90_cw);
-                cv_R1 = cv_R1 * cv_rot90cw;
-                cv_R2 = cv_R2 * cv_rot90cw;
-
-                // TODO swap or extract from iamge width/height
-                auto* targetCamMatrixData = cv_targetCamMatrix.ptr<float>();
-                std::swap(targetCamMatrixData[2], targetCamMatrixData[5]);
-                std::swap(targetCamMatrixData[0], targetCamMatrixData[4]);
-            }
-
-            if(depthConnected && isCalib) {
-                focal = cv_targetCamMatrix.at<float>(baselineIndex, baselineIndex);
-                fixedNumerator = baseline * customMultiplier * focal;
-                logger->debug("Using rectified focal for depth conversion: {}", focal);
-                logger->debug("Updated fixedNumerator after rectification: {}", fixedNumerator);
-            }
-
-            cv_R_left = cv_R1.clone();
-            cv_R_right = cv_R2.clone();
-            cv_KRect_left = cv_targetCamMatrix.clone();
-            cv_KRect_right = cv_targetCamMatrix.clone();
-
-            if(!usesRectifiedOutputAlignment(requestedAlignment)) {
-                if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT) {
-                    cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R1.inv(), cv_M1, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
-                } else if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT) {
-                    cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R2.inv(), cv_M2, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
-                }
-            }
-
-            cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_l, map_y_l);
-
-            auto leftMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_l, map_y_l);
-
-            cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
-
-            auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
-
-            for(auto& p : leftMesh) {
-                leftRawGridX.push_back(p.x);
-                leftRawGridY.push_back(p.y);
-            }
-
-            for(auto& p : rightMesh) {
-                rightRawGridX.push_back(p.x);
-                rightRawGridY.push_back(p.y);
-            }
-
-            if(1) {
-                cv::Mat cv_H1 = (cv_targetCamMatrix * cv_R1) * cv_M1.inv();
-                cv::Mat cv_H2 = (cv_targetCamMatrix * cv_R2) * cv_M2.inv();
-
-                if(!cv_H1.isContinuous()) {
-                    cv_H1 = cv_H1.clone();
-                }
-                if(!cv_H2.isContinuous()) {
-                    cv_H2 = cv_H2.clone();
-                }
-
-                for(int i = 0; i < 9; i++) {
-                    calib_H1[i] = cv_H1.at<float>(i);
-                    calib_H2[i] = cv_H2.at<float>(i);
-                }
-            }
-
-        } else {
-            auto cv_meshSize = cv::Size(outFrameWidth, outFrameHeight);
-
-            float dummy_d[4] = {0, 0, 0, 0};
-            auto d = cv::Mat(1, 4, CV_32FC1, dummy_d);
-
-            auto identity_R = cv::Mat(cv::Mat::eye(3, 3, CV_32FC1));
-
-            std::vector<std::vector<float>> dummy_M = {{854, 0, inWarpWidth / 2.f}, {0, 854, inWarpHeight / 2.f}, {0, 0, 1}};
-
-            auto M = vecToCvMat(3, 3, CV_32FC1, dummy_M);
-
-            auto targetCamMatrix = M.clone();
-
-            if(isVertical) {
-                std::vector<std::vector<float>> rot90_cw = {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-                auto cv_rot90cw = vecToCvMat(3, 3, CV_32FC1, rot90_cw);
-                identity_R = identity_R * cv_rot90cw;
-                // TODO substract or swap?
-                std::swap(targetCamMatrix.at<float>(0, 2), targetCamMatrix.at<float>(1, 2));
-                std::swap(targetCamMatrix.at<float>(0, 0), targetCamMatrix.at<float>(1, 1));
-            }
-
-            cv::Mat map_x, map_y;
-            cv::initUndistortRectifyMap(M, d, identity_R, targetCamMatrix, cv_meshSize, CV_32FC1, map_x, map_y);
-            auto identityMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x, map_y);
-
-            for(auto& p : identityMesh) {
-                leftRawGridX.push_back(p.x);
-                leftRawGridY.push_back(p.y);
-
-                rightRawGridX.push_back(p.x);
-                rightRawGridY.push_back(p.y);
-            }
-
-            cv_KRect_left = targetCamMatrix.clone();
-            cv_KRect_right = targetCamMatrix.clone();
-
-            cv_R_left = identity_R.clone();
-            cv_R_right = identity_R.clone();
-        }
-    }
-
-    dai::WarpProperties warpConfig;
-    warpConfig.outputWidth = outFrameWidth;
-    warpConfig.outputHeight = outFrameHeight;
-    warpConfig.meshWidth = meshWidth;
-    warpConfig.meshHeight = meshHeight;
-    warpConfig.interpolation = dai::Interpolation::BILINEAR;
-
-    if(enableRectification) {
-        int warpErr;
-
-        if(!warpInitialized) {
-            warpErr = warp.Init(warpConfig, outFrameWidth, outFrameHeight, dai::ImgFrame::Type::RAW8, dai::ImgFrame::Type::RAW8);
-            if(warpErr != 0) {
-                throw std::runtime_error(fmt::format("Failed initializing warp node: {}!", warpErr));
-            }
-            warpInitialized = true;
-        }
-
-        warp.SetWarpMesh(leftRawGridX, leftRawGridY, 0);
-        warp.SetWarpMesh(rightRawGridX, rightRawGridY, 1);
-
-        outRectifiedFrameSize = warp.getMinOutImgSize();
-    }
 }
 
 void StereoDepth::buildStage1() {
@@ -1860,10 +1361,6 @@ void StereoDepth::run() {
     if(debugDispCostDumpConnected) {
         throw std::runtime_error(fmt::format("'{}' output is not supported!", debugDispCostDump.toString()));
     }
-
-    enableRectification = properties.enableRectification;
-    // TODO(jakgra) check why the accelerator unwarp triggers ASAN
-    // enableRectification = false;
 
     lazyLoad = true;
 
@@ -2031,8 +1528,6 @@ void StereoDepth::run() {
 
     stereoDepthDs.Close();
     pyrImg.Close();
-
-    warp.Close();
 }
 void StereoDepth::stop() {
     ThreadedNode::stop();
