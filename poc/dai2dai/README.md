@@ -6,8 +6,15 @@ of a released depthai (3.13.0), so the host and the devices run the same version
 
 The plan it tests is "depthai-core as one library (dai-to-dai)". It shows:
 
-- **Launched devices:** `Pipeline(False)` plus `addDevice(id)`. The master starts `dai-serve` on the
-  device, syncs the app folder (only changed files), and sends the device its part of the graph.
+- **Launched devices:** `Pipeline(False)` plus `addDevice(id)`. The device's gate starts `dai-serve`
+  as an app session (depthai-gate branch `dai2dai`); the master syncs the app folder (only changed
+  files) and sends the device its part of the graph.
+- **Layers on the gate, each uploaded once:** the depthai runtime (the aarch64 wheel's Python 3.10
+  binding, per version), the `dai2dai` package, and the app's Python dependencies
+  (`requirements.txt` resolved on the master into aarch64 wheels, per requirements hash).
+- **C++ nodes:** the app's `cpp/` folder is built incrementally for aarch64 (cross toolchain) and for
+  the master; the libraries land in `lib/<arch>/` of the app folder, so the sync ships only the
+  ones that changed, and a node loads its library with ctypes.
 - **Self-started devices:** `addDevice(id, wait=True)` waits for a `dai-serve` the user started.
 - **Groups:** `Pipeline(devices=[...])`. Every listed device runs the same script and builds the
   same graph; the first listed device is the master. `start()` refuses a member with a different
@@ -22,11 +29,11 @@ It leaves out:
 
 - **The merged library.** A device-side process is depthai Python talking to its local firmware
   through the gate, as standalone apps do today; it does not own the camera in-process.
-- **Gate and oak-agent changes.** On HIL testbeds, adb starts `dai-serve` natively on the OAK4
-  (`DAI2DAI_LAUNCHER=adb`); the real design does this through the gate and a container.
-- **Runtime layers.** The adb launcher uploads the depthai wheel's aarch64 files once per version
-  and the `dai2dai` package when it changed.
-- **C++ custom nodes, reattach, and message types other than ProtoSerializable ones and `Buffer`.**
+- **Containers and oak-agent.** The gate runs `dai-serve` as a plain process with the layers on
+  `PYTHONPATH`; the real design runs it in a container through oak-agent.
+- **C++ nodes as depthai nodes.** A C++ node here is a C library called from a Python node, not a
+  `dai::Node` subclass; a real implementation would load C++ node types into `dai-serve`.
+- **Reattach, and message types other than ProtoSerializable ones and `Buffer`.**
 
 ## API
 
@@ -58,7 +65,19 @@ On one machine, with synthetic sources and local `dai-serve` processes:
 cd poc/dai2dai && PY=python3 bash tests/run_local.sh
 ```
 
-On a HIL session container with OAK4 devices on USB (adb) and the network: copy this folder to
+Through the dai2dai gate, from any machine that reaches the devices (a Luxonis compute box with
+office access works). Deploy the gate on the devices first, from their HIL session container
+(adb is only used for that): `tests/hil_gate.sh deploy <depthai-gate>/python <adb serials>`, and
+`tests/hil_gate.sh restore` afterwards. Then:
+
+```bash
+cd poc/dai2dai && PY=python3 bash tests/run_gate.sh <ip A> <ip B>      # 17 checks: start, warm start, Python edit, C++ edit, new dependency, crash
+PYTHONPATH=. python3 tests/gate_group.py examples/group <ip A>,<ip B> 10  # group deployment through the gates
+```
+
+The C++ build needs `aarch64-linux-gnu-g++`, CMake and Ninja on the master.
+
+Without the gate change, on a HIL session container with OAK4 devices on USB (adb) and the network: copy this folder to
 `~/work/poc/dai2dai`, put the depthai 3.13.0 aarch64 wheel's `depthai.cpython-310-aarch64-linux-gnu.so`,
 `depthai/` and `depthai.libs/` in `~/work/rt/site`, adb in `~/work/platform-tools`, then:
 
@@ -78,4 +97,6 @@ bash tests/hil_wait_group.sh <ip A> <ip B> <adb serial A> <adb serial B>
 - `dai2dai/runtime.py`: builds one participant's share as a real depthai pipeline, plus the bridges.
 - `dai2dai/data.py`, `dai2dai/wire.py`: one TCP connection per stream, depthai messages on it.
 - `dai2dai/sync.py`: the app folder, its digest and the delta sync.
-- `dai2dai/launch.py`: the gate stand-ins (`adb`, `local`).
+- `dai2dai/launch.py`: launchers: `gate` (default; layers and app sessions), `adb`, `local`.
+- `dai2dai/native.py`, `dai2dai/toolchains/`: the C++ build of the app's `cpp/` folder.
+- `dai2dai/deps.py`: `requirements.txt` into a layer of aarch64 wheels.

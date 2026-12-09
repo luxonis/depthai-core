@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(frame_stats CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(framestats SHARED frame_stats.cpp)
+set_target_properties(framestats PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${DAI2DAI_LIB_DIR}")

@@ -13,12 +13,13 @@ def main(argv=None):
     parser.add_argument("--apps", default=os.path.expanduser("~/.cache/dai2dai/apps"))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--pidfile")
+    parser.add_argument("--accept-timeout", type=float, default=None)
     args = parser.parse_args(argv)
     os.environ.setdefault("DAI2DAI_ROLE", "device")
     if args.pidfile:
         with open(args.pidfile, "w") as f:
             f.write(str(os.getpid()))
-    serveLoop(args.port, args.apps, args.once)
+    serveLoop(args.port, args.apps, args.once, args.accept_timeout)
 
 
 if __name__ == "__main__":

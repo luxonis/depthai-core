@@ -11,7 +11,7 @@ import sys
 
 import depthai as dai
 
-EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".idea", ".vscode", ".pytest_cache"}
+EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".idea", ".vscode", ".pytest_cache", ".dai2dai-build"}
 EXCLUDED_SUFFIXES = (".pyc", ".oakapp")
 SIZE_LIMIT = 50 * 1024 * 1024
 

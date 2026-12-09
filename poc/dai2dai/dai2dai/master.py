@@ -5,7 +5,7 @@ import time
 
 import depthai as dai
 
-from . import launch, sync
+from . import deps, launch, native, sync
 from .data import Connector
 from .protocol import PING_INTERVAL_S, PING_TIMEOUT_S, PROTOCOL_VERSION, Channel, ChannelClosed, connectRetry
 from .runtime import LocalBuild, log
@@ -47,6 +47,7 @@ class MasterSession:
         t0 = time.monotonic()
         deadline = t0 + p._timeout
         root = sync.appRoot()
+        native.build(root)
         files = sync.manifest(root)
         digest = sync.digest(files)
         key = sync.appKey(root)
@@ -56,7 +57,8 @@ class MasterSession:
         launched = [d for d in devices if d.mode == "launch"]
         if launched:
             launcher = launch.getLauncher()
-            _parallel(launched, launcher.launch)
+            depsLayer = deps.depsLayer(root)
+            _parallel(launched, lambda d: launcher.launch(d, [depsLayer] if depsLayer else []))
 
         def prepare(d):
             sock = connectRetry(d.host, d.port, deadline)

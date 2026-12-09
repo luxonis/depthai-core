@@ -129,13 +129,17 @@ class Participant:
                 return
 
 
-def serveLoop(port, appsDir, once):
+def serveLoop(port, appsDir, once, acceptTimeout=None):
     os.makedirs(appsDir, exist_ok=True)
     participant = Participant(port, "serve", appsDir=appsDir)
     log("dai-serve %s listening on port %d" % (dai.__version__, port))
     try:
         while True:
-            ch = participant.acceptMaster()
+            try:
+                ch = participant.acceptMaster(timeout=acceptTimeout)
+            except TimeoutError as e:
+                log("%s; exiting" % e)
+                return
             try:
                 participant.runSession(ch)
             except Exception:

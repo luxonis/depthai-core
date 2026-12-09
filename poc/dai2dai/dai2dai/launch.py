@@ -1,38 +1,134 @@
-"""Starting dai-serve on a launched device.
-
-In the real design the gate does this: it starts the app container through oak-agent. The POC has
-two stand-ins, chosen with DAI2DAI_LAUNCHER:
-  adb    run dai-serve natively on an OAK4 over adb (HIL testbeds), uploading the depthai runtime
-         once per version and the dai2dai package when it changed
+"""Starting dai-serve on a launched device, chosen with DAI2DAI_LAUNCHER:
+  gate   (default) the device's gate starts dai-serve as an app session from layers: the depthai
+         runtime (once per version), the dai2dai package and the app's Python dependencies, each
+         uploaded only when the gate does not have it yet
+  adb    run dai-serve natively on an OAK4 over adb, without gate support (HIL testbeds)
   local  run dai-serve as a local process (tests on one machine)
 """
 
+import glob
 import hashlib
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import urllib.error
+import urllib.request
+import zipfile
 
 import depthai as dai
 
 from .runtime import log
 
 DEVICE_BASE = "/data/dai2dai"
+GATE_PORT = 11492
+GATE_APPS_DIR = "/data/depthai-gate/apps/work/dai2dai"
+DEVICE_PYTHON_TAG = "cp310"
+CACHE = os.path.expanduser(os.environ.get("DAI2DAI_CACHE", "~/.cache/dai2dai"))
+_buildLock = threading.Lock()
 
 
 def getLauncher():
-    kind = os.environ.get("DAI2DAI_LAUNCHER", "")
+    kind = os.environ.get("DAI2DAI_LAUNCHER", "gate")
+    if kind == "gate":
+        return GateLauncher()
     if kind == "adb":
         return AdbLauncher()
     if kind == "local":
         return LocalLauncher()
-    raise RuntimeError(
-        "dai2dai POC: no launcher for launched devices. Set DAI2DAI_LAUNCHER=adb (gate stand-in) or local, "
-        "or start dai2dai.serve on the device and use addDevice(..., wait=True)."
-    )
+    raise RuntimeError("dai2dai POC: unknown DAI2DAI_LAUNCHER %r (gate, adb or local)" % kind)
+
+
+def runtimeLayer():
+    name = "depthai-%s-%s-aarch64" % (dai.__version__, DEVICE_PYTHON_TAG)
+
+    def buildLayer():
+        base = os.path.join(CACHE, "runtime", name)
+        tarPath = base + ".tar.gz"
+        if os.path.exists(tarPath):
+            return tarPath
+        site = os.environ.get("DAI2DAI_RUNTIME_SITE")
+        if not site:
+            wheels = os.path.join(base, "wheel")
+            os.makedirs(wheels, exist_ok=True)
+            cmd = [sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "depthai==" + dai.__version__,
+                   "--platform", "manylinux_2_28_aarch64", "--python-version", "3.10", "-d", wheels]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise RuntimeError("dai2dai: cannot download the depthai %s wheel for the device: %s" % (dai.__version__, result.stderr[-2000:]))
+            site = os.path.join(base, "site")
+            wheel = zipfile.ZipFile(glob.glob(os.path.join(wheels, "depthai-*.whl"))[0])
+            soName = "depthai.%s-aarch64-linux-gnu.so" % DEVICE_PYTHON_TAG.replace("cp", "cpython-")
+            for member in wheel.namelist():
+                if member.startswith(("depthai.libs/", "depthai/")) or member == soName:
+                    wheel.extract(member, site)
+        with tarfile.open(tarPath + ".tmp", "w:gz", compresslevel=1) as tar:
+            tar.add(site, arcname=".")
+        os.rename(tarPath + ".tmp", tarPath)
+        return tarPath
+
+    return name, buildLayer
+
+
+def packageLayer():
+    name = "dai2dai-%s" % packageHash()
+
+    def buildLayer():
+        tarPath = os.path.join(CACHE, "package", name + ".tar.gz")
+        if not os.path.exists(tarPath):
+            os.makedirs(os.path.dirname(tarPath), exist_ok=True)
+            with tarfile.open(tarPath + ".tmp", "w:gz") as tar:
+                tar.add(packageDir(), arcname="dai2dai", filter=lambda t: None if "__pycache__" in t.name else t)
+            os.rename(tarPath + ".tmp", tarPath)
+        return tarPath
+
+    return name, buildLayer
+
+
+class GateLauncher:
+    def _call(self, method, url, body=None, data=None, size=None, timeout=60):
+        headers = {}
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        if size is not None:
+            headers["Content-Length"] = str(size)
+            headers["Content-Type"] = "application/x-tar"
+        request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            raise RuntimeError("gate %s %s: HTTP %d %s" % (method, url, e.code, e.read()[:500].decode(errors="replace"))) from e
+
+    def launch(self, dev, extraLayers=()):
+        base = "http://%s:%d/api/v1" % (dev.host, GATE_PORT)
+        try:
+            have = set(self._call("GET", base + "/apps/layers")["layers"])
+        except RuntimeError as e:
+            raise RuntimeError("%s: the gate has no app sessions (%s); deploy the dai2dai gate" % (dev.host, e)) from e
+        layers = [runtimeLayer(), packageLayer()] + [l for l in extraLayers if l]
+        for name, buildLayer in layers:
+            if name in have:
+                continue
+            with _buildLock:
+                path = buildLayer()
+            size = os.path.getsize(path)
+            t0 = time.monotonic()
+            with open(path, "rb") as f:
+                self._call("PUT", "%s/apps/layers/%s" % (base, name), data=f, size=size, timeout=900)
+            log("%s: uploaded layer %s (%.1f MB in %.1f s)" % (dev.host, name, size / 1e6, time.monotonic() - t0))
+        argv = ["python3", "-u", "-m", "dai2dai.serve", "--port", str(dev.port), "--once", "--apps", GATE_APPS_DIR,
+                "--accept-timeout", "60"]
+        session = self._call("POST", base + "/apps/sessions",
+                             body={"name": "dai2dai", "layers": [n for n, _ in layers], "argv": argv, "env": {"DAI2DAI_ROLE": "device"}})
+        log("%s: gate started dai-serve (app session %s, pid %s, layers %s)"
+            % (dev.host, session["id"], session["pid"], ", ".join(n for n, _ in layers)))
 
 
 def packageDir():
@@ -75,7 +171,7 @@ class LocalLauncher:
     def __init__(self):
         self.procs = []
 
-    def launch(self, dev):
+    def launch(self, dev, extraLayers=()):
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join([os.path.dirname(packageDir()), env.get("PYTHONPATH", "")])
         env["DAI2DAI_ROLE"] = "device"
@@ -118,7 +214,7 @@ class AdbLauncher:
             raise RuntimeError("no adb device has the address %s" % host)
         return self._serials[host]
 
-    def launch(self, dev):
+    def launch(self, dev, extraLayers=()):
         serial = self.serialFor(dev.host)
         rt = "%s/runtime/%s" % (DEVICE_BASE, dai.__version__)
         check = "test -f %s/site/depthai.cpython-310-aarch64-linux-gnu.so && echo present" % rt
