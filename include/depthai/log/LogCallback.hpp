@@ -21,14 +21,15 @@ namespace dai {
  * The callback can be called from many threads at the same time. A slow callback slows down the logging threads.
  * The host nodes log through one thread with a queue of 8192 messages: while a callback blocks that thread, the log calls
  * of all host nodes block when the queue is full. Exceptions from the callback are ignored. A log call inside the callback
- * is not given to the callbacks again, but a host node log call inside the callback is (a host node logger writes later,
- * on its own thread).
+ * is not given to the callbacks again. Do not log through a host node logger inside the callback: the callback can run on the
+ * host node log thread, which then waits for its own full queue, and all host node logging stops.
  *
  * In Python, the callback runs on one thread of the library. Up to 10000 messages wait for it, and the next messages are not
  * given to it. removeLogCallback also discards the messages that wait. An exception from the callback goes to
  * sys.unraisablehook. When the interpreter exits, the callback gets the messages that wait for about 1 second, plus the time
  * of a call that is in progress, and then the calls stop. The messages that still wait then are not given to it. A host node
  * logs on its own thread, so its last messages before the exit often arrive after that and are not given to it.
+ * A child process made with os.fork() keeps the callbacks, without the messages that waited in the parent.
  *
  * @param callback Callback to call for each log message
  * @returns Id which can be used to later remove the callback
