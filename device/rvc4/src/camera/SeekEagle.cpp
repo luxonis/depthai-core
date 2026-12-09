@@ -242,6 +242,8 @@ struct State {
     std::atomic<bool> fscBusy{false};  // a flat scene correction is being stored or cleared
     dai::ThermalConfig initialConfig;
     std::optional<dai::ThermalConfig> pendingConfig;  // the configs since the last SDK frame, merged
+    bool pendingTrigger{false};                       // ffcParams.triggerFFC since the last SDK frame; commands are not merged
+    std::deque<dai::ThermalConfig::ThermalFSCAction> pendingFsc;  // fscParams.action commands, run one after the other
     std::set<std::string> warnedFields;  // ThermalConfig fields the Eagle does not support, warned about once
     void* camera{nullptr};
     uint32_t outWidth{kOutputWidth}, outHeight{kOutputHeight};
@@ -1213,24 +1215,61 @@ void runFsc(int eagle, void* camera, dai::ThermalConfig::ThermalFSCAction action
     s.fscBusy = false;
 }
 
+struct RoiPixels {
+    float left, top, right, bottom;
+    bool clipped;
+};
+std::optional<RoiPixels> roiPixels(const dai::Rect& roi, uint32_t width, uint32_t height) {  // std::nullopt: not finite, or no pixel in the output
+    const auto r = roi.denormalize(static_cast<int>(width), static_cast<int>(height));
+    if(!std::isfinite(r.x + r.y + r.width + r.height)) return std::nullopt;
+    const auto w = static_cast<float>(width), h = static_cast<float>(height);
+    RoiPixels p{std::clamp(r.x, 0.0f, w), std::clamp(r.y, 0.0f, h), std::clamp(r.x + r.width, 0.0f, w), std::clamp(r.y + r.height, 0.0f, h), false};
+    if(p.right - p.left < 1.0f || p.bottom - p.top < 1.0f) return std::nullopt;
+    p.clipped = p.left != r.x || p.top != r.y || p.right != r.x + r.width || p.bottom != r.y + r.height;
+    return p;
+}
+
+void sanitize(dai::ThermalConfig& c) {  // drops the values outside their field's documented range, with a warning
+    const auto inRange = [](auto& field, const char* name, double lo, double hi) {
+        if(!field || (std::isfinite(static_cast<double>(*field)) && *field >= lo && *field <= hi)) return;
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} {} is outside {}-{}, ignored", name, static_cast<double>(*field), lo, hi);
+        field.reset();
+    };
+    const auto finite = [](std::optional<float>& field, const char* name) {
+        if(!field || std::isfinite(*field)) return;
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} is {}, ignored", name, *field);
+        field.reset();
+    };
+    inRange(c.ambientParams.targetEmissivity, "ambientParams.targetEmissivity", 1, 128);
+    finite(c.ambientParams.temperatureOffset, "ambientParams.temperatureOffset");
+    inRange(c.imageParams.digitalDetailEnhanceLevel, "imageParams.digitalDetailEnhanceLevel", 0, 4);
+    auto& agc = c.agcParams;
+    finite(agc.linearMin, "agcParams.linearMin");
+    finite(agc.linearMax, "agcParams.linearMax");
+    auto& histEq = agc.histEq;
+    inRange(histEq.plateau, "agcParams.histEq.plateau", 0, 1);
+    inRange(histEq.gainLimit, "agcParams.histEq.gainLimit", 0, 256);
+    inRange(histEq.gainLimitFactorYMin, "agcParams.histEq.gainLimitFactorYMin", 0, 1);
+    inRange(histEq.gainLimitFactorXMax, "agcParams.histEq.gainLimitFactorXMax", 0, 65535);
+    inRange(histEq.alphaTimeSeconds, "agcParams.histEq.alphaTimeSeconds", 0, 6);
+    inRange(histEq.trimLeft, "agcParams.histEq.trimLeft", 0, 0.49);
+    inRange(histEq.trimRight, "agcParams.histEq.trimRight", 0, 0.49);
+    if(histEq.roi && !roiPixels(*histEq.roi, kOutputWidth, kOutputHeight)) {
+        SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi is outside the {}x{} output, ignored", kOutputWidth, kOutputHeight);
+        histEq.roi.reset();
+    }
+}
+
 void applyConfig(void* camera, const dai::ThermalConfig& c) {
     auto& s = st();
     const auto unsupported = [&s](bool set, const char* field) {
         if(set && s.warnedFields.insert(field).second) SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} is not supported, ignored", field);
     };
-    const auto finite = [](const std::optional<float>& value, const char* field) {
-        if(!value) return false;
-        if(std::isfinite(*value)) return true;
-        SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} is {}, ignored", field, *value);
-        return false;
-    };
     const auto& ambient = c.ambientParams;
-    if(ambient.targetEmissivity && *ambient.targetEmissivity == 0) {
-        SEEK_LOG(warn, "Seek Eagle: ThermalConfig ambientParams.targetEmissivity 0 is outside 1-128, ignored");
-    } else if(ambient.targetEmissivity) {
+    if(ambient.targetEmissivity) {
         sdkSet(camera, "seekcamera_set_scene_emissivity", std::min(*ambient.targetEmissivity / 128.0f, 0.99f));  // the Eagle refuses 1.0
     }
-    if(finite(ambient.temperatureOffset, "ambientParams.temperatureOffset")) sdkSet(camera, "seekcamera_set_thermography_offset", *ambient.temperatureOffset);
+    if(ambient.temperatureOffset) sdkSet(camera, "seekcamera_set_thermography_offset", *ambient.temperatureOffset);
     unsupported(ambient.distance.has_value(), "ambientParams.distance");
     unsupported(ambient.reflectionTemperature.has_value(), "ambientParams.reflectionTemperature");
     unsupported(ambient.atmosphericTemperature.has_value(), "ambientParams.atmosphericTemperature");
@@ -1239,7 +1278,6 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
 
     const auto& ffc = c.ffcParams;
     if(ffc.autoFFC) sdkSet(camera, "seekcamera_set_shutter_mode", *ffc.autoFFC ? kShutterModeAuto : kShutterModeManual);
-    if(ffc.triggerFFC.value_or(false)) sdkSet(camera, "seekcamera_shutter_trigger");
     unsupported(ffc.minFFCInterval.has_value(), "ffcParams.minFFCInterval");
     unsupported(ffc.maxFFCInterval.has_value(), "ffcParams.maxFFCInterval");
     unsupported(ffc.autoFFCTempThreshold.has_value(), "ffcParams.autoFFCTempThreshold");
@@ -1277,8 +1315,8 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
         if(!s.linearAgc) sdkSet(camera, "seekcamera_set_agc_mode", static_cast<int>(*agc.mode));
     }
     if(agc.linearLockMode) s.linearLockMode = *agc.linearLockMode;
-    const auto linearMin = finite(agc.linearMin, "agcParams.linearMin") ? agc.linearMin : s.linearMin;
-    const auto linearMax = finite(agc.linearMax, "agcParams.linearMax") ? agc.linearMax : s.linearMax;
+    const auto linearMin = agc.linearMin ? agc.linearMin : s.linearMin;
+    const auto linearMax = agc.linearMax ? agc.linearMax : s.linearMax;
     if(linearMin && linearMax && *linearMin >= *linearMax) {
         SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.linearMin {} is not below linearMax {}, both ignored", *linearMin, *linearMax);
     } else {
@@ -1286,45 +1324,32 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
         s.linearMax = linearMax;
     }
     const auto& histEq = agc.histEq;
-    if(finite(histEq.plateau, "agcParams.histEq.plateau")) sdkSet(camera, "seekcamera_set_histeq_agc_plateau", *histEq.plateau);
+    if(histEq.plateau) sdkSet(camera, "seekcamera_set_histeq_agc_plateau", *histEq.plateau);
     if(histEq.plateauRedistributionMode)
         sdkSet(camera, "seekcamera_set_histeq_agc_plateau_redistribution_mode", static_cast<int>(*histEq.plateauRedistributionMode));
-    if(finite(histEq.gainLimit, "agcParams.histEq.gainLimit")) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit", *histEq.gainLimit);
+    if(histEq.gainLimit) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit", *histEq.gainLimit);
     if(histEq.gainLimitFactorMode) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_mode", static_cast<int>(*histEq.gainLimitFactorMode));
-    if(finite(histEq.gainLimitFactorYMin, "agcParams.histEq.gainLimitFactorYMin"))
-        sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_ymin", *histEq.gainLimitFactorYMin);
+    if(histEq.gainLimitFactorYMin) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_ymin", *histEq.gainLimitFactorYMin);
     if(histEq.gainLimitFactorXMax) sdkSet(camera, "seekcamera_set_histeq_agc_gain_limit_factor_xmax", *histEq.gainLimitFactorXMax);
-    if(finite(histEq.alphaTimeSeconds, "agcParams.histEq.alphaTimeSeconds"))
-        sdkSet(camera, "seekcamera_set_histeq_agc_alpha_time_seconds", *histEq.alphaTimeSeconds);
-    if(finite(histEq.trimLeft, "agcParams.histEq.trimLeft")) sdkSet(camera, "seekcamera_set_histeq_agc_trim_left", *histEq.trimLeft);
-    if(finite(histEq.trimRight, "agcParams.histEq.trimRight")) sdkSet(camera, "seekcamera_set_histeq_agc_trim_right", *histEq.trimRight);
+    if(histEq.alphaTimeSeconds) sdkSet(camera, "seekcamera_set_histeq_agc_alpha_time_seconds", *histEq.alphaTimeSeconds);
+    if(histEq.trimLeft) sdkSet(camera, "seekcamera_set_histeq_agc_trim_left", *histEq.trimLeft);
+    if(histEq.trimRight) sdkSet(camera, "seekcamera_set_histeq_agc_trim_right", *histEq.trimRight);
     if(histEq.roi) {
-        const auto r = histEq.roi->denormalize(static_cast<int>(s.outWidth), static_cast<int>(s.outHeight));
-        const auto w = static_cast<float>(s.outWidth), h = static_cast<float>(s.outHeight);
-        const float left = std::clamp(r.x, 0.0f, w), top = std::clamp(r.y, 0.0f, h);
-        const float right = std::clamp(r.x + r.width, 0.0f, w), bottom = std::clamp(r.y + r.height, 0.0f, h);
-        if(!std::isfinite(r.x + r.y + r.width + r.height) || right - left < 1.0f || bottom - top < 1.0f) {
+        const auto r = roiPixels(*histEq.roi, s.outWidth, s.outHeight);
+        if(!r) {
             SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi is outside the {}x{} output, ignored", s.outWidth, s.outHeight);
         } else {
-            if(left != r.x || top != r.y || right != r.x + r.width || bottom != r.y + r.height)
-                SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi clipped to the {}x{} output", s.outWidth, s.outHeight);
-            sdkSet(camera, "seekcamera_set_histeq_agc_roi_left", static_cast<uint32_t>(left));
-            sdkSet(camera, "seekcamera_set_histeq_agc_roi_top", static_cast<uint32_t>(top));
-            sdkSet(camera, "seekcamera_set_histeq_agc_roi_width", static_cast<uint32_t>(right - left));
-            sdkSet(camera, "seekcamera_set_histeq_agc_roi_height", static_cast<uint32_t>(bottom - top));
+            if(r->clipped) SEEK_LOG(warn, "Seek Eagle: ThermalConfig agcParams.histEq.roi clipped to the {}x{} output", s.outWidth, s.outHeight);
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_left", static_cast<uint32_t>(r->left));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_top", static_cast<uint32_t>(r->top));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_width", static_cast<uint32_t>(r->right - r->left));
+            sdkSet(camera, "seekcamera_set_histeq_agc_roi_height", static_cast<uint32_t>(r->bottom - r->top));
         }
     }
     if(histEq.roiEnable) sdkSet(camera, "seekcamera_set_histeq_agc_roi_enable", *histEq.roiEnable);
 
     const auto& fsc = c.fscParams;
     if(fsc.enable) sdkSet(camera, "seekcamera_set_filter_state", kFilterFlatSceneCorrection, *fsc.enable ? kFilterEnabled : kFilterDisabled);
-    if(fsc.action) {
-        if(s.fscBusy.exchange(true)) {
-            SEEK_LOG(warn, "Seek Eagle: a flat scene correction is being stored or cleared already, ignored");
-        } else {
-            std::thread(runFsc, tEagle, camera, *fsc.action).detach();
-        }
-    }
 }
 
 void readDefaults(void* camera) {
@@ -1382,9 +1407,12 @@ void overlay(nlohmann::json& to, const nlohmann::json& from) {
             to[it.key()] = it.value();
     }
 }
-void queueConfig(State& s, const dai::ThermalConfig& config) {
+void queueConfig(State& s, dai::ThermalConfig config) {  // under s.m
+    sanitize(config);
+    if(std::exchange(config.ffcParams.triggerFFC, std::nullopt).value_or(false)) s.pendingTrigger = true;
+    if(const auto action = std::exchange(config.fscParams.action, std::nullopt)) s.pendingFsc.push_back(*action);
     if(!s.pendingConfig) {
-        s.pendingConfig = config;
+        s.pendingConfig = std::move(config);
         return;
     }
     nlohmann::json merged = *s.pendingConfig;
@@ -1395,17 +1423,25 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));
     auto& s = st();
     std::optional<dai::ThermalConfig> config;
-    bool reset = false;
+    std::optional<dai::ThermalConfig::ThermalFSCAction> fsc;
+    bool reset = false, trigger = false;
     Meta meta;
     {
         std::lock_guard<std::mutex> l(s.m);
         config = std::exchange(s.pendingConfig, std::nullopt);
         reset = std::exchange(s.resetPending, false);
+        trigger = std::exchange(s.pendingTrigger, false);
+        if(!s.pendingFsc.empty() && !s.fscBusy.exchange(true)) {  // the next one at a frame after this one ended
+            fsc = s.pendingFsc.front();
+            s.pendingFsc.pop_front();
+        }
         meta = s.lastDequeued;
         s.nOut++;
     }
     if(reset) restoreDefaults(camera);
     if(config) applyConfig(camera, *config);
+    if(trigger) sdkSet(camera, "seekcamera_shutter_trigger");
+    if(fsc) std::thread(runFsc, tEagle, camera, *fsc).detach();
     std::lock_guard<std::mutex> p(s.publishMtx);
     if(!s.cb) return;
     const auto publish = [&](std::vector<uint8_t>&& out, size_t w, size_t h, const char* format, const char* output) {
@@ -1534,6 +1570,7 @@ void onEvent(void* camera, int event, int status, void* user) {
         s.camera = camera;
         initialConfig = s.initialConfig;
     }
+    sanitize(initialConfig);
     const auto startFailed = [&s](std::string why) {  // start() throws it; after the start (an SDK reconnect) it is only logged
         SEEK_LOG(error, "Seek Eagle: {}, the Thermal outputs get no frames", why);
         std::lock_guard<std::mutex> l(s.m);
@@ -2061,7 +2098,10 @@ void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, con
     s.initialConfig = initialConfig;  // applied at every SDK connect, also when the SDK reconnects during this pipeline
     if(s.camera == nullptr) return;
     s.resetPending = true;
-    s.pendingConfig = initialConfig;
+    s.pendingConfig.reset();
+    s.pendingTrigger = false;
+    s.pendingFsc.clear();
+    queueConfig(s, initialConfig);
 }
 
 void configure(CameraBoardSocket socket, const dai::ThermalConfig& config) {
