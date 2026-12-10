@@ -26,7 +26,7 @@ dai_add_example(camera_still_max_res camera_still_max_res.cpp ON OFF)
 dai_set_example_test_labels(camera_still_max_res ondevice rvc2_all rvc4 rvc4rgb ci)
 
 dai_add_example(camera_undistortion camera_undistortion.cpp ON OFF)
-dai_set_example_test_labels(camera_undistortion ondevice rvc2_all rvc4 ci)
+dai_set_example_test_labels(camera_undistortion ondevice rvc2_all rvc4 rvc2ng ci)
 
 dai_add_example(camera_hdr camera_hdr.cpp ON OFF)
 dai_set_example_test_labels(camera_hdr ondevice rvc4 ci)
