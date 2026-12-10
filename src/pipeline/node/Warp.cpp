@@ -2,6 +2,8 @@
 namespace dai {
 namespace node {
 
+Warp::~Warp() = default;
+
 void Warp::setOutputSize(const std::tuple<int, int>& size) {
     properties.outputWidth = std::get<0>(size);
     properties.outputHeight = std::get<1>(size);
