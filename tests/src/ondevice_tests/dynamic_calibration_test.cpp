@@ -1020,26 +1020,17 @@ nlohmann::json dclThreadsOnDevice(const std::optional<dai::DynamicCalibrationThr
     return threads;
 }
 
-class DeviceNameReadAfterClose : public dai::node::DynamicCalibration {
+class CountingNameReads : public dai::node::DynamicCalibration {
    public:
-    explicit DeviceNameReadAfterClose(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+    explicit CountingNameReads(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
 
-    std::atomic<bool> nameRequested{false};
-    std::atomic<bool> nameReadThrew{false};
+    std::atomic<int> nameReads{0};
 
    protected:
     std::pair<std::string, std::string> getProductAndBoardName() override {
-        nameRequested = true;
-        const auto deadline = std::chrono::steady_clock::now() + 30s;
-        while(!device->isClosed() && std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(5ms);
-        }
-        try {
-            return DynamicCalibration::getProductAndBoardName();
-        } catch(...) {
-            nameReadThrew = true;
-            throw;
-        }
+        auto names = DynamicCalibration::getProductAndBoardName();
+        ++nameReads;
+        return names;
     }
 };
 }  // namespace
@@ -1062,10 +1053,10 @@ TEST_CASE("DynamicCalibration: a host thread policy reaches the calibration libr
     }
 }
 
-TEST_CASE("DynamicCalibration: no warning when the pipeline stops while it reads the device name") {
+TEST_CASE("DynamicCalibration: the device name is read once at start, not during a calibration") {
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline pipeline(device);
-    auto dynCalib = std::make_shared<DeviceNameReadAfterClose>(device);
+    auto dynCalib = std::make_shared<CountingNameReads>(device);
     dynCalib->buildInternal();
     pipeline.add(dynCalib);
     auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
@@ -1075,14 +1066,15 @@ TEST_CASE("DynamicCalibration: no warning when the pipeline stops while it reads
     auto commandInput = dynCalib->inputControl.createInputQueue();
 
     pipeline.start();
-    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
     const auto deadline = std::chrono::steady_clock::now() + 30s;
-    while(!dynCalib->nameRequested && std::chrono::steady_clock::now() < deadline) {
+    while(dynCalib->nameReads == 0 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(10ms);
     }
-    REQUIRE(dynCalib->nameRequested.load());
+    REQUIRE(dynCalib->nameReads == 1);
 
+    // A stop right after a calibrate command closes the device under the calibration (nightly py_script_all_cameras)
+    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
     pipeline.stop();
     pipeline.wait();
-    REQUIRE(dynCalib->nameReadThrew.load());
+    REQUIRE(dynCalib->nameReads == 1);
 }

@@ -301,7 +301,7 @@ class DynamicCalibration::Impl {
     std::shared_ptr<dcl::Device> device;
     dcl::DynamicCalibration dynCalibImpl;
     std::optional<CalibrationHandler> factoryCalibration;
-    std::optional<bool> perpendicularOpticalAxis;
+    bool perpendicularOpticalAxis = true;
     std::shared_ptr<DynamicCalibrationTelemetryAggregateState> telemetryAggregateState = std::make_shared<DynamicCalibrationTelemetryAggregateState>();
     utility::Telemetry::AggregateMetricsHandle telemetryAggregateMetricsHandle = 0;
 };
@@ -971,24 +971,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         return DynamicCalibration::ErrorCode::CALIBRATION_FAILED;
     };
 
-    if(!pimplDCL->perpendicularOpticalAxis) {  // Perpendicular optical axis keeps the rectified frame stable between calibrations
-        std::string productName;
-        std::string boardName;
-        try {
-            std::tie(productName, boardName) = getProductAndBoardName();
-        } catch(const std::exception& ex) {
-            if(!isRunning()) {
-                logger->debug("DynamicCalibration stopped while it read the device name, calibration skipped: {}", ex.what());
-                return DynamicCalibration::ErrorCode::CALIBRATION_FAILED;
-            }
-            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
-        }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
-        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
-                      *pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
-                      productName,
-                      boardName);
-    }
     dcl::WorldConstraints worldConstraints;
     if(properties.worldConstraints && !markerObservations.empty()) {
         const auto sensorForSocket = [this](CameraBoardSocket socket) -> std::shared_ptr<const dcl::CameraSensorHandle> {
@@ -1019,7 +1001,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     auto dclResult = pimplDCL->dynCalibImpl.findNewCalibration(
-        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, *pimplDCL->perpendicularOpticalAxis, worldConstraints);
+        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, pimplDCL->perpendicularOpticalAxis, worldConstraints);
     if(!dclResult.passed()) {
         if(isExpectedCalibrationInfoMessage(dclResult.errorMessage())) {
             logger->info("Calibration failed: {}", dclResult.errorMessage());
@@ -1385,6 +1367,21 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     if(names.size() < 2) {
         logger->error("DynamicCalibration requires at least 2 connected image inputs.");
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
+    }
+
+    {  // Perpendicular optical axis keeps the rectified frame stable. Read at start: pipeline stop closes the device under a running calibration
+        std::string productName;
+        std::string boardName;
+        try {
+            std::tie(productName, boardName) = getProductAndBoardName();
+        } catch(const std::exception& ex) {
+            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
+        }
+        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
+                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
+                      productName,
+                      boardName);
     }
 
     calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
