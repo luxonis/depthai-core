@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -163,13 +162,6 @@ struct ImgFrameRunState {
     cv::Mat mapY2;
 };
 
-template <typename T>
-std::vector<T> flatten(const std::vector<std::vector<T> >& orig) {
-    std::vector<T> ret;
-    for(const auto& v : orig) ret.insert(ret.end(), v.begin(), v.end());
-    return ret;
-}
-
 float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
     if(type == ImgFrame::Type::YUV420p || type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21) {
         return 1.5f;
@@ -184,51 +176,6 @@ float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
         return 3.0f;
     }
     return 0.0f;
-}
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<std::vector<float> >& orig) {
-    std::vector<float> flat = flatten(orig);
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, flat.data(), flat.size() * sizeof(flat[0]));
-    return cvMat;
-}
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-cv::Mat arrayToCvMat(const std::array<std::array<float, 3>, 3>& orig) {
-    cv::Mat cvMat = cv::Mat(3, 3, CV_32FC1);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(const cv::Mat& inputIntrinsics,
-                                                         const cv::Mat& inputDistortion,
-                                                         const cv::Mat& alignIntrinsics,
-                                                         const cv::Mat& alignDistortion,
-                                                         cv::Size imageSize,
-                                                         const cv::Mat& rotation,
-                                                         const cv::Mat& translation) {
-    cv::Mat m1, m2, d1, d2, r, t;
-    inputIntrinsics.convertTo(m1, CV_64FC1);
-    alignIntrinsics.convertTo(m2, CV_64FC1);
-    inputDistortion.convertTo(d1, CV_64FC1);
-    alignDistortion.convertTo(d2, CV_64FC1);
-    rotation.convertTo(r, CV_64FC1);
-    translation.convertTo(t, CV_64FC1);
-    t = t.t();
-
-    cv::Mat r1, r2, p1, p2, q;
-    cv::stereoRectify(m1, d1, m2, d2, imageSize, r, t, r1, r2, p1, p2, q);  // todo expose alpha param to user for increased fov, maybe flags?
-
-    cv::Mat rectificationR1, rectificationR2;
-    r1.convertTo(rectificationR1, CV_32FC1);
-    r2.convertTo(rectificationR2, CV_32FC1);
-
-    return std::make_pair(rectificationR1, rectificationR2);
 }
 
 void updateShiftFactor(ImgFrameRunState& state, uint16_t staticDepthPlane) {
@@ -463,7 +410,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int alignWidth = static_cast<int>(alignToTransform.getSize().first);
         int alignHeight = static_cast<int>(alignToTransform.getSize().second);
 
-        std::vector<std::vector<float> > inputToAlignRotation = dai::matrix::matrix3x3ToVectorMatrix(inputTransform.getRotationMatrixTo(alignToTransform));
+        const auto inputToAlignRotation = inputTransform.getRotationMatrixTo(alignToTransform);
         auto translation = inputTransform.getTranslationVectorTo(alignToTransform, false, LengthUnit::MILLIMETER);
         std::vector<float> inputToAlignTranslation = {translation[0], translation[1], translation[2]};
 
@@ -473,22 +420,21 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int inputWidth = static_cast<int>(inputTransform.getSize().first);
         int inputHeight = static_cast<int>(inputTransform.getSize().second);
 
-        auto inputIntrinsicsMat = arrayToCvMat(state.inputIntrinsics);
-        auto alignIntrinsicsMat = arrayToCvMat(alignSourceIntrinsics);
+        auto inputIntrinsicsMat = dai::matrix::matrix3x3ToCvMat(state.inputIntrinsics);
+        auto alignIntrinsicsMat = dai::matrix::matrix3x3ToCvMat(alignSourceIntrinsics);
 
-        auto inputDistortion = vecToCvMat(1, inputDistortionCoefficients.size(), CV_32FC1, inputDistortionCoefficients);
+        auto inputDistortion = dai::matrix::vecToCvMat(inputDistortionCoefficients);
         cv::Mat noDistortion = cv::Mat::zeros(1, static_cast<int>(alignDistortionCoefficients.size()), CV_32FC1);  // No distortion for aligned frame
 
-        auto rotation = vecToCvMat(3, 3, CV_32FC1, inputToAlignRotation);
-        auto translationMat = vecToCvMat(1, 3, CV_32FC1, inputToAlignTranslation);
+        auto rotation = dai::matrix::matrix3x3ToCvMat(inputToAlignRotation);
+        auto translationMat = dai::matrix::vecToCvMat(inputToAlignTranslation);
 
         const float translationNorm =
             std::sqrt(inputToAlignTranslation[0] * inputToAlignTranslation[0] + inputToAlignTranslation[1] * inputToAlignTranslation[1]
                       + inputToAlignTranslation[2] * inputToAlignTranslation[2]);
         state.degenerateStereoTransform = translationNorm <= 1e-6f;
         const std::array<std::array<float, 3>, 3> identityRotation = {{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
-        state.rotationOnlyDegenerateTransform =
-            state.degenerateStereoTransform && !dai::matrix::mateq(dai::matrix::vectorMatrixToMatrix3x3(inputToAlignRotation), identityRotation, 1e-4f);
+        state.rotationOnlyDegenerateTransform = state.degenerateStereoTransform && !dai::matrix::mateq(inputToAlignRotation, identityRotation, 1e-4f);
 
         cv::Mat rectificationR1;
         cv::Mat rectificationR2;
@@ -497,8 +443,8 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
             rectificationR2 = cv::Mat::eye(3, 3, CV_32FC1);
         } else {
             cv::Size imageSize = cv::Size(inputWidth, inputHeight);
-            std::tie(rectificationR1, rectificationR2) =
-                computeRectificationMatrices(inputIntrinsicsMat, inputDistortion, alignIntrinsicsMat, noDistortion, imageSize, rotation, translationMat);
+            std::tie(rectificationR1, rectificationR2) = dai::matrix::computeRectificationMatrices(
+                inputIntrinsicsMat, inputDistortion, alignIntrinsicsMat, noDistortion, imageSize, rotation, translationMat);
         }
 
         cv::Mat newRotation;

@@ -127,14 +127,14 @@ void Rectification::run() {
             auto d1 = input1Frame->transformation.getDistortionCoefficients();
             auto d2 = input2Frame->transformation.getDistortionCoefficients();
 
-            auto cv_d1 = dai::matrix::vecToCvMat(1, d1.size(), CV_32FC1, d1);
-            auto cv_d2 = dai::matrix::vecToCvMat(1, d2.size(), CV_32FC1, d2);
+            auto cv_d1 = dai::matrix::vecToCvMat(d1);
+            auto cv_d2 = dai::matrix::vecToCvMat(d2);
 
             const auto extrinsics = input1Frame->transformation.getExtrinsicsTransformationMatrixTo(input2Frame->transformation);
             const auto R = dai::matrix::getRotationMatrixFromProjection4x4(extrinsics);
             const auto cv_R = dai::matrix::matrix3x3ToCvMat(R);
             const std::vector<float> T = {extrinsics[0][3], extrinsics[1][3], extrinsics[2][3]};
-            const auto cv_T = dai::matrix::vecToCvMat(1, 3, CV_32FC1, T);
+            const auto cv_T = dai::matrix::vecToCvMat(T);
 
             cv::Mat cv_R1, cv_R2;
             cv::Size imageSize = cv::Size(input1Frame->getWidth(), input1Frame->getHeight());
