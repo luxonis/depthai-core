@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "../ImgTransformationUtils.hpp"
-#include "BleedingFilter.hpp"
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -36,9 +35,6 @@ void ToFBase::run() {
     logger->debug("ToF RVC4 node starting (VD55H1 depthmapwrapper integration)");
 
     std::unique_ptr<tofVD55H1> vd55h1;
-    auto bleedingFilter = std::make_unique<BleedingFilter>(BleedingFilter::Parameters{});
-    bool enableBleedingFilter = properties.initialConfig.profile != ToFConfig::Profile::LOW_RANGE;
-    std::vector<uint8_t> amplitudeScratch;
     auto amplitudeLut = tofVD55H1::makeFloat16ToUint8Log1pLut(49.32f, 1.0f);
     amplitudeLut[0x7c00] = 255;  // FP32 amplitudes overflowing FP16 must saturate to white, not zero
     uint64_t seqDepth = 0;
@@ -113,7 +109,6 @@ void ToFBase::run() {
             auto runtimeCfg = inputConfig.tryGet<ToFConfig>();
             if(runtimeCfg) {
                 vd55h1->applyConfig(*runtimeCfg);
-                enableBleedingFilter = runtimeCfg->profile != ToFConfig::Profile::LOW_RANGE;
                 logger->debug("ToF: runtime config applied");
             }
 
@@ -175,17 +170,11 @@ void ToFBase::run() {
                 return frame;
             };
 
-            std::shared_ptr<ImgFrame> amplitudeFrame;  // Filtering needs amplitude even without a connected output; keep planes distorted until filtered
-            uint8_t* amplitudeData = nullptr;
+            std::shared_ptr<ImgFrame> amplitudeFrame;
             if(wantAmplitude) {
                 amplitudeFrame = makeOutputFrame(u8PlaneSizeB, ImgFrame::Type::RAW8);
-                amplitudeData = amplitudeFrame->getData().data();
-            } else if(enableBleedingFilter) {
-                amplitudeScratch.resize(u8PlaneSizeB);
-                amplitudeData = amplitudeScratch.data();
-            }
-            if(amplitudeData) {
-                tofVD55H1::transposeFloat32ToUint8(reinterpret_cast<const float*>(vd55h1->getAmplitudePtr()), amplitudeData, ippW, ippH, amplitudeLut);
+                tofVD55H1::transposeFloat32ToUint8(
+                    reinterpret_cast<const float*>(vd55h1->getAmplitudePtr()), amplitudeFrame->getData().data(), ippW, ippH, amplitudeLut);
             }
             auto sendU8PlaneF16 = [&](auto& out, const void* src, const auto& lut) {
                 auto frame = makeOutputFrame(u8PlaneSizeB, ImgFrame::Type::RAW8);
@@ -206,9 +195,6 @@ void ToFBase::run() {
                         const uint16_t depthMm = src[srcX + srcY * ippW] & DEPTH_MM_MASK;
                         dst[dstIdx] = (depthMm == 0 || depthMm >= 6500) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
                     }
-                }
-                if(enableBleedingFilter) {
-                    bleedingFilter->filterDepth(dst, amplitudeData, outW, outH, outW, outW);
                 }
                 undistortOutput(depthFrame);
                 depth.send(depthFrame);
