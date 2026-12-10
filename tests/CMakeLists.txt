@@ -1142,6 +1142,9 @@ dai_add_test(neural_network_udo_test src/ondevice_tests/pipeline/node/neural_net
 target_link_libraries(neural_network_udo_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_udo_test ondevice rvc4 rvc4ffc ci)
 
+dai_add_test(neural_network_strided_input_test src/ondevice_tests/pipeline/node/neural_network_strided_input_test.cpp)
+dai_set_test_labels(neural_network_strided_input_test ondevice rvc4 ci)
+
 # NeuralNetwork node test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(neural_network_node_test src/ondevice_tests/pipeline/node/neural_network_node_test.cpp)
