@@ -783,6 +783,10 @@ dai_set_test_labels(model_slug_test onhost ci)
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
 
+# Rectification node tests (the on-device ones are rectification_node_test)
+dai_add_test(rectification_host_test src/onhost_tests/pipeline/node/rectification_node_test.cpp)
+dai_set_test_labels(rectification_host_test onhost ci)
+
 # ImageManip colormap on the host node
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
@@ -996,6 +1000,10 @@ dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4rgb ci)
 # MessageGroup tests
 dai_add_test(message_group_test src/ondevice_tests/message_group_test.cpp CXX_STANDARD 17)
 dai_set_test_labels(message_group_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
+
+# Standalone rectification on RVC2 and RVC4.
+dai_add_test(rectification_node_test src/ondevice_tests/rectification_node_test.cpp)
+dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
 
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)

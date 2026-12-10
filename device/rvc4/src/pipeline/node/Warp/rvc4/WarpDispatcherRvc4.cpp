@@ -32,7 +32,7 @@ void WarpDispatcher::RunAsync(const std::shared_ptr<const dai::ImgFrame>& inputF
 
     std::shared_ptr<dai::AcceleratorMemory> output = dai::AcceleratorMemory::convert(outputFrame->data);
     outputFrame->data = output;
-    std::shared_ptr<dai::AcceleratorMemory> input = dai::AcceleratorMemory::convert(inputFrame->data, dai_device_warp_min_in_bytes(handle.get()));
+    std::shared_ptr<dai::AcceleratorMemory> input = dai::AcceleratorMemory::convert(inputFrame->data, getMinInImgSize());
 
     const dai_device_image inImage = dai::device::toDeviceImage(*inputFrame, *input);
     const dai_device_image outImage = dai::device::toDeviceImage(*outputFrame, *output);
@@ -72,6 +72,10 @@ uint32_t WarpDispatcher::Close() {
 
 uint32_t WarpDispatcher::getMinOutImgSize() const {
     return dai_device_warp_min_out_bytes(handle.get());
+}
+
+uint32_t WarpDispatcher::getMinInImgSize() const {
+    return dai_device_warp_min_in_bytes(handle.get());
 }
 
 void WarpDispatcher::SetWarpMesh(std::vector<double>& rawGridX, std::vector<double>& rawGridY, size_t inputIndex) {
