@@ -78,10 +78,12 @@ bool isModelSupportedByDevice(DeviceModelZoo model, const std::vector<DeviceMode
 }
 
 std::optional<float> neuralModelMaxFps(DeviceModelZoo model) {
-    const auto* const it = std::find_if(BACKEND_PROFILES.begin(), BACKEND_PROFILES.end(), [model](const BackendProfile& profile) {
-        return profile.algorithm == Depth::Algorithm::NEURAL && profile.config == Depth::Config{model};
-    });
-    return it == BACKEND_PROFILES.end() ? std::nullopt : std::make_optional(it->maxFps);
+    for(const auto& profile : BACKEND_PROFILES) {
+        if(profile.algorithm == Depth::Algorithm::NEURAL && profile.config == Depth::Config{model}) {
+            return profile.maxFps;
+        }
+    }
+    return std::nullopt;
 }
 
 bool supportsAlgorithm(const std::vector<Depth::Algorithm>& supported, Depth::Algorithm algorithm) {
@@ -320,6 +322,12 @@ std::pair<uint32_t, uint32_t> maxResolutionForAlgorithm(Depth::Algorithm algorit
         maxResolution.second = std::max(maxResolution.second, profile.maxSize.second);
     }
     return maxResolution;
+}
+
+float pinnedCameraFps(const std::shared_ptr<Camera>& camera) {  // 0 when the camera has no FPS and no outputs yet
+    if(!camera) return 0.f;
+    if(camera->properties.fps != CameraProperties::AUTO) return camera->properties.fps;
+    return camera->getMaxRequestedWidth() > 0 ? camera->getMaxRequestedFps() : 0.f;
 }
 
 float targetFpsWithDefault(float targetFps) {
@@ -931,6 +939,13 @@ void Depth::buildInternal() {
                             maxFps,
                             *stereoOutputFps_);
             } else if(inputs.targetFps > maxFps) {  // a slower model stops NAS without an error
+                const float cameraFps = std::max(pinnedCameraFps(left), pinnedCameraFps(right));
+                DAI_CHECK_V(cameraFps <= maxFps,
+                            "Depth: NAS with model {} runs at most {} FPS, but the existing stereo cameras run at {} FPS. Lower the camera FPS or pick a "
+                            "faster model.",
+                            deviceModelZooName(nasModel),
+                            maxFps,
+                            cameraFps);
                 pimpl->logger->warn(
                     "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
                 wiredFps = maxFps;

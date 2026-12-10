@@ -1103,6 +1103,19 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejects invalid configs") {
             node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_1248X780}, 30.f, std::nullopt);
         REQUIRE_THROWS_WITH(slow->depth(), Catch::Matchers::ContainsSubstring("runs at most"));
     }
+    SECTION("existing cameras faster than the model limit") {
+        const auto supportedModels = device->getSupportedDeviceModels();
+        if(std::find(supportedModels.begin(), supportedModels.end(), DeviceModelZoo::NEURAL_DEPTH_960X600) == supportedModels.end()) {
+            SKIP("Skipping Depth test: device does not support NEURAL_DEPTH_960X600.");
+        }
+        const auto pair = requireFirstStereoPairForTest(device);
+        for(const auto socket : {pair.left, pair.right}) {
+            pipeline.create<node::Camera>()->build(socket, std::nullopt, 30.f);
+        }
+        auto slow =
+            pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_960X600});
+        REQUIRE_THROWS_WITH(slow->depth(), Catch::Matchers::ContainsSubstring("existing stereo cameras run at 30 FPS"));
+    }
     SECTION("raised camera size above the NAS maximum") {
         const auto requested = GENERATE(std::make_pair(1200u, 800u), std::make_pair(std::numeric_limits<uint32_t>::max(), 800u));
         auto large = pipeline.create<node::Depth>()->build(
