@@ -981,6 +981,7 @@ bool DeviceBase::hasCrashed() const {
 
 DeviceBase::~DeviceBase() {
     DeviceBase::close();
+    if(monitorThread.joinable() && monitorThread.get_id() != std::this_thread::get_id()) monitorThread.join();
 }
 
 void DeviceBase::init(UsbSpeed maxUsbSpeed, const std::filesystem::path& pathToMvcmd) {
@@ -1502,6 +1503,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             std::chrono::milliseconds reconnectTimeout(reconnectionTimeoutMs);
 
             pimpl->logger.warn("Closed connection\n");
+            const XLinkProtocol_t lostProtocol = getDeviceInfo().protocol;
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
             const XLinkPlatform_t lostPlatform = getDeviceInfo().platform;   // Same for the platform: DeviceInfo("<ip>") has X_LINK_ANY_PLATFORM
             auto restoreDeviceInfo = [this, &prev, &lostDeviceId, lostPlatform]() {
@@ -1593,6 +1595,13 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             if(!reconnected) {
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECT_FAILED);
                 pimpl->logger.warn("Reconnection unsuccessful, closing the device\n");
+                if(!gate && !isClosing && !crashDumpHandled.load()) {
+                    {
+                        std::lock_guard<std::mutex> lock(deviceInfoMtx);
+                        deviceInfo.protocol = lostProtocol;
+                    }
+                    waitForRebootAndCollectCrashDump();
+                }
                 break;
             }
             if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTED);
