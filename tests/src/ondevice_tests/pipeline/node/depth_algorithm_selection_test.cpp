@@ -47,10 +47,6 @@ struct DepthTestAccess {
         return Depth::profileFpsLimit(algorithm, config, resolution);
     }
 
-    static void validateResolution(Depth::Algorithm algorithm, std::optional<std::pair<uint32_t, uint32_t>> resolution) {
-        Depth::validateProcessingResolution(algorithm, resolution);
-    }
-
     static std::pair<Depth::Algorithm, Depth::Config> selectNonRvc4Backend(const std::vector<Depth::Algorithm>& supportedAlgorithms) {
         const auto selection = Depth::selectBackend(Platform::RVC2, std::nullopt, 30.f, supportedAlgorithms);
         return {selection.algorithm, selection.config};
@@ -69,10 +65,6 @@ const std::vector<Depth::Algorithm> kAllRvc4Backends = {
 };
 
 const std::vector<Depth::Algorithm> kStereoOnly = {Depth::Algorithm::STEREO};
-
-bool supportsAlgorithmForTest(const std::vector<Depth::Algorithm>& supported, Depth::Algorithm algorithm) {
-    return std::find(supported.begin(), supported.end(), algorithm) != supported.end();
-}
 
 struct Selection {
     Depth::Algorithm algorithm;
@@ -484,26 +476,16 @@ TEST_CASE("Depth and Camera use the same bounded full-FOV sensor mode", "[Depth]
     REQUIRE_FALSE(dai::utility::findDefaultFullResolutionSize(features));
 }
 
-TEST_CASE("RVC4 stereo preset aliases use the FPS limit of their profiled settings", "[Depth][ExplicitFps]") {
-    const auto size = std::make_pair(640u, 400u);
-    // setRvc4ProfilePreset maps DEFAULT and DENSITY to FAST_DENSITY settings and the rest to FAST_ACCURACY.
-    for(const auto preset : {StereoDepth::PresetMode::DEFAULT,
-                             StereoDepth::PresetMode::DENSITY,
-                             StereoDepth::PresetMode::FACE,
-                             StereoDepth::PresetMode::HIGH_DETAIL,
-                             StereoDepth::PresetMode::ROBOTICS,
-                             StereoDepth::PresetMode::ACCURACY}) {
-        CAPTURE(preset);
-        REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, preset, size) == 30.f);
-    }
-    REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, StereoDepth::PresetMode::FAST_ACCURACY, std::make_pair(1920u, 1080u)) == 0.f);
-}
-
 TEST_CASE("Profile FPS limits follow the config and processing size", "[Depth][ExplicitFps]") {
     REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::GPU_STEREO, std::monostate{}, std::make_pair(640u, 400u)) == 55.f);
     REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::GPU_STEREO, std::monostate{}, std::make_pair(1920u, 1440u)) == 5.f);
     REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::NEURAL, DeviceModelZoo::NEURAL_DEPTH_1248X780, std::make_pair(1248u, 780u)) == 20.f);
     REQUIRE_FALSE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::TOF, std::monostate{}, std::make_pair(640u, 480u)));
+    // Every RVC4 StereoDepth preset runs profiled settings, so the fastest StereoDepth row bounds it.
+    for(const auto preset : {StereoDepth::PresetMode::DEFAULT, StereoDepth::PresetMode::FACE, StereoDepth::PresetMode::FAST_ACCURACY}) {
+        REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, preset, std::make_pair(640u, 400u)) == 30.f);
+    }
+    REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, StereoDepth::PresetMode::DEFAULT, std::make_pair(1920u, 1080u)) == 0.f);
 }
 
 TEST_CASE("AUTO skips stereo profiles whose width is not aligned", "[Depth][ExplicitFps]") {
@@ -512,24 +494,6 @@ TEST_CASE("AUTO skips stereo profiles whose width is not aligned", "[Depth][Expl
     REQUIRE(dai::node::DepthTestAccess::selectBackend(size, 5.f, supported, {}, true).first == Depth::Algorithm::GPU_STEREO);
     REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(size, 5.f, kStereoOnly, {}, true),
                         Catch::Matchers::ContainsSubstring("no available algorithm"));
-}
-
-TEST_CASE("Processing dimensions are positive before graph construction", "[Depth][ExplicitFps]") {
-    for(const auto size : {std::make_pair(640u, 0u), std::make_pair(0u, 400u), std::make_pair(0u, 0u)}) {
-        CAPTURE(size);
-        REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::validateResolution(Depth::Algorithm::STEREO, size),
-                            Catch::Matchers::ContainsSubstring("must be positive"));
-    }
-    REQUIRE_NOTHROW(dai::node::DepthTestAccess::validateResolution(Depth::Algorithm::STEREO, std::make_pair(640u, 400u)));
-}
-
-TEST_CASE("Missing bounded sensor modes exclude non-neural default backends", "[Depth][ExplicitFps]") {
-    for(const auto algorithm : {Depth::Algorithm::STEREO, Depth::Algorithm::GPU_STEREO, Depth::Algorithm::NEURAL_ASSISTED_STEREO}) {
-        REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::validateResolution(algorithm, std::nullopt),
-                            Catch::Matchers::ContainsSubstring("no valid full resolution configuration"));
-    }
-    REQUIRE_NOTHROW(dai::node::DepthTestAccess::validateResolution(Depth::Algorithm::NEURAL, std::nullopt));
-    REQUIRE_NOTHROW(dai::node::DepthTestAccess::validateResolution(Depth::Algorithm::TOF, std::nullopt));
 }
 
 TEST_CASE("Pinned FPS selection only returns backends whose profile serves the request", "[Depth][ExplicitFps][property]") {
@@ -561,11 +525,11 @@ TEST_CASE("Pinned FPS selection only returns backends whose profile serves the r
             pinned = dai::node::DepthTestAccess::selectBackend(resolution, fps, supported, filter, true, anyNeuralSize);
         } catch(const std::runtime_error&) {
         }
-        if(supportsAlgorithmForTest(supported, Depth::Algorithm::STEREO)) {
+        if(std::find(supported.begin(), supported.end(), Depth::Algorithm::STEREO) != supported.end()) {
             REQUIRE_NOTHROW(dai::node::DepthTestAccess::selectBackend(resolution, fps, supported, filter, false));
         }
         if(!pinned) continue;
-        REQUIRE(supportsAlgorithmForTest(supported, pinned->first));
+        REQUIRE(std::find(supported.begin(), supported.end(), pinned->first) != supported.end());
         // A lower pinned FPS must still be servable.
         REQUIRE_NOTHROW(dai::node::DepthTestAccess::selectBackend(resolution, fps / 2.f, supported, filter, true, anyNeuralSize));
         if(pinned->first == Depth::Algorithm::NEURAL) {

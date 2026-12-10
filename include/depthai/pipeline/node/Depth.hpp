@@ -2,7 +2,6 @@
 
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -275,7 +274,6 @@ class Depth : public DeviceNodeGroup {
     void requireNotBuilt(const char* method) const;
 
     static StereoPair selectStereoPair(const std::vector<StereoPair>& pairs, const std::optional<StereoPair>& requested);
-    static void validateProcessingResolution(Algorithm algorithm, std::optional<std::pair<uint32_t, uint32_t>> resolution);
 
     static std::optional<float> profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution);
 

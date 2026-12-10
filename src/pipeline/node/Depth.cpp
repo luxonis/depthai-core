@@ -19,23 +19,6 @@
 
 namespace dai {
 
-namespace detail {
-
-std::optional<Version> parseDeviceOSVersion(std::string version) {
-    if(version.size() > 1 && version.front() == 'r') {
-        const auto separator = version.find('-');
-        if(separator == std::string::npos || separator == 1 || version.find_first_not_of("0123456789", 1) != separator) return std::nullopt;
-        version = version.substr(separator + 1);
-    }
-    try {
-        return Version(version);
-    } catch(const std::invalid_argument&) {
-        return std::nullopt;
-    }
-}
-
-}  // namespace detail
-
 namespace node {
 
 namespace {
@@ -379,25 +362,24 @@ std::optional<std::pair<uint32_t, uint32_t>> sizeFromFixedSensorModes(const std:
     return std::make_pair(std::min(left->getMaxWidth(), right->getMaxWidth()), std::min(left->getMaxHeight(), right->getMaxHeight()));
 }
 
-std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::shared_ptr<Device>& device,
-                                                                    const StereoPair& pair,
-                                                                    bool useDefaultFullResolution) {
+std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::shared_ptr<Device>& device, const StereoPair& pair) {
     const auto features = device->getConnectedCameraFeatures();
-    std::vector<std::pair<uint32_t, uint32_t>> sizes;
-    for(const auto socket : {pair.left, pair.right}) {
-        const auto feature =
-            std::find_if(features.begin(), features.end(), [&](const CameraFeatures& f) { return f.socket == socket && f.width > 0 && f.height > 0; });
-        if(feature == features.end()) continue;
-        if(!useDefaultFullResolution) {
-            sizes.emplace_back(static_cast<uint32_t>(feature->width), static_cast<uint32_t>(feature->height));
-        } else if(const auto size = utility::findDefaultFullResolutionSize(*feature)) {
-            sizes.push_back(*size);
-        } else {
-            return std::nullopt;
+    const bool isRvc4 = device->getPlatform() == Platform::RVC4;
+    auto findSocket = [&](CameraBoardSocket socket) -> std::optional<std::pair<uint32_t, uint32_t>> {
+        for(const auto& f : features) {
+            if(f.socket == socket && f.width > 0 && f.height > 0) {
+                if(isRvc4) return utility::findDefaultFullResolutionSize(f);  // the mode Camera wires by default
+                return std::make_pair(static_cast<uint32_t>(f.width), static_cast<uint32_t>(f.height));
+            }
         }
-    }
-    if(sizes.empty()) return std::nullopt;
-    return std::make_pair(std::min(sizes.front().first, sizes.back().first), std::min(sizes.front().second, sizes.back().second));
+        return std::nullopt;
+    };
+    const auto leftSize = findSocket(pair.left);
+    const auto rightSize = findSocket(pair.right);
+    if(!leftSize && !rightSize) return std::nullopt;
+    if(leftSize && !rightSize) return leftSize;
+    if(rightSize && !leftSize) return rightSize;
+    return std::make_pair(std::min(leftSize->first, rightSize->first), std::min(leftSize->second, rightSize->second));
 }
 
 StereoPair requireFirstStereoPair(const std::shared_ptr<Device>& device) {
@@ -450,7 +432,7 @@ WiringInputs gatherWiringInputs(const std::shared_ptr<Device>& device,
         inputs.resolution = ignoreOtherOutputs ? sizeFromFixedSensorModes(left, right) : sizeFromExistingCameras(left, right);
     }
     if(!inputs.resolution) {
-        inputs.resolution = sizeFromDeviceFeatures(device, pair, isRvc4);
+        inputs.resolution = sizeFromDeviceFeatures(device, pair);
     }
     return inputs;
 }
@@ -474,8 +456,7 @@ std::optional<StereoDepth::PresetMode> pickFastestStereoPreset(std::optional<std
     return std::nullopt;
 }
 
-StereoDepth::PresetMode resolveStereoPreset(float targetFps, std::optional<std::pair<uint32_t, uint32_t>> resolution, bool fpsPinned = false) {
-    const float requiredFps = fpsPinned ? targetFps : targetFps * SELECTION_FPS_SAFETY_MARGIN;
+StereoDepth::PresetMode resolveStereoPreset(float requiredFps, std::optional<std::pair<uint32_t, uint32_t>> resolution) {
     if(const auto preset = pickStereoPreset(requiredFps, resolution)) {
         return *preset;
     }
@@ -659,7 +640,7 @@ Depth::Algorithm Depth::getDefaultAlgorithm(const std::shared_ptr<Device>& devic
     const auto supported = supportedAlgorithmsFor(device, models);
     std::optional<std::pair<uint32_t, uint32_t>> resolution;
     if(!supportsAlgorithm(supported, Algorithm::TOF) || (isRvc4 && supportsAlgorithm(supported, Algorithm::STEREO))) {
-        resolution = sizeFromDeviceFeatures(device, requireFirstStereoPair(device), isRvc4);
+        resolution = sizeFromDeviceFeatures(device, requireFirstStereoPair(device));
     }
     return selectBackend(platform, resolution, DEFAULT_TARGET_FPS, supported, models, false).algorithm;
 }
@@ -670,40 +651,14 @@ bool Depth::exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height) {
 }
 
 std::optional<float> Depth::profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution) {
-    auto profileConfig = config;
-    if(const auto* preset = std::get_if<StereoDepth::PresetMode>(&config)) {
-        switch(*preset) {
-            case StereoDepth::PresetMode::FACE:
-            case StereoDepth::PresetMode::HIGH_DETAIL:
-            case StereoDepth::PresetMode::ROBOTICS:
-            case StereoDepth::PresetMode::ACCURACY:
-                profileConfig = StereoDepth::PresetMode::FAST_ACCURACY;
-                break;
-            case StereoDepth::PresetMode::DEFAULT:
-            case StereoDepth::PresetMode::DENSITY:
-                profileConfig = StereoDepth::PresetMode::FAST_DENSITY;
-                break;
-            case StereoDepth::PresetMode::FAST_ACCURACY:
-            case StereoDepth::PresetMode::FAST_DENSITY:
-                break;
-        }
-    }
     std::optional<float> limit;
     for(const auto& profile : BACKEND_PROFILES) {
         if(profile.algorithm != algorithm) continue;
-        if(!std::holds_alternative<std::monostate>(profileConfig) && profile.config != profileConfig) continue;
+        if(algorithm != Algorithm::STEREO && !std::holds_alternative<std::monostate>(config) && profile.config != config)
+            continue;  // RVC4 maps every preset to profiled settings
         limit = std::max(limit.value_or(0.f), resolutionFits(profile, resolution) ? profile.maxFps : 0.f);
     }
     return limit;
-}
-
-void Depth::validateProcessingResolution(Algorithm algorithm, std::optional<std::pair<uint32_t, uint32_t>> resolution) {
-    DAI_CHECK_V(resolution || algorithm == Algorithm::NEURAL || algorithm == Algorithm::TOF || algorithm == Algorithm::TOF_STEREO_FUSION,
-                "Depth: no valid full resolution configuration found for the stereo cameras; specify a processing size.");
-    DAI_CHECK_V(!resolution || (resolution->first > 0 && resolution->second > 0), "Depth: processing width and height must be positive.");
-    if(algorithm == Algorithm::STEREO && resolution) {
-        validateStereoDepthResolution(resolution->first, resolution->second);
-    }
 }
 
 Depth::Selection Depth::selectBackend(Platform platform,
@@ -717,7 +672,7 @@ Depth::Selection Depth::selectBackend(Platform platform,
         return {Algorithm::TOF, std::monostate{}};
     }
     if(platform != Platform::RVC4) {
-        return {Algorithm::STEREO, resolveStereoPreset(targetFps, resolution)};
+        return {Algorithm::STEREO, resolveStereoPreset(targetFps * SELECTION_FPS_SAFETY_MARGIN, resolution)};
     }
 
     targetFps = targetFpsWithDefault(targetFps);
@@ -792,7 +747,7 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
                 if(inputs.resolution) {
                     validateStereoDepthResolution(inputs.resolution->first, inputs.resolution->second);
                 }
-                config = resolveStereoPreset(inputs.targetFps, inputs.resolution);
+                config = resolveStereoPreset(inputs.targetFps * SELECTION_FPS_SAFETY_MARGIN, inputs.resolution);
             }
             resolved_ = {chosen, config};
         } else if(resolved_.algorithm == Algorithm::STEREO && sizeOverride_) {
@@ -811,41 +766,15 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
 
     if(!configOverride_ && algorithmOverride_ == Algorithm::AUTO) {
         resolved_ = selectBackend(platform, resolution, targetFps, supported, supportedModels, fpsPinned, allowAnyNeuralSize);
+    } else if(!configOverride_ && algorithmOverride_ == Algorithm::NEURAL && fpsPinned) {
+        resolved_ = selectBackend(platform, resolution, targetFps, {Algorithm::NEURAL}, supportedModels, true, allowAnyNeuralSize);
     } else if(!configOverride_) {
+        const float requiredFps = fpsPinned ? targetFps : targetFps * SELECTION_FPS_SAFETY_MARGIN;
         resolved_ = {algorithmOverride_, std::monostate{}};
-        if(resolved_.algorithm == Algorithm::STEREO && resolution) {
-            validateStereoDepthResolution(resolution->first, resolution->second);
-        }
-        if(resolution
-           && (resolved_.algorithm == Algorithm::STEREO || resolved_.algorithm == Algorithm::NEURAL_ASSISTED_STEREO
-               || resolved_.algorithm == Algorithm::GPU_STEREO)) {
-            const auto [maxW, maxH] = maxResolutionForAlgorithm(resolved_.algorithm);
-            DAI_CHECK_V(anyProfileFits(resolved_.algorithm, *resolution),
-                        "Depth: resolution exceeds the maximum supported by the requested algorithm (largest profile: {}x{}).",
-                        maxW,
-                        maxH);
-        }
-
-        switch(resolved_.algorithm) {
-            case Algorithm::NEURAL: {
-                const float requiredFps = fpsPinned ? targetFps : targetFps * SELECTION_FPS_SAFETY_MARGIN;
-                auto model = pickNeuralModel(requiredFps, resolution, supportedModels);
-                if(!model && allowAnyNeuralSize) {
-                    model = pickNeuralModel(requiredFps, std::nullopt, supportedModels);
-                }
-                DAI_CHECK_V(model || !fpsPinned, "Depth: no supported NeuralDepth model can serve the requested {} FPS.", targetFps);
-                resolved_.config = model.value_or(DEFAULT_NEURAL_DEPTH_MODEL);
-                break;
-            }
-            case Algorithm::STEREO:
-                resolved_.config = resolveStereoPreset(targetFps, resolution, fpsPinned);
-                break;
-            case Algorithm::NEURAL_ASSISTED_STEREO:
-            case Algorithm::GPU_STEREO:
-            case Algorithm::TOF:
-            case Algorithm::TOF_STEREO_FUSION:
-            case Algorithm::AUTO:
-                break;
+        if(algorithmOverride_ == Algorithm::NEURAL) {
+            resolved_.config = pickNeuralModel(requiredFps, resolution, supportedModels).value_or(DEFAULT_NEURAL_DEPTH_MODEL);
+        } else if(algorithmOverride_ == Algorithm::STEREO) {
+            resolved_.config = resolveStereoPreset(requiredFps, resolution);
         }
     }
 
@@ -854,7 +783,22 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
         const auto inputSize = NeuralDepth::getInputSize(neuralModelFromConfig(resolved_.config));
         processingResolution = std::make_pair(static_cast<uint32_t>(inputSize.first), static_cast<uint32_t>(inputSize.second));
     }
-    validateProcessingResolution(resolved_.algorithm, processingResolution);
+    DAI_CHECK_V(processingResolution || resolved_.algorithm == Algorithm::TOF_STEREO_FUSION,
+                "Depth: no valid full resolution configuration found for the stereo cameras; specify a processing size.");
+    if(processingResolution) {
+        const auto [width, height] = *processingResolution;
+        DAI_CHECK_V(width > 0 && height > 0, "Depth: processing width and height must be positive.");
+        if(resolved_.algorithm == Algorithm::STEREO) validateStereoDepthResolution(width, height);
+        if(!configOverride_ && algorithmOverride_ != Algorithm::AUTO
+           && (resolved_.algorithm == Algorithm::STEREO || resolved_.algorithm == Algorithm::NEURAL_ASSISTED_STEREO
+               || resolved_.algorithm == Algorithm::GPU_STEREO)) {
+            const auto [maxW, maxH] = maxResolutionForAlgorithm(resolved_.algorithm);
+            DAI_CHECK_V(anyProfileFits(resolved_.algorithm, *processingResolution),
+                        "Depth: resolution exceeds the maximum supported by the requested algorithm (largest profile: {}x{}).",
+                        maxW,
+                        maxH);
+        }
+    }
     if(fpsPinned && resolved_.algorithm != Algorithm::TOF_STEREO_FUSION) {
         for(const auto& camera : {left, right}) {
             if(camera) {
@@ -967,7 +911,7 @@ void Depth::buildInternal() {
     if(active == Algorithm::NEURAL) {
         std::optional<Version> osVersion;
         try {
-            osVersion = detail::parseDeviceOSVersion(device->getOSVersion());
+            osVersion = Version(device->getOSVersion());
         } catch(const std::exception& ex) {
             pimpl->logger->debug("Depth: Could not read device OS version: {}", ex.what());
         }
