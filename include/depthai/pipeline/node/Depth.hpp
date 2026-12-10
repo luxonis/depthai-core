@@ -288,8 +288,7 @@ class Depth : public DeviceNodeGroup {
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
                                      const std::optional<float>& fps);
 
-    /// Camera frame size NAS needs for @p model: at least the model input size, width aligned to the StereoDepth (EVA) requirement.
-    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested, DeviceModelZoo model);
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested, DeviceModelZoo model);  // >= model input, width % 128 == 0
 
     void wireAlignment(Algorithm active, const std::shared_ptr<Device>& device);
 

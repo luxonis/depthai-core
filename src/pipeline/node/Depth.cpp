@@ -21,8 +21,7 @@ namespace {
 constexpr DeviceModelZoo DEFAULT_NEURAL_DEPTH_MODEL = DeviceModelZoo::NEURAL_DEPTH_MEDIUM;
 constexpr DeviceModelZoo DEFAULT_NAS_NEURAL_MODEL = DeviceModelZoo::NEURAL_DEPTH_NANO;
 constexpr bool DEFAULT_NAS_RECTIFY = true;
-// NAS runs StereoDepth on the camera frames; the EVA pyramid stage asserts (PYR: eStatus == EVA_SUCCESS) unless the width is a multiple of 128.
-constexpr uint32_t NAS_STEREO_WIDTH_ALIGNMENT = 128;
+constexpr uint32_t NAS_STEREO_WIDTH_ALIGNMENT = 128;  // NAS StereoDepth EVA pyramid asserts (PYR: eStatus == EVA_SUCCESS) on other widths
 constexpr float DEFAULT_TARGET_FPS = 30.f;
 constexpr float SELECTION_FPS_SAFETY_MARGIN = 0.9f;
 constexpr float NEURAL_TENSOR_COVER_SCALE = 1.4142135f;
@@ -78,12 +77,11 @@ bool isModelSupportedByDevice(DeviceModelZoo model, const std::vector<DeviceMode
     return std::find(supportedModels.begin(), supportedModels.end(), model) != supportedModels.end();
 }
 
-// True when the model is one of the NeuralDepth models the Depth node knows how to drive.
-bool isNeuralDepthModel(DeviceModelZoo model) {
-    return std::any_of(BACKEND_PROFILES.begin(), BACKEND_PROFILES.end(), [model](const BackendProfile& profile) {
-        const auto* m = std::get_if<DeviceModelZoo>(&profile.config);
-        return profile.algorithm == Depth::Algorithm::NEURAL && m != nullptr && *m == model;
+std::optional<float> neuralModelMaxFps(DeviceModelZoo model) {
+    const auto* const it = std::find_if(BACKEND_PROFILES.begin(), BACKEND_PROFILES.end(), [model](const BackendProfile& profile) {
+        return profile.algorithm == Depth::Algorithm::NEURAL && profile.config == Depth::Config{model};
     });
+    return it == BACKEND_PROFILES.end() ? std::nullopt : std::make_optional(it->maxFps);
 }
 
 bool supportsAlgorithm(const std::vector<Depth::Algorithm>& supported, Depth::Algorithm algorithm) {
@@ -193,7 +191,7 @@ void validateExplicitConfig(Depth::Algorithm algorithm,
         case Depth::Algorithm::NEURAL_ASSISTED_STEREO:
             if(const auto* model = std::get_if<DeviceModelZoo>(&config)) {
                 DAI_CHECK_V(isModelSupportedByDevice(*model, supportedModels), "Depth selected NAS neural model is not available on this device.");
-                DAI_CHECK_V(isNeuralDepthModel(*model), "Depth selected NAS model is not a NeuralDepth model.");
+                DAI_CHECK_V(neuralModelMaxFps(*model).has_value(), "Depth selected NAS model is not a NeuralDepth model.");
             } else {
                 DAI_CHECK_V(std::holds_alternative<std::monostate>(config), "Depth config for NAS must be a DeviceModelZoo NeuralDepth model or empty.");
             }
@@ -777,13 +775,11 @@ void Depth::resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipel
 }
 
 std::pair<uint32_t, uint32_t> Depth::nasCameraSize(std::pair<uint32_t, uint32_t> requested, DeviceModelZoo model) {
-    // NeuralDepth inside NAS outputs a disparity at the model size; the camera frames must not be smaller than that.
     const auto [modelWidth, modelHeight] = NeuralDepth::getInputSize(model);
     uint32_t width = std::max(requested.first, static_cast<uint32_t>(modelWidth));
     uint32_t height = std::max(requested.second, static_cast<uint32_t>(modelHeight));
     if(width % NAS_STEREO_WIDTH_ALIGNMENT != 0) {
         const uint32_t alignedWidth = (width + NAS_STEREO_WIDTH_ALIGNMENT - 1) / NAS_STEREO_WIDTH_ALIGNMENT * NAS_STEREO_WIDTH_ALIGNMENT;
-        // Keep the aspect ratio, round the height up to an even number.
         height = (static_cast<uint32_t>((static_cast<uint64_t>(height) * alignedWidth + width - 1) / width) + 1) / 2 * 2;
         width = alignedWidth;
     }
@@ -809,10 +805,6 @@ Depth::StereoWiring Depth::ensureStereoOutputs(Pipeline& pipeline,
         if(const auto existingSize = sizeFromExistingCameras(left, right)) {
             outputSize = existingSize;
         }
-    }
-    // Apply NAS requirements after inheriting any pre-existing camera size.
-    if(outputSize && resolved_.algorithm == Algorithm::NEURAL_ASSISTED_STEREO) {
-        outputSize = nasCameraSize(*outputSize, neuralModelFromConfig(resolved_.config, DEFAULT_NAS_NEURAL_MODEL));
     }
     const std::optional<float>& outputFps = fps;
 
@@ -929,7 +921,43 @@ void Depth::buildInternal() {
             nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);
             add(nasBackend_);
             const auto nasModel = neuralModelFromConfig(resolved_.config, DEFAULT_NAS_NEURAL_MODEL);
-            const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, sizeOverride_, stereoOutputFps_);
+            const float maxFps = *neuralModelMaxFps(nasModel);
+            const auto [left, right] = findCamerasForPair(pipeline, *stereoPair, device);
+            const auto inputs = gatherWiringInputs(device, *stereoPair, left, right, stereoOutputFps_, sizeOverride_);
+            if(stereoOutputFps_ && *stereoOutputFps_ > 0.f) {
+                DAI_CHECK_V(*stereoOutputFps_ <= maxFps,
+                            "Depth: NAS with model {} runs at most {} FPS (requested {} FPS).",
+                            deviceModelZooName(nasModel),
+                            maxFps,
+                            *stereoOutputFps_);
+            } else if(inputs.targetFps > maxFps) {  // a slower model stops NAS without an error
+                pimpl->logger->warn(
+                    "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
+                wiredFps = maxFps;
+            }
+            auto size = inputs.resolution;
+            if(size) {
+                const auto requested = *size;
+                size = nasCameraSize(requested, nasModel);
+                const auto [maxW, maxH] = maxResolutionForAlgorithm(Algorithm::NEURAL_ASSISTED_STEREO);
+                DAI_CHECK_V(anyProfileFits(Algorithm::NEURAL_ASSISTED_STEREO, requested) && anyProfileFits(Algorithm::NEURAL_ASSISTED_STEREO, *size),
+                            "Depth: NAS camera size {}x{} (requested {}x{}) exceeds the NAS maximum {}x{}.",
+                            size->first,
+                            size->second,
+                            requested.first,
+                            requested.second,
+                            maxW,
+                            maxH);
+                if(*size != requested) {
+                    pimpl->logger->warn("Depth: NAS camera size raised from {}x{} to {}x{} (at least the model input size, width a multiple of {}).",
+                                        requested.first,
+                                        requested.second,
+                                        size->first,
+                                        size->second,
+                                        NAS_STEREO_WIDTH_ALIGNMENT);
+                }
+            }
+            const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, size, wiredFps);
             nasBackend_->build(*stereo.left, *stereo.right, nasModel, DEFAULT_NAS_RECTIFY);
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
             depthOut_ = &(*nasBackend_->stereoDepth).depth;
