@@ -131,7 +131,7 @@ static XLinkPlatform_t getDefaultPlatform() {
     } else if(protocolStr == "rvc4") {
         defaultPlatform = X_LINK_RVC4;
     } else {
-        spdlog::warn("Unsupported platform specified");
+        logger::warn("Unsupported platform specified");
     }
 
     return defaultPlatform;
