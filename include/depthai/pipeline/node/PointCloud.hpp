@@ -39,6 +39,10 @@ class logger;
 namespace dai {
 namespace node {
 
+namespace fusion {
+struct View;
+}  // namespace fusion
+
 /**
  * @brief PointCloud node. Computes point cloud from depth frames.
  *
@@ -63,6 +67,18 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
    public:
     constexpr static const char* NAME = "PointCloud";
     using Backend = dai::Backend;
+
+    /// How the clouds of several depth streams are combined.
+    enum class Fusion {
+        /// Concatenate the clouds of all streams (default).
+        NONE,
+        /**
+         * Cross-view consensus: drop points another stream sees through (flying pixels, outliers) or that lie on
+         * a depth discontinuity, and average the points that several streams measure on the same surface with
+         * inverse-variance weights. Host only.
+         */
+        CONSENSUS
+    };
 
     class Impl {
        public:
@@ -106,6 +122,8 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         void clearExtrinsics();
 
         bool usesGPU() const;
+
+        fusion::View fusionView() const;
 
         LengthUnit targetLengthUnit = LengthUnit::MILLIMETER;
 
@@ -394,6 +412,26 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
      */
     void setTargetCoordinateSystem(HousingCoordinateSystem housingCS, bool useSpecTranslation);
 
+    /**
+     * Select how the clouds of several depth streams are combined. With CONSENSUS the output is always
+     * unorganized. Host only.
+     * @param fusion Fusion mode
+     * @return This node for chaining
+     */
+    PointCloud& setFusion(Fusion fusion);
+
+    /** Get the fusion mode. */
+    Fusion getFusion() const;
+
+    /**
+     * Set the depth noise of a stream, used by CONSENSUS fusion to weight the streams and to decide when two
+     * streams measure the same surface. Default 0.01 (1 % of the depth) for every stream.
+     * @param name Name of the depth stream. An empty name refers to inputDepth.
+     * @param relativeSigma Depth standard deviation as a fraction of the depth
+     * @return This node for chaining
+     */
+    PointCloud& setDepthNoise(const std::string& name, float relativeSigma);
+
     bool runOnHost() const override;
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
@@ -448,6 +486,9 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
 
     template <typename PointT>  // Host: one thread per extra stream; device and GPU: sequential. Returns point count
     size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output);
+
+    Fusion fusionMode = Fusion::NONE;
+    std::map<std::string, float> depthNoise;
 
     bool runOnHostVar = true;
     bool coordinateSystemMismatchWarned = false;

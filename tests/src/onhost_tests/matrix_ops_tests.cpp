@@ -8,6 +8,16 @@
     #include <opencv2/imgproc.hpp>
 #endif
 
+TEST_CASE("Dot and cross product and normalization of 3-vectors") {
+    REQUIRE(dai::matrix::dot({1.0f, 2.0f, 3.0f}, {4.0f, -5.0f, 6.0f}) == 12.0f);
+    REQUIRE(dai::matrix::cross({1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}) == std::array<float, 3>{0.0f, 0.0f, 1.0f});
+    REQUIRE(dai::matrix::cross({0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}) == std::array<float, 3>{0.0f, 0.0f, -1.0f});
+    const auto unit = dai::matrix::normalize({3.0f, 0.0f, -4.0f});
+    REQUIRE(unit[0] == Catch::Approx(0.6f));
+    REQUIRE(unit[1] == 0.0f);
+    REQUIRE(unit[2] == Catch::Approx(-0.8f));
+}
+
 TEST_CASE("Rotation matrix validation accepts proper rotations") {
     REQUIRE_NOTHROW(dai::matrix::validateRotationMatrix3x3({{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}));
     REQUIRE_NOTHROW(dai::matrix::validateRotationMatrix3x3({{0.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}));
