@@ -133,6 +133,25 @@ ImageManipConfig& ImageManipConfig::setFrameType(ImgFrame::Type frameType) {
     return *this;
 }
 
+std::pair<uint32_t, uint32_t> ImageManipConfig::getOutputSize() const {
+    return {base.outputWidth, base.outputHeight};
+}
+ImageManipConfig::ResizeMode ImageManipConfig::getResizeMode() const {
+    return base.resizeMode;
+}
+bool ImageManipConfig::getOutputCenter() const {
+    return base.center;
+}
+Colormap ImageManipConfig::getColormap() const {
+    return base.colormap;
+}
+std::array<uint32_t, 3> ImageManipConfig::getBackgroundColor() const {
+    return {base.backgroundR, base.backgroundG, base.backgroundB};
+}
+ImgFrame::Type ImageManipConfig::getFrameType() const {
+    return outputFrameType;
+}
+
 ImageManipConfig& ImageManipConfig::setUndistort(bool undistort) {
     base.setUndistort(undistort);
     return *this;

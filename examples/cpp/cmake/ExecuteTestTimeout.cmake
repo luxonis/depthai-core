@@ -12,6 +12,12 @@ foreach(_arg RANGE ${CMAKE_ARGC})
     endif()
 endforeach()
 list(REMOVE_AT arguments 0)
+if(arguments)
+    list(GET arguments 0 first_argument)
+    if(first_argument STREQUAL "--")
+        list(REMOVE_AT arguments 0)
+    endif()
+endif()
 
 message(STATUS "arguments: ${arguments}")
 

@@ -2,10 +2,10 @@
 
 #include <cstdint>
 #include <opencv2/core.hpp>
-#include <opencv2/stitching/detail/exposure_compensate.hpp>
 #include <optional>
 #include <vector>
 
+#include "FixedBlender.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/node/Stitching.hpp"
 
@@ -49,7 +49,6 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
         cv::Mat map1;  // Fixed-point maps of roi from cv::convertMaps
         cv::Mat map2;
         cv::Mat mask;
-        cv::Mat seamMask;
         cv::Rect roi;
         cv::Size imageSize;
     };
@@ -60,8 +59,6 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
     };
 
     Stitching::VirtualCamera computeView(const std::vector<ImgTransformation>& transformations, const std::vector<SourcePose>& poses) const;
-
-    void prepareCompositing(const std::vector<cv::Mat>& warped);
 
     Config config;
 
@@ -74,7 +71,7 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
     cv::Vec3d planePoint;  // Reference frame, centimeters; the normal is a unit vector
     cv::Vec3d planeNormal;
     std::vector<Source> sources;
-    cv::Ptr<cv::detail::ExposureCompensator> compensator;
+    FixedBlender blender;
 };
 
 }  // namespace utilities

@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "depthai/config/config.hpp"
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
 

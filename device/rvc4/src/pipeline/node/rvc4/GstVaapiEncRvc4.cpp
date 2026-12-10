@@ -100,9 +100,16 @@ const char* GstVaapiEnc::get_encoder_name_by_video_prop(dai::VideoEncoderPropert
     }
 }
 
-GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) {
+GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) : inputPts(props.frameRate) {
     this->logger = logger;
     this->props = props;
+    if(!dai::gate::VideoEncoderPts::isValidFrameRate(props.frameRate)) {
+        logger->warn(
+            "VideoEncoder: the frame rate {} is not a positive number; frames without a device timestamp are timed at {} FPS. Set a positive frame "
+            "rate with setFrameRate().",
+            props.frameRate,
+            inputPts.getFrameRate());
+    }
 
     gst_init(0, NULL);
     const char* encoder_name = get_encoder_name_by_video_prop(props.profile);
@@ -172,7 +179,7 @@ void GstVaapiEnc::set_encoder_props(dai::VideoEncoderProperties props) {
             if(props.keyframeFrequency > 0) {
                 g_object_set(encoder, "idr-interval", static_cast<guint>(props.keyframeFrequency), NULL);
             }
-            g_object_set(encoder, "max-quant-i-frames", static_cast<guint>(30), NULL);  // RC over-quantizes keyframes; 30 matches the previously shipped value
+            g_object_set(encoder, "quant-i-frames", static_cast<guint>(30), NULL);
             if(props.bitrate) {
                 g_object_set(encoder, "target-bitrate", bitrate, NULL);
             }
@@ -347,15 +354,7 @@ std::tuple<bool, std::string> GstVaapiEnc::push_to_encoder(std::shared_ptr<dai::
             }
         }
 
-        GstClockTime frame_ts_ns = frame->getTimestampDevice().time_since_epoch().count();
-
-        if(vencFrameBaseNs == GST_CLOCK_TIME_NONE) {
-            vencFrameBaseNs = frame_ts_ns;
-        }
-
-        frame_ts_ns -= vencFrameBaseNs;
-
-        buffer->pts = frame_ts_ns;
+        buffer->pts = inputPts.next(*frame);
         buffer->dts = GST_CLOCK_TIME_NONE;
         buffer->offset_end = GST_CLOCK_TIME_NONE;
         buffer->offset = GST_CLOCK_TIME_NONE;

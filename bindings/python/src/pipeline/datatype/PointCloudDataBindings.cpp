@@ -86,7 +86,7 @@ void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
         .def(
             "isSparse",
             [](const PointCloudData& self) {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "isSparse() is deprecated, use isOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "isSparse() is deprecated, use isOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return !self.isOrganized();
             },

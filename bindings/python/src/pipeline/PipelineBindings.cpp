@@ -2,6 +2,9 @@
 
 #include <pybind11/attr.h>
 #include <pybind11/gil.h>
+#ifdef __GLIBCXX__
+    #include <cxxabi.h>
+#endif
 #include <pybind11/stl/filesystem.h>
 
 #include "DeviceBindings.hpp"
@@ -40,7 +43,10 @@
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 
+#include <algorithm>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
@@ -55,6 +61,51 @@ std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const
         }
     }
     return nullptr;
+}
+
+static std::mutex startedPipelinesMtx;
+static std::vector<std::weak_ptr<dai::PipelineImpl>> startedPipelines;
+
+static void trackStartedPipeline(dai::Pipeline& pipeline) {
+    std::shared_ptr<dai::PipelineImpl> impl = pipeline.impl()->shared_from_this();
+    std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+    const auto isStaleOrSame = [&](const std::weak_ptr<dai::PipelineImpl>& tracked) {
+        return tracked.expired() || (!tracked.owner_before(impl) && !impl.owner_before(tracked));
+    };
+    startedPipelines.erase(std::remove_if(startedPipelines.begin(), startedPipelines.end(), isStaleOrSame), startedPipelines.end());
+    startedPipelines.push_back(impl);
+}
+
+static void stopStartedPipelines() {
+    std::vector<std::weak_ptr<dai::PipelineImpl>> pipelines;
+    {
+        std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+        pipelines.swap(startedPipelines);
+    }
+    py::gil_scoped_release release;
+    for(const auto& tracked : pipelines) {
+        if(auto impl = tracked.lock()) {
+            dai::Pipeline pipeline(std::move(impl));
+            pipeline.stop();
+            pipeline.wait();
+        }
+    }
+}
+
+template <typename F>
+static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destructor is noexcept
+    PyThreadState* state = PyEval_SaveThread();
+    try {
+        f();
+#ifdef __GLIBCXX__
+    } catch(abi::__forced_unwind&) {  // A Python task in f() hit pthread_exit during finalization: taking the GIL again would exit twice
+        throw;
+#endif
+    } catch(...) {
+        PyEval_RestoreThread(state);
+        throw;
+    }
+    PyEval_RestoreThread(state);  // During finalization, CPython < 3.14 pthread_exits here; pybind11 rethrows the forced unwind
 }
 
 static std::string pyQualifiedTypeName(py::handle type) {
@@ -123,7 +174,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("FAILED", DeviceState::FAILED);
     py::class_<NodesStateApi> nodesStateApi(m, "NodesStateApi", DOC(dai, NodesStateApi));
     py::class_<NodeStateApi> nodeStateApi(m, "NodeStateApi", DOC(dai, NodeStateApi));
-    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2));
+    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2), py::release_gil_before_calling_cpp_dtor());
+    py::module_::import("atexit").attr("register")(py::cpp_function(&stopStartedPipelines));
     py::enum_<Pipeline::AutoCalibrationMode> pipelineAutoCalibrationMode(pipeline, "AutoCalibrationMode");
 
     Callstack* callstack = (Callstack*)pCallstack;
@@ -270,15 +322,10 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("isPipelineDebuggingEnabled", &dai::Pipeline::isPipelineDebuggingEnabled, DOC(dai, Pipeline, isPipelineDebuggingEnabled))
         .def("getPipelineStateOut", &dai::Pipeline::getPipelineStateOut, DOC(dai, Pipeline, getPipelineStateOut))
         .def("getPipelineStateRequest", &dai::Pipeline::getPipelineStateRequest, DOC(dai, Pipeline, getPipelineStateRequest))
-        .def("__enter__",
-             [](Pipeline& p) -> Pipeline& {
-                 setImplicitPipeline(&p);
-                 return p;
-             })
+        .def("__enter__", [](Pipeline& p) -> Pipeline& { return p; })
         .def("__exit__",
              [](Pipeline& d, py::object type, py::object value, py::object traceback) {
                  py::gil_scoped_release release;
-                 delImplicitPipeline();
                  d.stop();
                  d.wait();
              })
@@ -481,26 +528,23 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 py::object colorCameraClass = py::module::import("depthai").attr("node").attr("ColorCamera");
                 py::object monoCameraClass = py::module::import("depthai").attr("node").attr("MonoCamera");
                 if(class_.is(colorCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
                 }
 
                 if(class_.is(monoCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
                 }
                 if(isSubclass && !isFromBindings) {
                     setImplicitPipeline(&p);
-                    setCreatingNodeFromPipelineCreate();
                     std::shared_ptr<Node> hostNode;
                     try {
                         auto nodeObject = class_(*args, **kwargs);
                         nodeObject.attr("_setPythonNodeName")(class_.attr("__name__").cast<std::string>());
                         hostNode = py::cast<std::shared_ptr<node::ThreadedHostNode>>(nodeObject);
                     } catch(...) {
-                        delCreatingNodeFromPipelineCreate();
                         delImplicitPipeline();
                         throw;
                     }
-                    delCreatingNodeFromPipelineCreate();
                     delImplicitPipeline();
                     auto allNodes = p.getAllNodes();
                     auto found = false;
@@ -523,25 +567,23 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 return node;
             },
             py::keep_alive<1, 0>())
-        .def("start", &Pipeline::start)
-        .def("wait",
+        .def("start",
              [](Pipeline& p) {
-                 py::gil_scoped_release release;
-                 p.wait();
+                 trackStartedPipeline(p);
+                 p.start();
              })
+        .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
+                 trackStartedPipeline(p);
                  {
                      py::gil_scoped_release release;
                      p.start();
                  }
-                 constexpr double timeoutSeconds = 0.1;
+                 static constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
-                     {
-                         py::gil_scoped_release release;
-                         p.processTasks(false, timeoutSeconds);
-                     }
+                     callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
                  p.stop();

@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <opencv2/opencv.hpp>
+#include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -247,8 +248,8 @@ TEST_CASE("Two Queue from one camera") {
 
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    auto cameraOutGate = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
-    auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOutGate = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOut = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
 
@@ -278,15 +279,9 @@ TEST_CASE("Two Queue from one camera") {
             break;
         }
 
-        auto msgFromGate = cameraGateQueue->tryGet<dai::ImgFrame>();
-        auto msgFromCamera = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(msgFromGate) {
-            msgsFromGateCount += 1;
-        }
-        if(msgFromCamera) {
-            msgsFromCameraCount += 1;
-        }
+        msgsFromGateCount += static_cast<int>(cameraGateQueue->tryGetAll<dai::ImgFrame>().size());
+        msgsFromCameraCount += static_cast<int>(cameraQueue->tryGetAll<dai::ImgFrame>().size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     CHECK(msgsFromGateCount == 0);
@@ -300,8 +295,8 @@ TEST_CASE("FPS regulation") {
 
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    auto cameraOutGate = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
-    auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOutGate = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOut = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
 
@@ -332,15 +327,9 @@ TEST_CASE("FPS regulation") {
             break;
         }
 
-        auto msgFromGate = cameraGateQueue->tryGet<dai::ImgFrame>();
-        auto msgFromCamera = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(msgFromGate) {
-            msgsFromGateCount += 1;
-        }
-        if(msgFromCamera) {
-            msgsFromCameraCount += 1;
-        }
+        msgsFromGateCount += static_cast<int>(cameraGateQueue->tryGetAll<dai::ImgFrame>().size());
+        msgsFromCameraCount += static_cast<int>(cameraQueue->tryGetAll<dai::ImgFrame>().size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     CHECK(msgsFromGateCount > 30);

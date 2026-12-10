@@ -71,8 +71,7 @@ void ImageManip::run() {
             if(manip.undistortEnabled()) {
                 dstFrame.transformation.setDistortionCoefficients({});
             }
-            auto srcCrops = manip.getSrcCrops();
-            dstFrame.transformation.addSrcCrops(srcCrops);
+            dstFrame.transformation.addSrcCrops(manip.getSrcCrops(srcFrame.transformation));
             dstFrame.transformation.addTransformation(manip.getMatrix());
             dstFrame.transformation.setSize(dstSpecs.width, dstSpecs.height);
         });
