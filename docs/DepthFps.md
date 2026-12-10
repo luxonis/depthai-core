@@ -35,7 +35,9 @@ the same FPS limits. Existing resolution/model filters and the 10% selection
 tolerance apply when matching profiles.
 
 Explicit NEURAL selection without a model override falls back to
-`NEURAL_DEPTH_MEDIUM` when no neural profile matches the requested FPS and resolution.
+`NEURAL_DEPTH_LARGE` (768x480) when no available neural profile matches the requested
+FPS and resolution. For example, a 100 FPS request exceeds every neural profile's
+FPS limit, so explicit NEURAL selection uses this fallback.
 This fallback does not recheck the FPS limits, resolution or supported-model filter,
 so it is an exception to the matching criteria above.
 
