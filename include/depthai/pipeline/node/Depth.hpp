@@ -97,14 +97,16 @@ class Depth : public DeviceNodeGroup {
     /**
      * Set algorithm and optional FPS before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when the backend profile or a fixed camera FPS cannot serve it (StereoDepth only warns). Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
+     * StereoDepth backend only warns. Runtime throughput may vary.
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps = std::nullopt);
 
     /**
      * Set algorithm, optional FPS, and preferred internal processing size before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when the backend profile or a fixed camera FPS cannot serve it (StereoDepth only warns). Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
+     * StereoDepth backend only warns. Runtime throughput may vary.
      * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps, std::optional<std::pair<uint32_t, uint32_t>> size);
@@ -113,7 +115,8 @@ class Depth : public DeviceNodeGroup {
      * Set algorithm and config before wiring. algorithm must not be AUTO.
      * @param algorithm Backend to use
      * @param config Algorithm-specific configuration
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when the backend profile or a fixed camera FPS cannot serve it (StereoDepth only warns). Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
+     * StereoDepth backend only warns. Runtime throughput may vary.
      * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm,
@@ -274,7 +277,6 @@ class Depth : public DeviceNodeGroup {
     static StereoPair selectStereoPair(const std::vector<StereoPair>& pairs, const std::optional<StereoPair>& requested);
     static void validateProcessingResolution(Algorithm algorithm, std::optional<std::pair<uint32_t, uint32_t>> resolution);
 
-    /// Highest profiled FPS of the config at the processing size: 0 if no profile covers the size, nullopt if the config has no profile.
     static std::optional<float> profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution);
 
     static bool exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height);
@@ -284,7 +286,7 @@ class Depth : public DeviceNodeGroup {
                                    float targetFps,
                                    const std::vector<Algorithm>& supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
-                                   bool requireFpsAndResolutionMatch = false,
+                                   bool fpsPinned = false,
                                    bool allowAnyNeuralSize = false);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);

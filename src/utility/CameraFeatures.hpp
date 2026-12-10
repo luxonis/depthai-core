@@ -8,13 +8,10 @@
 
 namespace dai::utility {
 
-// Match Camera::requestFullResolutionOutput(..., useHighestResolution=false).
 inline std::optional<std::pair<uint32_t, uint32_t>> findDefaultFullResolutionSize(const CameraFeatures& cameraFeatures) {
     int32_t maxWidth = 0;
     int32_t maxHeight = 0;
-    // Loop over all the configs and find the highest resolution that is not higher than 5000x4000
     for(const auto& config : cameraFeatures.configs) {
-        // Only consider the full FOV configurations
         auto denormalizedFov = config.fov.denormalize(cameraFeatures.width, cameraFeatures.height);
         if((static_cast<int>(denormalizedFov.width) != cameraFeatures.width) || (static_cast<int>(denormalizedFov.height) != cameraFeatures.height)
            || denormalizedFov.x != 0 || denormalizedFov.y != 0) {

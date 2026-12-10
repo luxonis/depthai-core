@@ -1360,8 +1360,7 @@ TEST_CASE("Depth: explicit stereo FPS above the stereo profile only warns", "[De
     (void)requireFirstStereoPairForTest(device);
     std::shared_ptr<node::Depth> depth;
     SECTION("DEFAULT preset shares FAST_DENSITY's 30 FPS settings") {
-        depth = pipeline.create<node::Depth>()->build(
-            node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::DEFAULT, 30.f, std::make_pair(640u, 400u));
+        depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::DEFAULT, 30.f, std::make_pair(640u, 400u));
     }
     SECTION("60 FPS is above every StereoDepth row") {
         depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, 60.f, std::make_pair(640u, 400u));
