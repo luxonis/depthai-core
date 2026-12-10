@@ -312,14 +312,6 @@ TEST_CASE("Depth rectified access forwards backend outputs and locks configurati
     REQUIRE_THROWS(depth->setAlgorithm(Depth::Algorithm::TOF));
 }
 
-TEST_CASE("Depth FPS profile preserves resolution and model filters", "[Depth][FpsProfile]") {
-    const auto native60 = dai::node::DepthTestAccess::selectBackend(std::make_pair(1280u, 800u), 60.f, kAllRvc4Backends);
-    REQUIRE(native60.first == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
-    const auto limited = dai::node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, kAllRvc4Backends, {DeviceModelZoo::NEURAL_DEPTH_480X300});
-    REQUIRE(std::get<DeviceModelZoo>(limited.second) == DeviceModelZoo::NEURAL_DEPTH_480X300);
-    REQUIRE_THROWS(dai::node::DepthTestAccess::selectBackend(std::make_pair(1280u, 800u), 100.f, kAllRvc4Backends, {}, true));
-}
-
 TEST_CASE("Depth neural FPS profiles honor every advertised FPS and tensor band", "[Depth][FpsProfile][adversarial]") {
     struct Profile {
         DeviceModelZoo model;

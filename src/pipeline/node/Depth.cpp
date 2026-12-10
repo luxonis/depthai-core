@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
-#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -18,7 +17,6 @@
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
-
 namespace node {
 
 namespace {
@@ -466,46 +464,6 @@ StereoDepth::PresetMode resolveStereoPreset(float requiredFps, std::optional<std
     return StereoDepth::PresetMode::FAST_ACCURACY;
 }
 
-std::vector<DeviceModelZoo> fetchSupportedModels(const std::shared_ptr<Device>& device) {
-    return device->getPlatform() == Platform::RVC4 ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
-}
-
-std::vector<Depth::Algorithm> supportedAlgorithmsFor(const std::shared_ptr<Device>& device, const std::vector<DeviceModelZoo>& supportedModels) {
-    const bool hasStereoPair = !device->getStereoPairs().empty();
-    const bool hasTof = cameraFeaturesIncludeTof(device->getConnectedCameraFeatures());
-    const bool isRvc4 = device->getPlatform() == Platform::RVC4;
-    const bool hasNasModel = isModelSupportedByDevice(DEFAULT_NAS_NEURAL_MODEL, supportedModels);
-    const bool hasFusionModels = isModelSupportedByDevice(DeviceModelZoo::NEURAL_DEPTH_MEDIUM, supportedModels)
-                                 && isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_672X804, supportedModels);
-    const bool hasNeuralModel = std::any_of(BACKEND_PROFILES.begin(), BACKEND_PROFILES.end(), [&](const BackendProfile& profile) {
-        return profile.algorithm == Depth::Algorithm::NEURAL && isModelSupportedByDevice(std::get<DeviceModelZoo>(profile.config), supportedModels);
-    });
-
-    std::vector<Depth::Algorithm> supported;
-    if(hasStereoPair) {
-        supported.push_back(Depth::Algorithm::STEREO);
-    }
-    if(hasStereoPair && isRvc4 && device->isNeuralDepthSupported()) {
-        if(hasNeuralModel) {
-            supported.push_back(Depth::Algorithm::NEURAL);
-        }
-        if(hasNasModel) {
-            supported.push_back(Depth::Algorithm::NEURAL_ASSISTED_STEREO);
-        }
-    }
-    if(hasStereoPair && isRvc4 && device->isGpuStereoSupported()) {
-        supported.push_back(Depth::Algorithm::GPU_STEREO);
-    }
-    if(hasTof) {
-        supported.push_back(Depth::Algorithm::TOF);
-    }
-    if(isRvc4 && hasStereoPair && hasTof && hasFusionModels) {
-        supported.push_back(Depth::Algorithm::TOF_STEREO_FUSION);
-    }
-
-    return supported;
-}
-
 }  // namespace
 
 Depth::Depth() : DeviceNodeGroup(nullptr) {}
@@ -629,20 +587,58 @@ StereoPair Depth::selectStereoPair(const std::vector<StereoPair>& pairs, const s
 
 std::vector<Depth::Algorithm> Depth::getSupportedAlgorithms(const std::shared_ptr<Device>& device) {
     DAI_CHECK_V(device != nullptr, "Depth::getSupportedAlgorithms requires a device.");
-    return supportedAlgorithmsFor(device, fetchSupportedModels(device));
+    const bool hasStereoPair = !device->getStereoPairs().empty();
+    const bool hasTof = cameraFeaturesIncludeTof(device->getConnectedCameraFeatures());
+    const bool isRvc4 = device->getPlatform() == Platform::RVC4;
+    auto supportedModels = isRvc4 && hasStereoPair ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
+    const bool hasNasModel = isModelSupportedByDevice(DEFAULT_NAS_NEURAL_MODEL, supportedModels);
+    const bool hasFusionModels = isModelSupportedByDevice(DeviceModelZoo::NEURAL_DEPTH_MEDIUM, supportedModels)
+                                 && isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_672X804, supportedModels);
+    supportedModels.erase(std::remove_if(supportedModels.begin(),  // Must run after the composite-backend checks above: keeps only NeuralDepth models
+                                         supportedModels.end(),
+                                         [](DeviceModelZoo model) {
+                                             return !findBackendProfile([model](const BackendProfile& profile) {
+                                                 return profile.algorithm == Algorithm::NEURAL && std::get<DeviceModelZoo>(profile.config) == model;
+                                             });
+                                         }),
+                          supportedModels.end());
+
+    std::vector<Algorithm> supported;
+    if(hasStereoPair) {
+        supported.push_back(Algorithm::STEREO);
+    }
+    if(hasStereoPair && isRvc4 && device->isNeuralDepthSupported()) {
+        if(!supportedModels.empty()) {
+            supported.push_back(Algorithm::NEURAL);
+        }
+        if(hasNasModel) {
+            supported.push_back(Algorithm::NEURAL_ASSISTED_STEREO);
+        }
+    }
+    if(hasStereoPair && isRvc4 && device->isGpuStereoSupported()) {
+        supported.push_back(Algorithm::GPU_STEREO);
+    }
+    if(hasTof) {
+        supported.push_back(Algorithm::TOF);
+    }
+    if(isRvc4 && hasStereoPair && hasTof && hasFusionModels) {
+        supported.push_back(Algorithm::TOF_STEREO_FUSION);
+    }
+
+    return supported;
 }
 
 Depth::Algorithm Depth::getDefaultAlgorithm(const std::shared_ptr<Device>& device) {
     DAI_CHECK_V(device != nullptr, "Depth::getDefaultAlgorithm requires a device.");
+    const auto supported = getSupportedAlgorithms(device);
     const auto platform = device->getPlatform();
     const bool isRvc4 = platform == Platform::RVC4;
-    const auto models = fetchSupportedModels(device);
-    const auto supported = supportedAlgorithmsFor(device, models);
     std::optional<std::pair<uint32_t, uint32_t>> resolution;
     if(!supportsAlgorithm(supported, Algorithm::TOF) || (isRvc4 && supportsAlgorithm(supported, Algorithm::STEREO))) {
         resolution = sizeFromDeviceFeatures(device, requireFirstStereoPair(device));
     }
-    return selectBackend(platform, resolution, DEFAULT_TARGET_FPS, supported, models, false).algorithm;
+    const auto models = isRvc4 ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
+    return selectBackend(platform, resolution, DEFAULT_TARGET_FPS, supported, models).algorithm;
 }
 
 bool Depth::exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height) {
@@ -724,8 +720,8 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
                 "Depth: requested FPS must be positive and finite (got {}).",
                 stereoOutputFps_.value_or(0.f));
 
-    const auto supportedModels = fetchSupportedModels(device);
-    const auto supported = supportedAlgorithmsFor(device, supportedModels);
+    const auto supportedModels = isRvc4 ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};  // getSupportedDeviceModels() is RVC4-only
+    const auto supported = getSupportedAlgorithms(device);
 
     if(configOverride_) {
         validateExplicitConfig(
