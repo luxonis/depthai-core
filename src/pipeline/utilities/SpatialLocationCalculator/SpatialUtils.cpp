@@ -121,7 +121,7 @@ float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
 
 dai::Point3f calculateSpatialCoordinates(float z, const dai::ImgTransformation& transformation, dai::Point2f center) {
     const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x, center.y, 1.0f});
-    return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);  // Full inverse: a turned or sheared image has more than fx, fy, cx and cy
+    return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);
 }
 
 static inline dai::Point2f clampPoint(dai::Point2f point, int width, int height) {
@@ -252,7 +252,7 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
         spatialData.depthAveragePixelCount = depthStats.counter;
 
         float z = depthStats.calculateDepth(calcAlgo);
-        if(calcAlgo == SpatialLocationCalculatorAlgorithm::MEDIAN) spatialData.depthMedian = z;  // Only for the selected algorithm, as the field docs say
+        if(calcAlgo == SpatialLocationCalculatorAlgorithm::MEDIAN) spatialData.depthMedian = z;
         if(calcAlgo == SpatialLocationCalculatorAlgorithm::MODE) spatialData.depthMode = z;
 
         float roiCx = denormRoi.x + denormRoi.width / 2.0f;
@@ -329,10 +329,10 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
         assert(maskSpan.size() == static_cast<size_t>(segMaskWidth * segMaskHeight));  // should never happen
     }
 
-    auto usePixelSeg = [&](int x, int y) -> bool {  // x, y: a depth pixel
+    auto usePixelSeg = [&](int x, int y) -> bool {
         if(maskSpan.empty()) return true;
         dai::Point2f pt{static_cast<float>(x), static_cast<float>(y), false};
-        if(!areAligned) pt = depthTransformation->remapPointTo(detectionsTransformation, pt);  // The mask has the pixels of the detections image
+        if(!areAligned) pt = depthTransformation->remapPointTo(detectionsTransformation, pt);
         if(!(pt.x >= 0.0f && pt.y >= 0.0f && pt.x < static_cast<float>(segMaskWidth) && pt.y < static_cast<float>(segMaskHeight))) return false;
         int maskIndex = static_cast<int>(pt.y) * segMaskWidth + static_cast<int>(pt.x);
         return maskSpan[maskIndex] == instanceIndex;
@@ -351,9 +351,8 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
     if(config.calculateSpatialKeypoints) {  // keypoint depths
         std::vector<dai::SpatialKeypoint> spatialKeypoints;
         for(auto kp : detection.getKeypoints()) {
-            const dai::Point2f kpInDetections{kp.imageCoordinates.x * static_cast<float>(detectionsSize.first),  // Normalized to the detections image
-                                              kp.imageCoordinates.y * static_cast<float>(detectionsSize.second),
-                                              false};
+            const dai::Point2f kpInDetections{
+                kp.imageCoordinates.x * static_cast<float>(detectionsSize.first), kp.imageCoordinates.y * static_cast<float>(detectionsSize.second), false};
             const dai::Point2f kpInDepth = areAligned ? kpInDetections : detectionsTransformation.remapPointTo(*depthTransformation, kpInDetections);
 
             float kpx = kpInDepth.x;
@@ -407,9 +406,9 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
     const bool areAligned = detectionsTransformation->isAlignedTo(*depthTransformation);
     if(!areAligned) {
         logger->warn(
-            "DepthFrame and ImgDetections transformations are not aligned and processing may be slowed down due to need for remapping points. Consider "
-            "using "
-            "Align node beforehand.");
+            "DepthFrame and ImgDetections transformations are not aligned and processing may be slowed down due to need for remapping points. Without "
+            "alignment, the box, the keypoints and the segmentation mask are mapped without parallax, so results near object edges are approximate. "
+            "Consider using Align node beforehand.");
     }
 
     std::vector<dai::ImgDetection> imgDetectionsVector = imgDetections.detections;

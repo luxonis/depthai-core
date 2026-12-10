@@ -85,7 +85,7 @@ std::tuple<dai::SpatialLocationCalculatorData, dai::ImgFrame, dai::SpatialImgDet
     std::optional<dai::DeviceInfo> deviceInfo = std::nullopt,
     std::shared_ptr<dai::ImgDetections> detectionMsg = nullptr,
     std::optional<std::vector<dai::SpatialLocationCalculatorConfigData>> configData = std::nullopt,
-    bool runOnHost = false) {  // runOnHost: no device
+    bool runOnHost = false) {
     dai::Pipeline pipeline = runOnHost                ? dai::Pipeline(false)
                              : deviceInfo.has_value() ? dai::Pipeline{std::make_shared<dai::Device>(*deviceInfo)}
                                                       : dai::Pipeline{};
@@ -754,7 +754,6 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     INFO("RGB transformation matrix: " << formatMatrix(detectionTransformation.getMatrix()));
 
     const auto& spatialDetection = spatialDetections.detections.front();
-    // The detections image is turned and sheared: fx, fy, cx and cy alone do not give the ray of a pixel
     const auto ray = dai::matrix::matVecMul(detectionTransformation.getIntrinsicMatrixInv(), {denormGtBbox.center.x, denormGtBbox.center.y, 1.0F});
 
     const float expectedDepth = static_cast<float>(nearDepth);
@@ -1012,9 +1011,8 @@ TEST_CASE("Spatial coordinates of a turned image use its full intrinsic matrix")
     constexpr float depthMm = 2000.0F;
     constexpr float angleDeg = 30.0F;
     auto depthFrame = createDepthFrame(cv::Mat(height, width, CV_16UC1, cv::Scalar(depthMm)), intrinsics);
-    depthFrame->transformation.addRotation(angleDeg, dai::Point2f(80.0F, 60.0F, false));  // As depth that Align moved to a turned NN input
+    depthFrame->transformation.addRotation(angleDeg, dai::Point2f(80.0F, 60.0F, false));
 
-    // Undo the turn by hand to find the pixel in the image before the turn
     constexpr float u = 110.0F, v = 40.0F;
     const float angle = angleDeg * static_cast<float>(M_PI) / 180.0F;
     const float plainX = std::cos(angle) * (u - 80.0F) + std::sin(angle) * (v - 60.0F) + 80.0F;
@@ -1022,7 +1020,6 @@ TEST_CASE("Spatial coordinates of a turned image use its full intrinsic matrix")
     const float expectedX = (plainX - 80.0F) * depthMm / 100.0F;
     const float expectedY = (plainY - 60.0F) * depthMm / 100.0F;
 
-    // AVERAGE: on RVC2, MEDIAN and MODE need depth from StereoDepth
     dai::SpatialLocationCalculatorConfig config;
     config.setCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm::AVERAGE);
     dai::SpatialLocationCalculatorConfigData roi;
@@ -1055,12 +1052,11 @@ TEST_CASE("Keypoints and the segmentation mask are moved to depth that is not al
         {{0.0F, 100.0F, 60.0F}},
         {{0.0F, 0.0F, 1.0F}},
     }};
-    // The NN input (120x90) is the top-left quarter of the depth image, scaled 1.5x: NN pixel = 1.5 x depth pixel
     constexpr int nnWidth = 120;
     constexpr int nnHeight = 90;
     cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(3000));
-    setDepthValue(depthMat, 40, 15, 60, 45, 1000);  // The object, under the mask
-    setDepthValue(depthMat, 47, 17, 53, 23, 1500);  // A small part of the object, under the keypoint
+    setDepthValue(depthMat, 40, 15, 60, 45, 1000);
+    setDepthValue(depthMat, 47, 17, 53, 23, 1500);
     auto depthFrame = createDepthFrame(depthMat, intrinsics);
     auto nnTransformation = depthFrame->transformation;
     nnTransformation.addCrop(0, 0, width / 2, height / 2);
@@ -1076,12 +1072,12 @@ TEST_CASE("Keypoints and the segmentation mask are moved to depth that is not al
     auto detectionMsg = std::make_shared<dai::ImgDetections>();
     detectionMsg->detections.resize(1);
     auto& detection = detectionMsg->detections.front();
-    detection.setBoundingBox(dai::RotatedRect(dai::Point2f(0.5F, 0.5F, true), dai::Size2f(0.5F, 0.5F, true), 0.0F));           // Depth [20, 60) x [15, 45)
-    detection.setKeypoints(std::vector<dai::Keypoint>{dai::Keypoint(dai::Point2f(75.0F / nnWidth, 30.0F / nnHeight, true))});  // Depth pixel (50, 20)
+    detection.setBoundingBox(dai::RotatedRect(dai::Point2f(0.5F, 0.5F, true), dai::Size2f(0.5F, 0.5F, true), 0.0F));
+    detection.setKeypoints(std::vector<dai::Keypoint>{dai::Keypoint(dai::Point2f(75.0F / nnWidth, 30.0F / nnHeight, true))});
     std::vector<std::uint8_t> mask(nnWidth * nnHeight, 255);
     for(int y = 23; y < 67; ++y) {
         for(int x = 60; x < 90; ++x) {
-            mask[y * nnWidth + x] = 0;  // The right half of the box: depth columns [40, 60), rows [16, 45)
+            mask[y * nnWidth + x] = 0;
         }
     }
     detectionMsg->setSegmentationMask(mask, nnWidth, nnHeight);
@@ -1093,9 +1089,9 @@ TEST_CASE("Keypoints and the segmentation mask are moved to depth that is not al
         auto [unusedData, unusedPassthrough, spatialDetections] = processDepthFrame(config, depthFrame, std::nullopt, detectionMsg, std::nullopt, true);
         REQUIRE(spatialDetections.detections.size() == 1);
         const auto& spatialDetection = spatialDetections.detections.front();
-        if(useSegmentation) {  // Without the mask, half of the box is background
+        if(useSegmentation) {
             CHECK(spatialDetection.spatialCoordinates.z == Approx(1000.0F));
-            CHECK(spatialDetection.spatialCoordinates.x == Approx((40.0F - 80.0F) * 1000.0F / 100.0F).margin(0.5F));  // Box center: depth pixel (40, 30)
+            CHECK(spatialDetection.spatialCoordinates.x == Approx((40.0F - 80.0F) * 1000.0F / 100.0F).margin(0.5F));
             CHECK(spatialDetection.spatialCoordinates.y == Approx((30.0F - 60.0F) * 1000.0F / 100.0F).margin(0.5F));
         }
         const auto keypoints = spatialDetection.getKeypoints();
@@ -1114,8 +1110,8 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
         {{0.0F, 100.0F, 60.0F}},
         {{0.0F, 0.0F, 1.0F}},
     }};
-    cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(1000));  // Rows [0, 48): 1000, the mode
-    setDepthValue(depthMat, 0, 48, width, 84, 2000);              // Rows [48, 84): 2000, the median
+    cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(1000));
+    setDepthValue(depthMat, 0, 48, width, 84, 2000);
     setDepthValue(depthMat, 0, 84, width, height, 3000);
     auto depthFrame = createDepthFrame(depthMat, intrinsics);
 
@@ -1129,7 +1125,7 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
         roi.calculationAlgorithm = algorithm;
         rois.push_back(roi);
     }
-    dai::SpatialLocationCalculatorConfigData emptyRoi = rois.front();  // No pixel is inside the thresholds
+    dai::SpatialLocationCalculatorConfigData emptyRoi = rois.front();
     emptyRoi.depthThresholds.lowerThreshold = 5000;
     rois.push_back(emptyRoi);
 
@@ -1141,7 +1137,7 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
     const auto& empty = data.spatialLocations[3];
     CHECK(median.spatialCoordinates.z == Approx(2000.0F));
     CHECK(median.depthMedian == Approx(2000.0F));
-    CHECK(median.depthMode == 0.0F);  // Only the selected algorithm runs
+    CHECK(median.depthMode == 0.0F);
     CHECK(mode.spatialCoordinates.z == Approx(1000.0F));
     CHECK(mode.depthMode == Approx(1000.0F));
     CHECK(mode.depthMedian == 0.0F);
