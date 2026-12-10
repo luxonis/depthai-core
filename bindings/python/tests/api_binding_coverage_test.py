@@ -44,6 +44,28 @@ def test_pipeline_and_state_json():
     assert dai.PipelineState().toJson() == {"nodeStates": []}
 
 
+def test_json_keeps_uint64_values_above_int64_max():
+    timing = dai.NodeState.Timing()
+    timing.durationStats.maxMicros = 1 << 63
+    node_state = dai.NodeState()
+    node_state.mainLoopTiming = timing
+    state = dai.PipelineState()
+    state.nodeStates = {7: node_state}
+
+    [[node_id, node_json]] = state.toJson()["nodeStates"]
+    stats = node_json["mainLoopTiming"]["durationStats"]
+    assert node_id == 7
+    assert stats["maxMicros"] == 1 << 63
+    assert stats["minMicros"] == 2**64 - 1
+
+
+def test_json_argument_with_circular_reference_is_rejected():
+    config = {}
+    config["self"] = config
+    with pytest.raises(TypeError):
+        dai.DeviceBootloader.Config.fromJson(config)
+
+
 def test_device_properties_copy():
     source = dai.DeviceProperties()
     source.xlinkChunkSize = 2048
