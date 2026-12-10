@@ -20,7 +20,7 @@ struct PythonLogCallback {
     std::atomic<bool> removed{false};
 };
 
-class PythonLogDispatcher {  // Library threads only queue messages: one that waits for the GIL can deadlock with a Python thread that waits for it
+class PythonLogDispatcher {
    public:
     static constexpr size_t MAX_QUEUED = 10000;
     static constexpr std::chrono::seconds EXIT_DELIVERY_TIME{1};
@@ -80,7 +80,7 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
             std::unique_lock<std::mutex> l(mtx);
             pending.swap(queue);
         }
-        auto deadline = std::chrono::steady_clock::now() + EXIT_DELIVERY_TIME;  // A slow callback must not hold the exit for long
+        auto deadline = std::chrono::steady_clock::now() + EXIT_DELIVERY_TIME;
         for(auto& item : pending) {
             if(std::chrono::steady_clock::now() > deadline) break;
             call(item);
@@ -90,7 +90,7 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
     }
 
     void afterForkInChild() {
-        auto* fresh = new PythonLogDispatcher();  // The old thread is gone but its condition variables still count it, so notify would block
+        auto* fresh = new PythonLogDispatcher();
         fresh->callbacks = std::move(callbacks);
         instance() = fresh;
     }
@@ -101,7 +101,7 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
     static thread_local bool onDispatcherThread;
 
     static PythonLogDispatcher*& instance() {
-        static auto* dispatcher = new PythonLogDispatcher();  // Never destroyed: library threads can log after static destruction
+        static auto* dispatcher = new PythonLogDispatcher();
         return dispatcher;
     }
 
@@ -122,7 +122,7 @@ class PythonLogDispatcher {  // Library threads only queue messages: one that wa
         }
         std::unique_lock<std::mutex> l(mtx);
         if(stopping) {
-            callback->function.release();  // The interpreter is exiting: leak the reference
+            callback->function.release();
             delete callback;
             return;
         }

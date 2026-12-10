@@ -62,7 +62,7 @@ int LogCallbackSink::addCallback(Callback callback) {
     entry->callback = std::move(callback);
     std::unique_lock<std::mutex> l(mtx);
     int id = nextId++;
-    callbacks[id] = std::move(entry);
+    callbacks.emplace(id, std::move(entry));
     callbackCount = callbacks.size();
     return id;
 }
@@ -72,31 +72,28 @@ bool LogCallbackSink::removeCallback(int id) {
     std::unique_lock<std::mutex> l(mtx);
     auto it = callbacks.find(id);
     if(it == callbacks.end()) return false;
-    entry = std::move(it->second);
+    entry = it->second;
     callbacks.erase(it);
     callbackCount = callbacks.size();
     entry->removed = true;
-    int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;  // A callback can remove itself
+    int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;
     callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
     return true;
 }
 
-void LogCallbackSink::resetInForkChild() {  // The threads that were in a callback do not exist in the child
+void LogCallbackSink::resetInForkChild() {
     new(&mtx) std::mutex();
     new(&callEnded) std::condition_variable();
     for(auto& kv : callbacks) kv.second->calls = 0;
 }
 
 #if defined(__unix__) || defined(__APPLE__)
-[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(  // Not locked in prepare: the Resources prepare handler joins threads that log
-    nullptr,
-    nullptr,
-    [] { Logging::getInstance().callbackSink->resetInForkChild(); });
+[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(nullptr, nullptr, [] { Logging::getInstance().callbackSink->resetInForkChild(); });
 #endif
 
 void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
-    if(runningLogCallback) return;  // A log call inside a callback must not call the callbacks again
-    if(callbackCount == 0) return;  // Without a callback, a printed message does not take the lock
+    if(runningLogCallback) return;
+    if(callbackCount == 0) return;
 
     std::vector<std::shared_ptr<Entry>> snapshot;
     {

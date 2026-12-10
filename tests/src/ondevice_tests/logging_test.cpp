@@ -1,7 +1,10 @@
+#include <spdlog/common.h>
+
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -301,7 +304,7 @@ TEST_CASE("Device log messages reach the host log callback as they reach the dev
     const int deviceCallbackId = fixture.device->addLogCallback(collect(fromDevice));
     const int hostCallbackId = dai::addLogCallback(collect(fromHost));
 
-    std::atomic<bool> stop{false};  // A callback added and removed while device logs arrive must not be called after removal
+    std::atomic<bool> stop{false};
     std::atomic<bool> calledAfterRemove{false};
     std::atomic<bool> removeFailed{false};
     std::atomic<int> churnCalls{0};
@@ -317,6 +320,17 @@ TEST_CASE("Device log messages reach the host log callback as they reach the dev
             *removed = true;
         }
     });
+    struct OnExit {
+        std::function<void()> run;
+        ~OnExit() {
+            run();
+        }
+    } cleanup{[&]() {
+        stop = true;
+        if(churn.joinable()) churn.join();
+        fixture.device->removeLogCallback(deviceCallbackId);
+        dai::removeLogCallback(hostCallbackId);
+    }};
 
     fixture.pipeline.start();
     constexpr size_t rounds = 200;
@@ -351,8 +365,8 @@ TEST_CASE("Device log messages reach the host log callback as they reach the dev
         REQUIRE(host.level == device.level);
         REQUIRE(host.colorRangeStart == device.colorRangeStart);
         REQUIRE(host.colorRangeEnd == device.colorRangeEnd);
-        const int64_t hostNs = host.time.sec * 1000000000LL + host.time.nsec;
-        const int64_t deviceNs = device.time.sec * 1000000000LL + device.time.nsec;
-        REQUIRE(std::abs(hostNs - deviceNs) < 100);  // spdlog stores system_clock ticks: 100 ns on Windows
+        const auto hostTime = std::chrono::seconds(host.time.sec) + std::chrono::nanoseconds(host.time.nsec);
+        const auto deviceTime = std::chrono::seconds(device.time.sec) + std::chrono::nanoseconds(device.time.nsec);
+        REQUIRE(hostTime == std::chrono::duration_cast<spdlog::log_clock::duration>(deviceTime));
     }
 }

@@ -6,7 +6,6 @@
 
 namespace {
 
-// A global object is constructed before the library logging, so its destructor runs after the library logging would be destroyed
 class LogBridge {
    public:
     void start() {

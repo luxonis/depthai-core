@@ -51,7 +51,7 @@ class Logging {
 
    public:
     static Logging& getInstance() {
-        static auto* logging = new Logging();  // Never destroyed: the destructors of global objects can log and remove log callbacks
+        static auto* logging = new Logging();
         return *logging;
     }
     Logging(Logging const&) = delete;
