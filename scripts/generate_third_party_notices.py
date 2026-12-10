@@ -42,6 +42,7 @@ VENDORED_COMPONENTS = (
     ("xtensor", "3rdparty/xtensor/LICENSE"),
     ("xtensor-python", "bindings/python/external/xtensor-python/LICENSE"),
     ("pybind11-opencv-numpy", "bindings/python/external/pybind11_opencv_numpy/LICENSE"),
+    ("pybind11-json", "bindings/python/external/pybind11_json/LICENSE"),
     ("foxglove-websocket", "3rdparty/foxglove/ws-protocol/cpp/foxglove-websocket/LICENSE"),
     ("foxglove-ws-protocol", "3rdparty/foxglove/ws-protocol/LICENSE.md"),
     ("depthai-bootloader-shared", "shared/depthai-bootloader-shared/LICENSE"),
@@ -54,9 +55,9 @@ VENDORED_COMPONENTS_WITH_INLINE_NOTICES = (
         "Hedley declares CC0-1.0 in its public header.",
     ),
     (
-        "pybind11-json",
+        "pybind11-json (header notice)",
         "bindings/python/external/pybind11_json/include/pybind11_json/pybind11_json.hpp",
-        "pybind11_json declares BSD-3-Clause in its public header.",
+        "pybind11_json names its copyright holder in its public header.",
     ),
 )
 
