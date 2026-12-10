@@ -84,15 +84,7 @@ void testNeuralDepthModelBasic(dai::DeviceModelZoo model, float minFps) {
     auto edgeQueue = neuralDepth->edge.createOutputQueue();
     auto confidenceQueue = neuralDepth->confidence.createOutputQueue();
 
-    REQUIRE_THROWS_AS(neuralDepth->getLoadedModel(), std::runtime_error);  // The device selects the model file at pipeline start
     pipeline.start();
-
-    const auto [width, height] = dai::node::NeuralDepth::getInputSize(model);
-    const auto loadedModel = neuralDepth->getLoadedModel();
-    INFO("Loaded model: " << loadedModel);
-    REQUIRE(loadedModel.find("input_" + std::to_string(height) + "x" + std::to_string(width)) != std::string::npos);
-    REQUIRE(loadedModel.size() > 4);
-    REQUIRE(loadedModel.compare(loadedModel.size() - 4, 4, ".dlc") == 0);
 
     constexpr size_t NUM_FRAMES = 10;
     for(size_t i = 0; i < NUM_FRAMES; ++i) {

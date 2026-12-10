@@ -1259,11 +1259,6 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.getSupportedDeviceModels();
             },
             DOC(dai, DeviceBase, getSupportedDeviceModels))
-        .def("getNodeDeviceModelPath",
-             &DeviceBase::getNodeDeviceModelPath,
-             py::arg("id"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, getNodeDeviceModelPath))
         .def("getProtocol", &DeviceBase::getProtocol, DOC(dai, DeviceBase, getProtocol))
         .def("getPlatform", &DeviceBase::getPlatform, DOC(dai, DeviceBase, getPlatform))
         .def("getPlatformAsString", &DeviceBase::getPlatformAsString, DOC(dai, DeviceBase, getPlatformAsString));

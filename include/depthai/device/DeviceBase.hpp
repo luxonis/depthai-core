@@ -1154,18 +1154,6 @@ class DeviceBase {
     std::vector<DeviceModelZoo> getSupportedDeviceModels();
 
     /**
-     * Gets the path of the device zoo model file that a running NeuralNetwork node with a given ID loaded.
-     * NeuralDepth::getLoadedModel() uses it.
-     *
-     * @note Only RVC4 devices have device zoo models.
-     * @param id Node ID of a NeuralNetwork node that uses NeuralNetwork::setModelFromDeviceZoo()
-     * @returns Path of the model file on the device
-     * @throws std::runtime_error if the device is not RVC4, the pipeline did not start, the node does not use a device zoo
-     * model, or the device firmware does not have this function
-     */
-    std::string getNodeDeviceModelPath(int64_t id);
-
-    /**
      * Configures Timesync service on device. It keeps host and device clocks in sync
      * First time timesync is started it waits until the initial sync is completed
      * Afterwards the function changes the following parameters

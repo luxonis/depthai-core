@@ -30,17 +30,6 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
     static std::pair<int, int> getInputSize(DeviceModelZoo model);
 
     /**
-     * Gets the path of the model file that the device loaded for this node, for example
-     * /etc/models/luxonis/LENS_UDO_S_input_300x480_output_300x480_v1_3_2410.dlc. The file name contains the model version.
-     * The device selects the file when the pipeline starts, so call this function after Pipeline::start().
-     *
-     * @returns Path of the model file on the device
-     * @throws std::runtime_error if the node has no device, the pipeline did not start, or the device firmware does not
-     * have this function
-     */
-    std::string getLoadedModel() const;
-
-    /**
      * Enable or disable rectification (useful for prerectified inputs)
      */
     NeuralDepth& setRectification(bool enable);

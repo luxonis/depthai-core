@@ -1275,16 +1275,6 @@ int main(int argc, char** args) {
                 return dai::gate::NeuralNetwork::isModelAvailable(model);
             });
         });
-        rpcHandle(*mainRpc, "getNodeDeviceModelPath", [](int64_t nodeId) {
-            const auto neuralNetwork = std::dynamic_pointer_cast<dai::gate::NeuralNetwork>(pipeline.getNode(nodeId));
-            if(neuralNetwork == nullptr) {
-                throw std::runtime_error(fmt::format("Node {} is not a NeuralNetwork node of the pipeline on the device: start the pipeline first", nodeId));
-            }
-            if(neuralNetwork->loadedDeviceModelPath.empty()) {
-                throw std::runtime_error(fmt::format("NeuralNetwork node {} has not loaded a device zoo model", nodeId));
-            }
-            return neuralNetwork->loadedDeviceModelPath;
-        });
         rpcHandle(*mainRpc, "hasGPU", []() { return dai::utils::hasGPU(); });
 
 #if 0  // Note: these are no longer exposed in depthai-core !!!

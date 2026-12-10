@@ -352,7 +352,6 @@ void NeuralNetwork::buildStage1() {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
         logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
-        loadedDeviceModelPath = selectedModelPath;
         auto decoded = xor_file_with_seed(selectedModelPath);
 
         setModelData(decoded);
