@@ -158,7 +158,7 @@ TEST_CASE("Two threads log at the same time") {
     Collector collector;
     ScopedLogCallback callback([&](dai::LogMessage msg) { collector.add(msg); });
 
-    constexpr int perThread = 500;
+    static constexpr int perThread = 500;
     auto logMany = [](const char* name) {
         for(int i = 0; i < perThread; i++) {
             libraryLogger().warn("log_callback_test {} {}", name, i);
