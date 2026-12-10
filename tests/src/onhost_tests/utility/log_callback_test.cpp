@@ -222,3 +222,30 @@ TEST_CASE("removeLogCallback waits for a call on another thread") {
     REQUIRE(finished);
     logger.join();
 }
+
+TEST_CASE("A callback is never called after its removal returns while other threads log") {
+    ScopedLibraryLevel level(spdlog::level::warn);
+    std::atomic<bool> stop{false};
+    std::atomic<bool> calledAfterRemove{false};
+    std::atomic<int> calls{0};
+    std::vector<std::thread> loggers;
+    for(int i = 0; i < 4; i++) {
+        loggers.emplace_back([&]() {
+            while(!stop) libraryLogger().warn("log_callback_test churn");
+        });
+    }
+    for(int round = 0; round < 500; round++) {
+        auto removed = std::make_shared<std::atomic<bool>>(false);
+        int id = dai::addLogCallback([&, removed](dai::LogMessage) {
+            calls++;
+            if(*removed) calledAfterRemove = true;
+        });
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        REQUIRE(dai::removeLogCallback(id));
+        *removed = true;
+    }
+    stop = true;
+    for(auto& t : loggers) t.join();
+    REQUIRE_FALSE(calledAfterRemove);
+    REQUIRE(calls > 0);
+}

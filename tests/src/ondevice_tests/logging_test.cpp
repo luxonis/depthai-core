@@ -1,10 +1,13 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 
@@ -276,4 +279,80 @@ TEST_CASE("Node CRITICAL") {
 
 TEST_CASE("Node OFF") {
     testNodeLogLevel(dai::LogLevel::OFF, true);
+}
+
+TEST_CASE("Device log messages reach the host log callback as they reach the device log callback") {
+    LoggingTestFixture fixture;
+    fixture.setupPipeline();
+    fixture.device->setLogLevel(dai::LogLevel::TRACE);
+    fixture.device->setLogOutputLevel(dai::LogLevel::TRACE);
+    const std::string scriptName = "Script(" + std::to_string(fixture.script->id) + ")";
+
+    std::mutex mtx;
+    std::vector<dai::LogMessage> fromDevice;
+    std::vector<dai::LogMessage> fromHost;
+    auto collect = [&](std::vector<dai::LogMessage>& into) {
+        return [&, scriptName](dai::LogMessage msg) {
+            if(msg.nodeIdName != scriptName) return;
+            std::lock_guard<std::mutex> l(mtx);
+            into.push_back(std::move(msg));
+        };
+    };
+    const int deviceCallbackId = fixture.device->addLogCallback(collect(fromDevice));
+    const int hostCallbackId = dai::addLogCallback(collect(fromHost));
+
+    std::atomic<bool> stop{false};  // A callback added and removed while device logs arrive must not be called after removal
+    std::atomic<bool> calledAfterRemove{false};
+    std::atomic<bool> removeFailed{false};
+    std::atomic<int> churnCalls{0};
+    std::thread churn([&]() {
+        while(!stop) {
+            auto removed = std::make_shared<std::atomic<bool>>(false);
+            const int id = dai::addLogCallback([&, removed](dai::LogMessage) {
+                churnCalls++;
+                if(*removed) calledAfterRemove = true;
+            });
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+            if(!dai::removeLogCallback(id)) removeFailed = true;
+            *removed = true;
+        }
+    });
+
+    fixture.pipeline.start();
+    constexpr size_t rounds = 200;
+    constexpr size_t messagesPerRound = 6;
+    for(size_t i = 0; i < rounds; i++) {
+        fixture.in->send(std::make_shared<dai::Buffer>());
+        fixture.out->get();
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<std::mutex> l(mtx);
+            if(fromDevice.size() >= rounds * messagesPerRound && fromHost.size() == fromDevice.size()) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    stop = true;
+    churn.join();
+    REQUIRE(fixture.device->removeLogCallback(deviceCallbackId));
+    REQUIRE(dai::removeLogCallback(hostCallbackId));
+    fixture.restoreLogLevels();
+
+    REQUIRE_FALSE(removeFailed);
+    REQUIRE_FALSE(calledAfterRemove);
+    REQUIRE(churnCalls > 0);
+    REQUIRE(fromDevice.size() >= rounds * messagesPerRound);
+    REQUIRE(fromHost.size() == fromDevice.size());
+    for(size_t i = 0; i < fromHost.size(); i++) {
+        const auto& host = fromHost[i];
+        const auto& device = fromDevice[i];
+        REQUIRE(host.payload == device.payload);
+        REQUIRE(host.level == device.level);
+        REQUIRE(host.colorRangeStart == device.colorRangeStart);
+        REQUIRE(host.colorRangeEnd == device.colorRangeEnd);
+        const int64_t hostNs = host.time.sec * 1000000000LL + host.time.nsec;
+        const int64_t deviceNs = device.time.sec * 1000000000LL + device.time.nsec;
+        REQUIRE(std::abs(hostNs - deviceNs) < 100);  // spdlog stores system_clock ticks: 100 ns on Windows
+    }
 }
