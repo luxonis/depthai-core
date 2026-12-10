@@ -46,6 +46,12 @@ VENDORED_COMPONENTS = (
     ("foxglove-websocket", "3rdparty/foxglove/ws-protocol/cpp/foxglove-websocket/LICENSE"),
     ("foxglove-ws-protocol", "3rdparty/foxglove/ws-protocol/LICENSE.md"),
     ("depthai-bootloader-shared", "shared/depthai-bootloader-shared/LICENSE"),
+    ("mcap", "include/3rdparty/mcap/LICENSE"),
+)
+
+FETCHED_COMPONENTS = (  # (name, FetchContent name, cache key of a local source, cache key that makes it a vcpkg package)
+    ("XLink", "xlink", "DEPTHAI_XLINK_LOCAL", None),
+    ("libnop", "libnop", None, "DEPTHAI_LIBNOP_EXTERNAL"),
 )
 
 VENDORED_COMPONENTS_WITH_INLINE_NOTICES = (
@@ -116,6 +122,11 @@ def read_cmake_cache(build_dir: Path) -> dict[str, str]:
         key = key_type.split(":", 1)[0]
         values[key] = value
     return values
+
+
+def cmake_is_true(value: str) -> bool:  # Same as if(<variable>): only these exact values are false, even "0.0" is true
+    upper = value.upper()
+    return upper not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not upper.endswith("-NOTFOUND")
 
 
 def find_notice_file(directory: Path) -> Path | None:
@@ -215,6 +226,19 @@ def main() -> int:
         else:
             notice_text = read_text(path)
         append_notice(lines, name, path.relative_to(repo_root), notice_text, note)
+    fetch_root = Path(cache.get("FETCHCONTENT_BASE_DIR", build_dir / "_deps"))
+    for name, fetch_name, local_key, external_key in FETCHED_COMPONENTS:
+        if external_key and cmake_is_true(cache.get(external_key, "OFF")):
+            continue
+        local_source = cache.get(local_key, "") if local_key else ""
+        if not cmake_is_true(local_source):
+            local_source = cache.get(f"FETCHCONTENT_SOURCE_DIR_{fetch_name.upper()}")
+        source = repo_root / local_source if local_source else fetch_root / f"{fetch_name}-src"
+        notice = find_notice_file(source)
+        if notice is None:
+            raise FileNotFoundError(f"No license file for {name} in {source}")
+        source_label = Path("_deps") / f"{fetch_name}-src" / notice.name  # Same label for a local source, so --check-file matches
+        append_notice(lines, name, source_label, read_text(notice))
 
     section(lines, "vcpkg Components")
     for name, path in vcpkg_notices:
