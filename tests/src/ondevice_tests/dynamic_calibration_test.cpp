@@ -1019,6 +1019,29 @@ nlohmann::json dclThreadsOnDevice(const std::optional<dai::DynamicCalibrationThr
     p.wait();
     return threads;
 }
+
+class DeviceNameReadAfterClose : public dai::node::DynamicCalibration {
+   public:
+    explicit DeviceNameReadAfterClose(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+
+    std::atomic<bool> nameRequested{false};
+    std::atomic<bool> nameReadThrew{false};
+
+   protected:
+    std::pair<std::string, std::string> getProductAndBoardName() override {
+        nameRequested = true;
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while(!device->isClosed() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(5ms);
+        }
+        try {
+            return DynamicCalibration::getProductAndBoardName();
+        } catch(...) {
+            nameReadThrew = true;
+            throw;
+        }
+    }
+};
 }  // namespace
 
 TEST_CASE("DynamicCalibration: the RVC4 firmware keeps the calibration library off the prime core by default") {
@@ -1037,4 +1060,29 @@ TEST_CASE("DynamicCalibration: a host thread policy reaches the calibration libr
         REQUIRE(thread["cpus"] == "0-2");
         REQUIRE(thread["nice"] == 5);
     }
+}
+
+TEST_CASE("DynamicCalibration: no warning when the pipeline stops while it reads the device name") {
+    auto device = std::make_shared<dai::Device>();
+    dai::Pipeline pipeline(device);
+    auto dynCalib = std::make_shared<DeviceNameReadAfterClose>(device);
+    dynCalib->buildInternal();
+    pipeline.add(dynCalib);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    camLeft->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->left);
+    camRight->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->right);
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+
+    pipeline.start();
+    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
+    const auto deadline = std::chrono::steady_clock::now() + 30s;
+    while(!dynCalib->nameRequested && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    REQUIRE(dynCalib->nameRequested.load());
+
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(dynCalib->nameReadThrew.load());
 }

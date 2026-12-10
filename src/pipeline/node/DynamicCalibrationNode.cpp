@@ -977,6 +977,10 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         try {
             std::tie(productName, boardName) = getProductAndBoardName();
         } catch(const std::exception& ex) {
+            if(!isRunning()) {
+                logger->debug("DynamicCalibration stopped while it read the device name, calibration skipped: {}", ex.what());
+                return DynamicCalibration::ErrorCode::CALIBRATION_FAILED;
+            }
             logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
         }
         pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
