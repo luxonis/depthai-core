@@ -176,6 +176,14 @@ constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
 const unsigned int DEFAULT_RPC_READ_TIMEOUT = 10000;
 const unsigned int DEFAULT_RPC_WRITE_TIMEOUT = 0;  // 0 means blocking
 
+// A device in one of these states has a host session: another process holds it, or its previous host just exited and the
+// device has not rebooted yet. The local shared-memory device always reports booted: the firmware runs on the device itself.
+// getAnyAvailableDevice() and getAllAvailableDevices() apply the same rule to the booted state.
+static bool isHeldByAHost(const deviceDesc_t& desc) {
+    if(desc.protocol == X_LINK_LOCAL_SHDMEM) return false;
+    return desc.state == X_LINK_BOOTED || desc.state == X_LINK_GATE_BOOTED;
+}
+
 static void getFlashingPermissions(bool& factoryPermissions, bool& protectedPermissions) {
     auto permissionEnv = utility::getEnvAs<std::string>("DEPTHAI_ALLOW_FACTORY_FLASHING", "");
     if(permissionEnv == MAGIC_FACTORY_FLASHING_VALUE) {
@@ -1028,14 +1036,27 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto timeout = getDefaultSearchTime();
         auto startSearchTime = std::chrono::steady_clock::now();
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
+        // Unless the caller asked for that state, a device that answers as held by a host is not usable yet: another process
+        // has it, or its previous host just exited and the device has not rebooted. An RVC2 PoE device answers as booted for a
+        // moment after its host dies; a connection made then reaches the bootloader's XLink port mid-reboot and fails after
+        // the RPC timeouts. So keep searching until the device is available, and use it as found only once the time is up.
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE;
 
-        deviceDesc_t foundDesc;
+        deviceDesc_t foundDesc = {};
         XLinkError_t ret = X_LINK_DEVICE_NOT_FOUND;
+        bool sawHeldDevice = false;
         do {
+            if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // close() joins the monitor thread that runs this
             ret = XLinkConnection::findFirstSuitableDevice(deviceInfo, foundDesc);
             if(ret == X_LINK_SUCCESS) {
-                pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
-                break;
+                if(!(waitForHeldDevice && isHeldByAHost(foundDesc))) {
+                    pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
+                    break;
+                }
+                if(!sawHeldDevice) {
+                    sawHeldDevice = true;
+                    pimpl->logger.info("Device {} is held by a host, waiting up to {} for it to become available", DeviceInfo(foundDesc).toString(), timeout);
+                }
             }
             if(timeout < SEARCH_INTERVAL) {
                 std::this_thread::sleep_for(timeout);
@@ -1046,6 +1067,10 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         } while(std::chrono::steady_clock::now() - startSearchTime < timeout);
 
         if(ret == X_LINK_SUCCESS) {
+            if(sawHeldDevice && isHeldByAHost(foundDesc)) {
+                pimpl->logger.warn(
+                    "Device {} is still held by a host after the search time of {}, trying it anyway", DeviceInfo(foundDesc).toString(), timeout);
+            }
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo = DeviceInfo(foundDesc);
@@ -1055,6 +1080,13 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo.state = X_LINK_ANY_STATE;
+            }
+            if(sawHeldDevice) {
+                pimpl->logger.warn(
+                    "Device {} was held by a host and then stopped answering within the search time of {}: it is probably rebooting. Retry, or raise "
+                    "DEPTHAI_SEARCH_TIMEOUT",
+                    deviceInfo.toString(),
+                    timeout);
             }
             pimpl->logger.error("Searched, but no actual device found by given DeviceInfo: {}", deviceInfo.toString());
         }
@@ -1558,6 +1590,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
+                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();

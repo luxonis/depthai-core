@@ -56,7 +56,8 @@ class DeviceBase {
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
 
    public:
-    /// Default search time for constructors which discover devices
+    /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
+    /// for a moment after its previous host exited) is waited for within this time before it is used as found.
     static constexpr std::chrono::seconds DEFAULT_SEARCH_TIME{10};
     /// Default rate at which system information is logged
     static constexpr float DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ{1.0f};
