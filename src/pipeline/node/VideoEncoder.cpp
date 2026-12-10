@@ -8,6 +8,8 @@
 namespace dai {
 namespace node {
 
+VideoEncoder::~VideoEncoder() = default;
+
 std::shared_ptr<VideoEncoder> VideoEncoder::build(Node::Output& input) {
     input.link(this->input);
     return std::static_pointer_cast<VideoEncoder>(shared_from_this());
