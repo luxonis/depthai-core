@@ -864,11 +864,11 @@ void DeviceBase::closeImpl() {
     using namespace std::chrono;
     isClosing = true;
     auto t1 = steady_clock::now();
-    const DeviceInfo closingDeviceInfo = getDeviceInfo();
-    auto timeout = getCrashdumpTimeout(closingDeviceInfo.protocol);
+    const DeviceInfo info = getDeviceInfo();  // Locked: the monitor thread rewrites deviceInfo until it is joined below
+    auto timeout = getCrashdumpTimeout(info.protocol);
     bool crashDumpCollectionEnabled = isCrashDumpCollectionEnabled();
     bool shouldGetCrashDump = false;
-    bool isRvc2 = closingDeviceInfo.platform == X_LINK_MYRIAD_X;
+    bool isRvc2 = info.platform == X_LINK_MYRIAD_X;
     if(!dumpOnly && isRvc2 && crashDumpCollectionEnabled && !crashDumpHandled.load()) {
         pimpl->logger.debug("Crash dump collection enabled - first try to extract an existing crash dump");
         try {
@@ -891,7 +891,7 @@ void DeviceBase::closeImpl() {
     }
 
     bool waitForGate = true;
-    if(!isRvc2) {
+    if(!isRvc2 && gate) {
         try {
             auto gateState = gate->getState();
             crashed = (gateState == DeviceGate::SessionState::CRASHED || gateState == DeviceGate::SessionState::DESTROYED);
@@ -1180,9 +1180,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     }
 
     {
+        const DeviceInfo connectedDeviceInfo = connection->getDeviceInfo();
         std::lock_guard<std::mutex> lock(deviceInfoMtx);
         deviceInfo.state = expectedBootState;
-        deviceInfo.protocol = connection->getDeviceInfo().protocol;
+        deviceInfo.protocol = connectedDeviceInfo.protocol;
+        deviceInfo.deviceId = connectedDeviceInfo.deviceId;  // Without a search above, only the connection knows the id and the platform
+        if(connectedDeviceInfo.protocol != X_LINK_LOCAL_SHDMEM) deviceInfo.platform = connectedDeviceInfo.platform;  // XLink reports a local device as RVC2
     }
 
     pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
@@ -1502,10 +1505,12 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             pimpl->logger.warn("Closed connection\n");
             const XLinkProtocol_t lostProtocol = getDeviceInfo().protocol;
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
-            auto restoreDeviceInfo = [this, &prev, &lostDeviceId]() {        // init2 mutates deviceInfo; pin the id so the search cannot pick another device
+            const XLinkPlatform_t lostPlatform = getDeviceInfo().platform;   // Same for the platform: DeviceInfo("<ip>") has X_LINK_ANY_PLATFORM
+            auto restoreDeviceInfo = [this, &prev, &lostDeviceId, lostPlatform]() {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
-                deviceInfo = prev.deviceInfo;
+                deviceInfo = prev.deviceInfo;  // init2 mutates deviceInfo; pin the id so the search cannot pick another device
                 if(deviceInfo.deviceId.empty()) deviceInfo.deviceId = lostDeviceId;
+                if(deviceInfo.platform == X_LINK_ANY_PLATFORM) deviceInfo.platform = lostPlatform;  // closeImpl() tells RVC2 from gate devices by it
             };
             restoreDeviceInfo();
             watchdogRunning = true;

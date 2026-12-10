@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <magic_enum/magic_enum.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -350,6 +351,7 @@ void NeuralNetwork::buildStage1() {
     if(properties.deviceModel.has_value()) {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
+        logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
         auto decoded = xor_file_with_seed(selectedModelPath);
 
         setModelData(decoded);
