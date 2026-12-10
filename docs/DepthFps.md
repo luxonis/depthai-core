@@ -32,8 +32,20 @@ performance metadata and a conservative fallback remain follow-up work.
 
 AUTO and explicit NEURAL selection, default prediction, and fallback ranking all use
 the same FPS limits. Existing resolution/model filters and the 10% selection
-tolerance remain in effect. An impossible pinned AUTO request still raises an error.
+tolerance apply when matching profiles.
 
-When no backend covers the requested resolution, AUTO falls back to StereoDepth
-`FAST_ACCURACY` if the device supports StereoDepth. Otherwise it raises an error that
-names the resolution.
+Explicit NEURAL selection without a model override falls back to
+`NEURAL_DEPTH_MEDIUM` when no neural profile matches the requested FPS and resolution.
+This fallback does not recheck the FPS limits, resolution or supported-model filter,
+so it is an exception to the matching criteria above.
+
+On RVC4, AUTO requires a matching profile when both FPS and size are explicitly
+pinned. If no profile matches, it raises an error before trying a fallback.
+Pinning only FPS does not enable this strict matching: AUTO may select a slower
+backend that fits the resolved input resolution.
+
+For non-strict AUTO selection, when no backend profile covers the requested
+resolution, selection falls back to StereoDepth `FAST_ACCURACY` if the device
+supports StereoDepth. The resulting resolution must still pass StereoDepth's
+resolution validation. If StereoDepth is unsupported, selection raises an error
+that names the resolution.
