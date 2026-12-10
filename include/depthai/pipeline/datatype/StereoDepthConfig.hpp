@@ -185,6 +185,45 @@ class StereoDepthConfig : public Buffer {
     };
 
     /**
+     * Filters the stereo matcher runs on each match, before the post-processing filters. RVC2NG only.
+     * The host does not check the valid ranges below. RVC2NG refuses a value outside them. From initialConfig, the
+     * pipeline fails to start. In a runtime config, the node logs a warning and keeps its previous config.
+     */
+    struct MatcherFilters {
+        /**
+         * Minimum texture around a pixel for it to get a disparity.
+         * A bigger value rejects more pixels on surfaces with faint texture.
+         * Valid range is [0,255].
+         */
+        uint8_t textureThreshold = 2;
+
+        /**
+         * How clearly the best disparity must win over the other candidates for a pixel to keep it.
+         * Up to 255 the check is off. Above 255 it also changes some disparities, and from about 300 a bigger value
+         * rejects more pixels.
+         * Valid range is [0,511].
+         */
+        uint16_t uniquenessRatio = 270;
+
+        /**
+         * Threshold of the matcher's own consistency check, which changes some disparities and removes others,
+         * unlike the left-right check, which only removes them. A smaller value changes and removes more pixels. At 255
+         * the check changes nothing.
+         * Valid range is [0,255].
+         */
+        uint8_t consistencyCheckThreshold = 255;
+
+        /**
+         * Strength of the speckle filter that postProcessing.speckleFilter enables.
+         * A bigger value removes more disparities.
+         * Valid range is [1,9].
+         */
+        uint8_t speckleFilterIntensity = 3;
+
+        DEPTHAI_SERIALIZE(MatcherFilters, textureThreshold, uniquenessRatio, consistencyCheckThreshold, speckleFilterIntensity);
+    };
+
+    /**
      * Post-processing filters, all the filters are applied in disparity domain.
      */
     struct PostProcessing {
@@ -853,11 +892,17 @@ class StereoDepthConfig : public Buffer {
      */
     dai::ProcessorType filtersBackend = dai::ProcessorType::CPU;
 
+    /**
+     * Filters the stereo matcher runs on each match. RVC2NG only.
+     */
+    MatcherFilters matcherFilters;
+
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
     DatatypeEnum getDatatype() const override {
         return DatatypeEnum::StereoDepthConfig;
     }
-    DEPTHAI_SERIALIZE(StereoDepthConfig, algorithmControl, postProcessing, censusTransform, costMatching, costAggregation, confidenceMetrics, filtersBackend);
+    DEPTHAI_SERIALIZE(
+        StereoDepthConfig, algorithmControl, postProcessing, censusTransform, costMatching, costAggregation, confidenceMetrics, filtersBackend, matcherFilters);
 };
 
 }  // namespace dai
