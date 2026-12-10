@@ -395,8 +395,8 @@ void runTurnedSourceTest(bool runOnHost) {
 // from the camera model, for an image at two static depth planes (changed at run time) and for depth of a tilted plane.
 void runTurnedDistortedSourceTest(bool runOnHost) {
     constexpr int W = 80, H = 56;
-    constexpr float BASELINE = 75.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;  // Depth plane in the target frame: Z = PLANE_Z + PLANE_TILT * X
-    const std::array<std::array<float, 3>, 3> sourceK = {{{60.0f, 0.0f, 37.0f}, {0.0f, 45.0f, 26.0f}, {0.0f, 0.0f, 1.0f}}};
+    constexpr float BASELINE = 200.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;  // Depth plane in the target frame: Z = PLANE_Z + PLANE_TILT * X
+    const std::array<std::array<float, 3>, 3> sourceK = {{{60.0f, 0.0f, 37.0f}, {0.0f, 36.0f, 26.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::array<std::array<float, 3>, 3> targetK = {{{58.0f, 0.0f, 40.0f}, {0.0f, 44.0f, 28.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::vector<float> distortion = {-0.12f, 0.03f, 0.002f, -0.001f, 0.0f};
     const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
@@ -503,9 +503,11 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
                         if(!shown(turnedTransformation, plainPixel)) continue;
                         ++checked;
                         if(isDepth) {
-                            const float expected = depths[y * W + x];
-                            const float difference = std::abs(aligned.at<uint16_t>(y, x) - expected);
-                            matched += difference <= 0.02f * expected;
+                            const auto planeDepth = [&](float column) { return PLANE_Z / (1.0f - PLANE_TILT * (column - targetK[0][2]) / targetK[0][0]); };
+                            const float lowest = std::min(planeDepth(x - 2.0f), planeDepth(x + 2.0f));  // Nearest sampling and the splat to u + 1
+                            const float highest = std::max(planeDepth(x - 2.0f), planeDepth(x + 2.0f));
+                            const float depth = aligned.at<uint16_t>(y, x);
+                            matched += depth >= 0.995f * lowest && depth <= 1.005f * highest;
                         } else {
                             cv::Mat sample;
                             cv::getRectSubPix(plainGray, {1, 1}, plainPixel, sample);
