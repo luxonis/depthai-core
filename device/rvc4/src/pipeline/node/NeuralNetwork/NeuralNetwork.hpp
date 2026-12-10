@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -70,7 +69,6 @@ class NeuralNetwork : public node::NeuralNetwork {
     std::vector<std::unique_ptr<zdl::SNPE::SNPE>> models;
     std::unordered_map<std::string, zdl::DlSystem::PerformanceProfile_t> fromStringToPerformanceProfile;
     std::unordered_map<std::string, zdl::DlSystem::ExecutionPriorityHint_t> fromStringToExecutionPriorityHint;
-    std::atomic<bool> ignoredStrideWarned{false};
 
     void threadedRun(int threadId);
     void SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize);

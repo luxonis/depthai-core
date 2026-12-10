@@ -4,6 +4,7 @@
 #include "../NeuralNetwork.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -40,6 +41,7 @@
 
 namespace {
 
+std::atomic<bool> ignoredStrideWarned{false};
 
 constexpr const size_t SEED_LEN = 64;
 
@@ -568,6 +570,42 @@ static size_t calcSizeFromDims(const zdl::DlSystem::Dimension* dims, size_t rank
     return size;
 }
 
+static std::optional<dai::span<uint8_t>> getPackedRows(
+    ImgFrame& frame, size_t rowBytes, size_t height, std::vector<uint8_t>& packedBuffer, spdlog::logger& logger) {
+    const auto data = frame.getData();
+    const size_t stride = frame.getStride();
+    const size_t offset = frame.fb.p1Offset;
+
+    const bool alreadyPacked = stride == rowBytes && offset == 0;
+    if(alreadyPacked) {
+        return data;
+    }
+
+    const bool paddedRowsFitInData = stride >= rowBytes && offset + stride * (height - 1) + rowBytes <= data.size();
+    if(paddedRowsFitInData) {
+        packedBuffer.resize(rowBytes * height);
+        for(size_t row = 0; row < height; row++) {
+            std::memcpy(packedBuffer.data() + row * rowBytes, data.data() + offset + row * stride, rowBytes);
+        }
+        return dai::span<uint8_t>(packedBuffer);
+    }
+
+    const bool dataHoldsPackedRows = data.size() >= rowBytes * height;
+    if(dataHoldsPackedRows) {
+        if(!ignoredStrideWarned.exchange(true)) {
+            logger.warn("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes. Ignoring them and reading packed rows of {} bytes.",
+                        stride,
+                        offset,
+                        data.size(),
+                        rowBytes);
+        }
+        return data;
+    }
+
+    logger.error("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes (row {} bytes).", stride, offset, data.size(), rowBytes);
+    return std::nullopt;
+}
+
 std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std::shared_ptr<ImgFrame>& input,
                                                                       std::vector<uint8_t>& conversionBuffer,
                                                                       const DlSystem::IBufferAttributes& bufferAtributes) {
@@ -599,35 +637,14 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
     auto elementType = snpeType->getElementType();
     using ElementType = DlSystem::UserBufferEncoding::ElementType_t;
 
-    auto dataSpan = input->getData();
-    std::vector<uint8_t> packedData;
+    std::vector<uint8_t> packedRowsToConvert;
+    auto& packedBuffer = elementType == ElementType::TF8 ? conversionBuffer : packedRowsToConvert;
     const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(input->getBytesPerPixel());
-    const size_t stride = input->getStride();
-    const size_t offset = input->fb.p1Offset;
-    if(stride != rowBytes || offset != 0) {
-        const bool stridedLayoutFits = stride >= rowBytes && offset + stride * (height - 1) + rowBytes <= dataSpan.size();
-        if(stridedLayoutFits) {
-            auto& packed = elementType == ElementType::TF8 ? conversionBuffer : packedData;
-            packed.resize(rowBytes * height);
-            for(size_t row = 0; row < height; row++) {
-                std::memcpy(packed.data() + row * rowBytes, dataSpan.data() + offset + row * stride, rowBytes);
-            }
-            dataSpan = packed;
-        } else if(dataSpan.size() >= rowBytes * height) {
-            if(!ignoredStrideWarned.exchange(true)) {
-                logger->warn(
-                    "Input image stride {} or plane offset {} doesn't fit the image data of {} bytes. Ignoring them and reading packed rows of {} bytes.",
-                    stride,
-                    offset,
-                    dataSpan.size(),
-                    rowBytes);
-            }
-        } else {
-            logger->error(
-                "Input image stride {} or plane offset {} doesn't fit the image data of {} bytes (row {} bytes).", stride, offset, dataSpan.size(), rowBytes);
-            return std::nullopt;
-        }
+    const auto packedRows = getPackedRows(*input, rowBytes, height, packedBuffer, *logger);
+    if(!packedRows) {
+        return std::nullopt;
     }
+    const auto dataSpan = *packedRows;
 
     switch(elementType) {
         case ElementType::TF8: {
