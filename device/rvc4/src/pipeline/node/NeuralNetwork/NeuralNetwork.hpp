@@ -8,7 +8,6 @@
 
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
-#include "depthai/common/DeviceModelInfo.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/properties/NeuralNetworkProperties.hpp"
 #include "depthai/utility/LockingQueue.hpp"
@@ -120,7 +119,8 @@ class NeuralNetwork : public node::NeuralNetwork {
     static const std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> modelPaths;
     static std::string resolveModelPath(dai::DeviceModelZoo modelType);
     static bool isModelAvailable(dai::DeviceModelZoo modelType);
-    static dai::DeviceModelInfo getDeviceModelInfo(dai::DeviceModelZoo modelType);
+
+    std::string loadedDeviceModelPath;  // Empty when the model came from the host
 };
 
 }  // namespace gate

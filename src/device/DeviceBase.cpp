@@ -1807,15 +1807,16 @@ std::vector<DeviceModelZoo> DeviceBase::getSupportedDeviceModels() {
     return pimpl->rpcCallChecked<std::vector<DeviceModelZoo>>("getSupportedDeviceModels");
 }
 
-DeviceModelInfo DeviceBase::getDeviceModelInfo(DeviceModelZoo model) {
+std::string DeviceBase::getNodeDeviceModelPath(int64_t id) {
     if(getPlatform() != Platform::RVC4) {
-        throw std::runtime_error(fmt::format("getDeviceModelInfo is not supported on {}: only RVC4 devices have device zoo models", getPlatformAsString()));
+        throw std::runtime_error(fmt::format("getNodeDeviceModelPath is not supported on {}: only RVC4 devices have device zoo models", getPlatformAsString()));
     }
     try {
-        return pimpl->rpcCallChecked<DeviceModelInfo>("getDeviceModelInfo", model);
+        return pimpl->rpcCallChecked<std::string>("getNodeDeviceModelPath", id);
     } catch(const nanorpc::core::exception::logic& ex) {
-        if(std::string(ex.what()).find("Function not found") == std::string::npos) throw;
-        throw std::runtime_error("getDeviceModelInfo is not supported by the firmware on this device: use a depthai version with RVC4 firmware that has it");
+        if(std::string(ex.what()).find("Function not found") == std::string::npos) throw;  // nanorpc has no error code for an unknown function
+        throw std::runtime_error(
+            "getNodeDeviceModelPath is not supported by the firmware on this device: use a depthai version with RVC4 firmware that has it");
     }
 }
 

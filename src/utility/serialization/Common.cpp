@@ -6,7 +6,6 @@
 #include "depthai/common/Color.hpp"
 #include "depthai/common/CpuUsage.hpp"
 #include "depthai/common/DetectionParserOptions.hpp"
-#include "depthai/common/DeviceModelInfo.hpp"
 #include "depthai/common/EepromData.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
@@ -41,8 +40,6 @@ DEPTHAI_SERIALIZE_EXT_DEFINE(ChipTemperatureRVC4)
 DEPTHAI_SERIALIZE_EXT_DEFINE(Color)
 DEPTHAI_SERIALIZE_EXT_DEFINE(CpuUsage)
 DEPTHAI_SERIALIZE_EXT_DEFINE(DetectionParserOptions)
-DEPTHAI_SERIALIZE_EXT_DEFINE(DeviceModelAsset)
-DEPTHAI_SERIALIZE_EXT_DEFINE(DeviceModelInfo)
 DEPTHAI_SERIALIZE_OPTIONAL_EXT_DEFINE(EepromData)
 DEPTHAI_SERIALIZE_OPTIONAL_DEFINE(Extrinsics)
 DEPTHAI_SERIALIZE_EXT_DEFINE(MultiDeviceExtrinsics)

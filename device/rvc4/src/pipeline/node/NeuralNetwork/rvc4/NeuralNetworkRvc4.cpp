@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <magic_enum/magic_enum.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,7 +36,6 @@
 #include "pipeline/NodeTiming.hpp"
 #include "spdlog/fmt/ostr.h"
 #include "utilities/fmtUtils.hpp"
-#include "utility/Sha256.hpp"
 
 namespace {
 
@@ -126,21 +126,6 @@ bool isDeviceModelInstalled(const std::string& modelPath) {
     if(!std::filesystem::is_regular_file(modelPath)) return false;
     const auto package = getLensUdoPackage(modelPath);
     return !package || (std::filesystem::is_regular_file(package->registration) && std::filesystem::is_regular_file(package->implementation));
-}
-
-dai::DeviceModelAsset getDeviceModelAsset(const std::string& path) {
-    static std::mutex mutex;
-    static std::unordered_map<std::string, dai::DeviceModelAsset> assets;
-    std::lock_guard<std::mutex> lock(mutex);
-    if(const auto it = assets.find(path); it != assets.end()) return it->second;
-
-    std::ifstream file(path, std::ios::binary);
-    if(!file) throw std::runtime_error("Cannot open the device model file " + path);
-    dai::utility::Sha256 sha256;
-    sha256.update(file);
-    if(file.bad()) throw std::runtime_error("Cannot read the device model file " + path);
-    dai::DeviceModelAsset asset{path, std::filesystem::file_size(path), sha256.finalHex()};
-    return assets.emplace(path, std::move(asset)).first->second;
 }
 
 void registerModelUdoPackage(const std::string& modelPath) {
@@ -268,18 +253,6 @@ bool NeuralNetwork::isModelAvailable(dai::DeviceModelZoo modelType) {
     });
 }
 
-dai::DeviceModelInfo NeuralNetwork::getDeviceModelInfo(dai::DeviceModelZoo modelType) {
-    const auto modelPath = resolveModelPath(modelType);
-    dai::DeviceModelInfo info;
-    info.model = modelType;
-    info.assets.push_back(getDeviceModelAsset(modelPath));
-    if(const auto package = getLensUdoPackage(modelPath)) {
-        info.assets.push_back(getDeviceModelAsset(package->registration.string()));
-        info.assets.push_back(getDeviceModelAsset(package->implementation.string()));
-    }
-    return info;
-}
-
 void NeuralNetwork::logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model) {
     logger->info("Model info:");
     auto inputNames = model->getInputTensorNames();
@@ -378,6 +351,8 @@ void NeuralNetwork::buildStage1() {
     if(properties.deviceModel.has_value()) {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
+        logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
+        loadedDeviceModelPath = selectedModelPath;
         auto decoded = xor_file_with_seed(selectedModelPath);
 
         setModelData(decoded);

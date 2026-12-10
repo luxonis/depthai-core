@@ -100,9 +100,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
     /**
      * @brief Get the archive owned by this Node.
      *
-     * @returns constant reference to this Nodes archive, or std::nullopt when the node has no archive. A model that is set with
-     * setModelFromDeviceZoo() has no archive: the device loads its own model files. To get their identity (path, size and
-     * SHA-256), use DeviceBase::getDeviceModelInfo().
+     * @returns constant reference to this Nodes archive
      */
     std::optional<std::reference_wrapper<const NNArchive>> getNNArchive() const;
 
@@ -220,8 +218,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
     int getNumInferenceThreads() const;
 
     /**
-     * Set model from Device Model Zoo. The device loads the model from its own files, so getNNArchive() then returns std::nullopt.
-     * DeviceBase::getDeviceModelInfo() gives the identity (path, size and SHA-256) of these files.
+     * Set model from Device Model Zoo
      * @param model DeviceModelZoo model enum
      * @note Only applicable for RVC4 devices with OS 1.20.5 or higher
      */

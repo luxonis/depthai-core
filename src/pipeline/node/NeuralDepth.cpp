@@ -27,6 +27,13 @@ std::shared_ptr<NeuralDepth> NeuralDepth::build(Output& leftInput, Output& right
     return std::static_pointer_cast<NeuralDepth>(shared_from_this());
 }
 
+std::string NeuralDepth::getLoadedModel() const {
+    if(device == nullptr) {
+        throw std::runtime_error("NeuralDepth has no device: create it in a pipeline with a device and start the pipeline first");
+    }
+    return device->getNodeDeviceModelPath(neuralNetwork->id);
+}
+
 std::pair<int, int> NeuralDepth::getInputSize(DeviceModelZoo model) {
     switch(model) {
         case DeviceModelZoo::NEURAL_DEPTH_1248X780:

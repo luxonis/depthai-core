@@ -1263,7 +1263,6 @@ int main(int argc, char** args) {
             }
             return supportedModels;
         });
-        rpcHandle(*mainRpc, "getDeviceModelInfo", [](dai::DeviceModelZoo model) { return dai::gate::NeuralNetwork::getDeviceModelInfo(model); });
         rpcHandle(*mainRpc, "isNeuralDepthSupported", []() {
             const std::array<dai::DeviceModelZoo, 4> requiredModels = {
                 dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
@@ -1275,6 +1274,16 @@ int main(int argc, char** args) {
             return std::all_of(requiredModels.begin(), requiredModels.end(), [](const auto& model) {
                 return dai::gate::NeuralNetwork::isModelAvailable(model);
             });
+        });
+        rpcHandle(*mainRpc, "getNodeDeviceModelPath", [](int64_t nodeId) {
+            const auto neuralNetwork = std::dynamic_pointer_cast<dai::gate::NeuralNetwork>(pipeline.getNode(nodeId));
+            if(neuralNetwork == nullptr) {
+                throw std::runtime_error(fmt::format("Node {} is not a NeuralNetwork node of the pipeline on the device: start the pipeline first", nodeId));
+            }
+            if(neuralNetwork->loadedDeviceModelPath.empty()) {
+                throw std::runtime_error(fmt::format("NeuralNetwork node {} has not loaded a device zoo model", nodeId));
+            }
+            return neuralNetwork->loadedDeviceModelPath;
         });
         rpcHandle(*mainRpc, "hasGPU", []() { return dai::utils::hasGPU(); });
 

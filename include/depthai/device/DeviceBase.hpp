@@ -20,7 +20,6 @@
 #include "depthai/common/ChipTemperature.hpp"
 #include "depthai/common/ConnectionInterface.hpp"
 #include "depthai/common/CpuUsage.hpp"
-#include "depthai/common/DeviceModelInfo.hpp"
 #include "depthai/common/DeviceModelZoo.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
 #include "depthai/common/Extrinsics.hpp"
@@ -1155,17 +1154,16 @@ class DeviceBase {
     std::vector<DeviceModelZoo> getSupportedDeviceModels();
 
     /**
-     * Returns the identity of a device zoo model: the path, size and SHA-256 of each file that the device loads for it.
-     * The device selects the files in the same way as a NeuralNetwork node that uses NeuralNetwork::setModelFromDeviceZoo().
-     * The first call for a model reads its files on the device; the device keeps the result.
+     * Gets the path of the device zoo model file that a running NeuralNetwork node with a given ID loaded.
+     * NeuralDepth::getLoadedModel() uses it.
      *
      * @note Only RVC4 devices have device zoo models.
-     * @param model Device zoo model
-     * @returns Files of the model and their SHA-256
-     * @throws std::runtime_error if the device is not RVC4, the model is not available on the device,
-     * or the device firmware does not have this function
+     * @param id Node ID of a NeuralNetwork node that uses NeuralNetwork::setModelFromDeviceZoo()
+     * @returns Path of the model file on the device
+     * @throws std::runtime_error if the device is not RVC4, the pipeline did not start, the node does not use a device zoo
+     * model, or the device firmware does not have this function
      */
-    DeviceModelInfo getDeviceModelInfo(DeviceModelZoo model);
+    std::string getNodeDeviceModelPath(int64_t id);
 
     /**
      * Configures Timesync service on device. It keeps host and device clocks in sync

@@ -42,6 +42,7 @@ void bind_neuraldepth(pybind11::module& m, void* pCallstack) {
             DOC(dai, node, NeuralDepth, rectifiedRight))
         .def_static("getInputSize", &NeuralDepth::getInputSize, py::arg("model"), DOC(dai, node, NeuralDepth, getInputSize))
         .def("setRectification", &NeuralDepth::setRectification, py::arg("enable"), DOC(dai, node, NeuralDepth, setRectification))
+        .def("getLoadedModel", &NeuralDepth::getLoadedModel, py::call_guard<py::gil_scoped_release>(), DOC(dai, node, NeuralDepth, getLoadedModel))
         .def_readonly("inputConfig", &NeuralDepth::inputConfig, DOC(dai, node, NeuralDepth, inputConfig))
         .def_readonly("initialConfig", &NeuralDepth::initialConfig, DOC(dai, node, NeuralDepth, initialConfig))
         .def_readonly("disparity", &NeuralDepth::disparity, DOC(dai, node, NeuralDepth, disparity), DOC(dai, node, NeuralDepth, disparity))
