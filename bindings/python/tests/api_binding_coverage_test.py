@@ -92,6 +92,8 @@ def test_object_tracker_config_is_registered_and_mutable():
     (dai.ImgFrame, dai.DatatypeEnum.ImgFrame),
     (dai.EncodedFrame, dai.DatatypeEnum.EncodedFrame),
     (dai.GateControl, dai.DatatypeEnum.GateControl),
+    (dai.RecordControl, dai.DatatypeEnum.RecordControl),
+    (dai.RecordStatus, dai.DatatypeEnum.RecordStatus),
 ])
 def test_virtual_datatype_dispatch(factory, datatype):
     assert factory().getDatatype() == datatype
@@ -389,10 +391,19 @@ def test_record_configuration_enums():
     config = dai.RecordConfig()
     assert config.state == dai.RecordConfig.RecordReplayState.NONE
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.DEFAULT
+    assert config.replayOnEnd is None
     config.state = dai.RecordConfig.RecordReplayState.RECORD
     config.compressionLevel = dai.RecordConfig.CompressionLevel.FASTEST
+    config.replayOnEnd = dai.HolisticReplayOnEnd.STOP
     assert config.state == dai.RecordConfig.RecordReplayState.RECORD
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.FASTEST
+    assert config.replayOnEnd == dai.HolisticReplayOnEnd.STOP
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.LOOP) == "loop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.STOP) == "stop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.NOTHING) == "nothing"
+    assert dai.holisticReplayOnEndFromString(" STOP ") == dai.HolisticReplayOnEnd.STOP
+    with pytest.raises(ValueError, match="loop, stop, or nothing"):
+        dai.holisticReplayOnEndFromString("sideways")
 
 
 def test_binary_asset_overloads():

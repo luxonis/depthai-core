@@ -4,9 +4,11 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -70,9 +72,26 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
 
    protected:
     RecordConfig recordConfig;
+    /// Set when enableHolisticReplay is given an onEnd. Empty leaves the choice to record_config.json, then loop.
+    std::optional<HolisticReplayOnEnd> holisticReplayOnEnd;
     bool enableHolisticRecordReplay = false;
     std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
     bool removeRecordReplayFiles = true;
+    /// A device recording download failed. Holistic packing must not build a partial archive.
+    bool recordTransferFailed = false;
+    /// finishHolisticRecordAndReplay skips packing when wait() already packed the archive.
+    bool holisticRecordPacked = false;
+    /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
+    bool packRecordingOnWait = false;
+    /// Device replay nodes drop the cache holds from this start before the device closes.
+    /// Host replay nodes keep those holds until the node is destroyed, after wait() has joined them.
+    void waitForReplayNodes();
+    /// Host stand-in for a replay node whose thread runs in the device process.
+    /// The device object sets ThreadedNode::running itself. This updates the host object.
+    void mirrorDeviceReplayRunning(bool active);
+    /// Copy device recordings to the host while the device is still connected.
+    /// A null device copies every connected device. Names already copied are skipped.
+    void transferRecordings(Device* onlyDevice = nullptr);
     std::string defaultDeviceId;
     std::unordered_map<Node::Id, std::shared_ptr<Device>> bridgeHostDevices;
     bool buildingOnHost = true;
@@ -88,6 +107,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<std::shared_ptr<Node>> getSourceNodes();
 
    private:
+    /// Apply recorded camera features on the default device. No-op without a device.
+    void mockDefaultDeviceCameraFeatures(const std::filesystem::path& replayPath);
+
     static std::string createTelemetryPipelineId();
 
     Node::Id getNextUniqueId();
@@ -189,6 +211,18 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::mutex asyncStopMtx;
     void stopAsync();  // No-op when a stop on asyncStopThread was already requested
     void joinAsyncStop();
+    // This worker owns no pipeline reference; start(), wait(), and destruction join it.
+    std::thread devicePipelineMonitorThread;
+    std::mutex devicePipelineMonitorMtx;
+    void startDevicePipelineMonitor();
+    void joinDevicePipelineMonitor();
+    struct RecordPull {
+        bool copied = false;
+        bool removed = false;
+    };
+    std::mutex recordTransferMtx;
+    std::unordered_map<const Device*, std::unordered_map<std::string, RecordPull>> pulledRecordings;
+    bool deviceRecordingsTransferred(const Device* device);
     std::string telemetryPipelineId{createTelemetryPipelineId()};
     std::optional<std::chrono::steady_clock::time_point> telemetryPipelineStartedAt;
 
@@ -518,6 +552,10 @@ class Pipeline {
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
+    // RecordVideo scans producer-side connections. The map still lives on PipelineImpl.
+    NodeConnectionMap getConnectionMap() const {
+        return impl()->getConnectionMap();
+    }
 
     /// Get pipelines AssetManager as reference
     const AssetManager& getAssetManager() const {
@@ -892,7 +930,15 @@ class Pipeline {
 
     /// Record and Replay
     void enableHolisticRecord(const RecordConfig& config);
-    void enableHolisticReplay(const std::string& pathToRecording);
+    /**
+     * Replay a holistic recording.
+     * @param pathToRecording Archive or directory produced by holistic record.
+     * @param onEnd How playback ends. Omitted uses replayOnEnd in the recording's record_config.json, or loop when that field is absent.
+     * LOOP plays again. STOP plays once and stops the pipeline after every stream has finished. NOTHING plays once and leaves the pipeline running.
+     * This argument overrides the JSON field. DEPTHAI_REPLAY_ON_END=loop, stop, or nothing overrides that field only when replay is enabled with
+     * DEPTHAI_REPLAY.
+     */
+    void enableHolisticReplay(const std::string& pathToRecording, std::optional<HolisticReplayOnEnd> onEnd = std::nullopt);
     bool isHolisticRecordEnabled() const;
     bool isHolisticReplayEnabled() const;
 

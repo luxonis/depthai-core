@@ -53,36 +53,57 @@ void ByteRecorder::setWriter(const std::string& filePath, RecordConfig::Compress
             options.compression = mcap::Compression::None;
             break;
         case RecordConfig::CompressionLevel::FASTEST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Fastest;
             break;
         case RecordConfig::CompressionLevel::FAST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Fast;
             break;
         case RecordConfig::CompressionLevel::DEFAULT:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Default;
             break;
         case RecordConfig::CompressionLevel::SLOW:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Slow;
             break;
         case RecordConfig::CompressionLevel::SLOWEST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Slowest;
             break;
     }
-    options.compression = mcap::Compression::Lz4;
-    const auto res = writer.open(filePath, options);
-    if(!res.ok()) {
-        throw std::runtime_error("Failed to open file for writing: " + res.message);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output.open(filePath, std::ios::binary | std::ios::trunc);
+    try {
+        writer.open(output, options);
+        initialized = true;
+    } catch(...) {
+        writer.terminate();
+        throw;
     }
 }
 
 ByteRecorder::~ByteRecorder() {
-    close();
+    try {
+        close();
+    } catch(const std::exception&) {
+        // Recording nodes report errors from explicit close; destructors only clean up.
+    }
 }
 
 void ByteRecorder::close() {
     if(initialized) {
-        writer.close();
         initialized = false;
+        try {
+            writer.close();
+            output.close();
+        } catch(...) {
+            writer.terminate();
+            output.exceptions(std::ios::goodbit);
+            output.close();
+            throw;
+        }
     }
 }
 
@@ -159,14 +180,43 @@ std::optional<std::tuple<uint32_t, uint32_t>> BytePlayer::getVideoSize(const std
     return std::nullopt;
 #else
     (void)filePath;
-    throw std::runtime_error("BytePlayer::getVideoSize requires protobuf support");
+    throw std::runtime_error("Reading video size from .mcap metadata requires protobuf support");
 #endif
+}
+
+bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure) {
+    if(directory.empty()) {
+        failure = "is empty";
+        return false;
+    }
+    std::error_code error;
+    const auto status = std::filesystem::status(directory, error);
+    if(!error && std::filesystem::is_directory(status)) {
+        failure.clear();
+        return true;
+    }
+    if(!error && std::filesystem::exists(status)) {
+        failure = "is not a directory";
+        return false;
+    }
+    error.clear();
+    std::filesystem::create_directories(directory, error);
+    if(error || !std::filesystem::is_directory(directory)) {
+        failure = error ? error.message() : "could not be created";
+        return false;
+    }
+    failure.clear();
+    return true;
 }
 
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) {
     if(!platform::checkPathExists(recordPath)) {
         if(recordPath.extension() != ".json") {
-            std::filesystem::create_directories(recordPath);
+            std::string failure;
+            if(!ensureRecordDirectory(recordPath, failure)) {
+                spdlog::warn("DEPTHAI_RECORD path could not be created: {}. Record disabled.", failure);
+                return false;
+            }
         } else {
             spdlog::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
             return false;
@@ -184,12 +234,14 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
             json j = json::parse(file);
             config = j.get<RecordConfig>();
 
-            if(platform::checkPathExists(config.outputDir, true)) {
-                recordPath = config.outputDir;
-            } else {
-                spdlog::warn("DEPTHAI_RECORD outputDir is not a directory. Record disabled.");
+            std::string failure;
+            if(!ensureRecordDirectory(config.outputDir, failure)) {
+                spdlog::warn("DEPTHAI_RECORD outputDir {}: {}. Record disabled.", config.outputDir.string(), failure);
                 return false;
             }
+            recordPath = config.outputDir;
+        } catch(const std::invalid_argument&) {
+            throw;
         } catch(const std::exception& e) {
             spdlog::warn("Error while processing DEPTHAI_RECORD json file: {}. Record disabled.", e.what());
             return false;

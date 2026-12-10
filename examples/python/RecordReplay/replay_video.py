@@ -12,7 +12,7 @@ args = parser.parse_args()
 
 # Check if the input video file exists
 if not Path(args.inputVideo).exists():
-    print("First record a video using the record_video.py script")
+    print("First record a video using the record_basic.py script")
     raise FileNotFoundError(f'Input video file not found: {args.inputVideo}')
 
 with dai.Pipeline() as pipeline:
@@ -27,11 +27,7 @@ with dai.Pipeline() as pipeline:
 
     pipeline.start()
     while pipeline.isRunning() and replay.isRunning():
-        try:
-            outFrame : dai.ImgFrame = videoOut.get()
-        except dai.MessageQueue.QueueException:
-            # Replay stopped the pipeline
-            break
+        outFrame : dai.ImgFrame = videoOut.get()
         outFrameCv = outFrame.getCvFrame()
         cv2.imshow("video", outFrameCv)
         if cv2.waitKey(1) == ord('q'):

@@ -1,16 +1,85 @@
 #ifndef SHA1_HPP  // From https://github.com/vog/sha1/blob/3f8a4aa032d144309d00dbfe972906a49b3631b9/sha1.hpp (public domain)
 #define SHA1_HPP
 
-#include <cstdint>
-#include <fstream>
-#include <iomanip>
-#include <iostream>
-#include <sstream>
-#include <string>
+// The firmware build compiles the callers of this header and does not link libcrypto.
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+
+    #include <openssl/evp.h>
+
+    #include <cstddef>
+    #include <fstream>
+    #include <istream>
+    #include <memory>
+    #include <stdexcept>
+    #include <string>
+
+class SHA1 {
+   public:
+    SHA1() : ctx(EVP_MD_CTX_new(), &EVP_MD_CTX_free) {
+        if(ctx == nullptr || EVP_DigestInit_ex(ctx.get(), EVP_sha1(), nullptr) != 1) {
+            throw std::runtime_error("SHA-1 init failed");
+        }
+    }
+
+    void update(const void* data, std::size_t len) {
+        if(len == 0) return;
+        if(EVP_DigestUpdate(ctx.get(), data, len) != 1) throw std::runtime_error("SHA-1 update failed");
+    }
+
+    void update(const std::string& text) {
+        update(text.data(), text.size());
+    }
+
+    void update(std::istream& input) {
+        char buffer[4096];
+        while(input) {
+            input.read(buffer, sizeof(buffer));
+            const auto count = input.gcount();
+            if(count > 0) update(buffer, static_cast<std::size_t>(count));
+        }
+    }
+
+    std::string final() {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int digestLen = 0;
+        if(EVP_DigestFinal_ex(ctx.get(), digest, &digestLen) != 1 || digestLen != 20) {
+            throw std::runtime_error("SHA-1 final failed");
+        }
+        if(EVP_DigestInit_ex(ctx.get(), EVP_sha1(), nullptr) != 1) throw std::runtime_error("SHA-1 init failed");
+        const char hexDigits[] = "0123456789abcdef";
+        std::string out(static_cast<std::size_t>(digestLen) * 2, '0');
+        for(unsigned int i = 0; i < digestLen; i++) {
+            out[static_cast<std::size_t>(i * 2)] = hexDigits[digest[i] >> 4];
+            out[static_cast<std::size_t>(i * 2 + 1)] = hexDigits[digest[i] & 0x0f];
+        }
+        return out;
+    }
+
+    static std::string from_file(const std::string& filename) {
+        std::ifstream stream(filename.c_str(), std::ios::binary);
+        SHA1 checksum;
+        checksum.update(stream);
+        return checksum.final();
+    }
+
+   private:
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx;
+};
+
+#else
+
+    #include <cstddef>
+    #include <cstdint>
+    #include <fstream>
+    #include <iomanip>
+    #include <iostream>
+    #include <sstream>
+    #include <string>
 
 class SHA1 {
    public:
     SHA1();
+    void update(const void* data, std::size_t len);
     void update(const std::string& s);
     void update(std::istream& is);
     std::string final();
@@ -180,23 +249,32 @@ inline SHA1::SHA1() {
     reset(digest, buffer, transforms);
 }
 
-inline void SHA1::update(const std::string& s) {
-    std::istringstream is(s);
-    update(is);
-}
-
-inline void SHA1::update(std::istream& is) {
-    while(true) {
-        char sbuf[BLOCK_BYTES];
-        is.read(sbuf, BLOCK_BYTES - buffer.size());
-        buffer.append(sbuf, (std::size_t)is.gcount());
-        if(buffer.size() != BLOCK_BYTES) {
-            return;
-        }
+inline void SHA1::update(const void* data, std::size_t len) {
+    const auto* bytes = static_cast<const char*>(data);
+    while(len > 0) {
+        const std::size_t space = BLOCK_BYTES - buffer.size();
+        const std::size_t take = len < space ? len : space;
+        buffer.append(bytes, take);
+        bytes += take;
+        len -= take;
+        if(buffer.size() != BLOCK_BYTES) return;
         uint32_t block[BLOCK_INTS];
         buffer_to_block(buffer, block);
         transform(digest, block, transforms);
         buffer.clear();
+    }
+}
+
+inline void SHA1::update(const std::string& text) {
+    update(text.data(), text.size());
+}
+
+inline void SHA1::update(std::istream& input) {
+    char chunk[BLOCK_BYTES];
+    while(input) {
+        input.read(chunk, sizeof(chunk));
+        const auto count = input.gcount();
+        if(count > 0) update(chunk, static_cast<std::size_t>(count));
     }
 }
 
@@ -240,5 +318,7 @@ inline std::string SHA1::from_file(const std::string& filename) {
     checksum.update(stream);
     return checksum.final();
 }
+
+#endif  // DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
 
 #endif /* SHA1_HPP */

@@ -63,6 +63,8 @@
 #include "node/Align/Align.hpp"
 #include "node/Camera/Camera.hpp"
 #include "node/ImageAlign/ImageAlign.hpp"
+#include "node/Replay/Replay.hpp"
+#include "node/Record/Record.hpp"
 #include "node/Warp/Warp.hpp"
 #include "node/VideoEncoder.hpp"
 #include "node/XLinkIn.hpp"
@@ -165,6 +167,9 @@ decltype(PipelineEventAggregation::NAME) constexpr PipelineEventAggregation::NAM
 decltype(Rectification::NAME) constexpr Rectification::NAME;
 decltype(NeuralDepth::NAME) constexpr NeuralDepth::NAME;
 decltype(GPUStereo::NAME) constexpr GPUStereo::NAME;
+decltype(RecordVideo::NAME) constexpr RecordVideo::NAME;
+decltype(ReplayVideo::NAME) constexpr ReplayVideo::NAME;
+decltype(ReplayMetadataOnly::NAME) constexpr ReplayMetadataOnly::NAME;
 decltype(Gate::NAME) constexpr Gate::NAME;
 decltype(Stitching::NAME) constexpr Stitching::NAME;
 decltype(DynamicCalibration::NAME) constexpr DynamicCalibration::NAME;
@@ -275,6 +280,9 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[PointCloud::NAME] = nodeHelper<PointCloud>;
     handler[SystemLogger::NAME] = nodeHelper<SystemLogger>;
     handler[Camera::NAME] = nodeHelper<Camera>;
+    handler[RecordVideo::NAME] = nodeHelper<RecordVideo>;
+    handler[ReplayVideo::NAME] = nodeHelper<ReplayVideo>;
+    handler[ReplayMetadataOnly::NAME] = nodeHelper<ReplayMetadataOnly>;
     handler[Stitching::NAME] = nodeHelper<Stitching>;
     handler[DynamicCalibration::NAME] = nodeHelper<DynamicCalibration>;
     handler[AutoCalibration::NAME] = nodeHelper<AutoCalibration>;

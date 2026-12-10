@@ -449,6 +449,8 @@ set(TARGET_CORE_SOURCES
     src/capabilities/Capabilities.cpp
     src/pipeline/datatype/VppConfig.cpp
     src/pipeline/datatype/GateControl.cpp
+    src/pipeline/datatype/RecordControl.cpp
+    src/pipeline/datatype/RecordStatus.cpp
     src/utility/H26xParsers.cpp
     src/utility/ImageManipImpl.cpp
     src/utility/ObjectTrackerImpl.cpp
@@ -456,8 +458,12 @@ set(TARGET_CORE_SOURCES
     src/utility/PipelineEventDispatcher.cpp
     src/utility/PipelineImplHelper.cpp
     src/utility/RecordReplay.cpp
+    src/utility/RecordingStore.cpp
+    src/utility/ReplayArchive.cpp
+    src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
+    src/utility/ArchiveSession.cpp
     src/utility/Telemetry.cpp
     src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
@@ -589,8 +595,72 @@ set(TARGET_OPENCV_SOURCES
     src/pipeline/node/host/Replay.cpp
     src/pipeline/node/ImageFilters.cpp
     src/opencv/RecordReplay.cpp
+    src/opencv/ReplayCache.cpp
+    src/opencv/ReplayDecode.cpp
     src/opencv/HolisticRecordReplay.cpp
 )
+
+# Link the same ffmpeg that OpenCV videoio uses. A newer pkg-config ffmpeg
+# duplicates avcodec symbols, so only an explicit ffmpeg@7 (or DEPTHAI_FFMPEG_ROOT) prefix is accepted.
+set(DEPTHAI_LIBAV_LIBS "")
+set(DEPTHAI_LIBAV_INCLUDE "")
+set(DEPTHAI_HAVE_LIBAV OFF)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    set(_depthai_ffmpeg_roots "/opt/homebrew/opt/ffmpeg@7" "/usr/local/opt/ffmpeg@7")
+    if(DEFINED ENV{DEPTHAI_FFMPEG_ROOT} AND NOT "$ENV{DEPTHAI_FFMPEG_ROOT}" STREQUAL "")
+        list(INSERT _depthai_ffmpeg_roots 0 "$ENV{DEPTHAI_FFMPEG_ROOT}")
+    endif()
+    foreach(_root IN LISTS _depthai_ffmpeg_roots)
+        if(EXISTS "${_root}/include/libavcodec/avcodec.h")
+            set(_found_libs "")
+            foreach(_lib avcodec avformat avutil)
+                if(EXISTS "${_root}/lib/lib${_lib}.dylib")
+                    list(APPEND _found_libs "${_root}/lib/lib${_lib}.dylib")
+                elseif(EXISTS "${_root}/lib/lib${_lib}.so")
+                    list(APPEND _found_libs "${_root}/lib/lib${_lib}.so")
+                endif()
+            endforeach()
+            list(LENGTH _found_libs _nlibs)
+            if(_nlibs EQUAL 3)
+                set(DEPTHAI_LIBAV_INCLUDE "${_root}/include")
+                set(DEPTHAI_LIBAV_LIBS "${_found_libs}")
+                set(DEPTHAI_HAVE_LIBAV ON)
+            endif()
+            break()
+        endif()
+    endforeach()
+endif()
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_HAVE_LIBAV)
+    file(GLOB _depthai_avcodec_sos "/usr/lib/*/libavcodec.so")
+    foreach(_codec IN LISTS _depthai_avcodec_sos)
+        get_filename_component(_libdir "${_codec}" DIRECTORY)
+        get_filename_component(_triplet "${_libdir}" NAME)
+        set(_inc "/usr/include/${_triplet}")
+        if(EXISTS "${_inc}/libavcodec/avcodec.h")
+            set(_found_libs "")
+            foreach(_lib avcodec avformat avutil)
+                if(EXISTS "${_libdir}/lib${_lib}.so")
+                    list(APPEND _found_libs "${_libdir}/lib${_lib}.so")
+                endif()
+            endforeach()
+            list(LENGTH _found_libs _nlibs)
+            if(_nlibs EQUAL 3)
+                set(DEPTHAI_LIBAV_INCLUDE "${_inc}")
+                set(DEPTHAI_LIBAV_LIBS "${_found_libs}")
+                set(DEPTHAI_HAVE_LIBAV ON)
+                break()
+            endif()
+        endif()
+    endforeach()
+endif()
+
+function(depthai_link_libav target_name)
+    if(DEPTHAI_HAVE_LIBAV)
+        target_include_directories(${target_name} PRIVATE "${DEPTHAI_LIBAV_INCLUDE}")
+        target_link_libraries(${target_name} PRIVATE ${DEPTHAI_LIBAV_LIBS})
+        target_compile_definitions(${target_name} PRIVATE DEPTHAI_HAVE_LIBAV)
+    endif()
+endfunction()
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
         src/pipeline/utilities/Stitching/Stitching.cpp
@@ -609,6 +679,13 @@ set(TARGET_RTABMAP_SOURCES
     src/rtabmap/RTABMapVIO.cpp
     src/rtabmap/RTABMapSLAM.cpp
 )
+
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    list(APPEND TARGET_CORE_SOURCES
+        src/pipeline/node/host/Record.cpp
+        src/utility/VideoRecorder.cpp
+    )
+endif()
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     list(APPEND TARGET_CORE_SOURCES
@@ -646,6 +723,9 @@ endif()
 
 
 add_library(${TARGET_CORE_NAME} ${TARGET_CORE_SOURCES})
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    target_compile_definitions(${TARGET_CORE_NAME} PRIVATE DEPTHAI_CORE_RECORD_SUPPORT)
+endif()
 add_library("${PROJECT_NAME}::${TARGET_CORE_ALIAS}" ALIAS ${TARGET_CORE_NAME})
 # Specify that we are building core
 target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_CORE)
@@ -765,6 +845,7 @@ if(DEPTHAI_BUILD_ZOO_HELPER)
         yaml-cpp::yaml-cpp
         CURL::libcurl
         cpr::cpr
+        OpenSSL::Crypto
     )
     add_executable(zoo_helper ${ZOO_HELPER_SOURCES})
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ENABLE_CURL)
@@ -834,6 +915,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
+    depthai_link_libav(${TARGET_CORE_NAME})
 
 endif()
 if(DEPTHAI_HAVE_PCL_SUPPORT AND DEPTHAI_MERGED_TARGET)
@@ -1129,6 +1211,9 @@ target_link_libraries(${TARGET_CORE_NAME}
         lz4::lz4
         Eigen3::Eigen
 )
+if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
+endif()
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1380,6 +1465,10 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_OPENCV_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
+    depthai_link_libav(${TARGET_OPENCV_NAME})
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
+    endif()
     if(DEPTHAI_HAVE_OPENCV_STITCHING)
         target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()

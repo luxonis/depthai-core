@@ -11,7 +11,11 @@
 namespace dai {
 namespace gate {
 
-class FrameAlignment {  // Layout that the vision accelerator expects: 128-byte strides, 32/16-row planes, 4096-byte plane sizes
+/**
+ * Re-lays out NV12 and GRAY8 frames into the stride and plane alignment that the
+ * vision accelerator expects (128-byte strides, 32/16-row planes, 4096-byte plane sizes).
+ */
+class FrameAlignment {
     static constexpr uint32_t alignUp(uint32_t value, uint32_t alignment) {
         return ((value + alignment - 1) / alignment) * alignment;
     }
@@ -62,34 +66,44 @@ class FrameAlignment {  // Layout that the vision accelerator expects: 128-byte 
             }
         }
 
-       public:
-        static ImgFrame convertImgFrameMeta(const dai::ImgFrame& frame) {
-            ImgFrame dst = frame;
-            switch(frame.getType()) {
-                case dai::ImgFrame::Type::NV12: {
-                    if(frame.getStride() != alignedWidth(frame.getStride()) || getFirstPlaneSize(frame) % 4096 != 0 || getSecondPlaneSize(frame) % 4096 != 0) {
-                        dst.fb.stride = alignedWidth(frame.getStride());
-                        const size_t yPlaneSize = dst.fb.stride * alignedHeight(frame.fb.height);
-                        const size_t uvPlaneSize = alignedSize(dst.fb.stride * alignedHeight2(frame.fb.height / 2));
-
-                        dst.fb.p2Offset = frame.fb.p1Offset + yPlaneSize;
-                        dst.fb.p3Offset = dst.fb.p2Offset + uvPlaneSize;
-                    }
-                    break;
-                }
-                case dai::ImgFrame::Type::GRAY8: {
-                    if(frame.getStride() != alignedWidth(frame.getStride()) || getFirstPlaneSize(frame) % 4096 != 0) {
-                        dst.fb.stride = alignedWidth(frame.getStride());
-                        dst.fb.p2Offset = frame.fb.p1Offset + dst.fb.stride * alignedHeight(frame.fb.height);
-                        dst.fb.p3Offset = dst.fb.p2Offset;
-                    }
-                    break;
-                }
-                default:
-                    break;
-            }
-            return dst;
+        static bool nv12ReadyForAccelerator(const dai::ImgFrame& frame) {
+            if(frame.fb.p2Offset <= frame.fb.p1Offset) return false;
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0;
         }
+
+        static bool gray8ReadyForAccelerator(const dai::ImgFrame& frame) {
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0;
+        }
+
+   public:
+    // Converts only NV12 and GRAY8. Leaves the rest as is.
+    static ImgFrame convertImgFrameMeta(const dai::ImgFrame& frame) {
+        ImgFrame dst = frame;
+        switch(frame.getType()) {
+            case dai::ImgFrame::Type::NV12: {
+                if(!nv12ReadyForAccelerator(frame)) {
+                    dst.fb.stride = alignedWidth(frame.getStride());
+                    const size_t yPlaneSize = dst.fb.stride * alignedHeight(frame.fb.height);
+                    const size_t uvPlaneSize = alignedSize(dst.fb.stride * alignedHeight2(frame.fb.height / 2));
+
+                    dst.fb.p2Offset = frame.fb.p1Offset + yPlaneSize;
+                    dst.fb.p3Offset = dst.fb.p2Offset + uvPlaneSize;
+                }
+                break;
+            }
+            case dai::ImgFrame::Type::GRAY8: {
+                if(!gray8ReadyForAccelerator(frame)) {
+                    dst.fb.stride = alignedWidth(frame.getStride());
+                    dst.fb.p2Offset = frame.fb.p1Offset + dst.fb.stride * alignedHeight(frame.fb.height);
+                    dst.fb.p3Offset = dst.fb.p2Offset;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return dst;
+    }
 
     static ImgFrame convertImgFrame(const dai::ImgFrame& frame) {
         ImgFrame dst = convertImgFrameMeta(frame);
@@ -119,7 +133,7 @@ class FrameAlignment {  // Layout that the vision accelerator expects: 128-byte 
         };
         switch(frame.getType()) {
             case dai::ImgFrame::Type::NV12: {
-                if(frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0) {
+                if(nv12ReadyForAccelerator(frame)) {
                     dst.data = AcceleratorMemory::convert(frame.data);
                 } else {
                     const size_t uvPlaneSize = alignedSize(dst.fb.stride * alignedHeight2(frame.fb.height / 2));
@@ -128,18 +142,23 @@ class FrameAlignment {  // Layout that the vision accelerator expects: 128-byte 
                     auto dstData = mem->getData();
                     const auto srcData = frame.getData();
 
+                    const size_t srcStride = frame.getStride();
+                    size_t srcUv = frame.fb.p2Offset;
+                    if(srcUv <= frame.fb.p1Offset) {
+                        srcUv = static_cast<size_t>(frame.fb.p1Offset) + srcStride * static_cast<size_t>(frame.fb.height);
+                    }
                     copyPlane(dstData.data() + dst.fb.p1Offset,
                               dst.fb.stride,
                               srcData,
                               frame.fb.p1Offset,
-                              frame.getStride(),
+                              srcStride,
                               frame.fb.width,
                               frame.fb.height);
                     copyPlane(dstData.data() + dst.fb.p2Offset,
                               dst.fb.stride,
                               srcData,
-                              frame.fb.p2Offset,
-                              frame.getStride(),
+                              srcUv,
+                              srcStride,
                               frame.fb.width,
                               frame.fb.height / 2);
 
@@ -148,7 +167,7 @@ class FrameAlignment {  // Layout that the vision accelerator expects: 128-byte 
                 break;
             }
             case dai::ImgFrame::Type::GRAY8: {
-                if(frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0) {
+                if(gray8ReadyForAccelerator(frame)) {
                     dst.data = AcceleratorMemory::convert(frame.data);
                 } else {
                     auto mem = dai::AcceleratorMemory::create(dst.fb.p2Offset);
