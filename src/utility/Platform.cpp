@@ -107,21 +107,26 @@ std::string getIPv4AddressAsString(std::uint32_t binary) {
 }
 
 bool isIPv4Address(const std::string& address) {
-    if(address.empty()) {
-        return false;
+    int parts = 0;
+    size_t i = 0;
+    while(true) {
+        const size_t start = i;
+        int value = 0;
+        while(i < address.size() && i - start < 4 && std::isdigit(static_cast<unsigned char>(address[i])) != 0) {
+            value = value * 10 + (address[i++] - '0');
+        }
+        const size_t digits = i - start;
+        if(digits == 0 || digits > 3 || (digits > 1 && address[start] == '0') || value > 255) {
+            return false;
+        }
+        if(++parts == 4) {
+            return i == address.size();
+        }
+        if(i == address.size() || address[i] != '.') {
+            return false;
+        }
+        ++i;
     }
-
-    uint32_t binary = 0;
-#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    #if(_WIN32_WINNT <= 0x0501)
-    binary = inet_addr(address.c_str());  // XP has only inet_addr; it accepts leading zeros
-    return binary != INADDR_NONE;
-    #else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;  // for Vista or higher
-    #endif
-#else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;
-#endif
 }
 
 std::string selectLocalIpAddress(const std::vector<std::string>& candidates) {
