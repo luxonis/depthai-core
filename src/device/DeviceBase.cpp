@@ -981,6 +981,7 @@ bool DeviceBase::hasCrashed() const {
 
 DeviceBase::~DeviceBase() {
     DeviceBase::close();
+    if(monitorThread.joinable() && monitorThread.get_id() != std::this_thread::get_id()) monitorThread.join();
 }
 
 void DeviceBase::init(UsbSpeed maxUsbSpeed, const std::filesystem::path& pathToMvcmd) {

@@ -282,6 +282,29 @@ TEST_CASE("Crashdump callback is invoked when reconnection gives up before the d
     requireCrashDumpPayload(observer.get(0));
 }
 
+TEST_CASE("Device that the crashdump callback closes is destroyed without terminate") {
+    ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
+    ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
+    ScopedEnvVar crashdumpPath("DEPTHAI_CRASHDUMP", std::nullopt);
+    ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", std::nullopt);
+    ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "0");
+
+    CrashObserver observer;
+    {
+        dai::Device device;
+        skipPayloadCaseIfIncompleteOverUsb(device);
+        device.registerCrashdumpCallback([&](std::shared_ptr<dai::CrashDump> dump) {
+            device.close();
+            observer.callback(dump);
+        });
+
+        device.crashDevice();
+        REQUIRE(observer.waitForCount(1, CRASH_DUMP_CALLBACK_TIMEOUT));
+        REQUIRE(device.isClosed());
+    }
+    REQUIRE(observer.count() == 1);
+}
+
 TEST_CASE("Crashdump callback is delivered once when processing fails") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
