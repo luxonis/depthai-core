@@ -11,7 +11,7 @@ namespace dai {
 
 namespace {
 
-constexpr double kPoolBudgetPixPerSec = 550e6;  // Pool: 785 MHz peak (~1 pix/clk) derated for the serving overhead between frames
+constexpr double kPoolBudgetPixPerSec = 650e6;  // Pool: one pool served 3x 2592x1944@60 (907 Mpx/s) without drops; two such sensors at 60 fps fit
 constexpr double kBpsBudgetPixPerSec = 650e6;
 constexpr uint32_t kMaxSingleIfeWidth = 5760;  // Widest frame one IFE processes inline; wider needs two front ends or the BPS
 

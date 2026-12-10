@@ -356,6 +356,16 @@ if(DEPTHAI_TESTS_PCH)
     endif()
 endif()
 
+# For a test that includes MCAP: core builds MCAP without zstd, and may keep its MCAP symbols local
+# (cmake/depthai-core-hide-mcap.map), in which case the test needs its own
+function(dai_test_uses_mcap test_name)
+    target_compile_definitions(${test_name} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
+    if(DEPTHAI_HIDES_MCAP_SYMBOLS)
+        target_sources(${test_name} PRIVATE ${PROJECT_SOURCE_DIR}/src/utility/McapImpl.cpp)
+        target_link_libraries(${test_name} PRIVATE lz4::lz4)
+    endif()
+endfunction()
+
 # Function for adding new tests
 function(dai_add_test test_name test_src)
     # Parse arguments
@@ -900,6 +910,11 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(dynamic_calibration_cheirality_test src/onhost_tests/dynamic_calibration_cheirality_test.cpp)
     target_link_libraries(dynamic_calibration_cheirality_test PRIVATE dynamic_calibration_imported)
     dai_set_test_labels(dynamic_calibration_cheirality_test onhost ci)
+
+    # Conversion of depthai calibration data to the calibration library's handles.
+    dai_add_test(dynamic_calibration_utils_test src/onhost_tests/dynamic_calibration_utils_test.cpp)
+    target_link_libraries(dynamic_calibration_utils_test PRIVATE dynamic_calibration_imported)
+    dai_set_test_labels(dynamic_calibration_utils_test onhost ci)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
@@ -952,6 +967,12 @@ dai_set_test_labels(device_id_test ondevice rvc2_all rvc4 ci)
 # Device Properties test
 dai_add_test(device_properties_test src/ondevice_tests/device_properties_test.cpp)
 dai_set_test_labels(device_properties_test ondevice rvc2_all rvc4 ci)
+
+# DeviceBootloader DEPTHAI_WATCHDOG handling (read-only)
+dai_add_test(bootloader_watchdog_env_test src/ondevice_tests/bootloader_watchdog_env_test.cpp)
+dai_set_test_labels(bootloader_watchdog_env_test ondevice rvc2 usb ci)
+dai_add_test(bootloader_watchdog_disabled_test src/ondevice_tests/bootloader_watchdog_disabled_test.cpp)  # Own process: getEnvAs caches DEPTHAI_WATCHDOG
+dai_set_test_labels(bootloader_watchdog_disabled_test ondevice rvc2 usb ci)
 
 # Filesystem test
 if(DEPTHAI_FETCH_ARTIFACTS)
@@ -1124,6 +1145,7 @@ endif()
 # ImgTransformations tests
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(img_transformation_test src/ondevice_tests/img_transformation_test.cpp CXX_STANDARD 17)
+    dai_test_uses_mcap(img_transformation_test)
     target_compile_definitions(img_transformation_test PRIVATE TRANSFORMATION_TEST_DATA="${img_transformations_test_data}")
     dai_set_test_labels(img_transformation_test ondevice rvc2_all rvc4 ci noreplayci)  # Replayed frames have no extrinsics device ID
 endif()
@@ -1283,6 +1305,7 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(record_replay_test ondevice rvc2_all rvc4 rvc4ffc) # TODO(Morato) add to CI once the test is stable
     target_compile_definitions(record_replay_test PRIVATE RECORDING_PATH="${recording_path}")
     dai_add_test(replay_test src/onhost_tests/replay_test.cpp)
+    dai_test_uses_mcap(replay_test)
     dai_set_test_labels(replay_test onhost ci)
     target_compile_definitions(replay_test PRIVATE RECORDING_PATH="${recording_path}")
     target_include_directories(replay_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
@@ -1313,6 +1336,7 @@ set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
 
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
+    dai_test_uses_mcap(camera_replay_geometry_test)
     dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all ci noreplayci)
     target_include_directories(camera_replay_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     target_link_libraries(camera_replay_geometry_test PRIVATE messages)
@@ -1336,6 +1360,9 @@ dai_set_test_labels(video_encoder_latency_test ondevice rvc4 rvc4ffc rvc4rgb ci 
 # XLinkIn test
 dai_add_test(xlink_test src/ondevice_tests/xlink_test.cpp)
 dai_set_test_labels(xlink_test ondevice rvc2_all rvc4 rvc4rgb ci)
+# RVC2: host messages larger than the LeonOS heap, and messages that fit in no device memory
+dai_add_test(xlink_rx_memory_test src/ondevice_tests/xlink_rx_memory_test.cpp)
+dai_set_test_labels(xlink_rx_memory_test ondevice rvc2_all ci)
 
 # runtime_calibration_test test
 dai_add_test(runtime_calibration_test src/ondevice_tests/runtime_calibration_test.cpp)
@@ -1368,6 +1395,9 @@ dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)
 dai_set_test_labels(crashdump_test ondevice rvc2_all rvc4 ci noreplayci)
+# RVC2 PoE opened by name: close() after a crash and a failed reconnect
+dai_add_test(device_close_after_failed_reconnect_test src/ondevice_tests/device_close_after_failed_reconnect_test.cpp)
+dai_set_test_labels(device_close_after_failed_reconnect_test ondevice rvc2 poe ci noreplayci nousb)
 
 set(FILTER_TEST_DIR src/onhost_tests/pipeline/node)
 dai_add_test(img_detections_filter_helpers_test ${FILTER_TEST_DIR}/img_detections_filter_helpers_test.cpp)
