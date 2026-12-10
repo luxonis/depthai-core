@@ -749,8 +749,6 @@ void onLinkDownCallback(linkId_t linkId) {
 
     dai::gate::enableCrashDump(false);  // Host is gone: avoid large core files filling the RAM tmpfs
 
-    dai::gate::FsyncController::getInstance().cleanup();
-
     isRunning = false;
     dai::gate::FsyncController::getInstance().stop();
     XLinkResetRemoteTimeout(0, 1000);
@@ -974,21 +972,22 @@ int main(int argc, char** args) {
             printf("Done!\n");
         }
 
-        watchdogThread = std::thread([&isWatchdogRunning]() {
+        int watchdogFd = -1;
+        const char* watchdogFdName = std::getenv("DEPTHAI_GATE_WATCHDOG_FD");
+        if(watchdogFdName) {
+            try {
+                watchdogFd = std::stoi(watchdogFdName);
+            } catch(const std::exception&) {
+                std::cout << "Cannot convert DEPTHAI_GATE_WATCHDOG_FD to a valid file descriptor.\n";
+            }
+        } else {
+            std::cout << "DEPTHAI_GATE_WATCHDOG_FD not set.\n";
+        }
+
+        watchdogThread = std::thread([&isWatchdogRunning, watchdogFd]() {
             streamId_t streamId = XLinkOpenStream(0, dai::device::XLINK_CHANNEL_WATCHDOG, 128);
 
             streamPacketDesc_t* packet = nullptr;
-            int watchdogFd = -1;
-            const char* watchdogFdName = std::getenv("DEPTHAI_GATE_WATCHDOG_FD");
-            if(watchdogFdName) {
-                try {
-                    watchdogFd = std::stoi(watchdogFdName);
-                } catch(const std::invalid_argument& ex) {
-                    std::cout << "Cannot convert DEPTHAI_GATE_WATCHDOG_FD to a valid file descriptor.\n";
-                }
-            } else {
-                std::cout << "DEPTHAI_GATE_WATCHDOG_FD not set.\n";
-            }
             while(isWatchdogRunning) {
                 auto status = XLinkReadData(streamId, &packet);
                 if(status == X_LINK_SUCCESS) {
@@ -1742,8 +1741,8 @@ int main(int argc, char** args) {
     logging = nullptr;
 
     printf("DepthAI Device KB - Bye Bye!\n");
-
-    return 0;
+    fflush(stdout);
+    _exit(0);
 }
 
 /*

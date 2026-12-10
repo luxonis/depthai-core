@@ -294,6 +294,7 @@ set(DEPTHAI_DEVICE_MANAGER_SOURCES
     src/utility/Initialization.cpp
     src/utility/XLinkGlobalProfilingLogger.cpp
     src/utility/Logging.cpp
+    src/utility/LogCallback.cpp
     src/utility/Environment.cpp
     src/utility/Platform.cpp
     src/utility/ArchiveUtil.cpp
@@ -797,6 +798,14 @@ add_default_flags(${TARGET_CORE_NAME})
 if(DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
     exclude_archive_libs_symbols(${TARGET_CORE_NAME})
 endif()
+set(DEPTHAI_HIDES_MCAP_SYMBOLS FALSE)
+# macOS and Windows resolve symbols per library, so only ELF needs this. A non-merged depthai-opencv calls MCAP from core.
+if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE AND NOT (DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET))
+    set(DEPTHAI_HIDES_MCAP_SYMBOLS TRUE)
+    set(_hide_mcap_map "${CMAKE_CURRENT_LIST_DIR}/cmake/depthai-core-hide-mcap.map")
+    target_link_options(${TARGET_CORE_NAME} PRIVATE "LINKER:--version-script=${_hide_mcap_map}")
+    set_property(TARGET ${TARGET_CORE_NAME} APPEND PROPERTY LINK_DEPENDS "${_hide_mcap_map}")
+endif()
 if(DEPTHAI_LINK_GC_SECTIONS)
     gc_unused_sections(${TARGET_CORE_NAME})
 endif()
@@ -868,6 +877,8 @@ endif()
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC MCAP_STATIC)
 endif()
+# McapWriter has another layout without zstd, so every file that includes MCAP needs it, not only McapImpl.cpp
+target_compile_definitions(${TARGET_CORE_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
 
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     # Link the dynamic calibration target
@@ -1368,6 +1379,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
+    target_compile_definitions(${TARGET_OPENCV_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
     if(DEPTHAI_HAVE_OPENCV_STITCHING)
         target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
