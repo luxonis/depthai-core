@@ -113,7 +113,6 @@ class Camera : public node::Camera {
                                                                             float requestedFps);
     std::vector<std::tuple<uint32_t, uint32_t, std::optional<float>>> getOutputsScalerSizes() const;
     std::pair<uint32_t, uint32_t> getLowestSatisfyingSensorSize() const;
-    void validateSettings();
     void setDefaultExposureMaster();
 };
 

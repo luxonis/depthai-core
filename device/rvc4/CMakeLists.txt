@@ -552,6 +552,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     # Camera
     src/camera/CameraSensor.cpp
     src/camera/IspRouteAllocator.cpp
+    src/camera/CameraStreamLimits.cpp
     src/camera/LuxonisSidechannel.cpp
     src/camera/CameraSingleton.cpp
     src/camera/CameraPool.cpp
