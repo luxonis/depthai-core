@@ -234,8 +234,10 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(const cv::Mat& inputInt
 void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
     auto shiftedProjection = state.rectifiedIntrinsics.clone();  // Shift the projection, not mapX1: after rotation rectified X/Y can map to both source axes
     if(staticDepthPlane != 0) {
-        shiftedProjection.at<float>(0, 2) += state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics.at<float>(0, 0) / staticDepthPlane;
-        shiftedProjection.at<float>(1, 2) += state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics.at<float>(1, 1) / staticDepthPlane;
+        shiftedProjection.at<float>(0, 2) +=
+            state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics.at<float>(0, 0) / static_cast<float>(staticDepthPlane);
+        shiftedProjection.at<float>(1, 2) +=
+            state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics.at<float>(1, 1) / static_cast<float>(staticDepthPlane);
     }
     detail::initRectifyMap(
         state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, state.mapX1, state.mapY1);
@@ -445,6 +447,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
 ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTransform,
                                               const ImgTransformation& alignToTransform,
+                                              uint16_t staticDepthPlane,
                                               spdlog::async_logger& logger,
                                               bool inputIsDepth) {
     ImgFrameRunState state;
@@ -561,6 +564,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
 
         state.alignWidth = alignWidth;
         state.alignHeight = alignHeight;
+        shiftRectifiedMap(state, staticDepthPlane);
 
     } catch(const std::exception& e) {
         throw std::runtime_error(fmt::format("Failed to prepare rectification maps: {}", e.what()));
@@ -730,10 +734,9 @@ void Align::run() {
                 if(runStateValid) {
                     logger->info("Input or alignTo transformation changed, updating rectification maps.");
                 }
-                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, *logger, inputIsDepth);
+                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, latestConfig->staticDepthPlane, *logger, inputIsDepth);
                 runStateValid = true;
-            }
-            if(runState.mapX1.empty() || runState.staticDepthPlane != latestConfig->staticDepthPlane) {
+            } else if(runState.staticDepthPlane != latestConfig->staticDepthPlane) {
                 shiftRectifiedMap(runState, latestConfig->staticDepthPlane);
             }
         } else if(transformChanged) {

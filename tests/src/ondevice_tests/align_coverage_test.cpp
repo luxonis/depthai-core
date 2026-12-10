@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -772,4 +773,128 @@ TEST_CASE("Test alignment bounds of a turned source fall back to its footprint")
     CHECK(std::abs(bounds.y - expected.y) <= 1);
     CHECK(std::abs(bounds.br().x - expected.br().x) <= 1);
     CHECK(std::abs(bounds.br().y - expected.br().y) <= 1);
+}
+
+TEST_CASE("Test alignment maps of a turned source match the camera model for random ImageManip transforms") {
+    const unsigned seed = GENERATE(take(200, random(0u, 1000000u)));
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const auto uniform = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
+    const auto coin = [&]() { return std::bernoulli_distribution(0.5)(rng); };
+    const int width = static_cast<int>(uniform(16, 200)), height = static_cast<int>(uniform(16, 200));
+    const std::array<std::array<float, 3>, 3> k = {{{float(uniform(0.5, 1.5) * std::max(width, height)), 0.0f, float(uniform(0.2, 0.8) * width)},
+                                                    {0.0f, float(uniform(0.5, 1.5) * std::max(width, height)), float(uniform(0.2, 0.8) * height)},
+                                                    {0.0f, 0.0f, 1.0f}}};
+    const std::vector<float> distortion = {
+        float(uniform(-0.15, 0.15)), float(uniform(-0.04, 0.04)), float(uniform(-0.004, 0.004)), float(uniform(-0.004, 0.004)), 0.0f};
+    dai::ImgTransformation turned(width, height, k, dai::CameraModel::Perspective, distortion);
+    if(coin()) turned.addFlipHorizontal();
+    if(coin()) turned.addFlipVertical();
+    if(coin()) turned.addRotation(float(uniform(-180, 180)), dai::Point2f(float(uniform(0, width)), float(uniform(0, height)), false));
+    if(coin()) turned.addScale(float(uniform(0.5, 2.0)), float(uniform(0.5, 2.0)));
+    if(coin()) turned.addTransformation({{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {float(uniform(-1e-4, 1e-4)), float(uniform(-1e-4, 1e-4)), 1.0f}}});
+    const cv::Mat plainK = dai::matrix::matrix3x3ToCvMat(k), turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
+    const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turned.getMatrix());
+    const cv::Mat distortionMat(distortion, true);
+    const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
+    const auto plainToTurned = [&](const std::vector<cv::Point2f>& plain) {
+        std::vector<cv::Point2f> result;
+        cv::perspectiveTransform(plain, result, toTurned);
+        return result;
+    };
+
+    const cv::Mat rectifiedK = dai::detail::rectifiedCameraMatrix(turnedK);
+    REQUIRE(rectifiedK.at<float>(0, 0) > 0.0f);
+    REQUIRE(rectifiedK.at<float>(1, 1) > 0.0f);
+
+    // Map: every rectified pixel samples the turned image where the camera model projects its ray
+    const cv::Size mapSize(41, 31);
+    cv::Mat mapX, mapY;
+    dai::detail::initRectifyMap(turnedK, distortionMat, identity, rectifiedK, mapSize, mapX, mapY);
+    REQUIRE(mapX.size() == mapSize);
+    REQUIRE(mapX.type() == CV_32FC1);
+    std::vector<cv::Point3f> rays;
+    cv::Matx33d rectifiedKInv;
+    cv::Mat(rectifiedK.inv()).convertTo(rectifiedKInv, CV_64F);
+    for(int y = 0; y < mapSize.height; ++y) {
+        for(int x = 0; x < mapSize.width; ++x) {
+            const cv::Vec3d ray = rectifiedKInv * cv::Vec3d(x, y, 1.0);
+            rays.emplace_back(ray[0] / ray[2], ray[1] / ray[2], 1.0f);
+        }
+    }
+    std::vector<cv::Point2f> plainPixels;
+    cv::projectPoints(rays, cv::Vec3d(), cv::Vec3d(), plainK, distortionMat, plainPixels);
+    const auto expected = plainToTurned(plainPixels);
+    double maxError = 0.0;
+    for(int y = 0; y < mapSize.height; ++y) {
+        for(int x = 0; x < mapSize.width; ++x) {
+            const auto& e = expected[y * mapSize.width + x];
+            const double scale = 1.0 + std::max(std::abs(e.x), std::abs(e.y));
+            maxError = std::max(maxError, std::max(std::abs(mapX.at<float>(y, x) - e.x), std::abs(mapY.at<float>(y, x) - e.y)) / scale);
+        }
+    }
+    CAPTURE(maxError);
+    CHECK(maxError < 1e-4);
+
+    // Differential: undistorting the turned pixel gives the ray that OpenCV gives for the same point of the plain image
+    const cv::TermCriteria criteria(cv::TermCriteria::COUNT, 30, 0.01);
+    std::vector<cv::Point2f> plainInside;
+    for(int i = 0; i < 64; ++i) plainInside.emplace_back(float(uniform(0.1, 0.9) * width), float(uniform(0.1, 0.9) * height));
+    const auto turnedInside = plainToTurned(plainInside);
+    std::vector<cv::Point2d> turnedPixels(turnedInside.begin(), turnedInside.end()), normalized;
+    dai::detail::undistortToNormalized(turnedPixels, normalized, turnedK, distortionMat, criteria);
+    std::vector<cv::Point2f> plainNormalized, plainReprojected;
+    cv::undistortPoints(plainInside, plainNormalized, plainK, distortionMat, cv::noArray(), cv::noArray(), criteria);
+    std::vector<cv::Point3f> plainRays;
+    for(const auto& n : plainNormalized) plainRays.emplace_back(n.x, n.y, 1.0f);
+    cv::projectPoints(plainRays, cv::Vec3d(), cv::Vec3d(), plainK, distortionMat, plainReprojected);
+    for(size_t i = 0; i < plainInside.size(); ++i) {
+        if(cv::norm(plainReprojected[i] - plainInside[i]) > 0.05) continue;  // OpenCV does not invert the lens model here either
+        CAPTURE(i, plainInside[i], normalized[i], plainNormalized[i]);
+        CHECK(std::abs(normalized[i].x - plainNormalized[i].x) < 1e-3);
+        CHECK(std::abs(normalized[i].y - plainNormalized[i].y) < 1e-3);
+    }
+
+    // Bounds hold every pixel of the turned source, and the target on the rectified canvas
+    const std::array<std::array<float, 3>, 3> smallTargetK = {{{k[0][0], 0.0f, 2.0f}, {0.0f, k[1][1], 2.0f}, {0.0f, 0.0f, 1.0f}}};
+    const auto [turnedWidth, turnedHeight] = turned.getSize();
+    const cv::Rect bounds = dai::detail::rectifiedBounds({int(turnedWidth), int(turnedHeight)},
+                                                         turnedK,
+                                                         distortionMat,
+                                                         identity,
+                                                         {4, 4},
+                                                         dai::matrix::matrix3x3ToCvMat(smallTargetK),
+                                                         identity,
+                                                         nullptr,
+                                                         rectifiedK);
+    std::vector<cv::Point2d> allTurned, allNormalized;
+    for(int y = 0; y <= int(turnedHeight); y += 2) {
+        for(int x = 0; x <= int(turnedWidth); x += 2) allTurned.emplace_back(x, y);
+    }
+    dai::detail::undistortToNormalized(allTurned, allNormalized, turnedK, distortionMat, criteria);
+    std::vector<cv::Point3f> allRays;
+    for(const auto& n : allNormalized) allRays.emplace_back(float(n.x), float(n.y), 1.0f);
+    std::vector<cv::Point2f> allReprojected;
+    cv::projectPoints(allRays, cv::Vec3d(), cv::Vec3d(), plainK, distortionMat, allReprojected);
+    const auto allReturned = plainToTurned(allReprojected);
+    cv::Matx33d rectifiedKd;
+    rectifiedK.convertTo(rectifiedKd, CV_64F);
+    std::vector<cv::Point2f> onCanvas;
+    for(size_t i = 0; i < allNormalized.size(); ++i) {
+        if(cv::norm(cv::Point2d(allReturned[i]) - allTurned[i]) > 0.05) return;  // The turned image reaches past where the lens model inverts
+        const auto& n = allNormalized[i];
+        const cv::Vec3d pixel = rectifiedKd * cv::Vec3d(n.x, n.y, 1.0);
+        onCanvas.emplace_back(float(pixel[0] / pixel[2]), float(pixel[1] / pixel[2]));
+    }
+    const cv::Rect hull = cv::boundingRect(onCanvas);
+    CAPTURE(bounds, hull);
+    const bool lensFolds = std::any_of(allNormalized.begin(), allNormalized.end(), [&](const cv::Point2d& n) {
+        const double r2 = n.dot(n);
+        return 1.0 + 3.0 * distortion[0] * r2 + 5.0 * distortion[1] * r2 * r2 <= 0.0;
+    });
+    if(lensFolds) return;  // The border then does not bound the image, for any camera matrix
+    CHECK(bounds.x <= hull.x + 1);
+    CHECK(bounds.y <= hull.y + 1);
+    CHECK(bounds.br().x >= hull.br().x - 1);
+    CHECK(bounds.br().y >= hull.br().y - 1);
 }

@@ -319,7 +319,6 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     auto inputDistortionCoefficients = inputTransformation.getDistortionCoefficients();
     auto alignDistortionCoefficients = alignToTransformation.getDistortionCoefficients();
 
-    depthSourceIntrinsics = inputTransformation.getIntrinsicMatrix();
     alignSourceIntrinsics = alignToTransformation.getIntrinsicMatrix();
 
     std::array<std::array<float, 3>, 3> inputToAlignRotation;
@@ -336,7 +335,7 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
                         e.what()));
     }
 
-    auto cv_M1 = arrayToCvMat(depthSourceIntrinsics);
+    auto cv_M1 = arrayToCvMat(inputTransformation.getIntrinsicMatrix());
     auto cv_M2 = arrayToCvMat(alignSourceIntrinsics);
 
     cv::Mat cv_d1;
@@ -412,8 +411,8 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     depthSourceIntrinsics = matrix::cvMatToMatrix3x3(cv_targetCamMatrix);  // The depth shift (DSP) works on the rectified image
     auto shiftedProjection = cv_targetCamMatrix.clone();  // Shift the projection, not map_x_1: after rotation rectified X/Y can map to both source axes
     if(staticDepthPlane != 0) {                           // No rounding: it is magnified at the output resolution
-        shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / staticDepthPlane;
-        shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / staticDepthPlane;
+        shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / static_cast<float>(staticDepthPlane);
+        shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / static_cast<float>(staticDepthPlane);
     }
     detail::initRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, map_x_1, map_y_1);
 
