@@ -8,7 +8,6 @@
 namespace dai {
 namespace detail {
 
-/// Calls fn when the scope ends, also during stack unwinding. Never throws: a throw there would call std::terminate().
 template <typename F>
 class ScopeExit {
    public:
@@ -28,7 +27,6 @@ class ScopeExit {
     F fn;
 };
 
-/// Runs every teardown step even if an earlier one threw, and keeps the first exception for rethrow() at the end
 class TeardownErrors {
    public:
     template <typename F>
@@ -40,8 +38,6 @@ class TeardownErrors {
         }
     }
 
-    /// For steps that are expected to fail on a lost link: any exception goes to log and is not kept for rethrow().
-    /// A throwing log is ignored as well.
     template <typename F, typename Log>
     static void runBestEffort(F&& step, Log&& log) noexcept {
         try {
@@ -53,7 +49,6 @@ class TeardownErrors {
         }
     }
 
-    /// Joins thread unless it is not joinable or it is the calling thread (a self-join would throw and leave it joinable)
     void join(std::thread& t) noexcept {
         if(!t.joinable() || t.get_id() == std::this_thread::get_id()) {
             return;
@@ -77,8 +72,6 @@ class TeardownErrors {
     std::exception_ptr first;
 };
 
-/// Runs closeImpl once. A concurrent caller waits until the first one has finished; later calls return at once.
-/// finish runs and closed is set even if closeImpl throws, and the exception is rethrown after that.
 template <typename CloseImpl, typename Finish>
 void closeOnce(std::mutex& mtx, bool& closed, CloseImpl&& closeImpl, Finish&& finish) {
     std::lock_guard<std::mutex> lock(mtx);
@@ -88,7 +81,6 @@ void closeOnce(std::mutex& mtx, bool& closed, CloseImpl&& closeImpl, Finish&& fi
     std::forward<CloseImpl>(closeImpl)();
 }
 
-/// For destructors: an exception from close is passed to log instead of escaping (which would call std::terminate())
 template <typename Close, typename Log>
 void closeNoexcept(Close&& close, Log&& log) noexcept {
     try {

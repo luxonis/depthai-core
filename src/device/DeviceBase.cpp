@@ -1024,11 +1024,6 @@ bool DeviceBase::hasCrashed() const {
 DeviceBase::~DeviceBase() {
     detail::closeNoexcept([this]() { DeviceBase::close(); }, [this](const char* what) { pimpl->logger.warn("Device close failed: {}", what); });
 
-    // close() does not join the thread it was called from (a callback), and a throw in closeImpl() can skip joins.
-    // Stop and join what is left: a joinable std::thread member would call std::terminate().
-    // The loop skips std::this_thread::get_id(). If the last reference is released on the logging or monitor thread,
-    // this destructor runs on that thread, its member stays joinable and std::terminate() still runs, as on develop.
-    // Only a destructor running on another thread joins it.
     isClosing = true;
     watchdogRunning = false;
     timesyncRunning = false;
