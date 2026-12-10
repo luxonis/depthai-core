@@ -1,34 +1,63 @@
 #pragma once
-#include <string>
-
-// libraries
 #include <spdlog/fmt/std.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
-// shared
+#include <atomic>
+#include <condition_variable>
 #include <depthai/log/LogConstants.hpp>
 #include <depthai/log/LogLevel.hpp>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
 
 namespace dai {
 
 LogLevel spdlogLevelToLogLevel(spdlog::level::level_enum level, LogLevel defaultValue = LogLevel::OFF);
 spdlog::level::level_enum logLevelToSpdlogLevel(LogLevel level, spdlog::level::level_enum defaultValue = spdlog::level::off);
 
+class LogCallbackSink : public spdlog::sinks::sink {
+   public:
+    using Callback = std::function<void(const spdlog::details::log_msg&)>;
+
+    int addCallback(Callback callback);
+    bool removeCallback(int id);
+
+    void resetInForkChild();
+
+    void log(const spdlog::details::log_msg& msg) override;
+    void flush() override {}
+    void set_pattern(const std::string&) override {}
+    void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
+
+   private:
+    struct Entry {
+        Callback callback;
+        int calls = 0;
+        bool removed = false;
+    };
+    std::mutex mtx;
+    std::condition_variable callEnded;
+    std::atomic<size_t> callbackCount{0};
+    int nextId = 0;
+    std::map<int, std::shared_ptr<Entry>> callbacks;
+};
+
 class Logging {
-    // private constructor
     Logging();
     ~Logging() {}
 
    public:
     static Logging& getInstance() {
-        static Logging logging;
-        return logging;
+        static auto* logging = new Logging();
+        return *logging;
     }
     Logging(Logging const&) = delete;
     void operator=(Logging const&) = delete;
 
-    // Public API
+    std::shared_ptr<LogCallbackSink> callbackSink = std::make_shared<LogCallbackSink>();
     spdlog::logger logger;
     static spdlog::level::level_enum parseLevel(std::string lvl);
 };

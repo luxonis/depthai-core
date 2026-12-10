@@ -1,5 +1,3 @@
-#include <spdlog/spdlog.h>
-
 #include <fstream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
@@ -7,6 +5,7 @@
 #include <stdexcept>
 
 #include "../utility/RecordReplayImpl.hpp"
+#include "utility/Logging.hpp"
 
 namespace dai {
 namespace utility {
@@ -188,7 +187,7 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
             }
 
             if(!MP4WriteSample(mp4Writer, mp4Track, sampleData.data(), sampleData.size(), MP4V2_TIMESCALE / fps, 0, isSyncSample)) {
-                spdlog::warn("Failed to write sample to MP4 file");
+                logger::warn("Failed to write sample to MP4 file");
             }
             break;
         }
@@ -199,7 +198,7 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
                 MP4SetVideoProfileLevel(mp4Writer, 0x7F);
             }
             if(!MP4WriteSample(mp4Writer, mp4Track, data.data(), data.size(), MP4V2_TIMESCALE / fps)) {
-                spdlog::warn("Failed to write sample to MP4 file");
+                logger::warn("Failed to write sample to MP4 file");
             }
             break;
 #else
@@ -228,7 +227,6 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
 void VideoRecorder::close() {
 #ifdef DEPTHAI_ENABLE_MP4V2
     if(mp4Writer != MP4_INVALID_FILE_HANDLE) {
-        // MP4Dump(mp4Writer);
         MP4Close(mp4Writer);
         mp4Writer = MP4_INVALID_FILE_HANDLE;
         mp4Track = MP4_INVALID_TRACK_ID;
@@ -248,7 +246,6 @@ void VideoPlayer::init(const std::string& filePath) {
     if(initialized) {
         throw std::runtime_error("VideoPlayer already initialized");
     }
-    // Check if file exists
     if(filePath.empty()) {
         throw std::runtime_error("VideoPlayer file path is empty");
     }

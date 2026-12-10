@@ -1,6 +1,7 @@
 #include "H26xParsers.hpp"
 
 #include <cmath>
+#include <stdexcept>
 #include <tuple>
 
 #include "depthai/utility/Memory.hpp"
@@ -27,7 +28,6 @@ struct H265Parser : H26xParser<H265Parser> {
     unsigned int nalUnitType = 0;                        // In NAL header
     unsigned int dependentSliceSegmentsEnabledFlag = 0;  // In picture parameter set
     unsigned int numExtraSliceHeaderBits = 0;            // In picture parameter set
-    // Getting the length of slice_segment address
     unsigned int picWidthInLumaSamples = 0;              // In sequence parameter set
     unsigned int picHeightInLumaSamples = 0;             // In sequence parameter set
     unsigned int chromaFormatIdc = 0;                    // In sequence parameter set
@@ -120,10 +120,11 @@ uint findEnd(buf& bs, uint pos) {
 }
 
 uint readUint(buf& bs, ulong start, ulong end) {
+    if(end > bs.size() * 8) throw std::out_of_range("H26x parser: read past end of bitstream");
     uint ret = 0;
     for(ulong i = start; i < end; ++i) {
         uint bit = (bs[(uint)(i / 8)] & (1 << (7 - i % 8))) > 0;
-        ret += bit * (1 << (end - i - 1));
+        ret += bit * (1u << (end - i - 1));
     }
     return ret;
 }
@@ -134,7 +135,7 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
     while(pos < size) {
         std::uint8_t bit = bs[(uint)(pos / 8)] & (char)(1 << (7 - pos % 8));
         if(bit == 0) {
-            ++count;
+            if(++count > 31) throw std::out_of_range("H26x parser: exp-Golomb code too long");
             ++pos;
         } else
             break;
@@ -142,14 +143,17 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
     ++count;
     ulong start = pos;
     ulong end = pos + count;
-    if(end > size) exit(30);
     return std::make_tuple(readUint(bs, start, end) - 1, end);
 }
 
 template <typename T>
 std::vector<SliceType> H26xParser<T>::getTypes(buf& buffer, bool breakOnFirst) {
     T p;
-    return p.parseBytestream(buffer, breakOnFirst);
+    try {
+        return p.parseBytestream(buffer, breakOnFirst);
+    } catch(const std::out_of_range&) {  // Malformed or truncated bitstream
+        return {};
+    }
 }
 
 template <typename T>
@@ -170,7 +174,7 @@ std::vector<SliceType> H26xParser<T>::parseBytestream(buf& bs, bool breakOnFirst
 
 void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
     uint pos = start;
-    uint nalUnitType = bs[pos++] & 31;
+    uint nalUnitType = bs.at(pos++) & 31;
     uint nalUnitHeaderBytes = 1;
     if(nalUnitType == 14 || nalUnitType == 20 || nalUnitType == 21) {
         uint avc3dExtensionFlag = 0;
@@ -192,11 +196,10 @@ void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
 }
 
 void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
-    nalUnitType = (bs[start] & 126) >> 1;
+    nalUnitType = (bs.at(start) & 126) >> 1;
     uint pos = start + 2;
-    if(nalUnitType == 33) {
-        // Sequence parameter set
-        uint spsMaxSubLayersMinus1 = (bs[pos] & 14) >> 1;
+    if(nalUnitType == 33) {  // 33 = sequence parameter set (SPS)
+        uint spsMaxSubLayersMinus1 = (bs.at(pos) & 14) >> 1;
         ++pos;
         const auto bpos1 = std::get<1>(readGE(bs, pos * 8));  // We don't need this value
         uint chr;
@@ -215,7 +218,6 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
         uint conformanceWindowFlag = readUint(bs, bpos4, bpos4 + 1);
         ulong bpos8 = ++bpos4;
         if(conformanceWindowFlag) {
-            // We don't care about any of these values
             auto bpos5 = std::get<1>(readGE(bs, bpos4));
             auto bpos6 = std::get<1>(readGE(bs, bpos5));
             auto bpos7 = std::get<1>(readGE(bs, bpos6));
@@ -240,8 +242,7 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
         log2MinLumaCodingBlockSizeMinus3 = lm;
         log2DiffMaxMinLumaCodingBlockSize = ldm;
         pos = (uint)(bpos14 / 8) + (bpos14 % 8 > 0);  // Update byte position with newest bit position
-    } else if(nalUnitType == 34) {
-        // Picture parameter set
+    } else if(nalUnitType == 34) {                    // 34 = picture parameter set (PPS)
         auto bpos1 = std::get<1>(readGE(bs, pos * 8));
         auto bpos2 = std::get<1>(readGE(bs, bpos1));
         dependentSliceSegmentsEnabledFlag = readUint(bs, bpos2, bpos2 + 1);
@@ -250,7 +251,6 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
         bpos2 += 3;
         pos = (uint)(bpos2 / 8) + (bpos2 % 8 > 0);
     } else if(nalUnitType <= 9 || (16 <= nalUnitType && nalUnitType <= 21)) {
-        // Coded slice segment
         ulong bpos1 = pos * 8;
         uint firstSliceSegmentInPicFlag = readUint(bs, bpos1, bpos1 + 1);
         ++bpos1;
@@ -263,10 +263,12 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
                 ++bpos2;
             }
             uint ctbLog2SizeY = log2MinLumaCodingBlockSizeMinus3 + 3 + log2DiffMaxMinLumaCodingBlockSize;
-            uint ctbSizeY = 1 << ctbLog2SizeY;
-            uint picWidthInCtbsY = ceil(picWidthInLumaSamples / ctbSizeY);
-            uint picHeightInCtbsY = ceil(picHeightInLumaSamples / ctbSizeY);
+            if(ctbLog2SizeY > 31) throw std::out_of_range("H26x parser: invalid SPS coding block size");
+            uint ctbSizeY = 1u << ctbLog2SizeY;
+            uint picWidthInCtbsY = (picWidthInLumaSamples + ctbSizeY - 1) / ctbSizeY;
+            uint picHeightInCtbsY = (picHeightInLumaSamples + ctbSizeY - 1) / ctbSizeY;
             uint picSizeInCtbsY = picWidthInCtbsY * picHeightInCtbsY;
+            if(picSizeInCtbsY == 0) throw std::out_of_range("H26x parser: slice without a valid SPS");
             uint vlen = ceil(log2(picSizeInCtbsY));
             bpos2 += vlen;
         }

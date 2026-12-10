@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/node/Sync.hpp>
@@ -9,10 +10,16 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/common/StereoPair.hpp"
 #include "depthai/common/WorldConstraints.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
+#include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
 #include "depthai/utility/spimpl.h"
@@ -26,8 +33,11 @@ class CameraSensorHandle;
 namespace dai {
 namespace node {
 
-/*u
+/**
  * @brief Dynamic calibration node. Performs calibration check and dynamically calibrates the device
+ *
+ * The node runs on the host by default. On RVC4 it can run on the device with setRunOnHost(false), so no
+ * camera frames cross the link: only control and result messages are exchanged with the host.
  *
  * Calibrated cameras retain their DCL-produced poses relative to housing when available.
  * Other cameras preserve their measured factory transforms from the default stereo-depth reference camera
@@ -115,11 +125,12 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     void buildInternal() override;
 
     Subnode<node::Sync> sync{*this, "sync"};
-    InputMap& inputs = sync->inputs;
     std::string leftInputName = "left";
     std::string rightInputName = "right";
     std::string rgbInputName = "rgb";
     std::vector<std::string> names;
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    InputMap& inputs = sync->inputs;  // Firmware runs Sync as a separate node: this input map exists only on host
     /**
      * Input left image
      */
@@ -134,15 +145,33 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
      * Input rgb image
      */
     Input& rgb = inputs[rgbInputName];
+#endif
 
     /**
-     * Specify whether to run on host or device
-     * By default, the node will run on host on RVC2 and on device on RVC4.
+     * Specify whether to run on host or device.
+     * By default, the node runs on the host. Running on the device is supported only on RVC4.
+     * The Sync subnode follows the placement of the node.
      */
-
     void setRunOnHost(bool runOnHost);
 
+    /**
+     * Check if the node is set to run on host
+     */
     bool runOnHost() const override;
+
+    /**
+     * Threads the dynamic calibration library computes on: counts, nice value and CPU affinity. The library's
+     * threads are process-wide, so the policy reaches every DynamicCalibration and AutoCalibration node in the
+     * same process (the device firmware or the host application). It is applied when the node starts; fields
+     * left empty keep the values in effect in the process (the library defaults, the firmware defaults, or the
+     * values an earlier node set). Set before the pipeline is built.
+     */
+    void setThreadPolicy(const DynamicCalibrationThreadPolicy& policy);
+
+    /**
+     * Thread policy set with setThreadPolicy(); all fields are empty unless set.
+     */
+    DynamicCalibrationThreadPolicy getThreadPolicy() const;
 
     void postBuildStage() override;
 
@@ -168,6 +197,17 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
    protected:
     Properties& getProperties() override;
 
+    /**
+     * Device access that has no dai::Device equivalent inside the firmware. The host implementation goes
+     * through the dai::Device handle; the RVC4 firmware overrides these to use the EEPROM directly.
+     */
+    virtual CalibrationHandler readFactoryCalibration();
+    virtual std::vector<StereoPair> getStereoPairs();
+    /// Product and board name as stored in the EEPROM, used to detect modular (FFC) boards.
+    virtual std::pair<std::string, std::string> getProductAndBoardName();
+    /// Install a calibration at runtime and optionally persist it to the EEPROM user area.
+    virtual void applyCalibration(const CalibrationHandler& handler, bool flash);
+
    private:
     struct ConnectedSensor {
         CameraBoardSocket socket;
@@ -180,13 +220,9 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     std::vector<ConnectedSensor> connectedSensors;
     std::vector<CameraBoardSocket> socketsInHandler;
-    /// Sockets a marker distance refers to that are not image inputs: registered with DCL for their pose only.
-    std::vector<ConnectedSensor> auxiliarySensors;
-    /// Marker centers of the loaded image sets, newest last.
-    std::deque<MarkerObservationSet> markerObservations;
-    /// Marker status of the last image set that was looked at, accepted or not; attached to the CoverageData messages.
+    std::vector<ConnectedSensor> auxiliarySensors;        // Marker-distance sockets that are not image inputs; DCL uses only their pose
+    std::deque<MarkerObservationSet> markerObservations;  // Newest last
     std::optional<CoverageData::MarkerCoverage> lastMarkerCoverage;
-    /// The last CoverageData computed by DCL; its numbers are repeated when an image set is rejected for missing markers.
     std::shared_ptr<CoverageData> lastCoverageMessage;
     std::optional<CameraBoardSocket> leftQueueSocket;
     std::optional<CameraBoardSocket> rightQueueSocket;
@@ -203,13 +239,8 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         CALIBRATION_DOES_NOT_EXIST = 7,
         STOP_LOADING_IMAGES_DURING_CALIBRATION = 8,
         INVALID_COMMAND = 9,
-        /// World constraints are configured and the image set did not show every required marker to two cameras.
-        MARKERS_NOT_VISIBLE = 10,
+        MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
     };
-
-    /**
-     * Check if the node is set to run on host
-     */
 
     void run() override;
 
@@ -219,11 +250,11 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     ErrorCode runLoadImage(const bool blocking = false);
 #endif
     ErrorCode computeCoverage();
-    /// Sends the CoverageData (last DCL numbers, current marker status) and a DynamicCalibrationResult for an
-    /// image set rejected because of missing markers, so every loaded or skipped set produces both messages.
-    void reportMarkersNotVisible();
+    void reportMarkersNotVisible();  // Every loaded or skipped image set must produce both messages
 
-    ErrorCode initializePipeline(const std::shared_ptr<dai::Device>& daiDevice);
+    ErrorCode initializePipeline();
+
+    void ensureInitialized();  // Firmware constructs the node without buildInternal(), so run() calls it too
 
     ErrorCode doWork(std::chrono::steady_clock::time_point& previousLoadingAndCalibrationTime);
 
@@ -231,20 +262,11 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
-    /// Registers the sockets that marker distances refer to but that deliver no images.
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
-    /**
-     * From dai::CalibrationHandler data convert to DCL dcl::CameraCalibrationHandle, which includes all necesarry data for calibration
-     * @return dcl::CameraCalibrationHanlder
-     */
-    /**
-     * Overwrites the internal calibration of DCL with new Calibration data provided by node.
-     */
     void setCalibration(CalibrationHandler& handler, bool flash);
 
-    /**
-     * DAI held properties
-     */
+    Platform getPlatform() const;  // RVC4 inside the RVC4 firmware, which has no device handle
+
     CalibrationHandler calibrationHandler;
     ImgTransformation imgTransformationA;
     ImgTransformation imgTransformationB;
@@ -252,34 +274,24 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     std::variant<CameraBoardSocket, HousingCoordinateSystem> daiSocketBase = CameraBoardSocket::CAM_A;
     std::shared_ptr<::spdlog::async_logger> logger;
 
-    // std::chrono::milliseconds sleepingTime = 250ms;
-    // static constexpr std::chrono::milliseconds kSleepingTime{250};
     std::chrono::milliseconds sleepingTime{250};
     DynamicCalibrationControl::PerformanceMode performanceMode = DynamicCalibrationControl::PerformanceMode::DEFAULT;
     bool slept = false;
     std::optional<DynamicCalibrationControl::Commands::StartCalibration> startCalibrationCommand;
 
-    /**
-     * Calibration state machine, which holds the state of Node and provides a stable environment;
-     * - Initialization of pipeline,
-     * - Loading images in DCL,
-     * - Starting Calibration Check,
-     * - Starting of Calibration
-     * - Resetting of data
-     */
-    bool runOnHostVar = true;
+    bool runOnHostVar = true;  // Device placement only on RVC4
 
-    // When old calibration is encountered, issue a warning once
     bool oldCalibrationWarningIssued = false;
 
-    // When the marker detector rejects an image, issue a warning once
     bool markerDetectionWarningIssued = false;
-    // Configured markers already reported as too small to use
     std::set<int32_t> markerSizeWarningIssued;
-    // A calibration without any applicable marker constraint has been reported
     bool metricReferenceWarningIssued = false;
-    /// Reports a calibration that runs without its configured metric reference: once as a warning, then at debug level.
     void warnMetricReferenceMissing(const std::string& reason);
+    bool constraintMismatchWarningIssued = false;
+    void warnConstraintMismatch(const std::string& reason);
+    std::optional<std::chrono::steady_clock::time_point> markersMissingSince;
+    std::optional<std::chrono::steady_clock::time_point> markersMissingReportedAt;
+    void trackMissingMarkers(bool accepted);
 };
 
 }  // namespace node

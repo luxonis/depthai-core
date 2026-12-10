@@ -1,7 +1,5 @@
 #include "../utility/HolisticRecordReplay.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -24,6 +22,7 @@
 #include "depthai/utility/RecordReplay.hpp"
 #include "pipeline/Node.hpp"
 #include "utility/CompilerWarnings.hpp"
+#include "utility/Logging.hpp"
 
 #define UNUSED(x) (void)(x)
 
@@ -114,7 +113,6 @@ bool setupHolisticRecord(Pipeline pipeline,
         if(!std::filesystem::is_directory(recordPath)) {
             throw std::runtime_error("Record output path " + recordPath.string() + " is not a directory.");
         }
-        // Get max requested fps & create sync and demux nodes
         float maxRequestedFps = 0.0f;
         const bool syncCameraOutputs = recordConfig.syncCameraOutputs;
         std::shared_ptr<dai::node::Sync> sync = nullptr;
@@ -147,14 +145,13 @@ bool setupHolisticRecord(Pipeline pipeline,
             }
         }
 
-        // Check if video encoding can be used (recorded output sizes must be aligned)
         for(auto& node : sources) {
             if(std::dynamic_pointer_cast<node::Camera>(node) != nullptr) {
                 size_t camWidth = 1920;
                 size_t camHeight = 1080;
                 getCameraRecordSize(std::dynamic_pointer_cast<dai::node::Camera>(node), pipeline, legacy, camWidth, camHeight);
                 if(legacy && recordConfig.videoEncoding.enabled && (camWidth % 32 != 0 || camHeight % 8 != 0)) {
-                    spdlog::warn("Holistic record: video encoding disabled due to incompatible stream size ({}x{})", camWidth, camHeight);
+                    logger::warn("Holistic record: video encoding disabled due to incompatible stream size ({}x{})", camWidth, camHeight);
                     recordConfig.videoEncoding.enabled = false;
                     break;
                 }
@@ -229,18 +226,15 @@ bool setupHolisticRecord(Pipeline pipeline,
         outFilenames["camera_info"] = platform::joinPaths(recordPath, deviceId + "_camera_info.json");
     } catch(const std::runtime_error& e) {
         recordConfig.state = RecordConfig::RecordReplayState::NONE;
-        spdlog::warn("Record disabled: {}", e.what());
+        logger::warn("Record disabled: {}", e.what());
         return false;
     }
-    // Write recordConfig and camera info to output dir
     try {
-        // Config
         std::filesystem::path pathConfig = platform::joinPaths(recordPath, deviceId + "_record_config.json");
         std::ofstream file(pathConfig);
         json j = recordConfig;
         file << j.dump(4);
         file.close();
-        // Camera info
         std::filesystem::path pathCamInfo = platform::joinPaths(recordPath, deviceId + "_camera_info.json");
         auto calibData = pipeline.getDefaultDevice()->getCalibration().eepromToJson();
         auto cameraFeatures = pipeline.getDefaultDevice()->getConnectedCameraFeatures();
@@ -253,7 +247,7 @@ bool setupHolisticRecord(Pipeline pipeline,
         camInfoFile << cameraInfo.dump(4);
         camInfoFile.close();
     } catch(const std::exception& e) {
-        spdlog::warn("Error while writing DEPTHAI_RECORD json file: {}", e.what());
+        logger::warn("Error while writing DEPTHAI_RECORD json file: {}", e.what());
         return false;
     }
     return true;
@@ -261,7 +255,7 @@ bool setupHolisticRecord(Pipeline pipeline,
 
 bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
     if(!platform::checkPathExists(replayPath)) {
-        spdlog::warn("Replay path does not exist: {}", replayPath.string());
+        logger::warn("Replay path does not exist: {}", replayPath.string());
         return false;
     }
     bool useTar = !platform::checkPathExists(replayPath, true);
@@ -288,19 +282,19 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
             try {
                 cameraInfoData = readFileInArchive(replayPath, tarRoot + (hasCameraInfo ? "camera_info.json" : "calibration.json"));
             } catch(const std::exception& e) {
-                spdlog::warn("Error while reading from tar file: {}", e.what());
+                logger::warn("Error while reading from tar file: {}", e.what());
                 return false;
             }
         } else {
             std::filesystem::path cameraInfoPath = platform::joinPaths(replayPath, (hasCameraInfo ? "camera_info.json" : "calibration.json"));
             if(!std::filesystem::exists(cameraInfoPath)) {
-                spdlog::warn("camera_info.json not found in replay path.");
+                logger::warn("camera_info.json not found in replay path.");
                 return false;
             }
 
             std::ifstream cameraInfoFile(cameraInfoPath);
             if(!cameraInfoFile) {
-                spdlog::warn("Could not open camera_info.json.");
+                logger::warn("Could not open camera_info.json.");
                 return false;
             }
             cameraInfoData = std::vector<uint8_t>((std::istreambuf_iterator<char>(cameraInfoFile)), std::istreambuf_iterator<char>());
@@ -317,7 +311,7 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
                 device.overrideCameraFeatures(camFeatures, imu);
             }
         } catch(const std::runtime_error& e) {
-            spdlog::warn("Recorded camera information is invalid: {}", e.what());
+            logger::warn("Recorded camera information is invalid: {}", e.what());
             return false;
         }
 
@@ -334,7 +328,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                          bool legacy) {
     UNUSED(deviceId);
     if(!platform::checkPathExists(replayPath)) {
-        spdlog::warn("Replay path does not exist: {}", replayPath.string());
+        logger::warn("Replay path does not exist: {}", replayPath.string());
         return false;
     }
 
@@ -389,8 +383,6 @@ bool setupHolisticReplay(Pipeline pipeline,
                 throw std::runtime_error("Node is listed as a source node but does not implement the SourceNode interface.");
             }
             NodeRecordParams nodeParams = nodeS->getNodeRecordParams();
-            // Needed for multi-device recordings, not yet supported
-            // std::string nodeName = (deviceId + "_").append(nodeParams.name);
             nodeNames.push_back(nodeParams.name);
             pipelineFilenames.push_back(nodeParams.name);
         }
@@ -400,7 +392,6 @@ bool setupHolisticReplay(Pipeline pipeline,
         outFiles.reserve(sources.size() * 2);
         if(allMatch(pipelineFilenames, tarNodenames)) {
             for(auto& nodeName : nodeNames) {
-                // auto filename = (deviceId + "_").append(nodeName);
                 auto filename = nodeName;
                 if(useTar) {
                     inFiles.push_back(tarRoot + filename + videoExt);
@@ -416,34 +407,6 @@ bool setupHolisticReplay(Pipeline pipeline,
             }
         } else {
             throw std::runtime_error("Recording does not match the pipeline configuration.");
-            // For multi-device recordings, where devices are not the same
-            // std::vector<std::string> mxIds;
-            // mxIds.reserve(tarFilenames.size());
-            // for(auto& filename : tarFilenames) {
-            //     mxIds.push_back(filename.substr(0, filename.find_first_of('_')));
-            // }
-            // // Get unique mxIds
-            // std::sort(mxIds.begin(), mxIds.end());
-            // mxIds.erase(std::unique(mxIds.begin(), mxIds.end()), mxIds.end());
-            // std::string mxIdRec = matchTo(mxIds, tarFilenames, nodeNames);
-            // if(mxIdRec.empty()) {
-            //     throw std::runtime_error("No recordings match the pipeline configuration.");
-            // }
-            // for(auto& nodeName : nodeNames) {
-            //     auto inFilename = (mxIdRec + "_").append(nodeName).append(".rec");
-            //     auto outFilename = (mxId + "_").append(nodeName).append(".rec");
-            //     inFiles.push_back(inFilename + ".mp4");
-            //     inFiles.push_back(inFilename + ".mcap");
-            //     std::string filePath = platform::joinPaths(rootPath, outFilename);
-            //     outFiles.push_back(filePath + ".mp4");
-            //     outFiles.push_back(filePath + ".mcap");
-            //     outFilenames[nodeName] = filePath;
-            // }
-            // inFiles.emplace_back("record_config.json");
-            // configPath = platform::joinPaths(rootPath, mxId + "_record_config.json");
-            // outFiles.push_back(configPath);
-            // outFilenames["record_config"] = configPath;
-            // extractFiles(replayPath, inFiles, outFiles);
         }
 
         recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
@@ -461,9 +424,7 @@ bool setupHolisticReplay(Pipeline pipeline,
             auto monoCameraNode = std::dynamic_pointer_cast<node::MonoCamera>(node);
             if(cameraNode || colorCameraNode || monoCameraNode) {
                 auto replay = pipeline.create<dai::node::ReplayVideo>();
-                // replay->setReplayFile(platform::joinPaths(rootPath, (mxId + "_").append(nodeName).append(".mcap")));
                 replay->setReplayMetadataFile(platform::joinPaths(rootPath, nodeName + ".mcap"));
-                // replay->setReplayVideo(platform::joinPaths(rootPath, (mxId + "_").append(nodeName).append(".mp4")));
                 replay->setReplayVideoFile(platform::joinPaths(rootPath, nodeName + videoExt));
                 replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
 
@@ -494,7 +455,7 @@ bool setupHolisticReplay(Pipeline pipeline,
         }
         return true;
     } catch(const std::exception& e) {
-        spdlog::warn("Replay disabled: {}", e.what());
+        logger::warn("Replay disabled: {}", e.what());
     }
     return false;
 }

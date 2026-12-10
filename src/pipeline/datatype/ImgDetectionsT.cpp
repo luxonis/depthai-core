@@ -94,7 +94,7 @@ void ImgDetectionsT<DetectionT>::setCvSegmentationMask(cv::Mat mask) {
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMask(cv::MatAllocator* allocator) {
-    if(data->getData().data() == nullptr) {
+    if(data->getSize() == 0) {
         return std::nullopt;
     }
     cv::Size size(getSegmentationMaskWidth(), getSegmentationMaskHeight());

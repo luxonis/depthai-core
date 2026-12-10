@@ -1,10 +1,7 @@
 #pragma once
 
-#include <depthai/pipeline/DeviceNode.hpp>
-// #include <depthai/pipeline/datatype/WarpConfig.hpp>
-
-// shared
 #include <depthai/common/Point2f.hpp>
+#include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/WarpProperties.hpp>
 
 namespace dai {
@@ -17,6 +14,7 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
    public:
     constexpr static const char* NAME = "Warp";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    ~Warp() override;
 
    private:
     void setWarpMesh(const float* meshData, int numMeshPoints, int width, int height);
@@ -71,7 +69,8 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
     std::vector<int> getHwIds() const;
 
     /**
-     * Specify which interpolation method to use
+     * Specify which interpolation method to use. Default: AUTO.
+     * RVC4 supports AUTO (bilinear), BILINEAR and BICUBIC; NEAREST_NEIGHBOR fails at pipeline start.
      * @param interpolation type of interpolation
      */
     void setInterpolation(dai::Interpolation interpolation);

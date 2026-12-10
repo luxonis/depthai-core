@@ -22,13 +22,13 @@ def test_stitching_beta_names_are_deprecated_aliases():
     if not hasattr(dai, "beta"):
         pytest.skip("depthai is built without the beta API")
 
-    with pytest.warns(DeprecationWarning, match=r"depthai\.beta\.node\.Stitching is deprecated, use depthai\.node\.Stitching"):
+    with pytest.warns(FutureWarning, match=r"depthai\.beta\.node\.Stitching is deprecated, use depthai\.node\.Stitching"):
         assert dai.beta.node.Stitching is dai.node.Stitching
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.StitchingProperties"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.StitchingProperties"):
         assert dai.beta.StitchingProperties is dai.StitchingProperties
 
     with dai.Pipeline(createImplicitDevice=False) as pipeline:
-        with pytest.warns(DeprecationWarning):
+        with pytest.warns(FutureWarning):
             stitching = pipeline.create(dai.beta.node.Stitching).build(2)
         assert isinstance(stitching, dai.node.Stitching)
 

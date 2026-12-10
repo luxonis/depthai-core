@@ -6,13 +6,12 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
 #include <opencv2/imgproc.hpp>
-
-// #include "spdlog/spdlog.h"
+#include <utility>
 
 namespace dai {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
-ImgFrame& ImgFrame::setFrame(cv::Mat frame) {
+ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
     std::vector<uint8_t> dataVec;
     dataVec.reserve(frame.total() * frame.elemSize());
     if(!frame.isContinuous()) {
@@ -20,14 +19,13 @@ ImgFrame& ImgFrame::setFrame(cv::Mat frame) {
             dataVec.insert(dataVec.end(), frame.ptr(i), frame.ptr(i) + frame.cols * frame.elemSize());
         }
     } else {
-        dataVec.insert(dataVec.begin(), frame.datastart, frame.dataend);
+        dataVec.insert(dataVec.begin(), frame.data, frame.data + frame.total() * frame.elemSize());
     }
-    setData(dataVec);
+    setData(std::move(dataVec));
     return *this;
 }
 
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
-    // Convert to cv::Mat. If deepCopy enabled, then copy pixel data, otherwise reference only
     cv::Mat mat;
     cv::Size size = {0, 0};
     int type = 0;
@@ -99,36 +97,25 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
             break;
     }
 
-    // Check if enough data
     long requiredSize = CV_ELEM_SIZE(type) * size.area();
 
-    // TMP TMP
-    // long actualSize = static_cast<long>(img.data.size());
     long actualSize = static_cast<long>(data->getSize());
 
     if(actualSize < requiredSize) {
         throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
                                  + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
     } else if(actualSize > requiredSize) {
-        // FIXME doesn't build on Windows (multiple definitions during link)
-        // logger::warn("ImgFrame has excess data: actual {}, expected {}", actualSize, requiredSize);
     }
     if(getWidth() <= 0 || getHeight() <= 0) {
         throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
     }
 
-    // Copy or reference to existing data
     if(deepCopy) {
-        // Create new image data
         mat.create(size, type);
 
-        // TMPTMP
-        // Copy number of bytes that are available by Mat space or by img data size
-        // std::memcpy(mat.data, img.data.data(), std::min((long)(img.data.size()), (long)(mat.dataend - mat.datastart)));
         std::memcpy(mat.data, data->getData().data(), std::min((long)(data->getSize()), (long)(mat.dataend - mat.datastart)));
         // TODO stride handling
     } else {
-        // TMP TMP
         if(fb.stride == 0) {
             mat = cv::Mat(size, type, data->getData().data());
         } else {
@@ -262,19 +249,27 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
     return output;
 }
 
-ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
+ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
     cv::Mat output;
     setType(type);
     setSize(mat.cols, mat.rows);
     unsigned int size = mat.cols * mat.rows;
 
-    auto setPlanarDataVec = [&output, size](std::vector<uint8_t>& dataVec, size_t offsetB, size_t offsetG, size_t offsetR, size_t stride, int cvType) {
-        cv::Mat chB(output.rows, output.cols, cvType, dataVec.data() + size * offsetB, stride);
-        cv::Mat chG(output.rows, output.cols, cvType, dataVec.data() + size * offsetG, stride);
-        cv::Mat chR(output.rows, output.cols, cvType, dataVec.data() + size * offsetR, stride);
-        std::vector<cv::Mat> channels = {chB, chG, chR};  // assumes mat is BGR
-        cv::split(output, channels);
+    auto convertInputDepth = [&](int depth) {
+        if(mat.depth() == depth) return mat;
+        cv::Mat converted;
+        mat.convertTo(converted, depth);
+        return converted;
     };
+
+    auto setPlanarDataVec =
+        [size](const cv::Mat& input, std::vector<uint8_t>& dataVec, size_t offsetB, size_t offsetG, size_t offsetR, size_t stride, int cvType) {
+            cv::Mat chB(input.rows, input.cols, cvType, dataVec.data() + size * offsetB, stride);
+            cv::Mat chG(input.rows, input.cols, cvType, dataVec.data() + size * offsetG, stride);
+            cv::Mat chR(input.rows, input.cols, cvType, dataVec.data() + size * offsetR, stride);
+            std::vector<cv::Mat> channels = {chB, chG, chR};  // assumes mat is BGR
+            cv::split(input, channels);
+        };
 
     switch(type) {
         case Type::RGB888i: {
@@ -292,8 +287,8 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
         case Type::BGR888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            mat.convertTo(output, CV_8UC3);
-            setFrame(output);
+            const cv::Mat input = convertInputDepth(CV_8U);
+            setFrame(input);
         } break;
 
         case Type::RGB161616: {
@@ -316,8 +311,8 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
         case Type::BGRF16F16F16i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3 * 2;
-            mat.convertTo(output, CV_16FC3);
-            setFrame(output);
+            const cv::Mat input = convertInputDepth(CV_16F);
+            setFrame(input);
         } break;
 
         case Type::RGB888p: {
@@ -326,10 +321,10 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
             fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
-            mat.convertTo(output, CV_8UC3);
+            const cv::Mat input = convertInputDepth(CV_8U);
             std::vector<uint8_t> dataVec(size * 3);
-            setPlanarDataVec(dataVec, 2, 1, 0, fb.stride, CV_8UC1);  // R channel is first == 0 offset
-            setData(dataVec);
+            setPlanarDataVec(input, dataVec, 2, 1, 0, fb.stride, CV_8UC1);  // R channel is first == 0 offset
+            setData(std::move(dataVec));
         } break;
 
         case Type::RGBF16F16F16p: {
@@ -339,9 +334,9 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
             std::vector<uint8_t> dataVec(size * 3 * 2);
-            mat.convertTo(output, CV_16FC3);
-            setPlanarDataVec(dataVec, 2 * 2, 1 * 2, 0, fb.stride, CV_16FC1);  // R channel is first == 0 offset
-            setData(dataVec);
+            const cv::Mat input = convertInputDepth(CV_16F);
+            setPlanarDataVec(input, dataVec, 2 * 2, 1 * 2, 0, fb.stride, CV_16FC1);  // R channel is first == 0 offset
+            setData(std::move(dataVec));
         } break;
 
         case Type::BGR888p: {
@@ -351,9 +346,9 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
             fb.p3Offset = size * 2;
 
             std::vector<uint8_t> dataVec(size * 3);
-            mat.convertTo(output, CV_8UC3);
-            setPlanarDataVec(dataVec, 0, 1, 2, fb.stride, CV_8UC1);  // B channel is first
-            setData(dataVec);
+            const cv::Mat input = convertInputDepth(CV_8U);
+            setPlanarDataVec(input, dataVec, 0, 1, 2, fb.stride, CV_8UC1);  // B channel is first
+            setData(std::move(dataVec));
         } break;
 
         case Type::BGRF16F16F16p: {
@@ -363,9 +358,9 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
             std::vector<uint8_t> dataVec(size * 3 * 2);
-            mat.convertTo(output, CV_16FC3);
-            setPlanarDataVec(dataVec, 0, 1 * 2, 2 * 2, fb.stride, CV_16FC1);  // B channel is first
-            setData(dataVec);
+            const cv::Mat input = convertInputDepth(CV_16F);
+            setPlanarDataVec(input, dataVec, 0, 1 * 2, 2 * 2, fb.stride, CV_16FC1);  // B channel is first
+            setData(std::move(dataVec));
         } break;
 
         case Type::YUV420p: {
@@ -403,42 +398,76 @@ ImgFrame& ImgFrame::setCvFrame(cv::Mat mat, Type type) {
             cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize + uvSize);  // if NV12: V plane, if NV21: U plane
             std::vector<cv::Mat> channels = {chromaPlane1, chromaPlane2};
             cv::merge(channels, uvDest);
-            setData(dataVec);
+            setData(std::move(dataVec));
+        } break;
+
+        case Type::YUV422i: {
+            CV_Assert(mat.cols % 2 == 0);
+            fb.stride = mat.cols * 2;
+            fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
+            if(mat.channels() == 2) {
+                CV_Assert(mat.depth() == CV_8U);
+                setFrame(mat);
+                break;
+            }
+            CV_Assert(mat.channels() == 3);
+            const cv::Mat input = convertInputDepth(CV_8U);
+            std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
+            for(int y = 0; y < input.rows; ++y) {
+                const auto* src = input.ptr<cv::Vec3b>(y);
+                uint8_t* dst = dataVec.data() + static_cast<size_t>(y) * fb.stride;
+                for(int x = 0; x < input.cols; x += 2) {
+                    int u = 0, v = 0;
+                    for(int i = 0; i < 2; ++i) {
+                        const int b = src[x + i][0], g = src[x + i][1], r = src[x + i][2];
+                        dst[2 * (x + i)] = cv::saturate_cast<uint8_t>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                        u += -38 * r - 74 * g + 112 * b;
+                        v += 112 * r - 94 * g - 18 * b;
+                    }
+                    dst[2 * x + 1] = cv::saturate_cast<uint8_t>(((u / 2 + 128) >> 8) + 128);
+                    dst[2 * x + 3] = cv::saturate_cast<uint8_t>(((v / 2 + 128) >> 8) + 128);
+                }
+            }
+            setData(std::move(dataVec));
         } break;
 
         case Type::RAW8:
         case Type::GRAY8: {
             fb.stride = mat.cols;
-            mat.convertTo(output, CV_8UC1);
-            if(output.channels() == 3) {
-                cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
+            const cv::Mat input = convertInputDepth(CV_8U);
+            if(input.channels() == 3) {
+                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
+                setFrame(output);
+            } else {
+                setFrame(input);
             }
-            setFrame(output);
         } break;
         case Type::RAW14:
         case Type::RAW12:
         case Type::RAW10:
         case Type::RAW16: {
             fb.stride = mat.cols * 2;
-            mat.convertTo(output, CV_16UC1);
-            if(output.channels() == 3) {
-                cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
+            const cv::Mat input = convertInputDepth(CV_16U);
+            if(input.channels() == 3) {
+                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
+                setFrame(output);
+            } else {
+                setFrame(input);
             }
-            setFrame(output);
         } break;
 
         case Type::RAW32: {
             CV_Assert(mat.channels() == 1);
             fb.stride = mat.cols * 4;
-            mat.convertTo(output, CV_32SC1);
-            setFrame(output);
+            const cv::Mat input = convertInputDepth(CV_32S);
+            setFrame(input);
         } break;
 
         case Type::GRAYF16: {
             CV_Assert(mat.channels() == 1);
             fb.stride = mat.cols * 2;
-            mat.convertTo(output, CV_16FC1);
-            setFrame(output);
+            const cv::Mat input = convertInputDepth(CV_16F);
+            setFrame(input);
         } break;
 
         default:

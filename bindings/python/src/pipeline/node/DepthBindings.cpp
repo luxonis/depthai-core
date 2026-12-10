@@ -26,8 +26,7 @@ void bind_depth(pybind11::module& m, void* pCallstack) {
             config);
     };
 
-    // Run nested binders first so Depth::Algorithm is registered before any method uses it as a default type.
-    Callstack* callstack = (Callstack*)pCallstack;
+    Callstack* callstack = (Callstack*)pCallstack;  // Nested binders first: Depth::Algorithm must be registered before a method uses it as a default
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
@@ -53,6 +52,9 @@ void bind_depth(pybind11::module& m, void* pCallstack) {
                     py::call_guard<py::gil_scoped_release>(),
                     DOC(dai, node, Depth, getDefaultAlgorithm))
         .def("setAlgorithm", &Depth::setAlgorithm, py::arg("algorithm"), DOC(dai, node, Depth, setAlgorithm))
+        .def("setStereoPair", &Depth::setStereoPair, py::arg("stereoPair"), DOC(dai, node, Depth, setStereoPair))
+        .def("getRequestedStereoPair", &Depth::getRequestedStereoPair, DOC(dai, node, Depth, getRequestedStereoPair))
+        .def("getResolvedStereoPair", &Depth::getResolvedStereoPair, DOC(dai, node, Depth, getResolvedStereoPair))
         .def(
             "getRequestedConfig",
             [configToPy](const Depth& d) -> py::object { return d.getRequestedConfig().has_value() ? configToPy(*d.getRequestedConfig()) : py::none(); },

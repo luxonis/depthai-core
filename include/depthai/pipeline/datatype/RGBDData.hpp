@@ -6,6 +6,7 @@
 #include "depthai/common/ADatatypeSharedPtrSerialization.hpp"
 #include "depthai/common/optional.hpp"
 #include "depthai/common/variant.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -29,12 +30,10 @@ class RGBDData : public Buffer, public ProtoSerializable {
 
     ~RGBDData() override;
 
-    // Setters
     void setRGBFrame(const FrameVariant& frame);
     void setDepthFrame(const FrameVariant& frame);
 
-    // Getters: return std::nullopt if no frame is set, otherwise a valid FrameVariant is returned (it's not a nullptr)
-    std::optional<FrameVariant> getRGBFrame() const;
+    std::optional<FrameVariant> getRGBFrame() const;  // std::nullopt if no frame is set, else a non-null FrameVariant
     std::optional<FrameVariant> getDepthFrame() const;
 
    private:
