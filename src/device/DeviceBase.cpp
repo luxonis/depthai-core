@@ -907,6 +907,9 @@ void DeviceBase::closeImpl() {
         } catch(const std::exception& ex) {
             pimpl->logger.debug("shutdown call error: {}", ex.what());
             shouldGetCrashDump = true;
+        } catch(...) {
+            pimpl->logger.debug("shutdown call error: unknown exception");
+            shouldGetCrashDump = true;
         }
     } else if(!dumpOnly && isRvc2) {
         pimpl->logger.debug("Crash dump collection disabled - skipping existing crash dump extraction");
@@ -921,6 +924,8 @@ void DeviceBase::closeImpl() {
             pimpl->logger.debug("Will wait for gate: {}", waitForGate);
         } catch(const std::exception& ex) {
             pimpl->logger.debug("isRunning call error: {}", ex.what());
+        } catch(...) {
+            pimpl->logger.debug("isRunning call error: unknown exception");
         }
     }
 
@@ -972,6 +977,8 @@ void DeviceBase::closeImpl() {
             }
         } catch(const std::exception& ex) {
             pimpl->logger.debug("Waiting for the destroyed gate session failed: {}", ex.what());
+        } catch(...) {
+            pimpl->logger.debug("Waiting for the destroyed gate session failed: unknown exception");
         }
     }
 
@@ -985,7 +992,10 @@ void DeviceBase::closeImpl() {
     if(!dumpOnly) {
         if(shouldGetCrashDump && crashDumpCollectionEnabled && !crashDumpHandled.load()) {
             pimpl->logger.debug("Getting crash dump...");
-            errors.runBestEffort([this]() { waitForRebootAndCollectCrashDump(); }, logBestEffortError);  // The link can drop again during it
+            errors.runBestEffort([this]() { waitForRebootAndCollectCrashDump(); },
+                                 [this](const char* what) {
+                                     pimpl->logger.error("Device close: failed to collect crash dump, crash dump is lost: {}", what);
+                                 });  // The link can drop again during it
         } else if(shouldGetCrashDump && !crashDumpHandled.load()) {
             pimpl->logger.warn("Device crashed. Crash dump retrieval disabled.");
         } else if(timeout == 0) {
@@ -1016,6 +1026,9 @@ DeviceBase::~DeviceBase() {
 
     // close() does not join the thread it was called from (a callback), and a throw in closeImpl() can skip joins.
     // Stop and join what is left: a joinable std::thread member would call std::terminate().
+    // The loop skips std::this_thread::get_id(). If the last reference is released on the logging or monitor thread,
+    // this destructor runs on that thread, its member stays joinable and std::terminate() still runs, as on develop.
+    // Only a destructor running on another thread joins it.
     isClosing = true;
     watchdogRunning = false;
     timesyncRunning = false;

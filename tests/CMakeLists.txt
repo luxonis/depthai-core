@@ -835,6 +835,10 @@ dai_set_test_labels(camera_stream_restart_test ondevice rvc2_all rvc4 rvc4rgb ci
 dai_add_test(logging_test src/ondevice_tests/logging_test.cpp)
 dai_set_test_labels(logging_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
+# Close from a log callback must not deadlock trying to join loggingThread from itself
+dai_add_test(device_close_from_callback_test src/ondevice_tests/device_close_from_callback_test.cpp)
+dai_set_test_labels(device_close_from_callback_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
+
 # Telemetry redirect test
 dai_add_test(telemetry_test src/ondevice_tests/telemetry_test.cpp)
 target_include_directories(telemetry_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include/subprocess)
