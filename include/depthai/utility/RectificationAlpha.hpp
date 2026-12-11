@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -26,6 +27,45 @@ inline void requireFiniteCalibration(const std::array<std::array<float, 3>, 3>& 
     if(!std::all_of(distortion.begin(), distortion.end(), [](float value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Rectification distortion coefficients must be finite");
     }
+}
+
+/**
+ * Inverse of the perspective distortion (radial, tangential and thin prism) for one normalized point, without OpenCV.
+ * A fixed-point iteration, as in cv::undistortPoints, with UNDISTORTION_MAX_ITERATIONS steps. It returns the iterate with
+ * the smallest reprojection error, so that an iteration that diverges still gives a finite point.
+ * @param d OpenCV coefficients k1, k2, p1, p2, k3, k4, k5, k6, s1, s2, s3, s4, tauX, tauY (the tilt is not applied here)
+ * @param x0 Distorted normalized x, after the tilt is removed
+ * @param y0 Distorted normalized y, after the tilt is removed
+ * @param fx Focal length that weighs the x error, in pixels
+ * @param fy Focal length that weighs the y error, in pixels
+ * @return The undistorted point; empty when the radial factor is negative before any iterate has an error
+ */
+inline std::optional<std::array<double, 2>> undistortNormalizedPoint(const std::array<double, 14>& d, double x0, double y0, double fx, double fy) {
+    double x = x0, y = y0, bestX = x0, bestY = y0;
+    double bestError = std::numeric_limits<double>::infinity();
+    for(int iteration = 0; iteration <= UNDISTORTION_MAX_ITERATIONS; ++iteration) {
+        const double r2 = x * x + y * y;
+        const double inverseRadial = (1 + ((d[7] * r2 + d[6]) * r2 + d[5]) * r2) / (1 + ((d[4] * r2 + d[1]) * r2 + d[0]) * r2);
+        if(inverseRadial < 0) {
+            if(!std::isfinite(bestError)) return std::nullopt;
+            break;
+        }
+        const double dx = 2 * d[2] * x * y + d[3] * (r2 + 2 * x * x) + d[8] * r2 + d[9] * r2 * r2;
+        const double dy = d[2] * (r2 + 2 * y * y) + 2 * d[3] * x * y + d[10] * r2 + d[11] * r2 * r2;
+        const double errorX = (x / inverseRadial + dx - x0) * fx;
+        const double errorY = (y / inverseRadial + dy - y0) * fy;
+        const double error = errorX * errorX + errorY * errorY;
+        if(!std::isfinite(error)) break;
+        if(error < bestError) {
+            bestError = error;
+            bestX = x;
+            bestY = y;
+        }
+        if(iteration == UNDISTORTION_MAX_ITERATIONS) break;
+        x = (x0 - dx) * inverseRadial;
+        y = (y0 - dy) * inverseRadial;
+    }
+    return std::array<double, 2>{bestX, bestY};
 }
 
 /// Keep alpha geometry independent of the OpenCV version used by each backend.
@@ -59,35 +99,9 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
             const double tz = -sy * cx * px + sx * py + cy * cx;
             const double z = tz != 0 ? tz : 1;
             const double x0 = tx / z, y0 = ty / z;
-            double x = x0, y = y0, bestX = x0, bestY = y0;
-            double bestError = infinity;
-            for(int iteration = 0; iteration <= UNDISTORTION_MAX_ITERATIONS; ++iteration) {
-                const double r2 = x * x + y * y;
-                const double inverseRadial = (1 + ((d[7] * r2 + d[6]) * r2 + d[5]) * r2) / (1 + ((d[4] * r2 + d[1]) * r2 + d[0]) * r2);
-                if(inverseRadial < 0) {
-                    if(!std::isfinite(bestError)) {
-                        bestX = u;
-                        bestY = v;
-                    }
-                    break;
-                }
-                const double dx = 2 * d[2] * x * y + d[3] * (r2 + 2 * x * x) + d[8] * r2 + d[9] * r2 * r2;
-                const double dy = d[2] * (r2 + 2 * y * y) + 2 * d[3] * x * y + d[10] * r2 + d[11] * r2 * r2;
-                const double errorX = (x / inverseRadial + dx - x0) * fx;
-                const double errorY = (y / inverseRadial + dy - y0) * fy;
-                const double error = errorX * errorX + errorY * errorY;
-                if(!std::isfinite(error)) break;
-                if(error < bestError) {
-                    bestError = error;
-                    bestX = x;
-                    bestY = y;
-                }
-                if(iteration == UNDISTORTION_MAX_ITERATIONS) break;
-                x = (x0 - dx) * inverseRadial;
-                y = (y0 - dy) * inverseRadial;
-            }
-            x = bestX;
-            y = bestY;
+            // A negative radial factor before any estimate: keep the distorted point
+            const auto undistorted = undistortNormalizedPoint(d, x0, y0, fx, fy).value_or(std::array<double, 2>{u, v});
+            double x = undistorted[0], y = undistorted[1];
             const double rx = rotation[0][0] * x + rotation[0][1] * y + rotation[0][2];
             const double ry = rotation[1][0] * x + rotation[1][1] * y + rotation[1][2];
             const double rz = rotation[2][0] * x + rotation[2][1] * y + rotation[2][2];
