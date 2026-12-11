@@ -245,6 +245,19 @@ class TimestampCompare {
     }
 };
 
+void Sync::start() {
+    if(!isRunning()) {
+        wait();  // The thread of an earlier start() can still read sourceDevices
+        sourceDevices.clear();
+        for(const auto& in : inputs) {  // An input that is not linked has no source device
+            if(auto device = in.second.getSourceDevice()) {
+                sourceDevices.push_back(device);
+            }
+        }
+    }
+    ThreadedNode::start();
+}
+
 void Sync::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
@@ -276,13 +289,7 @@ void Sync::run() {
     auto syncThresholdNs = properties.syncThresholdNs;
     logger->trace("Sync threshold: {}", syncThresholdNs);
 
-    std::vector<std::weak_ptr<Device>> sourceDevices;  // Weak: owning the pipeline here could destruct it on a thread its destructor joins
-    for(const auto& name : inputNames) {
-        if(auto device = inputs[name].getSourceDevice()) {
-            sourceDevices.push_back(device);
-        }
-    }
-    auto anySourceNotRunning = [&sourceDevices]() {
+    auto anySourceNotRunning = [this]() {
         for(const auto& weakDevice : sourceDevices) {
             auto device = weakDevice.lock();
             if(device == nullptr || device->getDeviceState() != DeviceState::RUNNING) {

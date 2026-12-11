@@ -2,6 +2,8 @@
 
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/SyncProperties.hpp>
+#include <memory>
+#include <vector>
 
 namespace dai {
 namespace node {
@@ -12,6 +14,7 @@ namespace node {
 class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public HostRunnable {
    private:
     bool runOnHostVar = false;
+    std::vector<std::weak_ptr<Device>> sourceDevices;  // Set by start(): run() must not own the pipeline, ~PipelineImpl joins its thread
 
    public:
     constexpr static const char* NAME = "Sync";
@@ -95,6 +98,7 @@ class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public Hos
      */
     void buildStage1() override;
 
+    void start() override;
     void run() override;
 };
 
