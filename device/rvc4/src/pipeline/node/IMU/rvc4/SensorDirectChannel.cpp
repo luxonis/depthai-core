@@ -123,7 +123,16 @@ SensorEventReader::Status SensorEventReader::next(SensorSample& sample) {
     std::copy(std::begin(sample.data), std::end(sample.data), std::begin(deviceSample.data));
     deviceSample.num_data = static_cast<uint32_t>(sample.numData);
 
+    const size_t startOffset = offset;
     const int32_t result = dai_device_sensor_event_next(buffer, size, &offset, &deviceSample);
+
+    if(result == DAI_SENSOR_EVENT_SAMPLE) {
+        if(deviceSample.timestamp <= lastTimestamp) {  // slot from the previous lap of the ring: wait until the producer overwrites it
+            offset = startOffset;
+            return Status::NO_EVENT;
+        }
+        lastTimestamp = deviceSample.timestamp;
+    }
 
     sample.messageKind = deviceSample.message_kind;
     sample.timestamp = deviceSample.timestamp;
