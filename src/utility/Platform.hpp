@@ -23,9 +23,10 @@ namespace platform {
 uint32_t getIPv4AddressAsBinary(const std::string& address);
 std::string getIPv4AddressAsString(std::uint32_t binary);
 
-bool isIPv4Address(const std::string& address);  // Strict, as inet_pton: no leading zeros, whitespace or hostnames
+bool isIPv4Address(const std::string& address);
 
-std::string getLocalIpAddress();
+std::string selectLocalIpAddress(const std::vector<std::string>& candidates);  // First address outside 169.254.0.0/16, else the first one, else 127.0.0.1
+std::string getLocalIpAddress();                                               // IPv4 of an interface that is up, not loopback; link-local only as fallback
 
 std::string getOSPlatform();
 std::string getOSVersion();

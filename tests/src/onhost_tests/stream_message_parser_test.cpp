@@ -206,3 +206,53 @@ TEST_CASE("Message parsing retains transferred payload storage", "[copy]") {
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(std::vector<uint8_t>{1, 2, 3}));
 }
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEMPLATE_TEST_CASE("Parsed detections return an OpenCV mask only when they have one",
+                   "[ImgDetections][Segmentation]",
+                   dai::ImgDetections,
+                   dai::SpatialImgDetections) {
+    TestType detections;
+    detections.detections.resize(1);
+    detections.detections[0].label = 3;
+    const std::vector<uint8_t> mask{0, 255, 255, 0, 0, 255};
+    const bool hasMask = GENERATE(false, true);
+    if(hasMask) {
+        detections.setSegmentationMask(mask, 3, 2);
+    }
+    const auto metadata = dai::StreamMessageParser::serializeMetadata(detections);
+    std::vector<uint8_t> serialized = hasMask ? mask : std::vector<uint8_t>{};
+    serialized.insert(serialized.end(), metadata.begin(), metadata.end());
+
+    std::shared_ptr<dai::ADatatype> message;
+    SECTION("XLink packet") {
+        dai::StreamPacketDesc packet;
+        packet.length = serialized.size();
+        packet.data = static_cast<uint8_t*>(XLinkPlatformAllocateData(ALIGN_UP_UINT32(packet.length, __CACHE_LINE_SIZE), __CACHE_LINE_SIZE));
+        REQUIRE(packet.data != nullptr);
+        std::memcpy(packet.data, serialized.data(), serialized.size());
+        message = dai::StreamMessageParser::parseMessage(std::move(packet));
+    }
+    SECTION("Byte vector") {
+        message = dai::StreamMessageParser::parseMessage(serialized);
+    }
+
+    auto parsed = std::dynamic_pointer_cast<TestType>(message);
+    REQUIRE(parsed != nullptr);
+    REQUIRE(parsed->detections.size() == 1);
+    if(hasMask) {
+        auto cvMask = parsed->getCvSegmentationMask();
+        REQUIRE(cvMask.has_value());
+        REQUIRE(cvMask->rows == 2);
+        REQUIRE(cvMask->cols == 3);
+        REQUIRE(std::equal(mask.begin(), mask.end(), cvMask->datastart));
+        REQUIRE(parsed->getSegmentationMask().has_value());
+    } else {
+        REQUIRE(parsed->data->getSize() == 0);
+        REQUIRE_FALSE(parsed->getSegmentationMask().has_value());
+        REQUIRE_FALSE(parsed->getCvSegmentationMask().has_value());
+        REQUIRE_FALSE(parsed->getCvSegmentationMaskByIndex(0).has_value());
+        REQUIRE_FALSE(parsed->getCvSegmentationMaskByClass(3).has_value());
+    }
+}
+#endif

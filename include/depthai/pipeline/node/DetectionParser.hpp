@@ -6,6 +6,7 @@
 #include <depthai/openvino/OpenVINO.hpp>
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/DetectionParserProperties.hpp>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -319,6 +320,19 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     void decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& outDetections, float confidenceThr);
 
    private:
+    friend class DetectionNetwork;         // Uses setNNArchiveAndNetwork()
+    friend class SpatialDetectionNetwork;  // Uses setNNArchiveAndNetwork()
+
+    struct ArchiveSettings {
+        DetectionParserProperties properties;
+        float confidenceThreshold = 0.0f;
+        float iouThreshold = 0.0f;
+        std::optional<NNArchiveVersionedConfig> archiveConfig;
+    };
+    ArchiveSettings getArchiveSettings() const;
+    void restoreArchiveSettings(ArchiveSettings settings);
+    void setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork);  // If either step throws, the parser keeps its settings
+
     bool runOnHostVar = false;
     bool explicitRunOnHostSet = false;
     void setNNArchiveBlob(const NNArchive& nnArchive);

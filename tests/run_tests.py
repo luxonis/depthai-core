@@ -98,8 +98,9 @@ def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=N
         "tail",
     ]
 
+    excluded_labels = list(excluded_labels or [])
     if os.name == "nt":
-        cmd.extend(["-LE", "^nowindows$"])
+        excluded_labels.append("nowindows")
 
     if excluded_labels:
         excluded_pattern = "|".join(f"^{label}$" for label in excluded_labels)

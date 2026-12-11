@@ -110,6 +110,16 @@ jobs:
         cmakeVersion: '4.2.x'
         useCloudCache: false
 
+    - name: Copy cmake into the artifact
+      if: steps.reuse.outputs.skip_build != 'true'
+      shell: pwsh
+      run: |
+        $cmakeRoot = Split-Path (Split-Path (Get-Command cmake).Source)
+        $dest = "C:\depthai-core\ci-cmake"
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Copy-Item -Path "$cmakeRoot\*" -Destination $dest -Recurse
+        "$dest\bin" >> $env:GITHUB_PATH
+
     - name: Restore vcpkg binary cache
       if: steps.reuse.outputs.skip_build != 'true'
       uses: ./.github/actions/vcpkg-cache/restore

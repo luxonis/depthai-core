@@ -14,6 +14,7 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "depthai/utility/span.hpp"
