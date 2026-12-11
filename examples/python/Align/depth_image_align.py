@@ -49,8 +49,6 @@ sync.setSyncThreshold(timedelta(seconds=1 / (2 * FPS)))
 stereo.depth.link(sync.inputs["depth"])
 stereo.rectifiedLeft.link(sync.inputs["left"])
 
-# MessageGroup inputs are supported only on the host
-align.setRunOnHost(True)
 sync.out.link(align.input)
 rgbOut.link(align.inputAlignTo)
 
