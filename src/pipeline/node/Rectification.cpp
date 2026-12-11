@@ -89,12 +89,6 @@ cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig)
     return cvMat;
 }
 
-cv::Mat arrayToCvMat(int rows, int cols, int type, const std::array<std::array<float, 3>, 3>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
 std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T) {
     cv::Mat R1, R2, P1, P2, Q;
     cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
@@ -190,8 +184,8 @@ RectificationMaps computeMaps(
     auto M1 = input1.transformation.getIntrinsicMatrix();
     auto M2 = input2.transformation.getIntrinsicMatrix();
 
-    auto cv_M1 = arrayToCvMat(3, 3, CV_32FC1, M1);
-    auto cv_M2 = arrayToCvMat(3, 3, CV_32FC1, M2);
+    auto cv_M1 = dai::matrix::matrix3x3ToCvMat(M1);
+    auto cv_M2 = dai::matrix::matrix3x3ToCvMat(M2);
 
     auto d1 = input1.transformation.getDistortionCoefficients();
     auto d2 = input2.transformation.getDistortionCoefficients();
@@ -203,7 +197,7 @@ RectificationMaps computeMaps(
 
     const auto extrinsics = input1.transformation.getExtrinsicsTransformationMatrixTo(input2.transformation);
     const auto R = dai::matrix::getRotationMatrixFromProjection4x4(extrinsics);
-    const auto cv_R = arrayToCvMat(3, 3, CV_32FC1, R);
+    const auto cv_R = dai::matrix::matrix3x3ToCvMat(R);
     const std::vector<float> T = {extrinsics[0][3], extrinsics[1][3], extrinsics[2][3]};
     const auto cv_T = vecToCvMat(1, 3, CV_32FC1, T);
 
@@ -240,7 +234,7 @@ RectificationMaps computeMaps(
                                                                  input2.getWidth(),
                                                                  input2.getHeight(),
                                                                  *properties.alphaScaling);
-        cv::Mat target = arrayToCvMat(3, 3, CV_32FC1, camera);
+        cv::Mat target = dai::matrix::matrix3x3ToCvMat(camera);
         target.row(0) *= static_cast<float>(size1.width - 1) / static_cast<float>(input1.getWidth() - 1);
         target.row(1) *= static_cast<float>(size1.height - 1) / static_cast<float>(input1.getHeight() - 1);
         targetM1 = dai::matrix::cvMatToMatrix3x3(target);
@@ -248,8 +242,8 @@ RectificationMaps computeMaps(
 
     targetM2 = targetM1;  // TODO alignment target
 
-    auto cv_targetCameraMatrix1 = arrayToCvMat(3, 3, CV_32FC1, targetM1);
-    auto cv_targetCameraMatrix2 = arrayToCvMat(3, 3, CV_32FC1, targetM2);
+    auto cv_targetCameraMatrix1 = dai::matrix::matrix3x3ToCvMat(targetM1);
+    auto cv_targetCameraMatrix2 = dai::matrix::matrix3x3ToCvMat(targetM2);
 
     if(properties.enableRectification == false) {
         cv_R1 = cv::Mat::eye(3, 3, CV_32FC1);
