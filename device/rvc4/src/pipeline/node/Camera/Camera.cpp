@@ -1304,7 +1304,15 @@ void Camera::buildStage2() {
             (*sensorConfig).fps = wantedStmFps;
             logger->trace("Camera socket: {}, setting explicit fsync id: {}, fps: {}\n", static_cast<int>(properties.boardSocket), fsyncId, wantedStmFps);
 #ifndef FSYNC_DONT_WRITE
-            FsyncController::getInstance().setFps(fsyncId, wantedStmFps);
+            auto* sidechannel = LuxonisSidechannel::tryGetInstance();
+            const int fallingEdge = (sidechannel != nullptr && sidechannel->ops.sensor_get_fsync_falling_edge != nullptr)
+                                        ? sidechannel->ops.sensor_get_fsync_falling_edge(static_cast<uint32_t>(properties.boardSocket))
+                                        : -1;
+            const int fsyncPolarity = FsyncController::getInstance().setFps(fsyncId, wantedStmFps, fallingEdge == 1 ? 1 : 0);
+            logger->info("FSync edge of {}: {}, {} pulse",
+                         toString(properties.boardSocket),
+                         fallingEdge == 1 ? "falling" : (fallingEdge == 0 ? "rising" : "not reported by CamX"),
+                         fsyncPolarity == 1 ? "inverted" : "normal");
             FsyncController::getInstance().addFsyncConsumer(properties.boardSocket);
 #endif
 
