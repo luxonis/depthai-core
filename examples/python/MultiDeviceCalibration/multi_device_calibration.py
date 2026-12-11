@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -22,6 +23,11 @@ parser.add_argument(
     default=Path(__file__).with_name("multi_device_calibration.json"),
     help="Where to save the calibration JSON",
 )
+parser.add_argument(
+    "--stereo-registration",
+    action="store_true",
+    help="Use the STEREO_REGISTRATION method: each device's stereo pair gives metric depth (for devices far apart)",
+)
 args = parser.parse_args()
 
 if args.devices:
@@ -39,6 +45,8 @@ stereoSockets = (dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
 with dai.Pipeline(createImplicitDevice=False) as pipeline:
     calibration = pipeline.create(dai.beta.node.MultiDeviceCalibration)
     calibration.setSampleCount(args.sample_count)
+    if args.stereo_registration:
+        calibration.setMethod(dai.beta.node.MultiDeviceCalibration.Method.STEREO_REGISTRATION)
     calibration.sync.setSyncThreshold(timedelta(seconds=5))
 
     for info in deviceInfos:
@@ -47,6 +55,8 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
         connectedSockets = device.getConnectedCameras()
         if all(socket in connectedSockets for socket in stereoSockets):
             sockets = stereoSockets
+            if args.stereo_registration:
+                calibration.setStereoPair(deviceId, *stereoSockets)
         elif dai.CameraBoardSocket.CAM_A in connectedSockets:
             sockets = (dai.CameraBoardSocket.CAM_A,)
         else:
@@ -54,8 +64,9 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
         print(f"Using device {deviceId}: {', '.join(socket.name for socket in sockets)}")
 
         for socket in sockets:
-            camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=5)
-            calibration.addCamera(camera.requestFullResolutionOutput(fps=5))
+            # OAK 4 D mono cameras deliver black frames at 5 fps
+            camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=10)
+            calibration.addCamera(camera.requestFullResolutionOutput(fps=10))
 
 
     controlQueue = calibration.inputControl.createInputQueue()
@@ -63,6 +74,8 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
 
     print("Point all devices at the same textured scene and keep them still.")
     pipeline.start()
+    # Let auto-exposure settle: frames from the first second are too dark to match
+    time.sleep(2)
     controlQueue.send(dai.beta.MultiDeviceCalibrationControl.start())
     result = resultQueue.get(timedelta(minutes=3))
 
