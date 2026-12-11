@@ -405,28 +405,80 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
     auto outputRight = rectify->output2.createOutputQueue();
     auto passthroughLeft = rectify->passthrough1.createOutputQueue();
     auto passthroughRight = rectify->passthrough2.createOutputQueue();
+    // Different gradients per side, so a swapped or unremapped output cannot match the reference
+    cv::Mat pixelsLeft(48, 64, CV_8UC1), pixelsRight(48, 64, CV_8UC1);
+    for(int y = 0; y < 48; ++y) {
+        for(int x = 0; x < 64; ++x) {
+            pixelsLeft.at<uint8_t>(y, x) = static_cast<uint8_t>(x * 2 + y * 2);
+            pixelsRight.at<uint8_t>(y, x) = static_cast<uint8_t>(250 - x * 3 - y);
+        }
+    }
+    const cv::Size inputSize(64, 48);
+    const cv::Size outputSize = resize ? cv::Size(32, 24) : inputSize;
     pipeline.start();
     for(const auto stage : {0, 0, change, change, 0, 0}) {
         CAPTURE(stage, resize);
+        const std::vector<float> distortion = {stage == 1 ? -0.1f : 0.f, 0, 0, 0, 0};
+        const cv::Mat cameraLeft = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
+        const cv::Mat cameraRight = (cv::Mat_<float>(3, 3) << (stage == 3 ? 90 : 80), 0, 32, 0, 80, 24, 0, 0, 1);
+        const float baselineY = stage == 2 ? 1.f : 0.f;
         auto frame = [&](bool rightSide) {
-            std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
-            if(rightSide && stage == 3) intrinsic[0][0] = 90;
+            const auto& camera = rightSide ? cameraRight : cameraLeft;
+            std::array<std::array<float, 3>, 3> intrinsic;
+            for(int row = 0; row < 3; ++row)
+                for(int col = 0; col < 3; ++col) intrinsic[row][col] = camera.at<float>(row, col);
             dai::ImgTransformation transformation(64, 48, intrinsic);
-            if(stage == 1) transformation.setDistortionCoefficients({-0.1f, 0, 0, 0, 0});
+            if(stage == 1) transformation.setDistortionCoefficients(distortion);
             const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-            dai::Extrinsics pose(identity, {rightSide ? 7.5f : 0.f, rightSide && stage == 2 ? 1.f : 0.f, 0}, dai::CameraBoardSocket::CAM_A);
+            dai::Extrinsics pose(identity, {rightSide ? 7.5f : 0.f, rightSide ? baselineY : 0.f, 0}, dai::CameraBoardSocket::CAM_A);
             transformation.setExtrinsics(pose);
             auto image = std::make_shared<dai::ImgFrame>();
-            image->setType(dai::ImgFrame::Type::RAW8);
-            image->setSize(64, 48);
-            image->setData(std::vector<uint8_t>(64 * 48, 127));
+            image->setCvFrame(rightSide ? pixelsRight : pixelsLeft, dai::ImgFrame::Type::RAW8);
             image->setTransformation(transformation);
             return image;
         };
-        auto inputLeft = frame(false);
-        auto inputRight = frame(true);
+        const auto inputLeft = frame(false);
+        const auto inputRight = frame(true);
         left->send(inputLeft);
         right->send(inputRight);
+
+        // OpenCV reference: both sides are rectified into the left camera, scaled to the output size
+        cv::Mat rotationLeft, rotationRight, projectionLeft, projectionRight, disparityToDepth;
+        cv::stereoRectify(cv::Mat_<double>(cameraLeft),
+                          distortion,
+                          cv::Mat_<double>(cameraRight),
+                          distortion,
+                          inputSize,
+                          cv::Mat::eye(3, 3, CV_64F),
+                          cv::Vec3d(-7.5, -baselineY, 0),
+                          rotationLeft,
+                          rotationRight,
+                          projectionLeft,
+                          projectionRight,
+                          disparityToDepth);
+        rotationLeft.convertTo(rotationLeft, CV_32F);
+        rotationRight.convertTo(rotationRight, CV_32F);
+        cv::Mat target = cameraLeft.clone();
+        target.row(0) *= static_cast<float>(outputSize.width) / static_cast<float>(inputSize.width);
+        target.row(1) *= static_cast<float>(outputSize.height) / static_cast<float>(inputSize.height);
+        auto reference = [&](const cv::Mat& pixels, const cv::Mat& camera, const cv::Mat& rotation) {
+            cv::Mat mapX, mapY, expected;
+            cv::initUndistortRectifyMap(camera, distortion, rotation, target, outputSize, CV_32FC1, mapX, mapY);
+            cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+            return expected;
+        };
+        const cv::Mat expectedLeft = reference(pixelsLeft, cameraLeft, rotationLeft);
+        const cv::Mat expectedRight = reference(pixelsRight, cameraRight, rotationRight);
+
+        // Bypass is checked by pixel equality with the input; a changed geometry has to change the pixels
+        const bool bypass = stage == 0 && !resize;
+        if(bypass) {
+            REQUIRE(cv::norm(expectedLeft, pixelsLeft, cv::NORM_INF) == 0);
+            REQUIRE(cv::norm(expectedRight, pixelsRight, cv::NORM_INF) == 0);
+        } else if(!resize) {
+            REQUIRE(cv::norm(expectedLeft, pixelsLeft, cv::NORM_INF) + cv::norm(expectedRight, pixelsRight, cv::NORM_INF) > 0);
+        }
+
         auto receive = [](const std::shared_ptr<dai::MessageQueue>& queue) {
             bool timedOut = false;
             auto image = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -434,15 +486,32 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
             REQUIRE(image);
             return image;
         };
-        auto actualLeft = receive(outputLeft);
-        auto actualRight = receive(outputRight);
-        const bool bypass = stage == 0 && !resize;
+        auto requireImage = [](const dai::ImgFrame& image, const cv::Mat& expected, const cv::Mat& camera) {
+            REQUIRE(image.getType() == dai::ImgFrame::Type::RAW8);
+            REQUIRE(static_cast<int>(image.getWidth()) == expected.cols);
+            REQUIRE(static_cast<int>(image.getHeight()) == expected.rows);
+            REQUIRE(image.getData().size() == expected.total());
+            // getCvFrame is not const
+            const cv::Mat actual(expected.rows, expected.cols, CV_8UC1, const_cast<uint8_t*>(image.getData().data()), image.getStride());
+            REQUIRE(cv::norm(actual, expected, cv::NORM_INF) == 0);
+            const auto intrinsic = image.transformation.getIntrinsicMatrix();
+            for(int row = 0; row < 3; ++row)
+                for(int col = 0; col < 3; ++col) REQUIRE(intrinsic[row][col] == Catch::Approx(camera.at<float>(row, col)));
+            REQUIRE(image.transformation.getSize() == std::pair<size_t, size_t>(expected.cols, expected.rows));
+        };
+        const auto actualLeft = receive(outputLeft);
+        const auto actualRight = receive(outputRight);
+        requireImage(*actualLeft, expectedLeft, target);
+        requireImage(*actualRight, expectedRight, target);
+        // Bypass forwards the input message itself, without a copy; remapping publishes a new one
         REQUIRE((actualLeft == inputLeft) == bypass);
         REQUIRE((actualRight == inputRight) == bypass);
-        REQUIRE(actualLeft->getWidth() == (resize ? 32 : 64));
-        REQUIRE(actualLeft->getHeight() == (resize ? 24 : 48));
-        REQUIRE(receive(passthroughLeft) == inputLeft);
-        REQUIRE(receive(passthroughRight) == inputRight);
+        const auto forwardedLeft = receive(passthroughLeft);
+        const auto forwardedRight = receive(passthroughRight);
+        REQUIRE(forwardedLeft == inputLeft);
+        REQUIRE(forwardedRight == inputRight);
+        requireImage(*forwardedLeft, pixelsLeft, cameraLeft);
+        requireImage(*forwardedRight, pixelsRight, cameraRight);
     }
     pipeline.stop();
 }
