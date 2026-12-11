@@ -27,7 +27,9 @@ struct LogPool {
 
 std::shared_ptr<spdlog::async_logger> ThreadedNode::Impl::makeLogger() {
     return std::make_shared<spdlog::async_logger>(
-        "ThreadedNode", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), utility::processLocal<LogPool>().pool);
+        "ThreadedNode",
+        spdlog::sinks_init_list{Logging::getInstance().callbackSink, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()},
+        utility::processLocal<LogPool>().pool);
 }
 
 void ThreadedNode::Impl::useProcessLogPool() {
@@ -66,7 +68,7 @@ void ThreadedNode::start() {
             if(pimpl->logger) {
                 pimpl->logger->trace(expStr);
             } else {
-                spdlog::trace(expStr);
+                logger::trace(expStr);
             }
             running = false;
         } catch(const std::exception& ex) {  // also covers pybind11::error_already_set from Python run()
@@ -74,7 +76,7 @@ void ThreadedNode::start() {
             if(pimpl->logger) {
                 pimpl->logger->error(expStr);
             } else {
-                spdlog::error(expStr);
+                logger::error(expStr);
             }
             running = false;
             stopPipeline();

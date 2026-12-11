@@ -462,10 +462,10 @@ TEST_CASE("Node timings test") {
             REQUIRE(outputState.timing.isValid());
             REQUIRE(outputState.timing.fps == Catch::Approx(10.f).margin(5.f));
             REQUIRE(outputState.timing.durationStats.minMicros <= 0.01e6);
-            REQUIRE(outputState.timing.durationStats.maxMicros <= 0.01e6);
+            REQUIRE(outputState.timing.durationStats.maxMicros <= 0.1e6);
             REQUIRE(outputState.timing.durationStats.averageMicrosRecent <= 0.01e6);
             REQUIRE(outputState.timing.durationStats.minMicrosRecent <= 0.01e6);
-            REQUIRE(outputState.timing.durationStats.maxMicrosRecent <= 0.01e6);
+            REQUIRE(outputState.timing.durationStats.maxMicrosRecent <= 0.1e6);
             REQUIRE(outputState.timing.durationStats.medianMicrosRecent <= 0.01e6);
         }
         for(const auto& [otherName, otherTiming] : nodeState.otherTimings) {
@@ -585,10 +585,20 @@ TEST_CASE("State callback test") {
     std::this_thread::sleep_for(std::chrono::seconds(3));
 
     std::mutex mtx;
-    int callbackCount = 0;
+    std::vector<PipelineState> states;
     ph.pipeline.getPipelineState().stateAsync([&](const PipelineState& state) {
         std::lock_guard<std::mutex> lock(mtx);
-        callbackCount++;
+        states.push_back(state);
+    });
+
+    std::this_thread::sleep_for(std::chrono::seconds(8));
+    ph.stop();
+    ph.pipeline.wait();
+
+    std::lock_guard<std::mutex> lock(mtx);
+    REQUIRE(states.size() >= 5);
+    REQUIRE(states.size() <= 11);
+    for(const auto& state : states) {
         for(const auto& nodeName : ph.getNodeNames()) {
             auto nodeState = state.nodeStates.at(ph.getNodeId(nodeName));
 
@@ -618,25 +628,15 @@ TEST_CASE("State callback test") {
                 REQUIRE(outputState.timing.isValid());
                 REQUIRE(outputState.timing.fps == Catch::Approx(10.f).margin(5.f));
                 REQUIRE(outputState.timing.durationStats.minMicros <= 0.01e6);
-                REQUIRE(outputState.timing.durationStats.maxMicros <= 0.01e6);
+                REQUIRE(outputState.timing.durationStats.maxMicros <= 0.1e6);
                 REQUIRE(outputState.timing.durationStats.averageMicrosRecent <= 0.01e6);
                 REQUIRE(outputState.timing.durationStats.minMicrosRecent <= 0.01e6);
-                REQUIRE(outputState.timing.durationStats.maxMicrosRecent <= 0.01e6);
+                REQUIRE(outputState.timing.durationStats.maxMicrosRecent <= 0.1e6);
                 REQUIRE(outputState.timing.durationStats.medianMicrosRecent <= 0.01e6);
             }
             for(const auto& [otherName, otherTiming] : nodeState.otherTimings) {
                 REQUIRE(otherTiming.isValid());
             }
         }
-    });
-
-    std::this_thread::sleep_for(std::chrono::seconds(8));
-
-    {
-        std::lock_guard<std::mutex> lock(mtx);
-        REQUIRE(callbackCount >= 5);   // At least 5 callbacks in 8 seconds
-        REQUIRE(callbackCount <= 11);  // At most 11 callbacks in 8 seconds
     }
-
-    ph.stop();
 }

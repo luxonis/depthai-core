@@ -1,5 +1,3 @@
-#include <spdlog/spdlog.h>
-
 #include <fstream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
@@ -7,6 +5,7 @@
 #include <stdexcept>
 
 #include "../utility/RecordReplayImpl.hpp"
+#include "utility/Logging.hpp"
 
 namespace dai {
 namespace utility {
@@ -188,7 +187,7 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
             }
 
             if(!MP4WriteSample(mp4Writer, mp4Track, sampleData.data(), sampleData.size(), MP4V2_TIMESCALE / fps, 0, isSyncSample)) {
-                spdlog::warn("Failed to write sample to MP4 file");
+                logger::warn("Failed to write sample to MP4 file");
             }
             break;
         }
@@ -199,7 +198,7 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
                 MP4SetVideoProfileLevel(mp4Writer, 0x7F);
             }
             if(!MP4WriteSample(mp4Writer, mp4Track, data.data(), data.size(), MP4V2_TIMESCALE / fps)) {
-                spdlog::warn("Failed to write sample to MP4 file");
+                logger::warn("Failed to write sample to MP4 file");
             }
             break;
 #else

@@ -2,12 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
 #include "depthai/utility/ImageAlignDepth.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/matrixOps.hpp"
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
     #include <opencv2/calib3d.hpp>
@@ -82,51 +82,6 @@ void ImageAlign::run() {
 }
 #else  // DEPTHAI_HAVE_OPENCV_SUPPORT
 
-namespace {
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    if(!orig.empty()) {
-        memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    }
-    return cvMat;
-}
-
-cv::Mat arrayToCvMat(int rows, int cols, int type, const std::array<std::array<float, 3>, 3>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T) {
-    cv::Mat R1, R2, P1, P2, Q;
-    cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
-    M1.convertTo(_cv_M1, CV_64FC1);
-    M2.convertTo(_cv_M2, CV_64FC1);
-    d1.convertTo(_cv_d1, CV_64FC1);
-    d2.convertTo(_cv_d2, CV_64FC1);
-    R.convertTo(_cv_R, CV_64FC1);
-    T.convertTo(_cv_T, CV_64FC1);
-    _cv_T = _cv_T.t();
-
-    cv::stereoRectify(
-        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // todo expose alpha param to user for increased fov, maybe flags?
-
-    cv::Mat cv_R1, cv_R2;
-    R1.convertTo(cv_R1, CV_32FC1);
-    R2.convertTo(cv_R2, CV_32FC1);
-
-    return std::make_pair(cv_R1, cv_R2);
-}
-
-std::string matToString(const cv::Mat& mat) {
-    std::ostringstream oss;
-    oss << mat;
-    return oss.str();
-}
-
-}  // namespace
-
 void ImageAlign::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
@@ -185,18 +140,17 @@ void ImageAlign::run() {
         const auto depthToAlignTranslationArray = depthSourceTransformation.getTranslationVectorTo(alignToTransformation, false, LengthUnit::MILLIMETER);
         const std::vector<float> depthToAlignTranslation(depthToAlignTranslationArray.begin(), depthToAlignTranslationArray.end());
 
-        auto cv_M1 = arrayToCvMat(3, 3, CV_32FC1, depthSourceIntrinsics);
-        auto cv_M2 = arrayToCvMat(3, 3, CV_32FC1, alignSourceIntrinsics);
+        auto cv_M1 = dai::matrix::matrix3x3ToCvMat(depthSourceIntrinsics);
+        auto cv_M2 = dai::matrix::matrix3x3ToCvMat(alignSourceIntrinsics);
 
-        auto cv_d1 = vecToCvMat(1, depthDistortionCoefficients.size(), CV_32FC1, depthDistortionCoefficients);
-        auto cv_dNone = vecToCvMat(
-            1, alignDistortionCoefficients.size(), CV_32FC1, std::vector<float>(alignDistortionCoefficients.size(), 0.0f));  // No distortion for aligned frame
-        auto cv_R = arrayToCvMat(3, 3, CV_32FC1, depthToAlignRotation);
-        auto cv_T = vecToCvMat(1, 3, CV_32FC1, depthToAlignTranslation);
+        auto cv_d1 = dai::matrix::vecToCvMat(depthDistortionCoefficients);
+        cv::Mat cv_dNone = cv::Mat::zeros(1, static_cast<int>(alignDistortionCoefficients.size()), CV_32FC1);  // No distortion for aligned frame
+        auto cv_R = dai::matrix::matrix3x3ToCvMat(depthToAlignRotation);
+        auto cv_T = dai::matrix::vecToCvMat(depthToAlignTranslation);
 
         cv::Mat cv_R1, cv_R2;
         cv::Size imageSize = cv::Size(depthWidth, depthHeight);
-        std::tie(cv_R1, cv_R2) = computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_dNone, imageSize, cv_R, cv_T);
+        std::tie(cv_R1, cv_R2) = dai::matrix::computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_dNone, imageSize, cv_R, cv_T);
 
         // dai::CameraModel cameraModel = dai::CameraModel::Perspective;  // todo
 
@@ -244,17 +198,17 @@ void ImageAlign::run() {
             alignedDepthOffset = tables.alignedDepthOffset;
         }
 
-        logger->debug("R = {}", matToString(cv_R));
-        logger->debug("T = {}", matToString(cv_T));
-        logger->debug("M1 = {}", matToString(cv_M1));
-        logger->debug("M2 = {}", matToString(cv_M2));
-        logger->debug("R1 = {}", matToString(cv_R1));
-        logger->debug("R2 = {}", matToString(cv_R2));
-        logger->debug("TARGET_MATRIX = {}", matToString(cv_targetCamMatrix));
-        logger->debug("newT = {}", matToString(cv_newT));
-        logger->debug("newR = {}", matToString(cv_newR));
-        logger->debug("combinedExtrinsics = {}", matToString(cv_combinedExtrinsics));
-        logger->debug("R_back = {}", matToString(cv_R_back));
+        logger->debug("R = {}", dai::matrix::matToString(cv_R));
+        logger->debug("T = {}", dai::matrix::matToString(cv_T));
+        logger->debug("M1 = {}", dai::matrix::matToString(cv_M1));
+        logger->debug("M2 = {}", dai::matrix::matToString(cv_M2));
+        logger->debug("R1 = {}", dai::matrix::matToString(cv_R1));
+        logger->debug("R2 = {}", dai::matrix::matToString(cv_R2));
+        logger->debug("TARGET_MATRIX = {}", dai::matrix::matToString(cv_targetCamMatrix));
+        logger->debug("newT = {}", dai::matrix::matToString(cv_newT));
+        logger->debug("newR = {}", dai::matrix::matToString(cv_newR));
+        logger->debug("combinedExtrinsics = {}", dai::matrix::matToString(cv_combinedExtrinsics));
+        logger->debug("R_back = {}", dai::matrix::matToString(cv_R_back));
 
         calibrationSet = true;
     };
