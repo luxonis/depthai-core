@@ -1170,6 +1170,8 @@ target_compile_definitions(tcp_host_disconnect_test PRIVATE DEPTHAI_TCP_DISCONNE
 add_dependencies(tcp_host_disconnect_test tcp_host_disconnect_test_child)
 dai_set_test_labels(tcp_host_disconnect_test ondevice rvc2 poe ci noreplayci)
 set_tests_properties(tcp_host_disconnect_test PROPERTIES TIMEOUT 240)
+# The default search time, not the 30 s of test_env: the reopen right after the host exit must work without configuration.
+set_property(TEST tcp_host_disconnect_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_SEARCH_TIMEOUT=10000")
 
 # The same for an RVC4, whose gate reports the old session for a few seconds after the host dies.
 dai_add_test(tcp_host_disconnect_rvc4_test src/ondevice_tests/regression/tcp_host_disconnect_rvc4.cpp)
@@ -1178,6 +1180,7 @@ target_compile_definitions(tcp_host_disconnect_rvc4_test PRIVATE DEPTHAI_TCP_DIS
 add_dependencies(tcp_host_disconnect_rvc4_test tcp_host_disconnect_test_child)
 dai_set_test_labels(tcp_host_disconnect_rvc4_test ondevice rvc4 rvc4ffc ci noreplayci nousb)
 set_tests_properties(tcp_host_disconnect_rvc4_test PROPERTIES TIMEOUT 150)
+set_property(TEST tcp_host_disconnect_rvc4_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_SEARCH_TIMEOUT=10000")
 
 dai_add_test(regression_boot_test src/ondevice_tests/regression/boot.cpp)
 dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci noreplayci)

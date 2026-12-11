@@ -3,6 +3,8 @@
 // Shared by the host-disconnect regression tests: a child process that opens the device and exits without closing it,
 // and the wait for the device to be idle again before a case starts.
 
+#include <XLink/XLink.h>
+
 #include <algorithm>
 #include <chrono>
 #include <optional>
@@ -42,6 +44,14 @@ inline std::optional<dai::DeviceInfo> waitForIdleTcpDevice(XLinkPlatform_t platf
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     return selected;
+}
+
+// One discovery of the device by name. Returns its state, or X_LINK_ANY_STATE when it does not answer. A device that
+// answers is found at once; one that does not takes the 500 ms discovery timeout.
+inline XLinkDeviceState_t discoverState(const std::string& deviceName) {
+    deviceDesc_t desc = {};
+    if(dai::XLinkConnection::findFirstSuitableDevice(dai::DeviceInfo(deviceName), desc) != X_LINK_SUCCESS) return X_LINK_ANY_STATE;
+    return desc.state;
 }
 
 // Opens the device in a child process that exits without running the Device destructor, as a killed host does.

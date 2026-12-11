@@ -141,6 +141,19 @@ constexpr std::chrono::milliseconds XLinkConnection::WAIT_FOR_BOOTUP_TIMEOUT;
 constexpr std::chrono::milliseconds XLinkConnection::WAIT_FOR_CONNECT_TIMEOUT;
 constexpr std::chrono::milliseconds XLinkConnection::POLLING_DELAY_TIME;
 
+std::chrono::milliseconds XLinkConnection::getBootupTimeout() {
+    std::chrono::milliseconds timeout = WAIT_FOR_BOOTUP_TIMEOUT;
+    const auto valstr = utility::getEnvAs<std::string>("DEPTHAI_BOOTUP_TIMEOUT", "");
+    if(!valstr.empty()) {
+        try {
+            timeout = std::chrono::milliseconds{std::stoi(valstr)};
+        } catch(const std::invalid_argument& e) {
+            logger::warn("DEPTHAI_BOOTUP_TIMEOUT value invalid: {}", e.what());
+        }
+    }
+    return timeout;
+}
+
 bool isInCommaSeparatedVar(const std::string& list, const std::string& value) {
     const std::string delimiter = ",";
     for(auto& val : utility::splitList(list, delimiter)) {
@@ -357,24 +370,7 @@ DeviceInfo XLinkConnection::bootBootloader(const DeviceInfo& deviceInfo) {
     deviceDesc_t foundDeviceDesc = {};
 
     XLinkError_t rc;
-    auto bootupTimeout = WAIT_FOR_BOOTUP_TIMEOUT;
-
-    const std::vector<std::pair<std::string, std::chrono::milliseconds*>> evars = {
-        {"DEPTHAI_BOOTUP_TIMEOUT", &bootupTimeout},
-    };
-
-    for(auto ev : evars) {
-        auto name = ev.first;
-        auto valstr = utility::getEnvAs<std::string>(name, "");
-        if(!valstr.empty()) {
-            try {
-                std::chrono::milliseconds value{std::stoi(valstr)};
-                *ev.second = value;
-            } catch(const std::invalid_argument& e) {
-                logger::warn("{} value invalid: {}", name, e.what());
-            }
-        }
-    }
+    const auto bootupTimeout = getBootupTimeout();
 
     auto tstart = steady_clock::now();
     do {
@@ -492,11 +488,10 @@ void XLinkConnection::initDevice(const DeviceInfo& deviceToInit, XLinkDeviceStat
     DeviceInfo lastDeviceInfo = deviceToInit;
 
     std::chrono::milliseconds connectTimeout = WAIT_FOR_CONNECT_TIMEOUT;
-    std::chrono::milliseconds bootupTimeout = WAIT_FOR_BOOTUP_TIMEOUT;
+    const std::chrono::milliseconds bootupTimeout = getBootupTimeout();
 
     const std::vector<std::pair<std::string, std::chrono::milliseconds*>> evars = {
         {"DEPTHAI_CONNECT_TIMEOUT", &connectTimeout},
-        {"DEPTHAI_BOOTUP_TIMEOUT", &bootupTimeout},
     };
 
     for(auto ev : evars) {
