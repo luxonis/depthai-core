@@ -912,10 +912,10 @@ void segmentationDecode(const dai::NNData& nnData,
     }
 
     if(detectionCandidates.size() > unassigned) {
-        logger->warn("Segmentation mask holds at most {} instances; {} of {} detections get no mask pixels.",
+        logger->warn("Segmentation mask holds at most {} instances; the {} lowest-scoring detections (index {} and later) get no mask pixels.",
                      unassigned,
                      detectionCandidates.size() - unassigned,
-                     detectionCandidates.size());
+                     unassigned);
     }
     const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
     for(size_t i = 0; i < maskedCount; ++i) {  // mask value = index in outDetections list
@@ -930,8 +930,8 @@ void segmentationDecode(const dai::NNData& nnData,
 
         maskFromCoeffs(protoMatrix, coeffs);
 
-        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth - 1);
-        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight - 1);
+        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth);
+        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight);
         int x1 = std::clamp(static_cast<int>(std::ceil(c.xmax)), 0, inputWidth);
         int y1 = std::clamp(static_cast<int>(std::ceil(c.ymax)), 0, inputHeight);
 

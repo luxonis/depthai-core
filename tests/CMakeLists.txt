@@ -1098,7 +1098,7 @@ endif()
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(detection_parser_runtime_test src/onhost_tests/detection_parser_runtime_test.cpp)
     dai_set_test_labels(detection_parser_runtime_test onhost ci)
-    if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # segmentationDecode is compiled into depthai::core only when OpenCV is merged into it
         dai_add_test(detection_parser_segmentation_test src/onhost_tests/detection_parser_segmentation_test.cpp)
         dai_set_test_labels(detection_parser_segmentation_test onhost ci)
     endif()
