@@ -431,6 +431,7 @@ set(DEPTHAI_COMMON_SOURCES
     src/utilities/FsyncController.cpp
     src/utilities/FsyncRole.cpp
     src/utilities/AuxConnector.cpp
+    src/utilities/AuxConnectorRules.cpp
     src/pipeline/PipelineBuilder.cpp
     src/pipeline/node/XLinkOut.cpp
     src/pipeline/node/XLinkIn.cpp
@@ -995,6 +996,7 @@ set_target_properties(${TARGET_DEVICE_EXECUTABLE} PROPERTIES BUILD_RPATH "$ORIGI
 target_sources(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
         src/utilities/GpioLine.cpp
+        src/pipeline/node/Script/ConnectorGpio.cpp
         src/pipeline/node/Script/GPIOBindings.cpp
 )
 
