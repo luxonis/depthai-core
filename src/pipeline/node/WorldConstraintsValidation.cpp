@@ -92,7 +92,8 @@ std::optional<cv::Vec3d> triangulate(const std::vector<std::pair<const Reconstru
     }
     cv::Mat system(static_cast<int>(2 * views.size()), 4, CV_64F);
     for(size_t idx = 0; idx < views.size(); ++idx) {
-        const auto& [camera, point] = views[idx];
+        const ReconstructionCamera* camera = views[idx].first;
+        const cv::Point2d& point = views[idx].second;
         for(int col = 0; col < 4; ++col) {
             const auto entry = [&](int row) { return col < 3 ? camera->rotation(row, col) : camera->translation[row]; };
             system.at<double>(static_cast<int>(2 * idx), col) = point.x * entry(2) - entry(0);

@@ -1,0 +1,11 @@
+---
+# Public headers: the checks of ../.clang-tidy, and two more that keep the API small.
+# google-explicit-constructor fails CI: a constructor without "explicit" adds an implicit conversion to the API.
+# cppcoreguidelines-non-private-member-variables-in-classes only warns: it also flags the node ports
+# (Input, Output), which are public by design. Look at each new warning on a field that is not a port.
+InheritParentConfig: true
+Checks: >
+  cppcoreguidelines-non-private-member-variables-in-classes,
+  google-explicit-constructor
+WarningsAsErrors: >
+  google-explicit-constructor
