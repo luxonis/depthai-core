@@ -13,23 +13,26 @@
 #include <sys/types.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "LuxonisSidechannel.hpp"
 #include "eeprom.h"
 #include "utilities/CbaSensorDriver.hpp"
+#include "utilities/DeviceModel.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -271,122 +274,125 @@ void deleteAt24Device(int bus, uint16_t address) {  // A bound at24 driver block
     }
 }
 
-bool i2cEepromResponds(int bus, uint16_t address) {
+struct SocketEepromsFromCamx {  // What CamX passed to lux_sc_client_eeprom_sensor_select; it runs while CameraSingleton initializes
+    std::mutex mtx;
+    bool called = false;  // Only a CamX that reads the socket EEPROMs of the device tree calls it
+    std::set<uint32_t> csisWithEeprom;
+};
+
+SocketEepromsFromCamx& socketEepromsFromCamx() {
+    static SocketEepromsFromCamx eeproms;
+    return eeproms;
+}
+
+enum class I2cEepromProbe { Answers, NoAnswer, TimedOut };
+
+I2cEepromProbe probeI2cEeprom(int bus, uint16_t address) {
     std::string error;
     const int fd = i2c_eeprom_open(bus, address, error);
     if(fd < 0) {
         DAI_LOG("I2C EEPROM probe on bus {} at 0x{:02x} failed: {}", bus, address, error);
-        return false;
+        return I2cEepromProbe::NoAnswer;
     }
     uint8_t byte = 0;
     error = i2c_eeprom_read(fd, address, &byte, 1, 0);
+    const int readErrno = errno;
     close(fd);
-    return error.empty();
+    if(error.empty()) {
+        return I2cEepromProbe::Answers;
+    }
+    return readErrno == ETIMEDOUT ? I2cEepromProbe::TimedOut : I2cEepromProbe::NoAnswer;  // A bus without a pull-up stalls ~3 s per address
 }
 
-std::optional<uint16_t> findCbaEepromAddress(int bus) {
+std::optional<uint16_t> findCbaEepromAddress(int bus, bool& timedOut) {  // Sets timedOut, and gives up, if the bus stalls instead of answering
     for(const auto address : CameraSingleton::CBA_EEPROM_ADDRESSES) {
         deleteAt24Device(bus, address);
-        if(i2cEepromResponds(bus, address)) {
-            return address;
+        switch(probeI2cEeprom(bus, address)) {
+            case I2cEepromProbe::Answers:
+                return address;
+            case I2cEepromProbe::TimedOut:
+                timedOut = true;
+                return std::nullopt;
+            case I2cEepromProbe::NoAnswer:
+                break;
         }
     }
     return std::nullopt;
 }
 
-std::optional<dai::EepromData> readCbaBoardConfig(int bus, uint16_t address) {  // Runs in CameraSingleton::init(): getInstance() here would re-enter it
+std::optional<dai::EepromData> readBoardConfig(uint32_t csi, const uint8_t* image, size_t size) {  // Runs in CameraSingleton::init(), so no getInstance() here
     constexpr auto socket = dai::CameraBoardSocket::CAM_A;  // No EEPROM can be open yet (eeprom_open needs CameraSingleton), so the CAM_A slot is free
-    if(eeprom_open_cba(socket, bus, address) < 0) {
+    if(eeprom_open_image(socket, std::vector<uint8_t>(image, image + size)) < 0) {
         return std::nullopt;
     }
     std::optional<dai::EepromData> boardConfig;
     eeprom_area area = EEPROM_AREA_FACTORY;
     if(eeprom_get_board_config_area(area, socket) != EEPROM_OK) {
-        DAI_LOG("CBA EEPROM at 0x{:02x} on I2C bus {} has no board config", address, bus);
+        DAI_LOG("The {} byte EEPROM that CamX read for CSI{} has no board config", size, csi);
     } else {
         dai::EepromData data;
         const auto status = eeprom_load_config(data, area, socket);
         if(status == EEPROM_OK) {
             boardConfig = std::move(data);
         } else {
-            DAI_WARN("Couldn't load the board config of the CBA EEPROM at 0x{:02x} on I2C bus {}: {}", address, bus, eeprom_status_to_str(status));
+            DAI_WARN("Couldn't load the board config of the {} byte EEPROM that CamX read for CSI{}: {}", size, csi, eeprom_status_to_str(status));
         }
     }
     eeprom_close(socket);
     return boardConfig;
 }
 
-struct CbaSensorSelection {
-    int bus;
-    uint16_t address;
-    std::string boardConf;
-    std::string_view driver;
-};
-
-std::optional<CbaSensorSelection> selectSensorDriverFromCbaEeprom(uint32_t csi, int bus, const std::map<uint32_t, int>& busesForCsis) {
-    if(std::count_if(busesForCsis.begin(), busesForCsis.end(), [bus](const auto& csiBus) { return csiBus.second == bus; }) > 1) {
-        DAI_LOG("Not selecting a sensor driver for CSI{}: its CBA EEPROM shares I2C bus {} with other camera ports", csi, bus);
-        return std::nullopt;
-    }
-
-    const auto address = findCbaEepromAddress(bus);
-    if(!address.has_value()) {
-        DAI_LOG("Not selecting a sensor driver for CSI{}: no CBA EEPROM on I2C bus {}", csi, bus);
-        return std::nullopt;
-    }
-    auto boardConfig = readCbaBoardConfig(bus, *address);
-    if(!boardConfig.has_value()) {
-        return std::nullopt;
-    }
-    const auto driver = dai::gate::cbaSensorDriverForBoardConf(boardConfig->boardConf);
-    if(!driver.has_value()) {
-        DAI_LOG("Not selecting a sensor driver for CSI{}: CBA EEPROM board config '{}' is not a known camera board", csi, boardConfig->boardConf);
-        return std::nullopt;
-    }
-    return CbaSensorSelection{bus, *address, std::move(boardConfig->boardConf), *driver};
-}
-
-std::string selectSensorDriversFromCbaEeproms() {
-    const auto busesForCsis = findI2cBusesForCsis();
-    std::string value;
-    for(const auto& [csi, bus] : busesForCsis) {
-        const auto selection = selectSensorDriverFromCbaEeprom(csi, bus, busesForCsis);
-        if(!selection.has_value()) {
-            continue;
-        }
-        printf("CBA EEPROM csi %u bus %d addr 0x%02x board config %s selects sensor driver %.*s\n",  // Early logs can miss host; stdout lands in gate journal
-               csi,
-               selection->bus,
-               static_cast<unsigned>(selection->address),
-               selection->boardConf.c_str(),
-               static_cast<int>(selection->driver.size()),
-               selection->driver.data());
-        fflush(stdout);
-        if(!value.empty()) {
-            value += ',';
-        }
-        value += fmt::format("{}:{}", csi, selection->driver);
-    }
-    return value;
-}
-
-constexpr const char* SENSOR_SELECT_ENV = "LUX_SC_CLIENT_SENSOR_SELECT";  // The camera HAL reads the same name
-
-void setSensorSelectionEnv() {  // The HAL probes sensors in hw_get_module(), so set it before; always set so a parent value never leaks in
-    std::string value;
-    try {
-        value = selectSensorDriversFromCbaEeproms();
-    } catch(const std::exception& e) {
-        DAI_WARN("Not selecting any sensor driver, reading the CBA EEPROMs failed: {}", e.what());
-    }
-    if(setenv(SENSOR_SELECT_ENV, value.c_str(), 1) != 0) {
-        DAI_WARN("Couldn't set {}", SENSOR_SELECT_ENV);
-    }
-    printf("%s=%s\n", SENSOR_SELECT_ENV, value.c_str());
-    fflush(stdout);
-}
-
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) int lux_sc_client_eeprom_sensor_select(uint32_t depthai_socket,
+                                                                                         uint32_t csi,
+                                                                                         const uint8_t* eeprom,
+                                                                                         size_t eeprom_size,
+                                                                                         char* sensor_name,
+                                                                                         size_t sensor_name_size) {
+    try {
+        {
+            auto& fromCamx = socketEepromsFromCamx();
+            std::lock_guard<std::mutex> lock(fromCamx.mtx);
+            fromCamx.called = true;
+            if(eeprom != nullptr && eeprom_size > 0) {
+                fromCamx.csisWithEeprom.insert(csi);
+            }
+        }
+        if(eeprom == nullptr || eeprom_size == 0) {
+            DAI_LOG("Not selecting a sensor driver for CSI{}: CamX read no EEPROM for it", csi);
+            return 0;
+        }
+        const auto boardConfig = readBoardConfig(csi, eeprom, eeprom_size);
+        if(!boardConfig.has_value()) {
+            return 0;
+        }
+        const auto driver = dai::gate::cbaSensorDriverForBoardConf(boardConfig->boardConf);
+        if(!driver.has_value()) {
+            DAI_LOG("Not selecting a sensor driver for CSI{}: EEPROM board config '{}' is not a known camera board", csi, boardConfig->boardConf);
+            return 0;
+        }
+        if(driver->size() >= sensor_name_size) {
+            DAI_WARN("Sensor driver name {} doesn't fit the {} byte buffer of CamX", *driver, sensor_name_size);
+            return 0;
+        }
+        driver->copy(sensor_name, driver->size());
+        sensor_name[driver->size()] = '\0';
+        printf("Socket EEPROM of socket %u csi %u: board config %s selects sensor driver %s\n",
+               depthai_socket,
+               csi,
+               boardConfig->boardConf.c_str(),
+               sensor_name);
+        fflush(stdout);
+        return 1;
+    } catch(const std::exception& e) {
+        DAI_WARN("Not selecting a sensor driver for CSI{}, parsing its EEPROM failed: {}", csi, e.what());
+        return 0;
+    }
+}
+#ifdef LUX_SC_CLIENT_EEPROM_SENSOR_SELECT_SYMBOL  // Older build images lack the declaration; CamX finds the callback by its name
+static_assert(std::is_same_v<decltype(&lux_sc_client_eeprom_sensor_select), lux_sc_client_eeprom_sensor_select_cb_t>);
+#endif
 
 camera_module_t* CameraSingleton::initializeCameraModule() {
     camera_module_t* camM{nullptr};
@@ -399,7 +405,6 @@ camera_module_t* CameraSingleton::initializeCameraModule() {
     }
 
     LuxonisSidechannel::earlyInit();
-    setSensorSelectionEnv();
     auto rc = hw_get_module(CAMERA_HARDWARE_MODULE_ID, (const hw_module_t**)&camM);
     if(rc != 0 || camM == nullptr) {
         printf("HW loading failed\n");
@@ -719,10 +724,32 @@ void CameraSingleton::probeCbaEeproms() {
         }
     }
 
+    std::set<uint32_t> csisWithEeprom;
+    bool camxReadEeproms = false;
+    {
+        auto& fromCamx = socketEepromsFromCamx();
+        std::lock_guard<std::mutex> lock(fromCamx.mtx);
+        camxReadEeproms = fromCamx.called;
+        csisWithEeprom = fromCamx.csisWithEeprom;
+    }
+    if(!camxReadEeproms) {
+        const auto model = dai::gate::DeviceModel::get();
+        if(model != dai::gate::DeviceModel::Model::OAK4_FFC && model != dai::gate::DeviceModel::Model::DEV_KIT) {  // The only boards with CBA connectors
+            DAI_LOG("Skipping optional CBA EEPROM probing: CamX read no socket EEPROMs, and this board has no CBA connectors");
+            return;
+        }
+    }
+
     std::map<int, std::optional<uint16_t>> addressByBus;
+    std::set<int> timedOutBuses;  // A bus without a pull-up stalls ~3 s per address instead of NACKing, and the host's first RPC waits only 10 s
+    std::string uncheckedSockets;
     for(const auto socket : socketsToProbe) {
         const auto csiIndex = findCsiForSocket(socket);
         if(!csiIndex.has_value()) {
+            continue;
+        }
+        if(camxReadEeproms && csisWithEeprom.count(*csiIndex) == 0) {  // Its bus may have no pull-up while the sensor is off
+            DAI_LOG("Skipping optional CBA EEPROM probing for socket {}: the device tree describes no EEPROM that answered", dai::toString(socket));
             continue;
         }
 
@@ -733,7 +760,15 @@ void CameraSingleton::probeCbaEeproms() {
         }
 
         if(addressByBus.find(*bus) == addressByBus.end()) {
-            addressByBus[*bus] = findCbaEepromAddress(*bus);
+            bool timedOut = false;
+            addressByBus[*bus] = findCbaEepromAddress(*bus, timedOut);
+            if(timedOut) {
+                timedOutBuses.insert(*bus);
+            }
+        }
+        if(timedOutBuses.count(*bus) != 0) {
+            uncheckedSockets += fmt::format("{}{} (I2C bus {})", uncheckedSockets.empty() ? "" : ", ", dai::toString(socket), *bus);
+            continue;
         }
         const auto address = addressByBus[*bus];
         if(!address.has_value()) {
@@ -743,6 +778,10 @@ void CameraSingleton::probeCbaEeproms() {
         DAI_LOG("CBA EEPROM for socket {} detected at 0x{:02x} on /dev/i2c-{}", dai::toString(socket), *address, *bus);
         std::lock_guard<std::mutex> lock(cbaEepromsMtx);
         cbaEeproms[socket] = {*bus, *address};
+    }
+
+    if(!uncheckedSockets.empty()) {
+        DAI_WARN("Could not check {} for a CBA EEPROM: the I2C bus timed out instead of answering", uncheckedSockets);
     }
 }
 
