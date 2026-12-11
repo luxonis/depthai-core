@@ -596,6 +596,11 @@ dai_set_test_labels(depth_unit_test onhost ci)
 dai_add_test(message_queue_test src/onhost_tests/message_queue_test.cpp)
 dai_set_test_labels(message_queue_test onhost ci)
 
+# Device teardown helpers (exception safety of close() and the destructors)
+dai_add_test(device_teardown_test src/onhost_tests/device_teardown_test.cpp)
+target_include_directories(device_teardown_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+dai_set_test_labels(device_teardown_test onhost ci)
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
@@ -835,6 +840,10 @@ dai_set_test_labels(camera_stream_restart_test ondevice rvc2_all rvc4 rvc4rgb ci
 # DepthAI logging test
 dai_add_test(logging_test src/ondevice_tests/logging_test.cpp)
 dai_set_test_labels(logging_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
+
+# Close from a log callback must not deadlock trying to join loggingThread from itself
+dai_add_test(device_close_from_callback_test src/ondevice_tests/device_close_from_callback_test.cpp)
+dai_set_test_labels(device_close_from_callback_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
 # Telemetry redirect test
 dai_add_test(telemetry_test src/ondevice_tests/telemetry_test.cpp)
