@@ -2,7 +2,9 @@
 
 #include <sys/types.h>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <variant>
@@ -48,15 +50,42 @@ struct EarlierControllerFailure {};
 struct NoExternalFrameSync {};
 using SetInfoResult = std::variant<Applied, PinUnavailable, ControllerFailure, DeviceOpenFailure, EarlierControllerFailure, NoExternalFrameSync>;
 
+constexpr const char* FSYNC_ROLE_HINT_PATH = "/sys/bus/platform/devices/aux-connector/fsync_role_hint";
+constexpr const char* LEGACY_M8_STATE_PATH = "/run/agentconfd/m8_connector_state";
+
+enum class M8RoleHint { MASTER, SLAVE, STANDALONE };
+struct M8HintPending {};
+struct M8HintUnavailable {
+    std::string reason;
+};
+using M8HintReading = std::variant<M8RoleHint, M8HintPending, M8HintUnavailable>;
+
+struct DetectedRole {
+    ExternalFrameSyncRole role;
+    std::optional<std::string> warning;
+};
+
 struct RoleState {
     ExternalFrameSyncRole requested;
     ExternalFrameSyncRole resolved;
     SetInfoResult result;
 };
 
-ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<M8ConnectorState> state);
+M8HintReading parseFsyncRoleHint(const FileRead& read);
+M8HintReading parseLegacyM8State(const FileRead& read);
+M8HintReading pickM8Hint(const FileRead& hint, const std::function<FileRead()>& readLegacy);
+M8HintReading waitWhilePending(const std::function<M8HintReading()>& read,
+                               const std::function<std::chrono::steady_clock::time_point()>& now,
+                               const std::function<void(std::chrono::milliseconds)>& sleep);
+DetectedRole resolveAutoDetect(const M8HintReading& reading, bool boardHasConnector);
+
+ExternalFrameSyncRole resolveRole(ExternalFrameSyncRole requested, bool supportsExternalSync, std::optional<ExternalFrameSyncRole> detected);
 uint32_t configFor(ExternalFrameSyncRole resolved);
 ExternalFrameSyncRole effectiveRole(const RoleState& state);
+ExternalFrameSyncRole reportedRole(const std::optional<RoleState>& state,
+                                   bool supportsExternalSync,
+                                   bool boardHasConnector,
+                                   const std::function<M8HintReading()>& readHint);
 bool externalRoleForced(const RoleState& state);
 bool startAppliesAutoDetect(const std::optional<RoleState>& state, bool roleSetSinceStart);
 

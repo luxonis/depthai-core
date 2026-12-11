@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "depthai/common/UsbSpeed.hpp"
@@ -39,12 +40,9 @@ MemoryOnlineResult downloadMoreRAMdotCom();  // Sets each offline block of /sys/
 
 std::optional<uint32_t> getLedBrightnessCeiling(const std::string& ledName);  // Ceiling in the range 0-255; std::nullopt if unavailable
 
-enum M8ConnectorState {
-    DISCONNECTED,
-    CONNECTED,
-};
+using FileRead = std::variant<std::string, int>;  // The content, or the errno of open() or read()
 
-std::optional<M8ConnectorState> getM8State();
+FileRead readFile(const std::filesystem::path& path);  // POSIX I/O: a sysfs show() reports its error in read(), an ifstream hides errno
 
 std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property);  // Up to the first NUL; std::nullopt if unreadable
 

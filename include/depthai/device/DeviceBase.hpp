@@ -1248,7 +1248,11 @@ class DeviceBase {
      * The device applies the role during this call. Without a call, the device applies AUTO_DETECT when the pipeline starts.
      * The next pipeline start keeps the role of this call.
      * With AUTO_DETECT, a start with no call since the previous start checks the M8 connector state and the FSYNC pin again.
-     * When the M8 connector is connected, AUTO_DETECT resolves to SLAVE.
+     * AUTO_DETECT follows the M8 connector state that the aux connector driver reports.
+     * A cable to another camera gives SLAVE, an empty connector or a USB device on it gives MASTER, and a connector set to USB device mode gives ISOLATED.
+     * While the driver still checks the connector, as in the first seconds after a cable is plugged in, AUTO_DETECT waits up to 8 s for it.
+     * After that, or when the M8 connector state cannot be read, AUTO_DETECT resolves to MASTER and logs a warning.
+     * On a device without an M8 connector, AUTO_DETECT resolves to ISOLATED and logs a warning.
      * A SLAVE waits up to 20 s at the pipeline start for the signal of a running MASTER on the other end of the cable, and the start fails without it.
      * While a pipeline runs, the call fails and changes nothing.
      * ISOLATED runs on-board frame sync and leaves the FSYNC pin free.
@@ -1272,7 +1276,8 @@ class DeviceBase {
      * The device applies a role in setExternalFrameSyncRole() and when the pipeline starts. After that, returns the applied role: MASTER, SLAVE, or ISOLATED.
      * When the FSYNC pin was unavailable, returns ISOLATED, for AUTO_DETECT and for a failed MASTER or SLAVE.
      * When the device could not write the role to its frame sync controller, or has no external frame sync, returns the role as if the write had succeeded.
-     * Before a role is applied, returns the role that AUTO_DETECT would choose from the M8 connector state, MASTER or SLAVE, without checking the FSYNC pin.
+     * Before a role is applied, returns the role that AUTO_DETECT would choose from the current M8 connector state, MASTER, SLAVE, or ISOLATED.
+     * It does not check the FSYNC pin and does not wait while the aux connector driver still checks the connector, which then gives MASTER.
      * To get the applied role before the pipeline starts, call setExternalFrameSyncRole() first.
      * The next pipeline start keeps that role, so the role is final after setExternalFrameSyncRole() or after the start.
      * Every pipeline start keeps a MASTER, SLAVE, or ISOLATED role that was set.
