@@ -194,7 +194,7 @@ TEST_CASE("RVC4 NeuralNetwork reports a model that the selected runtime cannot b
     REQUIRE_NOTHROW(device->getConnectedCameras());
 }
 
-TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame and a U8F, FP16 or FP32 NNData with the same values", "[rvc4]") {
+TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame, a U8F, FP16 or FP32 NNData and a raw Buffer with the same values", "[rvc4]") {
     dai::Pipeline pipeline;
     if(!isRvc4(pipeline)) {
         SKIP("RVC4-only test");
@@ -214,6 +214,8 @@ TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame a
     network.input->send(tensorMessage("images", floats, dai::TensorInfo::DataType::FP16));
     CHECK(outputDigest(network.output) == reference);
     network.input->send(tensorMessage("images", floats, dai::TensorInfo::DataType::FP32));
+    CHECK(outputDigest(network.output) == reference);
+    network.input->send(rawBuffer(bytes));
     CHECK(outputDigest(network.output) == reference);
 }
 
