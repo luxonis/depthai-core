@@ -531,8 +531,18 @@ shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation
         frame->setTransformation(transform);
         return frame;
     };
-    vector<uint8_t> nv12(kPixels * 3 / 2, 128);
+    // The depth pattern is constant in every 2x2 block, so U repeats the luma of its block and V is its complement.
+    vector<uint8_t> nv12(kPixels * 3 / 2);
     copy(gray.begin(), gray.end(), nv12.begin());
+    for(size_t y = 0; y < kSourceHeight / 2; ++y) {
+        for(size_t x = 0; x < kSourceWidth / 2; ++x) {
+            const uint8_t luma = gray[2 * y * kSourceWidth + 2 * x];
+            nv12[kPixels + y * kSourceWidth + 2 * x] = luma;
+            nv12[kPixels + y * kSourceWidth + 2 * x + 1] = static_cast<uint8_t>(255 - luma);
+        }
+    }
+    vector<uint8_t> interleaved(kPixels * 3);
+    for(size_t i = 0; i < interleaved.size(); ++i) interleaved[i] = gray[i / 3];
     vector<uint8_t> planar;
     for(int plane = 0; plane < 3; ++plane) planar.insert(planar.end(), gray.begin(), gray.end());
 
@@ -540,7 +550,11 @@ shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation
     setCommonMetadata(*group, 99);
     group->add("depth", depth);
     group->add("gray", makeFrame(dai::ImgFrame::Type::GRAY8, gray, 12));
-    group->add("nv12", makeFrame(dai::ImgFrame::Type::NV12, nv12, 13));
+    auto nv12Frame = makeFrame(dai::ImgFrame::Type::NV12, nv12, 13);
+    nv12Frame->setStride(kSourceWidth);
+    nv12Frame->fb.p2Offset = kPixels;
+    group->add("nv12", nv12Frame);
+    group->add("bgr", makeFrame(dai::ImgFrame::Type::BGR888i, interleaved, 15));
     group->add("rgb", makeFrame(dai::ImgFrame::Type::RGB888p, planar, 14));
     return group;
 }
@@ -935,7 +949,7 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
         REQUIRE(std::count(alignedDepthPixels, alignedDepthPixels + kPixels, kDepthMillimeters) > 0);
         REQUIRE(std::count(alignedDepthPixels, alignedDepthPixels + kPixels, 3 * kDepthMillimeters) > 0);
 
-        for(const auto& name : {"depth", "gray", "nv12", "rgb"}) {
+        for(const auto& name : {"depth", "gray", "nv12", "rgb", "bgr"}) {
             CAPTURE(name);
             auto input = group->get<dai::ImgFrame>(name);
             auto output = aligned->get<dai::ImgFrame>(name);
@@ -961,9 +975,28 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
         for(size_t plane = 0; plane < 3; ++plane) {
             REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("rgb")->getData().data() + plane * kPixels, 0, false));
         }
-        // On the host NV12 goes through BGR: the luma is exact only to a few levels and black is video-range black.
-        constexpr int kLumaTolerance = 3;
-        REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("nv12")->getData().data(), kLumaTolerance, true));
+        const auto bgr = aligned->get<dai::ImgFrame>("bgr")->getData();
+        for(size_t i = 0; i < 3 * kPixels; ++i) {
+            if(bgr[i] != alignedDepthPixels[i / 3] / kColorScale) FAIL("BGR888i value " << i << " does not follow its depth pixel");
+        }
+
+        // The firmware keeps NV12 planes as they are, so there the luma is exact and each chroma sample still belongs to
+        // the luma under it. The host converts NV12 through BGR, which changes strongly colored pixels.
+        if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+            REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("nv12")->getData().data(), 0, false));
+            const auto nv12Aligned = aligned->get<dai::ImgFrame>("nv12")->getData();
+            for(size_t y = 0; y < kSourceHeight / 2; ++y) {
+                for(size_t x = 0; x < kSourceWidth / 2; ++x) {
+                    const uint16_t depthUnder = alignedDepthPixels[2 * y * kSourceWidth + 2 * x];
+                    // Only the per-pixel shift blanks the color where there is no depth.
+                    if(depthUnder == 0 && staticDepthPlane != 0) continue;
+                    const uint8_t expectedU = depthUnder == 0 ? 128 : static_cast<uint8_t>(depthUnder / kColorScale);
+                    const uint8_t expectedV = depthUnder == 0 ? 128 : static_cast<uint8_t>(255 - expectedU);
+                    const uint8_t* chroma = nv12Aligned.data() + kPixels + y * kSourceWidth + 2 * x;
+                    if(chroma[0] != expectedU || chroma[1] != expectedV) FAIL("NV12 chroma at " << x << "," << y << " does not follow its depth pixel");
+                }
+            }
+        }
     }
 
     pipeline.stop();
@@ -1035,8 +1068,9 @@ TEST_CASE("Test Align gives the same MessageGroup output on the device and on th
     const double depthShare = mismatchShare<uint16_t>(*device->get<dai::ImgFrame>("depth"), *host->get<dai::ImgFrame>("depth"), alignedPixels, 0);
     const double grayShare = mismatchShare<uint8_t>(*device->get<dai::ImgFrame>("gray"), *host->get<dai::ImgFrame>("gray"), alignedPixels, 0);
     const double rgbShare = mismatchShare<uint8_t>(*device->get<dai::ImgFrame>("rgb"), *host->get<dai::ImgFrame>("rgb"), 3 * alignedPixels, 0);
+    const double bgrShare = mismatchShare<uint8_t>(*device->get<dai::ImgFrame>("bgr"), *host->get<dai::ImgFrame>("bgr"), 3 * alignedPixels, 0);
     const double standaloneShare = mismatchShare<uint16_t>(*deviceStandalone, *hostStandalone, alignedPixels, 0);
-    CAPTURE(depthShare, grayShare, rgbShare, standaloneShare);
+    CAPTURE(depthShare, grayShare, rgbShare, bgrShare, standaloneShare);
 
     // The host rounds the shift of the static depth plane to a whole pixel and the device does not. At another output
     // resolution that moves some nearest-neighbor picks by one pixel, for a standalone depth frame as for a group.
@@ -1047,11 +1081,13 @@ TEST_CASE("Test Align gives the same MessageGroup output on the device and on th
         CHECK(depthShare < kMaxPlaneShiftRoundingShare);
         CHECK(grayShare < kMaxPlaneShiftRoundingShare);
         CHECK(rgbShare < kMaxPlaneShiftRoundingShare);
+        CHECK(bgrShare < kMaxPlaneShiftRoundingShare);
     } else {
         CHECK(standaloneShare == 0.0);
         CHECK(depthShare == 0.0);
         CHECK(grayShare == 0.0);
         CHECK(rgbShare == 0.0);
+        CHECK(bgrShare == 0.0);
     }
 
     pipeline.stop();
