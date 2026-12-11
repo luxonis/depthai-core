@@ -143,9 +143,7 @@ NNArchive NeuralNetwork::createNNArchive(NNModelDescription& modelDesc) {
     auto modelType = model::readModelType(path);
     DAI_CHECK(modelType == model::ModelType::NNARCHIVE,
               "Model from zoo is not NNArchive - it needs to be a NNArchive to use build(Camera, NNModelDescription, float) method");
-    auto nnArchive = NNArchive(path);
-    setNNArchive(nnArchive);
-    return nnArchive;
+    return NNArchive(path);
 }
 
 std::optional<std::reference_wrapper<const NNArchive>> NeuralNetwork::getNNArchive() const {
@@ -213,8 +211,9 @@ void NeuralNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numSha
 
 void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    DAI_CHECK_V(nnArchive.getOtherModelFormat().has_value(), "Expected model format for DLC/OTHER type");
-    setOtherModelFormat(std::move(nnArchive.getOtherModelFormat().value()));
+    auto model = nnArchive.getOtherModelFormat();
+    DAI_CHECK_V(model.has_value(), "Expected model format for DLC/OTHER type");
+    setOtherModelFormat(std::move(*model));
 }
 
 // Specify local filesystem path to load the blob (which gets loaded at loadAssets)
