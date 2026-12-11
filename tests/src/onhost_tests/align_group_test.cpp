@@ -382,3 +382,84 @@ TEST_CASE("Align MessageGroup aligns a resized view of the depth sensor", "[alig
     pipeline.stop();
     pipeline.wait();
 }
+
+TEST_CASE("Align MessageGroup with depth_guide outputs only the coloring frames", "[align][group]") {
+    const float baseline = GENERATE(0.0f, 100.0f);
+    CAPTURE(baseline);
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+    const dai::ImgTransformation target(8, 8, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    std::vector<uint16_t> depths(64);
+    std::vector<uint8_t> colors(64);
+    for(size_t i = 0; i < depths.size(); ++i) {
+        depths[i] = i % 3 == 0 ? 0 : (i % 2 == 0 ? 1000 : 2000);
+        colors[i] = static_cast<uint8_t>(1 + i);
+    }
+    auto depth = frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths));
+    auto color = frame(dai::ImgFrame::Type::GRAY8, source, colors);
+    auto reference = frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(64));
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    const auto alignedWith = [&](const std::string& depthName) {
+        auto group = std::make_shared<dai::MessageGroup>();
+        group->add(depthName, depth);
+        group->add("color", color);
+        targetQueue->send(reference);
+        input->send(group);
+        bool timedOut = false;
+        auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        return aligned;
+    };
+    const auto withDepth = alignedWith("depth");
+    const auto withGuide = alignedWith("depth_guide");
+    pipeline.stop();
+    pipeline.wait();
+
+    CHECK(withDepth->getMessageNames() == std::vector<std::string>{"color", "depth"});
+    CHECK(withGuide->getMessageNames() == std::vector<std::string>{"color"});
+    const auto expectedColor = withDepth->get<dai::ImgFrame>("color")->getData();
+    const auto guidedColor = withGuide->get<dai::ImgFrame>("color")->getData();
+    CHECK(std::equal(guidedColor.begin(), guidedColor.end(), expectedColor.begin(), expectedColor.end()));
+    CHECK(std::any_of(guidedColor.begin(), guidedColor.end(), [](uint8_t value) { return value != 0; }));
+}
+
+TEST_CASE("Align MessageGroup rejects a group with depth and depth_guide", "[align][group]") {
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    auto input = align->input.createInputQueue();
+    auto reference = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(64, 1000))));
+    group->add("depth_guide", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(64, 1000))));
+    group->add("color", frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64, 100)));
+    pipeline.start();
+    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
+    input->send(group);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(align->isRunning() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const bool rejected = !align->isRunning();
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(rejected);
+    CHECK(output->getSize() == 0);
+}

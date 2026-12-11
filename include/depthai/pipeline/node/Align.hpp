@@ -43,6 +43,8 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
      * depth-dependent shift. The rectangle is the same for each frame and the ImgTransformation of the output records it.
      * Pixels that the depth shifts out of the rectangle are dropped.
      * Names and group metadata are preserved.
+     * Name the depth frame "depth_guide" instead of "depth" to align the coloring frames with it and leave the depth itself
+     * out of the output group. A group with both "depth" and "depth_guide" is an error.
      * Use setRunOnHost(true) for MessageGroup inputs. Output images are undistorted; uncovered pixels are zero.
      * Default queue is non-blocking with size 4.
      */

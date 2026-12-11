@@ -667,13 +667,29 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
     throw std::runtime_error(fmt::format("Unsupported datatype for alignment: {}", static_cast<int>(inputType)));
 }
 
-std::shared_ptr<ImgFrame> groupDepth(const MessageGroup& group) {
-    const auto entry = group.group.find("depth");
+constexpr const char* GROUP_DEPTH_NAME = "depth";
+constexpr const char* GROUP_DEPTH_GUIDE_NAME = "depth_guide";
+
+struct GroupDepth {
+    std::string name;
+    std::shared_ptr<ImgFrame> frame;
+    bool isOutput = true;
+};
+
+GroupDepth groupDepth(const MessageGroup& group) {
+    const auto aligned = group.group.find(GROUP_DEPTH_NAME);
+    const auto guide = group.group.find(GROUP_DEPTH_GUIDE_NAME);
+    if(aligned != group.group.end() && guide != group.group.end()) {
+        throw std::runtime_error(fmt::format("Align MessageGroup has both '{}' and '{}': send only one depth frame", GROUP_DEPTH_NAME, GROUP_DEPTH_GUIDE_NAME));
+    }
+    const bool isOutput = guide == group.group.end();
+    const auto entry = isOutput ? aligned : guide;
     auto depth = entry == group.group.end() ? nullptr : std::dynamic_pointer_cast<ImgFrame>(entry->second);
     if(!depth || depth->getType() != ImgFrame::Type::RAW16) {
-        throw std::runtime_error("Align MessageGroup requires a RAW16 'depth' ImgFrame in millimeters");
+        throw std::runtime_error(
+            fmt::format("Align MessageGroup requires a RAW16 '{}' or '{}' ImgFrame in millimeters", GROUP_DEPTH_NAME, GROUP_DEPTH_GUIDE_NAME));
     }
-    return depth;
+    return {entry->first, depth, isOutput};
 }
 
 bool isViewOfDepthSensor(const ImgTransformation& view, const ImgTransformation& depth) {
@@ -720,7 +736,8 @@ std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
                                          bool& warnedAboutDistortion,
                                          spdlog::async_logger& logger,
                                          Interpolation interpolation) {
-    const auto depth = groupDepth(group);
+    const auto groupedDepth = groupDepth(group);
+    const auto& depth = groupedDepth.frame;
     const auto& source = depth->transformation;
     const auto [targetWidth, targetHeight] = target.getSize();
     for(const auto& entry : group.group) {
@@ -756,10 +773,11 @@ std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
     auto output = std::make_shared<MessageGroup>();
     output->setBufferMetadataFrom(&group);
     output->setTimestampSource(group.getTimestampSource());
-    output->add("depth", buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps));
+    const auto alignedDepth = buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps);
+    if(groupedDepth.isOutput) output->add(groupedDepth.name, alignedDepth);
     GroupViewCache usedViews;
     for(const auto& entry : group.group) {
-        if(entry.first == "depth") continue;
+        if(entry.first == groupedDepth.name) continue;
         const auto frame = std::static_pointer_cast<ImgFrame>(entry.second);
         std::optional<GroupViewAlignment> view;
         if(!frame->transformation.isEqualTransformation(source)) {
@@ -834,7 +852,7 @@ void Align::run() {
             newAlignToTransform = extractTransformationFromBuffer(alignToMsg, alignToDatatype, *logger);
         }
         const auto group = std::dynamic_pointer_cast<MessageGroup>(inputMsg);
-        const std::shared_ptr<Buffer> geometry = group ? groupDepth(*group) : inputMsg;
+        const std::shared_ptr<Buffer> geometry = group ? groupDepth(*group).frame : inputMsg;
         const DatatypeEnum inputDatatype = classifyInputDatatype(geometry);
         ImgTransformation newInputTransform = extractTransformationFromBuffer(geometry, inputDatatype, *logger);
 
