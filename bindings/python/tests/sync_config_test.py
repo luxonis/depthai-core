@@ -29,6 +29,15 @@ def test_sync_config_fields():
     assert dai.DatatypeEnum.SyncConfig != dai.DatatypeEnum.Buffer
 
 
+def test_sync_node_setters():
+    with dai.Pipeline(False) as pipeline:
+        sync = pipeline.create(dai.node.Sync)
+        sync.setSyncThreshold(syncThreshold=timedelta(milliseconds=3))
+        sync.setSyncAttempts(syncAttempts=2)  # The keyword is the name of the C++ parameter
+        assert sync.getSyncThreshold() == timedelta(milliseconds=3)
+        assert sync.getSyncAttempts() == 2
+
+
 def test_sync_applies_config_on_host():
     with dai.Pipeline(False) as pipeline:
         sync = pipeline.create(dai.node.Sync)

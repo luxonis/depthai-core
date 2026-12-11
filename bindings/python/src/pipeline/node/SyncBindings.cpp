@@ -34,7 +34,7 @@ void bind_sync(pybind11::module& m, void* pCallstack) {
         .def_readonly("inputs", &Sync::inputs, DOC(dai, node, Sync, inputs))
         .def_readonly("inputConfig", &Sync::inputConfig, DOC(dai, node, Sync, inputConfig))
         .def("setSyncThreshold", &Sync::setSyncThreshold, py::arg("syncThreshold"), DOC(dai, node, Sync, setSyncThreshold))
-        .def("setSyncAttempts", &Sync::setSyncAttempts, py::arg("maxDataSize"), DOC(dai, node, Sync, setSyncAttempts))
+        .def("setSyncAttempts", &Sync::setSyncAttempts, py::arg("syncAttempts"), DOC(dai, node, Sync, setSyncAttempts))
         .def("getSyncThreshold", &Sync::getSyncThreshold, DOC(dai, node, Sync, getSyncThreshold))
         .def("getSyncAttempts", &Sync::getSyncAttempts, DOC(dai, node, Sync, getSyncAttempts))
         .def("setProcessor", &Sync::setProcessor, py::arg("processorType"), DOC(dai, node, Sync, setProcessor))

@@ -94,8 +94,13 @@ std::chrono::nanoseconds groupSpread(dai::MessageGroup& group) {
     return std::chrono::abs(std::chrono::duration_cast<std::chrono::nanoseconds>(diff));
 }
 
+// Pair index of the left message minus the one of the right message: 0 when both come from the same pair
+int64_t pairOffset(dai::MessageGroup& group) {
+    return group.get<dai::Buffer>("left")->getSequenceNum() / 2 - group.get<dai::Buffer>("right")->getSequenceNum() / 2;
+}
+
 bool isOnePair(dai::MessageGroup& group) {
-    return group.get<dai::Buffer>("left")->getSequenceNum() / 2 == group.get<dai::Buffer>("right")->getSequenceNum() / 2;
+    return pairOffset(group) == 0;
 }
 }  // namespace
 
@@ -157,13 +162,21 @@ TEST_CASE("Sync applies SyncConfig while the pipeline runs", "[sync-config]") {
     REQUIRE(groupSpread(*group) == 50ms);
     REQUIRE(isOnePair(*group));
 
-    // Attempts 0: the node sends the first group without replacing a message, although 100 ms is above the threshold
+    // Attempts 0: the node sends a group as soon as it has a message from each input, although 100 ms is above the
+    // threshold. The queues have no common order, so the config can still arrive after the first comparison: the node
+    // has then replaced left k with left k+1, sends it with right k, and keeps that offset of one pair. A replacement
+    // per group would grow the offset instead, so two groups with the same offset show that the node replaces nothing.
     harness.sendConfig(1ms, 0);
     harness.settle();
     group = harness.sendPairsUntilGroup(100ms, 10);
     REQUIRE(group != nullptr);
     REQUIRE(groupSpread(*group) == 100ms);
-    REQUIRE(isOnePair(*group));
+    const auto offset = pairOffset(*group);
+    REQUIRE((offset == 0 || offset == 1));
+    group = harness.sendPairsUntilGroup(100ms, 3);
+    REQUIRE(group != nullptr);
+    REQUIRE(groupSpread(*group) == 100ms);
+    REQUIRE(pairOffset(*group) == offset);
 
     // Invalid configs are ignored. The base of 100 ms does not synchronize 100 ms pairs: in sync means a difference below
     // the threshold. Each invalid config would let groups out if the node applied it: (0, 0) and (-1 ms, 0) send at once
@@ -199,23 +212,26 @@ TEST_CASE("Sync applies SyncConfig while the pipeline runs", "[sync-config]") {
     REQUIRE(groupSpread(*group) == 100ms);
 }
 
-TEST_CASE("Sync replaces at most syncAttempts messages from a SyncConfig", "[sync-config]") {
+TEST_CASE("Sync replaces at most syncAttempts messages", "[sync-config]") {
+    // Both the value of the start (setSyncAttempts) and the one of a SyncConfig: the node replaces N messages, not N + 1
+    const bool fromConfig = GENERATE(false, true);
+    CAPTURE(fromConfig);
     dai::Pipeline pipeline(TEST_ON_DEVICE);
     SyncHarness harness(pipeline);
     harness.sync->setSyncThreshold(1ms);
+    harness.sync->setSyncAttempts(fromConfig ? -1 : 1);
     pipeline.start();
-
-    harness.sendConfig(1ms, 1);
-    harness.settle();
+    if(fromConfig) {
+        harness.sendConfig(1ms, 1);
+        harness.settle();
+    }
 
     // Pair k is 100 ms apart and never in sync. The node replaces the older message (left k with left k+1) once,
     // then sends left k+1 with right k.
     auto group = harness.sendPairsUntilGroup(100ms, 10);
     REQUIRE(group != nullptr);
     REQUIRE(groupSpread(*group) == 100ms);
-    const auto leftPair = group->get<dai::Buffer>("left")->getSequenceNum() / 2;
-    const auto rightPair = group->get<dai::Buffer>("right")->getSequenceNum() / 2;
-    REQUIRE(leftPair == rightPair + 1);
+    REQUIRE(pairOffset(*group) == 1);
 }
 
 TEST_CASE("Sync applies the newest valid one of several queued SyncConfigs", "[sync-config]") {
