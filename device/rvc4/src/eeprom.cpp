@@ -463,6 +463,10 @@ eeprom_status eeprom_store_config(
         return EEPROM_NOT_AVAILABLE;
     }
 
+    if(!board_data_config.bsplineCorrections.empty()) {
+        printf("The EEPROM cannot store B-spline corrections\n");
+        return EEPROM_INVALID_DATA;
+    }
     eeprom_status ret = EEPROM_OK;
 
     if(area == EEPROM_AREA_FACTORY && !factory_permissions) {

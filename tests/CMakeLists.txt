@@ -1271,6 +1271,12 @@ dai_set_test_labels(stereo_depth_node_test ondevice rvc2_all rvc4 ci)
 dai_add_test(stereo_depth_alignment_test src/ondevice_tests/stereo_depth_alignment_test.cpp)
 dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 
+# B-spline correction math and CalibrationHandler API
+dai_add_test(bspline_correction_test src/onhost_tests/bspline_correction_test.cpp)
+dai_set_test_labels(bspline_correction_test onhost ci)
+dai_add_test(bspline_correction_device_test src/ondevice_tests/bspline_correction_device_test.cpp)
+dai_set_test_labels(bspline_correction_device_test ondevice rvc2_all rvc4 ci)
+
 # Shared color-conversion implementation, including RVC4's CPU fallback.
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)

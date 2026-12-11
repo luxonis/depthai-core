@@ -22,6 +22,7 @@
 #include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
+#include "utility/BsplineUtils.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 
@@ -135,6 +136,15 @@ CalibrationHandler::ExtrinsicGraphValidationResult CalibrationHandler::validateE
 }
 
 void CalibrationHandler::validateCalibrationHandler(bool throwOnError) const {
+    for(const auto& [socket, correction] : eepromData.bsplineCorrections) {
+        try {
+            utility::validateBspline(correction);
+        } catch(const std::invalid_argument& e) {
+            const auto message = "Invalid B-spline correction of " + toString(socket) + ": " + e.what();
+            if(throwOnError) throw std::runtime_error(message);
+            std::cout << "Warning: " << message << std::endl;
+        }
+    }
     auto result = validateExtrinsicGraph();
 
     if(result.error == ExtrinsicGraphError::None) return;
@@ -817,6 +827,21 @@ dai::ImuCalibrationParams CalibrationHandler::getImuParameters() const {
     params.accelerometer = getAccelerometerCalibration();
     params.gyroscope = getGyroscopeCalibration();
     return params;
+}
+
+void CalibrationHandler::setBsplineCorrection(CameraBoardSocket cameraId, const BsplineCorrection& correction) {
+    utility::validateBspline(correction);
+    eepromData.bsplineCorrections[cameraId] = correction;
+}
+
+std::optional<BsplineCorrection> CalibrationHandler::getBsplineCorrection(CameraBoardSocket cameraId) const {
+    const auto it = eepromData.bsplineCorrections.find(cameraId);
+    if(it == eepromData.bsplineCorrections.end()) return std::nullopt;
+    return it->second;
+}
+
+void CalibrationHandler::clearBsplineCorrection(CameraBoardSocket cameraId) {
+    eepromData.bsplineCorrections.erase(cameraId);
 }
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
