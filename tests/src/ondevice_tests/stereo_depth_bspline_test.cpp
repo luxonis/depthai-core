@@ -235,4 +235,14 @@ TEST_CASE("The pipeline refuses to start when B-spline correction cannot apply e
         pipeline.create<dai::node::ImageAlign>();
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("ImageAlign does not apply it"));
     }
+    SECTION("StereoDepth aligns depth to an unrectified image") {
+        pipeline.setCalibrationData(calibration);
+        stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
+        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("depth alignment to an unrectified image"));
+    }
+    SECTION("StereoDepth rectifies with a homography") {
+        pipeline.setCalibrationData(calibration);
+        stereo->enableDistortionCorrection(false);
+        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("homography rectification"));
+    }
 }
