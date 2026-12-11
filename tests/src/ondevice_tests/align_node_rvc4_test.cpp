@@ -592,6 +592,108 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
         REQUIRE(aligned->getHeight() == 48);
     }
 }
+void runYuvPlaneWarpTest(bool runOnHost) {
+    constexpr int kWidth = 64;
+    constexpr int kHeight = 48;
+    constexpr int kShiftX = 8;
+    constexpr int kShiftY = 4;
+    const std::array<std::array<float, 3>, 3> sourceK = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    auto targetK = sourceK;
+    targetK[0][2] += kShiftX;
+    targetK[1][2] += kShiftY;
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation sourceTransformation(kWidth, kHeight, sourceK, dai::CameraModel::Perspective, {}, extrinsics);
+    const dai::ImgTransformation targetTransformation(kWidth, kHeight, targetK, dai::CameraModel::Perspective, {}, extrinsics);
+
+    // The luma covers 0..255, so a conversion to video range or through BGR cannot keep it.
+    const auto luma = [](int x, int y) { return static_cast<uint8_t>(5 * x + 3 * y); };
+    const auto chromaU = [](int x, int y) { return static_cast<uint8_t>(7 * x + 11 * y + 1); };
+    const auto chromaV = [](int x, int y) { return static_cast<uint8_t>(250 - 3 * x - 13 * y); };
+
+    std::vector<dai::ImgFrame::Type> types = {dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p};
+    if(runOnHost) types.push_back(dai::ImgFrame::Type::NV21);  // The firmware does not align NV21
+    const auto type = GENERATE_COPY(from_range(types));
+    const auto interpolation = GENERATE(dai::Interpolation::NEAREST_NEIGHBOR, dai::Interpolation::BILINEAR, dai::Interpolation::AUTO);
+    const size_t stride = GENERATE(size_t(kWidth), size_t(kWidth + 16));
+    CAPTURE(static_cast<int>(type), static_cast<int>(interpolation), stride);
+    const bool interleaved = type != dai::ImgFrame::Type::YUV420p;
+    // NV21 stores V before U; the warp must keep the order of the pair.
+    const auto chromaOffset = [&](size_t planeStride, int x, int y, int channel) {
+        const size_t lumaBytes = planeStride * kHeight;
+        return interleaved ? lumaBytes + planeStride * y + 2 * x + channel
+                           : lumaBytes + channel * (planeStride / 2) * (kHeight / 2) + (planeStride / 2) * y + x;
+    };
+
+    auto source = std::make_shared<dai::ImgFrame>();
+    source->setType(type);
+    source->setSize(kWidth, kHeight);
+    source->setStride(static_cast<unsigned int>(stride));
+    source->fb.p1Offset = 0;
+    source->fb.p2Offset = static_cast<unsigned int>(stride * kHeight);
+    source->fb.p3Offset = static_cast<unsigned int>(interleaved ? stride * kHeight : stride * kHeight * 5 / 4);
+    source->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+    source->setTransformation(sourceTransformation);
+    std::vector<uint8_t> pixels(stride * kHeight * 3 / 2, 77);
+    for(int y = 0; y < kHeight; ++y) {
+        for(int x = 0; x < kWidth; ++x) {
+            pixels[stride * y + x] = luma(x, y);
+            if(x % 2 == 0 && y % 2 == 0) {
+                pixels[chromaOffset(stride, x / 2, y / 2, 0)] = chromaU(x / 2, y / 2);
+                pixels[chromaOffset(stride, x / 2, y / 2, 1)] = chromaV(x / 2, y / 2);
+            }
+        }
+    }
+    source->setData(std::move(pixels));
+    auto target = std::make_shared<dai::ImgFrame>();
+    target->setType(dai::ImgFrame::Type::GRAY8);
+    target->setSize(kWidth, kHeight);
+    target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+    target->setTransformation(targetTransformation);
+    target->setData(std::vector<uint8_t>(kWidth * kHeight));
+
+    dai::Pipeline pipeline(!runOnHost);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(runOnHost);
+    align->setInterpolation(interpolation);
+    auto sourceQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    targetQueue->send(target);
+    sourceQueue->send(source);
+    bool timedOut = false;
+    auto aligned = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(aligned != nullptr);
+    REQUIRE(aligned->getType() == type);
+    REQUIRE(aligned->getWidth() == kWidth);
+    REQUIRE(aligned->getHeight() == kHeight);
+    REQUIRE(aligned->getStride() == kWidth);
+    const auto data = aligned->getData();
+    REQUIRE(data.size() >= static_cast<size_t>(kWidth * kHeight * 3 / 2));
+
+    constexpr int kUncoveredLuma = 0;
+    constexpr int kNeutralChroma = 128;
+    size_t wrongLuma = 0;
+    size_t wrongChroma = 0;
+    for(int y = 0; y < kHeight; ++y) {
+        for(int x = 0; x < kWidth; ++x) {
+            const bool covered = x >= kShiftX && y >= kShiftY;
+            wrongLuma += data[kWidth * y + x] != (covered ? luma(x - kShiftX, y - kShiftY) : kUncoveredLuma);
+        }
+    }
+    for(int y = 0; y < kHeight / 2; ++y) {
+        for(int x = 0; x < kWidth / 2; ++x) {
+            const bool covered = x >= kShiftX / 2 && y >= kShiftY / 2;
+            wrongChroma += data[chromaOffset(kWidth, x, y, 0)] != (covered ? chromaU(x - kShiftX / 2, y - kShiftY / 2) : kNeutralChroma);
+            wrongChroma += data[chromaOffset(kWidth, x, y, 1)] != (covered ? chromaV(x - kShiftX / 2, y - kShiftY / 2) : kNeutralChroma);
+        }
+    }
+    CHECK(wrongLuma == 0);
+    CHECK(wrongChroma == 0);
+}
 }  // namespace
 
 TEST_CASE("Test Align falls back to the input canvas for unusable rectified bounds on device") {
@@ -620,4 +722,8 @@ TEST_CASE("Test Align matches the camera model for a distorted non-square turned
 
 TEST_CASE("Test Align rounds projected coordinates and only splats nonzero displacements on device") {
     runDepthShiftTest(false);
+}
+
+TEST_CASE("Test Align moves the planes of a YUV frame without a color conversion on device") {
+    runYuvPlaneWarpTest(false);
 }

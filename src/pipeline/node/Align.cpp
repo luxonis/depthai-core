@@ -29,6 +29,7 @@
     #include <opencv2/imgproc/imgproc.hpp>
 
     #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
+    #include "pipeline/utilities/Alignment/ImageRemap.hpp"
     #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #endif
 
@@ -225,51 +226,6 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
         std::max(1.0, static_cast<double>(width) * height / 65536.0));
 }
 
-void remapNv12(const cv::Mat& inputNv12, cv::Mat& outputNv12, const cv::Mat& mapX, const cv::Mat& mapY, int interpolation, const cv::Scalar& bgColor) {
-    cv::Mat bgrFrame;
-    cv::cvtColor(inputNv12, bgrFrame, cv::COLOR_YUV2BGR_NV12);
-
-    cv::Mat remappedBgr;
-    cv::remap(bgrFrame, remappedBgr, mapX, mapY, interpolation, cv::BORDER_CONSTANT, bgColor);
-
-    const int w = remappedBgr.cols;
-    const int h = remappedBgr.rows;
-    if(h % 2 != 0 || w % 2 != 0) {
-        throw std::runtime_error("Remapped image has odd width or height, cannot convert to NV12");
-    }
-
-    cv::Mat yuv420;
-    cv::cvtColor(remappedBgr, yuv420, cv::COLOR_BGR2YUV_I420);
-    CV_Assert(yuv420.isContinuous());
-
-    const int cw = w / 2;
-    const int ch = h / 2;
-
-    cv::Mat yDst(h, w, CV_8UC1, outputNv12.data, outputNv12.step[0]);
-    cv::Mat uvDst(ch, cw, CV_8UC2, outputNv12.data + outputNv12.step[0] * h, outputNv12.step[0]);
-
-    uint8_t* srcY = yuv420.ptr<uint8_t>();
-    uint8_t* srcU = srcY + static_cast<size_t>(w) * h;
-    uint8_t* srcV = srcU + static_cast<size_t>(cw) * ch;
-
-    cv::Mat ySrc(h, w, CV_8UC1, srcY);
-    cv::Mat uSrc(ch, cw, CV_8UC1, srcU);
-    cv::Mat vSrc(ch, cw, CV_8UC1, srcV);
-
-    ySrc.copyTo(yDst);
-    cv::merge(std::vector<cv::Mat>{uSrc, vSrc}, uvDst);
-}
-
-void remapYuv420(const cv::Mat& inputYuv420, cv::Mat& outputYuv420, const cv::Mat& mapX, const cv::Mat& mapY, int interpolation, const cv::Scalar& bgColor) {
-    cv::Mat bgrFrame;
-    cv::cvtColor(inputYuv420, bgrFrame, cv::COLOR_YUV2BGR_IYUV);
-
-    cv::Mat remappedBgr;
-    cv::remap(bgrFrame, remappedBgr, mapX, mapY, interpolation, cv::BORDER_CONSTANT, bgColor);
-
-    cv::cvtColor(remappedBgr, outputYuv420, cv::COLOR_BGR2YUV_I420);
-}
-
 std::shared_ptr<ImgFrame> makeRemapTarget(const ImgFrame& source, int width, int height, uint32_t dataSize) {
     auto frame = std::make_shared<ImgFrame>();
     frame->setData(std::vector<uint8_t>(dataSize));
@@ -344,14 +300,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = cv::INTER_NEAREST;
 
     const auto remapFrame = [&](ImgFrame& src, ImgFrame& dst, const cv::Mat& mapX, const cv::Mat& mapY) {
-        const auto srcFrame = src.getFrame();
-        auto dstFrame = dst.getFrame();
-        if(inputFrameBpp == 1.5f) {
-            if(dst.getType() == ImgFrame::Type::NV12) {
-                remapNv12(srcFrame, dstFrame, mapX, mapY, interp, bgColor);
-            } else {  // YUV420p; no other frame type has 1.5 bytes per pixel
-                remapYuv420(srcFrame, dstFrame, mapX, mapY, interp, bgColor);
-            }
+        if(detail::isChromaSubsampled(src.getType())) {
+            detail::remapFrame(src, dst, mapX, mapY, static_cast<cv::InterpolationFlags>(interp));
         } else if(dst.getType() == ImgFrame::Type::RGB888p || dst.getType() == ImgFrame::Type::BGR888p) {
             const auto planeOffsets = [](ImgFrame& frame) {
                 const size_t planeSize = static_cast<size_t>(frame.getStride()) * frame.getHeight();
@@ -368,7 +318,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
                 cv::remap(srcPlane, dstPlane, mapX, mapY, interp, cv::BORDER_CONSTANT, cv::Scalar(bgColor[channel]));
             }
         } else {
-            cv::remap(srcFrame, dstFrame, mapX, mapY, interp, cv::BORDER_CONSTANT, bgColor);
+            auto dstFrame = dst.getFrame();
+            cv::remap(src.getFrame(), dstFrame, mapX, mapY, interp, cv::BORDER_CONSTANT, bgColor);
         }
     };
 
