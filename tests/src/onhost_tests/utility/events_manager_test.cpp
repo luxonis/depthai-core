@@ -60,15 +60,16 @@ class FakeEventsServer {
     std::atomic<int> eventRequests{0};
     std::atomic<int> eventsStatus{200};
     std::atomic<bool> holdPrepareBatch{false};
+    // Holds the second connection check, which starts the upload loop, until the test has queued its data.
+    std::atomic<bool> holdApiUsage{true};
     std::mutex namesMutex;
     std::vector<std::string> eventNames;
     std::vector<std::string> fileNames;
 
     FakeEventsServer() {
         server.Get("/v2/api-usage", [this](const httplib::Request&, httplib::Response& response) {
-            // Hold the first connection check of the upload loop, so that a test can set up the manager and queue data before the loop runs.
             if(apiUsageRequests.fetch_add(1) == 1) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                waitUntil([this]() { return !holdApiUsage.load(); }, std::chrono::seconds(20));
             }
             proto::event::ApiUsage usage;
             usage.mutable_files()->set_max_file_size_bytes(10 * 1024 * 1024);
@@ -131,6 +132,7 @@ class FakeEventsServer {
         eventRequests = 0;
         eventsStatus = 200;
         holdPrepareBatch = false;
+        holdApiUsage = true;
         std::lock_guard<std::mutex> lock(namesMutex);
         eventNames.clear();
         fileNames.clear();
@@ -159,6 +161,7 @@ FakeEventsServer& fakeServer() {
 }
 
 // The upload loop sends its first connection check after the configuration limits are fetched; from then on sendSnap/sendEvent accept data.
+// The server holds that check until the test sets holdApiUsage to false.
 void waitForUploadLoop(FakeEventsServer& server) {
     REQUIRE(waitUntil([&]() { return server.apiUsageRequests.load() >= 2; }, std::chrono::seconds(10)));
 }
@@ -301,7 +304,8 @@ TEST_CASE("FileGroup accepts valid inputs", "[FileGroup][EventsManager]") {
     }
 }
 
-TEST_CASE("EventsManager start-up clear removes only its own cached data in the directory set with setCacheDir", "[EventsManager]") {
+TEST_CASE("EventsManager start-up clear removes the cached data of earlier runs and keeps other files in the directory set with setCacheDir",
+          "[EventsManager]") {
     auto& server = fakeServer();
     TempDir dir("events_manager_startup_clear");
     writeFile(dir.path / "snap_old_1" / "snap.pb", "");
@@ -315,6 +319,7 @@ TEST_CASE("EventsManager start-up clear removes only its own cached data in the 
     EventsManager eventsManager("test-api-key", false);
     eventsManager.setCacheDir(dir.path.string());
     waitForUploadLoop(server);
+    server.holdApiUsage = false;
 
     REQUIRE(waitUntil([&]() { return !std::filesystem::exists(dir.path / "snap_old_1") && !std::filesystem::exists(dir.path / "event_old_1"); },
                       std::chrono::seconds(5)));
@@ -342,6 +347,7 @@ TEST_CASE("EventsManager start-up clear applies to a directory set with setCache
     eventsManager.setCacheIfCannotSend(true);
     waitForUploadLoop(server);
     REQUIRE(eventsManager.sendSnap("test_snap", noteFileGroup(), {}, {}, nullptr, nullptr).has_value());
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1; }, std::chrono::seconds(10)));
 
     // The server rejects the snap, so it is cached in the directory that is set when the rejection arrives.
@@ -370,6 +376,7 @@ TEST_CASE("EventsManager keeps the data that it cached when setCacheDir names th
     for(int i = 0; i < 300; ++i) {
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "event_", "event.pb") == 300; }, std::chrono::seconds(10)));
 
     SECTION("Another spelling of the same directory") {
@@ -405,6 +412,7 @@ TEST_CASE("EventsManager keeps the data that it cached in a relative cache direc
     for(int i = 0; i < 300; ++i) {
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "event_", "event.pb") == 300; }, std::chrono::seconds(10)));
 
     // The rejected snaps are cached after the events, so this is the next use of the cache directory.
@@ -427,6 +435,7 @@ TEST_CASE("EventsManager deletes or uploads the cache entries of an older librar
         EventsManager eventsManager("test-api-key", false);
         eventsManager.setCacheDir(dir.path.string());
         waitForUploadLoop(server);
+        server.holdApiUsage = false;
         REQUIRE(waitUntil([&]() { return entryNames(dir.path).empty(); }, std::chrono::seconds(5)));
         std::this_thread::sleep_for(std::chrono::seconds(1));
         CHECK(server.prepareBatchRequests.load() == 0);
@@ -436,6 +445,7 @@ TEST_CASE("EventsManager deletes or uploads the cache entries of an older librar
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(dir.path.string());
         waitForUploadLoop(server);
+        server.holdApiUsage = false;
         REQUIRE(waitUntil([&]() { return server.eventRequests.load() == 1 && server.prepareBatchRequests.load() == 1 && entryNames(dir.path).empty(); },
                           std::chrono::seconds(10)));
         std::lock_guard<std::mutex> lock(server.namesMutex);
@@ -452,7 +462,13 @@ TEST_CASE("EventsManager waitForPendingUploads waits before the first connection
     waitForUploadLoop(server);
 
     REQUIRE(eventsManager.sendEvent("test_event").has_value());
+    // The upload loop is still in its first connection check while waitForPendingUploads starts to wait.
+    std::thread openLoop([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        server.holdApiUsage = false;
+    });
     CHECK(eventsManager.waitForPendingUploads(10000));
+    openLoop.join();
     CHECK(server.eventRequests.load() == 1);
 }
 
@@ -468,6 +484,7 @@ TEST_CASE("EventsManager caches events when the events service fails", "[EventsM
     for(int i = 0; i < 300; ++i) {
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
+    server.holdApiUsage = false;
     REQUIRE(eventsManager.waitForPendingUploads(10000));
     CHECK(server.eventRequests.load() == 1);
     int cachedEvents = 0;
@@ -492,6 +509,7 @@ TEST_CASE("EventsManager drops events when the cache directory cannot be created
     for(int i = 0; i < 300; ++i) {
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
+    server.holdApiUsage = false;
     CHECK(eventsManager.waitForPendingUploads(10000));
     CHECK(server.eventRequests.load() == 1);
     CHECK(!std::filesystem::exists(cacheDir));
@@ -521,6 +539,7 @@ TEST_CASE("EventsManager drops a snap when the cache directory cannot be created
                               failureStatus = result.uploadStatus;
                           })
                 .has_value());
+    server.holdApiUsage = false;
 
     // The upload loop collects the finished upload (and its exception, if any) in its next iteration, one publish interval (30 s) later.
     // That iteration started with the third request; the destructor waits until it has collected the upload, so no extra wait is needed.
@@ -537,7 +556,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
     server.eventsStatus = 500;
     TempDir dir("events_manager_event_names");
     const auto cacheDir = dir.path / "cache";
-    const std::vector<std::string> names = {"a/b", "x/../../escaped", "c\\d", std::string("n\0l", 3)};
+    const std::vector<std::string> names = {"a/b", "x/../../escaped", "c\\d", std::string("n\0l", 3), "q?*<>|\""};
     {
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(cacheDir.string());
@@ -546,6 +565,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
         for(int i = 0; i < 300; ++i) {
             REQUIRE(eventsManager.sendEvent(names.at(i % names.size())).has_value());
         }
+        server.holdApiUsage = false;
         REQUIRE(eventsManager.waitForPendingUploads(10000));
     }
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
@@ -558,6 +578,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
     EventsManager eventsManager("test-api-key", true);
     eventsManager.setCacheDir(cacheDir.string());
     waitForUploadLoop(server);
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return server.eventRequests.load() == 1 && entryNames(cacheDir).empty(); }, std::chrono::seconds(10)));
     std::vector<std::string> uploadedNames;
     {
@@ -566,7 +587,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
     }
     REQUIRE(uploadedNames.size() == 300);
     for(const auto& name : names) {
-        CHECK(std::count(uploadedNames.begin(), uploadedNames.end(), name) == 75);
+        CHECK(std::count(uploadedNames.begin(), uploadedNames.end(), name) == 60);
     }
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
 }
@@ -576,7 +597,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     TempDir dir("events_manager_snap_names");
     const auto cacheDir = dir.path / "cache";
     const std::string snapName = "a/../../snap_escaped";
-    const std::vector<std::string> fileTags = {"..", "../file_escaped", "dir/name.v1", std::string("n\0l", 3), std::string("n\0l2", 4)};
+    const std::vector<std::string> fileTags = {"..", "../file_escaped", "dir/name.v1", std::string("n\0l", 3), std::string("n\0l2", 4), "q?*<>|\""};
     {
         EventsManager eventsManager("test-api-key", true);
         eventsManager.setCacheDir(cacheDir.string());
@@ -587,13 +608,14 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
             fileGroup->addFile(fileTag, "hello", fileTag == ".." ? "application/octet-stream" : "text/plain");
         }
         REQUIRE(eventsManager.sendSnap(snapName, fileGroup, {}, {}, nullptr, nullptr).has_value());
+        server.holdApiUsage = false;
         REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
     }
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
     const auto entries = entryNames(cacheDir);
     REQUIRE(entries.size() == 1);
     const auto entry = cacheDir / entries.front();
-    CHECK(entryNames(entry).size() == 6);
+    CHECK(entryNames(entry).size() == 7);
     for(const auto& file : std::filesystem::directory_iterator(entry)) {
         CHECK(file.is_regular_file());
     }
@@ -606,6 +628,7 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     EventsManager eventsManager("test-api-key", true);
     eventsManager.setCacheDir(cacheDir.string());
     waitForUploadLoop(server);
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1 && entryNames(cacheDir).empty(); }, std::chrono::seconds(10)));
     std::vector<std::string> uploadedFileNames;
     {
@@ -632,12 +655,14 @@ TEST_CASE("EventsManager uploads a cached snap with the original file tags", "[E
             fileGroup->addFile(tag, "hello", mime);
         }
         REQUIRE(eventsManager.sendSnap("snap", fileGroup, {}, {}, nullptr, nullptr).has_value());
+        server.holdApiUsage = false;
         REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
     }
     server.reset();
     EventsManager eventsManager("test-api-key", true);
     eventsManager.setCacheDir(dir.path.string());
     waitForUploadLoop(server);
+    server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1; }, std::chrono::seconds(10)));
     std::vector<std::string> uploaded;
     {
@@ -649,4 +674,26 @@ TEST_CASE("EventsManager uploads a cached snap with the original file tags", "[E
     for(const auto& file : files) expected.push_back(file.first);
     std::sort(expected.begin(), expected.end());
     CHECK(uploaded == expected);
+}
+
+TEST_CASE("EventsManager uploads a cached snap without the files that it cannot read", "[EventsManager]") {
+    auto& server = fakeServer();
+    TempDir dir("events_manager_unreadable_file");
+    proto::event::Event event;
+    event.set_name("old_snap");
+    writeFile(dir.path / "snap_old_1" / "snap.pb", event.SerializeAsString());
+    writeFile(dir.path / "snap_old_1" / "image.txt", "old snap");
+    writeFile(dir.path / "snap_old_1" / "locked.txt", "locked");
+    std::filesystem::permissions(dir.path / "snap_old_1" / "locked.txt", std::filesystem::perms::none);
+    if(std::ifstream(dir.path / "snap_old_1" / "locked.txt")) {
+        SKIP("The test runs as a user that can read a file without read permission");
+    }
+
+    EventsManager eventsManager("test-api-key", true);
+    eventsManager.setCacheDir(dir.path.string());
+    waitForUploadLoop(server);
+    server.holdApiUsage = false;
+    REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1 && entryNames(dir.path).empty(); }, std::chrono::seconds(10)));
+    std::lock_guard<std::mutex> lock(server.namesMutex);
+    CHECK(server.fileNames == std::vector<std::string>{"image"});
 }

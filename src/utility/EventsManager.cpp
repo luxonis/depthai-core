@@ -3,7 +3,7 @@
 #include <openssl/sha.h>
 
 #include <algorithm>
-#include <array>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -76,17 +76,13 @@ bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::stri
     return entry.is_directory(ec) && entry.path().filename().string().rfind(prefix, 0) == 0 && std::filesystem::is_regular_file(entry.path() / eventFile, ec);
 }
 
-const std::array<std::pair<char, const char*>, 6> pathComponentEscapes = {
-    {{'%', "%25"}, {'/', "%2F"}, {'\\', "%5C"}, {':', "%3A"}, {'.', "%2E"}, {'\0', "%00"}}};
-
 std::string toPathComponent(const std::string& text) {
     std::string component;
-    for(const char c : text) {
-        const auto* const escape = std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return item.first == c; });
-        if(escape != pathComponentEscapes.end()) {
-            component += escape->second;
+    for(const unsigned char c : text) {
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {  // %XX for the rest: valid on every OS
+            component += static_cast<char>(c);
         } else {
-            component += c;
+            component += fmt::format("%{:02X}", c);
         }
     }
     return component;
@@ -95,10 +91,9 @@ std::string toPathComponent(const std::string& text) {
 std::string fromPathComponent(const std::string& component) {
     std::string text;
     for(std::size_t i = 0; i < component.size(); ++i) {
-        const auto* const escape =
-            std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return component.compare(i, 3, item.second) == 0; });
-        if(escape != pathComponentEscapes.end()) {
-            text += escape->first;
+        if(component[i] == '%' && i + 2 < component.size() && std::isxdigit(static_cast<unsigned char>(component[i + 1])) != 0
+           && std::isxdigit(static_cast<unsigned char>(component[i + 2])) != 0) {
+            text += static_cast<char>(std::stoi(component.substr(i + 1, 2), nullptr, 16));
             i += 2;
         } else {
             text += component[i];
@@ -363,6 +358,7 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
         connectionEstablished.store(limitsFetched);
         configurationLimitsFetched.store(limitsFetched);
         while(!stopUploadThread.load() && configurationLimitsFetched.load()) {
+            prepareCacheDir();  // runs a pending start-up clear here, not in cacheEvents() under eventBufferMutex
             connectionEstablished.store(fetchConfigurationLimits(false));
             if(remainingStorageBytes <= warningStorageBytes) {
                 logger::warn("Current remaining storage is running low: {} MB", remainingStorageBytes / (1024 * 1024));
@@ -1018,7 +1014,7 @@ bool EventsManager::checkPendingUploadsFinished() {
 
 void EventsManager::cacheEvents() {
     logger::info("Caching events");
-    const auto inputPath = getCacheDir();
+    const auto inputPath = prepareCacheDir();
     if(!createCacheDir(inputPath)) {
         eventBuffer.clear();
         return;
@@ -1039,7 +1035,7 @@ void EventsManager::cacheEvents() {
 
 void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch) {
     logger::info("Caching snapData");
-    const auto inputPath = getCacheDir();
+    const auto inputPath = prepareCacheDir();
     if(!createCacheDir(inputPath)) {
         return;
     }
@@ -1060,7 +1056,7 @@ void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSn
 }
 
 void EventsManager::uploadCachedEvents() {
-    const auto cachePath = getCacheDir();
+    const auto cachePath = prepareCacheDir();
     if(!checkForCachedData(cachePath)) {
         return;
     }
@@ -1088,7 +1084,7 @@ void EventsManager::uploadCachedEvents() {
 }
 
 void EventsManager::uploadCachedSnaps() {
-    const auto cachePath = getCacheDir();
+    const auto cachePath = prepareCacheDir();
     if(!checkForCachedData(cachePath)) {
         return;
     }
@@ -1109,8 +1105,11 @@ void EventsManager::uploadCachedSnaps() {
                 const auto& fileEntry = *fileIt;
                 if(fileEntry.is_regular_file(fileEc) && fileEntry.path() != entry.path() / "snap.pb") {
                     const auto fileName = fileEntry.path().filename().string();
-                    auto fileData = std::make_shared<FileData>(fileEntry.path(), fromPathComponent(fileName.substr(0, fileName.find('.'))));
-                    fileGroup->fileData.push_back(fileData);
+                    try {
+                        fileGroup->fileData.push_back(std::make_shared<FileData>(fileEntry.path(), fromPathComponent(fileName.substr(0, fileName.find('.')))));
+                    } catch(const std::exception& e) {
+                        logger::error("Skipping cached file {}: {}", fileEntry.path().string(), e.what());
+                    }
                 }
             }
             snapData->eventData = eventData;
@@ -1138,10 +1137,10 @@ bool EventsManager::checkForCachedData(const std::filesystem::path& directory) {
     return false;
 }
 
-void EventsManager::clearCachedData(const std::filesystem::path& directory) {
+void EventsManager::clearCachedData() {
     std::vector<std::filesystem::path> entries;
     std::error_code ec;
-    for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+    for(std::filesystem::directory_iterator it(cacheDir, ec), end; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().string();
         const bool own = name.compare(name.find('_') + 1, cacheEntryId.size() + 1, cacheEntryId + "_") == 0;
         if(!own && (isCacheEntry(*it, "snap_", "snap.pb") || isCacheEntry(*it, "event_", "event.pb"))) {
@@ -1152,15 +1151,15 @@ void EventsManager::clearCachedData(const std::filesystem::path& directory) {
         removeCacheEntry(entry);
     }
     if(!entries.empty()) {
-        logger::info("Removed {} cached snaps and events from {}", entries.size(), directory.string());
+        logger::info("Removed {} cached snaps and events from {}", entries.size(), cacheDir);
     }
 }
 
-std::filesystem::path EventsManager::getCacheDir() {
+std::filesystem::path EventsManager::prepareCacheDir() {
     std::lock_guard<std::mutex> lock(cacheDirMutex);
     if(clearCacheBeforeNextUse) {
         clearCacheBeforeNextUse = false;
-        clearCachedData(cacheDir);
+        clearCachedData();
     }
     return cacheDir;
 }

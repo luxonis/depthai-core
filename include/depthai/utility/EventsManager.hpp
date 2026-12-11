@@ -87,6 +87,13 @@ struct SendSnapCallbackResult {
 
 class EventsManager {
    public:
+    /**
+     * @param apiKey API key of the events service. When empty, the DEPTHAI_HUB_API_KEY environment variable is used
+     * @param uploadCachedOnStart When true, the snaps and events cached in the cache directory are uploaded. When false, the
+     * snaps and events in the cache directory that this EventsManager did not cache (for example the data of an earlier run)
+     * are deleted before the first use of the directory, and again after each setCacheDir(). The data that this EventsManager
+     * caches is kept, and other files in the directory are not changed.
+     */
     explicit EventsManager(std::string apiKey = "", bool uploadCachedOnStart = false);
     explicit EventsManager(bool uploadCachedOnStart) : EventsManager("", uploadCachedOnStart) {}
     ~EventsManager();
@@ -159,10 +166,8 @@ class EventsManager {
     void setVerifySsl(bool verifySsl);
     /**
      * Set the cache directory for storing cached data. By default, the cache directory is set to /internal/private.
-     * When uploadCachedOnStart is false, the snaps and events in this directory that this EventsManager did not cache (for example the
-     * data of an earlier run) are deleted before the next use of the directory. The data that this EventsManager caches is kept.
-     * Other files in the directory are not changed. Two EventsManager objects or processes that use one cache directory can delete
-     * the cached data of each other.
+     * When uploadCachedOnStart is false, the cached data of earlier runs in this directory is deleted before its next use.
+     * Give each EventsManager its own directory: two that share one can delete the cached data of each other.
      * @param cacheDir Cache directory
      * @return void
      */
@@ -205,8 +210,8 @@ class EventsManager {
     void uploadCachedEvents();
     void uploadCachedSnaps();
     bool checkForCachedData(const std::filesystem::path& directory);
-    void clearCachedData(const std::filesystem::path& directory);
-    std::filesystem::path getCacheDir();
+    void clearCachedData();
+    std::filesystem::path prepareCacheDir();  // runs a pending start-up clear, then returns the cache directory
 
     std::string token;
     std::string url;
