@@ -8,6 +8,7 @@
 #include <iterator>
 #include <memory>
 #include <opencv2/core.hpp>
+#include <utility>
 #include <vector>
 
 #include "depthai/utility/ImageAlignDepth.hpp"
@@ -51,6 +52,7 @@ inline bool runGpuWithCpuFallback(std::unique_ptr<Gpu>& gpu, GpuRun&& runGpu, Cp
 }
 
 inline constexpr size_t kDepthShiftLutSize = 65536;
+inline constexpr float kNoShiftSource = -2.0f;  // Stays outside the image when a half-resolution chroma remap halves it
 
 template <typename DepthLut>
 inline void fillDepthShiftLut(DepthLut& lut, float shift) {
@@ -86,10 +88,15 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                                const DepthLut& depthLut,
                                bool shiftPositive,
                                const std::vector<float>& rectifiedRayZ,
-                               ParallelFor&& parallelFor = ParallelFor{}) {
+                               ParallelFor&& parallelFor = ParallelFor{},
+                               std::pair<cv::Mat, cv::Mat>* shiftSources = nullptr) {
     CV_Assert(std::size(depthLut) == kDepthShiftLutSize);  // 256 KB: callers keep it off small thread stacks (512 KB on macOS).
     CV_Assert(input.type() == CV_16UC1 && offsets.size() == static_cast<size_t>(rectifiedSize.area()) && rectifiedRayZ.size() == offsets.size());
     output.create(rectifiedSize, CV_16UC1);
+    if(shiftSources) {
+        shiftSources->first.create(rectifiedSize, CV_32FC1);
+        shiftSources->second.create(rectifiedSize, CV_32FC1);
+    }
     const int width = output.cols;
     const auto* source = input.ptr<uint16_t>();
     parallelFor(
@@ -100,6 +107,19 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                 const auto* map = offsets.data() + static_cast<size_t>(y) * width;
                 const auto* rays = rectifiedRayZ.data() + static_cast<size_t>(y) * width;
                 std::fill_n(aligned, width, 0);
+                auto* sourceX = shiftSources ? shiftSources->first.ptr<float>(y) : nullptr;
+                auto* sourceY = shiftSources ? shiftSources->second.ptr<float>(y) : nullptr;
+                if(shiftSources) {
+                    std::fill_n(sourceX, width, kNoShiftSource);
+                    std::fill_n(sourceY, width, kNoShiftSource);
+                }
+                const auto write = [&](int target, int from, uint16_t depth) {
+                    aligned[target] = depth;
+                    if(sourceX) {
+                        sourceX[target] = static_cast<float>(from);
+                        sourceY[target] = static_cast<float>(y);
+                    }
+                };
                 for(int x = shiftPositive ? width - 1 : 0; x >= 0 && x < width; x += shiftPositive ? -1 : 1) {
                     if(map[x] < 0) continue;
                     const uint16_t depth = source[map[x]];
@@ -108,11 +128,11 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                     if(!(projectedX > -1.5f && projectedX < width + 0.5f)) continue;
                     const int u = projectedX >= 0.5f ? static_cast<int>(projectedX + 0.5f) : (projectedX <= -0.5f ? -1 : 0);
                     if(u == x) {
-                        aligned[x] = depth;
+                        write(x, x, depth);
                         continue;
                     }
                     for(const int target : {u, u + (shiftPositive ? 1 : -1)}) {
-                        if(target >= 0 && target < width) aligned[target] = depth;
+                        if(target >= 0 && target < width) write(target, x, depth);
                     }
                 }
             }

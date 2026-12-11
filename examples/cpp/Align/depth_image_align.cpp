@@ -62,8 +62,6 @@ int main() {
     stereo->depth.link(sync->inputs["depth"]);
     stereo->rectifiedLeft.link(sync->inputs["left"]);
 
-    // MessageGroup inputs are supported only on the host
-    align->setRunOnHost(true);
     sync->out.link(align->input);
     rgbOut->link(align->inputAlignTo);
 

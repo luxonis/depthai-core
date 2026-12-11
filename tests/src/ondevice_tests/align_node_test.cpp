@@ -503,6 +503,63 @@ void runCameraInputMetadataCase() {
     pipeline.stop();
     pipeline.wait();
 }
+constexpr size_t kPixels = kSourceWidth * kSourceHeight;
+// Every color pixel carries its depth divided by 25, so an aligned color pixel tells which depth pixel it followed.
+constexpr uint16_t kColorScale = 25;
+
+// A "depth" frame with two depth levels and holes, and GRAY8, NV12 and RGB888p frames registered to it.
+shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation& transform) {
+    auto depth = createUniformDepthFrame(transform, kDepthMillimeters, 11);
+    auto* depthPixels = reinterpret_cast<uint16_t*>(depth->getData().data());
+    vector<uint8_t> gray(kPixels);
+    for(size_t y = 0; y < kSourceHeight; ++y) {
+        for(size_t x = 0; x < kSourceWidth; ++x) {
+            const size_t i = y * kSourceWidth + x;
+            const bool hole = (x / 16 + y / 16) % 5 == 0;
+            depthPixels[i] = hole ? 0 : static_cast<uint16_t>(((x / 40) % 2 == 0) ? kDepthMillimeters : 3 * kDepthMillimeters);
+            gray[i] = static_cast<uint8_t>(depthPixels[i] / kColorScale);
+        }
+    }
+    const auto makeFrame = [&](dai::ImgFrame::Type type, vector<uint8_t> data, int64_t sequenceNum) {
+        auto frame = make_shared<dai::ImgFrame>();
+        frame->setSourceSize(kSourceWidth, kSourceHeight);
+        frame->setSize(kSourceWidth, kSourceHeight);
+        frame->setType(type);
+        frame->setData(std::move(data));
+        frame->setInstanceNum(static_cast<unsigned int>(700 + sequenceNum));
+        setCommonMetadata(*frame, sequenceNum);
+        frame->setTransformation(transform);
+        return frame;
+    };
+    vector<uint8_t> nv12(kPixels * 3 / 2, 128);
+    copy(gray.begin(), gray.end(), nv12.begin());
+    vector<uint8_t> planar;
+    for(int plane = 0; plane < 3; ++plane) planar.insert(planar.end(), gray.begin(), gray.end());
+
+    auto group = make_shared<dai::MessageGroup>();
+    setCommonMetadata(*group, 99);
+    group->add("depth", depth);
+    group->add("gray", makeFrame(dai::ImgFrame::Type::GRAY8, gray, 12));
+    group->add("nv12", makeFrame(dai::ImgFrame::Type::NV12, nv12, 13));
+    group->add("rgb", makeFrame(dai::ImgFrame::Type::RGB888p, planar, 14));
+    return group;
+}
+
+// Share of the values that differ by more than the tolerance.
+template <typename Pixel>
+double mismatchShare(const dai::ImgFrame& first, const dai::ImgFrame& second, size_t count, int tolerance) {
+    const auto firstData = first.getData();
+    const auto secondData = second.getData();
+    REQUIRE(firstData.size() == secondData.size());
+    REQUIRE(firstData.size() >= count * sizeof(Pixel));
+    const auto* a = reinterpret_cast<const Pixel*>(firstData.data());
+    const auto* b = reinterpret_cast<const Pixel*>(secondData.data());
+    size_t mismatches = 0;
+    for(size_t i = 0; i < count; ++i) {
+        if(std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) > tolerance) ++mismatches;
+    }
+    return static_cast<double>(mismatches) / static_cast<double>(count);
+}
 }  // namespace
 
 TEST_CASE("Test Align generic path message to ImgFrame metadata") {
@@ -829,4 +886,174 @@ TEST_CASE("Test Align shifts RAW16 depth by disparity") {
         REQUIRE(row[kExpectedShift + 2] == kDepthMillimeters);
         REQUIRE(row[kSourceWidth / 2] == kDepthMillimeters);
     }
+}
+
+TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
+    const auto staticDepthPlane = GENERATE(uint16_t{0}, kDepthMillimeters);
+    CAPTURE(staticDepthPlane);
+    const auto inputTransform = makeTransformWithTranslation(75.0F);
+    const auto alignToTransform = makeTransformWithTranslation(0.0F);
+    auto group = createDepthColorGroup(inputTransform);
+    auto depth = group->get<dai::ImgFrame>("depth");
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::Align>();
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    align->initialConfig->staticDepthPlane = staticDepthPlane;
+    auto inputQueue = align->input.createInputQueue();
+    auto alignToQueue = align->inputAlignTo.createInputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue();
+    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    pipeline.start();
+
+    const auto alignTo = [&] { return createSampleMessage<dai::ImgFrame>(alignToTransform, 27); };
+    inputQueue->send(depth);
+    alignToQueue->send(alignTo());
+    auto standalone = getRequiredMessage<dai::ImgFrame>(alignedQueue);
+    getRequiredMessage<dai::ImgFrame>(passthroughQueue);
+
+    // Twice: the second group reuses the buffers and the maps of the first.
+    for(int repeat = 0; repeat < 2; ++repeat) {
+        CAPTURE(repeat);
+        inputQueue->send(group);
+        alignToQueue->send(alignTo());
+        auto aligned = getRequiredMessage<dai::MessageGroup>(alignedQueue);
+        auto passthrough = getRequiredMessage<dai::MessageGroup>(passthroughQueue);
+
+        requireCommonMetadata(*group, *aligned);
+        REQUIRE(aligned->getMessageNames() == group->getMessageNames());
+        REQUIRE(passthrough->getMessageNames() == group->getMessageNames());
+
+        auto alignedDepth = aligned->get<dai::ImgFrame>("depth");
+        REQUIRE(alignedDepth != nullptr);
+        REQUIRE(alignedDepth->getType() == dai::ImgFrame::Type::RAW16);
+        const auto standaloneData = standalone->getData();
+        const auto alignedDepthData = alignedDepth->getData();
+        REQUIRE(alignedDepthData.size() == standaloneData.size());
+        REQUIRE(std::equal(alignedDepthData.begin(), alignedDepthData.end(), standaloneData.begin()));
+        const auto* alignedDepthPixels = reinterpret_cast<const uint16_t*>(alignedDepthData.data());
+        REQUIRE(std::count(alignedDepthPixels, alignedDepthPixels + kPixels, kDepthMillimeters) > 0);
+        REQUIRE(std::count(alignedDepthPixels, alignedDepthPixels + kPixels, 3 * kDepthMillimeters) > 0);
+
+        for(const auto& name : {"depth", "gray", "nv12", "rgb"}) {
+            CAPTURE(name);
+            auto input = group->get<dai::ImgFrame>(name);
+            auto output = aligned->get<dai::ImgFrame>(name);
+            REQUIRE(output != nullptr);
+            requireCommonMetadata(*input, *output);
+            requireTransformEqual(expectedAlignedTransform(alignToTransform), output->transformation);
+            REQUIRE(output->getInstanceNum() == input->getInstanceNum());
+            REQUIRE(output->getType() == input->getType());
+            REQUIRE(output->getWidth() == kSourceWidth);
+            REQUIRE(output->getHeight() == kSourceHeight);
+            REQUIRE(output->getData().size() == input->getData().size());
+        }
+
+        // The color frames go through the same maps and the same per-pixel shift as the depth frame.
+        const auto followsDepth = [&](const uint8_t* color, int tolerance, bool coveredOnly) {
+            for(size_t i = 0; i < kPixels; ++i) {
+                if(coveredOnly && alignedDepthPixels[i] == 0) continue;
+                if(std::abs(static_cast<int>(color[i]) - alignedDepthPixels[i] / kColorScale) > tolerance) return false;
+            }
+            return true;
+        };
+        REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("gray")->getData().data(), 0, false));
+        for(size_t plane = 0; plane < 3; ++plane) {
+            REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("rgb")->getData().data() + plane * kPixels, 0, false));
+        }
+        // On the host NV12 goes through BGR: the luma is exact only to a few levels and black is video-range black.
+        constexpr int kLumaTolerance = 3;
+        REQUIRE(followsDepth(aligned->get<dai::ImgFrame>("nv12")->getData().data(), kLumaTolerance, true));
+    }
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Test Align gives the same MessageGroup output on the device and on the host") {
+    const auto staticDepthPlane = GENERATE(uint16_t{0}, kDepthMillimeters);
+    const bool generalGeometry = GENERATE(false, true);
+    CAPTURE(staticDepthPlane, generalGeometry);
+
+    auto inputTransform = makeTransformWithTranslation(75.0F);
+    auto alignToTransform = makeTransformWithTranslation(0.0F);
+    if(generalGeometry) {
+        inputTransform.setDistortionCoefficients(makeDistortionCoefficients());
+        alignToTransform.addScale(static_cast<float>(kTargetWidth) / kSourceWidth, static_cast<float>(kTargetHeight) / kSourceHeight);
+    }
+    const auto [alignedWidth, alignedHeight] = alignToTransform.getSize();
+    const size_t alignedPixels = alignedWidth * alignedHeight;
+    auto group = createDepthColorGroup(inputTransform);
+
+    dai::Pipeline pipeline;
+    struct AlignUnderTest {
+        shared_ptr<dai::InputQueue> input, alignTo;
+        shared_ptr<dai::MessageQueue> aligned;
+    };
+    const auto createAlign = [&](bool runOnHost) {
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(runOnHost);
+        align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+        align->initialConfig->staticDepthPlane = staticDepthPlane;
+        return AlignUnderTest{align->input.createInputQueue(), align->inputAlignTo.createInputQueue(), align->outputAligned.createOutputQueue()};
+    };
+    auto onDevice = createAlign(false);
+    auto onHost = createAlign(true);
+    pipeline.start();
+
+    const auto alignOn = [&](AlignUnderTest& align, const shared_ptr<dai::Buffer>& input) {
+        align.input->send(input);
+        align.alignTo->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
+        return getRequiredMessage<dai::Buffer>(align.aligned);
+    };
+    auto deviceStandalone = dynamic_pointer_cast<dai::ImgFrame>(alignOn(onDevice, group->get<dai::ImgFrame>("depth")));
+    auto hostStandalone = dynamic_pointer_cast<dai::ImgFrame>(alignOn(onHost, group->get<dai::ImgFrame>("depth")));
+    auto device = dynamic_pointer_cast<dai::MessageGroup>(alignOn(onDevice, group));
+    auto host = dynamic_pointer_cast<dai::MessageGroup>(alignOn(onHost, group));
+    REQUIRE(deviceStandalone != nullptr);
+    REQUIRE(hostStandalone != nullptr);
+    REQUIRE(device != nullptr);
+    REQUIRE(host != nullptr);
+
+    requireCommonMetadata(*host, *device);
+    REQUIRE(device->getMessageNames() == host->getMessageNames());
+    for(const auto& name : host->getMessageNames()) {
+        CAPTURE(name);
+        auto deviceFrame = device->get<dai::ImgFrame>(name);
+        auto hostFrame = host->get<dai::ImgFrame>(name);
+        REQUIRE(deviceFrame != nullptr);
+        REQUIRE(hostFrame != nullptr);
+        requireCommonMetadata(*hostFrame, *deviceFrame);
+        requireTransformEqual(hostFrame->transformation, deviceFrame->transformation);
+        REQUIRE(deviceFrame->getInstanceNum() == hostFrame->getInstanceNum());
+        REQUIRE(deviceFrame->getType() == hostFrame->getType());
+        REQUIRE(deviceFrame->getWidth() == hostFrame->getWidth());
+        REQUIRE(deviceFrame->getHeight() == hostFrame->getHeight());
+        REQUIRE(deviceFrame->getStride() == hostFrame->getStride());
+    }
+
+    const double depthShare = mismatchShare<uint16_t>(*device->get<dai::ImgFrame>("depth"), *host->get<dai::ImgFrame>("depth"), alignedPixels, 0);
+    const double grayShare = mismatchShare<uint8_t>(*device->get<dai::ImgFrame>("gray"), *host->get<dai::ImgFrame>("gray"), alignedPixels, 0);
+    const double rgbShare = mismatchShare<uint8_t>(*device->get<dai::ImgFrame>("rgb"), *host->get<dai::ImgFrame>("rgb"), 3 * alignedPixels, 0);
+    const double standaloneShare = mismatchShare<uint16_t>(*deviceStandalone, *hostStandalone, alignedPixels, 0);
+    CAPTURE(depthShare, grayShare, rgbShare, standaloneShare);
+
+    // The host rounds the shift of the static depth plane to a whole pixel and the device does not. At another output
+    // resolution that moves some nearest-neighbor picks by one pixel, for a standalone depth frame as for a group.
+    const bool planeShiftRoundingShows = staticDepthPlane != 0 && generalGeometry;
+    if(planeShiftRoundingShows) {
+        constexpr double kMaxPlaneShiftRoundingShare = 0.1;
+        CHECK(depthShare == standaloneShare);
+        CHECK(depthShare < kMaxPlaneShiftRoundingShare);
+        CHECK(grayShare < kMaxPlaneShiftRoundingShare);
+        CHECK(rgbShare < kMaxPlaneShiftRoundingShare);
+    } else {
+        CHECK(standaloneShare == 0.0);
+        CHECK(depthShare == 0.0);
+        CHECK(grayShare == 0.0);
+        CHECK(rgbShare == 0.0);
+    }
+
+    pipeline.stop();
+    pipeline.wait();
 }

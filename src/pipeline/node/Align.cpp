@@ -29,6 +29,7 @@
     #include <opencv2/core/types.hpp>
     #include <opencv2/imgproc/imgproc.hpp>
 
+    #include "pipeline/utilities/Alignment/AlignGroup.hpp"
     #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
     #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #endif
@@ -648,56 +649,22 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
     throw std::runtime_error(fmt::format("Unsupported datatype for alignment: {}", static_cast<int>(inputType)));
 }
 
-std::shared_ptr<ImgFrame> groupDepth(const MessageGroup& group) {
-    const auto entry = group.group.find("depth");
-    auto depth = entry == group.group.end() ? nullptr : std::dynamic_pointer_cast<ImgFrame>(entry->second);
-    if(!depth || depth->getType() != ImgFrame::Type::RAW16) {
-        throw std::runtime_error("Align MessageGroup requires a RAW16 'depth' ImgFrame in millimeters");
-    }
-    return depth;
-}
-
 std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
                                          const ImgTransformation& target,
                                          const ImgFrameRunState& state,
                                          bool& warnedAboutDistortion,
                                          spdlog::async_logger& logger,
                                          Interpolation interpolation) {
-    const auto depth = groupDepth(group);
-    const auto& source = depth->transformation;
-    const auto [width, height] = source.getSize();
-    if(width == 0 || height == 0 || width >= 32767 || height >= 32767) {
-        throw std::runtime_error("Align MessageGroup dimensions must be between 1 and 32766");
-    }
-    for(const auto& entry : group.group) {
-        const auto frame = std::dynamic_pointer_cast<ImgFrame>(entry.second);
-        if(!frame || frame->getWidth() != width || frame->getHeight() != height || alignFrameTypeBytesPerPixel(frame->getType()) <= 0
-           || frame->getType() == ImgFrame::Type::NV21) {
-            throw std::runtime_error("Align MessageGroup entries must be supported ImgFrames registered to the depth pixel grid and transformation");
-        }
-        // Includes current/source intrinsics, extrinsics, distortion and image dimensions.
-        if(!frame->transformation.isEqualTransformation(source)) {
-            throw std::runtime_error(
-                fmt::format("Align MessageGroup entry '{}' must have the same intrinsics, extrinsics, distortion and pixel grid as depth", entry.first));
-        }
-        const auto layout = frame->getFrame();
-        const size_t required = (layout.rows - 1) * layout.step[0] + layout.cols * layout.elemSize();
-        if(required > frame->getData().size()) {
-            throw std::runtime_error("Align MessageGroup frame buffer is smaller than its strided layout");
-        }
-        const auto [targetWidth, targetHeight] = target.getSize();
-        if(alignFrameTypeBytesPerPixel(frame->getType()) == 1.5f
-           && ((width % 2) != 0 || (height % 2) != 0 || (targetWidth % 2) != 0 || (targetHeight % 2) != 0)) {
-            throw std::runtime_error("Align MessageGroup YUV frames require even dimensions");
-        }
-    }
+    const auto depth = detail::alignGroupDepth(group);
+    detail::validateAlignGroup(group, *depth, target);
     std::pair<cv::Mat, cv::Mat> shiftMaps;
     auto output = std::make_shared<MessageGroup>();
     output->setBufferMetadataFrom(&group);
     output->setTimestampSource(group.getTimestampSource());
-    output->add("depth", buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps));
+    output->add(detail::kAlignGroupDepthName,
+                buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps));
     for(const auto& entry : group.group) {
-        if(entry.first == "depth") continue;
+        if(entry.first == detail::kAlignGroupDepthName) continue;
         output->add(entry.first,
                     buildAlignedOutputMessage(std::static_pointer_cast<ImgFrame>(entry.second),
                                               DatatypeEnum::ImgFrame,
@@ -753,7 +720,7 @@ void Align::run() {
             newAlignToTransform = extractTransformationFromBuffer(alignToMsg, alignToDatatype, *logger);
         }
         const auto group = std::dynamic_pointer_cast<MessageGroup>(inputMsg);
-        const std::shared_ptr<Buffer> geometry = group ? groupDepth(*group) : inputMsg;
+        const std::shared_ptr<Buffer> geometry = group ? detail::alignGroupDepth(*group) : inputMsg;
         const DatatypeEnum inputDatatype = classifyInputDatatype(geometry);
         ImgTransformation newInputTransform = extractTransformationFromBuffer(geometry, inputDatatype, *logger);
 

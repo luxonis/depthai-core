@@ -34,11 +34,11 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
 
     /**
      * Input message to be aligned. Can be either ImgFrame or any message that implements Transformable interface.
-     * On host, also accepts a MessageGroup containing a RAW16 "depth" frame in millimeters and any number of
+     * Also accepts a MessageGroup containing a RAW16 "depth" frame in millimeters and any number of
      * coloring ImgFrames with the same intrinsics, extrinsics, distortion and pixel grid as depth. All entries are warped
      * together using the same rectification and depth-dependent shifts as a standalone depth frame.
      * Names and group metadata are preserved.
-     * Use setRunOnHost(true) for MessageGroup inputs. Output images are undistorted; uncovered pixels are zero.
+     * MessageGroup inputs work on the host and on RVC4 devices. Output images are undistorted; uncovered pixels are zero.
      * Default queue is non-blocking with size 4.
      */
     Input input{

@@ -6,6 +6,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/node/Align.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -38,9 +40,19 @@ class Align : public ::dai::node::Align {
    private:
     static const bool PRINT_DEBUG;
 
+    struct FramePools {
+        std::shared_ptr<Pool<ImgFrame>> intermediate, output;
+        uint32_t intermediateFrameSize = 0;
+        uint32_t outputFrameSize = 0;
+    };
+
     std::shared_ptr<ImgFrame> alignImgFrame(std::shared_ptr<ImgFrame> inputImg,
                                             const cv::Scalar borderColor = cv::Scalar(0, 0, 0),
-                                            const cv::InterpolationFlags interpolation = cv::INTER_NEAREST);
+                                            const cv::InterpolationFlags interpolation = cv::INTER_NEAREST,
+                                            FramePools* depthFollowerPools = nullptr);
+    std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group, const std::shared_ptr<ImgFrame>& depth, bool& warnedAboutDistortion);
+    FramePools& groupEntryPools(const std::string& name, ImgFrame::Type type);
+    cv::InterpolationFlags frameInterpolation(ImgFrame::Type type) const;
 
     std::pair<bool, std::string> allocatePools(int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType);
     void extractCalibrationData(const dai::ImgTransformation& inputTransformation,
@@ -55,7 +67,7 @@ class Align : public ::dai::node::Align {
     void updateMaps();
     void setupRemappingParameters(std::shared_ptr<Buffer>& inputMsg);
 
-    void refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared_ptr<Buffer> alignToMsg);
+    void refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared_ptr<Buffer> alignToMsg, bool inputFromGroup);
 
     bool calibrationSet = false;
     bool mapsBuilt = false;  // Maps were built at least once; later rebuilds are logged.
@@ -91,6 +103,11 @@ class Align : public ::dai::node::Align {
     cv::Mat shiftedDepth;
     size_t cachedInputStride = 0;
     bool depthCachesDirty = true;
+
+    bool inputIsGroup = false;
+    bool groupDepthShifted = false;
+    std::pair<cv::Mat, cv::Mat> groupDepthShiftSources;
+    std::unordered_map<std::string, FramePools> groupPools;
 };
 
 }  // namespace gate
