@@ -121,14 +121,16 @@ noise here.
 
 - **Comments are linted by CI (depthai-core).**
   `ci/check_comments.py` (the `Comment lint` workflow) fails on a comment
-  that stands on a line of its own in the changed lines of `src/`,
-  `include/`, `bindings/` and Python files. Allowed: a comment at the end
-  of a line of code, a Doxygen comment on a public or protected
-  declaration in `include/**/*.hpp`, TODO, tool directives (NOLINT,
-  clang-format off/on, noqa, type: ignore) and license text. `tests/`,
-  `examples/`, `3rdparty/` and `external/` are not checked. Flag every
-  such comment in the diff and suggest how the code can say it instead:
-  a name, a function, a type, a test.
+  that stands on a line of its own in the changed lines of every C++ and
+  Python file except `tests/`, `examples/`, `3rdparty/`, `external/`,
+  `shared/`, `generated/`, `src/bspatch/`, the vendor headers and
+  dot-folders. Allowed: a Doxygen comment on a public or protected
+  declaration in `include/**/*.hpp`, the `} // namespace` comments of
+  clang-format, tool directives (NOLINT, clang-format off/on, noqa,
+  type: ignore) and license text. Comments at the end of a line of code
+  and TODOs are not checked for now. Flag every such comment in the diff
+  and suggest how the code can say it instead: a name, a function, a
+  type, a test.
   Severity: MEDIUM
 
 ## D. Adding a datatype (depthai-core)
