@@ -242,7 +242,7 @@ bool setupHolisticRecord(Pipeline pipeline,
         nlohmann::json cameraInfo;
         cameraInfo["calibration"] = calibData;
         cameraInfo["camera_features"] = cameraFeatures;
-        cameraInfo["imu"] = imu;
+        cameraInfo["imu"] = imu.empty() ? "NONE" : imu;  // overrideCameraFeatures on replay reads "" as "keep the detected IMU"
         std::ofstream camInfoFile(pathCamInfo);
         camInfoFile << cameraInfo.dump(4);
         camInfoFile.close();

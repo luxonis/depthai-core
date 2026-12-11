@@ -695,7 +695,7 @@ class DeviceBase {
     /**
      * Get connected IMU type
      *
-     * @returns IMU type
+     * @returns IMU type, or an empty string if the device has no IMU
      */
     std::string getConnectedIMU();
 
@@ -1218,7 +1218,7 @@ class DeviceBase {
      * Sets connected camera features.
      * Used for holistic record and replay
      * @param features Vector of camera features to set
-     * @param imu IMU type to set (if any)
+     * @param imu IMU type to set. An empty string keeps the detected IMU, "NONE" sets no IMU
      */
     void overrideCameraFeatures(const std::vector<CameraFeatures>& features, const std::string& imu = "");
 
