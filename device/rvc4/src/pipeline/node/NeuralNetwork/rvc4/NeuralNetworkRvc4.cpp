@@ -1250,11 +1250,9 @@ void NeuralNetwork::sendOutputs(InputVariant& inputs, std::shared_ptr<dai::NNDat
     if(std::holds_alternative<std::shared_ptr<dai::Buffer>>(inputs)) {
         auto inputBuffer = std::get<std::shared_ptr<dai::Buffer>>(inputs);
         nnData->setBufferMetadataFrom(inputBuffer);
-        if(std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer)) {
-            auto imgInput = std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer);
+        if(auto imgInput = std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer)) {
             nnData->transformation = imgInput->transformation;
-        } else {
-            auto nnInput = std::dynamic_pointer_cast<dai::NNData>(inputBuffer);
+        } else if(auto nnInput = std::dynamic_pointer_cast<dai::NNData>(inputBuffer)) {
             nnData->transformation = nnInput->transformation;
         }
         passthrough.send(inputBuffer);
