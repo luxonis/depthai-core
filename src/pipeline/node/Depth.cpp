@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "depthai/device/Platform.hpp"
+#include "depthai/device/Version.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImageFiltersConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -18,7 +19,7 @@ namespace node {
 
 namespace {
 
-constexpr DeviceModelZoo DEFAULT_NEURAL_DEPTH_MODEL = DeviceModelZoo::NEURAL_DEPTH_MEDIUM;
+constexpr DeviceModelZoo DEFAULT_NEURAL_DEPTH_MODEL = DeviceModelZoo::NEURAL_DEPTH_LARGE;
 constexpr DeviceModelZoo DEFAULT_NAS_NEURAL_MODEL = DeviceModelZoo::NEURAL_DEPTH_NANO;
 constexpr bool DEFAULT_NAS_RECTIFY = true;
 constexpr uint32_t NAS_STEREO_WIDTH_ALIGNMENT = 128;  // NAS StereoDepth EVA pyramid asserts (PYR: eStatus == EVA_SUCCESS) on other widths
@@ -47,13 +48,13 @@ constexpr BackendProfile noConfig(Depth::Algorithm algorithm, uint32_t width, ui
 }
 
 inline constexpr std::array BACKEND_PROFILES = {
-    neural(DeviceModelZoo::NEURAL_DEPTH_1248X780, 1248, 780, 8.5f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_1056X660, 1056, 660, 12.5f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_960X600, 960, 600, 14.f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_864X540, 864, 540, 18.f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_768X480, 768, 480, 22.f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_576X360, 576, 360, 38.f),
-    neural(DeviceModelZoo::NEURAL_DEPTH_480X300, 480, 300, 56.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_1248X780, 1248, 780, 20.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_1056X660, 1056, 660, 30.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_960X600, 960, 600, 38.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_864X540, 864, 540, 45.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_768X480, 768, 480, 60.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_576X360, 576, 360, 60.f),
+    neural(DeviceModelZoo::NEURAL_DEPTH_480X300, 480, 300, 60.f),
     neural(DeviceModelZoo::NEURAL_DEPTH_384X240, 384, 240, 60.f),
     neural(DeviceModelZoo::NEURAL_DEPTH_288X180, 288, 180, 60.f),
     neural(DeviceModelZoo::NEURAL_DEPTH_192X120, 192, 120, 60.f),
@@ -68,6 +69,8 @@ inline constexpr std::array BACKEND_PROFILES = {
     noConfig(Depth::Algorithm::GPU_STEREO, 1280, 800, 30.f),
     noConfig(Depth::Algorithm::GPU_STEREO, 640, 400, 55.f),
 };
+
+const Version MIN_FAST_NEURAL_OS{1, 47, 0};
 
 bool modelPassesOptionalFilter(DeviceModelZoo model, const std::vector<DeviceModelZoo>& modelFilter) {
     return modelFilter.empty() || std::find(modelFilter.begin(), modelFilter.end(), model) != modelFilter.end();
@@ -688,8 +691,12 @@ Depth::Selection Depth::selectBackend(Platform platform,
         if(const auto preset = pickFastestStereoPreset(resolution)) {
             return {Algorithm::STEREO, *preset};
         }
+        return {Algorithm::STEREO, StereoDepth::PresetMode::FAST_ACCURACY};
     }
-    return {Algorithm::STEREO, StereoDepth::PresetMode::FAST_ACCURACY};
+    DAI_CHECK_V(false,
+                "Depth: no available algorithm can serve the requested resolution {}x{} with the supported model catalog.",
+                resolution.has_value() ? resolution->first : 0,
+                resolution.has_value() ? resolution->second : 0);
 }
 
 void Depth::resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline) {
@@ -872,6 +879,20 @@ void Depth::buildInternal() {
     resolveWiring(device, pipeline);
     const Algorithm active = resolved_.algorithm;
     const auto stereoPair = active == Algorithm::TOF ? std::nullopt : std::make_optional(selectStereoPair(device->getStereoPairs(), stereoPairOverride_));
+
+    if(active == Algorithm::NEURAL) {
+        std::optional<Version> osVersion;
+        try {
+            osVersion = Version(device->getOSVersion());
+        } catch(const std::exception& ex) {
+            pimpl->logger->debug("Depth: Could not read device OS version: {}", ex.what());
+        }
+        if(!osVersion || *osVersion < MIN_FAST_NEURAL_OS) {
+            pimpl->logger->warn("Depth: NeuralDepth FPS limits were verified on OS {} or newer; OS {} may not reach the requested FPS.",
+                                MIN_FAST_NEURAL_OS.toStringSemver(),
+                                osVersion ? osVersion->toStringSemver() : std::string("unknown"));
+        }
+    }
 
     std::optional<float> wiredFps = stereoOutputFps_;
     std::optional<std::pair<uint32_t, uint32_t>> wiredResolution;
