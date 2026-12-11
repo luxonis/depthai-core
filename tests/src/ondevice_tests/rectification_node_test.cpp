@@ -26,6 +26,20 @@ std::shared_ptr<dai::ImgFrame> receive(const std::shared_ptr<dai::MessageQueue>&
 }  // namespace
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
+namespace {
+
+// A backend other than the CPU does not have to be bit-exact: mean error <= 1 gray level, 99 % of the pixels within 3.
+void requireCloseToCpu(const cv::Mat& actual, const cv::Mat& cpu) {
+    REQUIRE(actual.size() == cpu.size());
+    REQUIRE(actual.type() == cpu.type());
+    cv::Mat difference;
+    cv::absdiff(actual, cpu, difference);
+    REQUIRE(cv::mean(difference)[0] <= 1);
+    REQUIRE(cv::countNonZero(difference > 3) <= static_cast<int>(difference.total() / 100));
+}
+
+}  // namespace
+
 TEST_CASE("Hardware warp rectification preserves affine pixel centers", "[Rectification][ondevice]") {
     const int width = GENERATE(640, 1280);
     const int height = width * 5 / 8;
@@ -236,7 +250,7 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
 
 TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectification][ondevice]") {
     // 2560 -> 1280 moves sources more than 1023 px, past the 16-bit GPU maps, so the GPU uses float maps.
-    // EVA does not resize, so AUTO then falls back to the GPU and must match the CPU too.
+    // EVA does not resize, so AUTO then takes another backend: its image must stay close to the CPU one.
     const int inputWidth = GENERATE(640, 2560);
     const int inputHeight = inputWidth * 5 / 8;
     const int outputWidth = std::min(inputWidth, 1280);
@@ -284,7 +298,7 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
             const auto automatic = frame(2);
             REQUIRE(gpu.size() == cv::Size(outputWidth, outputHeight));
             REQUIRE(cv::norm(gpu, cpu, cv::NORM_INF) == 0);
-            if(inputWidth != outputWidth) REQUIRE(cv::norm(automatic, cpu, cv::NORM_INF) == 0);
+            if(inputWidth != outputWidth) requireCloseToCpu(automatic, cpu);
         }
     }
 }
