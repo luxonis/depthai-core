@@ -91,44 +91,149 @@ TEST_CASE("Host Rectification accepts live device camera streams", "[Rectificati
 TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsics", "[Rectification][ondevice]") {
     const float alpha = GENERATE(0.f, 0.5f, 1.f);
     const auto backend = GENERATE(dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU);
+    CAPTURE(alpha, backend);
     dai::Pipeline pipeline;
     // RVC2 has only the hardware warp: CPU and GPU fall back to AUTO.
     auto rectify = pipeline.create<dai::node::Rectification>();
     rectify->setAlphaScaling(alpha).setBackend(backend);
-    auto left = rectify->input1.createInputQueue();
-    auto right = rectify->input2.createInputQueue();
-    auto outputLeft = rectify->output1.createOutputQueue();
-    auto outputRight = rectify->output2.createOutputQueue();
+    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectify->input1.createInputQueue(), rectify->input2.createInputQueue()};
+    const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectify->output1.createOutputQueue(), rectify->output2.createOutputQueue()};
     pipeline.start();
-    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
-    const std::vector<float> distortion = {-0.2f, 0, 0, 0, 0, 0, 0, 0};
-    cv::Mat pixels(400, 640, CV_8UC1);
-    for(int y = 0; y < pixels.rows; ++y)
-        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = x / 4;
+
+    // The cameras differ and the right one is rotated, so the alpha bounds have to cover both sides.
+    const cv::Size size(640, 400);
+    const std::array<std::array<std::array<float, 3>, 3>, 2> intrinsics = {
+        {{{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}}, {{{780, 0, 332}, {0, 790, 194}, {0, 0, 1}}}}};
+    const std::array<std::vector<float>, 2> distortions = {{{-0.2f, 0, 0, 0, 0, 0, 0, 0}, {-0.15f, 0.03f, 0, 0, 0, 0, 0, 0}}};
+    const float yaw = 0.02f;
+    const std::array<std::vector<std::vector<float>>, 2> rotations = {
+        {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{std::cos(yaw), 0, std::sin(yaw)}, {0, 1, 0}, {-std::sin(yaw), 0, std::cos(yaw)}}}};
+
+    // Dots show an error in both directions; the gray background shows where the output has no source pixel.
+    constexpr int background = 48;
+    std::vector<cv::Point2f> dots;
+    for(int y = 60; y <= 340; y += 70)
+        for(int x = 80; x <= 560; x += 80) dots.emplace_back(static_cast<float>(x), static_cast<float>(y));
+    cv::Mat pixels(size, CV_8UC1, cv::Scalar(0));
+    for(const auto& dot : dots) cv::circle(pixels, dot, 4, cv::Scalar(255), -1);
+    cv::GaussianBlur(pixels, pixels, cv::Size(), 1.5);
+    pixels.convertTo(pixels, CV_8U, 200.0 / 255.0, background);
+
+    std::array<dai::ImgTransformation, 2> transformations;
     for(int side = 0; side < 2; ++side) {
-        dai::ImgTransformation transformation(640, 400, intrinsic);
-        transformation.setDistortionCoefficients(distortion);
-        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        transformations[side] = dai::ImgTransformation(size.width, size.height, intrinsics[side]);
+        transformations[side].setDistortionCoefficients(distortions[side]);
+        transformations[side].setExtrinsics(dai::Extrinsics(rotations[side], {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
         auto frame = std::make_shared<dai::ImgFrame>();
         frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
-        frame->setTransformation(transformation);
-        (side == 0 ? left : right)->send(frame);
+        frame->setTransformation(transformations[side]);
+        inputs[side]->send(frame);
     }
-    const cv::Mat camera = (cv::Mat_<float>(3, 3) << 800, 0, 320, 0, 800, 200, 0, 0, 1);
-    const auto expectedIntrinsic = dai::impl::undistortionAlphaCameraMatrix(intrinsic, distortion, pixels.cols, pixels.rows, alpha);
-    const cv::Mat target(3, 3, CV_32F, const_cast<float*>(expectedIntrinsic[0].data()));
-    cv::Mat mapX, mapY, expected;
-    cv::initUndistortRectifyMap(camera, distortion, cv::Mat::eye(3, 3, CV_32F), target, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
-    for(auto& queue : {outputLeft, outputRight}) {
-        auto output = receive(queue);
-        const auto actual = output->transformation.getIntrinsicMatrix();
+
+    // The rectifying rotations come from OpenCV, not from the node.
+    const auto leftToRight = transformations[0].getExtrinsicsTransformationMatrixTo(transformations[1]);
+    cv::Mat rotation(3, 3, CV_64F), translation(3, 1, CV_64F);
+    for(int row = 0; row < 3; ++row) {
+        for(int col = 0; col < 3; ++col) rotation.at<double>(row, col) = leftToRight[row][col];
+        translation.at<double>(row) = leftToRight[row][3];
+    }
+    std::array<cv::Mat, 2> cameras, rectifications, projections;
+    for(int side = 0; side < 2; ++side) cameras[side] = cv::Mat(3, 3, CV_32F, const_cast<float*>(intrinsics[side][0].data())).clone();
+    cv::Mat disparityToDepth;
+    cv::stereoRectify(cameras[0],
+                      distortions[0],
+                      cameras[1],
+                      distortions[1],
+                      size,
+                      rotation,
+                      translation,
+                      rectifications[0],
+                      rectifications[1],
+                      projections[0],
+                      projections[1],
+                      disparityToDepth);
+
+    const std::array<std::shared_ptr<dai::ImgFrame>, 2> frames = {receive(outputs[0]), receive(outputs[1])};
+    const auto reported = frames[0]->transformation.getIntrinsicMatrix();
+    const cv::Mat target = cv::Mat(3, 3, CV_32F, const_cast<float*>(reported[0].data())).clone();
+    const cv::TermCriteria criteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 200, 1e-10);
+    cv::Point2f sourceMin(1e9f, 1e9f), sourceMax(-1e9f, -1e9f);
+    int borderPixels = 0;
+    for(int side = 0; side < 2; ++side) {
+        CAPTURE(side);
+        const auto image = frames[side]->getCvFrame();
+        REQUIRE(image.size() == size);
+        // Both sides share one camera matrix
+        const auto intrinsic = frames[side]->transformation.getIntrinsicMatrix();
         for(int row = 0; row < 3; ++row)
-            for(int col = 0; col < 3; ++col) REQUIRE(actual[row][col] == Catch::Approx(target.at<float>(row, col)).epsilon(0).margin(0.0002));
-        const cv::Rect center(32, 32, 576, 336);
-        REQUIRE(cv::norm(output->getCvFrame()(center), expected(center), cv::NORM_INF) <= 2);
+            for(int col = 0; col < 3; ++col) REQUIRE(intrinsic[row][col] == Catch::Approx(reported[row][col]).margin(1e-3));
+        REQUIRE(intrinsic[0][0] > 0);
+        REQUIRE(intrinsic[1][1] > 0);
+
+        // Pixels: each dot is where OpenCV projects it with the reported camera matrix
+        std::vector<cv::Point2f> projected;
+        cv::undistortPoints(dots, projected, cameras[side], distortions[side], rectifications[side], target, criteria);
+        int checked = 0;
+        for(const auto& expected : projected) {
+            const cv::Rect window(cvRound(expected.x) - 7, cvRound(expected.y) - 7, 15, 15);
+            if((window & cv::Rect(cv::Point(), size)) != window) continue;
+            cv::Mat dot;
+            cv::subtract(image(window), cv::Scalar(background + 16), dot);
+            const auto moments = cv::moments(dot);
+            CAPTURE(expected.x, expected.y);
+            REQUIRE(moments.m00 > 0);
+            REQUIRE(window.x + moments.m10 / moments.m00 == Catch::Approx(expected.x).margin(0.15));
+            REQUIRE(window.y + moments.m01 / moments.m00 == Catch::Approx(expected.y).margin(0.15));
+            ++checked;
+        }
+        REQUIRE(checked >= 9);
+
+        // Alpha: where the reported camera matrix puts the source image in the output
+        std::vector<cv::Point2f> boundary, projectedBoundary;
+        for(int x = 0; x < size.width; ++x) {
+            boundary.emplace_back(static_cast<float>(x), 0.f);
+            boundary.emplace_back(static_cast<float>(x), static_cast<float>(size.height - 1));
+        }
+        for(int y = 0; y < size.height; ++y) {
+            boundary.emplace_back(0.f, static_cast<float>(y));
+            boundary.emplace_back(static_cast<float>(size.width - 1), static_cast<float>(y));
+        }
+        cv::undistortPoints(boundary, projectedBoundary, cameras[side], distortions[side], rectifications[side], target, criteria);
+        for(const auto& point : projectedBoundary) {
+            sourceMin.x = std::min(sourceMin.x, point.x);
+            sourceMin.y = std::min(sourceMin.y, point.y);
+            sourceMax.x = std::max(sourceMax.x, point.x);
+            sourceMax.y = std::max(sourceMax.y, point.y);
+        }
+        cv::Mat mapX, mapY;
+        cv::initUndistortRectifyMap(cameras[side], distortions[side], rectifications[side], target, size, CV_32FC1, mapX, mapY);
+        double minX, maxX, minY, maxY;
+        cv::minMaxLoc(mapX, &minX, &maxX);
+        cv::minMaxLoc(mapY, &minY, &maxY);
+        const cv::Rect inner(2, 2, size.width - 4, size.height - 4);  // The hardware warps blend the border pixels
+        const int black = cv::countNonZero(image(inner) < background / 2);
+        borderPixels += black;
+        CAPTURE(minX, maxX, minY, maxY, black);
+        if(alpha == 0) {
+            // Every output pixel has a source pixel
+            REQUIRE(minX >= -0.5);
+            REQUIRE(minY >= -0.5);
+            REQUIRE(maxX <= size.width - 0.5);
+            REQUIRE(maxY <= size.height - 0.5);
+            REQUIRE(black == 0);
+        }
+    }
+    CAPTURE(sourceMin.x, sourceMin.y, sourceMax.x, sourceMax.y, borderPixels);
+    if(alpha == 1) {
+        // Both source images fit the output, and together they reach its four edges
+        REQUIRE(sourceMin.x == Catch::Approx(0).margin(1));
+        REQUIRE(sourceMin.y == Catch::Approx(0).margin(1));
+        REQUIRE(sourceMax.x == Catch::Approx(size.width - 1).margin(1));
+        REQUIRE(sourceMax.y == Catch::Approx(size.height - 1).margin(1));
+        REQUIRE(borderPixels > 0);
     }
 }
+
 TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectification][ondevice]") {
     // 2560 -> 1280 moves sources more than 1023 px, past the 16-bit GPU maps, so the GPU uses float maps.
     // EVA does not resize, so AUTO then falls back to the GPU and must match the CPU too.
