@@ -13,7 +13,7 @@
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "pipeline/PipelineBuilder.hpp"
-#include "utility/BsplineImage.hpp"
+#include "utility/BsplineUtils.hpp"
 
 #include <chrono>
 #include <memory>
@@ -1735,8 +1735,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
 
             if(splineRectification) {
-                correctMesh(dai::utility::requireBsplineCorrection(calib, leftSocket), M1, leftMesh);
-                correctMesh(dai::utility::requireBsplineCorrection(calib, rightSocket), M2, rightMesh);
+                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), leftSocket), M1, leftMesh);
+                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), rightSocket), M2, rightMesh);
             }
 
             for(auto& p : leftMesh) {

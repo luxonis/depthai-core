@@ -8,7 +8,7 @@
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "utility/BsplineImage.hpp"
+#include "utility/BsplineUtils.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/matrixOps.hpp"
 
@@ -244,10 +244,10 @@ void Rectification::run() {
                                         cv_rectificationMap2X,
                                         cv_rectificationMap2Y);
             if(bsplineCorrection && properties.enableRectification) {  // Inputs are raw: the pipeline refuses nodes that undistort without the correction
-                const auto calibration = device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData();
+                const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
                 const auto socket = [](const ImgFrame& frame) { return static_cast<CameraBoardSocket>(frame.getInstanceNum()); };
-                correctMap(utility::requireBsplineCorrection(calibration, socket(*input1Frame)), M1, cv_rectificationMap1X, cv_rectificationMap1Y);
-                correctMap(utility::requireBsplineCorrection(calibration, socket(*input2Frame)), M2, cv_rectificationMap2X, cv_rectificationMap2Y);
+                correctMap(utility::requireBsplineCorrection(eeprom, socket(*input1Frame)), M1, cv_rectificationMap1X, cv_rectificationMap1Y);
+                correctMap(utility::requireBsplineCorrection(eeprom, socket(*input2Frame)), M2, cv_rectificationMap2X, cv_rectificationMap2Y);
             }
 
             output1ImgTransformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, output1FrameWidth, output1FrameHeight);

@@ -117,6 +117,17 @@ TEST_CASE("Loading a calibration with validation rejects an invalid B-spline cor
     CHECK_THROWS_WITH(dai::CalibrationHandler::fromJson(json, true), Catch::Matchers::ContainsSubstring("Invalid B-spline correction of CAM_B"));
 }
 
+TEST_CASE("requireBsplineCorrection returns a valid correction and names the camera of a missing or invalid one") {
+    using Catch::Matchers::ContainsSubstring;
+    using dai::CameraBoardSocket;
+    dai::EepromData eeprom;
+    eeprom.bsplineCorrections[CameraBoardSocket::CAM_B] = correctionOf(smoothField);
+    CHECK(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_B).controlPoints == eeprom.bsplineCorrections[CameraBoardSocket::CAM_B].controlPoints);
+    CHECK_THROWS_WITH(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_C), ContainsSubstring("camera CAM_C has no B-spline correction"));
+    eeprom.bsplineCorrections[CameraBoardSocket::CAM_B].controlPoints.pop_back();
+    CHECK_THROWS_WITH(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid B-spline correction of camera CAM_B"));
+}
+
 namespace {
 double cubicKernel(double t) {
     t = std::abs(t);
