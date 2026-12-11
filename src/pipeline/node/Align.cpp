@@ -6,7 +6,9 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -161,6 +163,19 @@ struct ImgFrameRunState {
     cv::Mat mapY1;
     cv::Mat mapX2;
     cv::Mat mapY2;
+};
+
+struct GroupViewMaps {
+    std::array<std::array<float, 3>, 3> depthToView = {};
+    cv::Size viewSize;
+    std::pair<cv::Mat, cv::Mat> maps;
+    cv::Rect targetRect;
+};
+using GroupViewCache = std::unordered_map<std::string, GroupViewMaps>;
+
+struct GroupViewAlignment {
+    const std::pair<cv::Mat, cv::Mat>& maps;
+    cv::Rect targetRect;
 };
 
 float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
@@ -350,7 +365,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
                                         std::array<uint8_t, 3> bgColorRgb,
                                         Interpolation interpolation = Interpolation::AUTO,
                                         std::pair<cv::Mat, cv::Mat>* shiftMaps = nullptr,
-                                        bool followsDepth = false) {
+                                        bool followsDepth = false,
+                                        const GroupViewAlignment* view = nullptr) {
     const cv::Scalar bgColor(bgColorRgb[0], bgColorRgb[1], bgColorRgb[2]);
 
     const ImgFrame::Type inputFrameType = inputImg.getType();
@@ -361,7 +377,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
     const int width = static_cast<int>(inputImg.getWidth());
     const int height = static_cast<int>(inputImg.getHeight());
-    if(cv::Size(width, height) != state.inputSize) {
+    if(view == nullptr && cv::Size(width, height) != state.inputSize) {
         throw std::runtime_error(fmt::format("Input frame size {}x{} does not match the size {}x{} the rectification maps were computed for",
                                              width,
                                              height,
@@ -372,7 +388,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     const int rectifiedWidth = state.mapX1.cols;
     const int rectifiedHeight = state.mapX1.rows;
     const auto frameSize = static_cast<uint32_t>(roundf(rectifiedWidth * rectifiedHeight * inputFrameBpp));
-    const auto outFrameSize = static_cast<uint32_t>(roundf(state.alignWidth * state.alignHeight * inputFrameBpp));
+    const cv::Rect targetRect = view ? view->targetRect : cv::Rect(0, 0, state.alignWidth, state.alignHeight);
+    const auto outFrameSize = static_cast<uint32_t>(roundf(targetRect.width * targetRect.height * inputFrameBpp));
 
     int interp = cv::INTER_NEAREST;
     switch(interpolation) {
@@ -398,7 +415,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
     // warp1: undistort + rectify in the input camera frame
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-    remapFrame(inputImg, *rectified, state.mapX1, state.mapY1, interp, bgColor);
+    remapFrame(inputImg, *rectified, view ? view->maps.first : state.mapX1, view ? view->maps.second : state.mapY1, interp, bgColor);
 
     auto warp2Input = rectified;
     if(followShiftMaps) {
@@ -414,8 +431,8 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
         warp2Input = shifted;
     }
 
-    auto alignedImg = makeRemapTarget(inputImg, state.alignWidth, state.alignHeight, outFrameSize);
-    remapFrame(*warp2Input, *alignedImg, state.mapX2, state.mapY2, interp, bgColor);
+    auto alignedImg = makeRemapTarget(inputImg, targetRect.width, targetRect.height, outFrameSize);
+    remapFrame(*warp2Input, *alignedImg, state.mapX2(targetRect), state.mapY2(targetRect), interp, bgColor);
     if(isDepth) {
         auto frame = alignedImg->getFrame();
         impl::imageAlignConvertDepth(frame.data, frame.cols, frame.rows, frame.step, state.alignedDepthScales.data(), state.alignedDepthOffset);
@@ -546,7 +563,8 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
                                                   spdlog::async_logger& logger,
                                                   Interpolation interpolation,
                                                   std::pair<cv::Mat, cv::Mat>* shiftMaps = nullptr,
-                                                  bool followsDepth = false) {
+                                                  bool followsDepth = false,
+                                                  const GroupViewAlignment* view = nullptr) {
     const auto alignToDistortion = targetTransform.getDistortionCoefficients();
     bool hasDistortion = std::any_of(alignToDistortion.begin(), alignToDistortion.end(), [](float value) { return std::abs(value) > 0.0f; });
 
@@ -569,9 +587,10 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
 
         warnAboutDistortion();
 
-        auto alignedImg = alignImgFrame(*imgFrameInput, runState, false, {0, 0, 0}, interpolation, shiftMaps, followsDepth);
+        auto alignedImg = alignImgFrame(*imgFrameInput, runState, false, {0, 0, 0}, interpolation, shiftMaps, followsDepth, view);
         const auto [sourceWidth, sourceHeight] = undistortedTransform.getSourceSize();
         alignedImg->setSourceSize(static_cast<unsigned int>(sourceWidth), static_cast<unsigned int>(sourceHeight));
+        if(view) undistortedTransform.addCrop(view->targetRect.x, view->targetRect.y, view->targetRect.width, view->targetRect.height);
         alignedImg->setTransformation(undistortedTransform);
         return alignedImg;
     }
@@ -657,35 +676,77 @@ std::shared_ptr<ImgFrame> groupDepth(const MessageGroup& group) {
     return depth;
 }
 
+bool isViewOfDepthSensor(const ImgTransformation& view, const ImgTransformation& depth) {
+    return matrix::mateq(view.getSourceIntrinsicMatrix(), depth.getSourceIntrinsicMatrix()) && view.getDistortionModel() == depth.getDistortionModel()
+           && view.getDistortionCoefficients() == depth.getDistortionCoefficients() && view.getExtrinsics().isEqualExtrinsics(depth.getExtrinsics())
+           && view.getSourceSize() == depth.getSourceSize();
+}
+
+std::pair<cv::Mat, cv::Mat> viewRectificationMaps(const ImgFrameRunState& state, const std::array<std::array<float, 3>, 3>& depthToView) {
+    cv::Mat depthPixels;
+    cv::merge(std::vector<cv::Mat>{state.mapX1, state.mapY1}, depthPixels);
+    cv::Mat viewPixels;
+    cv::perspectiveTransform(depthPixels, viewPixels, dai::matrix::matrix3x3ToCvMat(depthToView));
+    std::vector<cv::Mat> planes;
+    cv::split(viewPixels, planes);
+    return {planes[0], planes[1]};
+}
+
+cv::Rect viewTargetRect(const ImgFrameRunState& state, const std::pair<cv::Mat, cv::Mat>& viewMaps, cv::Size viewSize) {
+    cv::Mat viewX;
+    cv::Mat viewY;
+    cv::remap(viewMaps.first, viewX, state.mapX2, state.mapY2, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(-1));
+    cv::remap(viewMaps.second, viewY, state.mapX2, state.mapY2, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(-1));
+    const cv::Mat covered = (viewX > -0.5f) & (viewX < viewSize.width - 0.5f) & (viewY > -0.5f) & (viewY < viewSize.height - 0.5f);
+    return cv::boundingRect(covered);
+}
+
+cv::Rect withEvenSize(cv::Rect rect, cv::Size bounds) {
+    if(rect.width % 2 != 0) {
+        if(rect.br().x == bounds.width) --rect.x;
+        ++rect.width;
+    }
+    if(rect.height % 2 != 0) {
+        if(rect.br().y == bounds.height) --rect.y;
+        ++rect.height;
+    }
+    return rect;
+}
+
 std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
                                          const ImgTransformation& target,
                                          const ImgFrameRunState& state,
+                                         GroupViewCache& viewCache,
                                          bool& warnedAboutDistortion,
                                          spdlog::async_logger& logger,
                                          Interpolation interpolation) {
     const auto depth = groupDepth(group);
     const auto& source = depth->transformation;
-    const auto [width, height] = source.getSize();
-    if(width == 0 || height == 0 || width >= 32767 || height >= 32767) {
-        throw std::runtime_error("Align MessageGroup dimensions must be between 1 and 32766");
-    }
+    const auto [targetWidth, targetHeight] = target.getSize();
     for(const auto& entry : group.group) {
         const auto frame = std::dynamic_pointer_cast<ImgFrame>(entry.second);
-        if(!frame || frame->getWidth() != width || frame->getHeight() != height || alignFrameTypeBytesPerPixel(frame->getType()) <= 0
-           || frame->getType() == ImgFrame::Type::NV21) {
-            throw std::runtime_error("Align MessageGroup entries must be supported ImgFrames registered to the depth pixel grid and transformation");
+        if(!frame || alignFrameTypeBytesPerPixel(frame->getType()) <= 0 || frame->getType() == ImgFrame::Type::NV21) {
+            throw std::runtime_error(fmt::format("Align MessageGroup entry '{}' must be a supported ImgFrame", entry.first));
         }
-        // Includes current/source intrinsics, extrinsics, distortion and image dimensions.
-        if(!frame->transformation.isEqualTransformation(source)) {
-            throw std::runtime_error(
-                fmt::format("Align MessageGroup entry '{}' must have the same intrinsics, extrinsics, distortion and pixel grid as depth", entry.first));
+        const auto width = frame->getWidth();
+        const auto height = frame->getHeight();
+        if(width == 0 || height == 0 || width >= 32767 || height >= 32767) {
+            throw std::runtime_error("Align MessageGroup dimensions must be between 1 and 32766");
+        }
+        if(frame->transformation.getSize() != std::pair<size_t, size_t>(width, height)) {
+            throw std::runtime_error(fmt::format("Align MessageGroup entry '{}' has a transformation of a different size than the frame", entry.first));
+        }
+        if(!isViewOfDepthSensor(frame->transformation, source)) {
+            throw std::runtime_error(fmt::format(
+                "Align MessageGroup entry '{}' must be a view (the same pixel grid, a crop or a resize) of the sensor of depth: the same source intrinsics, "
+                "extrinsics, distortion and source size",
+                entry.first));
         }
         const auto layout = frame->getFrame();
         const size_t required = (layout.rows - 1) * layout.step[0] + layout.cols * layout.elemSize();
         if(required > frame->getData().size()) {
             throw std::runtime_error("Align MessageGroup frame buffer is smaller than its strided layout");
         }
-        const auto [targetWidth, targetHeight] = target.getSize();
         if(alignFrameTypeBytesPerPixel(frame->getType()) == 1.5f
            && ((width % 2) != 0 || (height % 2) != 0 || (targetWidth % 2) != 0 || (targetHeight % 2) != 0)) {
             throw std::runtime_error("Align MessageGroup YUV frames require even dimensions");
@@ -696,19 +757,38 @@ std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
     output->setBufferMetadataFrom(&group);
     output->setTimestampSource(group.getTimestampSource());
     output->add("depth", buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps));
+    GroupViewCache usedViews;
     for(const auto& entry : group.group) {
         if(entry.first == "depth") continue;
+        const auto frame = std::static_pointer_cast<ImgFrame>(entry.second);
+        std::optional<GroupViewAlignment> view;
+        if(!frame->transformation.isEqualTransformation(source)) {
+            const auto depthToView = matrix::matMul(frame->transformation.getMatrix(), source.getMatrixInv());
+            auto cached = viewCache.find(entry.first);
+            const cv::Size viewSize(static_cast<int>(frame->getWidth()), static_cast<int>(frame->getHeight()));
+            GroupViewMaps maps;
+            if(cached != viewCache.end() && cached->second.depthToView == depthToView && cached->second.viewSize == viewSize) {
+                maps = std::move(cached->second);
+            } else {
+                maps.depthToView = depthToView;
+                maps.viewSize = viewSize;
+                maps.maps = viewRectificationMaps(state, depthToView);
+                maps.targetRect = viewTargetRect(state, maps.maps, viewSize);
+            }
+            const auto& used = usedViews.insert_or_assign(entry.first, std::move(maps)).first->second;
+            if(used.targetRect.empty()) {
+                throw std::runtime_error(fmt::format("Align MessageGroup entry '{}' does not cover any pixel of the inputAlignTo frame", entry.first));
+            }
+            const bool chromaSubsampled = alignFrameTypeBytesPerPixel(frame->getType()) == 1.5f;
+            view.emplace(GroupViewAlignment{
+                used.maps,
+                chromaSubsampled ? withEvenSize(used.targetRect, cv::Size(static_cast<int>(targetWidth), static_cast<int>(targetHeight))) : used.targetRect});
+        }
         output->add(entry.first,
-                    buildAlignedOutputMessage(std::static_pointer_cast<ImgFrame>(entry.second),
-                                              DatatypeEnum::ImgFrame,
-                                              target,
-                                              state,
-                                              warnedAboutDistortion,
-                                              logger,
-                                              interpolation,
-                                              &shiftMaps,
-                                              true));
+                    buildAlignedOutputMessage(
+                        frame, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps, true, view ? &*view : nullptr));
     }
+    viewCache = std::move(usedViews);
     return output;
 }
 
@@ -722,6 +802,7 @@ void Align::run() {
 
     ImgTransformation inputTransform;
     ImgTransformation alignToTransform;
+    GroupViewCache groupViewCache;
     ImgFrameRunState runState;
     bool initialized = false;
     bool runStateValid = false;
@@ -769,8 +850,11 @@ void Align::run() {
                 runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, *logger, inputIsDepth);
                 runStateValid = true;
                 warnedAboutDistortion = false;
+                groupViewCache.clear();
             }
+            const int previousShiftFactor = runState.shiftFactor;
             updateShiftFactor(runState, latestConfig->staticDepthPlane);
+            if(runState.shiftFactor != previousShiftFactor) groupViewCache.clear();
         } else if(transformChanged) {
             runStateValid = false;  // Non-frame messages do not use the maps; the next frame rebuilds them from the transforms stored below.
         }
@@ -781,7 +865,7 @@ void Align::run() {
 
         std::shared_ptr<Buffer> alignedInputMsg;
         if(group) {
-            alignedInputMsg = alignGroup(*group, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
+            alignedInputMsg = alignGroup(*group, alignToTransform, runState, groupViewCache, warnedAboutDistortion, *logger, properties.interpolation);
         } else {
             alignedInputMsg =
                 buildAlignedOutputMessage(inputMsg, inputDatatype, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -199,6 +200,183 @@ TEST_CASE("Grouped depth matches standalone depth and shifts coloring with it", 
             auto groupedColor = aligned->get<dai::ImgFrame>("color");
             REQUIRE(groupedColor != nullptr);
             for(size_t i = 0; i < groupedColor->getData().size(); ++i) CHECK(groupedColor->getData()[i] == depthAt(*groupedDepth, i) / 100);
+        }
+    }
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Align MessageGroup aligns crops and resizes of the depth sensor", "[align][group]") {
+    const float baseline = GENERATE(0.0f, 100.0f);
+    const uint16_t staticDepth = GENERATE(0, 1000);
+    const auto type = GENERATE(dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RGB888p);
+    CAPTURE(baseline, staticDepth, static_cast<int>(type));
+    constexpr size_t size = 16;
+    const size_t planes = type == dai::ImgFrame::Type::RGB888p ? 3 : 1;
+    const std::array<std::array<float, 3>, 3> k = {{{16, 0, 8}, {0, 16, 8}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(size, size, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+    const dai::ImgTransformation target(size, size, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+
+    struct Crop {
+        std::string name;
+        size_t x, y, width, height;
+    };
+    const std::vector<Crop> crops = {{"left", 0, 2, 8, 10}, {"right", 6, 4, 10, 8}};
+
+    std::vector<uint16_t> depths(size * size);
+    std::vector<uint8_t> full(size * size * planes);
+    for(size_t i = 0; i < depths.size(); ++i) {
+        depths[i] = i % 5 == 0 ? 0 : (i % 2 == 0 ? 800 : 1600);
+        for(size_t plane = 0; plane < planes; ++plane) full[plane * size * size + i] = static_cast<uint8_t>(1 + (i * 7 + plane * 31) % 250);
+    }
+    const auto cropOf = [&](const Crop& crop) {
+        std::vector<uint8_t> data(crop.width * crop.height * planes);
+        for(size_t plane = 0; plane < planes; ++plane) {
+            for(size_t y = 0; y < crop.height; ++y) {
+                for(size_t x = 0; x < crop.width; ++x) {
+                    data[plane * crop.width * crop.height + y * crop.width + x] = full[plane * size * size + (crop.y + y) * size + crop.x + x];
+                }
+            }
+        }
+        auto transform = source;
+        transform.addCrop(static_cast<int>(crop.x), static_cast<int>(crop.y), static_cast<int>(crop.width), static_cast<int>(crop.height));
+        return frame(type, transform, data);
+    };
+    const auto maskedBy = [&](const Crop& crop) {
+        auto data = full;
+        for(size_t plane = 0; plane < planes; ++plane) {
+            for(size_t y = 0; y < size; ++y) {
+                for(size_t x = 0; x < size; ++x) {
+                    const bool inside = x >= crop.x && x < crop.x + crop.width && y >= crop.y && y < crop.y + crop.height;
+                    if(!inside) data[plane * size * size + y * size + x] = 0;
+                }
+            }
+        }
+        return frame(type, source, data);
+    };
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    align->initialConfig->staticDepthPlane = staticDepth;
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    auto reference = frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(size * size));
+    auto depth = frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths));
+
+    auto expectedGroup = std::make_shared<dai::MessageGroup>();
+    expectedGroup->add("depth", depth);
+    for(const auto& crop : crops) expectedGroup->add(crop.name, maskedBy(crop));
+    auto cropGroup = std::make_shared<dai::MessageGroup>();
+    cropGroup->add("depth", depth);
+    cropGroup->add("full", frame(type, source, full));
+    for(const auto& crop : crops) cropGroup->add(crop.name, cropOf(crop));
+
+    pipeline.start();
+    bool timedOut = false;
+    targetQueue->send(reference);
+    input->send(expectedGroup);
+    auto expected = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(expected != nullptr);
+
+    // The second round takes the maps of the crops from the cache.
+    for(int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        targetQueue->send(reference);
+        input->send(cropGroup);
+        auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        CHECK(aligned->get<dai::ImgFrame>("depth")->getData().size() == expected->get<dai::ImgFrame>("depth")->getData().size());
+        size_t covered = 0;
+        for(const auto& crop : crops) {
+            CAPTURE(crop.name);
+            auto alignedCrop = aligned->get<dai::ImgFrame>(crop.name);
+            auto expectedCrop = expected->get<dai::ImgFrame>(crop.name);
+            REQUIRE(alignedCrop != nullptr);
+            const size_t width = alignedCrop->getWidth();
+            const size_t height = alignedCrop->getHeight();
+            const auto targetK = target.getIntrinsicMatrix();
+            const auto cropK = alignedCrop->transformation.getIntrinsicMatrix();
+            const auto left = static_cast<size_t>(std::lround(targetK[0][2] - cropK[0][2]));
+            const auto top = static_cast<size_t>(std::lround(targetK[1][2] - cropK[1][2]));
+            CAPTURE(left, top, width, height);
+            REQUIRE(left + width <= size);
+            REQUIRE(top + height <= size);
+            CHECK(width < size);
+            CHECK(height < size);
+            CHECK(alignedCrop->transformation.getSize() == std::pair<size_t, size_t>(width, height));
+            CHECK(alignedCrop->transformation.getExtrinsics().isEqualExtrinsics(target.getExtrinsics()));
+            if(baseline == 0.0f) {
+                CHECK(left == crop.x);
+                CHECK(top == crop.y);
+                CHECK(width == crop.width);
+                CHECK(height == crop.height);
+            }
+            const auto alignedData = alignedCrop->getData();
+            const auto expectedData = expectedCrop->getData();
+            REQUIRE(alignedData.size() == width * height * planes);
+            bool sameAsFullFrame = true;
+            for(size_t plane = 0; plane < planes; ++plane) {
+                for(size_t y = 0; y < height; ++y) {
+                    for(size_t x = 0; x < width; ++x) {
+                        sameAsFullFrame &=
+                            alignedData[plane * width * height + y * width + x] == expectedData[plane * size * size + (top + y) * size + left + x];
+                    }
+                }
+            }
+            CHECK(sameAsFullFrame);
+            covered += std::count_if(alignedData.begin(), alignedData.end(), [](uint8_t value) { return value != 0; });
+        }
+        CHECK(covered > 0);
+    }
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Align MessageGroup aligns a resized view of the depth sensor", "[align][group]") {
+    constexpr size_t size = 16;
+    const std::array<std::array<float, 3>, 3> k = {{{16, 0, 8}, {0, 16, 8}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(size, size, k, dai::CameraModel::Perspective, {}, extrinsics);
+    auto doubled = source;
+    doubled.addScale(2.0f, 2.0f);
+    REQUIRE(doubled.getSize() == std::pair<size_t, size_t>(2 * size, 2 * size));
+
+    std::vector<uint8_t> pixels(2 * size * 2 * size);
+    for(size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint8_t>(1 + (i * 13) % 250);
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(size * size, 1000))));
+    group->add("doubled", frame(dai::ImgFrame::Type::GRAY8, doubled, pixels));
+    pipeline.start();
+    targetQueue->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(size * size)));
+    input->send(group);
+    bool timedOut = false;
+    auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(aligned != nullptr);
+    auto resized = aligned->get<dai::ImgFrame>("doubled");
+    REQUIRE(resized != nullptr);
+    REQUIRE(resized->getWidth() == size);
+    REQUIRE(resized->getHeight() == size);
+    for(size_t y = 0; y < size; ++y) {
+        for(size_t x = 0; x < size; ++x) {
+            CAPTURE(x, y);
+            CHECK(resized->getData()[y * size + x] == pixels[2 * y * 2 * size + 2 * x]);
         }
     }
     pipeline.stop();
