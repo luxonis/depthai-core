@@ -2087,14 +2087,15 @@ namespace {
 void requireNoBsplineCorrections(const EepromData& eepromData) {
     if(!eepromData.bsplineCorrections.empty()) {
         throw EepromError(
-            "This device cannot store B-spline corrections. Remove them with CalibrationHandler::clearBsplineCorrection before flashing, and pass "
+            "This EEPROM cannot store B-spline corrections (only the RVC4 device EEPROM can). Remove them with CalibrationHandler::clearBsplineCorrection "
+            "before flashing, and pass "
             "them to the pipeline with Pipeline::setCalibrationData");
     }
 }
 }  // namespace
 
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2229,7 +2230,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);

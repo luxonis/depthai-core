@@ -1273,6 +1273,14 @@ dai_set_test_labels(bspline_correction_test onhost ci)
 dai_add_test(bspline_correction_device_test src/ondevice_tests/bspline_correction_device_test.cpp)
 dai_set_test_labels(bspline_correction_device_test ondevice rvc2_all rvc4 ci)
 
+# RVC4 firmware B-spline correction store (POSIX), on a temporary directory.
+if(NOT WIN32)
+    dai_add_test(bspline_correction_store_test src/onhost_tests/bspline_correction_store_test.cpp)
+    target_sources(bspline_correction_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/BsplineCorrectionStore.cpp)
+    target_include_directories(bspline_correction_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(bspline_correction_store_test onhost ci nowindows)
+endif()
+
 # Shared color-conversion implementation, including RVC4's CPU fallback.
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)

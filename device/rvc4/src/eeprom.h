@@ -21,6 +21,7 @@ enum eeprom_status {
     EEPROM_OUT_OF_BOUNDS = -7,
     EEPROM_FIELD_TOO_LONG = -8,
     EEPROM_NO_BOARD_CONFIG = -9,
+    EEPROM_BSPLINE_ERROR = -10,
 };
 
 enum eeprom_version {

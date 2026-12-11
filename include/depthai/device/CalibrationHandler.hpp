@@ -473,8 +473,8 @@ class CalibrationHandler {
     /**
      * Set the B-spline correction of a camera (experimental): a correction on top of the camera's OpenCV model (intrinsic
      * matrix and distortion), fitted against that model. See BsplineCorrection. The OpenCV model and extrinsics stay the
-     * calibration. Refit the correction when the OpenCV model changes. flashCalibration refuses calibration with
-     * corrections; pass them with Pipeline::setCalibrationData.
+     * calibration. Refit the correction when the OpenCV model changes. flashCalibration stores corrections on RVC4
+     * (next to the EEPROM data) and refuses them on RVC2; there, pass them with Pipeline::setCalibrationData.
      *
      * @param cameraId Camera the correction belongs to
      * @param correction Validated before it is set
