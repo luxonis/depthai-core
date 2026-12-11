@@ -415,6 +415,9 @@ class DeviceBase::Impl {
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
 
+    std::mutex frameSyncRoleMtx;
+    std::optional<ExternalFrameSyncRole> frameSyncRole;  // Replayed on reconnect: the new firmware process starts without a role
+
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
@@ -1582,6 +1585,15 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                                 crashDumpHandled.store(false);
                             }
                         }
+                        std::optional<ExternalFrameSyncRole> frameSyncRole;
+                        {
+                            std::lock_guard<std::mutex> lock(pimpl->frameSyncRoleMtx);
+                            frameSyncRole = pimpl->frameSyncRole;
+                        }
+                        if(frameSyncRole) {  // Before the pipeline: the device refuses a role change while a pipeline runs
+                            auto [ok, error] = setExternalFrameSyncRole(*frameSyncRole);
+                            if(!ok) throw std::runtime_error(fmt::format("Could not restore external frame sync role {}: {}", toString(*frameSyncRole), error));
+                        }
                         if(shared) shared->resetConnections(this);
                         reconnected = true;
                         break;
@@ -1716,7 +1728,12 @@ void DeviceBase::crashDevice() {
 }
 
 std::tuple<bool, std::string> DeviceBase::setExternalFrameSyncRole(ExternalFrameSyncRole role) {
-    return pimpl->rpcCallChecked<std::tuple<bool, std::string>>("setExternalFrameSyncRole", role);
+    auto result = pimpl->rpcCallChecked<std::tuple<bool, std::string>>("setExternalFrameSyncRole", role);
+    if(std::get<0>(result)) {
+        std::lock_guard<std::mutex> lock(pimpl->frameSyncRoleMtx);
+        pimpl->frameSyncRole = role == ExternalFrameSyncRole::AUTO_DETECT ? std::nullopt : std::optional<ExternalFrameSyncRole>(role);
+    }
+    return result;
 }
 
 ExternalFrameSyncRole DeviceBase::getExternalFrameSyncRole() {

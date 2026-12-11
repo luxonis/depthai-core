@@ -1463,3 +1463,7 @@ endif()
 # Device OS version cache: the reconnect case drops the link
 dai_add_test(device_os_version_test src/ondevice_tests/device_os_version_test.cpp)
 dai_set_test_labels(device_os_version_test ondevice rvc2_all rvc4 ci noreplayci)
+
+# External frame sync role across a reconnect: each case drops the link
+dai_add_test(external_frame_sync_reconnect_test src/ondevice_tests/external_frame_sync_reconnect_test.cpp)
+dai_set_test_labels(external_frame_sync_reconnect_test ondevice rvc4 ci noreplayci)
