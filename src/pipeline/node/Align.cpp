@@ -196,7 +196,7 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
     const int height = input.getHeight();
     const auto source = input.getFrame();
     auto destination = output.getFrame();
-    const bool shiftPositive = state.inputToAlignExtrinsics[0][3] > 0;
+    const bool shiftPositive = state.inputToAlignExtrinsics[0][3] * state.inputIntrinsics[0][0] > 0;
     cv::parallel_for_(
         cv::Range(0, height),
         [&](const cv::Range& rows) {

@@ -70,6 +70,8 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void build(dai::CameraSensorType sensorType);  // Must be called before run()
 
+    static std::optional<std::pair<bool, bool>> appliedFlipMirror(dai::CameraImageOrientation orientation);
+
     void run();  // Blocks the calling thread until stop() is called
 
     void stop();  // Can only be called once; makes run() return
@@ -111,6 +113,7 @@ class CameraSensor : public camera3_callback_ops_t {
     bool isToFSensor{false};
     std::shared_ptr<spdlog::async_logger> logger;
     size_t sensorMode;
+    dai::CameraImageOrientation imageOrientation{dai::CameraImageOrientation::AUTO};
     std::optional<std::pair<int32_t, int32_t>> activeArraySize;
     mutable bool warnedRegionClamped{false};
     std::optional<std::pair<int32_t, int32_t>> readActiveArraySize() const;
