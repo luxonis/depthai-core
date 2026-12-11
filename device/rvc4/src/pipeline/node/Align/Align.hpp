@@ -52,6 +52,8 @@ class Align : public ::dai::node::Align {
                                             FramePools* depthFollowerPools = nullptr);
     std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group, const std::shared_ptr<ImgFrame>& depth, bool& warnedAboutDistortion);
     FramePools& groupEntryPools(const std::string& name, ImgFrame::Type type);
+    void gatherShiftedFrame(ImgFrame& input, ImgFrame& output);
+    const std::pair<cv::Mat, cv::Mat>& groupShiftRemapMaps();
     cv::InterpolationFlags frameInterpolation(ImgFrame::Type type) const;
 
     std::pair<bool, std::string> allocatePools(int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType);
@@ -106,7 +108,9 @@ class Align : public ::dai::node::Align {
 
     bool inputIsGroup = false;
     bool groupDepthShifted = false;
-    std::pair<cv::Mat, cv::Mat> groupDepthShiftSources;
+    cv::Mat groupDepthShiftSources;
+    std::pair<cv::Mat, cv::Mat> groupShiftMaps;
+    bool groupShiftMapsValid = false;
     std::unordered_map<std::string, FramePools> groupPools;
 };
 
