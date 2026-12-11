@@ -4,7 +4,6 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
@@ -115,13 +114,6 @@ class NeuralNetwork : public node::NeuralNetwork {
                                                            std::vector<uint8_t>& conversionBuffer,
                                                            const DlSystem::IBufferAttributes& bufferAtributes);
     bool validateTensorInfoWithSNPE(const dai::TensorInfo& tensorInfo, const zdl::DlSystem::IBufferAttributes& bufferAttributes);
-    dai::span<uint8_t> quantizeTensorForNN(const std::string& inputName,
-                                           const dai::NNData& nnData,
-                                           const dai::TensorInfo& tensorInfo,
-                                           std::vector<uint8_t>& conversionBuffer,
-                                           const zdl::DlSystem::IBufferAttributes& bufferAttributes);
-    std::mutex quantizedInputsLoggedMtx;
-    std::unordered_set<std::string> quantizedInputsLogged;
     void logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model);
 
     static const std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> modelPaths;
