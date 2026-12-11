@@ -80,11 +80,22 @@ bool isModelSupportedByDevice(DeviceModelZoo model, const std::vector<DeviceMode
     return std::find(supportedModels.begin(), supportedModels.end(), model) != supportedModels.end();
 }
 
-std::optional<float> neuralModelMaxFps(DeviceModelZoo model) {
-    for(const auto& profile : BACKEND_PROFILES) {
-        if(profile.algorithm == Depth::Algorithm::NEURAL && profile.config == Depth::Config{model}) {
-            return profile.maxFps;
-        }
+constexpr std::array<std::pair<DeviceModelZoo, float>, 10> NAS_MODEL_MAX_FPS = {{
+    {DeviceModelZoo::NEURAL_DEPTH_1248X780, 8.5f},  // below the NEURAL rows: NAS stalls above these on OS 1.41 and 1.44
+    {DeviceModelZoo::NEURAL_DEPTH_1056X660, 12.5f},
+    {DeviceModelZoo::NEURAL_DEPTH_960X600, 14.f},
+    {DeviceModelZoo::NEURAL_DEPTH_864X540, 18.f},
+    {DeviceModelZoo::NEURAL_DEPTH_768X480, 22.f},
+    {DeviceModelZoo::NEURAL_DEPTH_576X360, 38.f},
+    {DeviceModelZoo::NEURAL_DEPTH_480X300, 56.f},
+    {DeviceModelZoo::NEURAL_DEPTH_384X240, 60.f},
+    {DeviceModelZoo::NEURAL_DEPTH_288X180, 60.f},
+    {DeviceModelZoo::NEURAL_DEPTH_192X120, 60.f},
+}};
+
+std::optional<float> nasModelMaxFps(DeviceModelZoo model) {
+    for(const auto& [nasModel, maxFps] : NAS_MODEL_MAX_FPS) {
+        if(nasModel == model) return maxFps;
     }
     return std::nullopt;
 }
@@ -196,7 +207,7 @@ void validateExplicitConfig(Depth::Algorithm algorithm,
         case Depth::Algorithm::NEURAL_ASSISTED_STEREO:
             if(const auto* model = std::get_if<DeviceModelZoo>(&config)) {
                 DAI_CHECK_V(isModelSupportedByDevice(*model, supportedModels), "Depth selected NAS neural model is not available on this device.");
-                DAI_CHECK_V(neuralModelMaxFps(*model).has_value(), "Depth selected NAS model is not a NeuralDepth model.");
+                DAI_CHECK_V(nasModelMaxFps(*model).has_value(), "Depth selected NAS model is not a NeuralDepth model.");
             } else {
                 DAI_CHECK_V(std::holds_alternative<std::monostate>(config), "Depth config for NAS must be a DeviceModelZoo NeuralDepth model or empty.");
             }
@@ -327,10 +338,12 @@ std::pair<uint32_t, uint32_t> maxResolutionForAlgorithm(Depth::Algorithm algorit
     return maxResolution;
 }
 
-float pinnedCameraFps(const std::shared_ptr<Camera>& camera) {  // 0 when the camera has no FPS and no outputs yet
+float pinnedCameraFps(const std::shared_ptr<Camera>& camera) {  // 0 when neither the camera nor any output request sets an FPS
     if(!camera) return 0.f;
     if(camera->properties.fps != CameraProperties::AUTO) return camera->properties.fps;
-    return camera->getMaxRequestedWidth() > 0 ? camera->getMaxRequestedFps() : 0.f;
+    const auto& requests = camera->properties.outputRequests;
+    const bool anyFps = std::any_of(requests.begin(), requests.end(), [](const ImgFrameCapability& request) { return request.fps.value.has_value(); });
+    return anyFps ? camera->getMaxRequestedFps() : 0.f;
 }
 
 float targetFpsWithDefault(float targetFps) {
@@ -947,10 +960,8 @@ void Depth::buildInternal() {
             break;
         }
         case Algorithm::NEURAL_ASSISTED_STEREO: {
-            nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);
-            add(nasBackend_);
             const auto nasModel = neuralModelFromConfig(resolved_.config, DEFAULT_NAS_NEURAL_MODEL);
-            const float maxFps = *neuralModelMaxFps(nasModel);
+            const float maxFps = *nasModelMaxFps(nasModel);
             const auto [left, right] = findCamerasForPair(pipeline, *stereoPair, device);
             const auto inputs = gatherWiringInputs(device, *stereoPair, left, right, stereoOutputFps_, sizeOverride_);
             if(stereoOutputFps_ && *stereoOutputFps_ > 0.f) {
@@ -959,17 +970,23 @@ void Depth::buildInternal() {
                             deviceModelZooName(nasModel),
                             maxFps,
                             *stereoOutputFps_);
-            } else if(inputs.targetFps > maxFps) {  // a slower model stops NAS without an error
-                const float cameraFps = std::max(pinnedCameraFps(left), pinnedCameraFps(right));
-                DAI_CHECK_V(cameraFps <= maxFps,
-                            "Depth: NAS with model {} runs at most {} FPS, but the existing stereo cameras run at {} FPS. Lower the camera FPS or pick a "
-                            "faster model.",
-                            deviceModelZooName(nasModel),
-                            maxFps,
-                            cameraFps);
-                pimpl->logger->warn(
-                    "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
-                wiredFps = maxFps;
+            } else {
+                for(const auto& camera : {left, right}) {  // a slower model stops NAS without an error
+                    const float cameraFps = pinnedCameraFps(camera);
+                    DAI_CHECK_V(cameraFps <= maxFps,
+                                "Depth: NAS with model {} runs at most {} FPS, but camera {} or one of its outputs runs at {} FPS. Set the camera and output "
+                                "FPS to at most {} or pick a faster model.",
+                                deviceModelZooName(nasModel),
+                                maxFps,
+                                toString(camera->getBoardSocket()),
+                                cameraFps,
+                                maxFps);
+                }
+                if(inputs.targetFps > maxFps) {
+                    pimpl->logger->warn(
+                        "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
+                    wiredFps = maxFps;
+                }
             }
             auto size = inputs.resolution;
             if(size) {
@@ -993,6 +1010,8 @@ void Depth::buildInternal() {
                                         NAS_STEREO_WIDTH_ALIGNMENT);
                 }
             }
+            nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);
+            add(nasBackend_);
             const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, size, wiredFps);
             nasBackend_->build(*stereo.left, *stereo.right, nasModel, DEFAULT_NAS_RECTIFY);
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
