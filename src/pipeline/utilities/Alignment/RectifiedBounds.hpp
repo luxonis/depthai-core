@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace dai {
@@ -68,7 +70,7 @@ inline void undistortToNormalized(const std::vector<cv::Point2d>& pixels,
     cv::undistortPoints(distorted, normalized, cv::Matx33d::eye(), distortion, cv::noArray(), cv::noArray(), criteria);
 }
 
-inline cv::Rect turnedSourceFootprint(cv::Size size, const cv::Mat& sourceK, const cv::Matx33d& rectifiedK) {  // The source rectangle if the corners do not fit
+inline cv::Rect turnedSourceFootprint(cv::Size size, const cv::Mat& sourceK, const cv::Matx33d& rectifiedK) {  // Throws when it is larger than the canvas limit
     cv::Matx33d k;
     sourceK.convertTo(k, CV_64F);
     const std::vector<cv::Point2d> corners{{0.0, 0.0}, {double(size.width), 0.0}, {0.0, double(size.height)}, {double(size.width), double(size.height)}};
@@ -76,12 +78,15 @@ inline cv::Rect turnedSourceFootprint(cv::Size size, const cv::Mat& sourceK, con
     cv::perspectiveTransform(corners, projected, cv::Mat(rectifiedK * k.inv()));
     std::vector<cv::Point2f> points;
     for(const auto& point : projected) {
-        if(!(std::abs(point.x) < MAX_RECTIFIED_DIMENSION && std::abs(point.y) < MAX_RECTIFIED_DIMENSION)) return {0, 0, size.width, size.height};
-        points.emplace_back(point);
+        if(std::abs(point.x) < MAX_RECTIFIED_DIMENSION && std::abs(point.y) < MAX_RECTIFIED_DIMENSION) points.emplace_back(point);
     }
-    const cv::Rect footprint = cv::boundingRect(points);
-    return isRectifiedSizeSupported(footprint.width + footprint.width % 2, footprint.height + footprint.height % 2) ? footprint
-                                                                                                                    : cv::Rect(0, 0, size.width, size.height);
+    const cv::Rect footprint = points.size() == corners.size() ? cv::boundingRect(points) : cv::Rect();
+    if(!isRectifiedSizeSupported(footprint.width + footprint.width % 2, footprint.height + footprint.height % 2)) {
+        throw std::runtime_error("Alignment: the " + std::to_string(size.width) + "x" + std::to_string(size.height)
+                                 + " input needs a rectified canvas larger than the limit (" + std::to_string(MAX_RECTIFIED_DIMENSION) + " pixels per side, "
+                                 + std::to_string(MAX_RECTIFIED_PIXELS) + " pixels in total). Use a smaller input image.");
+    }
+    return footprint;
 }
 
 inline cv::Rect rectifiedBounds(cv::Size sourceSize,  // Falls back to the source image when the geometry gives no usable bounds (logged at debug)
