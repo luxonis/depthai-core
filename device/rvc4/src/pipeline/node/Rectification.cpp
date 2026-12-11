@@ -79,26 +79,7 @@ void Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputInde
         this->height = height;
     }
     if(!meshesLoaded[inputIndex]) {
-        auto sample = [](const cv::Mat& map, uint32_t x, uint32_t y) {
-            const auto x0 = x == 0 ? 0 : x - 1;
-            const auto y0 = y == 0 ? 0 : y - 1;
-            const float tx = x == 0 ? -0.5f : 0.5f;
-            const float ty = y == 0 ? -0.5f : 0.5f;
-            const float top = (1 - tx) * map.at<float>(y0, x0) + tx * map.at<float>(y0, x0 + 1);
-            const float bottom = (1 - tx) * map.at<float>(y0 + 1, x0) + tx * map.at<float>(y0 + 1, x0 + 1);
-            return (1 - ty) * top + ty * bottom + 0.5f;
-        };
-        std::vector<double> gridX, gridY;
-        const auto meshSize = static_cast<size_t>(width / step + 1) * (height / step + 1);
-        gridX.reserve(meshSize);
-        gridY.reserve(meshSize);
-        for(uint32_t y = 0; y <= height; y += step) {
-            for(uint32_t x = 0; x <= width; x += step) {
-                gridX.push_back(sample(mapX, x, y));
-                gridY.push_back(sample(mapY, x, y));
-            }
-        }
-        warp->SetWarpMesh(gridX, gridY, inputIndex);
+        warp->SetWarpMeshFromMaps(mapX, mapY, width, height, step, 0.5f, inputIndex);  // The maps are at pixel centers, the mesh at pixel corners
         meshesLoaded[inputIndex] = true;
     }
 }

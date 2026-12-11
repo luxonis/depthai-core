@@ -34,6 +34,15 @@ class WarpDispatcher {
 
     void SetWarpMesh(std::vector<double>& rawGridX, std::vector<double>& rawGridY, size_t inputIndex = 0);
     void SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex = 0);
+    /**
+     * Set the mesh from dense remap maps (CV_32FC1): the source x and y of each output pixel center.
+     * The mesh has a point every `step` pixels, from 0 to width and from 0 to height inclusive.
+     * @param phase Distance in pixels from the pixel center to the place that a mesh point stands for.
+     *              0.5: the mesh points are pixel corners, so the maps are read half a pixel before each point and the
+     *              source coordinate moves by half a pixel too. 0: the mesh points are pixel centers.
+     * The maps are interpolated linearly, and extrapolated past their first and last samples.
+     */
+    void SetWarpMeshFromMaps(const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float phase, size_t inputIndex = 0);
     static void ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY);
 
    private:
