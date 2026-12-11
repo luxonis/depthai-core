@@ -20,7 +20,7 @@ namespace dai {
  * Use dai::utility::correctPointsBspline to evaluate it.
  */
 struct BsplineCorrection {
-    /// Control point grid size
+    /// Control point grid size, 4 to 128 in each direction
     int nx = 0, ny = 0;
     /// xMin, yMin, xMax, yMax of the area the correction covers, in normalized image coordinates
     std::array<double, 4> gridBounds{};

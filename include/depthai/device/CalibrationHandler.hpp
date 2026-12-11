@@ -44,7 +44,7 @@ class CalibrationHandler {
      * eeprom json file created from calibration procedure.
      *
      * @param eepromDataPath takes the full path to the json file containing the calibration and device info.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid B-spline corrections.
      */
     explicit CalibrationHandler(std::filesystem::path eepromDataPath, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -54,7 +54,7 @@ class CalibrationHandler {
      *
      * @param calibrationDataPath Full Path to the .calib binary file from the gen1 calibration. (Supports only Version 5)
      * @param boardConfigPath Full Path to the board config json file containing device information.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid B-spline corrections.
      */
     CalibrationHandler(std::filesystem::path calibrationDataPath,
                        std::filesystem::path boardConfigPath,
@@ -64,7 +64,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from EepromData object.
      *
      * @param eepromData EepromData data structure containing the calibration data.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid B-spline corrections.
      */
     explicit CalibrationHandler(const EepromData& eepromData, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -72,7 +72,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from JSON EepromData.
      *
      * @param eepromDataJson EepromData as JSON
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid B-spline corrections.
      */
     static CalibrationHandler fromJson(const nlohmann::json& eepromDataJson, std::optional<bool> validateCalibration = std::nullopt);
 

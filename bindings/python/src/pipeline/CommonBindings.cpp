@@ -723,7 +723,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     utility.def("correctPointsBspline",
                 &dai::utility::correctPointsBspline,
                 py::arg("pixels"),
-                py::arg("intrinsics"),
+                py::arg("intrinsicMatrix"),
                 py::arg("correction"),
                 DOC(dai, utility, correctPointsBspline));
     eepromData.def(py::init<>())
