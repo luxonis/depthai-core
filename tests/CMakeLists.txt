@@ -642,6 +642,12 @@ dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
 
+# Host library log callback test
+dai_add_test(log_callback_test src/onhost_tests/utility/log_callback_test.cpp)
+dai_set_test_labels(log_callback_test onhost ci)
+dai_add_test(log_callback_exit_test src/onhost_tests/utility/log_callback_exit_test.cpp)
+dai_set_test_labels(log_callback_exit_test onhost ci)
+
 # XLINK_LEVEL parsing test: it reads XLink's log level, which a shared libdepthai-core exports only when it keeps
 # the symbols of its static libraries (not on Windows, not with DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
 if(NOT (BUILD_SHARED_LIBS AND (WIN32 OR DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)))
@@ -884,6 +890,7 @@ dai_set_test_labels(gpu_stereo_device_test ondevice rvc4 ci)
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(dynamic_calibration_test src/ondevice_tests/dynamic_calibration_test.cpp)
     dai_set_test_labels(dynamic_calibration_test ondevice rvc2_all rvc4 ci)
+    set_tests_properties(dynamic_calibration_test PROPERTIES FAIL_REGULAR_EXPRESSION "could not read the device name")
     target_compile_definitions(
         dynamic_calibration_test
         PRIVATE RECORDING_PATH="${dynamic_calibration_test_data}"
@@ -1134,6 +1141,9 @@ dai_set_test_labels(neural_network_nnarchive_behavior_test ondevice rvc4 ci)
 dai_add_test(neural_network_udo_test src/ondevice_tests/pipeline/node/neural_network_udo_test.cpp)
 target_link_libraries(neural_network_udo_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_udo_test ondevice rvc4 rvc4ffc ci)
+
+dai_add_test(neural_network_strided_input_test src/ondevice_tests/pipeline/node/neural_network_strided_input_test.cpp)
+dai_set_test_labels(neural_network_strided_input_test ondevice rvc4 ci)
 
 # NeuralNetwork node test
 if(DEPTHAI_FETCH_ARTIFACTS)

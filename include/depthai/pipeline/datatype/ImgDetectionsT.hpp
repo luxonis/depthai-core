@@ -81,14 +81,15 @@ class ImgDetectionsT : public Buffer {
     std::optional<cv::Mat> getCvSegmentationMask(cv::MatAllocator* allocator = nullptr);
 
     /**
-     * Returns a binary mask where pixels belonging to the instance index are set to 1, others to 0. If mask data is not set, returns std::nullopt.
+     * Returns a binary mask where pixels belonging to the instance index are set to 0, others to 255. If mask data is not set, returns std::nullopt.
      * @param index Instance index
      * @param allocator Allows callers to supply a custom cv::MatAllocator for zero-copy/custom memory management; nullptr uses OpenCV’s default.
      */
     std::optional<cv::Mat> getCvSegmentationMaskByIndex(uint8_t index, cv::MatAllocator* allocator = nullptr);
 
     /**
-     * Retrieves data by the semantic class. If no mask data is not set, returns std::nullopt.
+     * Returns a binary mask where pixels belonging to detections of the semantic class are set to 0, others to 255. If mask data is not set, returns
+     * std::nullopt.
      * @param semanticClass Semantic class index
      * @param allocator Allows callers to supply a custom cv::MatAllocator for zero-copy/custom memory management; nullptr uses OpenCV’s default.
      */

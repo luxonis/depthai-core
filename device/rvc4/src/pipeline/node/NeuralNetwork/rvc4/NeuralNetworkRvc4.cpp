@@ -4,12 +4,15 @@
 #include "../NeuralNetwork.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <magic_enum/magic_enum.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -18,6 +21,7 @@
 #include <thread>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 #include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"
@@ -38,6 +42,7 @@
 
 namespace {
 
+std::atomic<bool> ignoredStrideWarned{false};
 
 constexpr const size_t SEED_LEN = 64;
 
@@ -350,6 +355,7 @@ void NeuralNetwork::buildStage1() {
     if(properties.deviceModel.has_value()) {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
+        logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
         auto decoded = xor_file_with_seed(selectedModelPath);
 
         setModelData(decoded);
@@ -566,6 +572,42 @@ static size_t calcSizeFromDims(const zdl::DlSystem::Dimension* dims, size_t rank
     return size;
 }
 
+static std::optional<dai::span<uint8_t>> getPackedRows(
+    ImgFrame& frame, size_t rowBytes, size_t height, std::vector<uint8_t>& packedBuffer, spdlog::logger& logger) {
+    const auto data = frame.getData();
+    const size_t stride = frame.getStride();
+    const size_t offset = frame.fb.p1Offset;
+
+    const bool alreadyPacked = stride == rowBytes && offset == 0;
+    if(alreadyPacked) {
+        return data;
+    }
+
+    const bool paddedRowsFitInData = stride >= rowBytes && offset + stride * (height - 1) + rowBytes <= data.size();
+    if(paddedRowsFitInData) {
+        packedBuffer.resize(rowBytes * height);
+        for(size_t row = 0; row < height; row++) {
+            std::memcpy(packedBuffer.data() + row * rowBytes, data.data() + offset + row * stride, rowBytes);
+        }
+        return dai::span<uint8_t>(packedBuffer);
+    }
+
+    const bool dataHoldsPackedRows = data.size() >= rowBytes * height;
+    if(dataHoldsPackedRows) {
+        if(!ignoredStrideWarned.exchange(true)) {
+            logger.warn("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes. Ignoring them and reading packed rows of {} bytes.",
+                        stride,
+                        offset,
+                        data.size(),
+                        rowBytes);
+        }
+        return data;
+    }
+
+    logger.error("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes (row {} bytes).", stride, offset, data.size(), rowBytes);
+    return std::nullopt;
+}
+
 std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std::shared_ptr<ImgFrame>& input,
                                                                       std::vector<uint8_t>& conversionBuffer,
                                                                       const DlSystem::IBufferAttributes& bufferAtributes) {
@@ -596,6 +638,16 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
 
     auto elementType = snpeType->getElementType();
     using ElementType = DlSystem::UserBufferEncoding::ElementType_t;
+
+    std::vector<uint8_t> packedRowsToConvert;
+    auto& packedBuffer = elementType == ElementType::TF8 ? conversionBuffer : packedRowsToConvert;
+    const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(input->getBytesPerPixel());
+    const auto packedRows = getPackedRows(*input, rowBytes, height, packedBuffer, *logger);
+    if(!packedRows) {
+        return std::nullopt;
+    }
+    const auto dataSpan = *packedRows;
+
     switch(elementType) {
         case ElementType::TF8: {
             auto userBufferEncodingTf8 = dynamic_cast<const DlSystem::UserBufferEncodingTf8*>(snpeType);
@@ -611,7 +663,7 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->warn("Custom TF8 encoding is not yet supported. DAI expects stepExactly0 to be 0 and quantizedStepSize to be 1.");
                 logger->warn("stepExactly0: {}, quantizedStepSize: {}", stepExactly0, quantizedStepSize);
             }
-            return input->getData();
+            return dataSpan;
         }
         case ElementType::TF16: {
             auto userBufferEncodingTf16 = dynamic_cast<const DlSystem::UserBufferEncodingTfN*>(snpeType);
@@ -633,7 +685,6 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->warn("stepExactly0: {}, quantizedStepSize: {}", stepExactly0, quantizedStepSize);
             }
 
-            const auto dataSpan = input->getData();
             const auto tBeforeConversion = std::chrono::steady_clock::now();
             conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
             auto* const conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());  // SNPE takes native-endian TF16 words
@@ -656,11 +707,10 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->error("Only 1 byte per (sub)pixel is supported as the NN input");
                 return std::nullopt;
             }
-            auto dataSpan = input->getData();
             auto tBeforeConversion = std::chrono::steady_clock::now();
             conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
             auto conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());
-            auto numPixels = input->getData().size();
+            auto numPixels = dataSpan.size();
             for(size_t i = 0; i < numPixels; i++) {
                 conversionPtr[i] = fp16_ieee_from_fp32_value(static_cast<float>(dataSpan[i]));
             }
@@ -675,11 +725,10 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->error("Only 1 byte per (sub)pixel is supported as NN input");
                 return std::nullopt;
             }
-            auto dataSpan = input->getData();
             auto tBeforeConversion = std::chrono::steady_clock::now();
             conversionBuffer.resize(dataSpan.size() * sizeof(float));
             auto conversionPtr = reinterpret_cast<float*>(conversionBuffer.data());
-            auto numPixels = input->getData().size();
+            auto numPixels = dataSpan.size();
             for(size_t i = 0; i < numPixels; i++) {
                 conversionPtr[i] = static_cast<float>(dataSpan[i]);
             }
