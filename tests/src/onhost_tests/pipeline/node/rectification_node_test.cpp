@@ -138,21 +138,27 @@ TEST_CASE("Rectification alpha one retains wide-lens corners after inverse disto
     }
 }
 
-TEST_CASE("Undistortion alpha bounds retain finite rays when inverse distortion diverges", "[Rectification]") {
+TEST_CASE("Rectification alpha gives a usable camera matrix when inverse distortion diverges", "[Rectification]") {
     const std::array<std::array<float, 3>, 3> camera = {{{282.95117f, 0, 320.87778f}, {0, 282.93619f, 207.48785f}, {0, 0, 1}}};
     const std::vector<float> distortion = {
         3.735673f, 0.8699237f, -0.00016751155f, -0.00013669895f, 0.00042511197f, 4.0971594f, 1.9734901f, 0.07592426f, 0, 0, 0, 0, 0.007924243f, -0.0017036654f};
     const double angle = 8 * std::acos(-1.) / 180;
     const std::array<std::array<float, 3>, 3> rotation = {
         {{float(std::cos(angle)), 0, float(std::sin(angle))}, {0, 1, 0}, {float(-std::sin(angle)), 0, float(std::cos(angle))}}};
-    const auto bounds = dai::impl::rectificationImageBounds(camera, distortion, rotation, 640, 400);
-    for(const auto coordinate : bounds.outer) {
-        REQUIRE(std::isfinite(coordinate));
-        REQUIRE(std::abs(coordinate) < 20);
-    }
-    const auto matrix = dai::impl::rectificationAlphaProjection(bounds, 640, 400, 1);
-    REQUIRE(matrix[0][0] > 1);
-    REQUIRE(matrix[1][1] > 1);
+    const std::array<std::array<float, 3>, 3> identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    const float alpha = GENERATE(0.f, 0.5f, 1.f);
+    CAPTURE(alpha);
+    const auto matrix = dai::impl::rectificationAlphaCameraMatrix(camera, distortion, rotation, 640, 400, camera, distortion, identity, 640, 400, alpha);
+    for(const auto& row : matrix)
+        for(const auto value : row) REQUIRE(std::isfinite(value));
+    CAPTURE(matrix[0][0], matrix[1][1], matrix[0][2], matrix[1][2]);
+    REQUIRE(matrix[0][0] > 0);
+    REQUIRE(matrix[1][1] > 0);
+    REQUIRE(matrix[0][2] >= 0);
+    REQUIRE(matrix[0][2] <= 639);
+    REQUIRE(matrix[1][2] >= 0);
+    REQUIRE(matrix[1][2] <= 399);
+    REQUIRE(matrix[2] == std::array<float, 3>{0, 0, 1});
 }
 
 TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[Rectification]") {
