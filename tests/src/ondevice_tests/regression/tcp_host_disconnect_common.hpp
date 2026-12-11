@@ -71,4 +71,33 @@ inline int runOwnerUntilAbruptExit(const std::string& deviceName) {
     return status;
 }
 
+// The device right after an abrupt owner exit, for a case that must start while the device still answers in
+// `stateAfterExit` (booted for under a second on RVC2, the old gate session for a few seconds on RVC4).
+struct AbruptExit {
+    dai::DeviceInfo device;
+    Clock::time_point exited;
+    XLinkDeviceState_t state = X_LINK_ANY_STATE;  // What the device answered right after the exit
+};
+
+// Runs the owner child until its abrupt exit and samples the device at once. A sample that misses `stateAfterExit`
+// means this process was stalled past the window, not that the device misbehaved: the setup is repeated, up to
+// `attempts` times. The caller still asserts the state, so an accepted attempt proves the window was hit.
+inline AbruptExit runOwnerUntilAbruptExitIn(XLinkPlatform_t platform, XLinkDeviceState_t stateAfterExit, int attempts = 3) {
+    AbruptExit result;
+    for(int attempt = 1; attempt <= attempts; attempt++) {
+        const auto selected = waitForIdleTcpDevice(platform);
+        REQUIRE(selected.has_value());
+        const int status = runOwnerUntilAbruptExit(selected->name);
+        if(status == -1) FAIL("Device owner did not exit within 60 seconds");
+        REQUIRE(status == 0);
+        result.exited = Clock::now();
+        result.state = discoverState(selected->name);
+        result.device = *selected;
+        if(result.state == stateAfterExit) break;
+        WARN("Attempt " << attempt << ": the device answered as " << XLinkDeviceStateToStr(result.state) << " right after the owner exit, not "
+                        << XLinkDeviceStateToStr(stateAfterExit) << ": this process was stalled past the window, repeating the setup");
+    }
+    return result;
+}
+
 }  // namespace dai::test

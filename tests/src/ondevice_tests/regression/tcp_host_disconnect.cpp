@@ -7,8 +7,8 @@
 #include "tcp_host_disconnect_common.hpp"
 
 using dai::test::Clock;
-using dai::test::discoverState;
 using dai::test::runOwnerUntilAbruptExit;
+using dai::test::runOwnerUntilAbruptExitIn;
 using dai::test::waitForIdleTcpDevice;
 
 TEST_CASE("RVC2 TCP device recovers after abrupt host exit") {
@@ -55,23 +55,16 @@ TEST_CASE("RVC2 TCP device opens by name right after abrupt host exit") {
     // reached the bootloader's XLink port mid-reboot and failed after about 50 s with "Device already closed or
     // disconnected". The wait is the default search time plus the boot timeout (10 s + 15 s; ctest sets
     // DEPTHAI_SEARCH_TIMEOUT to the default for this test), so it needs no configuration.
-    // The case proves the wait only when the discovery lands in the booted window, which lasts under a second: the
-    // sample below makes a miss a failure instead of a pass. A discovery of a device that answers returns at once.
-    const auto selected = waitForIdleTcpDevice(X_LINK_MYRIAD_X);
-    REQUIRE(selected.has_value());
-    const auto id = selected->getDeviceId();
-    CAPTURE(id);
+    // The case proves the wait only when the discovery lands in the booted window, which lasts under a second: a
+    // sample right after the exit must see it, else the setup is repeated and a last miss fails the case instead of
+    // passing it. A discovery of a device that answers returns at once.
+    const auto owner = runOwnerUntilAbruptExitIn(X_LINK_MYRIAD_X, X_LINK_BOOTED);
+    const auto id = owner.device.getDeviceId();
+    CAPTURE(id, XLinkDeviceStateToStr(owner.state));
+    REQUIRE(owner.state == X_LINK_BOOTED);  // Still held by the dead host: the reopen starts in the window
 
-    const int status = runOwnerUntilAbruptExit(selected->name);
-    if(status == -1) FAIL("Device owner did not exit within 60 seconds");
-    REQUIRE(status == 0);
-
-    const auto exited = Clock::now();
-    const auto stateAfterExit = discoverState(selected->name);
-    CAPTURE(XLinkDeviceStateToStr(stateAfterExit));
-    REQUIRE(stateAfterExit == X_LINK_BOOTED);  // Still held by the dead host: the reopen starts in the window
-    dai::Device reopened{dai::DeviceInfo(selected->name)};
-    const auto seconds = std::chrono::duration<double>(Clock::now() - exited).count();
+    dai::Device reopened{dai::DeviceInfo(owner.device.name)};
+    const auto seconds = std::chrono::duration<double>(Clock::now() - owner.exited).count();
     CAPTURE(seconds);
     REQUIRE(reopened.getDeviceInfo().getDeviceId() == id);
     REQUIRE(seconds < 40.0);  // Found within 25 s, then the firmware boots
