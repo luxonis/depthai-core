@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "beta/node/MultiDeviceCalibrationUtils.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -62,6 +63,15 @@ struct KnownDistance {
     float meters = 0.0f;
 };
 
+struct ApproximateDistance {
+    float meters = 0.0f;
+    float toleranceMeters = 0.0f;
+};
+
+std::pair<std::string, std::string> devicePair(const std::string& a, const std::string& b) {
+    return a < b ? std::pair{a, b} : std::pair{b, a};
+}
+
 struct StereoPair {
     std::string deviceId;
     CameraBoardSocket leftSocket = CameraBoardSocket::AUTO;
@@ -100,9 +110,12 @@ class MultiDeviceCalibration::Impl {
     std::vector<MultiDeviceExtrinsics> initialGuesses;
     std::vector<detail::PairwiseDeviceTransform> originGuesses;  // initialGuesses as local-origin-to-local-origin transforms, for the current cycle
     std::vector<StereoPair> stereoPairs;
+    Method method = Method::FEATURE_GRAPH;
+    std::map<std::pair<std::string, std::string>, ApproximateDistance> approximateDistances;  // keyed by devicePair
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     std::unique_ptr<dcl::DynamicCalibration> dcl;
+    std::map<std::string, cv::Mat> imageSums;  // STEREO_REGISTRATION: per input, the sum of the collected frames
     std::map<std::string, std::shared_ptr<dcl::Device>> dclDevices;
     std::size_t collectedGroups = 0;
     bool dclInitialized = false;
@@ -118,6 +131,7 @@ class MultiDeviceCalibration::Impl {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
         dcl.reset();
         dclDevices.clear();
+        imageSums.clear();
         collectedGroups = 0;
         dclInitialized = false;
         for(auto& camera : cameras) {
@@ -271,6 +285,34 @@ void MultiDeviceCalibration::setStereoPair(std::string deviceId, CameraBoardSock
     }
 }
 
+void MultiDeviceCalibration::setMethod(Method method) {
+    std::lock_guard<std::mutex> lock(pimpl->mutex);
+    pimpl->requireIdle("method");
+    pimpl->method = method;
+}
+
+MultiDeviceCalibration::Method MultiDeviceCalibration::getMethod() const {
+    std::lock_guard<std::mutex> lock(pimpl->mutex);
+    return pimpl->method;
+}
+
+void MultiDeviceCalibration::setApproximateDistance(std::string deviceIdA, std::string deviceIdB, float distance, float tolerance, LengthUnit unit) {
+    DAI_CHECK_V(!deviceIdA.empty() && !deviceIdB.empty(), "MultiDeviceCalibration approximate-distance device IDs must not be empty");
+    DAI_CHECK_V(deviceIdA != deviceIdB, "MultiDeviceCalibration approximate distance must connect different devices");
+    DAI_CHECK_V(unit != LengthUnit::CUSTOM, "MultiDeviceCalibration approximate distance uses unsupported CUSTOM length units");
+    const auto scale = getDistanceUnitScale(LengthUnit::METER, unit);
+    const float meters = distance * scale;
+    const float toleranceMeters = tolerance * scale;
+    DAI_CHECK_V(std::isfinite(meters) && meters > 0.0f, "MultiDeviceCalibration approximate distance must be finite and positive, got {}", distance);
+    DAI_CHECK_V(std::isfinite(toleranceMeters) && toleranceMeters > 0.0f,
+                "MultiDeviceCalibration approximate-distance tolerance must be finite and positive, got {}",
+                tolerance);
+
+    std::lock_guard<std::mutex> lock(pimpl->mutex);
+    pimpl->requireIdle("approximate distance");
+    pimpl->approximateDistances[devicePair(deviceIdA, deviceIdB)] = {meters, toleranceMeters};
+}
+
 void MultiDeviceCalibration::setDeviceCalibration(std::string deviceId, const CalibrationHandler& calibration) {
     DAI_CHECK_V(!deviceId.empty(), "MultiDeviceCalibration device calibration needs a non-empty device ID");
     std::lock_guard<std::mutex> lock(pimpl->mutex);
@@ -390,6 +432,23 @@ bool MultiDeviceCalibration::initializeCycle(const std::shared_ptr<MessageGroup>
         }
     }
 
+    auto& logger = ThreadedNode::pimpl->logger;
+    if(pimpl->method == Method::STEREO_REGISTRATION) {
+        for(const auto& deviceId : deviceIds) {
+            const auto pair =
+                std::find_if(pimpl->stereoPairs.begin(), pimpl->stereoPairs.end(), [&](const StereoPair& stereo) { return stereo.deviceId == deviceId; });
+            if(pair == pimpl->stereoPairs.end()) {
+                error = "STEREO_REGISTRATION needs setStereoPair for device " + deviceId;
+                return false;
+            }
+        }
+        if(!pimpl->knownDistances.empty() || !pimpl->initialGuesses.empty()) {
+            logger->warn("MultiDeviceCalibration STEREO_REGISTRATION ignores known distances and initial guesses");
+        }
+    } else if(!pimpl->approximateDistances.empty()) {
+        logger->warn("MultiDeviceCalibration FEATURE_GRAPH ignores approximate distances; they apply to STEREO_REGISTRATION");
+    }
+
     for(auto& camera : pimpl->cameras) {
         const auto frame = firstGroup->get<ImgFrame>(camera.inputName);
         if(!frame) {
@@ -448,10 +507,20 @@ bool MultiDeviceCalibration::loadCompleteGroup(const std::shared_ptr<MessageGrou
             timestamp = static_cast<dcl::timestamp_t>(frame->getTimestamp().time_since_epoch().count());
             timestampInitialized = true;
         }
-        images.emplace_back(camera.sensor, dai::node::DclUtils::cvMatToImageData(image));
+        if(pimpl->method == Method::STEREO_REGISTRATION) {  // registration uses the mean image, not DCL's sample store
+            if(image.depth() != CV_8U) {
+                error = "STEREO_REGISTRATION needs 8-bit frames on " + camera.inputName;
+                return false;
+            }
+            auto& sum = pimpl->imageSums[camera.inputName];
+            if(sum.empty()) sum = cv::Mat::zeros(image.size(), CV_MAKETYPE(CV_32F, image.channels()));
+            cv::accumulate(image, sum);
+        } else {
+            images.emplace_back(camera.sensor, dai::node::DclUtils::cvMatToImageData(image));
+        }
     }
 
-    const auto loaded = pimpl->dcl->loadImages(images, timestamp);
+    const auto loaded = images.empty() ? dcl::Result<void>::ok() : pimpl->dcl->loadImages(images, timestamp);
     if(!loaded.passed()) {
         error = loaded.errorMessage();
         return false;
@@ -526,6 +595,10 @@ void MultiDeviceCalibration::estimateAndEmit() {
         calibrationOutput.send(std::move(result));
         return;
     }
+    if(pimpl->method == Method::STEREO_REGISTRATION) {
+        estimateStereoAndEmit();
+        return;
+    }
     const auto& [referenceDeviceId, referenceDevice] = *pimpl->dclDevices.begin();
 
     dcl::MultiDeviceCalibrationRequest request;
@@ -594,6 +667,99 @@ void MultiDeviceCalibration::estimateAndEmit() {
     } else {
         result->info = "DynamicCalibration returned an incomplete device pose set";
     }
+    calibrationOutput.send(std::move(result));
+}
+
+void MultiDeviceCalibration::estimateStereoAndEmit() {
+    auto result = std::make_shared<MultiDeviceCalibrationResult>();
+    std::map<Endpoint, const Impl::Camera*> cameraAt;
+    std::map<std::string, CameraBoardSocket> deviceOrigins;
+    for(const auto& camera : pimpl->cameras) {
+        cameraAt.emplace(Endpoint{camera.deviceId, camera.socket}, &camera);
+        deviceOrigins.emplace(camera.deviceId, camera.localOrigin);
+    }
+    const auto meanImage = [&](const Impl::Camera& camera) {
+        cv::Mat mean;
+        pimpl->imageSums.at(camera.inputName).convertTo(mean, CV_8U, 1.0 / static_cast<double>(pimpl->collectedGroups));
+        return dai::node::DclUtils::cvMatToImageData(mean);
+    };
+    std::map<std::string, dcl::StereoDeviceView> views;
+    for(const auto& stereo : pimpl->stereoPairs) {
+        const auto& left = *cameraAt.at({stereo.deviceId, stereo.leftSocket});  // validated in initializeCycle
+        const auto& right = *cameraAt.at({stereo.deviceId, stereo.rightSocket});
+        views[stereo.deviceId] = dcl::StereoDeviceView{left.sensor, right.sensor, meanImage(left), meanImage(right)};
+    }
+
+    // Register each device to the reference, or else to a device already registered (a chain of overlaps).
+    const std::string referenceDeviceId = pimpl->dclDevices.begin()->first;
+    std::map<std::string, MultiDeviceTransform> referenceToDevice{{referenceDeviceId, detail::identityTransform()}};
+    std::map<std::string, std::string> failures;
+    std::set<std::pair<std::string, std::string>> tried;
+    double lowestAgreement = 1.0;
+    // A chained pose must also fit the approximate distances to every registered device, not only to its anchor.
+    const auto fitsDistances = [&](const std::string& deviceId, const MultiDeviceTransform& referenceToNew) {
+        for(const auto& [otherId, referenceToOther] : referenceToDevice) {
+            const auto hint = pimpl->approximateDistances.find(devicePair(deviceId, otherId));
+            if(hint == pimpl->approximateDistances.end()) continue;
+            const auto otherToNew = detail::composeRigidTransforms(referenceToNew, detail::inverseRigidTransform(referenceToOther));
+            const float distance = std::hypot(otherToNew[0][3], otherToNew[1][3], otherToNew[2][3]);
+            if(std::abs(distance - hint->second.meters) > hint->second.toleranceMeters) return false;
+        }
+        return true;
+    };
+    for(bool progress = true; progress && referenceToDevice.size() < pimpl->dclDevices.size();) {
+        progress = false;
+        for(const auto& entry : pimpl->dclDevices) {
+            const auto& deviceId = entry.first;
+            if(referenceToDevice.count(deviceId) != 0) continue;
+            for(const auto& [anchorId, referenceToAnchor] : referenceToDevice) {
+                if(!tried.emplace(anchorId, deviceId).second) continue;
+                dcl::StereoDeviceRegistrationRequest request;
+                request.reference = views.at(anchorId);
+                request.device = views.at(deviceId);
+                const auto hint = pimpl->approximateDistances.find(devicePair(anchorId, deviceId));
+                if(hint != pimpl->approximateDistances.end()) {
+                    request.approximateDistanceMeters = hint->second.meters;
+                    request.distanceToleranceMeters = hint->second.toleranceMeters;
+                }
+                auto registered = pimpl->dcl->registerStereoDevices(request);
+                if(!registered.passed()) {
+                    failures[deviceId] += " " + anchorId + ": " + registered.errorMessage() + ";";
+                    continue;
+                }
+                const auto referenceToNew = detail::composeRigidTransforms(transformFromDclPose(registered.value.pose), referenceToAnchor);
+                if(!fitsDistances(deviceId, referenceToNew)) {
+                    failures[deviceId] += " " + anchorId + ": pose does not fit an approximate distance;";
+                    continue;
+                }
+                referenceToDevice[deviceId] = referenceToNew;
+                lowestAgreement = std::min(lowestAgreement, static_cast<double>(registered.value.appearanceAgreement));
+                progress = true;
+                break;
+            }
+        }
+    }
+    if(referenceToDevice.size() != pimpl->dclDevices.size()) {
+        result->info = "DynamicCalibration found no verified pose for";
+        for(const auto& entry : pimpl->dclDevices) {
+            if(referenceToDevice.count(entry.first) == 0) result->info += " " + entry.first + " (against" + failures[entry.first] + ")";
+        }
+        calibrationOutput.send(std::move(result));
+        return;
+    }
+
+    std::vector<MultiDeviceExtrinsics> graph;
+    for(const auto& [deviceId, transform] : referenceToDevice) {
+        if(deviceId == referenceDeviceId) continue;
+        MultiDeviceExtrinsics edge;
+        edge.fromDeviceId = deviceId;
+        edge.fromSocket = deviceOrigins.at(deviceId);
+        edge.extrinsics = makeLocalOriginEdge(detail::inverseRigidTransform(transform), referenceDeviceId, deviceOrigins.at(referenceDeviceId));
+        graph.push_back(std::move(edge));
+    }
+    result->dataConfidence = std::max(0.0, lowestAgreement);
+    result->graph = MultiDeviceCalibrationHandler(std::move(graph)).getGraph();
+    result->passed = true;
     calibrationOutput.send(std::move(result));
 }
 

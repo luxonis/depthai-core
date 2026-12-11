@@ -29,6 +29,7 @@ Device tokens are the IDs printed by the script, or whatever was passed to -d.
 
 import argparse
 import math
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -124,8 +125,9 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
         else:
             print(f"Using device {deviceId}")
 
-        camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=5)
-        calibration.addCamera(camera.requestFullResolutionOutput(fps=5))
+        # OAK 4 D mono cameras deliver black frames at 5 fps
+        camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=10)
+        calibration.addCamera(camera.requestFullResolutionOutput(fps=10))
 
     def resolve(token: str) -> str:
         if token not in deviceIdByToken:
@@ -168,6 +170,8 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
 
     print("Point all devices at the same textured scene and keep them still.")
     pipeline.start()
+    # Let auto-exposure settle: frames from the first second are too dark to match
+    time.sleep(2)
     controlQueue.send(dai.beta.MultiDeviceCalibrationControl.start())
     print(f"Collecting {calibration.getSampleCount()} synchronized samples...")
     result = resultQueue.get(timedelta(minutes=3))

@@ -59,11 +59,12 @@ python3 multi_device_calibration.py -d 1944301021AF721300 192.168.1.42 -n 20 -o 
 | `-d`, `--devices` | first two available | Device IDs or IPs, at least two |
 | `-n`, `--sample-count` | `10` | Synchronized groups to collect before solving |
 | `-o`, `--output` | `multi_device_calibration.json` | Where to save the calibration |
+| `--stereo-registration` | off | Use the `STEREO_REGISTRATION` method: each device's stereo pair gives metric depth. Use it when the devices look at the scene from very different directions |
 
 The C++ binary accepts the same options:
 
 ```bash
-./multi_device_calibration -d <id_or_ip> <id_or_ip> [-n 20] [-o rig.json]
+./multi_device_calibration -d <id_or_ip> <id_or_ip> [-n 20] [-o rig.json] [--stereo-registration]
 ```
 
 **Example console output:**
@@ -95,13 +96,14 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
         device = pipeline.addDevice(info)
         deviceId = device.getDeviceId()
         for socket in (dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C):
-            camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=5)
-            calibration.addCamera(camera.requestFullResolutionOutput(fps=5))
+            camera = pipeline.create(dai.node.Camera, device).build(socket, sensorFps=10)
+            calibration.addCamera(camera.requestFullResolutionOutput(fps=10))
 
     controlQueue = calibration.inputControl.createInputQueue()
     resultQueue = calibration.calibrationOutput.createOutputQueue()
 
     pipeline.start()
+    time.sleep(2)
     controlQueue.send(dai.beta.MultiDeviceCalibrationControl.start())
     result = resultQueue.get(timedelta(minutes=3))
 
@@ -115,16 +117,19 @@ with dai.Pipeline(createImplicitDevice=False) as pipeline:
 2. `CAM_B` and `CAM_C` of every device are registered (the Python example falls
    back to `CAM_A` on devices without that pair). `addCamera` reads the
    device ID and socket from the `Camera` node that owns the output.
-   Full-resolution frames give the solver the most features; 5 fps keeps the
-   host load low.
+   Full-resolution frames give the solver the most features; 10 fps keeps the
+   host load low. Do not go lower: OAK 4 D mono cameras deliver black frames
+   at 5 fps.
 3. Two cameras on at least one device give the solver a factory-calibrated
    baseline, which fixes the metric scale. No `setStereoPair` call is needed for
    that.
 4. The sync threshold is generous (5 s) because the devices are not hardware
    synchronized and the scene is static. Tighten it if the scene moves, or use
    FSYNC/PTP as shown in `multi_device_frame_sync.py`.
-5. `start()` begins collection. The first complete group initializes the
-   solver; after `sampleCount` groups the result is emitted.
+5. `start()` begins collection, sent 2 s after the pipeline starts so that
+   auto-exposure has settled: frames from the first second are too dark to
+   match. The first complete group initializes the solver; after
+   `sampleCount` groups the result is emitted.
 
 ---
 

@@ -27,6 +27,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -173,7 +174,8 @@ int main(int argc, char** argv) {
     }
 
     const auto socket = parsed->socket;
-    constexpr float fps = 5.0f;
+    // OAK 4 D mono cameras deliver black frames at 5 fps
+    constexpr float fps = 10.0f;
 
     dai::Pipeline pipeline(false);
     auto calibration = pipeline.create<dai::beta::node::MultiDeviceCalibration>();
@@ -245,6 +247,8 @@ int main(int argc, char** argv) {
 
     std::cout << "Point all devices at the same textured scene and keep them still." << std::endl;
     pipeline.start();
+    // Let auto-exposure settle: frames from the first second are too dark to match
+    std::this_thread::sleep_for(std::chrono::seconds(2));
     controlQueue->send(dai::beta::MultiDeviceCalibrationControl::start());
     std::cout << "Collecting " << calibration->getSampleCount() << " synchronized samples..." << std::endl;
 

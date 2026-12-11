@@ -16,6 +16,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -26,12 +27,14 @@ struct ParsedArgs {
     std::vector<std::string> deviceArgs;
     std::size_t sampleCount = 10;
     std::filesystem::path output = "multi_device_calibration.json";
+    bool stereoRegistration = false;
 };
 
 std::optional<ParsedArgs> parseArguments(int argc, char** argv) {
     ParsedArgs parsed;
     auto printUsage = [argv]() {
-        std::cout << "Usage: " << argv[0] << " [-d|--devices <device_1> <device_2> ...] [-n|--sample-count <count>] [-o|--output <path>]" << std::endl;
+        std::cout << "Usage: " << argv[0]
+                  << " [-d|--devices <device_1> <device_2> ...] [-n|--sample-count <count>] [-o|--output <path>] [--stereo-registration]" << std::endl;
     };
     try {
         for(int i = 1; i < argc;) {
@@ -50,6 +53,9 @@ std::optional<ParsedArgs> parseArguments(int argc, char** argv) {
                 if(i + 1 >= argc) throw std::runtime_error("Missing value for " + arg);
                 parsed.output = argv[i + 1];
                 i += 2;
+            } else if(arg == "--stereo-registration") {
+                parsed.stereoRegistration = true;
+                i++;
             } else if(arg == "-h" || arg == "--help") {
                 printUsage();
                 return std::nullopt;
@@ -85,13 +91,18 @@ int main(int argc, char** argv) {
     }
 
     const std::vector<dai::CameraBoardSocket> sockets{dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C};
-    constexpr float fps = 5.0f;
+    // OAK 4 D mono cameras deliver black frames at 5 fps
+    constexpr float fps = 10.0f;
 
     // One pipeline without an implicit device; every device is added explicitly
     dai::Pipeline pipeline(false);
 
     auto calibration = pipeline.create<dai::beta::node::MultiDeviceCalibration>();
     calibration->setSampleCount(parsed->sampleCount);
+    if(parsed->stereoRegistration) {
+        // Each device's stereo pair gives metric depth; suits devices far apart
+        calibration->setMethod(dai::beta::node::MultiDeviceCalibration::Method::STEREO_REGISTRATION);
+    }
     calibration->sync->setSyncThreshold(std::chrono::seconds(5));
 
     for(const auto& info : deviceInfos) {
@@ -105,6 +116,7 @@ int main(int argc, char** argv) {
             auto camera = pipeline.create<dai::node::Camera>(device)->build(socket, std::nullopt, fps);
             calibration->addCamera(*camera->requestFullResolutionOutput(std::nullopt, fps));
         }
+        if(parsed->stereoRegistration) calibration->setStereoPair(deviceId, sockets[0], sockets[1]);
     }
 
     auto controlQueue = calibration->inputControl.createInputQueue();
@@ -112,6 +124,8 @@ int main(int argc, char** argv) {
 
     std::cout << "Point all devices at the same textured scene and keep them still." << std::endl;
     pipeline.start();
+    // Let auto-exposure settle: frames from the first second are too dark to match
+    std::this_thread::sleep_for(std::chrono::seconds(2));
     controlQueue->send(dai::beta::MultiDeviceCalibrationControl::start());
 
     bool hasTimedOut = false;
