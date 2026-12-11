@@ -243,6 +243,8 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
     const int outputHeight = outputWidth * 5 / 8;
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
+    // Without the GPU, the GPU backend uses the hardware warp, which is not bit-exact with the CPU.
+    if(!pipeline.getDefaultDevice()->isGpuStereoSupported()) SKIP("Requires a device OS with the GPU enabled");
     std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
     std::array<std::shared_ptr<dai::MessageQueue>, 6> outputs;
     const std::array<dai::Backend, 3> backends = {dai::Backend::GPU, dai::Backend::CPU, dai::Backend::AUTO};
