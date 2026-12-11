@@ -19,9 +19,8 @@ Rectification::WarpState::~WarpState() {
 
 int Rectification::WarpState::wait() {
     if(!pending) return 0;
-    const auto status = warp->Wait();
-    pending = false;
-    return status;
+    pending = false;  // Before Wait: when it throws, the work has ended and must not be waited for again
+    return warp->Wait();
 }
 
 void Rectification::WarpState::reset() {
