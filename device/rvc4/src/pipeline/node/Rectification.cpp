@@ -125,9 +125,24 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
     } else {
         output->data = AcceleratorMemory::create(dispatcher.getMinOutImgSize());
     }
-    output->setStride(output->getWidth());
+    // EVA writes each output row at a stride of 128 bytes; packRows removes the padding after the warp
+    constexpr uint32_t alignment = 128;
+    const uint32_t stride = (output->getWidth() + alignment - 1) / alignment * alignment;
+    if(output->data->getMaxSize() < static_cast<size_t>(stride) * output->getHeight()) {
+        throw std::runtime_error("Hardware remap: the output buffer is smaller than the padded image");
+    }
+    output->setStride(stride);
     output->fb.p1Offset = output->fb.p2Offset = output->fb.p3Offset = 0;
     return warpInput;
+}
+
+void Rectification::WarpState::packRows(ImgFrame& output) {
+    const size_t width = output.getWidth();
+    const size_t stride = output.getStride();
+    if(stride == width) return;
+    auto* data = output.data->getData().data();
+    for(size_t row = 1; row < output.getHeight(); ++row) std::memmove(data + row * width, data + row * stride, width);
+    output.setStride(width);
 }
 
 void Rectification::WarpState::runAsync(const RemapFrame& frame, const std::shared_ptr<ImgFrame>& input, size_t inputIndex) {
@@ -278,7 +293,9 @@ void Rectification::remapPairHardware(const RemapFrame& left, const RemapFrame& 
         const auto rightInput = warp.prepareBuffers(right, 1);  // Copied while EVA warps the left image
         wait();
         warp.runAsync(right, rightInput, 1);
+        WarpState::packRows(*left.output);  // While EVA warps the right image
         wait();
+        WarpState::packRows(*right.output);
     } catch(...) {
         warp.wait();
         throw;

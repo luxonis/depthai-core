@@ -304,6 +304,10 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
 }
 
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {
+    // EVA pads each output row to 128 bytes: 800 is a width where the padding is not zero.
+    const int width = GENERATE(640, 800);
+    const int height = width * 3 / 4;
+    CAPTURE(width, height);
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires RVC4 EVA");
     std::array<std::shared_ptr<dai::InputQueue>, 6> inputs;
@@ -318,12 +322,15 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
         outputs[node * 2 + 1] = rectify->output2.createOutputQueue();
     }
     pipeline.start();
-    cv::Mat pixels(400, 640, CV_8UC1);
+    // A smooth image: the error bound then measures the geometry, not the interpolation at an edge.
+    cv::Mat pixels(height, width, CV_8UC1);
     for(int y = 0; y < pixels.rows; ++y)
-        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x * 7 + y * 13) % 256);
-    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 323}, {0, 800, 198}, {0, 0, 1}}};
+        for(int x = 0; x < pixels.cols; ++x)
+            pixels.at<uint8_t>(y, x) = static_cast<uint8_t>(std::lround(128 + 48 * std::sin(x / 37.0) + 35 * std::cos(y / 23.0)));
+    const float focal = 1.25f * static_cast<float>(width);
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{focal, 0, width / 2.f + 3}, {0, focal, height / 2.f - 2}, {0, 0, 1}}};
     for(int side = 0; side < 2; ++side) {
-        dai::ImgTransformation transformation(640, 400, intrinsic);
+        dai::ImgTransformation transformation(width, height, intrinsic);
         transformation.setDistortionCoefficients({-0.25f, 0.08f, 0.001f, -0.001f, 0, 0, 0, 0});
         transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0.01f}, {0, 1, 0}, {-0.01f, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
         auto frame = std::make_shared<dai::ImgFrame>();
@@ -331,12 +338,14 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
         frame->setTransformation(transformation);
         for(size_t node = 0; node < backends.size(); ++node) inputs[node * 2 + side]->send(frame);
     }
-    // HW must differ from CPU (so it ran EVA, not a fallback), and AUTO must match HW.
     for(int side = 0; side < 2; ++side) {
+        CAPTURE(side);
         const auto automatic = receive(outputs[side])->getCvFrame();
         const auto hardware = receive(outputs[2 + side])->getCvFrame();
         const auto cpu = receive(outputs[4 + side])->getCvFrame();
         REQUIRE(cv::norm(automatic, hardware, cv::NORM_INF) == 0);
+        requireCloseToCpu(hardware, cpu);
+        // EVA is not bit-exact with the CPU: a difference shows that it ran, and not a fallback.
         REQUIRE(cv::norm(hardware, cpu, cv::NORM_INF) > 0);
     }
 }

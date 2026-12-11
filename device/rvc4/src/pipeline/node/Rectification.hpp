@@ -28,6 +28,7 @@ class Rectification : public dai::node::Rectification {
         void prepare(const RemapFrame& frame, size_t inputIndex);
         std::shared_ptr<ImgFrame> prepareBuffers(const RemapFrame& frame, size_t inputIndex);
         void runAsync(const RemapFrame& frame, const std::shared_ptr<ImgFrame>& input, size_t inputIndex);
+        static void packRows(ImgFrame& output);
 
        private:
         std::unique_ptr<WarpDispatcher> warp;
