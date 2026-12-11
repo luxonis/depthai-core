@@ -1,5 +1,7 @@
 #define CATCH_CONFIG_MAIN
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -36,6 +38,10 @@ struct DepthTestAccess {
                                                                     bool strict = false) {
         const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict);
         return {selection.algorithm, selection.config};
+    }
+
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested, DeviceModelZoo model) {
+        return Depth::nasCameraSize(requested, model);
     }
 
     static std::pair<Depth::Algorithm, Depth::Config> selectNonRvc4Backend(const std::vector<Depth::Algorithm>& supportedAlgorithms) {
@@ -301,6 +307,38 @@ TEST_CASE("Depth rectified access forwards backend outputs and locks configurati
     REQUIRE(&depth->rectifiedRight() == &stereo->rectifiedRight);
     REQUIRE(&depth->depth() == &stereo->depth);
     REQUIRE_THROWS(depth->setAlgorithm(Depth::Algorithm::TOF));
+}
+
+TEST_CASE("Depth::nasCameraSize enlarges to the model size and aligns width to 128", "[Depth]") {
+    using Size = std::pair<uint32_t, uint32_t>;
+    using Access = dai::node::DepthTestAccess;
+    REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_1248X780) == Size{1280, 800});
+    REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_1056X660) == Size{1152, 720});
+    REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_960X600) == Size{1024, 640});
+    REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_864X540) == Size{896, 560});
+    REQUIRE(Access::nasCameraSize({960, 600}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 640});
+    REQUIRE(Access::nasCameraSize({1280, 800}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1280, 800});
+    REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 400});
+    REQUIRE(Access::nasCameraSize({1000, 563}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 578});
+}
+
+TEST_CASE("Depth::nasCameraSize matches a brute-force reference for random sizes", "[Depth]") {
+    using Access = dai::node::DepthTestAccess;
+    const auto model = GENERATE(DeviceModelZoo::NEURAL_DEPTH_1248X780, DeviceModelZoo::NEURAL_DEPTH_960X600, DeviceModelZoo::NEURAL_DEPTH_192X120);
+    const uint32_t width = GENERATE(take(200, random(1u, 4000u)));
+    const uint32_t height = GENERATE(take(5, random(1u, 3000u)));
+    CAPTURE(static_cast<int>(model), width, height);
+    const auto [modelWidth, modelHeight] = dai::node::NeuralDepth::getInputSize(model);
+    const uint64_t w0 = std::max<uint64_t>(width, modelWidth);
+    const uint64_t h0 = std::max<uint64_t>(height, modelHeight);
+    uint64_t expectedWidth = w0;
+    while(expectedWidth % 128 != 0) ++expectedWidth;
+    uint64_t expectedHeight = h0;
+    if(expectedWidth != w0) {
+        expectedHeight = 2;
+        while(expectedHeight * w0 < h0 * expectedWidth) expectedHeight += 2;
+    }
+    REQUIRE(Access::nasCameraSize({width, height}, model) == std::pair<uint32_t, uint32_t>{expectedWidth, expectedHeight});
 }
 
 TEST_CASE("Depth neural FPS profiles honor every advertised FPS and tensor band", "[Depth][FpsProfile][adversarial]") {
