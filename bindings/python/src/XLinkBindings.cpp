@@ -132,6 +132,7 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
             py::arg("state") = X_LINK_ANY_STATE,
             py::arg("skipInvalidDevice") = true)
         .def_static("bootBootloader", &XLinkConnection::bootBootloader, py::arg("devInfo"))
+        .def_static("getBootupTimeout", &XLinkConnection::getBootupTimeout, DOC(dai, XLinkConnection, getBootupTimeout))
         .def_static("getGlobalProfilingData", &XLinkConnection::getGlobalProfilingData, DOC(dai, XLinkConnection, getGlobalProfilingData));
 
     xLinkError.value("X_LINK_SUCCESS", X_LINK_SUCCESS)
