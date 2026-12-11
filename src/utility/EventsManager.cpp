@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -79,11 +80,9 @@ const std::array<std::pair<char, const char*>, 6> pathComponentEscapes = {
     {{'%', "%25"}, {'/', "%2F"}, {'\\', "%5C"}, {':', "%3A"}, {'.', "%2E"}, {'\0', "%00"}}};
 
 std::string toPathComponent(const std::string& text) {
-    const bool dotName = text == "." || text == "..";
     std::string component;
     for(const char c : text) {
-        const auto escape =
-            std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return item.first == c && (c != '.' || dotName); });
+        const auto* const escape = std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return item.first == c; });
         if(escape != pathComponentEscapes.end()) {
             component += escape->second;
         } else {
@@ -96,7 +95,7 @@ std::string toPathComponent(const std::string& text) {
 std::string fromPathComponent(const std::string& component) {
     std::string text;
     for(std::size_t i = 0; i < component.size(); ++i) {
-        const auto escape =
+        const auto* const escape =
             std::find_if(pathComponentEscapes.begin(), pathComponentEscapes.end(), [&](const auto& item) { return component.compare(i, 3, item.second) == 0; });
         if(escape != pathComponentEscapes.end()) {
             text += escape->first;
@@ -106,6 +105,28 @@ std::string fromPathComponent(const std::string& component) {
         }
     }
     return text;
+}
+
+std::optional<std::filesystem::path> createCacheEntry(const std::filesystem::path& directory, const std::string& name) {
+    std::error_code ec;
+    std::filesystem::path path = directory / name;
+    for(int i = 1; !std::filesystem::create_directory(path, ec); ++i) {
+        if(ec) {
+            logger::error("Failed to create cache entry {}: {}", path.string(), ec.message());
+            return std::nullopt;
+        }
+        path = directory / fmt::format("{}_{}", name, i);
+    }
+    return path;
+}
+
+bool createCacheDir(const std::filesystem::path& directory) {
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    if(ec) {
+        logger::error("Failed to create cache directory {}: {}. Dropping the data that is not cached", directory.string(), ec.message());
+    }
+    return !ec;
 }
 
 std::string makeCacheEntryId() {
@@ -300,7 +321,7 @@ bool FileData::toFile(const std::filesystem::path& inputPath) {
     std::filesystem::path target = inputPath / (fileName + extension);
     for(int i = 1; std::filesystem::exists(target); ++i) {
         logger::warn("File {} exists, trying a new name", target.string());
-        target = inputPath / (fileName + "_" + std::to_string(i) + extension);
+        target = inputPath / (fileName + "." + std::to_string(i) + extension);
     }
     std::ofstream fileStream(target, std::ios::binary);
     if(!fileStream) {
@@ -339,8 +360,8 @@ EventsManager::EventsManager(std::string apiKey, bool uploadCachedOnStart)
     token = !apiKey.empty() ? apiKey : utility::getEnvAs<std::string>("DEPTHAI_HUB_API_KEY", "");
     uploadThread = std::make_unique<std::thread>([this]() {
         const bool limitsFetched = fetchConfigurationLimits(true);
-        configurationLimitsFetched.store(limitsFetched);
         connectionEstablished.store(limitsFetched);
+        configurationLimitsFetched.store(limitsFetched);
         while(!stopUploadThread.load() && configurationLimitsFetched.load()) {
             connectionEstablished.store(fetchConfigurationLimits(false));
             if(remainingStorageBytes <= warningStorageBytes) {
@@ -998,19 +1019,18 @@ bool EventsManager::checkPendingUploadsFinished() {
 void EventsManager::cacheEvents() {
     logger::info("Caching events");
     const auto inputPath = getCacheDir();
+    if(!createCacheDir(inputPath)) {
+        eventBuffer.clear();
+        return;
+    }
     for(const auto& eventData : eventBuffer) {
-        const auto name = fmt::format("event_{}_{}_{}", cacheEntryId, toPathComponent(eventData->event->name()), eventData->event->created_at());
-        std::filesystem::path path = inputPath / name;
-        std::error_code ec;
-        for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path = inputPath / fmt::format("{}_{}", name, i);
+        const auto entry =
+            createCacheEntry(inputPath, fmt::format("event_{}_{}_{}", cacheEntryId, toPathComponent(eventData->event->name()), eventData->event->created_at()));
+        if(!entry) {
+            continue;
         }
+        const auto& path = *entry;
         logger::info("Caching event to {}", path.string());
-        std::filesystem::create_directories(path, ec);
-        if(ec) {
-            logger::error("Failed to create cache directory {}: {}. Dropping the events that are not cached", path.string(), ec.message());
-            break;
-        }
         std::ofstream eventFile(path / "event.pb", std::ios::binary);
         eventData->event->SerializeToOstream(&eventFile);
     }
@@ -1020,24 +1040,22 @@ void EventsManager::cacheEvents() {
 void EventsManager::cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch) {
     logger::info("Caching snapData");
     const auto inputPath = getCacheDir();
+    if(!createCacheDir(inputPath)) {
+        return;
+    }
     for(const auto& snap : inputSnapBatch) {
-        const auto name = fmt::format("snap_{}_{}_{}", cacheEntryId, toPathComponent(snap->eventData->event->name()), snap->eventData->event->created_at());
-        std::filesystem::path path = inputPath / name;
-        std::error_code ec;
-        for(int i = 1; std::filesystem::exists(path, ec); ++i) {
-            path = inputPath / fmt::format("{}_{}", name, i);
+        const auto entry = createCacheEntry(
+            inputPath, fmt::format("snap_{}_{}_{}", cacheEntryId, toPathComponent(snap->eventData->event->name()), snap->eventData->event->created_at()));
+        if(!entry) {
+            continue;
         }
+        const auto& path = *entry;
         logger::info("Caching snap to {}", path.string());
-        std::filesystem::create_directories(path, ec);
-        if(ec) {
-            logger::error("Failed to create cache directory {}: {}. Dropping the snaps that are not cached", path.string(), ec.message());
-            break;
-        }
-        std::ofstream eventFile(path / "snap.pb", std::ios::binary);
-        snap->eventData->event->SerializeToOstream(&eventFile);
         for(auto& file : snap->fileGroup->fileData) {
             file->toFile(path);
         }
+        std::ofstream eventFile(path / "snap.pb", std::ios::binary);  // written last: uploadCachedSnaps takes only entries with snap.pb
+        snap->eventData->event->SerializeToOstream(&eventFile);
     }
 }
 
@@ -1048,7 +1066,9 @@ void EventsManager::uploadCachedEvents() {
     }
     logger::info("Uploading cached events");
 
-    for(const auto& entry : std::filesystem::directory_iterator(cachePath)) {
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it(cachePath, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
         if(isCacheEntry(entry, "event_", "event.pb")) {
             std::ifstream eventFile(entry.path() / "event.pb", std::ios::binary);
             auto eventData = std::make_unique<EventData>();
@@ -1074,7 +1094,9 @@ void EventsManager::uploadCachedSnaps() {
     }
     logger::info("Uploading cached snaps");
 
-    for(const auto& entry : std::filesystem::directory_iterator(cachePath)) {
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it(cachePath, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
         if(isCacheEntry(entry, "snap_", "snap.pb")) {
             std::ifstream snapFile(entry.path() / "snap.pb", std::ios::binary);
             auto snapData = std::make_unique<SnapData>();
@@ -1082,9 +1104,12 @@ void EventsManager::uploadCachedSnaps() {
             auto event = std::make_shared<proto::event::Event>();
             auto fileGroup = std::make_shared<dai::utility::FileGroup>();
             event->ParseFromIstream(&snapFile);
-            for(const auto& fileEntry : std::filesystem::directory_iterator(entry.path())) {
-                if(fileEntry.is_regular_file() && fileEntry.path() != entry.path() / "snap.pb") {
-                    auto fileData = std::make_shared<FileData>(fileEntry.path(), fromPathComponent(fileEntry.path().stem().string()));
+            std::error_code fileEc;
+            for(std::filesystem::directory_iterator fileIt(entry.path(), fileEc), fileEnd; !fileEc && fileIt != fileEnd; fileIt.increment(fileEc)) {
+                const auto& fileEntry = *fileIt;
+                if(fileEntry.is_regular_file(fileEc) && fileEntry.path() != entry.path() / "snap.pb") {
+                    const auto fileName = fileEntry.path().filename().string();
+                    auto fileData = std::make_shared<FileData>(fileEntry.path(), fromPathComponent(fileName.substr(0, fileName.find('.'))));
                     fileGroup->fileData.push_back(fileData);
                 }
             }
@@ -1117,8 +1142,9 @@ void EventsManager::clearCachedData(const std::filesystem::path& directory) {
     std::vector<std::filesystem::path> entries;
     std::error_code ec;
     for(std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
-        if((isCacheEntry(*it, "snap_", "snap.pb") && !isCacheEntry(*it, "snap_" + cacheEntryId + "_", "snap.pb"))
-           || (isCacheEntry(*it, "event_", "event.pb") && !isCacheEntry(*it, "event_" + cacheEntryId + "_", "event.pb"))) {
+        const auto name = it->path().filename().string();
+        const bool own = name.compare(name.find('_') + 1, cacheEntryId.size() + 1, cacheEntryId + "_") == 0;
+        if(!own && (isCacheEntry(*it, "snap_", "snap.pb") || isCacheEntry(*it, "event_", "event.pb"))) {
             entries.push_back(it->path());
         }
     }

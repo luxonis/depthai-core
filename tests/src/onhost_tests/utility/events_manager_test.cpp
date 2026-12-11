@@ -310,6 +310,7 @@ TEST_CASE("EventsManager start-up clear removes only its own cached data in the 
     writeFile(dir.path / "snapshots" / "keep.txt", "user data");
     writeFile(dir.path / "user_data" / "keep.txt", "user data");
     writeFile(dir.path / "notes.txt", "user data");
+    writeFile(dir.path / "snap_user" / "keep.txt", "user data");
 
     EventsManager eventsManager("test-api-key", false);
     eventsManager.setCacheDir(dir.path.string());
@@ -323,6 +324,7 @@ TEST_CASE("EventsManager start-up clear removes only its own cached data in the 
     CHECK(std::filesystem::exists(dir.path / "snapshots" / "keep.txt"));
     CHECK(std::filesystem::exists(dir.path / "user_data" / "keep.txt"));
     CHECK(std::filesystem::exists(dir.path / "notes.txt"));
+    CHECK(std::filesystem::exists(dir.path / "snap_user" / "keep.txt"));
 }
 
 TEST_CASE("EventsManager start-up clear applies to a directory set with setCacheDir after the start", "[EventsManager]") {
@@ -613,4 +615,38 @@ TEST_CASE("EventsManager caches a snap with a path separator in its name and fil
     std::sort(uploadedFileNames.begin(), uploadedFileNames.end());
     CHECK(uploadedFileNames == fileTags);
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
+}
+
+TEST_CASE("EventsManager uploads a cached snap with the original file tags", "[EventsManager][stress]") {
+    auto& server = fakeServer();
+    TempDir dir("events_manager_snap_tags");
+    const std::vector<std::pair<std::string, std::string>> files = {
+        {"frame.v2", "application/octet-stream"}, {"same", "text/plain"}, {"same", "text/plain"}, {std::string(200, 'x'), "text/plain"}};
+    {
+        EventsManager eventsManager("test-api-key", true);
+        eventsManager.setCacheDir(dir.path.string());
+        eventsManager.setCacheIfCannotSend(true);
+        waitForUploadLoop(server);
+        auto fileGroup = std::make_shared<FileGroup>();
+        for(const auto& [tag, mime] : files) {
+            fileGroup->addFile(tag, "hello", mime);
+        }
+        REQUIRE(eventsManager.sendSnap("snap", fileGroup, {}, {}, nullptr, nullptr).has_value());
+        REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
+    }
+    server.reset();
+    EventsManager eventsManager("test-api-key", true);
+    eventsManager.setCacheDir(dir.path.string());
+    waitForUploadLoop(server);
+    REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1; }, std::chrono::seconds(10)));
+    std::vector<std::string> uploaded;
+    {
+        std::lock_guard<std::mutex> lock(server.namesMutex);
+        uploaded = server.fileNames;
+    }
+    std::sort(uploaded.begin(), uploaded.end());
+    std::vector<std::string> expected;
+    for(const auto& file : files) expected.push_back(file.first);
+    std::sort(expected.begin(), expected.end());
+    CHECK(uploaded == expected);
 }
