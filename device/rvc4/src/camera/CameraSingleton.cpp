@@ -30,6 +30,7 @@
 #include "LuxonisSidechannel.hpp"
 #include "eeprom.h"
 #include "utilities/CbaSensorDriver.hpp"
+#include "utilities/DeviceModel.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -284,6 +285,10 @@ bool i2cEepromResponds(int bus, uint16_t address) {
     return error.empty();
 }
 
+bool boardTakesCbaCameras() {  // Elsewhere a port without an EEPROM can time out instead of NACK: 3 s per address, past the host's first RPC timeout
+    return dai::gate::DeviceModel::get() == dai::gate::DeviceModel::Model::OAK4_FFC;
+}
+
 std::optional<uint16_t> findCbaEepromAddress(int bus) {
     for(const auto address : CameraSingleton::CBA_EEPROM_ADDRESSES) {
         deleteAt24Device(bus, address);
@@ -347,8 +352,11 @@ std::optional<CbaSensorSelection> selectSensorDriverFromCbaEeprom(uint32_t csi, 
 }
 
 std::string selectSensorDriversFromCbaEeproms() {
-    const auto busesForCsis = findI2cBusesForCsis();
     std::string value;
+    if(!boardTakesCbaCameras()) {
+        return value;
+    }
+    const auto busesForCsis = findI2cBusesForCsis();
     for(const auto& [csi, bus] : busesForCsis) {
         const auto selection = selectSensorDriverFromCbaEeprom(csi, bus, busesForCsis);
         if(!selection.has_value()) {
@@ -690,7 +698,7 @@ void CameraSingleton::probeCbaEeproms() {
     std::set<dai::CameraBoardSocket> socketsToProbe;
 
     auto* sidechannel = LuxonisSidechannel::tryGetInstance();
-    if(sidechannel == nullptr) {
+    if(sidechannel == nullptr || !boardTakesCbaCameras()) {
         return;
     }
 
