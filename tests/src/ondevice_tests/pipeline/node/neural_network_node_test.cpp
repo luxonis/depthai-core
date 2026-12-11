@@ -294,34 +294,3 @@ TEST_CASE("NeuralNetwork camera build resize mode with a hub archive that does n
     const auto capabilityStretch = requestOf([&] { p.create<dai::node::NeuralNetwork>()->build(camera, archive, stretchCapability); });
     REQUIRE(capabilityStretch.resizeMode == dai::ImgResizeMode::STRETCH);
 }
-
-TEST_CASE("NeuralNetwork reports a model that the selected runtime cannot build") {
-    auto device = std::make_shared<dai::Device>();
-    if(device->getPlatform() != dai::Platform::RVC4) {
-        SKIP("RVC4-only test: the SNPE runtime is selected with the backend property 'runtime'");
-    }
-    {
-        dai::Pipeline p(device);
-        auto nn = p.create<dai::node::NeuralNetwork>();
-        // The CPU runtime cannot build the Split layer of this model (the default DSP runtime can)
-        nn->setModelPath(dai::getModelFromZoo(dai::NNModelDescription{"depthai-test-models/simple-concatenate-model", device->getPlatformAsString()}));
-        nn->setBackendProperties({{"runtime", "cpu"}});
-        auto inputQueue = nn->input.createInputQueue();
-        auto outputQueue = nn->out.createOutputQueue();
-
-        std::string message;
-        try {
-            p.start();
-        } catch(const std::runtime_error& e) {
-            message = e.what();
-        }
-        const std::string prefix = "Couldn't build the model for the cpu";
-        REQUIRE_THAT(message, Catch::Matchers::ContainsSubstring(prefix));
-        const auto reasonStart = message.find("runtime: ", message.find(prefix));
-        REQUIRE(reasonStart != std::string::npos);
-        INFO(message);
-        REQUIRE(message.size() > reasonStart + std::string("runtime: ").size());
-    }
-    REQUIRE_FALSE(device->isClosed());
-    REQUIRE_NOTHROW(device->getConnectedCameras());
-}

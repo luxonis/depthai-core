@@ -164,6 +164,36 @@ TEST_CASE("RVC4 NeuralNetwork model loading paths", "[rvc4]") {
     std::filesystem::remove(directModelPath, ec);
 }
 
+TEST_CASE("RVC4 NeuralNetwork reports a model that the selected runtime cannot build", "[rvc4]") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) {
+        SKIP("RVC4-only test: the SNPE runtime is selected with the backend property 'runtime'");
+    }
+    {
+        dai::Pipeline p(device);
+        auto nn = p.create<dai::node::NeuralNetwork>();
+        nn->setModelPath(dai::getModelFromZoo(dai::NNModelDescription{"depthai-test-models/simple-concatenate-model", device->getPlatformAsString()}));
+        nn->setBackendProperties({{"runtime", "cpu"}});
+        auto inputQueue = nn->input.createInputQueue();
+        auto outputQueue = nn->out.createOutputQueue();
+
+        std::string message;
+        try {
+            p.start();
+        } catch(const std::runtime_error& e) {
+            message = e.what();
+        }
+        const std::string prefix = "Couldn't build the model for the cpu";
+        REQUIRE_THAT(message, Catch::Matchers::ContainsSubstring(prefix));
+        const auto reasonStart = message.find("runtime: ", message.find(prefix));
+        REQUIRE(reasonStart != std::string::npos);
+        INFO(message);
+        REQUIRE(message.size() > reasonStart + std::string("runtime: ").size());
+    }
+    REQUIRE_FALSE(device->isClosed());
+    REQUIRE_NOTHROW(device->getConnectedCameras());
+}
+
 TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame and a U8F, FP16 or FP32 NNData with the same values", "[rvc4]") {
     dai::Pipeline pipeline;
     if(!isRvc4(pipeline)) {
