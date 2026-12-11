@@ -1582,6 +1582,10 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
+        if(c.flash && !c.calibration.getEepromData().bsplineCorrections.empty()) {
+            logger->error("DynamicCalibration: the EEPROM cannot store B-spline corrections; apply them with flash = false or Pipeline::setCalibrationData");
+            return ErrorCode::INVALID_COMMAND;
+        }
         calibrationHandler = c.calibration;
         setCalibration(calibrationHandler, c.flash);
         return ErrorCode::OK;
