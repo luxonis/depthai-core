@@ -51,6 +51,21 @@ void validateBspline(const BsplineCorrection& c) {
     require(std::all_of(c.controlPoints.begin(), c.controlPoints.end(), finite), "Nonfinite B-spline control points");
 }
 
+BsplineCorrection requireBsplineCorrection(const EepromData& eeprom, CameraBoardSocket socket) {
+    const auto it = eeprom.bsplineCorrections.find(socket);
+    if(it == eeprom.bsplineCorrections.end()) {
+        throw std::runtime_error("B-spline correction is enabled, but camera " + toString(socket)
+                                 + " has no B-spline correction. Set it with CalibrationHandler::setBsplineCorrection and "
+                                   "Pipeline::setCalibrationData, or build the pipeline without Pipeline::enableBsplineCorrection");
+    }
+    try {
+        validateBspline(it->second);
+    } catch(const std::invalid_argument& e) {
+        throw std::runtime_error("Invalid B-spline correction of camera " + toString(socket) + ": " + e.what());
+    }
+    return it->second;
+}
+
 std::array<double, 2> correctBspline(const BsplineCorrection& c, const std::array<double, 4>& intrinsics, const std::array<double, 2>& pixel) {
     const auto [fx, fy, cx, cy] = intrinsics;
     const double ux = (pixel[0] - cx) / fx;
