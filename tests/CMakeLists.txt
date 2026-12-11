@@ -1047,8 +1047,10 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
 endif()
 
-dai_add_test(neural_network_rvc4_test src/ondevice_tests/pipeline/node/neural_network_rvc4_test.cpp)
-dai_set_test_labels(neural_network_rvc4_test ondevice rvc4 ci)
+if(DEPTHAI_XTENSOR_SUPPORT)
+    dai_add_test(neural_network_rvc4_test src/ondevice_tests/pipeline/node/neural_network_rvc4_test.cpp)
+    dai_set_test_labels(neural_network_rvc4_test ondevice rvc4 ci)
+endif()
 
 # ImgTransformations tests
 if(DEPTHAI_FETCH_ARTIFACTS)
