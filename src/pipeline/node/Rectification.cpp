@@ -49,9 +49,17 @@ Rectification& Rectification::setBackend(Backend backend) {
     return *this;
 }
 
+Rectification::Backend Rectification::getBackend() const {
+    return properties.backend;
+}
+
 Rectification& Rectification::setAlphaScaling(float alpha) {
     properties.alphaScaling = validAlphaScaling(alpha);
     return *this;
+}
+
+std::optional<float> Rectification::getAlphaScaling() const {
+    return properties.alphaScaling;
 }
 
 bool Rectification::runOnHost() const {

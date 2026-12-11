@@ -2,6 +2,7 @@
 
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/RectificationProperties.hpp>
+#include <optional>
 
 #include "depthai/pipeline/Subnode.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
@@ -56,6 +57,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Rectification& setBackend(Backend backend);
 
     /**
+     * Get the backend preference that setBackend() set (default AUTO).
+     * A fallback does not change it: the backend that really runs shows only in the log.
+     */
+    Backend getBackend() const;
+
+    /**
      * Set undistortion scaling for perspective cameras using both rectified image bounds.
      * Applied before output-size scaling. Negative values allow extra cropping.
      * By default no alpha scaling is applied. Ignored when rectification is disabled.
@@ -66,6 +73,11 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
      * @returns This node for chaining.
      */
     Rectification& setAlphaScaling(float alpha);
+
+    /**
+     * Get the alpha scaling that setAlphaScaling() set. Empty when no alpha scaling is applied (the default).
+     */
+    std::optional<float> getAlphaScaling() const;
 
     /**
      * Set the output size. The node rectifies and resizes in one step. By default each output has the size of its input.

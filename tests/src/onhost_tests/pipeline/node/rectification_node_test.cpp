@@ -13,9 +13,10 @@
 
 TEST_CASE("Rectification backend selection survives host-device serialization", "[Rectification]") {
     auto node = dai::node::Rectification::create();
-    REQUIRE(node->properties.backend == dai::Backend::AUTO);
+    REQUIRE(node->getBackend() == dai::Backend::AUTO);
     for(auto backend : {dai::Backend::CPU, dai::Backend::HW, dai::Backend::GPU, dai::Backend::AUTO}) {
         REQUIRE(&node->setBackend(backend) == node.get());
+        REQUIRE(node->getBackend() == backend);
         for(auto format : {dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK}) {
             std::vector<uint8_t> data;
             node->getProperties().serialize(data, format);
@@ -28,7 +29,7 @@ TEST_CASE("Rectification backend selection survives host-device serialization", 
 
 TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "[Rectification]") {
     auto node = dai::node::Rectification::create();
-    REQUIRE_FALSE(node->properties.alphaScaling);
+    REQUIRE_FALSE(node->getAlphaScaling());
     const auto alpha = GENERATE(std::optional<float>{}, std::optional<float>{-0.5f}, std::optional<float>{0.f}, std::optional<float>{1.f});
     if(alpha) REQUIRE(&node->setAlphaScaling(*alpha) == node.get());
     for(auto format : {dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK}) {
@@ -40,7 +41,7 @@ TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "
     }
     REQUIRE_THROWS_AS(node->setAlphaScaling(std::numeric_limits<float>::quiet_NaN()), std::invalid_argument);
     REQUIRE_THROWS_AS(node->setAlphaScaling(std::numeric_limits<float>::infinity()), std::invalid_argument);
-    REQUIRE(node->properties.alphaScaling == alpha);
+    REQUIRE(node->getAlphaScaling() == alpha);
 }
 
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
@@ -561,7 +562,7 @@ TEST_CASE("Host Rectification falls back to AUTO for device-only backends", "[Re
         REQUIRE(output);
         REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
     }
-    REQUIRE(rectify->properties.backend == backend);  // the fallback keeps the requested backend
+    REQUIRE(rectify->getBackend() == backend);  // the fallback keeps the requested backend
     pipeline.stop();
 }
 #endif

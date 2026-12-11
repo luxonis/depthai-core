@@ -41,12 +41,14 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
              py::arg("backend"),
              py::return_value_policy::reference_internal,
              DOC(dai, node, Rectification, setBackend))
+        .def("getBackend", &Rectification::getBackend, DOC(dai, node, Rectification, getBackend))
         .def("enableRectification", &Rectification::enableRectification, py::arg("enable"), DOC(dai, node, Rectification, enableRectification))
         .def("setAlphaScaling",
              &Rectification::setAlphaScaling,
              py::arg("alpha"),
              py::return_value_policy::reference_internal,
              DOC(dai, node, Rectification, setAlphaScaling))
+        .def("getAlphaScaling", &Rectification::getAlphaScaling, DOC(dai, node, Rectification, getAlphaScaling))
         .def("setOutputSize",
              (Rectification & (Rectification::*)(uint32_t, uint32_t)) & Rectification::setOutputSize,
              py::arg("width"),
