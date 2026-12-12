@@ -97,6 +97,60 @@ SystemLoggerProperties::~SystemLoggerProperties() = default;
 ThermalProperties::~ThermalProperties() = default;
 ToFProperties::~ToFProperties() = default;
 UVCProperties::~UVCProperties() = default;
+
+// libnop requires an exact field count. Keep AUTO byte-compatible with existing
+// firmware and accept pipelines from hosts predating the frame mode setting.
+struct LegacyVideoEncoderProperties : VideoEncoderProperties {
+    // Read integers before converting the legacy record. Optimized AArch64
+    // builds otherwise kept the local copy's default enum values.
+    std::int32_t profileId = 0;
+    std::int32_t rateControlId = 0;
+};
+NOP_EXTERNAL_STRUCTURE(LegacyVideoEncoderProperties,
+                       bitrate,
+                       keyframeFrequency,
+                       maxBitrate,
+                       numBFrames,
+                       numFramesPool,
+                       outputFrameSize,
+                       profileId,
+                       quality,
+                       lossless,
+                       rateControlId,
+                       frameRate);
+
+void VideoEncoderProperties::serialize(std::vector<std::uint8_t>& data, SerializationType type) const {
+    if(type == SerializationType::LIBNOP && frameMode == FrameMode::AUTO) {
+        LegacyVideoEncoderProperties legacy;
+        static_cast<VideoEncoderProperties&>(legacy) = *this;
+        legacy.profileId = static_cast<int>(profile);
+        legacy.rateControlId = static_cast<int>(rateCtrlMode);
+        utility::serialize(legacy, data);
+    } else {
+        utility::serialize(*this, data, type);
+    }
+}
+
+template <>
+bool utility::deserialize<SerializationType::LIBNOP>(const std::uint8_t* data, std::size_t size, VideoEncoderProperties& properties) {
+    nop::Deserializer<nop::BufferReader> reader{data, size};
+    const auto status = reader.Read(&properties);
+    if(status) return true;
+    if(status.error() != nop::ErrorStatus::InvalidMemberCount) {
+#ifdef DEPTHAI_EXCEPTIONS
+        throw std::runtime_error(status.GetErrorMessage());
+#else
+        return false;
+#endif
+    }
+    LegacyVideoEncoderProperties legacy;
+    if(!utility::deserialize(data, size, legacy)) return false;
+    properties = legacy;
+    properties.profile = static_cast<VideoEncoderProperties::Profile>(legacy.profileId);
+    properties.rateCtrlMode = static_cast<VideoEncoderProperties::RateControlMode>(legacy.rateControlId);
+    return true;
+}
+
 VideoEncoderProperties::~VideoEncoderProperties() = default;
 WarpProperties::~WarpProperties() = default;
 GlobalProperties::~GlobalProperties() = default;
