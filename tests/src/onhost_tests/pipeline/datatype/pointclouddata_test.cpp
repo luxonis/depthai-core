@@ -339,11 +339,12 @@ TEST_CASE("Point3f and Point3fRGBA sizes", "[Point3f]") {
 
 TEST_CASE("Shared backend preserves ImageManip enum values and serialization", "[PointCloudProperties][Backend]") {
     static_assert(std::is_same_v<dai::ImageManipProperties::Backend, dai::Backend>);
-    const auto backend = GENERATE(dai::Backend::CPU, dai::Backend::HW, dai::Backend::GPU, dai::Backend::AUTO);
+    const auto backend = GENERATE(dai::Backend::CPU, dai::Backend::HW, dai::Backend::GPU, dai::Backend::AUTO, dai::Backend::CV);
     REQUIRE(static_cast<uint8_t>(dai::Backend::CPU) == 0);
     REQUIRE(static_cast<uint8_t>(dai::Backend::HW) == 1);
     REQUIRE(static_cast<uint8_t>(dai::Backend::GPU) == 2);
     REQUIRE(static_cast<uint8_t>(dai::Backend::AUTO) == 3);
+    REQUIRE(static_cast<uint8_t>(dai::Backend::CV) == 4);
     dai::ImageManipProperties props;
     props.backend = backend;
     dai::ImageManipProperties restored;

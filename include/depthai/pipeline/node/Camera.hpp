@@ -131,9 +131,12 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
     Input mockIsp{*this, {"mockIsp", DEFAULT_GROUP, true, 8, {{{DatatypeEnum::ImgFrame, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
     /**
-     * Outputs ImgFrame message that carries RAW10-packed (MIPI CSI-2 format) frame data.
-     *
-     * Captured directly from the camera sensor, and the source for the 'isp' output.
+     * Sensor samples before ISP processing, at the selected sensor mode's resolution.
+     * Check the frame type and stride before interpreting the data. RVC2NG exposes
+     * native RAW16 (one little-endian word per sample) for supported linear modes.
+     * The sensor precision can be lower than 16 bits. Other platforms may use
+     * MIPI CSI-2 packed RAW10. On RVC2NG this output can run alone or alongside
+     * processed outputs. Only the processed outputs follow image orientation.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -145,6 +148,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Set number of frames in raw pool (will be automatically reduced if the maximum pool memory size is exceeded)
+     * RVC2NG defaults to four buffers. At least three must fit, including two kept for capture.
      * @param num Number of frames
      * @return Shared pointer to the camera node
      */
@@ -207,13 +211,13 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Get number of frames in raw pool
-     * @return Number of frames
+     * @return Frame count, or CameraProperties::AUTO for automatic sizing
      */
     int getRawNumFramesPool() const;
 
     /**
      * Get maximum size of raw pool
-     * @return Maximum size in bytes of raw pool
+     * @return Maximum size in bytes, or CameraProperties::AUTO for automatic sizing
      */
     int getMaxSizePoolRaw() const;
 

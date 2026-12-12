@@ -60,8 +60,8 @@ of any device in the pipeline.
 
 ### Compute backend
 
-PointCloud and ImageManip share `dai.Backend` (`CPU`, `HW`, `GPU`, `AUTO`).
-PointCloud supports CPU, GPU and AUTO; HW raises an error. CPU with one thread
+PointCloud and ImageManip share `dai.Backend` (`CPU`, `HW`, `GPU`, `AUTO`, `CV`).
+PointCloud supports CPU, GPU and AUTO. HW and CV raise an error. CPU with one thread
 per stream is the default. AUTO resolves to GPU with CPU fallback; `getBackend()` reports GPU.
 
 ```python
