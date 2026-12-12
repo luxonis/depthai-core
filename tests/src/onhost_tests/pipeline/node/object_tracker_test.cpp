@@ -150,3 +150,53 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
     }
     pipeline.stop();
 }
+
+TEST_CASE("ObjectTracker keeps IDs when the number of detections changes", "[object-tracker]") {
+    using Status = dai::Tracklet::TrackingStatus;
+    dai::Pipeline pipeline(false);
+    const auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setRunOnHost(true);
+    tracker->setTrackletBirthThreshold(2);
+    tracker->setSpatialAssociation(true);
+    const auto frames = tracker->inputTrackerFrame.createInputQueue();
+    const auto detections = tracker->inputDetections.createInputQueue();
+    const auto output = tracker->out.createOutputQueue();
+    pipeline.start();
+
+    // Miss the first object, then reacquire it together with a new object.
+    // Association must handle both fewer and more detections than tracks.
+    const std::array<std::vector<int>, 5> order{{{0, 1}, {1, 0}, {1}, {2, 0, 1}, {1, 2, 0}}};
+    for(size_t i = 0; i < order.size(); ++i) {
+        CAPTURE(i);
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setSize(320, 128);
+        frame->transformation = dai::ImgTransformation(320, 128);
+        frame->setSequenceNum(i + 1);
+        frame->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(40 * (i + 1))));
+        auto input = std::make_shared<dai::SpatialImgDetections>();
+        input->setBufferMetadataFrom(frame);
+        input->transformation = frame->transformation;
+        for(int id : order[i]) {
+            const dai::RotatedRect box(dai::Rect(10 + 96 * id + 2 * i, 16, 48, 48, false));
+            input->detections.emplace_back(box, dai::Point3f(10 * i, 0, 1000 + 500 * id), 0.9f, 7);
+        }
+        detections->send(input);
+        frames->send(frame);
+        bool timedOut = false;
+        const auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->tracklets.size() == (i < 3 ? 2 : 3));
+        for(size_t id = 0; id < result->tracklets.size(); ++id) {
+            CAPTURE(id);
+            const auto& track = result->tracklets.at(id);
+            REQUIRE(track.id == static_cast<int>(id));
+            REQUIRE(track.spatialCoordinates.z == 1000 + 500 * id);
+            const bool lost = i == 2 && id == 0;
+            const bool created = i == 0 || (i == 3 && id == 2);
+            REQUIRE(track.status == (created ? Status::NEW : lost ? Status::LOST : Status::TRACKED));
+            if(!lost) REQUIRE(track.roi.x == Catch::Approx((10 + 96 * id + 2 * i) / 320.f));
+        }
+    }
+    pipeline.stop();
+}
