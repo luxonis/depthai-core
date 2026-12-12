@@ -1308,6 +1308,7 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
 endif()
 
 dai_add_test(img_detections_filter_device_test src/ondevice_tests/pipeline/node/img_detections_filter_device_test.cpp)
+target_include_directories(img_detections_filter_device_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
 dai_set_test_labels(img_detections_filter_device_test ondevice rvc2_all rvc4 ci smoke)
 set_tests_properties(img_detections_filter_device_test PROPERTIES FIXTURES_REQUIRED img_detections_filter_fixtures)
 
@@ -1358,6 +1359,7 @@ set(rvc2ng_tests
     stereo_depth_alignment_test
     stereo_depth_host_frames_test
     image_align_node_test
+    img_detections_filter_device_test
     neural_network_nnarchive_behavior_test
 )
 if(DEPTHAI_XTENSOR_SUPPORT)

@@ -4,6 +4,8 @@
 
 For one camera, link `DetectionNetwork.out` (or `DetectionParser.out`) to `filter.inputs["cam"]`. Without a reference, surviving detections keep their original coordinates and metadata. The default config preserves every detection. See [Python](../examples/python/NeuralNetwork/img_detections_filter.py) and [C++](../examples/cpp/NeuralNetwork/img_detections_filter.cpp).
 
+On RVC2NG, both examples use the YOLOv6n NNArchive from the example models. To use another COCO model, pass its RVC2NG NNArchive path as the C++ argument or with `--model` in Python.
+
 For multiple cameras, synchronize detections with a host `Sync`, then link `MessageDemux.outputs[key]` to each `filter.inputs[key]`. Link the stitched image to `inputReference`, or assign an `ImgTransformation` to `initialConfig.reference`. At least one data input must be linked. Multiple inputs require a reference source. Unlinked keys have no effect.
 
 The filter consumes one message from every linked key for each round. It assumes upstream synchronization and does not compare timestamps. If one input loses a message, subsequent rounds can refer to different moments. Keep the data inputs blocking and synchronize upstream. The filter waits for a complete round, including messages containing no detections.
@@ -53,7 +55,7 @@ A segmentation mask is present when any input has one. In pure filtering it reta
 
 ## Execution and panorama example
 
-One input runs on RVC4 by default, and `setRunOnHost(true)` moves it to the host. RVC2, device-free pipelines, and multiple-input filters run on the host. Linked source masks also select host execution. Forcing device placement with multiple inputs or source masks is rejected. Device execution requires RVC4 firmware built with this public node and config. A reference frame linked from a host node to a device filter transfers the entire frame although only its transformation is used; a config reference avoids that transfer.
+One input runs on RVC4 or RVC2NG by default with firmware that includes this node. Segmentation masks carried in `ImgDetections` are filtered on the device too. Use `setRunOnHost(true)` to run on the host, including with older firmware. RVC2, device-free pipelines, multiple inputs and linked `inputSourceMasks` select host execution. Forcing device placement with multiple inputs or linked source masks is rejected. A reference frame linked from a host node to a device filter transfers the entire frame although only its transformation is used. A config reference avoids that transfer.
 
 First create a cross-device calibration JSON with the [MultiDeviceCalibration example](../examples/python/MultiDeviceCalibration/multi_device_calibration.py). Keep the camera rig fixed after calibration. Then run:
 
