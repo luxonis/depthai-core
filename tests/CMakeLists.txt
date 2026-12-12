@@ -532,6 +532,8 @@ dai_set_test_labels(nn_archive_head_test onhost ci)
 # NNArchive test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(nn_archive_test src/onhost_tests/nn_archive/nn_archive_test.cpp)
+    target_link_libraries(nn_archive_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+    target_include_directories(nn_archive_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
     target_compile_definitions(nn_archive_test PRIVATE
         BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
         SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
@@ -986,6 +988,7 @@ dai_add_test(spatial_detection_network_test src/ondevice_tests/pipeline/node/spa
 dai_set_test_labels(spatial_detection_network_test ondevice rvc2_all rvc4 ci smoke)
 
 dai_add_test(neural_network_nnarchive_behavior_test src/ondevice_tests/pipeline/node/neural_network_nnarchive_behavior_test.cpp)
+target_include_directories(neural_network_nnarchive_behavior_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
 target_link_libraries(neural_network_nnarchive_behavior_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_nnarchive_behavior_test ondevice rvc4 ci smoke)
 

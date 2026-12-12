@@ -1,11 +1,6 @@
-#include <archive.h>
-#include <archive_entry.h>
-
 #include <array>
 #include <catch2/catch_all.hpp>
-#include <filesystem>
 #include <memory>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -13,6 +8,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "nn_archive_test_utils.hpp"
 
 using namespace Catch::Matchers;
 
@@ -22,9 +18,6 @@ using namespace Catch::Matchers;
 // no real model: an empty file, or for RVC2NG only the header that identifies its model format.
 
 namespace {
-
-constexpr uint32_t INPUT_WIDTH = 512;
-constexpr uint32_t INPUT_HEIGHT = 288;
 
 enum class NodeType { NEURAL_NETWORK, DETECTION_NETWORK, SPATIAL_DETECTION_NETWORK };
 constexpr std::array<NodeType, 3> ALL_NODES = {NodeType::NEURAL_NETWORK, NodeType::DETECTION_NETWORK, NodeType::SPATIAL_DETECTION_NETWORK};
@@ -41,72 +34,6 @@ const char* nodeName(NodeType node) {
     return "unknown";
 }
 
-constexpr const char* QUASI_ARCHIVE_PATH = "neural_network_nnarchive_behavior_test.tar";
-
-void addArchiveEntry(struct archive* archive, const std::string& name, const std::string& data) {
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), &archive_entry_free);
-    archive_entry_set_pathname(entry.get(), name.c_str());
-    archive_entry_set_size(entry.get(), static_cast<la_int64_t>(data.size()));
-    archive_entry_set_filetype(entry.get(), AE_IFREG);
-    archive_entry_set_perm(entry.get(), 0644);
-    REQUIRE(archive_write_header(archive, entry.get()) == ARCHIVE_OK);
-    if(!data.empty()) {
-        REQUIRE(archive_write_data(archive, data.data(), data.size()) == static_cast<la_ssize_t>(data.size()));
-    }
-}
-
-nlohmann::json quasiConfig(const std::string& modelFile, const std::optional<std::string>& resizeMode) {
-    nlohmann::json preprocessing = {
-        {"mean", {0.0, 0.0, 0.0}}, {"scale", {1.0, 1.0, 1.0}}, {"reverse_channels", false}, {"interleaved_to_planar", true}, {"dai_type", nullptr}};
-    if(resizeMode.has_value()) preprocessing["resize_mode"] = *resizeMode;
-
-    nlohmann::json input = {{"name", "images"},
-                            {"dtype", "uint8"},
-                            {"input_type", "image"},
-                            {"shape", {1, INPUT_HEIGHT, INPUT_WIDTH, 3}},
-                            {"layout", "NHWC"},
-                            {"preprocessing", preprocessing}};
-    nlohmann::json output = {{"name", "output"}, {"dtype", "uint8"}, {"shape", {1, 85, 3024}}};
-    nlohmann::json headMetadata = {{"classes", nlohmann::json::array({"person"})},
-                                   {"n_classes", 1},
-                                   {"iou_threshold", 0.5},
-                                   {"conf_threshold", 0.5},
-                                   {"max_det", 300},
-                                   {"yolo_outputs", nlohmann::json::array({"output"})},
-                                   {"subtype", "yolov6r2"}};
-    nlohmann::json head = {{"parser", "YOLO"}, {"metadata", headMetadata}, {"outputs", nlohmann::json::array({"output"})}};
-    nlohmann::json model = {{"metadata", {{"name", "quasi"}, {"path", modelFile}, {"precision", "int8"}}},
-                            {"inputs", nlohmann::json::array({input})},
-                            {"outputs", nlohmann::json::array({output})},
-                            {"heads", nlohmann::json::array({head})}};
-    return {{"config_version", "1.0"}, {"model", model}};
-}
-
-void writeQuasiArchive(const std::filesystem::path& path,
-                       const std::string& modelFile,
-                       const std::string& modelData,
-                       const std::optional<std::string>& resizeMode) {
-    std::unique_ptr<struct archive, decltype(&archive_write_free)> archive(archive_write_new(), &archive_write_free);
-    REQUIRE(archive_write_set_format_ustar(archive.get()) == ARCHIVE_OK);
-    REQUIRE(archive_write_open_filename(archive.get(), path.string().c_str()) == ARCHIVE_OK);
-    addArchiveEntry(archive.get(), "config.json", quasiConfig(modelFile, resizeMode).dump());
-    addArchiveEntry(archive.get(), modelFile, modelData);
-    REQUIRE(archive_write_close(archive.get()) == ARCHIVE_OK);
-}
-
-dai::NNArchive loadQuasiArchive(const std::string& modelFile, const std::optional<std::string>& resizeMode, const std::string& modelData = "") {
-    const std::filesystem::path path = QUASI_ARCHIVE_PATH;
-    struct RemoveFile {
-        const std::filesystem::path& path;
-        ~RemoveFile() {
-            std::error_code ec;
-            std::filesystem::remove(path, ec);
-        }
-    } removeFile{path};
-    writeQuasiArchive(path, modelFile, modelData, resizeMode);
-    return dai::NNArchive(path);
-}
-
 // The model a platform supports, and the frame type a camera build requests when the archive does not set dai_type.
 struct QuasiModel {
     dai::Platform platform;
@@ -116,11 +43,11 @@ struct QuasiModel {
 };
 const std::array<QuasiModel, 2> QUASI_MODELS = {{
     {dai::Platform::RVC4, "quasi.dlc", "", dai::ImgFrame::Type::BGR888i},
-    {dai::Platform::RVC2NG, "quasi.bin", std::string("bhdr", 4) + std::string(12, '\0') + "bver" + std::string(4, '\0'), dai::ImgFrame::Type::BGR888p},
+    {dai::Platform::RVC2NG, "quasi.bin", nn_archive_test::rvc2ngHeader, dai::ImgFrame::Type::BGR888p},
 }};
 
 dai::NNArchive quasiArchive(const QuasiModel& model, const std::optional<std::string>& resizeMode) {
-    return loadQuasiArchive(model.file, resizeMode, model.data);
+    return nn_archive_test::loadQuasiArchive(model.file, resizeMode, model.data);
 }
 
 // The quasi model of the device's platform. Skips the test on a platform without one.
@@ -190,7 +117,7 @@ dai::ImgFrameCapability buildWithCapability(dai::Pipeline& pipeline,
 // | type  | The archive dai_type if it is set. Else BGR888p on RVC2/RVC3/RVC2NG, BGR888i on RVC4.  |
 void requireArchiveSizeAndType(const dai::ImgFrameCapability& request, const QuasiModel& model) {
     REQUIRE(request.size.value.has_value());
-    REQUIRE(std::get<std::pair<uint32_t, uint32_t>>(*request.size.value) == std::make_pair(INPUT_WIDTH, INPUT_HEIGHT));
+    REQUIRE(std::get<std::pair<uint32_t, uint32_t>>(*request.size.value) == std::make_pair(nn_archive_test::INPUT_WIDTH, nn_archive_test::INPUT_HEIGHT));
     REQUIRE(request.type == model.defaultType);
 }
 
@@ -343,7 +270,7 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
 // |-------------------------------------------------------|--------------------------------------------------------------|
 // | Archive resize_mode is not CROP, STRETCH or LETTERBOX | The archive does not load: Invalid preprocessing resize_mode |
 TEST_CASE("NNArchive does not load an archive with an unsupported resize_mode") {
-    REQUIRE_THROWS_WITH(loadQuasiArchive("quasi.dlc", "FOO"), ContainsSubstring("Invalid preprocessing resize_mode: FOO"));
+    REQUIRE_THROWS_WITH(nn_archive_test::loadQuasiArchive("quasi.dlc", "FOO"), ContainsSubstring("Invalid preprocessing resize_mode: FOO"));
 }
 
 // Decision matrix: errors
@@ -351,7 +278,7 @@ TEST_CASE("NNArchive does not load an archive with an unsupported resize_mode") 
 // |------------------------------------------------------------------|-------------------------------------------------------------------------------|
 // | A program changes the loaded config to a value that is not valid | getInputResizeMode throws Unsupported preprocessing resize_mode in NNArchive  |
 TEST_CASE("NNArchive getInputResizeMode rejects an unsupported resize_mode in the loaded config") {
-    auto archive = loadQuasiArchive("quasi.dlc", "CROP");
+    auto archive = nn_archive_test::loadQuasiArchive("quasi.dlc", "CROP");
     REQUIRE(archive.getInputResizeMode() == dai::ImgResizeMode::CROP);
 
     // The config parser rejects unsupported values at load, so change the loaded config to reach this check
@@ -372,7 +299,7 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
 
     // OTHER model types (for example ONNX) are not supported on any device platform, and each quasi model only on its own
     std::vector<std::pair<std::string, dai::NNArchive>> archives;
-    archives.emplace_back("quasi.onnx", loadQuasiArchive("quasi.onnx", std::nullopt));
+    archives.emplace_back("quasi.onnx", nn_archive_test::loadQuasiArchive("quasi.onnx", std::nullopt));
     for(const auto& model : QUASI_MODELS) {
         if(model.platform != device->getPlatform()) archives.emplace_back(model.file, quasiArchive(model, std::nullopt));
     }

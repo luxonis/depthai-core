@@ -20,8 +20,9 @@ namespace dai {
 namespace {
 // An RVC2NG model is a chunked file: a "bhdr" chunk, then a "bver" chunk at byte 16.
 bool isRvc2ngModel(const std::vector<uint8_t>& model) {
-    constexpr std::string_view header = "bhdr", version = "bver";
-    return model.size() >= 20 && std::equal(header.begin(), header.end(), model.begin()) && std::equal(version.begin(), version.end(), model.begin() + 16);
+    constexpr std::string_view HEADER = "bhdr";
+    constexpr std::string_view VERSION = "bver";
+    return model.size() >= 20 && std::equal(HEADER.begin(), HEADER.end(), model.begin()) && std::equal(VERSION.begin(), VERSION.end(), model.begin() + 16);
 }
 }  // namespace
 
