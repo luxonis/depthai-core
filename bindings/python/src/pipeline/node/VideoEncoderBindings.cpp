@@ -13,7 +13,7 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
     py::enum_<VideoEncoderProperties::Profile> videoEncoderPropertiesProfile(videoEncoderProperties, "Profile", DOC(dai, VideoEncoderProperties, Profile));
     py::enum_<VideoEncoderProperties::RateControlMode> videoEncoderPropertiesProfileRateControlMode(
         videoEncoderProperties, "RateControlMode", DOC(dai, VideoEncoderProperties, RateControlMode));
-    py::enum_<VideoEncoderProperties::FrameMode> frameMode(videoEncoderProperties, "FrameMode");
+    py::enum_<VideoEncoderProperties::FrameMode> frameMode(videoEncoderProperties, "FrameMode", DOC(dai, VideoEncoderProperties, FrameMode));
     auto videoEncoder = ADD_NODE(VideoEncoder);
 
     ///////////////////////////////////////////////////////////////////////
@@ -46,7 +46,7 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
     videoEncoderProperties.def(py::init<>());
 
     videoEncoderProperties.def_readwrite("frameRate", &dai::VideoEncoderProperties::frameRate, DOC(dai, VideoEncoderProperties, frameRate))
-        .def_readwrite("frameMode", &VideoEncoderProperties::frameMode)
+        .def_readwrite("frameMode", &VideoEncoderProperties::frameMode, DOC(dai, VideoEncoderProperties, frameMode))
         .def_readwrite("lossless", &dai::VideoEncoderProperties::lossless, DOC(dai, VideoEncoderProperties, lossless))
         .def_readwrite("bitrate", &VideoEncoderProperties::bitrate)
         .def_readwrite("keyframeFrequency", &VideoEncoderProperties::keyframeFrequency)
@@ -115,8 +115,8 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
         .def("setNumBFrames", &VideoEncoder::setNumBFrames, py::arg("numBFrames"), DOC(dai, node, VideoEncoder, setNumBFrames))
         .def("setQuality", &VideoEncoder::setQuality, py::arg("quality"), DOC(dai, node, VideoEncoder, setQuality))
         .def("setLossless", &VideoEncoder::setLossless, DOC(dai, node, VideoEncoder, setLossless))
-        .def("setFrameMode", &VideoEncoder::setFrameMode, py::arg("mode"), "Select AUTO, SINGLE or PAIRED picture submission on RVC2NG.")
-        .def("getFrameMode", &VideoEncoder::getFrameMode, "Return the requested picture submission mode.")
+        .def("setFrameMode", &VideoEncoder::setFrameMode, py::arg("mode"), DOC(dai, node, VideoEncoder, setFrameMode))
+        .def("getFrameMode", &VideoEncoder::getFrameMode, DOC(dai, node, VideoEncoder, getFrameMode))
         .def("setFrameRate", &VideoEncoder::setFrameRate, py::arg("frameRate"), DOC(dai, node, VideoEncoder, setFrameRate))
         .def("getRateControlMode", &VideoEncoder::getRateControlMode, DOC(dai, node, VideoEncoder, getRateControlMode))
         .def("getProfile", &VideoEncoder::getProfile, DOC(dai, node, VideoEncoder, getProfile))

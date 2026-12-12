@@ -14,6 +14,13 @@ std::shared_ptr<VideoEncoder> VideoEncoder::build(Node::Output& input) {
     input.link(this->input);
     return std::static_pointer_cast<VideoEncoder>(shared_from_this());
 }
+
+void VideoEncoder::buildStage1() {
+    if(properties.frameMode != Properties::FrameMode::AUTO && device && device->getPlatform() != Platform::RVC2NG) {
+        throw std::invalid_argument("VideoEncoder SINGLE and PAIRED require RVC2NG. Use AUTO on this platform.");
+    }
+}
+
 // node properties
 void VideoEncoder::setNumFramesPool(int frames) {
     properties.numFramesPool = frames;

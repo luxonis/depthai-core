@@ -76,6 +76,7 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
      */
     float frameRate = 30.0f;
 
+    /// Requested picture submission mode. Only RVC2NG supports SINGLE and PAIRED.
     FrameMode frameMode = FrameMode::AUTO;
 
     void serialize(std::vector<std::uint8_t>& data, SerializationType type = SerializationType::LIBNOP) const override;

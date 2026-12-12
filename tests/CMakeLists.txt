@@ -1190,6 +1190,9 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     target_compile_definitions(video_encoder_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
 
+dai_add_test(video_encoder_properties_test src/onhost_tests/video_encoder_properties_test.cpp)
+dai_set_test_labels(video_encoder_properties_test onhost ci)
+
 dai_add_test(video_encoder_outputs_test src/ondevice_tests/video_encoder_outputs_test.cpp)
 dai_set_test_labels(video_encoder_outputs_test ondevice)
 

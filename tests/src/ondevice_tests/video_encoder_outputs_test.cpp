@@ -33,24 +33,6 @@ std::shared_ptr<dai::ImgFrame> pattern(Type type, int sequence) {
 }
 }  // namespace
 
-TEST_CASE("VideoEncoder frame mode survives pipeline serialization") {
-    using Mode = dai::VideoEncoderProperties::FrameMode;
-    const auto mode = GENERATE(Mode::AUTO, Mode::SINGLE, Mode::PAIRED);
-    auto encoder = dai::node::VideoEncoder::create();
-    REQUIRE(encoder->getFrameMode() == Mode::AUTO);
-    encoder->setFrameMode(mode);
-    encoder->setDefaultProfilePreset(50, Profile::H264_HIGH);
-    REQUIRE(encoder->getFrameMode() == mode);
-    std::vector<std::uint8_t> data;
-    encoder->getProperties().serialize(data, dai::SerializationType::LIBNOP);
-    dai::VideoEncoderProperties props;
-    REQUIRE(dai::utility::deserialize(data, props));
-    REQUIRE(props.frameMode == mode);
-    REQUIRE(props.profile == Profile::H264_HIGH);
-    REQUIRE(props.frameRate == 50);
-    REQUIRE(props.keyframeFrequency == 50);
-}
-
 TEST_CASE("VideoEncoder preserves host frames on both outputs") {
     const auto profile = GENERATE(Profile::H264_HIGH, Profile::H265_MAIN, Profile::MJPEG);
     const auto type = profile == Profile::H265_MAIN ? Type::NV16 : Type::NV12;
@@ -61,6 +43,7 @@ TEST_CASE("VideoEncoder preserves host frames on both outputs") {
     dai::Pipeline pipeline;
     auto encoder = pipeline.create<dai::node::VideoEncoder>();
     encoder->setDefaultProfilePreset(30, profile);
+    if(profile == Profile::H264_HIGH) encoder->setFrameMode(dai::VideoEncoderProperties::FrameMode::SINGLE);
     encoder->setKeyframeFrequency(4);
     encoder->setNumFramesPool(2);
     auto input = encoder->input.createInputQueue();
@@ -130,4 +113,14 @@ TEST_CASE("A camera preview keeps its requested format alongside VideoEncoder") 
         REQUIRE(packet->getData().size() == packet->frameSize);
         REQUIRE(packet->frameSize > 5u);
     }
+}
+
+TEST_CASE("PAIRED rejects host input before accepting any frames") {
+    dai::Pipeline pipeline;
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setDefaultProfilePreset(30, Profile::H264_HIGH);
+    encoder->setFrameMode(dai::VideoEncoderProperties::FrameMode::PAIRED);
+    auto input = encoder->input.createInputQueue();
+    auto out = encoder->out.createOutputQueue();
+    REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("PAIRED requires"));
 }

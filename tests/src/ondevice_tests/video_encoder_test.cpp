@@ -344,3 +344,13 @@ TEST_CASE("Test VideoEncoder H264 & H265 profiles comparison") {
     // Clear the encoded video file
     std::filesystem::remove(encodedPath);
 }
+
+TEST_CASE("Explicit VideoEncoder frame modes require RVC2NG") {
+    using Mode = dai::VideoEncoderProperties::FrameMode;
+    const auto mode = GENERATE(Mode::SINGLE, Mode::PAIRED);
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG) SKIP("RVC2NG supports explicit submission modes");
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setFrameMode(mode);
+    REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("SINGLE and PAIRED require RVC2NG"));
+}
