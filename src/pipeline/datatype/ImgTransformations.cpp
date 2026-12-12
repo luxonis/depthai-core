@@ -61,7 +61,7 @@ inline dai::RotatedRect keepSourceAngle(dai::RotatedRect fitted, float sourceAng
     return fitted;
 }
 
-inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedRect& rect) {
+inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedRect& rect, float tolerance = 0.0f) {
     auto theta = -rect.angle * (float)M_PI / 180.0f;
     float hw = rect.size.width / 2.0f;
     float hh = rect.size.height / 2.0f;
@@ -77,7 +77,7 @@ inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedR
 
     auto transformed = impl::matvecmul(basis, {ptx, pty});
 
-    return std::abs(transformed[0]) <= hw && std::abs(transformed[1]) <= hh;
+    return std::abs(transformed[0]) <= hw + tolerance && std::abs(transformed[1]) <= hh + tolerance;
 }
 
 dai::Point2f interSourceFrameTransform(dai::Point2f sourcePt, const ImgTransformation& from, const ImgTransformation& to) {
@@ -266,7 +266,7 @@ bool ImgTransformation::getSrcMaskPt(size_t x, size_t y) {
 };
 bool ImgTransformation::getDstMaskPt(size_t x, size_t y) {
     calcCrops();
-    return srcCrop.size.width > 0 && isPointInRotatedRectangle({(float)x, (float)y}, dstCrop);
+    return srcCrop.size.width > 0 && isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, dstCrop, ROUND_UP_EPS);
 };
 
 ImgTransformation& ImgTransformation::addTransformation(const std::array<std::array<float, 3>, 3>& matrix) {
@@ -285,7 +285,7 @@ ImgTransformation& ImgTransformation::addCrop(int x, int y, int width, int heigh
     std::array<std::array<float, 3>, 4> corners = {{{0, 0, 1}, {(float)width, 0, 1}, {(float)width, (float)height, 1}, {0, (float)height, 1}}};
     std::vector<std::array<float, 2>> srcCorners(4);
     for(auto i = 0; i < 4; ++i) {
-        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrix, corners[i]));
+        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrixInv, corners[i]));
         srcCorners[i] = {corner[0], corner[1]};
     }
     auto rect = impl::getOuterRotatedRect(srcCorners);

@@ -84,6 +84,69 @@ TEST_CASE("ImgTransformation equality detects every alignment-relevant change") 
     requireDifferent([width, height](auto& transformation) { transformation.setSourceSize(width - 1, height); });
 }
 
+TEST_CASE("ImgTransformation records a scaled camera crop in source coordinates", "[ImgTransformation]") {
+    dai::ImgTransformation view(4032, 3024);
+    view.addScale(1280.0f / 4032, 960.0f / 3024);
+
+    SECTION("Full frame") {
+        view.addCrop(0, 0, 1280, 960);
+        CHECK(view.getSrcMaskPt(4031, 3023));
+        CHECK(view.getDstMaskPt(0, 0));
+        CHECK(view.getDstMaskPt(1279, 959));
+    }
+
+    SECTION("Center crop to 16:9") {
+        view.addCrop(0, 120, 1280, 720);
+        CHECK_FALSE(view.getSrcMaskPt(2016, 377));
+        CHECK(view.getSrcMaskPt(2016, 378));
+        CHECK(view.getSrcMaskPt(2016, 2645));
+        CHECK_FALSE(view.getSrcMaskPt(2016, 2647));
+        CHECK(view.getDstMaskPt(0, 0));
+        CHECK(view.getDstMaskPt(640, 360));
+        CHECK(view.getDstMaskPt(1279, 719));
+    }
+
+    SECTION("A shallow crop keeps its first row") {
+        view.addCrop(0, 120, 1280, 40);
+        CHECK(view.getDstMaskPt(640, 0));
+        CHECK(view.getDstMaskPt(640, 39));
+        view.addPadding(1, 0, 0, 0);
+        CHECK_FALSE(view.getDstMaskPt(640, 0));
+        CHECK(view.getDstMaskPt(640, 1));
+    }
+}
+
+TEST_CASE("ImgTransformation maps an off-center crop back to the sensor", "[ImgTransformation]") {
+    dai::ImgTransformation view(800, 600);
+    view.addScale(0.5f, 0.5f).addCrop(100, 50, 200, 100);
+
+    const auto crops = view.getSrcCrops();
+    REQUIRE(crops.size() == 1);
+    CHECK(crops[0].center.x == Catch::Approx(400));
+    CHECK(crops[0].center.y == Catch::Approx(200));
+    CHECK(crops[0].size.width == Catch::Approx(400));
+    CHECK(crops[0].size.height == Catch::Approx(200));
+    CHECK_FALSE(view.getSrcMaskPt(199, 100));
+    CHECK_FALSE(view.getSrcMaskPt(200, 99));
+    CHECK(view.getSrcMaskPt(200, 100));
+    CHECK(view.getSrcMaskPt(599, 299));
+    CHECK(view.getDstMaskPt(0, 0));
+    CHECK(view.getDstMaskPt(199, 99));
+}
+
+TEST_CASE("ImgTransformation intersects successive crops on the sensor", "[ImgTransformation]") {
+    dai::ImgTransformation view(640, 480);
+    view.addScale(0.5f, 0.5f).addCrop(0, 24, 320, 192);
+    view.addScale(0.5f, 0.5f).addCrop(0, 8, 160, 80);
+
+    CHECK_FALSE(view.getSrcMaskPt(320, 79));
+    CHECK(view.getSrcMaskPt(320, 80));
+    CHECK(view.getSrcMaskPt(320, 399));
+    CHECK_FALSE(view.getSrcMaskPt(320, 401));
+    CHECK(view.getDstMaskPt(0, 0));
+    CHECK(view.getDstMaskPt(159, 79));
+}
+
 int testPadding() {
     auto sourceImageFrame = std::make_shared<dai::ImgFrame>();
     sourceImageFrame->setWidth(1920);
