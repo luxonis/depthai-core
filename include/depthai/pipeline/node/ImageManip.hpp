@@ -83,12 +83,13 @@ class ImageManip : public DeviceNodeCRTP<DeviceNode, ImageManip, ImageManipPrope
      *  - HW: Prefer the dedicated hardware image manipulation backend.
      *  - GPU: Prefer the GPU backend on platforms that support it.
      *  - AUTO: Let the runtime select the backend for the input storage and requested operations.
-     *  - CV prefers the RVC2NG computer vision engine for supported crops and resizes.
-     *    Select CV when another node needs the lens distortion correction (LDC) engine.
-     *    ImageManip does not check engine load. Lens correction still uses LDC when supported.
-     *    The two engines can sample different pixels when resizing.
-     *    Other devices reject CV when the pipeline reads the node properties.
-     *    A node explicitly configured to run on the host always uses software.
+     *  - CV: Prefer the RVC2NG hardware scaler for supported crops and resizes.
+     *    Lens correction, rotations and NV16 crops with odd coordinates or dimensions can
+     *    still use the lens distortion correction (LDC) engine. The two engines can sample
+     *    different pixels. The runtime serializes their jobs and does not check engine load.
+     *
+     * Starting a device pipeline throws if CV is selected on another platform or GPU is
+     * selected on RVC2NG. A node explicitly configured to run on the host uses software.
      *
      * On RVC4, hardware-accelerated backends can cause some unexpected behavior when using multiple
      * ImageManip nodes in series. Currently, the only operation affected is downscaling.

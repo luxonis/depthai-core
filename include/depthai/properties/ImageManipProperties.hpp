@@ -16,7 +16,7 @@ struct ImageManipProperties : PropertiesSerializable<Properties, ImageManipPrope
      *  - HW: Prefer the dedicated hardware image manipulation backend.
      *  - GPU: Prefer the GPU backend on platforms that support it.
      *  - AUTO: Let the runtime select the backend for the input storage and requested operations.
-     *  - CV prefers the RVC2NG computer vision engine for supported crops and resizes.
+     *  - CV: Prefer the RVC2NG hardware scaler for supported crops and resizes.
      *    Lens correction still uses the lens distortion correction (LDC) engine when supported.
      *
      * On RVC4, hardware-accelerated backends can cause some unexpected behavior when using multiple
