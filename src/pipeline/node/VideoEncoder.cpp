@@ -15,10 +15,12 @@ std::shared_ptr<VideoEncoder> VideoEncoder::build(Node::Output& input) {
     return std::static_pointer_cast<VideoEncoder>(shared_from_this());
 }
 
-void VideoEncoder::buildStage1() {
+VideoEncoder::Properties& VideoEncoder::getProperties() {
+    // A pipeline can be built before the caller chooses the submission mode.
     if(properties.frameMode != Properties::FrameMode::AUTO && device && device->getPlatform() != Platform::RVC2NG) {
         throw std::invalid_argument("VideoEncoder SINGLE and PAIRED require RVC2NG. Use AUTO on this platform.");
     }
+    return properties;
 }
 
 // node properties
