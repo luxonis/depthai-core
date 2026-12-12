@@ -62,7 +62,10 @@ void forEachImageManipInput(N& node, const ImageManipConfig& initialConfig, cons
             auto blockEvent = node.inputBlockEvent();
             const bool synchronous = node.inputConfig.getWaitForMessage();
             update = synchronous ? node.inputConfig.template get<ImageManipConfig>() : node.inputConfig.template tryGet<ImageManipConfig>();
-            if(synchronous && !update) return;
+            if(synchronous && !update) {
+                logger->warn("Expected an ImageManipConfig on inputConfig, skipping invalid message");
+                continue;
+            }
 
             const bool reuse = synchronous && image && update->getReusePreviousImage();
             if(!reuse) {
