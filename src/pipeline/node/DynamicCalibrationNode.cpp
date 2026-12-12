@@ -1375,6 +1375,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
         try {
             std::tie(productName, boardName) = getProductAndBoardName();
         } catch(const std::exception& ex) {
+            if(!isRunning()) {
+                throw;
+            }
             logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
         }
         pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
@@ -1710,7 +1713,15 @@ void DynamicCalibration::run() {
     auto previousLoadingTimeFloat =
         std::chrono::steady_clock::now() + std::chrono::duration<float>(DynamicCalibrationControl::Commands::StartCalibration{}.calibrationPeriod);
     auto previousLoadingTime = std::chrono::time_point_cast<std::chrono::steady_clock::duration>(previousLoadingTimeFloat);
-    auto initResult = initializePipeline();
+    auto initResult = DynamicCalibration::ErrorCode::OK;
+    try {
+        initResult = initializePipeline();
+    } catch(const std::exception&) {
+        if(isRunning()) {
+            throw;
+        }
+        return;
+    }
     if(initResult != DynamicCalibration::ErrorCode::OK) {
         logger->error("DynamicCalibration initialization failed with error code {}", static_cast<int>(initResult));
         return;

@@ -1033,6 +1033,29 @@ class CountingNameReads : public dai::node::DynamicCalibration {
         return names;
     }
 };
+
+class NameReadAfterClose : public dai::node::DynamicCalibration {
+   public:
+    explicit NameReadAfterClose(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+
+    std::atomic<bool> readStarted{false};
+    std::atomic<bool> readFailed{false};
+
+   protected:
+    std::pair<std::string, std::string> getProductAndBoardName() override {
+        readStarted = true;
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while(!device->isClosed() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        try {
+            return DynamicCalibration::getProductAndBoardName();
+        } catch(const std::exception&) {
+            readFailed = true;
+            throw;
+        }
+    }
+};
 }  // namespace
 
 TEST_CASE("DynamicCalibration: the RVC4 firmware keeps the calibration library off the prime core by default") {
@@ -1077,4 +1100,27 @@ TEST_CASE("DynamicCalibration: the device name is read once at start, not during
     pipeline.stop();
     pipeline.wait();
     REQUIRE(dynCalib->nameReads == 1);
+}
+
+TEST_CASE("DynamicCalibration: a stop during the device name read at start ends the node quietly") {
+    auto device = std::make_shared<dai::Device>();
+    dai::Pipeline pipeline(device);
+    auto dynCalib = std::make_shared<NameReadAfterClose>(device);
+    dynCalib->buildInternal();
+    pipeline.add(dynCalib);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    camLeft->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->left);
+    camRight->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->right);
+
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + 30s;
+    while(!dynCalib->readStarted && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    REQUIRE(dynCalib->readStarted);
+
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(dynCalib->readFailed);
 }
