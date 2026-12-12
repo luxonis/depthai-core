@@ -184,10 +184,10 @@ Camera::Properties& Camera::getProperties() {
     const int bytes = getMaxSizePoolRaw();
     if(frames == properties.numFramesPoolRaw && bytes == properties.maxSizePoolRaw) return properties;
 
-    pimpl->resolvedProperties = properties;
-    pimpl->resolvedProperties->numFramesPoolRaw = frames;
-    pimpl->resolvedProperties->maxSizePoolRaw = bytes;
-    return *pimpl->resolvedProperties;
+    auto& resolved = pimpl->resolvedProperties.emplace(properties);
+    resolved.numFramesPoolRaw = frames;
+    resolved.maxSizePoolRaw = bytes;
+    return resolved;
 }
 
 // Get current board socket

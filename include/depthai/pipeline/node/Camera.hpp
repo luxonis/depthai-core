@@ -132,11 +132,18 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Sensor samples before ISP processing, at the selected sensor mode's resolution.
-     * Check the frame type and stride before interpreting the data. RVC2NG exposes
-     * native RAW16 (one little-endian word per sample) for supported linear modes.
-     * The sensor precision can be lower than 16 bits. Other platforms may use
-     * MIPI CSI-2 packed RAW10. On RVC2NG this output can run alone or alongside
-     * processed outputs. Only the processed outputs follow image orientation.
+     * RVC2 sends PACK10 and RVC4 sends RAW10. Both use MIPI CSI-2 packing.
+     * ImgFrame::getFrame() does not unpack them. Use getData() and the row
+     * stride as shown in the camera_raw example.
+     *
+     * On supported RVC2NG linear modes, getFrame() returns RAW16 directly,
+     * with one little-endian word per sample. Sensor precision can be lower
+     * than 16 bits. RAW can run alone or alongside processed outputs on
+     * RVC2NG. Only the processed outputs follow image orientation.
+     *
+     * On RVC2NG, connecting RAW enables automatic sizing for each unset pool limit.
+     * Explicit counts and byte limits apply whether set through the setters or the
+     * public properties, including three frames or 10 MiB.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -210,14 +217,16 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
     std::shared_ptr<Camera> setOutputsMaxSizePool(int size);
 
     /**
-     * Get number of frames in raw pool
-     * @return Frame count, or CameraProperties::AUTO for automatic sizing
+     * Get the RAW pool frame count.
+     * @return The configured count. With no count set, returns CameraProperties::AUTO
+     * on RVC2NG when raw is connected, and 3 otherwise (including RVC2 and RVC4).
      */
     int getRawNumFramesPool() const;
 
     /**
-     * Get maximum size of raw pool
-     * @return Maximum size in bytes, or CameraProperties::AUTO for automatic sizing
+     * Get the RAW pool size limit in bytes.
+     * @return The configured limit. With no byte limit set, returns CameraProperties::AUTO
+     * on RVC2NG when raw is connected, and 10 MiB otherwise (including RVC2 and RVC4).
      */
     int getMaxSizePoolRaw() const;
 
