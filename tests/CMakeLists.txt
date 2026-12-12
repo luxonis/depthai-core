@@ -1183,6 +1183,13 @@ foreach(name IN LISTS camera_behaviour_tagged_tests)
 endforeach()
 set_tests_properties(${camera_behaviour_tests} ${camera_behaviour_tagged_tests} PROPERTIES TIMEOUT 180)
 
+# Check the camera firmware's exit status through Gate over TCP.
+dai_add_test(camera_shutdown_test src/ondevice_tests/pipeline/node/camera_shutdown_test.cpp)
+target_include_directories(camera_shutdown_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
+target_link_libraries(camera_shutdown_test PRIVATE httplib::httplib)
+dai_set_test_labels(camera_shutdown_test ondevice nousb noreplayci)
+set_tests_properties(camera_shutdown_test PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+
 # VideoEncoder test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(video_encoder_test src/ondevice_tests/video_encoder_test.cpp)
@@ -1324,6 +1331,7 @@ set(rvc2ng_tests
     regression_boot_test
     bridge_large_messages
     camera_streams_test
+    camera_shutdown_test
     camera_calibration_metadata_test
     camera_capability_test
     camera_isp_rate_test
