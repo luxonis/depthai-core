@@ -87,15 +87,7 @@ void decodeR1AF(const dai::NNData& nnData,
                     continue;
                 }
 
-                int bestC = 0;
-                float bestConf = 0.0f;
-                for(int c = 0; c < numClasses; ++c) {
-                    float candidateProb = outputData.get(c + 5, row, col);
-                    if(candidateProb > bestConf) {
-                        bestConf = candidateProb;
-                        bestC = c;
-                    }
-                }
+                const auto [bestC, bestConf] = outputData.bestClass(5, numClasses, row, col);
                 if(bestConf < confidenceThr) {
                     continue;
                 }
@@ -389,15 +381,7 @@ void decodeV5AB(const dai::NNData& nnData,
                     const float obj = outputData.get(ch0 + 4, row, col);
                     if(obj < confidenceThr) continue;
 
-                    int bestC = 0;
-                    float bestConf = 0.0f;
-                    for(int c = 0; c < numClasses; ++c) {
-                        const float candidateProb = outputData.get(ch0 + 5 + c, row, col);
-                        if(candidateProb > bestConf) {
-                            bestConf = candidateProb;
-                            bestC = c;
-                        }
-                    }
+                    const auto [bestC, bestConf] = outputData.bestClass(ch0 + 5, numClasses, row, col);
                     const float conf = obj * bestConf;
                     if(conf < confidenceThr) continue;
 
@@ -508,23 +492,15 @@ void decodeTLBR(const dai::NNData& nnData,
                     continue;
                 }
 
-                int bestC = 0;
-                float bestConf = 0.0f;
-                for(int c = 0; c < numClasses; ++c) {
-                    float candidateProb = outputData.get(c + 5, row, col);
-                    if(candidateProb > bestConf) {
-                        bestConf = candidateProb;
-                        bestC = c;
-                    }
+                const auto [bestC, bestConf] = outputData.bestClass(5, numClasses, row, col);
+                if(bestConf < confidenceThr) {
+                    continue;
                 }
+
                 float xmin = (col - outputData.get(0, row, col) + 0.5f) * stride;
                 float ymin = (row - outputData.get(1, row, col) + 0.5f) * stride;
                 float xmax = (col + outputData.get(2, row, col) + 0.5f) * stride;
                 float ymax = (row + outputData.get(3, row, col) + 0.5f) * stride;
-
-                if(bestConf < confidenceThr) {
-                    continue;
-                }
 
                 xmin = std::max(0.0f, std::min(xmin, float(inputWidth)));
                 ymin = std::max(0.0f, std::min(ymin, float(inputHeight)));
@@ -622,15 +598,7 @@ void decodeEndToEnd(const dai::NNData& nnData,
         if(score < confidenceThr) {
             continue;
         }
-        int bestC = 0;
-        float bestConf = 0.0f;
-        for(int c = 0; c < numClasses; ++c) {
-            float candidateProb = outputData.get(c + 5, 0, col);
-            if(candidateProb > bestConf) {
-                bestConf = candidateProb;
-                bestC = c;
-            }
-        }
+        const auto [bestC, bestConf] = outputData.bestClass(5, numClasses, 0, col);
 
         float xmin = outputData.get(0, 0, col);
         float ymin = outputData.get(1, 0, col);
@@ -786,43 +754,30 @@ std::vector<std::string> resolveLayerNames(const dai::NNData& nnData, const std:
 }
 
 float YoloIntersectionOverUnion(const DetectionCandidate& box1, const DetectionCandidate& box2) {
-    float width_of_overlap_area = fmin(box1.xmax, box2.xmax) - fmax(box1.xmin, box2.xmin);
-    float height_of_overlap_area = fmin(box1.ymax, box2.ymax) - fmax(box1.ymin, box2.ymin);
-    float area_of_overlap;
-    if(width_of_overlap_area < 0 || height_of_overlap_area < 0)
-        area_of_overlap = 0;
-    else
-        area_of_overlap = width_of_overlap_area * height_of_overlap_area;
-    float box_1_area = (box1.ymax - box1.ymin) * (box1.xmax - box1.xmin);
-    float box_2_area = (box2.ymax - box2.ymin) * (box2.xmax - box2.xmin);
-    float area_of_union = box_1_area + box_2_area - area_of_overlap;
-    return area_of_overlap / area_of_union;
+    const float width = std::min(box1.xmax, box2.xmax) - std::max(box1.xmin, box2.xmin);
+    if(width <= 0) return 0;
+    const float height = std::min(box1.ymax, box2.ymax) - std::max(box1.ymin, box2.ymin);
+    if(height <= 0) return 0;
+
+    const float intersection = width * height;
+    const float area1 = (box1.ymax - box1.ymin) * (box1.xmax - box1.xmin);
+    const float area2 = (box2.ymax - box2.ymin) * (box2.xmax - box2.xmin);
+    return intersection / (area1 + area2 - intersection);
 }
 
 std::vector<DetectionCandidate> nonMaximumSuppression(std::vector<DetectionCandidate>& detectionCandidates, float iouThr) {
     std::sort(
         detectionCandidates.begin(), detectionCandidates.end(), [](const DetectionCandidate& a, const DetectionCandidate& b) { return a.score > b.score; });
 
-    std::vector<uint8_t> keep(detectionCandidates.size(), 1);
-    std::vector<size_t> keepIndices;
-    keepIndices.reserve(detectionCandidates.size());
-
-    for(size_t i = 0; i < detectionCandidates.size(); ++i) {
-        if(!keep[i]) continue;
-        keepIndices.push_back(i);
-
-        for(size_t j = i + 1; j < detectionCandidates.size(); ++j) {
-            if(!keep[j]) continue;
-            if(YoloIntersectionOverUnion(detectionCandidates[i], detectionCandidates[j]) >= iouThr) {
-                keep[j] = 0;
-            }
+    // Only earlier survivors can suppress a candidate. Stop at the first match.
+    std::vector<DetectionCandidate> keepCandidates;
+    keepCandidates.reserve(std::min(detectionCandidates.size(), defaultMaxDetectionsPerFrame));
+    for(const auto& candidate : detectionCandidates) {
+        const auto suppresses = [&](const DetectionCandidate& kept) { return YoloIntersectionOverUnion(kept, candidate) >= iouThr; };
+        if(std::none_of(keepCandidates.begin(), keepCandidates.end(), suppresses)) {
+            keepCandidates.push_back(candidate);
         }
     }
-
-    std::vector<DetectionCandidate> keepCandidates;
-    keepCandidates.reserve(keepIndices.size());
-    for(size_t idx : keepIndices) keepCandidates.push_back(detectionCandidates[idx]);
-
     return keepCandidates;
 }
 
@@ -830,6 +785,7 @@ void createImgDetections(const std::vector<DetectionCandidate>& detectionCandida
                          dai::ImgDetections& outDetections,
                          unsigned int width,
                          unsigned int height) {
+    outDetections.detections.reserve(outDetections.detections.size() + detectionCandidates.size());
     for(const auto& det : detectionCandidates) {
         dai::ImgDetection detection;
         dai::RotatedRect rotatedRect(dai::Rect(dai::Point2f(det.xmin, det.ymin), dai::Point2f(det.xmax, det.ymax)), 0.0f);
