@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+from pathlib import Path
+
 import cv2
 import depthai as dai
 import numpy as np
@@ -8,7 +10,12 @@ import time
 # Create pipeline
 with dai.Pipeline() as pipeline:
     cameraNode = pipeline.create(dai.node.Camera).build()
-    detectionNetwork = pipeline.create(dai.node.DetectionNetwork).build(cameraNode, dai.NNModelDescription("yolov6-nano"))
+    if pipeline.getDefaultDevice().getPlatform() == dai.Platform.RVC2NG:
+        # install_requirements.py downloads this archive alongside the other example models.
+        model = dai.NNArchive(str(Path(__file__).resolve().parents[1] / "models" / "yolov6n.rvc2ng.tar.xz"))
+    else:
+        model = dai.NNModelDescription("yolov6-nano")
+    detectionNetwork = pipeline.create(dai.node.DetectionNetwork).build(cameraNode, model)
     labelMap = detectionNetwork.getClasses()
 
     qRgb = detectionNetwork.passthrough.createOutputQueue()

@@ -20,10 +20,14 @@ if(DEPTHAI_ENABLE_REMOTE_CONNECTION AND DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(detection_network detection_network.cpp ON OFF)
-dai_set_example_test_labels(detection_network ondevice rvc2_all rvc4 rvc4rgb ci)
+target_compile_definitions(detection_network PRIVATE YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}")
+dai_set_example_test_labels(detection_network ondevice rvc2_all rvc2ng rvc4 rvc4rgb ci)
 
 dai_add_example(detection_network_remap detection_network_remap.cpp ON OFF)
 dai_set_example_test_labels(detection_network_remap ondevice rvc2_all rvc4 ci)
+if(TEST detection_network_remap)
+    set_property(TEST detection_network_remap APPEND PROPERTY SKIP_REGULAR_EXPRESSION "Device has no stereo camera pair for Depth node[.]")
+endif()
 
 dai_add_example(detection_and_segmentation detection_and_segmentation.cpp ON OFF)
 dai_set_example_test_labels(detection_and_segmentation rvc2_all rvc4 ci)

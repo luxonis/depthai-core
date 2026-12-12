@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 
+#include "nn_archive_test_utils.hpp"
+
 TEST_CASE("NNArchive loads a BLOB properly") {
     dai::NNArchive nnArchive(BLOB_ARCHIVE_PATH);
 
@@ -53,4 +55,12 @@ TEST_CASE("NNArchive loads other formats properly") {
 
     REQUIRE_THROWS(nnArchive.getInputHeight(1));
     REQUIRE(nnArchive.getSupportedPlatforms().empty());
+}
+
+TEST_CASE("NNArchive recognizes RVC2NG by both model header chunks") {
+    const auto platforms = [](const std::string& data) { return nn_archive_test::loadQuasiArchive("header.bin", std::nullopt, data).getSupportedPlatforms(); };
+    REQUIRE(platforms(nn_archive_test::rvc2ngHeader) == std::vector<dai::Platform>{dai::Platform::RVC2NG});
+    REQUIRE(platforms(nn_archive_test::rvc2ngHeader.substr(0, 19)).empty());
+    REQUIRE(platforms(std::string(nn_archive_test::rvc2ngHeader).replace(16, 4, "xxxx")).empty());
+    REQUIRE(platforms(std::string(nn_archive_test::rvc2ngHeader).replace(0, 4, "xxxx")).empty());
 }

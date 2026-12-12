@@ -5,6 +5,7 @@
 #include <opencv2/opencv.hpp>
 
 #include "depthai/depthai.hpp"
+#include "yolov6.hpp"
 
 std::atomic<bool> quitEvent(false);
 
@@ -25,14 +26,7 @@ int main() {
 
     // Build nodes
     cameraNode->build();
-    // Longer form - useful in case of a local NNArchive
-    // auto modelDescription = dai::NNModelDescription("yolov6-nano", pipeline.getDefaultDevice()->getPlatformAsString());
-    // auto archive = dai::NNArchive(dai::getModelFromZoo(modelDescription));
-    // neuralNetwork->build(cameraNode, archive);
-    dai::NNModelDescription modelDescription;
-    modelDescription.model = "yolov6-nano";
-    modelDescription.platform = pipeline.getDefaultDevice()->getPlatformAsString();
-    neuralNetwork->build(cameraNode, modelDescription);
+    neuralNetwork->build(cameraNode, yolov6Nano(pipeline.getDefaultDevice()->getPlatform()));
 
     // Create output queue
     auto qNNData = neuralNetwork->out.createOutputQueue();

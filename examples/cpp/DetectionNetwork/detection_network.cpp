@@ -6,6 +6,7 @@
 #include <opencv2/opencv.hpp>
 
 #include "depthai/depthai.hpp"
+#include "yolov6.hpp"
 
 std::atomic<bool> quitEvent(false);
 
@@ -33,9 +34,7 @@ int main() {
     // Create and configure detection network node
     auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>();
 
-    dai::NNModelDescription modelDescription;
-    modelDescription.model = "yolov6-nano";
-    detectionNetwork->build(cameraNode, modelDescription);
+    detectionNetwork->build(cameraNode, yolov6Nano(pipeline.getDefaultDevice()->getPlatform()));
     auto labelMap = detectionNetwork->getClasses();
 
     // Create output queues

@@ -1,9 +1,11 @@
 #include "depthai/nn_archive/NNArchive.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 
@@ -14,6 +16,15 @@
 #include "utility/Platform.hpp"
 
 namespace dai {
+
+namespace {
+// An RVC2NG model is a chunked file: a "bhdr" chunk, then a "bver" chunk at byte 16.
+bool isRvc2ngModel(const std::vector<uint8_t>& model) {
+    constexpr std::string_view HEADER = "bhdr";
+    constexpr std::string_view VERSION = "bver";
+    return model.size() >= 20 && std::equal(HEADER.begin(), HEADER.end(), model.begin()) && std::equal(VERSION.begin(), VERSION.end(), model.begin() + 16);
+}
+}  // namespace
 
 NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions options) : archiveOptions(std::move(options)) {
     // Make sure archive exits
@@ -211,8 +222,11 @@ std::vector<dai::Platform> NNArchive::getSupportedPlatforms() const {
             // Should never get here
             return {};
 
-        case model::ModelType::NNARCHIVE:
         case model::ModelType::OTHER:
+            if(isRvc2ngModel(*otherModelFormatPtr)) return {Platform::RVC2NG};
+            return {};
+
+        case model::ModelType::NNARCHIVE:
         default:
             return {};
     }

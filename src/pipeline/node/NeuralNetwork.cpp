@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
+#include <fmt/ranges.h>
+
 #include <algorithm>
 #include <magic_enum/magic_enum.hpp>
 #include <optional>
@@ -95,7 +97,13 @@ ImgFrameCapability NeuralNetwork::getFrameCapability(const NNArchive& nnArchive,
     auto platform = getDevice()->getPlatform();
     auto supportedPlatforms = nnArchive.getSupportedPlatforms();
     bool platformSupported = std::find(supportedPlatforms.begin(), supportedPlatforms.end(), platform) != supportedPlatforms.end();
-    DAI_CHECK_V(platformSupported, "Platform not supported by the neural network model");
+    if(!platformSupported) {
+        std::vector<std::string> names;
+        names.reserve(supportedPlatforms.size());
+        for(const auto supported : supportedPlatforms) names.push_back(platform2string(supported));
+        throw std::runtime_error(fmt::format(
+            "Platform not supported by the neural network model: model supports [{}], device is {}", fmt::join(names, ", "), platform2string(platform)));
+    }
 
     const auto& configV1 = nnArchiveCfg.getConfig<nn_archive::v1::Config>();
     // Check if the model has multiple inputs
@@ -114,7 +122,7 @@ ImgFrameCapability NeuralNetwork::getFrameCapability(const NNArchive& nnArchive,
         DAI_CHECK_V(convertedInputType.has_value(), "Unsupported input type: {}", inputType.value());
         type = convertedInputType.value();
     } else {
-        if(platform == Platform::RVC2 || platform == Platform::RVC3) {
+        if(platform == Platform::RVC2 || platform == Platform::RVC3 || platform == Platform::RVC2NG) {
             type = ImgFrame::Type::BGR888p;
         } else if(platform == Platform::RVC4) {
             type = ImgFrame::Type::BGR888i;
@@ -143,9 +151,7 @@ NNArchive NeuralNetwork::createNNArchive(NNModelDescription& modelDesc) {
     auto modelType = model::readModelType(path);
     DAI_CHECK(modelType == model::ModelType::NNARCHIVE,
               "Model from zoo is not NNArchive - it needs to be a NNArchive to use build(Camera, NNModelDescription, float) method");
-    auto nnArchive = NNArchive(path);
-    setNNArchive(nnArchive);
-    return nnArchive;
+    return NNArchive(path);
 }
 
 std::optional<std::reference_wrapper<const NNArchive>> NeuralNetwork::getNNArchive() const {
@@ -213,8 +219,9 @@ void NeuralNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numSha
 
 void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    DAI_CHECK_V(nnArchive.getOtherModelFormat().has_value(), "Expected model format for DLC/OTHER type");
-    setOtherModelFormat(std::move(nnArchive.getOtherModelFormat().value()));
+    auto model = nnArchive.getOtherModelFormat();
+    DAI_CHECK_V(model.has_value(), "Expected model format for DLC/OTHER type");
+    setOtherModelFormat(std::move(*model));
 }
 
 // Specify local filesystem path to load the blob (which gets loaded at loadAssets)
