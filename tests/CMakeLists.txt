@@ -1070,7 +1070,6 @@ dai_set_test_labels(align_node_device_test ondevice rvc4 ci smoke)
 dai_add_test(script_node_test src/ondevice_tests/script_node_test.cpp)
 dai_set_test_labels(script_node_test ondevice rvc2_all rvc4 rvc4rgb ci smoke)
 
-# RVC4 specific Script node test
 dai_add_test(script_node_rvc4_test src/ondevice_tests/script_node_rvc4_test.cpp)
 dai_set_test_labels(script_node_rvc4_test ondevice rvc4 rvc4rgb ci smoke)
 
@@ -1349,6 +1348,7 @@ set(rvc2ng_tests
     sync_device_timestamp_test
     benchmark_report_test
     system_logger_test
+    script_node_rvc4_test
     gate_rpc_test
     calibration_override_test
     stereo_depth_node_test
