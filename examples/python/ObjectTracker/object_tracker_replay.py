@@ -29,7 +29,11 @@ with dai.Pipeline() as pipeline:
         replay.setReplayVideoFile(Path(args.inputVideo))
         inputSource = replay
 
-    detectionNetwork = pipeline.create(dai.node.DetectionNetwork).build(inputSource, "yolov6-nano")
+    if pipeline.getDefaultDevice().getPlatform() == dai.Platform.RVC2NG:
+        model = dai.NNArchive(str(models / "yolov6n.rvc2ng.tar.xz"))
+    else:
+        model = dai.NNModelDescription("yolov6-nano")
+    detectionNetwork = pipeline.create(dai.node.DetectionNetwork).build(inputSource, model)
     objectTracker = pipeline.create(dai.node.ObjectTracker)
 
     detectionNetwork.setConfidenceThreshold(0.6)
