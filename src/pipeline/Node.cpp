@@ -652,12 +652,11 @@ void Node::remove(const std::shared_ptr<Node>& node) {
 }
 
 void Node::removeConnectionToNode(const std::shared_ptr<Node>& node) {
-    // Remove all connections to this node
+    // unlink also removes the live queue pointers from both endpoints.
     for(auto it = connections.begin(); it != connections.end();) {
-        if(it->inputNode.lock() == node || it->outputNode.lock() == node) {
-            it = connections.erase(it);
-        } else {
-            ++it;
+        const auto connection = it++;
+        if(connection->inputNode.lock() == node || connection->outputNode.lock() == node) {
+            connection->out->unlink(*connection->in);
         }
     }
     for(auto& n : nodeMap) {
