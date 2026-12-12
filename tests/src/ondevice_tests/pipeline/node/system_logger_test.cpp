@@ -1,4 +1,6 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/SystemLogger.hpp"
@@ -40,7 +42,7 @@ void testSystemLoggerNode(const dai::SystemInformation& info) {
     REQUIRE(info.chipTemperature.average == Catch::Approx(total / 4.0f).epsilon(0.01));
 }
 
-void testSystemLoggerNode(const dai::SystemInformationRVC4& info) {
+void testSystemLoggerNode(const dai::SystemInformationRVC4& info, dai::Platform platform) {
     // DDR memory
     REQUIRE(info.ddrMemoryUsage.used > 0);
     REQUIRE(info.ddrMemoryUsage.used < info.ddrMemoryUsage.total);
@@ -50,6 +52,23 @@ void testSystemLoggerNode(const dai::SystemInformationRVC4& info) {
     REQUIRE(info.processMemoryUsage > 0);
     REQUIRE(info.processMemoryUsage < info.ddrMemoryUsage.used / 1024);
     REQUIRE(info.processMemoryUsage < info.ddrMemoryUsage.total / 1024);
+    if(platform == dai::Platform::RVC2NG) {
+        REQUIRE(info.ddrMemoryUsage.used + info.ddrMemoryUsage.remaining == info.ddrMemoryUsage.total);
+        auto checkUsage = [](const dai::CpuUsage& usage) {
+            REQUIRE(usage.average >= 0.0f);
+            REQUIRE(usage.average <= 1.0f);
+            REQUIRE(usage.msTime == Catch::Approx(200).margin(80));
+        };
+        checkUsage(info.cpuAvgUsage);
+        checkUsage(info.processCpuAvgUsage);
+        REQUIRE_FALSE(info.cpuUsages.empty());
+        for(const auto& cpu : info.cpuUsages) checkUsage(cpu);
+        const auto& t = info.chipTemperature;
+        for(float value : {t.cpuss, t.gpuss, t.mdmss, t.video, t.ddr, t.camera}) REQUIRE(std::isnan(value));
+        REQUIRE(t.average > -40);
+        REQUIRE(t.average < 150);
+        return;
+    }
     REQUIRE(info.processCpuAvgUsage.average > 0.0f);
     REQUIRE(info.processCpuAvgUsage.average < 1.0f);
 
@@ -74,7 +93,19 @@ TEST_CASE("Test SystemLogger Node") {
     dai::Pipeline p;
     auto logger = p.create<dai::node::SystemLogger>();
     auto loggerQueue = logger->out.createOutputQueue(4, false);
-    auto platform = p.getDefaultDevice()->getPlatform();
+    auto device = p.getDefaultDevice();
+    auto platform = device->getPlatform();
+    auto reports = std::make_shared<std::atomic<int>>(0);
+    int callbackId = 0;
+    if(platform == dai::Platform::RVC2NG) {
+        logger->setRate(5);
+        device->setLogLevel(dai::LogLevel::INFO);
+        callbackId = device->addLogCallback([reports](const dai::LogMessage& message) {
+            if(message.level == dai::LogLevel::INFO && message.payload.find("Temperatures - Average:") != std::string::npos) ++*reports;
+        });
+        device->setSystemInformationLoggingRate(3);
+        REQUIRE(device->getSystemInformationLoggingRate() == 3);
+    }
 
     p.start();
     for(int i = 0; i < 10; i++) {
@@ -83,9 +114,28 @@ TEST_CASE("Test SystemLogger Node") {
             REQUIRE(sysInfo != nullptr);
             testSystemLoggerNode(*sysInfo);
         } else {
-            auto sysInfo = loggerQueue->get<dai::SystemInformationRVC4>();
+            bool timedOut = false;
+            auto sysInfo = loggerQueue->get<dai::SystemInformationRVC4>(std::chrono::seconds(3), timedOut);
+            REQUIRE_FALSE(timedOut);
             REQUIRE(sysInfo != nullptr);
-            testSystemLoggerNode(*sysInfo);
+            testSystemLoggerNode(*sysInfo, platform);
+            if(platform == dai::Platform::RVC2NG && i == 0) {
+                const auto memory = device->getDdrMemoryUsage();
+                REQUIRE(memory.total == sysInfo->ddrMemoryUsage.total);
+                REQUIRE(memory.used + memory.remaining == memory.total);
+                const auto rss = device->getProcessMemoryUsage();
+                REQUIRE(rss > 0);
+                REQUIRE(rss < memory.total / 1024);
+                const auto t = device->getChipTemperature();
+                for(float value : {t.css, t.mss, t.upa, t.dss}) REQUIRE(std::isnan(value));
+                REQUIRE(t.average == Catch::Approx(sysInfo->chipTemperature.average).margin(5));
+            }
         }
+    }
+    if(platform == dai::Platform::RVC2NG) {
+        device->setSystemInformationLoggingRate(0);
+        REQUIRE(device->getSystemInformationLoggingRate() == 0);
+        REQUIRE(device->removeLogCallback(callbackId));
+        REQUIRE(reports->load() >= 2);
     }
 }

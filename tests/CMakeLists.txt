@@ -1348,6 +1348,7 @@ set(rvc2ng_tests
     gate_node_grant_test
     sync_device_timestamp_test
     benchmark_report_test
+    system_logger_test
     gate_rpc_test
     calibration_override_test
     stereo_depth_node_test
