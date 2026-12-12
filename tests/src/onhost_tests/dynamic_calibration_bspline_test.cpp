@@ -32,9 +32,13 @@ dai::CalibrationHandler calibrationWithCorrection() {
 
 dcl::distortion_t dclDistortion(const dai::CalibrationHandler& calib, bool bsplineCorrection, dai::CameraModel model = dai::CameraModel::Perspective) {
     const std::vector<std::vector<float>> halfK = {{400, 0, 320}, {0, 400, 200}, {0, 0, 1}};
-    const auto handle =
-        dai::node::DclUtils::convertDaiCalibrationToDcl(
-        calib, dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_B, halfK, calib.getDistortionCoefficients(dai::CameraBoardSocket::CAM_B), model, bsplineCorrection);
+    const auto handle = dai::node::DclUtils::convertDaiCalibrationToDcl(calib,
+                                                                        dai::CameraBoardSocket::CAM_B,
+                                                                        dai::CameraBoardSocket::CAM_B,
+                                                                        halfK,
+                                                                        calib.getDistortionCoefficients(dai::CameraBoardSocket::CAM_B),
+                                                                        model,
+                                                                        bsplineCorrection);
     dcl::distortion_t distortion;
     handle->getDistortion(distortion);
     return distortion;
