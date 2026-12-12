@@ -116,9 +116,7 @@ struct SdkSetting {
     const char* name;  // seekcamera_get_<name> and seekcamera_set_<name>
     char type;         // f float, i enum, u uint32_t, b bool
 };
-constexpr std::array<SdkSetting, 22> kSdkSettings{{{"color_palette", 'i'},
-                                                   {"frame_flip_horizontal", 'b'},
-                                                   {"frame_flip_vertical", 'b'},
+constexpr std::array<SdkSetting, 20> kSdkSettings{{{"color_palette", 'i'},
                                                    {"scene_emissivity", 'f'},
                                                    {"thermography_offset", 'f'},
                                                    {"shutter_mode", 'i'},
@@ -138,7 +136,7 @@ constexpr std::array<SdkSetting, 22> kSdkSettings{{{"color_palette", 'i'},
                                                    {"histeq_agc_roi_width", 'u'},
                                                    {"histeq_agc_roi_height", 'u'},
                                                    {"histeq_agc_roi_enable", 'b'}}};
-constexpr size_t kSettingPalette = 0, kSettingFlipH = 1, kSettingFlipV = 2;
+constexpr size_t kSettingPalette = 0;
 constexpr std::array<int, 3> kSdkFilters{kFilterGradientCorrection, kFilterFlatSceneCorrection, kFilterSharpen};
 using MemoryAccessCallback = void (*)(size_t progress, void* user);  // seekcamera_memory_access_callback_t
 
@@ -250,7 +248,7 @@ struct State {
     dai::ThermalConfig::ThermalLinearAGCLockMode linearLockMode{dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO};
     std::optional<float> linearMin, linearMax;
     std::array<std::array<uint8_t, 3>, 256> paletteYuv{};
-    bool flipH{false}, flipV{false};
+    bool flipH{true}, flipV{false};  // the Seek SDK's frame flips, see setOrientation()
 };
 
 thread_local int tEagle = 0;
@@ -1264,6 +1262,14 @@ void sanitize(dai::ThermalConfig& c) {  // drops the values outside their field'
     }
 }
 
+void setOrientation(void* camera, dai::ThermalConfig::ThermalImageOrientation orientation) {
+    auto& s = st();
+    s.flipH = orientation != dai::ThermalConfig::Mirror && orientation != dai::ThermalConfig::MirrorFlip;  // the SDK's frames are mirrored
+    s.flipV = orientation == dai::ThermalConfig::Flip || orientation == dai::ThermalConfig::MirrorFlip;
+    sdkSet(camera, "seekcamera_set_frame_flip_horizontal", s.flipH);  // the SDK flips its color frames only, onFrame() the others
+    sdkSet(camera, "seekcamera_set_frame_flip_vertical", s.flipV);
+}
+
 void applyConfig(void* camera, const dai::ThermalConfig& c) {
     auto& s = st();
     const auto unsupported = [&s](bool set, const char* field) {
@@ -1296,13 +1302,7 @@ void applyConfig(void* camera, const dai::ThermalConfig& c) {
         sdkSet(camera, "seekcamera_set_color_palette", static_cast<int>(*image.colorPalette));
         loadPalette(camera, static_cast<int>(*image.colorPalette));
     }
-    if(image.orientation) {
-        const auto o = *image.orientation;
-        s.flipH = o == dai::ThermalConfig::Mirror || o == dai::ThermalConfig::MirrorFlip;
-        s.flipV = o == dai::ThermalConfig::Flip || o == dai::ThermalConfig::MirrorFlip;
-        sdkSet(camera, "seekcamera_set_frame_flip_horizontal", s.flipH);
-        sdkSet(camera, "seekcamera_set_frame_flip_vertical", s.flipV);
-    }
+    if(image.orientation) setOrientation(camera, *image.orientation);
     if(image.digitalDetailEnhanceLevel)
         sdkSet(camera, "seekcamera_set_filter_state", kFilterSharpen, *image.digitalDetailEnhanceLevel > 0 ? kFilterEnabled : kFilterDisabled);
     if(image.gradientCorrection)
@@ -1393,8 +1393,7 @@ void restoreDefaults(void* camera) {
     for(size_t i = 0; i < kSdkFilters.size(); i++) {
         if(s.defaultFiltersRead[i]) sdkSet(camera, "seekcamera_set_filter_state", kSdkFilters[i], s.defaultFilters[i]);
     }
-    s.flipH = s.defaults[kSettingFlipH] != 0;
-    s.flipV = s.defaults[kSettingFlipV] != 0;
+    setOrientation(camera, dai::ThermalConfig::Normal);
     loadPalette(camera, s.defaultsRead[kSettingPalette] ? static_cast<int>(s.defaults[kSettingPalette]) : kColorPaletteWhiteHot);
     s.linearAgc = false;
     s.linearLockMode = dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO;
@@ -1464,7 +1463,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
                   std::string(output),
                   meta.cam,
                   meta.seq,
-                  s.flipH,
+                  !s.flipH,  // against Normal, the orientation the calibration is of
                   s.flipV});
             return;
         } catch(const std::exception& e) {
@@ -1598,6 +1597,7 @@ void onEvent(void* camera, int event, int status, void* user) {
     sdkSet(camera, "seekcamera_set_temperature_unit", kTemperatureUnitCelsius);
     sdkSet(camera, "seekcamera_set_color_palette", kColorPaletteWhiteHot);
     loadPalette(camera, kColorPaletteWhiteHot);
+    setOrientation(camera, dai::ThermalConfig::Normal);
     readDefaults(camera);
     applyConfig(camera, initialConfig);
     const int r = s.sdk.captureSessionStart(camera, kFormats);

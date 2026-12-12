@@ -46,7 +46,7 @@ class CameraSensor : public camera3_callback_ops_t {
         std::string output;
         const dai::ImgFrame::CameraSettings& cam;
         uint64_t sequenceNumber;
-        bool flipHorizontal{false};  // the frame is mirrored or flipped against the sensor (Thermal orientation)
+        bool flipHorizontal{false};  // the frame is mirrored or flipped against the Normal orientation (Thermal)
         bool flipVertical{false};
     };
     using FrameCallback = std::function<void(FrameCallbackArgs)>;
