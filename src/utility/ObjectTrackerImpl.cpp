@@ -959,7 +959,7 @@ OCSTracker::State::State(float det_thresh_,
     spatial_depth_aware_scale = spatial_depth_aware_scale_;
 }
 
-static Eigen::MatrixXf motion_cost(const Eigen::MatrixXf& detections, const Eigen::MatrixXf& previous, const Eigen::MatrixXf& velocities, float weight) {
+static Eigen::MatrixXf motionCost(const Eigen::MatrixXf& detections, const Eigen::MatrixXf& previous, const Eigen::MatrixXf& velocities, float weight) {
     const Eigen::ArrayXf centerX = (previous.col(0) + previous.col(2)) / 2.f;
     const Eigen::ArrayXf centerY = (previous.col(1) + previous.col(3)) / 2.f;
     Eigen::MatrixXf dx(previous.rows(), detections.rows()), dy(previous.rows(), detections.rows());
@@ -1084,7 +1084,7 @@ std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<
         return std::make_tuple(std::vector<Eigen::Matrix<int, 1, 2>>(), unmatched_dets, std::vector<int>());
     }
     const Eigen::MatrixXf iou_matrix = iou_batch(detections, trackers);
-    Eigen::MatrixXf combined_score = motion_cost(detections, previous_obs_, velocities, vdc_weight);
+    Eigen::MatrixXf combined_score = motionCost(detections, previous_obs_, velocities, vdc_weight);
     combined_score += iou_matrix;
     const bool spatial_available = use_spatial_association && detection_spatial.rows() == detections.rows() && tracker_spatial.rows() == trackers.rows()
                                    && detection_spatial.cols() >= 4 && tracker_spatial.cols() >= 4;

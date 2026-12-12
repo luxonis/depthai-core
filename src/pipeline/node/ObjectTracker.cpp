@@ -94,6 +94,11 @@ void ObjectTracker::run() {
     }
 
     impl::OCSTracker tracker(properties);
+    // The first camera frame can have sequence zero. Its device timestamp distinguishes it
+    // from a host frame with no sequence metadata.
+    const auto hasSequenceMetadata = [](const Buffer& message) {
+        return message.getSequenceNum() != 0 || message.getTimestampDevice() != std::chrono::steady_clock::time_point{};
+    };
     std::shared_ptr<ImgFrame> pendingDetectionFrame;
 
     while(mainLoop()) {
@@ -119,11 +124,12 @@ void ObjectTracker::run() {
                 if(!transform) {
                     logger->debug("Transformation is not set for input detections, inputDetectionFrame is required");
                     inputDetectionImg = pendingDetectionFrame ? std::exchange(pendingDetectionFrame, nullptr) : inputDetectionFrame.get<ImgFrame>();
-                } else if(detectionsBuffer->getSequenceNum() != 0 || detectionsBuffer->getTimestampDevice() != std::chrono::steady_clock::time_point{}) {
+                } else if(hasSequenceMetadata(*detectionsBuffer)) {
                     // A linked detector passthrough can pin the entire camera pool. Release redundant frames
                     // without waiting. Leave unnumbered inputs alone and keep a frame sent ahead for later.
                     if(!pendingDetectionFrame) pendingDetectionFrame = inputDetectionFrame.tryGet<ImgFrame>();
-                    if(pendingDetectionFrame && pendingDetectionFrame->getSequenceNum() <= detectionsBuffer->getSequenceNum()) {
+                    if(pendingDetectionFrame && hasSequenceMetadata(*pendingDetectionFrame)
+                       && pendingDetectionFrame->getSequenceNum() <= detectionsBuffer->getSequenceNum()) {
                         pendingDetectionFrame.reset();
                     }
                 }
