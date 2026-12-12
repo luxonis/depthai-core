@@ -77,7 +77,8 @@ inline bool isPointInRotatedRectangle(const dai::Point2f& p, const dai::RotatedR
 
     auto transformed = impl::matvecmul(basis, {ptx, pty});
 
-    return std::abs(transformed[0]) <= hw + tolerance && std::abs(transformed[1]) <= hh + tolerance;
+    const auto insideHalfOpenInterval = [tolerance](float offset, float halfSize) { return offset >= -halfSize - tolerance && offset < halfSize - tolerance; };
+    return insideHalfOpenInterval(transformed[0], hw) && insideHalfOpenInterval(transformed[1], hh);
 }
 
 dai::Point2f interSourceFrameTransform(dai::Point2f sourcePt, const ImgTransformation& from, const ImgTransformation& to) {
@@ -115,26 +116,29 @@ dai::RotatedRect interSourceFrameTransform(const dai::RotatedRect& sourceRect, c
 
 void ImgTransformation::calcCrops() {
     if(cropsValid) return;
-    const uint32_t inWidth = srcWidth;
-    const uint32_t inHeight = srcHeight;
-    float sourceMinX = 0.0f;  // Same source region of interest as ImageManip computes
-    float sourceMaxX = (float)inWidth;
+    float sourceMinX = 0.0f;
+    auto sourceMaxX = static_cast<float>(srcWidth);
     float sourceMinY = 0.0f;
-    float sourceMaxY = (float)inHeight;
+    auto sourceMaxY = static_cast<float>(srcHeight);
     for(const auto& crop : srcCrops) {
         auto corners = crop.getPoints();
         auto [minx, maxx, miny, maxy] =
             impl::getOuterRect({{corners[0].x, corners[0].y}, {corners[1].x, corners[1].y}, {corners[2].x, corners[2].y}, {corners[3].x, corners[3].y}});
-        sourceMinX = std::max(sourceMinX, std::floor(minx));
-        sourceMinY = std::max(sourceMinY, std::floor(miny));
-        sourceMaxX = std::min(sourceMaxX, std::ceil(maxx));
-        sourceMaxY = std::min(sourceMaxY, std::ceil(maxy));
+        sourceMinX = std::max(sourceMinX, minx);
+        sourceMinY = std::max(sourceMinY, miny);
+        sourceMaxX = std::min(sourceMaxX, maxx);
+        sourceMaxY = std::min(sourceMaxY, maxy);
     }
-    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);  // e.g. a crop that covers only padding
-    srcCrop = empty
-                  ? RotatedRect{}
-                  : RotatedRect{{(sourceMinX + sourceMaxX) / 2.0f, (sourceMinY + sourceMaxY) / 2.0f}, {sourceMaxX - sourceMinX, sourceMaxY - sourceMinY}, 0.0f};
-    dstCrop = empty ? srcCrop : transformRect(srcCrop);
+    if(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY) {
+        const auto bounds = [](float left, float top, float right, float bottom) {
+            return RotatedRect{{(left + right) / 2.0f, (top + bottom) / 2.0f}, {right - left, bottom - top}, 0.0f};
+        };
+        dstCrop = transformRect(bounds(sourceMinX, sourceMinY, sourceMaxX, sourceMaxY));
+        srcCrop = bounds(std::floor(sourceMinX), std::floor(sourceMinY), std::ceil(sourceMaxX), std::ceil(sourceMaxY));
+    } else {
+        srcCrop = {};
+        dstCrop = {};
+    }
     cropsValid = true;
 }
 
@@ -262,11 +266,11 @@ std::vector<dai::RotatedRect> ImgTransformation::getSrcCrops() const {
 }
 bool ImgTransformation::getSrcMaskPt(size_t x, size_t y) {
     calcCrops();
-    return srcCrop.size.width > 0 && isPointInRotatedRectangle({(float)x, (float)y}, srcCrop);  // The empty crop still contains its center
+    return isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, srcCrop);
 };
 bool ImgTransformation::getDstMaskPt(size_t x, size_t y) {
     calcCrops();
-    return srcCrop.size.width > 0 && isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, dstCrop, ROUND_UP_EPS);
+    return isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, dstCrop, ROUND_UP_EPS);
 };
 
 ImgTransformation& ImgTransformation::addTransformation(const std::array<std::array<float, 3>, 3>& matrix) {

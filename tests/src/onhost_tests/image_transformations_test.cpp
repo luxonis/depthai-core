@@ -100,19 +100,41 @@ TEST_CASE("ImgTransformation records a scaled camera crop in source coordinates"
         CHECK_FALSE(view.getSrcMaskPt(2016, 377));
         CHECK(view.getSrcMaskPt(2016, 378));
         CHECK(view.getSrcMaskPt(2016, 2645));
-        CHECK_FALSE(view.getSrcMaskPt(2016, 2647));
+        CHECK_FALSE(view.getSrcMaskPt(2016, 2646));
         CHECK(view.getDstMaskPt(0, 0));
         CHECK(view.getDstMaskPt(640, 360));
         CHECK(view.getDstMaskPt(1279, 719));
     }
 
-    SECTION("A shallow crop keeps its first row") {
-        view.addCrop(0, 120, 1280, 40);
+    SECTION("A shallow crop excludes the first row of bottom padding") {
+        view.addCrop(0, 120, 1280, 40).addPadding(0, 1, 0, 0);
         CHECK(view.getDstMaskPt(640, 0));
         CHECK(view.getDstMaskPt(640, 39));
+        CHECK_FALSE(view.getDstMaskPt(640, 40));
         view.addPadding(1, 0, 0, 0);
         CHECK_FALSE(view.getDstMaskPt(640, 0));
         CHECK(view.getDstMaskPt(640, 1));
+    }
+
+    SECTION("A narrow crop excludes the first column of right padding") {
+        view.addCrop(120, 0, 40, 960).addPadding(0, 0, 0, 1);
+        CHECK(view.getDstMaskPt(0, 480));
+        CHECK(view.getDstMaskPt(39, 480));
+        CHECK_FALSE(view.getDstMaskPt(40, 480));
+    }
+
+    SECTION("Padding stays outside a crop with fractional sensor bounds") {
+        view.addCrop(121, 121, 41, 41).addPadding(1, 1, 1, 1);
+        CHECK(view.getSrcMaskPt(381, 381));
+        CHECK(view.getSrcMaskPt(510, 510));
+        CHECK_FALSE(view.getSrcMaskPt(511, 510));
+        CHECK_FALSE(view.getSrcMaskPt(510, 511));
+        CHECK(view.getDstMaskPt(1, 1));
+        CHECK(view.getDstMaskPt(41, 41));
+        CHECK_FALSE(view.getDstMaskPt(0, 20));
+        CHECK_FALSE(view.getDstMaskPt(20, 0));
+        CHECK_FALSE(view.getDstMaskPt(42, 20));
+        CHECK_FALSE(view.getDstMaskPt(20, 42));
     }
 }
 
@@ -130,6 +152,8 @@ TEST_CASE("ImgTransformation maps an off-center crop back to the sensor", "[ImgT
     CHECK_FALSE(view.getSrcMaskPt(200, 99));
     CHECK(view.getSrcMaskPt(200, 100));
     CHECK(view.getSrcMaskPt(599, 299));
+    CHECK_FALSE(view.getSrcMaskPt(600, 299));
+    CHECK_FALSE(view.getSrcMaskPt(599, 300));
     CHECK(view.getDstMaskPt(0, 0));
     CHECK(view.getDstMaskPt(199, 99));
 }
@@ -142,7 +166,7 @@ TEST_CASE("ImgTransformation intersects successive crops on the sensor", "[ImgTr
     CHECK_FALSE(view.getSrcMaskPt(320, 79));
     CHECK(view.getSrcMaskPt(320, 80));
     CHECK(view.getSrcMaskPt(320, 399));
-    CHECK_FALSE(view.getSrcMaskPt(320, 401));
+    CHECK_FALSE(view.getSrcMaskPt(320, 400));
     CHECK(view.getDstMaskPt(0, 0));
     CHECK(view.getDstMaskPt(159, 79));
 }
