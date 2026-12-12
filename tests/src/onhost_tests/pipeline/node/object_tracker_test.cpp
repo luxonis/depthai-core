@@ -27,11 +27,14 @@ TEST_CASE("ObjectTracker releases redundant detection frames and preserves early
         frame->transformation = dai::ImgTransformation(128, 64);
         return frame;
     };
-    auto redundant = makeFrame(1);
+    const auto firstSeq = GENERATE(0, 1);
+    auto redundant = makeFrame(firstSeq);
+    if(firstSeq == 0) redundant->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(1)));
     std::weak_ptr<dai::ImgFrame> held = redundant;
     detectionFrames->send(redundant);
     redundant.reset();
-    const auto future = makeFrame(3);
+    // A caller can queue a frame with no sequence metadata for the next missing transform.
+    const auto future = makeFrame(GENERATE(0, 3));
     detectionFrames->send(future);
 
     for(int64_t seq = 1; seq <= 3; ++seq) {
