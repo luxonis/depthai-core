@@ -1562,6 +1562,18 @@ endfunction()
 include(CTest)
 enable_testing()
 
+# The RVC2NG archive is not available from the model zoo yet.
+if(DEPTHAI_FETCH_ARTIFACTS AND (DEPTHAI_BUILD_EXAMPLES OR DEPTHAI_BUILD_TESTS))
+    private_data(
+        URL "https://artifacts.luxonis.com/api/v1/repositories/luxonis-depthai-data-local/download/network/nnarchive/yolov6n.rvc2ng.tar.xz"
+        SHA1 "66a80921fea03485dceb8ce7752f9e9cbd5a6872"
+        FILE "yolov6n.rvc2ng.tar.xz"
+        LOCATION yolov6n_rvc2ng
+    )
+else()
+    set(yolov6n_rvc2ng "yolov6n.rvc2ng.tar.xz")
+endif()
+
 ########################
 # Tests
 ########################

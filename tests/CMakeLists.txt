@@ -986,6 +986,14 @@ dai_set_test_labels(segmentation_parser_test ondevice rvc4 ci smoke)
 # Spatial detection network test
 dai_add_test(spatial_detection_network_test src/ondevice_tests/pipeline/node/spatial_detection_network_test.cpp)
 dai_set_test_labels(spatial_detection_network_test ondevice rvc2_all rvc4 ci smoke)
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    target_compile_definitions(spatial_detection_network_test PRIVATE
+        YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}"
+        KITCHEN_IMAGE_PATH="${kitchen_image}"
+    )
+    dai_add_tagged_test(spatial_detection_network_rvc2ng_test spatial_detection_network_test rvc2ng)
+    dai_set_test_labels(spatial_detection_network_rvc2ng_test ondevice rvc2ng smoke)
+endif()
 
 dai_add_test(neural_network_nnarchive_behavior_test src/ondevice_tests/pipeline/node/neural_network_nnarchive_behavior_test.cpp)
 target_include_directories(neural_network_nnarchive_behavior_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
@@ -1345,6 +1353,7 @@ set(rvc2ng_tests
     stereo_depth_host_frames_test
     image_align_node_test
     neural_network_nnarchive_behavior_test
+    spatial_location_calculator_test
 )
 if(DEPTHAI_XTENSOR_SUPPORT)
     list(APPEND rvc2ng_tests detection_parser_runtime_device_test)

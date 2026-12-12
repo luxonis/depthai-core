@@ -60,6 +60,8 @@ std::shared_ptr<dai::ImgFrame> createDetectionFrameWithManipulation(const std::s
 
     dai::Pipeline pipeline = deviceInfo.has_value() ? dai::Pipeline{std::make_shared<dai::Device>(*deviceInfo)} : dai::Pipeline{};
     auto manip = pipeline.create<dai::node::ImageManip>();
+    // Only the test input needs ImageManip. Keep the calculator itself on the device.
+    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG) manip->setRunOnHost(true);
     manip->initialConfig->setFrameType(depthFrame->getType());
     manip->initialConfig->setOutputSize(width, height);
     manip->initialConfig->addRotateDeg(rotationDegrees);

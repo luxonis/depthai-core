@@ -1,27 +1,17 @@
 #!/usr/bin/env python3
 
+from pathlib import Path
+
 import cv2
 import depthai as dai
 
 fps = 20
-modelDescription = dai.NNModelDescription("yolov6-nano")
 
-class SpatialVisualizer(dai.node.HostNode):
-    def __init__(self):
-        dai.node.HostNode.__init__(self)
-        self.sendProcessingToPipeline(True)
-    def build(self, depth:dai.Node.Output, detections: dai.Node.Output, rgb: dai.Node.Output):
-        self.link_args(depth, detections, rgb) # Must match the inputs to the process method
 
-    def process(self, depthPreview, detections, rgbPreview):
-        rgbPreview = rgbPreview.getCvFrame()
-        depthFrameColor = self.processDepthFrame(depthPreview)
-        self.displayResults(rgbPreview, depthFrameColor, detections.detections)
-
-    def processDepthFrame(self, depthFrame):
-        return dai.utility.colorizeDepthFrame(depthFrame, colormap=cv2.COLORMAP_HOT).getCvFrame()
-
-    def displayResults(self, rgbFrame, depthFrameColor, detections):
+class SpatialVisualizer:
+    def displayResults(self, rgb, depth, detections):
+        rgbFrame = rgb.getCvFrame()
+        depthFrameColor = dai.utility.colorizeDepthFrame(depth, colormap=cv2.COLORMAP_HOT).getCvFrame()
         height, width, _ = rgbFrame.shape
         for detection in detections:
             self.drawBoundingBoxes(depthFrameColor, detection)
@@ -29,8 +19,6 @@ class SpatialVisualizer(dai.node.HostNode):
 
         cv2.imshow("Depth frame", depthFrameColor)
         cv2.imshow("Color frame", rgbFrame)
-        if cv2.waitKey(1) == ord('q'):
-            self.stopPipeline()
 
     def drawBoundingBoxes(self, depthFrameColor, detection):
         roiData = detection.boundingBoxMapping
@@ -62,22 +50,35 @@ with dai.Pipeline() as p:
     camRgb = p.create(dai.node.Camera).build(colorSocket, sensorFps=fps)
     depth = p.create(dai.node.Depth).build(dai.node.Depth.Algorithm.AUTO, fps, (640, 400))
 
-    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(
-        camRgb, depth, modelDescription
-    )
-    visualizer = p.create(SpatialVisualizer)
+    platform = p.getDefaultDevice().getPlatform()
+    if platform == dai.Platform.RVC2NG:
+        # install_requirements.py downloads this archive alongside the other example models.
+        model = dai.NNArchive(str(Path(__file__).resolve().parents[1] / "models" / "yolov6n.rvc2ng.tar.xz"))
+    else:
+        model = dai.NNModelDescription("yolov6-nano")
+    spatialDetectionNetwork = p.create(dai.node.SpatialDetectionNetwork).build(camRgb, depth, model)
 
     spatialDetectionNetwork.spatialLocationCalculator.initialConfig.setSegmentationPassthrough(False)
     spatialDetectionNetwork.input.setBlocking(False)
+    if platform == dai.Platform.RVC2NG:
+        # Keep the latest RGB and depth inputs when inference falls behind the cameras.
+        spatialDetectionNetwork.input.setMaxSize(1)
+        spatialDetectionNetwork.inputDepth.setMaxSize(1)
     spatialDetectionNetwork.setDepthLowerThreshold(100)
     spatialDetectionNetwork.setDepthUpperThreshold(5000)
 
-    visualizer.build(
-        spatialDetectionNetwork.passthroughDepth,
-        spatialDetectionNetwork.out,
-        spatialDetectionNetwork.passthrough,
-    )
-
-    print("Starting pipeline")
-
-    p.run()
+    # Keep both passthrough frames with their result even when camera timestamps differ.
+    rgbQueue = spatialDetectionNetwork.passthrough.createOutputQueue(maxSize=4, blocking=True)
+    depthQueue = spatialDetectionNetwork.passthroughDepth.createOutputQueue(maxSize=4, blocking=True)
+    detectionsQueue = spatialDetectionNetwork.out.createOutputQueue(maxSize=4, blocking=True)
+    visualizer = SpatialVisualizer()
+    p.start()
+    while p.isRunning():
+        detections = detectionsQueue.get()
+        rgb = rgbQueue.get()
+        depthFrame = depthQueue.get()
+        if detections is None or rgb is None or depthFrame is None:
+            break
+        visualizer.displayResults(rgb, depthFrame, detections.detections)
+        if cv2.waitKey(1) == ord('q'):
+            break
