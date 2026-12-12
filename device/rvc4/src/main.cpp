@@ -750,8 +750,6 @@ void onLinkDownCallback(linkId_t linkId) {
 
     dai::gate::enableCrashDump(false);  // Host is gone: avoid large core files filling the RAM tmpfs
 
-    dai::gate::FsyncController::getInstance().cleanup();
-
     isRunning = false;
     dai::gate::FsyncController::getInstance().stop();
     XLinkResetRemoteTimeout(0, 1000);
@@ -1745,8 +1743,8 @@ int main(int argc, char** args) {
     logging = nullptr;
 
     printf("DepthAI Device KB - Bye Bye!\n");
-
-    return 0;
+    fflush(stdout);
+    _exit(0);
 }
 
 /*
