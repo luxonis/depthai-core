@@ -3,6 +3,7 @@
 #include <opencv2/opencv.hpp>
 
 #include "depthai/pipeline/datatype/Tracklets.hpp"
+#include "yolov6.hpp"
 
 int main() {
     // Create pipeline
@@ -12,9 +13,8 @@ int main() {
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(VIDEO_PATH);
 
-    // Create spatial detection network
-    dai::NNModelDescription modelDescription{"yolov6-nano"};
-    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, modelDescription);
+    const auto model = yolov6Nano(pipeline.getDefaultDevice()->getPlatform());
+    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, model);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 

@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "depthai/depthai.hpp"
+#include "yolov6.hpp"
 
 #define VIDEO_DURATION_SECONDS 10
 
@@ -27,9 +28,8 @@ TEST_CASE("Object Tracker smallest ID assignment policy") {
     replay->setReplayVideoFile(VIDEO_PATH);
     replay->setLoop(false);
 
-    // Create spatial detection network
-    dai::NNModelDescription modelDescription{"yolov6-nano"};
-    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, modelDescription);
+    const auto model = yolov6Nano(pipeline.getDefaultDevice()->getPlatform());
+    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, model);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 
@@ -71,9 +71,8 @@ TEST_CASE("Object Tracker unique ID assignment policy") {
     replay->setReplayVideoFile(VIDEO_PATH);
     replay->setLoop(false);
 
-    // Create spatial detection network
-    dai::NNModelDescription modelDescription{"yolov6-nano"};
-    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, modelDescription);
+    const auto model = yolov6Nano(pipeline.getDefaultDevice()->getPlatform());
+    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, model);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 
@@ -114,9 +113,8 @@ TEST_CASE("Object Tracker transformation") {
     auto cam = pipeline.create<dai::node::Camera>()->build();
     auto* camOut = cam->requestOutput({1240, 720});
 
-    // Create spatial detection network
-    dai::NNModelDescription modelDescription{"yolov6-nano"};
-    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(cam, modelDescription);
+    const auto model = yolov6Nano(pipeline.getDefaultDevice()->getPlatform());
+    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(cam, model);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 
@@ -156,9 +154,8 @@ TEST_CASE("Object Tracker matching sequence num") {
     // Define sources and outputs
     auto cam = pipeline.create<dai::node::Camera>()->build();
 
-    // Create spatial detection network
-    dai::NNModelDescription modelDescription{"yolov6-nano"};
-    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(cam, modelDescription);
+    const auto model = yolov6Nano(pipeline.getDefaultDevice()->getPlatform());
+    auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(cam, model);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 
