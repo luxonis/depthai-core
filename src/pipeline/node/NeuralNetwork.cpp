@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
+#include <fmt/ranges.h>
+
 #include <algorithm>
 #include <magic_enum/magic_enum.hpp>
 #include <optional>
@@ -95,7 +97,13 @@ ImgFrameCapability NeuralNetwork::getFrameCapability(const NNArchive& nnArchive,
     auto platform = getDevice()->getPlatform();
     auto supportedPlatforms = nnArchive.getSupportedPlatforms();
     bool platformSupported = std::find(supportedPlatforms.begin(), supportedPlatforms.end(), platform) != supportedPlatforms.end();
-    DAI_CHECK_V(platformSupported, "Platform not supported by the neural network model");
+    if(!platformSupported) {
+        std::vector<std::string> names;
+        names.reserve(supportedPlatforms.size());
+        for(const auto supported : supportedPlatforms) names.push_back(platform2string(supported));
+        throw std::runtime_error(fmt::format(
+            "Platform not supported by the neural network model: model supports [{}], device is {}", fmt::join(names, ", "), platform2string(platform)));
+    }
 
     const auto& configV1 = nnArchiveCfg.getConfig<nn_archive::v1::Config>();
     // Check if the model has multiple inputs

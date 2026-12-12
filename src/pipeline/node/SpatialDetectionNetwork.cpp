@@ -120,11 +120,20 @@ void SpatialDetectionNetwork::buildInternal() {
     spatialLocationCalculator->inputDetections.setMaxSize(1);
 }
 
+namespace {
+void checkDepthSource(const DepthSource& source, const std::shared_ptr<Device>& device) {
+    if(device && device->getPlatform() == Platform::RVC2NG && std::holds_alternative<std::shared_ptr<StereoDepth>>(source)) {
+        throw std::runtime_error("SpatialDetectionNetwork with StereoDepth is not supported on RVC2NG yet");
+    }
+}
+}  // namespace
+
 std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const std::shared_ptr<Camera>& inputRgb,
                                                                         const DepthSource& depthSource,
                                                                         const Model& model,
                                                                         std::optional<float> fps,
                                                                         std::optional<dai::ImgResizeMode> resizeMode) {
+    checkDepthSource(depthSource, getDevice());
     NNArchive archive = decodeModel(model);
 
     ImgFrameCapability cap;
@@ -147,6 +156,7 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
                                                                         const DepthSource& depthSource,
                                                                         const Model& model,
                                                                         const ImgFrameCapability& capability) {
+    checkDepthSource(depthSource, getDevice());
     auto cap = capability;
     if(!cap.enableUndistortion.has_value()) cap.enableUndistortion = true;
     neuralNetwork->build(inputRgb, model, cap);

@@ -304,12 +304,27 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
         if(model.platform != device->getPlatform()) archives.emplace_back(model.file, quasiArchive(model, std::nullopt));
     }
     for(const auto& [file, archive] : archives) {
+        const auto supported = archive.getSupportedPlatforms();
+        const auto expected = "model supports [" + (supported.empty() ? std::string() : dai::platform2string(supported.front())) + "], device is "
+                              + device->getPlatformAsString();
         for(auto node : nodesFor(device->getPlatform())) {
             INFO(nodeName(node) << ": " << file);
-            REQUIRE_THROWS_WITH(buildWithFps(pipeline, camera, node, archive, std::nullopt, std::nullopt),
-                                ContainsSubstring("Platform not supported by the neural network model"));
-            REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, node, archive, dai::ImgFrameCapability()),
-                                ContainsSubstring("Platform not supported by the neural network model"));
+            REQUIRE_THROWS_WITH(buildWithFps(pipeline, camera, node, archive, std::nullopt, std::nullopt), ContainsSubstring(expected));
+            REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, node, archive, dai::ImgFrameCapability()), ContainsSubstring(expected));
         }
     }
+}
+
+TEST_CASE("Unsupported spatial stereo builds leave the camera unchanged") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2NG) SKIP("RVC2NG only");
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    const auto requests = camera->properties.outputRequests.size();
+    const auto archive = quasiArchive(deviceModel(pipeline), std::nullopt);
+    constexpr auto SPATIAL = NodeType::SPATIAL_DETECTION_NETWORK;
+    const auto error = ContainsSubstring("SpatialDetectionNetwork with StereoDepth is not supported on RVC2NG");
+    REQUIRE_THROWS_WITH(buildWithFps(pipeline, camera, SPATIAL, archive, std::nullopt, std::nullopt), error);
+    REQUIRE(camera->properties.outputRequests.size() == requests);
+    REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, SPATIAL, archive, dai::ImgFrameCapability()), error);
+    REQUIRE(camera->properties.outputRequests.size() == requests);
 }
