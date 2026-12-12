@@ -29,6 +29,7 @@ set(PYBIND11_TEST_FILES
     "backend_compatibility_test.py"
     "remote_connection_service_test.py"
     "messsage_queue_test.py"
+    "image_manip_config_test.py"
     "imgframe_test.py"
     "inherited_messages_test.py"
     "dynamic_calibration_test.py"

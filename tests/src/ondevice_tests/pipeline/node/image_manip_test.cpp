@@ -149,18 +149,19 @@ TEST_CASE("ImageManip crops match OpenCV across rotations sizes and offsets", "[
     }
 }
 
-TEST_CASE("ImageManip checks CV availability before deployment", "[imagemanip][backend]") {
+TEST_CASE("ImageManip rejects unsupported backends before deployment", "[imagemanip][backend]") {
     dai::Pipeline pipeline;
     auto manip = pipeline.create<dai::node::ImageManip>();
-    manip->setBackend(dai::Backend::CV);
     dai::DeviceNode& node = *manip;
-    const bool supported = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG;
-    if(!supported) {
-        REQUIRE_THROWS_AS(node.getProperties(), std::invalid_argument);
-        manip->setBackend(dai::Backend::AUTO);
-    }
+    const auto platform = pipeline.getDefaultDevice()->getPlatform();
+    const bool rvc2ng = platform == dai::Platform::RVC2NG;
+    manip->setBackend(rvc2ng ? dai::Backend::GPU : dai::Backend::CV);
+    REQUIRE_THROWS_MATCHES(
+        node.getProperties(), std::invalid_argument, Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(dai::platform2string(platform))));
+
+    const auto expected = rvc2ng ? dai::Backend::CV : dai::Backend::AUTO;
+    manip->setBackend(expected);
     const auto& properties = dynamic_cast<const dai::ImageManipProperties&>(node.getProperties());
-    const auto expected = supported ? dai::Backend::CV : dai::Backend::AUTO;
     REQUIRE(properties.backend == expected);
 }
 
