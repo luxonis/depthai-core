@@ -1,6 +1,7 @@
 #include "depthai/pipeline/node/ObjectTracker.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -14,10 +15,6 @@
 #include "depthai/properties/ObjectTrackerProperties.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ObjectTrackerImpl.hpp"
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/opencv.hpp>
-#endif
 
 namespace dai {
 namespace node {
@@ -76,16 +73,6 @@ bool ObjectTracker::runOnHost() const {
     return runOnHostVar;
 }
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-cv::Rect toCvRect(const Rect& r) {
-    if(r.isNormalized()) throw std::runtime_error("dai::Rect must not be normalized in conversion to cv::Rect");
-    return {(int)r.x, (int)r.y, (int)r.width, (int)r.height};
-}
-Rect fromCvRect(cv::Rect r) {
-    return Rect(r.x, r.y, r.width, r.height);
-}
-#endif
-
 template <typename T>
 bool contains(const std::vector<T>& vec, const T& el) {
     for(const auto& e : vec) {
@@ -95,7 +82,6 @@ bool contains(const std::vector<T>& vec, const T& el) {
 }
 
 void ObjectTracker::run() {
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
@@ -104,10 +90,11 @@ void ObjectTracker::run() {
     TrackerType trackerType = properties.trackerType;
 
     if(trackerType != TrackerType::SHORT_TERM_IMAGELESS) {
-        logger->warn("Selected tracker type is not supported on RVC4, using SHORT_TERM_IMAGELESS instead");
+        logger->warn("Selected tracker type is not supported, using SHORT_TERM_IMAGELESS instead");
     }
 
     impl::OCSTracker tracker(properties);
+    std::shared_ptr<ImgFrame> pendingDetectionFrame;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
@@ -126,17 +113,19 @@ void ObjectTracker::run() {
             auto detectionsBuffer = inputDetections.get<Buffer>();
             inputImgDetections = std::dynamic_pointer_cast<ImgDetections>(detectionsBuffer);
             inputSpatialImgDetections = std::dynamic_pointer_cast<SpatialImgDetections>(detectionsBuffer);
-            if(inputImgDetections) {
+            if(inputImgDetections || inputSpatialImgDetections) {
                 gotDetections = true;
-                if(!inputImgDetections->transformation.has_value()) {
+                const auto& transform = inputImgDetections ? inputImgDetections->transformation : inputSpatialImgDetections->transformation;
+                if(!transform) {
                     logger->debug("Transformation is not set for input detections, inputDetectionFrame is required");
-                    inputDetectionImg = inputDetectionFrame.get<ImgFrame>();
-                }
-            } else if(inputSpatialImgDetections) {
-                gotDetections = true;
-                if(!inputSpatialImgDetections->transformation.has_value()) {
-                    logger->debug("Transformation is not set for input detections, inputDetectionFrame is required");
-                    inputDetectionImg = inputDetectionFrame.get<ImgFrame>();
+                    inputDetectionImg = pendingDetectionFrame ? std::exchange(pendingDetectionFrame, nullptr) : inputDetectionFrame.get<ImgFrame>();
+                } else if(detectionsBuffer->getSequenceNum() != 0 || detectionsBuffer->getTimestampDevice() != std::chrono::steady_clock::time_point{}) {
+                    // A linked detector passthrough can pin the entire camera pool. Release redundant frames
+                    // without waiting. Leave unnumbered inputs alone and keep a frame sent ahead for later.
+                    if(!pendingDetectionFrame) pendingDetectionFrame = inputDetectionFrame.tryGet<ImgFrame>();
+                    if(pendingDetectionFrame && pendingDetectionFrame->getSequenceNum() <= detectionsBuffer->getSequenceNum()) {
+                        pendingDetectionFrame.reset();
+                    }
                 }
             } else {
                 logger->error("Input detection must be either ImgDetection or SpatialImgDetection type! Skipping.");
@@ -161,7 +150,7 @@ void ObjectTracker::run() {
             detections.reserve(inputImgDetections ? inputImgDetections->detections.size() : inputSpatialImgDetections->detections.size());
             spatialData.reserve(detections.size());
 
-            // inputDetectionImg is read only when the detections have no transformation, so it is null otherwise
+            // Only a frame used to supply the transform goes to passthroughDetectionFrame.
             const auto& detectionsOwnTransformation = inputImgDetections ? inputImgDetections->transformation : inputSpatialImgDetections->transformation;
             ImgTransformation detectionsTransformation =
                 detectionsOwnTransformation.has_value() ? *detectionsOwnTransformation : inputDetectionImg->transformation;
@@ -236,9 +225,6 @@ void ObjectTracker::run() {
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         this->logTiming(logger, tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
     }
-#else
-    throw std::runtime_error("ObjectTracker::run() requires OpenCV support. Please compile with OpenCV.");
-#endif
 }
 
 }  // namespace node

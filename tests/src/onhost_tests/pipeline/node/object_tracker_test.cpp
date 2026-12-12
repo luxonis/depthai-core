@@ -2,10 +2,57 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Serialization.hpp"
+
+TEST_CASE("ObjectTracker releases redundant detection frames and preserves early ones", "[object-tracker]") {
+    dai::Pipeline pipeline(false);
+    auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setRunOnHost(true);
+    auto frames = tracker->inputTrackerFrame.createInputQueue();
+    auto detectionFrames = tracker->inputDetectionFrame.createInputQueue();
+    auto detections = tracker->inputDetections.createInputQueue();
+    auto output = tracker->out.createOutputQueue();
+    auto passed = tracker->passthroughDetectionFrame.createOutputQueue();
+    pipeline.start();
+
+    const auto makeFrame = [](int64_t seq) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setSize(128, 64);
+        frame->setSequenceNum(seq);
+        frame->transformation = dai::ImgTransformation(128, 64);
+        return frame;
+    };
+    auto redundant = makeFrame(1);
+    std::weak_ptr<dai::ImgFrame> held = redundant;
+    detectionFrames->send(redundant);
+    redundant.reset();
+    const auto future = makeFrame(3);
+    detectionFrames->send(future);
+
+    for(int64_t seq = 1; seq <= 3; ++seq) {
+        auto frame = makeFrame(seq);
+        auto input = std::make_shared<dai::ImgDetections>();
+        input->setBufferMetadataFrom(frame);
+        if(seq != 3) input->transformation = frame->transformation;
+        detections->send(input);
+        frames->send(frame);
+        bool timedOut = false;
+        const auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->getSequenceNum() == seq);
+        REQUIRE(held.expired());
+        if(seq != 3) REQUIRE_FALSE(passed->has());
+    }
+    bool timedOut = false;
+    REQUIRE(passed->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut) == future);
+    pipeline.stop();
+}
 
 TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
     const bool spatial = GENERATE(false, true);
