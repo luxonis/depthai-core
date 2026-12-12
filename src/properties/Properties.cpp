@@ -101,11 +101,15 @@ UVCProperties::~UVCProperties() = default;
 // libnop requires an exact field count. Keep AUTO byte-compatible with existing
 // firmware and accept pipelines from hosts predating the frame mode setting.
 struct LegacyVideoEncoderProperties : VideoEncoderProperties {
+    ~LegacyVideoEncoderProperties() override;
+
     // Read integers before converting the legacy record. Optimized AArch64
     // builds otherwise kept the local copy's default enum values.
     std::int32_t profileId = 0;
     std::int32_t rateControlId = 0;
 };
+LegacyVideoEncoderProperties::~LegacyVideoEncoderProperties() = default;
+
 NOP_EXTERNAL_STRUCTURE(LegacyVideoEncoderProperties,
                        bitrate,
                        keyframeFrequency,
