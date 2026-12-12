@@ -675,7 +675,7 @@ TEST_CASE("ImageManip RGB888i HW") {
     runManipTests(dai::ImageManipProperties::Backend::HW, dai::ImageManipProperties::PerformanceMode::BALANCED, dai::ImgFrame::Type::RGB888i);
 }
 
-TEST_CASE("Large frame resize test") {
+TEST_CASE("Large frame resize test", "[camera-output]") {
     dai::Pipeline p;
     auto camera = p.create<dai::node::Camera>()->build();
     auto* output = camera->requestOutput({7680, 4320});
