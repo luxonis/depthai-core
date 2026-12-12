@@ -17,6 +17,7 @@ dai_add_example(camera_output camera_output.cpp ON OFF)
 dai_set_example_test_labels(camera_output ondevice rvc2_all rvc4 rvc4rgb ci)
 
 dai_add_example(camera_raw camera_raw.cpp ON OFF)
+target_link_libraries(camera_raw PRIVATE magic_enum::magic_enum)
 dai_set_example_test_labels(camera_raw ondevice rvc2_all rvc4 rvc4rgb ci)
 
 dai_add_example(camera_roi_exposure_focus camera_roi_exposure_focus.cpp ON OFF)
