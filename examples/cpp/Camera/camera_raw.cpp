@@ -1,9 +1,10 @@
 #include <atomic>
 #include <csignal>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <opencv2/opencv.hpp>
-#include <vector>
+#include <stdexcept>
 
 #include "depthai/depthai.hpp"
 
@@ -13,52 +14,23 @@ void signalHandler(int) {
     quitEvent = true;
 }
 
-cv::Mat unpackRaw10(const std::vector<uint8_t>& rawData, int width, int height, int stride = -1) {
-    if(stride == -1) {
-        stride = width * 10 / 8;
+cv::Mat unpackRaw10(const dai::ImgFrame& frame) {
+    const auto rawData = frame.getData();
+    const auto width = frame.getWidth();
+    const auto height = frame.getHeight();
+    const auto stride = frame.getStride();
+    if(width == 0 || height == 0 || width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max() || (width + 3) / 4 > stride / 5
+       || stride > rawData.size() / height) {
+        throw std::runtime_error("Invalid packed RAW10 layout");
     }
-    int expectedSize = stride * height;
 
-    if(rawData.size() < expectedSize) {
-        throw std::runtime_error("Data too small: " + std::to_string(rawData.size()) + " bytes, expected " + std::to_string(expectedSize));
-    }
-
-    // Create output matrix
-    cv::Mat result(height, width, CV_16UC1);
-
-    // Process image row by row to handle stride correctly
-    for(int row = 0; row < height; row++) {
-        // Get row data using stride
-        const uint8_t* rowStart = rawData.data() + row * stride;
-
-        // Calculate how many complete 5-byte groups we need for width pixels
-        int numGroups = (width + 3) / 4;  // Ceiling division
-        int rowBytes = numGroups * 5;
-
-        // Ensure we don't go beyond available data
-        if(rowBytes > stride) break;
-
-        // Process each 5-byte group
-        for(int i = 0; i < numGroups; i++) {
-            const uint8_t* group = rowStart + i * 5;
-            uint16_t pixels[4];
-
-            // Extract 8 most significant bits
-            pixels[0] = (group[0] << 2);
-            pixels[1] = (group[1] << 2);
-            pixels[2] = (group[2] << 2);
-            pixels[3] = (group[3] << 2);
-
-            // Extract least significant 2 bits from 5th byte
-            pixels[0] |= (group[4] & 0b00000011);
-            pixels[1] |= ((group[4] & 0b00001100) >> 2);
-            pixels[2] |= ((group[4] & 0b00110000) >> 4);
-            pixels[3] |= ((group[4] & 0b11000000) >> 6);
-
-            // Copy pixels to result
-            for(int j = 0; j < 4 && (i * 4 + j) < width; j++) {
-                result.at<uint16_t>(row, i * 4 + j) = pixels[j] * 64;  // Scale from 10-bit to 16-bit
-            }
+    cv::Mat result(static_cast<int>(height), static_cast<int>(width), CV_16UC1);
+    for(int row = 0; row < result.rows; ++row) {
+        // Each group stores four high bytes followed by the four pairs of low bits.
+        for(int x = 0; x < result.cols; ++x) {
+            const auto group = static_cast<std::size_t>(row) * stride + static_cast<std::size_t>(x / 4) * 5;
+            const auto low = (rawData[group + 4] >> (2 * (x % 4))) & 3;
+            result.at<uint16_t>(row, x) = static_cast<uint16_t>(((rawData[group + x % 4] << 2) | low) << 6);
         }
     }
 
@@ -76,7 +48,7 @@ int main() {
     dai::Pipeline pipeline(device);
 
     // Create nodes
-    auto cam = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto cam = pipeline.create<dai::node::Camera>()->build();
     auto rawQueue = cam->raw.createOutputQueue();
     auto videoQueue = cam->requestFullResolutionOutput()->createOutputQueue();
 
@@ -88,10 +60,15 @@ int main() {
         auto rawFrame = rawQueue->tryGet<dai::ImgFrame>();
 
         if(rawFrame != nullptr) {
-            auto dataRaw = rawFrame->getData();
-            std::vector<uint8_t> dataRawVec(dataRaw.begin(), dataRaw.end());
             try {
-                cv::Mat parsedImage = unpackRaw10(dataRawVec, rawFrame->getWidth(), rawFrame->getHeight(), rawFrame->getStride());
+                cv::Mat parsedImage;
+                if(rawFrame->getType() == dai::ImgFrame::Type::RAW16) {
+                    parsedImage = rawFrame->getFrame();
+                } else if(rawFrame->getType() == dai::ImgFrame::Type::RAW10) {
+                    parsedImage = unpackRaw10(*rawFrame);
+                } else {
+                    throw std::runtime_error("Expected RAW10 or RAW16");
+                }
                 cv::imshow("raw", parsedImage);
             } catch(const std::exception& e) {
                 std::cerr << "Error processing raw frame: " << e.what() << std::endl;

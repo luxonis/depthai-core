@@ -258,6 +258,11 @@ class Node : public std::enable_shared_from_this<Node> {
          */
         std::vector<ConnectionInternal> getConnections();
 
+        /** Whether a node input or an output queue is linked to this output. */
+        bool isConnected() const {
+            return !connectedInputs.empty();
+        }
+
         /**
          * Retrieve all queue connections from this output
          * @returns Vector of queue connections
