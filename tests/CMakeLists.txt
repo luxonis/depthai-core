@@ -1190,6 +1190,9 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     target_compile_definitions(video_encoder_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
 
+dai_add_test(video_encoder_outputs_test src/ondevice_tests/video_encoder_outputs_test.cpp)
+dai_set_test_labels(video_encoder_outputs_test ondevice)
+
 dai_add_test(video_encoder_latency_test src/ondevice_tests/video_encoder_latency_test.cpp)
 dai_set_test_labels(video_encoder_latency_test ondevice rvc4 rvc4rgb ci noreplayci smoke)
 
@@ -1310,6 +1313,7 @@ endif()
 
 # RVC2NG: the tests that pass on the devkit. Its nightly runs every one, every push the ones labelled smoke.
 set(rvc2ng_tests
+    video_encoder_outputs_test
     flash_eeprom_fields_test
     pipeline_test
     input_output_naming_test
@@ -1345,5 +1349,5 @@ foreach(name IN LISTS rvc2ng_tests)
     set_property(TEST ${name} APPEND PROPERTY LABELS rvc2ng)
 endforeach()
 # Every push on RVC2NG only, since none of these runs on RVC4
-set_property(TEST pipeline_test camera_capability_selection_test camera_native_orientation_test camera_isp_mode_test camera_isp_byte_limit_test
+set_property(TEST video_encoder_outputs_test pipeline_test camera_capability_selection_test camera_native_orientation_test camera_isp_mode_test camera_isp_byte_limit_test
              APPEND PROPERTY LABELS smoke)

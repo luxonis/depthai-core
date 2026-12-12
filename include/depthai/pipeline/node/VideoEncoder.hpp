@@ -55,6 +55,12 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     int getNumFramesPool() const;
 
     // encoder properties
+    /// Select picture submission on RVC2NG. PAIRED requires a supported continuous camera input.
+    /// Leave AUTO on other platforms. Older firmware cannot decode explicit modes and RVC4 ignores them.
+    void setFrameMode(Properties::FrameMode mode);
+    /// Return the requested mode, before hardware negotiation.
+    Properties::FrameMode getFrameMode() const;
+
     /// Set rate control mode
     void setRateControlMode(Properties::RateControlMode mode);
     /// Set encoding profile

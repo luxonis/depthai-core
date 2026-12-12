@@ -19,6 +19,9 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
      * Encoding profile, H264 (AVC), H265 (HEVC) or MJPEG
      */
     enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG };
+    /// RVC2NG picture submission. AUTO prefers immediate encoding when the codec can keep up.
+    enum class FrameMode : int { AUTO, SINGLE, PAIRED };
+
     /**
      * Specifies preferred bitrate (in bit/s) of compressed output bitstream in CBR mode
      *
@@ -73,20 +76,29 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
      */
     float frameRate = 30.0f;
 
+    FrameMode frameMode = FrameMode::AUTO;
+
+    void serialize(std::vector<std::uint8_t>& data, SerializationType type = SerializationType::LIBNOP) const override;
     ~VideoEncoderProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(VideoEncoderProperties,
-                      bitrate,
-                      keyframeFrequency,
-                      maxBitrate,
-                      numBFrames,
-                      numFramesPool,
-                      outputFrameSize,
-                      profile,
-                      quality,
-                      lossless,
-                      rateCtrlMode,
-                      frameRate);
+DEPTHAI_SERIALIZE_OPTIONAL_EXT(VideoEncoderProperties,
+                               bitrate,
+                               keyframeFrequency,
+                               maxBitrate,
+                               numBFrames,
+                               numFramesPool,
+                               outputFrameSize,
+                               profile,
+                               quality,
+                               lossless,
+                               rateCtrlMode,
+                               frameRate,
+                               frameMode);
+
+namespace utility {
+template <>
+bool deserialize<SerializationType::LIBNOP>(const std::uint8_t* data, std::size_t size, VideoEncoderProperties& properties);
+}  // namespace utility
 
 }  // namespace dai

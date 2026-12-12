@@ -26,6 +26,14 @@ int VideoEncoder::getNumFramesPool() const {
 }
 
 // encoder properties
+void VideoEncoder::setFrameMode(Properties::FrameMode mode) {
+    properties.frameMode = mode;
+}
+
+VideoEncoderProperties::FrameMode VideoEncoder::getFrameMode() const {
+    return properties.frameMode;
+}
+
 void VideoEncoder::setRateControlMode(VideoEncoderProperties::RateControlMode mode) {
     properties.rateCtrlMode = mode;
 }
