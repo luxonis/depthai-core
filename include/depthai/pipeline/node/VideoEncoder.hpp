@@ -10,6 +10,9 @@ namespace node {
 
 /**
  * @brief VideoEncoder node. Encodes frames into MJPEG, H264 or H265.
+ *
+ * On RVC2NG the maximum input width is 3840 pixels for H.264 and H.265 at
+ * every keyframe interval, and 4096 pixels for MJPEG.
  */
 class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncoderProperties> {
    public:
