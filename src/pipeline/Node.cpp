@@ -225,17 +225,13 @@ bool Node::ConnectionInternal::operator==(const Node::ConnectionInternal& rhs) c
 }
 
 void Node::Output::unlink(Input& in) {
-    // Create 'Connection' object between 'out' and 'in'
-    Node::ConnectionInternal connection(*this, in);
-    if(parent.get().connections.count(connection) == 0) {
-        // this means a connection was not present already made.
+    if(parent.get().connections.erase(ConnectionInternal(*this, in)) == 0) {
         throw std::logic_error(fmt::format("'{}.{}' not linked to '{}.{}'", getParent().getName(), toString(), in.getParent().getName(), in.toString()));
     }
+    detachInput(in);
+}
 
-    // Unlink
-    parent.get().connections.erase(connection);
-
-    // Remove the shared_ptr to the input directly for host side
+void Node::Output::detachInput(Input& in) {
     connectedInputs.erase(std::remove(connectedInputs.begin(), connectedInputs.end(), &in), connectedInputs.end());
     in.connectedOutputs.erase(std::remove(in.connectedOutputs.begin(), in.connectedOutputs.end(), this), in.connectedOutputs.end());
 }
@@ -652,11 +648,13 @@ void Node::remove(const std::shared_ptr<Node>& node) {
 }
 
 void Node::removeConnectionToNode(const std::shared_ptr<Node>& node) {
-    // unlink also removes the live queue pointers from both endpoints.
     for(auto it = connections.begin(); it != connections.end();) {
-        const auto connection = it++;
-        if(connection->inputNode.lock() == node || connection->outputNode.lock() == node) {
-            connection->out->unlink(*connection->in);
+        if(it->inputNode.lock() == node || it->outputNode.lock() == node) {
+            // Port names and groups can change after linking. Erase the stored key.
+            it->out->detachInput(*it->in);
+            it = connections.erase(it);
+        } else {
+            ++it;
         }
     }
     for(auto& n : nodeMap) {

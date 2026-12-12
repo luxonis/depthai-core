@@ -44,6 +44,28 @@ TEST_CASE("Pipeline node creation, link, unlink and removal") {
     REQUIRE(p.getAllNodes().size() == 0);
 }
 
+TEST_CASE("Removing a node after a linked port is renamed") {
+    dai::Pipeline p(false);
+    auto source = p.create<dai::node::ImageManip>();
+    auto sink = p.create<dai::node::ImageManip>();
+    source->out.link(sink->inputImage);
+    REQUIRE(p.getConnections().size() == 1);
+
+    SECTION("Remove the source after renaming its output") {
+        source->out.setName("renamed");
+        p.remove(source);
+    }
+    SECTION("Remove the sink after regrouping its input") {
+        sink->inputImage.setGroup("regrouped");
+        p.remove(sink);
+    }
+
+    REQUIRE(p.getAllNodes().size() == 1);
+    REQUIRE(p.getConnections().empty());
+    REQUIRE_FALSE(source->out.isConnected());
+    REQUIRE_FALSE(sink->inputImage.isConnected());
+}
+
 TEST_CASE("Removing a consumer preserves the other links and the output queue") {
     dai::Pipeline p;
     auto source = p.create<dai::node::ImageManip>();
