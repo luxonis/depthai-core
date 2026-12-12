@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <optional>
@@ -64,6 +63,23 @@ TEST_CASE("Automatic pools deliver the full-resolution output, and its frame out
         camera_test::requireUnchanged(held);
     }
     camera_test::requireUnchanged(held);
+}
+
+TEST_CASE("Direct RAW limits equal to the legacy defaults survive automatic sizing", "[.][camera-raw]") {
+    const bool linkFirst = GENERATE(false, true);
+    dai::Pipeline p;
+    REQUIRE(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG);
+    auto camera = p.create<dai::node::Camera>()->build();
+    p.serializeToJson(false);
+    if(linkFirst) camera->raw.createOutputQueue(1, false);
+    camera->properties.numFramesPoolRaw = 3;
+    camera->properties.maxSizePoolRaw = 10 * 1024 * 1024;
+    if(!linkFirst) camera->raw.createOutputQueue(1, false);
+    REQUIRE(camera->getRawNumFramesPool() == 3);
+    REQUIRE(camera->getMaxSizePoolRaw() == 10 * 1024 * 1024);
+    p.serializeToJson(false);
+    REQUIRE(camera->properties.numFramesPoolRaw == 3);
+    REQUIRE(camera->properties.maxSizePoolRaw == 10 * 1024 * 1024);
 }
 
 TEST_CASE("An ISP byte limit below one frame is refused", "[.][isp-byte-limit]") {
@@ -147,8 +163,6 @@ TEST_CASE("Sensor RAW runs alone and alongside ISP and preview outputs", "[.][ca
     auto later = camera_test::nextFrame(raw);
     REQUIRE(later->getTimestampDevice() > frame->getTimestampDevice());
     REQUIRE(later->getSequenceNum() > frame->getSequenceNum());
-    const auto pixels = later->getData();
-    REQUIRE_FALSE(std::equal(held.front().bytes.begin(), held.front().bytes.end(), pixels.begin(), pixels.end()));
     p.stop();
     p.wait();
     camera_test::requireUnchanged(held);

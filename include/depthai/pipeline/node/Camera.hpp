@@ -65,7 +65,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @param sensorType Sensor type to use
      */
     std::shared_ptr<Camera> setSensorType(CameraSensorType sensorType) {
-        getProperties().sensorType = sensorType;
+        properties.sensorType = sensorType;
         return std::dynamic_pointer_cast<Camera>(shared_from_this());
     }
 
@@ -74,7 +74,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @return Sensor type
      */
     inline CameraSensorType getSensorType() {
-        return getProperties().sensorType;
+        return properties.sensorType;
     }
 
     /**
