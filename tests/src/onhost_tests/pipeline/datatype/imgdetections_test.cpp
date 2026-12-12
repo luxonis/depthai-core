@@ -31,6 +31,7 @@
 #include "depthai/pipeline/node/ObjectTracker.hpp"
 #include "depthai/pipeline/node/SpatialLocationCalculator.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "depthai/utility/VectorMemory.hpp"
 
 namespace {
 
@@ -1017,7 +1018,131 @@ std::shared_ptr<Output> getNodeOutput(dai::Pipeline& pipeline, const std::shared
     return output;
 }
 
+std::shared_ptr<dai::SpatialImgDetections> runSpatialCalculator(const std::shared_ptr<dai::ImgFrame>& frame,
+                                                                const std::shared_ptr<dai::ImgDetections>& detections,
+                                                                uint32_t upperThreshold,
+                                                                dai::SpatialLocationCalculatorAlgorithm algorithm,
+                                                                int step = 2) {
+    dai::Pipeline pipeline(false);
+    auto calculator = pipeline.create<dai::node::SpatialLocationCalculator>();
+    calculator->setRunOnHost(true);
+    calculator->initialConfig->setDepthThresholds(100, upperThreshold);
+    calculator->initialConfig->setCalculationAlgorithm(algorithm);
+    calculator->initialConfig->setStepSize(step);
+    auto depthQueue = calculator->inputDepth.createInputQueue();
+    auto detectionsQueue = calculator->inputDetections.createInputQueue();
+    auto outputQueue = calculator->outputDetections.createOutputQueue();
+    pipeline.start();
+    depthQueue->send(frame);
+    detectionsQueue->send(detections);
+    return getNodeOutput<dai::SpatialImgDetections>(pipeline, outputQueue);
+}
+
 }  // namespace
+
+TEST_CASE("SpatialLocationCalculator samples overlapping instances independently", "[SpatialLocationCalculator][ImgDetections]") {
+    using Algorithm = dai::SpatialLocationCalculatorAlgorithm;
+    const auto [algorithm, first, second] = GENERATE(table<Algorithm, float, float>({
+        {Algorithm::MEDIAN, 1800, 900},
+        {Algorithm::AVERAGE, 1600, 820},
+        {Algorithm::MIN, 1200, 700},
+        {Algorithm::MAX, 2200, 900},
+        {Algorithm::MODE, 1200, 900},
+    }));
+
+    // All boxes cover [3,24) x [3,18). Step two samples odd coordinates, even at the edges.
+    constexpr std::size_t SIZE = 32;
+    auto transform = makeDetectionTransformation(SIZE, SIZE);
+    transform.setIntrinsicMatrix({{{16, 0, 16}, {0, 16, 16}, {0, 0, 1}}});
+    std::vector<std::uint16_t> depth(SIZE * SIZE, 3500);
+    std::vector<std::uint8_t> mask(SIZE * SIZE, 255);
+    struct Sample {
+        unsigned x;
+        unsigned y;
+        std::uint8_t instance;
+        std::uint16_t depth;
+    };
+    const std::array<Sample, 12> samples{{
+        {3, 3, 0, 1200},
+        {5, 3, 0, 1200},
+        {7, 3, 0, 1800},
+        {23, 17, 0, 2200},  // Last sample, upper median of four is 1800.
+        {3, 5, 1, 700},
+        {5, 5, 1, 900},
+        {7, 5, 1, 700},
+        {9, 5, 1, 900},
+        {11, 5, 1, 900},
+        {3, 7, 2, 100},
+        {5, 7, 2, 5000},
+        {4, 4, 2, 1200},  // Off the sampling grid. No valid depth remains for instance 2.
+    }};
+    for(const auto& sample : samples) {
+        const auto index = sample.y * SIZE + sample.x;
+        mask[index] = sample.instance;
+        depth[index] = sample.depth;
+    }
+
+    struct DepthMemory : dai::VectorMemory {
+        mutable size_t views = 0;
+        dai::span<uint8_t> getData() override {
+            ++views;
+            return VectorMemory::getData();
+        }
+        dai::span<const uint8_t> getData() const override {
+            ++views;
+            return VectorMemory::getData();
+        }
+        size_t getSize() const override {
+            return size();
+        }
+    };
+    auto memory = std::make_shared<DepthMemory>();
+    memory->resize(depth.size() * sizeof(std::uint16_t));
+    std::memcpy(memory->data(), depth.data(), memory->size());
+    auto frame = makeFrame(transform, dai::ImgFrame::Type::RAW16, {});
+    frame->data = memory;
+    auto detections = std::make_shared<dai::ImgDetections>();
+    detections->transformation = transform;
+    detections->setSegmentationMask(mask, SIZE, SIZE);
+    detections->detections.resize(3);
+    for(auto& detection : detections->detections) {
+        detection.label = 7;
+        detection.setBoundingBox({{13.5F / SIZE, 10.5F / SIZE, true}, {21.0F / SIZE, 15.0F / SIZE, true}, 0});
+    }
+
+    const auto output = runSpatialCalculator(frame, detections, 5000, algorithm);
+    REQUIRE(output->detections.size() == 3);
+    CHECK(output->detections[0].spatialCoordinates.z == first);
+    CHECK(output->detections[1].spatialCoordinates.z == second);
+    CHECK(output->detections[2].spatialCoordinates.z == 0);
+    CHECK(memory->views == 1);
+}
+
+TEST_CASE("SpatialLocationCalculator returns the exact upper median for large overlapping boxes", "[SpatialLocationCalculator][ImgDetections]") {
+    constexpr std::size_t SIZE = 64;
+    auto transform = makeDetectionTransformation(SIZE, SIZE);
+    transform.setIntrinsicMatrix({{{64, 0, 32}, {0, 64, 32}, {0, 0, 1}}});
+    // AUTO samples 1024 values in descending order. All off-grid values are valid but must be ignored.
+    std::vector<std::uint16_t> depth(SIZE * SIZE, 300);
+    for(std::size_t i = 0; i < 1024; ++i) {
+        depth[2 * (i / 32) * SIZE + 2 * (i % 32)] = static_cast<std::uint16_t>(256 + 60 * (1023 - i));
+    }
+    std::vector<std::uint8_t> bytes(depth.size() * sizeof(std::uint16_t));
+    std::memcpy(bytes.data(), depth.data(), bytes.size());
+    const auto frame = makeFrame(transform, dai::ImgFrame::Type::RAW16, std::move(bytes));
+    auto detections = std::make_shared<dai::ImgDetections>();
+    detections->transformation = transform;
+    detections->detections.resize(5);
+    for(auto& detection : detections->detections) {
+        detection.setBoundingBox({{0.5F, 0.5F, true}, {1.F, 1.F, true}, 0});
+    }
+    const auto output =
+        runSpatialCalculator(frame, detections, 65535, dai::SpatialLocationCalculatorAlgorithm::MEDIAN, dai::SpatialLocationCalculatorConfigData::AUTO);
+    REQUIRE(output->detections.size() == 5);
+    for(const auto& detection : output->detections) {
+        CHECK(detection.spatialCoordinates.z == 256 + 60 * 512);
+    }
+}
 
 TEST_CASE("SpatialLocationCalculator on host keeps the bounds of rotated detections", "[SpatialLocationCalculator][Transformations]") {
     const auto source = makeDetectionTransformation(800, 500);
