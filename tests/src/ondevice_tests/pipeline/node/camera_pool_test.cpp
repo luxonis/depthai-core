@@ -89,25 +89,25 @@ TEST_CASE("Explicit RAW limits equal to the defaults survive linking and seriali
     dai::Pipeline p;
     REQUIRE(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG);
     auto camera = p.create<dai::node::Camera>()->build();
-    constexpr int bytes = 10 * 1024 * 1024;
+    constexpr int RAW_POOL_BYTES = 10 * 1024 * 1024;
     SECTION("Bulk setters") {
-        camera->setNumFramesPools(3, 3, 3)->setMaxSizePools(bytes, bytes, bytes);
+        camera->setNumFramesPools(3, 3, 3)->setMaxSizePools(RAW_POOL_BYTES, RAW_POOL_BYTES, RAW_POOL_BYTES);
     }
     SECTION("Individual setters") {
-        camera->setRawNumFramesPool(3)->setMaxSizePoolRaw(bytes);
+        camera->setRawNumFramesPool(3)->setMaxSizePoolRaw(RAW_POOL_BYTES);
     }
     SECTION("Public properties") {
         const bool linkFirst = GENERATE(false, true);
         if(linkFirst) camera->raw.createOutputQueue(1, false);
         serializedCameraProperties(p);
         camera->properties.numFramesPoolRaw = 3;
-        camera->properties.maxSizePoolRaw = bytes;
+        camera->properties.maxSizePoolRaw = RAW_POOL_BYTES;
     }
     if(!camera->raw.isConnected()) camera->raw.createOutputQueue(1, false);
     REQUIRE(camera->raw.isConnected());
     REQUIRE(camera->getRawNumFramesPool() == 3);
-    REQUIRE(camera->getMaxSizePoolRaw() == bytes);
-    requireRawLimits(p, 3, bytes);
+    REQUIRE(camera->getMaxSizePoolRaw() == RAW_POOL_BYTES);
+    requireRawLimits(p, 3, RAW_POOL_BYTES);
 }
 
 TEST_CASE("Automatic RAW limits follow the remaining connections", "[.][camera-raw]") {
