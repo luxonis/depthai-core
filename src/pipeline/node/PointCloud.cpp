@@ -715,6 +715,8 @@ PointCloud& PointCloud::setBackend(Backend backend) {
             return *this;
         case Backend::HW:
             throw std::invalid_argument("PointCloud does not support the HW backend");
+        case Backend::CV:
+            throw std::invalid_argument("PointCloud does not support the CV backend");
     }
     throw std::invalid_argument("Unknown PointCloud backend");
 }

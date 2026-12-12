@@ -11,16 +11,18 @@ namespace dai {
  */
 struct ImageManipProperties : PropertiesSerializable<Properties, ImageManipProperties> {
     /**
-     * Backend preference for ImageManip on RVC4.
+     * Backend preference for ImageManip on RVC4 and RVC2NG.
      *  - CPU: Run ImageManip on the CPU.
      *  - HW: Prefer the dedicated hardware image manipulation backend.
-     *  - GPU: Prefer the GPU backend.
-     *  - AUTO: Let the runtime select the backend automatically (GPU with CPU fallback).
+     *  - GPU: Prefer the GPU backend on platforms that support it.
+     *  - AUTO: Let the runtime select the backend for the input storage and requested operations.
+     *  - CV prefers the RVC2NG computer vision engine for supported crops and resizes.
+     *    Lens correction still uses the lens distortion correction (LDC) engine when supported.
      *
-     * Hardware-accelerated backends can cause some unexpected behavior when using multiple
+     * On RVC4, hardware-accelerated backends can cause some unexpected behavior when using multiple
      * ImageManip nodes in series. Currently, the only operation affected is downscaling.
      */
-    enum class Backend : uint8_t { CPU, HW, GPU, AUTO };
+    enum class Backend : uint8_t { CPU, HW, GPU, AUTO, CV = 4 };
     /**
      * Set performance mode for ImageManip with a tradeoff between performance and power consumption. Only applied on RVC4.
      * This only affects scaling NV12 and GRAY images.
@@ -43,7 +45,7 @@ struct ImageManipProperties : PropertiesSerializable<Properties, ImageManipPrope
     /// Maximum pool size for automatic calculation of pool size. Currently only used on RVC4
     unsigned int maxPoolSize = 400000000;
 
-    /// Backend preference for ImageManip. Only applied on RVC4.
+    /// Backend preference for ImageManip on RVC4 and RVC2NG.
     Backend backend = Backend::AUTO;
 
     /// Performance mode for ImageManip. Only applied on RVC4.

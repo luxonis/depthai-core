@@ -1090,11 +1090,15 @@ dai_set_test_labels(stereo_depth_host_frames_test ondevice ci)
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
     target_compile_definitions(image_manip_node_test PRIVATE LENNA_PATH="${lenna_png}")
-    dai_set_test_labels(image_manip_node_test ondevice rvc2_all rvc4 rvc4rgb ci)
+    dai_set_test_labels(image_manip_node_test ondevice rvc2_all rvc4 rvc4rgb rvc2ng ci)
 
     dai_add_test(image_manip_optimization_test src/ondevice_tests/pipeline/node/image_manip_optimization_test.cpp)
     target_compile_definitions(image_manip_optimization_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
+    # The independent 8K Camera output case needs a sensor mode outside the RVC2NG test rig's range.
+    add_test(NAME image_manip_optimization_rvc2ng_test COMMAND image_manip_optimization_test "~[camera-output]")
+    set_tests_properties(image_manip_optimization_rvc2ng_test PROPERTIES ENVIRONMENT "${test_env}")
+    dai_set_test_labels(image_manip_optimization_rvc2ng_test ondevice rvc2ng)
 endif()
 
 # Benchmark tests
