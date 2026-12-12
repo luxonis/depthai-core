@@ -34,7 +34,8 @@ void bind_imagemanip(pybind11::module& m, void* pCallstack) {
     backend.value("HW", ImageManipProperties::Backend::HW)
         .value("CPU", ImageManipProperties::Backend::CPU)
         .value("GPU", ImageManipProperties::Backend::GPU)
-        .value("AUTO", ImageManipProperties::Backend::AUTO);
+        .value("AUTO", ImageManipProperties::Backend::AUTO)
+        .value("CV", ImageManipProperties::Backend::CV);
 
     imageManipProperties.def_readwrite("initialConfig", &ImageManipProperties::initialConfig)
         .def_readwrite("outputFrameSize", &ImageManipProperties::outputFrameSize)

@@ -10,8 +10,8 @@ def test_image_manip_backend_public_identity_is_unchanged():
     backend = dai.ImageManipProperties.Backend
     assert backend.__module__ == "depthai"
     assert backend.__qualname__ == "ImageManipProperties.Backend"
-    assert list(backend.__members__) == ["HW", "CPU", "GPU", "AUTO"]
-    assert [int(value) for value in backend.__members__.values()] == [1, 0, 2, 3]
+    assert list(backend.__members__) == ["HW", "CPU", "GPU", "AUTO", "CV"]
+    assert [int(value) for value in backend.__members__.values()] == [1, 0, 2, 3, 4]
     assert dai.node.ImageManip.Backend is backend
 
 
@@ -22,7 +22,7 @@ def test_point_cloud_aliases_reuse_the_original_image_manip_enum():
     assert dai.node.PointCloud.Backend is backend
 
 
-@pytest.mark.parametrize("name", ["HW", "CPU", "GPU", "AUTO"])
+@pytest.mark.parametrize("name", ["HW", "CPU", "GPU", "AUTO", "CV"])
 def test_backend_pickle_preserves_the_original_import_path(name):
     value = dai.ImageManipProperties.Backend.__members__[name]
     data = pickle.dumps(value, protocol=4)
@@ -36,9 +36,11 @@ def test_original_image_manip_enum_works_with_both_nodes():
         point_cloud = pipeline.create(dai.node.PointCloud)
         for backend in dai.ImageManipProperties.Backend.__members__.values():
             image_manip.setBackend(backend)
-            if backend == dai.ImageManipProperties.Backend.HW:
+            if backend in (dai.Backend.HW, dai.Backend.CV):
+                previous = point_cloud.getBackend()
                 with pytest.raises(ValueError):
                     point_cloud.setBackend(backend)
+                assert point_cloud.getBackend() == previous
             else:
                 assert point_cloud.setBackend(backend) is point_cloud
                 expected = dai.ImageManipProperties.Backend.GPU if backend == dai.ImageManipProperties.Backend.AUTO else backend

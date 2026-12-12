@@ -92,6 +92,9 @@ void ImageManip::setMaxPoolSize(unsigned int maxPoolSize) {
 }
 
 ImageManip::Properties& ImageManip::getProperties() {
+    if(properties.backend == Backend::CV && !runOnHostVar && device && device->getPlatform() != Platform::RVC2NG) {
+        throw std::invalid_argument("ImageManip CV crop and resize require an RVC2NG device");
+    }
     properties.initialConfig = *initialConfig;
     return properties;
 }

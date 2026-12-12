@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 
+#include "depthai/common/Backend.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
@@ -148,7 +149,22 @@ TEST_CASE("ImageManip crops match OpenCV across rotations sizes and offsets", "[
     }
 }
 
-TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
+TEST_CASE("ImageManip checks CV availability before deployment", "[imagemanip][backend]") {
+    dai::Pipeline pipeline;
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::Backend::CV);
+    dai::DeviceNode& node = *manip;
+    const bool supported = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG;
+    if(!supported) {
+        REQUIRE_THROWS_AS(node.getProperties(), std::invalid_argument);
+        manip->setBackend(dai::Backend::AUTO);
+    }
+    const auto& properties = dynamic_cast<const dai::ImageManipProperties&>(node.getProperties());
+    const auto expected = supported ? dai::Backend::CV : dai::Backend::AUTO;
+    REQUIRE(properties.backend == expected);
+}
+
+TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4][rvc2ng]") {
     const bool normalizedCoords = GENERATE(false, true);
     const auto type = GENERATE(dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::NV12);
     CAPTURE(normalizedCoords, type);
@@ -159,7 +175,8 @@ TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-
                                                         {{480, 288}, {64, 64}, 0},
                                                         {{479.75f, 295.75f}, {64.5f, 48.5f}, 0}}};
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 warp source-boundary regression");
+    const auto platform = pipeline.getDefaultDevice()->getPlatform();
+    if(platform != dai::Platform::RVC4 && platform != dai::Platform::RVC2NG) SKIP("CPU warp regression on RVC4 and RVC2NG");
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->setBackend(dai::ImageManipProperties::Backend::CPU);
     manip->setMaxOutputFrameSize(inputWidth * inputHeight * 3);
@@ -209,9 +226,10 @@ TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-
     }
 }
 
-TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagemanip][fractional-crop][rvc4]") {
+TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagemanip][fractional-crop][rvc4][rvc2ng]") {
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 crop fast-path regression");
+    const auto platform = pipeline.getDefaultDevice()->getPlatform();
+    if(platform != dai::Platform::RVC4 && platform != dai::Platform::RVC2NG) SKIP("CPU warp regression on RVC4 and RVC2NG");
 
     constexpr int inputWidth = 512, inputHeight = 288;
     constexpr int outputWidth = 128, outputHeight = 256;
@@ -302,7 +320,7 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
 void testManipBasic(bool runSyncOnHost) {
     // Create pipeline
     dai::Pipeline p;
-    auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto cam = p.create<dai::node::Camera>()->build();
     auto manip = p.create<dai::node::ImageManip>();
     cam->requestFullResolutionOutput()->link(manip->inputImage);
     manip->initialConfig->addCrop(100, 200, 400, 400);
@@ -323,7 +341,7 @@ void testManipBasic(bool runSyncOnHost) {
 void testManipDynamic(bool runSyncOnHost, bool reuiseImage) {
     // Create pipeline
     dai::Pipeline p;
-    auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto cam = p.create<dai::node::Camera>()->build();
     auto manip = p.create<dai::node::ImageManip>();
     cam->requestFullResolutionOutput()->link(manip->inputImage);
     auto manipQueue = manip->out.createOutputQueue();
@@ -414,7 +432,7 @@ TEST_CASE("Test ImageManip with u16 frames") {
 
 TEST_CASE("ImageManip rebuild on cfg change") {
     dai::Pipeline p;
-    auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+    auto cam = p.create<dai::node::Camera>()->build();
     auto camOut = cam->requestOutput({1280, 720});
     auto manip = p.create<dai::node::ImageManip>();
     manip->inputConfig.setWaitForMessage(true);

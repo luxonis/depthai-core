@@ -313,10 +313,9 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
      * Select the compute backend. CPU uses the configured CPU thread count; GPU and AUTO try
      * OpenCL on RVC4 or Kompute on the host and fall back to CPU when unavailable.
      * CPU is the default. AUTO resolves to GPU with CPU fallback.
-     * Dedicated HW acceleration is not supported.
-     * @param backend Backend preference
+     * @param backend CPU, GPU or AUTO
      * @return This node for chaining
-     * @throws std::invalid_argument when backend is HW or an unknown value
+     * @throws std::invalid_argument when backend is HW, CV or an unknown value
      */
     PointCloud& setBackend(Backend backend);
 
