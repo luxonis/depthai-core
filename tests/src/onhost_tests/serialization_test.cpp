@@ -26,6 +26,21 @@ TEST_CASE("JSON optional decoding preserves null and present values") {
     REQUIRE(restored == std::optional<int>{42});
 }
 
+TEST_CASE("Camera pool serialization keeps disconnected RAW defaults") {
+    auto camera = dai::node::Camera::create();
+    REQUIRE(camera->getRawNumFramesPool() == 3);
+    REQUIRE(camera->getMaxSizePoolRaw() == 10 * 1024 * 1024);
+    camera->properties.numFramesPoolRaw = 2;
+    camera->properties.maxSizePoolRaw = 4096;
+    REQUIRE(camera->getRawNumFramesPool() == 2);
+    REQUIRE(camera->getMaxSizePoolRaw() == 4096);
+    camera->setNumFramesPools(5, 6, 7)->setMaxSizePools(100, 200, 300);
+    REQUIRE(camera->getRawNumFramesPool() == 5);
+    REQUIRE(camera->getMaxSizePoolRaw() == 100);
+    REQUIRE(camera->properties.numFramesPoolRaw == 5);
+    REQUIRE(camera->properties.maxSizePoolRaw == 100);
+}
+
 TEST_CASE("Camera pool serialization preserves automatic and explicit byte limits") {
     const auto encoding = GENERATE(dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK);
     const auto limit = GENERATE(-1, 10 * 1024 * 1024, 64 * 1024 * 1024);
@@ -33,6 +48,10 @@ TEST_CASE("Camera pool serialization preserves automatic and explicit byte limit
     dai::CameraProperties properties;
     REQUIRE(properties.numFramesPoolIsp == -1);
     REQUIRE(properties.maxSizePoolIsp == -1);
+    REQUIRE(properties.numFramesPoolRaw == 3);
+    REQUIRE(properties.maxSizePoolRaw == 10 * 1024 * 1024);
+    properties.numFramesPoolRaw = count;
+    properties.maxSizePoolRaw = limit;
     properties.maxSizePoolIsp = limit;
     properties.numFramesPoolIsp = count;
     properties.maxSizePoolOutputs = 32 * 1024 * 1024;
@@ -40,6 +59,8 @@ TEST_CASE("Camera pool serialization preserves automatic and explicit byte limit
     dai::CameraProperties restored;
     REQUIRE(dai::utility::deserialize(serialized, restored, encoding));
     REQUIRE(restored.maxSizePoolIsp == limit);
+    REQUIRE(restored.numFramesPoolRaw == count);
+    REQUIRE(restored.maxSizePoolRaw == limit);
     REQUIRE(restored.numFramesPoolIsp == count);
     REQUIRE(restored.maxSizePoolOutputs == 32 * 1024 * 1024);
 }
