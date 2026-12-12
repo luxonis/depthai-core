@@ -169,6 +169,18 @@ function(dai_install_file example_name file_name)
     file(COPY ${CMAKE_CURRENT_LIST_DIR}/${file_name} DESTINATION ".")  # copy file to where the example is built
 endfunction()
 
+# The RVC2NG archive is not available from the model zoo yet.
+if(DEPTHAI_FETCH_ARTIFACTS)
+    private_data(
+        URL "https://artifacts.luxonis.com/api/v1/repositories/luxonis-depthai-data-local/download/network/nnarchive/yolov6n.rvc2ng.tar.xz"
+        SHA1 "66a80921fea03485dceb8ce7752f9e9cbd5a6872"
+        FILE "yolov6n.rvc2ng.tar.xz"
+        LOCATION yolov6n_rvc2ng
+    )
+else()
+    set(yolov6n_rvc2ng "yolov6n.rvc2ng.tar.xz")
+endif()
+
 add_subdirectory(AprilTags)
 add_subdirectory(Benchmark)
 add_subdirectory(Camera)

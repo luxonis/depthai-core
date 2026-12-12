@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from pathlib import Path
+
 import cv2
 import depthai as dai
 import numpy as np
@@ -7,11 +9,12 @@ import time
 # Create pipeline
 with dai.Pipeline() as pipeline:
     cameraNode = pipeline.create(dai.node.Camera).build()
-    # Longer form - useful in case of a local NNArchive
-    # modelDescription = dai.NNModelDescription("yolov6-nano", platform=pipeline.getDefaultDevice().getPlatformAsString())
-    # archive = dai.NNArchive(dai.getModelFromZoo(modelDescription))
-    # neuralNetwork = pipeline.create(dai.node.NeuralNetwork).build(cameraNode, archive)
-    neuralNetwork = pipeline.create(dai.node.NeuralNetwork).build(cameraNode, dai.NNModelDescription("yolov6-nano"))
+    if pipeline.getDefaultDevice().getPlatform() == dai.Platform.RVC2NG:
+        # install_requirements.py downloads this archive alongside the other example models.
+        model = dai.NNArchive(str(Path(__file__).resolve().parents[1] / "models" / "yolov6n.rvc2ng.tar.xz"))
+    else:
+        model = dai.NNModelDescription("yolov6-nano")
+    neuralNetwork = pipeline.create(dai.node.NeuralNetwork).build(cameraNode, model)
 
     qNNData = neuralNetwork.out.createOutputQueue()
 
