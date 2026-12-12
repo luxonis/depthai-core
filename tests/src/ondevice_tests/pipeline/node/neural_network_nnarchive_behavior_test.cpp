@@ -61,7 +61,6 @@ const QuasiModel& deviceModel(dai::Pipeline& pipeline) {
     throw std::logic_error("unreachable");
 }
 
-// SpatialDetectionNetwork aligns depth to the network input, which RVC2NG does not support yet.
 std::vector<NodeType> nodesFor(dai::Platform platform) {
     if(platform == dai::Platform::RVC2NG) return {NodeType::NEURAL_NETWORK, NodeType::DETECTION_NETWORK};
     return {ALL_NODES.begin(), ALL_NODES.end()};

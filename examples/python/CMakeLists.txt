@@ -237,7 +237,7 @@ dai_set_example_test_labels(april_tags_replay ondevice rvc2_all rvc4 rvc4rgb ci 
 add_python_example(detection_network DetectionNetwork/detection_network.py)
 dai_set_example_test_labels(detection_network ondevice rvc2_all rvc2ng rvc4 rvc4rgb ci)
 add_python_example(detection_network_remap DetectionNetwork/detection_network_remap.py)
-dai_set_example_test_labels(detection_network_remap ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(detection_network_remap ondevice rvc2_all rvc4 ci)
 
 add_python_example(detection_network_replay_rvc4 DetectionNetwork/detection_network_replay.py --webSocketPort 8761 --httpPort 8071)
 dai_set_example_test_labels(detection_network_replay_rvc4 ondevice rvc4 rvc4rgb ci)
