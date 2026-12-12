@@ -138,6 +138,61 @@ TEST_CASE("ImgTransformation records a scaled camera crop in source coordinates"
     }
 }
 
+TEST_CASE("ImgTransformation keeps the edges of an 8K crop", "[ImgTransformation]") {
+    dai::ImgTransformation view(7680, 4320);
+    view.addCrop(1433, 33, 6180, 3951);
+    CHECK(view.getSrcMaskPt(1433, 33));
+    CHECK(view.getSrcMaskPt(7612, 3983));
+    CHECK_FALSE(view.getSrcMaskPt(1432, 33));
+    CHECK_FALSE(view.getSrcMaskPt(7613, 3983));
+    for(size_t y = 0; y < 3951; ++y) {
+        REQUIRE(view.getDstMaskPt(0, y));
+    }
+    CHECK(view.getDstMaskPt(6179, 3950));
+    view.addPadding(1, 1, 1, 1);
+    CHECK(view.getDstMaskPt(1, 1));
+    CHECK(view.getDstMaskPt(6180, 3951));
+    CHECK_FALSE(view.getDstMaskPt(0, 1));
+    CHECK_FALSE(view.getDstMaskPt(6181, 1));
+    CHECK_FALSE(view.getDstMaskPt(1, 0));
+    CHECK_FALSE(view.getDstMaskPt(1, 3952));
+}
+
+TEST_CASE("ImgTransformation excludes sensor pixels just outside an 8K crop", "[ImgTransformation]") {
+    dai::ImgTransformation view(7680, 4320);
+    view.addCrop(2082, 834, 412, 3439);
+    CHECK(view.getSrcMaskPt(2082, 834));
+    CHECK(view.getSrcMaskPt(2493, 4272));
+    CHECK_FALSE(view.getSrcMaskPt(2081, 834));
+    CHECK_FALSE(view.getSrcMaskPt(2082, 833));
+    CHECK_FALSE(view.getSrcMaskPt(2494, 4272));
+    CHECK_FALSE(view.getSrcMaskPt(2493, 4273));
+}
+
+TEST_CASE("ImgTransformation keeps a sensor pixel partly covered by a scaled 8K crop", "[ImgTransformation]") {
+    dai::ImgTransformation view(7680, 4320);
+    view.addScale(4048.0f / 7680, 3040.0f / 4320).addCrop(1158, 870, 1419, 518).addPadding(1, 1, 1, 1);
+    const auto left = 1158 * 7680 / 4048;
+    CHECK(view.getSrcMaskPt(left, 1500));
+    CHECK_FALSE(view.getSrcMaskPt(left - 1, 1500));
+    CHECK(view.getDstMaskPt(1, 1));
+    CHECK_FALSE(view.getDstMaskPt(0, 1));
+    CHECK_FALSE(view.getDstMaskPt(1420, 1));
+}
+
+TEST_CASE("ImgTransformation scales a centered 8K crop to 1080p", "[ImgTransformation]") {
+    dai::ImgTransformation view(8000, 6000);
+    view.addCrop(160, 840, 7680, 4320).addScale(0.25f, 0.25f);
+    CHECK(view.getSrcMaskPt(160, 840));
+    CHECK(view.getSrcMaskPt(7839, 5159));
+    CHECK_FALSE(view.getSrcMaskPt(159, 840));
+    CHECK_FALSE(view.getSrcMaskPt(160, 839));
+    CHECK_FALSE(view.getSrcMaskPt(7840, 5159));
+    CHECK_FALSE(view.getSrcMaskPt(7839, 5160));
+    CHECK(view.getDstMaskPt(0, 0));
+    CHECK(view.getDstMaskPt(1919, 1079));
+}
+
 TEST_CASE("ImgTransformation maps an off-center crop back to the sensor", "[ImgTransformation]") {
     dai::ImgTransformation view(800, 600);
     view.addScale(0.5f, 0.5f).addCrop(100, 50, 200, 100);

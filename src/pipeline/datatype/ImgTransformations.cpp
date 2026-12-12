@@ -51,6 +51,7 @@ void validateRebaseExtrinsics(const Extrinsics& extrinsics, const char* name) {
 }  // namespace
 
 constexpr float ROUND_UP_EPS = 1e-3f;
+constexpr float PROJECTED_EDGE_EPS = 1e-2f;
 
 inline dai::RotatedRect keepSourceAngle(dai::RotatedRect fitted, float sourceAngle) {  // The fitter wraps angles to [0, 90) and swaps the sides when it wraps
     const long quarterTurns = std::lround((sourceAngle - fitted.angle) / 90.0f);
@@ -134,7 +135,10 @@ void ImgTransformation::calcCrops() {
             return RotatedRect{{(left + right) / 2.0f, (top + bottom) / 2.0f}, {right - left, bottom - top}, 0.0f};
         };
         dstCrop = transformRect(bounds(sourceMinX, sourceMinY, sourceMaxX, sourceMaxY));
-        srcCrop = bounds(std::floor(sourceMinX), std::floor(sourceMinY), std::ceil(sourceMaxX), std::ceil(sourceMaxY));
+        srcCrop = bounds(std::floor(sourceMinX + ROUND_UP_EPS),
+                         std::floor(sourceMinY + ROUND_UP_EPS),
+                         std::ceil(sourceMaxX - ROUND_UP_EPS),
+                         std::ceil(sourceMaxY - ROUND_UP_EPS));
     } else {
         srcCrop = {};
         dstCrop = {};
@@ -270,7 +274,7 @@ bool ImgTransformation::getSrcMaskPt(size_t x, size_t y) {
 };
 bool ImgTransformation::getDstMaskPt(size_t x, size_t y) {
     calcCrops();
-    return isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, dstCrop, ROUND_UP_EPS);
+    return isPointInRotatedRectangle({static_cast<float>(x), static_cast<float>(y)}, dstCrop, PROJECTED_EDGE_EPS);
 };
 
 ImgTransformation& ImgTransformation::addTransformation(const std::array<std::array<float, 3>, 3>& matrix) {
