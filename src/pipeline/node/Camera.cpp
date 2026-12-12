@@ -25,6 +25,21 @@ class Camera::Impl {
         bool onHost{false};
     };
 
+    // Only replace defaults we supplied. The public properties can also be
+    // edited directly, and a pipeline can be serialized before RAW is linked.
+    bool rawFramesSet = false;
+    bool rawBytesSet = false;
+    bool serializedRawAuto = false;
+
+    static bool useRawAuto(const Camera& camera) {
+        return camera.raw.isConnected() && camera.device && camera.device->getPlatform() == Platform::RVC2NG;
+    }
+
+    int rawLimit(const Camera& camera, int current, int legacy, bool configured) const {
+        if(configured || current != (serializedRawAuto ? CameraProperties::AUTO : legacy)) return current;
+        return useRawAuto(camera) ? CameraProperties::AUTO : legacy;
+    }
+
     int32_t nextOutputRequestId = 0;
 
     std::vector<OutputRequest> outputRequests;
@@ -64,7 +79,10 @@ class Camera::Impl {
 Camera::Camera() : pimpl(spimpl::make_impl<Impl>()) {}
 
 Camera::Camera(std::unique_ptr<Properties> props)
-    : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(std::move(props)), initialControl(properties.initialControl), pimpl(spimpl::make_impl<Impl>()) {}
+    : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(std::move(props)), initialControl(properties.initialControl), pimpl(spimpl::make_impl<Impl>()) {
+    pimpl->rawFramesSet = true;
+    pimpl->rawBytesSet = true;
+}
 
 Camera::Camera(std::shared_ptr<Device>& defaultDevice)
     : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(defaultDevice), pimpl(spimpl::make_impl<Impl>()) {}
@@ -161,6 +179,9 @@ Camera::Properties& Camera::getProperties() {
     properties.initialControl = initialControl;
     properties.numFramesPoolIsp = getIspNumFramesPool();
     properties.maxSizePoolIsp = getMaxSizePoolIsp();
+    properties.numFramesPoolRaw = getRawNumFramesPool();
+    properties.maxSizePoolRaw = getMaxSizePoolRaw();
+    pimpl->serializedRawAuto = Impl::useRawAuto(*this);
     return properties;
 }
 
@@ -373,11 +394,13 @@ uint32_t Camera::getMaxRequestedHeight() const {
 }
 
 std::shared_ptr<Camera> Camera::setRawNumFramesPool(int num) {
+    pimpl->rawFramesSet = true;
     properties.numFramesPoolRaw = num;
     return std::dynamic_pointer_cast<Camera>(shared_from_this());
 }
 
 std::shared_ptr<Camera> Camera::setMaxSizePoolRaw(int size) {
+    pimpl->rawBytesSet = true;
     properties.maxSizePoolRaw = size;
     return std::dynamic_pointer_cast<Camera>(shared_from_this());
 }
@@ -403,6 +426,7 @@ std::shared_ptr<Camera> Camera::setOutputsMaxSizePool(int size) {
 }
 
 std::shared_ptr<Camera> Camera::setNumFramesPools(int raw, int isp, int outputs) {
+    pimpl->rawFramesSet = true;
     properties.numFramesPoolRaw = raw;
     properties.numFramesPoolIsp = isp;
     properties.numFramesPoolOutputs = outputs;
@@ -410,6 +434,7 @@ std::shared_ptr<Camera> Camera::setNumFramesPools(int raw, int isp, int outputs)
 }
 
 std::shared_ptr<Camera> Camera::setMaxSizePools(int raw, int isp, int outputs) {
+    pimpl->rawBytesSet = true;
     properties.maxSizePoolRaw = raw;
     properties.maxSizePoolIsp = isp;
     properties.maxSizePoolOutputs = outputs;
@@ -417,11 +442,14 @@ std::shared_ptr<Camera> Camera::setMaxSizePools(int raw, int isp, int outputs) {
 }
 
 int Camera::getRawNumFramesPool() const {
-    return properties.numFramesPoolRaw;
+    static const int legacy = CameraProperties{}.numFramesPoolRaw;
+    return pimpl->rawLimit(*this, properties.numFramesPoolRaw, legacy, pimpl->rawFramesSet);
 }
 
 int Camera::getMaxSizePoolRaw() const {
-    return properties.maxSizePoolRaw;
+    // A single full-resolution RAW16 frame can exceed the legacy 10 MiB pool.
+    static const int legacy = CameraProperties{}.maxSizePoolRaw;
+    return pimpl->rawLimit(*this, properties.maxSizePoolRaw, legacy, pimpl->rawBytesSet);
 }
 
 int Camera::getIspNumFramesPool() const {

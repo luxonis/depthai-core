@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <optional>
 #include <vector>
 
@@ -7,7 +9,7 @@
 
 using Catch::Matchers::ContainsSubstring;
 
-TEST_CASE("Camera ISP pool defaults follow the platform and reach the device", "[camera-hil]") {
+TEST_CASE("Camera pool defaults follow the platform and reach the device", "[camera-hil]") {
     const auto count = GENERATE(std::optional<int>{}, std::optional<int>{3});
     CAPTURE(count.value_or(-1));
 
@@ -31,6 +33,10 @@ TEST_CASE("Camera ISP pool defaults follow the platform and reach the device", "
     REQUIRE(properties.size() == 1);
     REQUIRE(properties.front()["numFramesPoolIsp"] == expectedCount);
     REQUIRE(properties.front()["maxSizePoolIsp"] == expectedBytes);
+    REQUIRE(properties.front()["numFramesPoolRaw"] == 3);
+    REQUIRE(camera->getRawNumFramesPool() == 3);
+    REQUIRE(properties.front()["maxSizePoolRaw"] == 10 * 1024 * 1024);
+    REQUIRE(camera->getMaxSizePoolRaw() == 10 * 1024 * 1024);
 
     auto queue = camera->requestOutput({320, 240}, dai::ImgFrame::Type::GRAY8)->createOutputQueue(1, false);
     p.start();
@@ -67,4 +73,83 @@ TEST_CASE("An ISP byte limit below one frame is refused", "[.][isp-byte-limit]")
     camera->setMaxSizePoolIsp(1);
     camera->requestFullResolutionOutput()->createOutputQueue(1, false);
     REQUIRE_THROWS_WITH(p.start(), ContainsSubstring("Camera frame exceeds the configured pool size limit"));
+}
+
+TEST_CASE("Sensor RAW runs alone and alongside ISP and preview outputs", "[.][camera-raw]") {
+    const auto mixed = GENERATE(false, true);
+    dai::Pipeline p;
+    REQUIRE(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG);
+    const auto cameras = p.getDefaultDevice()->getConnectedCameraFeatures();
+    const dai::CameraFeatures* linear = nullptr;
+    size_t modeIndex = 0;
+    for(const auto& camera : cameras) {
+        // Only the ISP output needs an ISP-aligned width. Prefer small modes for host transfers.
+        if(camera.sensorName != "OG01A1B" && camera.sensorName != "IMX378" && camera.sensorName != "OV9282") continue;
+        for(size_t i = 0; i < camera.configs.size(); ++i) {
+            const auto& config = camera.configs[i];
+            if(config.hdr || (mixed && config.width % 32 != 0)) continue;
+            if(linear && config.width >= linear->configs[modeIndex].width) continue;
+            linear = &camera;
+            modeIndex = i;
+        }
+    }
+    if(!linear) SKIP("No supported linear camera");
+    const auto& mode = linear->configs[modeIndex];
+    const std::pair<uint32_t, uint32_t> size{mode.width, mode.height};
+    auto camera = p.create<dai::node::Camera>()->build(linear->socket, size, camera_test::fpsWithin(mode, 10));
+    REQUIRE(camera->getRawNumFramesPool() == 3);
+    REQUIRE(camera->getMaxSizePoolRaw() == 10 * 1024 * 1024);
+    p.serializeToJson(false);
+    auto raw = camera->raw.createOutputQueue(3, false);
+    REQUIRE(camera->getRawNumFramesPool() == dai::CameraProperties::AUTO);
+    REQUIRE(camera->getMaxSizePoolRaw() == dai::CameraProperties::AUTO);
+    std::vector<std::shared_ptr<dai::MessageQueue>> processed;
+    if(mixed) {
+        processed.push_back(camera->requestIspOutput()->createOutputQueue(5, false));
+        processed.push_back(camera->requestOutput({320, 240}, dai::ImgFrame::Type::GRAY8)->createOutputQueue(5, false));
+    }
+    p.start();
+    // Nonblocking queues can discard different frames. Advance the lagging
+    // streams until they all have one acquisition in common.
+    auto frame = camera_test::nextFrame(raw);
+    std::vector<std::shared_ptr<dai::ImgFrame>> siblings(processed.size());
+    const auto deadline = std::chrono::steady_clock::now() + camera_test::FRAME_TIMEOUT;
+    auto advance = [&](const auto& queue) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        REQUIRE(left.count() > 0);
+        return camera_test::nextFrame(queue, left);
+    };
+    for(size_t i = 0; i < processed.size();) {
+        auto& sibling = siblings[i];
+        while(!sibling || sibling->getSequenceNum() < frame->getSequenceNum()) sibling = advance(processed[i]);
+        if(sibling->getSequenceNum() > frame->getSequenceNum()) {
+            frame = advance(raw);
+            i = 0;
+        } else {
+            ++i;
+        }
+    }
+    REQUIRE(frame->getType() == dai::ImgFrame::Type::RAW16);
+    REQUIRE(frame->getWidth() == size.first);
+    REQUIRE(frame->getHeight() == size.second);
+    REQUIRE(frame->getStride() == 2 * size.first);
+    REQUIRE(frame->getData().size() == size_t(size.first) * size.second * 2);
+    REQUIRE(frame->getInstanceNum() == static_cast<int>(linear->socket));
+    REQUIRE(frame->getSensorMode() == static_cast<int>(modeIndex));
+    REQUIRE(frame->transformation.getSize() == std::make_pair(size_t(size.first), size_t(size.second)));
+    const std::vector<camera_test::HeldFrame> held{camera_test::hold(frame)};
+    for(const auto& sibling : siblings) {
+        REQUIRE(sibling->getSequenceNum() == frame->getSequenceNum());
+        REQUIRE(sibling->getTimestampDevice() == frame->getTimestampDevice());
+        REQUIRE(sibling->getTimestamp() == frame->getTimestamp());
+        REQUIRE(sibling->getSensorMode() == frame->getSensorMode());
+    }
+    auto later = camera_test::nextFrame(raw);
+    REQUIRE(later->getTimestampDevice() > frame->getTimestampDevice());
+    REQUIRE(later->getSequenceNum() > frame->getSequenceNum());
+    const auto pixels = later->getData();
+    REQUIRE_FALSE(std::equal(held.front().bytes.begin(), held.front().bytes.end(), pixels.begin(), pixels.end()));
+    p.stop();
+    p.wait();
+    camera_test::requireUnchanged(held);
 }

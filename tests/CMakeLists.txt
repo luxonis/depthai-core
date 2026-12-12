@@ -1166,18 +1166,20 @@ foreach(name IN LISTS camera_behaviour_tests)
     dai_set_test_labels(${name} ondevice rvc4 ci noreplayci smoke)
 endforeach()
 # Picking an output from a size or rate range crashes the RVC4 firmware (OS 1.46.0).
-# The other three hold only on RVC2NG: NATIVE is its opaque capture layout, its ISP output keeps the selected
-# sensor mode's size where RVC4 scales it, and it refuses an ISP byte limit below one frame where RVC4 keeps two frames.
+# The other cases check RVC2NG's opaque NATIVE layout, sensor-sized ISP output,
+# minimum ISP byte limit and native RAW16 sensor samples.
 set(camera_behaviour_tagged_tests
     camera_capability_selection_test
     camera_native_orientation_test
     camera_isp_mode_test
     camera_isp_byte_limit_test
+    camera_raw_output_test
 )
 dai_add_tagged_test(camera_capability_selection_test camera_capability_test capability-selection)
 dai_add_tagged_test(camera_native_orientation_test camera_capability_test native-orientation)
 dai_add_tagged_test(camera_isp_mode_test camera_mode_selection_test isp-mode)
 dai_add_tagged_test(camera_isp_byte_limit_test camera_pool_test isp-byte-limit)
+dai_add_tagged_test(camera_raw_output_test camera_pool_test camera-raw)
 foreach(name IN LISTS camera_behaviour_tagged_tests)
     dai_set_test_labels(${name} ondevice)
 endforeach()
@@ -1334,6 +1336,7 @@ set(rvc2ng_tests
     camera_native_orientation_test
     camera_isp_mode_test
     camera_isp_byte_limit_test
+    camera_raw_output_test
     gate_node_transport_test
     gate_node_grant_test
     sync_device_timestamp_test
