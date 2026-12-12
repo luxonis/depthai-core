@@ -15,8 +15,8 @@ namespace node {
 /**
  * Filter detections or combine already synchronized camera detections into a reference image.
  * Linked keys are consumed once per round in lexicographic order. Use Sync and MessageDemux upstream.
- * Multiple inputs or linked source masks run on the host. One input otherwise runs on RVC4, or on the host for RVC2
- * and device-free pipelines.
+ * A single input runs on RVC4 or RVC2NG by default, including detections with segmentation masks.
+ * Multiple inputs, linked source masks, RVC2 and device-free pipelines run on the host.
  * Remapping uses calibration and rotation without depth or camera translation. For panorama alignment,
  * use Stitching PANORAMA with setUseInputCalibration(true). In upright panoramas, boxes crossing the longitude join produce separate detections
  * for each visible fragment.
