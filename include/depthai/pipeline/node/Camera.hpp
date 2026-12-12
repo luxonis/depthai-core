@@ -137,6 +137,11 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * The sensor precision can be lower than 16 bits. Other platforms may use
      * MIPI CSI-2 packed RAW10. On RVC2NG this output can run alone or alongside
      * processed outputs. Only the processed outputs follow image orientation.
+     *
+     * Connecting RAW on RVC2NG enables automatic pool sizing. To enforce a limit
+     * of three frames or 10 MiB, use setRawNumFramesPool() or setMaxSizePoolRaw().
+     * Writing those values directly to the properties before connecting RAW
+     * leaves the default values unchanged and still selects automatic sizing.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
