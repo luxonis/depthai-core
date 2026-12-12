@@ -111,6 +111,9 @@ inline std::vector<SingleInputCase> sharedCases(const std::string& id) {
         c.maskHeight = 4;
         cases.push_back(c);
     } else if(id == "E-2") {
+        c.variant = "empty input";
+        c.input = message(c.outputTransformation, {});
+        cases.push_back(c);
         for(const bool masked : {true, false}) {
             c = {};
             c.variant = masked ? "with mask" : "without mask";
@@ -145,13 +148,19 @@ inline std::vector<SingleInputCase> sharedCases(const std::string& id) {
     return cases;
 }
 
+inline void requireDeviceFilter(const FilterHarness& h) {
+    const auto device = h.pipeline.getDefaultDevice();
+    REQUIRE(device != nullptr);
+    const auto platform = device->getPlatform();
+    if(platform != dai::Platform::RVC4 && platform != dai::Platform::RVC2NG) SKIP("Device filtering requires RVC4 or RVC2NG");
+}
+
 inline void runSharedCase(const std::string& id, bool device = false) {
     for(const auto& c : sharedCases(id)) {
         DYNAMIC_SECTION(id << ": " << c.variant) {
             FilterHarness h(c.settings, {"cam"}, device);
             if(device) {
-                REQUIRE(h.pipeline.getDefaultDevice() != nullptr);
-                if(h.pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("V-5 requires RVC4");
+                requireDeviceFilter(h);
                 h.setRunOnHost(false);
             }
             const MessageSnapshot before(*c.input);

@@ -28,3 +28,4 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(img_detections_filter img_detections_filter.cpp OFF OFF)
+target_compile_definitions(img_detections_filter PRIVATE YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}")
