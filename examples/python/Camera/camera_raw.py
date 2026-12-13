@@ -64,7 +64,7 @@ def unpackRaw10(rawData, width, height, stride=None):
 # Create pipeline
 with dai.Pipeline() as pipeline:
     # Define source and output
-    cam = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+    cam = pipeline.create(dai.node.Camera).build()
     rawQueue = cam.raw.createOutputQueue()
     videoQueue = cam.requestFullResolutionOutput().createOutputQueue()
     # Connect to device and start pipeline
@@ -74,8 +74,12 @@ with dai.Pipeline() as pipeline:
         rawFrame = rawQueue.tryGet()
         if rawFrame is not None:
             assert isinstance(rawFrame, dai.ImgFrame)
-            dataRaw = rawFrame.getData()
-            parsedImage = unpackRaw10(dataRaw, rawFrame.getWidth(), rawFrame.getHeight(), rawFrame.getStride())
+            if rawFrame.getType() == dai.ImgFrame.Type.RAW16:
+                parsedImage = rawFrame.getFrame()
+            elif rawFrame.getType() in (dai.ImgFrame.Type.PACK10, dai.ImgFrame.Type.RAW10):
+                parsedImage = unpackRaw10(rawFrame.getData(), rawFrame.getWidth(), rawFrame.getHeight(), rawFrame.getStride())
+            else:
+                raise ValueError(f"Expected PACK10, RAW10 or RAW16, got {rawFrame.getType()}")
             cv2.imshow("raw", parsedImage)
         if videoIn is not None:
             assert isinstance(videoIn, dai.ImgFrame)

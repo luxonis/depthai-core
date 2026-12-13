@@ -32,6 +32,10 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
 
     /**
      * Input ImgFrame message on which object detection was performed.
+     * On the host, RVC4 and RVC2NG, leave this input unlinked if every detection message
+     * carries a transformation. Otherwise supply the frame that provides the missing transform.
+     * With numbered inputs the tracker releases redundant frames and keeps a frame sent ahead
+     * for a later detection message.
      * Default queue is non-blocking with size 4.
      */
     Input inputDetectionFrame{*this, {"inputDetectionFrame", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::ImgFrame, false}}}, true}};
@@ -63,6 +67,8 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
 
     /**
      * Passthrough ImgFrame message on which object detection was performed.
+     * On the host, RVC4 and RVC2NG, only frames used to supply a missing transformation
+     * are forwarded here.
      * Suitable for when input queue is set to non-blocking behavior.
      */
     Output passthroughDetectionFrame{*this, {"passthroughDetectionFrame", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};

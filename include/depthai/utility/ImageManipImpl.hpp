@@ -50,6 +50,42 @@
 
 namespace dai {
 namespace impl {
+template <typename N, typename Process>
+void forEachImageManipInput(N& node, const ImageManipConfig& initialConfig, const std::shared_ptr<spdlog::async_logger>& logger, Process process) {
+    using std::chrono::steady_clock;
+    auto config = initialConfig;
+    std::shared_ptr<ImgFrame> image;
+    while(node.mainLoop()) {
+        const auto start = steady_clock::now();
+        std::shared_ptr<ImageManipConfig> update;
+        {
+            auto blockEvent = node.inputBlockEvent();
+            const bool synchronous = node.inputConfig.getWaitForMessage();
+            update = synchronous ? node.inputConfig.template get<ImageManipConfig>() : node.inputConfig.template tryGet<ImageManipConfig>();
+            if(synchronous && !update) {
+                logger->warn("Expected an ImageManipConfig on inputConfig, skipping invalid message");
+                continue;
+            }
+
+            const bool reuse = synchronous && image && update->getReusePreviousImage();
+            if(!reuse) {
+                image = node.inputImage.template get<ImgFrame>();
+                if(!image) {
+                    logger->warn("No input image, skipping frame");
+                    continue;
+                }
+                if(synchronous && update->getSkipCurrentImage()) continue;
+                if(!update) update = node.inputConfig.template tryGet<ImageManipConfig>();
+            }
+            if(update) config = *update;
+            if(!synchronous && config.getReusePreviousImage()) {
+                logger->warn("reusePreviousImage is only taken into account when inputConfig is synchronous");
+            }
+        }
+        process(config, image, update != nullptr, start, steady_clock::now());
+    }
+}
+
 template <typename N>
 void loop(N& node,
           const ImageManipConfig& initialConfig,
@@ -62,98 +98,33 @@ void loop(N& node,
           const std::function<std::shared_ptr<ImgFrame>(size_t)>& getFrame,
           const std::function<bool(const std::shared_ptr<OffsetMemory>&, std::shared_ptr<OffsetMemory>)>& apply,
           const std::function<void(const ImgFrame&, ImgFrame&)>& setFrame) {
-    using namespace std::chrono;
-    auto config = initialConfig;
-
-    std::shared_ptr<ImgFrame> inImage;
-
-    while(node.mainLoop()) {
-        auto tAbsoluteBeginning = steady_clock::now();
-        std::shared_ptr<ImageManipConfig> pConfig;
-        bool hasConfig = false;
-        bool needsImage = true;
-        bool skipImage = false;
-        {
-            auto blockEvent = node.inputBlockEvent();
-
-            if(node.inputConfig.getWaitForMessage()) {
-                pConfig = node.inputConfig.template get<ImageManipConfig>();
-                hasConfig = true;
-                if(inImage != nullptr && hasConfig && pConfig->getReusePreviousImage()) {
-                    needsImage = false;
-                }
-                skipImage = pConfig->getSkipCurrentImage();
-            } else {
-                pConfig = node.inputConfig.template tryGet<ImageManipConfig>();
-                if(pConfig != nullptr) {
-                    hasConfig = true;
-                }
-            }
-
-            if(needsImage) {
-                inImage = node.inputImage.template get<ImgFrame>();
-                if(inImage == nullptr) {
-                    logger->warn("No input image, skipping frame");
-                    continue;
-                }
-                if(!hasConfig) {
-                    auto _pConfig = node.inputConfig.template tryGet<ImageManipConfig>();
-                    if(_pConfig != nullptr) {
-                        pConfig = _pConfig;
-                        hasConfig = true;
-                    }
-                }
-                if(skipImage) {
-                    continue;
-                }
-            }
-
-            // if has new config, parse and check if any changes
-            if(hasConfig) {
-                config = *pConfig;
-            }
-            if(!node.inputConfig.getWaitForMessage() && config.getReusePreviousImage()) {
-                logger->warn("reusePreviousImage is only taken into account when inputConfig is synchronous");
-            }
-        }
-        auto tGotInput = steady_clock::now();
-
-        auto outputSize = build(config, *inImage);
-
-        // Check the output image size requirements, and check whether pool has the size required
+    using std::chrono::steady_clock;
+    const auto process = [&](const ImageManipConfig& config, const std::shared_ptr<ImgFrame>& inImage, bool, auto start, auto received) {
+        const auto outputSize = build(config, *inImage);
         if(outputSize == 0) {
-            auto tProcessed = steady_clock::now();
+            const auto processed = steady_clock::now();
             node.out.send(inImage);
-            auto tAbsoluteEnd = steady_clock::now();
-            logTiming(tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-        } else if((long)outputSize <= (long)node.properties.outputFrameSize) {
-            auto outImage = getFrame(outputSize);
-
-            bool success = true;
-            {
-                success = apply(ConvertedOffsetMemory::convert(inImage->data), ConvertedOffsetMemory::convert(outImage->data));
-
-                setFrame(*inImage, *outImage);
-            }
-            if(!success) {
-                logger->error("Processing failed, potentially unsupported config");
-            }
-            auto tProcessed = steady_clock::now();
-            {
-                auto blockEvent = node.outputBlockEvent();
-
-                node.out.send(outImage);
-            }
-            auto tAbsoluteEnd = steady_clock::now();
-            logTiming(tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-        } else {
-            logger->error(
-                "Output image is bigger ({}B) than maximum frame size specified in properties ({}B) - skipping frame.\nPlease use the setMaxOutputFrameSize "
-                "API to explicitly config the [maximum] output size.",
-                outputSize,
-                node.properties.outputFrameSize);
+            logTiming(start, received, processed, steady_clock::now());
+            return;
         }
-    }
+        const int limit = node.properties.outputFrameSize;
+        if(limit < 0 || outputSize > static_cast<size_t>(limit)) {
+            logger->error("Skipping frame. Output size ({}B) exceeds the limit ({}B). Use setMaxOutputFrameSize to increase it.", outputSize, limit);
+            return;
+        }
+
+        auto outImage = getFrame(outputSize);
+        const bool success = apply(ConvertedOffsetMemory::convert(inImage->data), ConvertedOffsetMemory::convert(outImage->data));
+        setFrame(*inImage, *outImage);
+        if(!success) logger->error("Processing failed, potentially unsupported config");
+        const auto processed = steady_clock::now();
+        {
+            auto blockEvent = node.outputBlockEvent();
+            node.out.send(outImage);
+        }
+        logTiming(start, received, processed, steady_clock::now());
+    };
+    forEachImageManipInput(node, initialConfig, logger, process);
 }
 
 class _ImageManipMemory : public OffsetMemory {

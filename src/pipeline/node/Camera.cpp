@@ -25,6 +25,22 @@ class Camera::Impl {
         bool onHost{false};
     };
 
+    // Serializing an unused RAW output must not turn its fallback limits into user settings.
+    std::optional<CameraProperties> resolvedProperties;
+
+    static void initializeRawPool(Camera& camera) {
+        // A camera created before its pipeline gets a device can still be bound to RVC2NG.
+        if(!camera.device || camera.device->getPlatform() == Platform::RVC2NG) {
+            camera.properties.numFramesPoolRaw = CameraProperties::AUTO;
+            camera.properties.maxSizePoolRaw = CameraProperties::AUTO;
+        }
+    }
+
+    static int rawLimit(const Camera& camera, int requested, int fallback) {
+        if(requested != CameraProperties::AUTO) return requested;
+        return camera.raw.isConnected() && camera.device && camera.device->getPlatform() == Platform::RVC2NG ? requested : fallback;
+    }
+
     int32_t nextOutputRequestId = 0;
 
     std::vector<OutputRequest> outputRequests;
@@ -61,13 +77,16 @@ class Camera::Impl {
     }
 };
 
-Camera::Camera() : pimpl(spimpl::make_impl<Impl>()) {}
+Camera::Camera() : pimpl(spimpl::make_impl<Impl>()) {
+    Impl::initializeRawPool(*this);
+}
 
 Camera::Camera(std::unique_ptr<Properties> props)
     : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(std::move(props)), initialControl(properties.initialControl), pimpl(spimpl::make_impl<Impl>()) {}
 
-Camera::Camera(std::shared_ptr<Device>& defaultDevice)
-    : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(defaultDevice), pimpl(spimpl::make_impl<Impl>()) {}
+Camera::Camera(std::shared_ptr<Device>& defaultDevice) : DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>(defaultDevice), pimpl(spimpl::make_impl<Impl>()) {
+    Impl::initializeRawPool(*this);
+}
 
 std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket,
                                       const std::optional<std::pair<uint32_t, uint32_t>>& sensorResolution,
@@ -161,7 +180,14 @@ Camera::Properties& Camera::getProperties() {
     properties.initialControl = initialControl;
     properties.numFramesPoolIsp = getIspNumFramesPool();
     properties.maxSizePoolIsp = getMaxSizePoolIsp();
-    return properties;
+    const int frames = getRawNumFramesPool();
+    const int bytes = getMaxSizePoolRaw();
+    if(frames == properties.numFramesPoolRaw && bytes == properties.maxSizePoolRaw) return properties;
+
+    auto& resolved = pimpl->resolvedProperties.emplace(properties);
+    resolved.numFramesPoolRaw = frames;
+    resolved.maxSizePoolRaw = bytes;
+    return resolved;
 }
 
 // Get current board socket
@@ -417,11 +443,14 @@ std::shared_ptr<Camera> Camera::setMaxSizePools(int raw, int isp, int outputs) {
 }
 
 int Camera::getRawNumFramesPool() const {
-    return properties.numFramesPoolRaw;
+    static const int legacy = CameraProperties{}.numFramesPoolRaw;
+    return Impl::rawLimit(*this, properties.numFramesPoolRaw, legacy);
 }
 
 int Camera::getMaxSizePoolRaw() const {
-    return properties.maxSizePoolRaw;
+    // A single full-resolution RAW16 frame can exceed the legacy 10 MiB pool.
+    static const int legacy = CameraProperties{}.maxSizePoolRaw;
+    return Impl::rawLimit(*this, properties.maxSizePoolRaw, legacy);
 }
 
 int Camera::getIspNumFramesPool() const {

@@ -2,17 +2,26 @@
 """Keep confident person detections from one camera; press q to exit."""
 import argparse
 from datetime import timedelta
+from pathlib import Path
 
 import cv2
 import depthai as dai
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--model", default="yolov6-nano", help="Model zoo slug using COCO labels")
+parser.add_argument("--model", default="yolov6-nano", help="COCO model zoo slug or RVC2NG NNArchive path")
 args = parser.parse_args()
 
 with dai.Pipeline() as pipeline:
-    camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A, sensorFps=10)
-    network = pipeline.create(dai.node.DetectionNetwork).build(camera, dai.NNModelDescription(args.model), fps=10)
+    if pipeline.getDefaultDevice().getPlatform() == dai.Platform.RVC2NG:
+        camera = pipeline.create(dai.node.Camera).build()
+        archive = Path(__file__).resolve().parents[1] / "models" / "yolov6n.rvc2ng.tar.xz"
+        model = dai.NNArchive(str(archive) if args.model == "yolov6-nano" else args.model)
+        fps = None
+    else:
+        fps = 10
+        camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A, sensorFps=fps)
+        model = dai.NNModelDescription(args.model)
+    network = pipeline.create(dai.node.DetectionNetwork).build(camera, model, fps=fps)
     detections = pipeline.create(dai.node.ImgDetectionsFilter)
     detections.initialConfig.labelsToKeep = [0]  # COCO person
     detections.initialConfig.setConfidenceRange(0.6)

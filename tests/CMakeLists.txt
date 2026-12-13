@@ -1078,7 +1078,6 @@ dai_set_test_labels(align_node_device_test ondevice rvc4 ci smoke)
 dai_add_test(script_node_test src/ondevice_tests/script_node_test.cpp)
 dai_set_test_labels(script_node_test ondevice rvc2_all rvc4 rvc4rgb ci smoke)
 
-# RVC4 specific Script node test
 dai_add_test(script_node_rvc4_test src/ondevice_tests/script_node_rvc4_test.cpp)
 dai_set_test_labels(script_node_rvc4_test ondevice rvc4 rvc4rgb ci smoke)
 
@@ -1098,11 +1097,15 @@ dai_set_test_labels(stereo_depth_host_frames_test ondevice ci)
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
     target_compile_definitions(image_manip_node_test PRIVATE LENNA_PATH="${lenna_png}")
-    dai_set_test_labels(image_manip_node_test ondevice rvc2_all rvc4 rvc4rgb ci)
+    dai_set_test_labels(image_manip_node_test ondevice rvc2_all rvc4 rvc4rgb rvc2ng ci)
 
     dai_add_test(image_manip_optimization_test src/ondevice_tests/pipeline/node/image_manip_optimization_test.cpp)
     target_compile_definitions(image_manip_optimization_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
+    # The independent 8K Camera output case needs a sensor mode outside the RVC2NG test rig's range.
+    add_test(NAME image_manip_optimization_rvc2ng_test COMMAND image_manip_optimization_test "~[camera-output]")
+    set_tests_properties(image_manip_optimization_rvc2ng_test PROPERTIES ENVIRONMENT "${test_env}")
+    dai_set_test_labels(image_manip_optimization_rvc2ng_test ondevice rvc2ng)
 endif()
 
 # Benchmark tests
@@ -1122,14 +1125,16 @@ dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
 
 # ObjectTracker tests
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
-    dai_set_test_labels(object_tracker_host_test onhost ci)
-endif()
-if(DEPTHAI_FETCH_ARTIFACTS)
+dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
+dai_set_test_labels(object_tracker_host_test onhost ci)
+dai_add_test(object_tracker_parity_test src/ondevice_tests/pipeline/node/object_tracker_parity_test.cpp)
+dai_set_test_labels(object_tracker_parity_test ondevice rvc4 ci smoke)
+# The video integration test also needs ReplayVideo.
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
     dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 ci)
-    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}")
+    target_include_directories(object_tracker_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../examples/cpp/utility")
+    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}" YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}")
 endif()
 
 # Record & Replay tests
@@ -1174,18 +1179,20 @@ foreach(name IN LISTS camera_behaviour_tests)
     dai_set_test_labels(${name} ondevice rvc4 ci noreplayci smoke)
 endforeach()
 # Picking an output from a size or rate range crashes the RVC4 firmware (OS 1.46.0).
-# The other three hold only on RVC2NG: NATIVE is its opaque capture layout, its ISP output keeps the selected
-# sensor mode's size where RVC4 scales it, and it refuses an ISP byte limit below one frame where RVC4 keeps two frames.
+# The other cases check RVC2NG's opaque NATIVE layout, sensor-sized ISP output,
+# minimum ISP byte limit and native RAW16 sensor samples.
 set(camera_behaviour_tagged_tests
     camera_capability_selection_test
     camera_native_orientation_test
     camera_isp_mode_test
     camera_isp_byte_limit_test
+    camera_raw_output_test
 )
 dai_add_tagged_test(camera_capability_selection_test camera_capability_test capability-selection)
 dai_add_tagged_test(camera_native_orientation_test camera_capability_test native-orientation)
 dai_add_tagged_test(camera_isp_mode_test camera_mode_selection_test isp-mode)
 dai_add_tagged_test(camera_isp_byte_limit_test camera_pool_test isp-byte-limit)
+dai_add_tagged_test(camera_raw_output_test camera_pool_test camera-raw)
 foreach(name IN LISTS camera_behaviour_tagged_tests)
     dai_set_test_labels(${name} ondevice)
 endforeach()
@@ -1204,6 +1211,12 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(video_encoder_test ondevice rvc2 usb rvc4 rvc4rgb ci)
     target_compile_definitions(video_encoder_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
+
+dai_add_test(video_encoder_properties_test src/onhost_tests/video_encoder_properties_test.cpp)
+dai_set_test_labels(video_encoder_properties_test onhost ci)
+
+dai_add_test(video_encoder_outputs_test src/ondevice_tests/video_encoder_outputs_test.cpp)
+dai_set_test_labels(video_encoder_outputs_test ondevice)
 
 dai_add_test(video_encoder_latency_test src/ondevice_tests/video_encoder_latency_test.cpp)
 dai_set_test_labels(video_encoder_latency_test ondevice rvc4 rvc4rgb ci noreplayci smoke)
@@ -1304,6 +1317,7 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
 endif()
 
 dai_add_test(img_detections_filter_device_test src/ondevice_tests/pipeline/node/img_detections_filter_device_test.cpp)
+target_include_directories(img_detections_filter_device_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
 dai_set_test_labels(img_detections_filter_device_test ondevice rvc2_all rvc4 ci smoke)
 set_tests_properties(img_detections_filter_device_test PROPERTIES FIXTURES_REQUIRED img_detections_filter_fixtures)
 
@@ -1325,6 +1339,7 @@ endif()
 
 # RVC2NG: the tests that pass on the devkit. Its nightly runs every one, every push the ones labelled smoke.
 set(rvc2ng_tests
+    video_encoder_outputs_test
     flash_eeprom_fields_test
     pipeline_test
     input_output_naming_test
@@ -1342,25 +1357,33 @@ set(rvc2ng_tests
     camera_native_orientation_test
     camera_isp_mode_test
     camera_isp_byte_limit_test
+    camera_raw_output_test
     gate_node_transport_test
     gate_node_grant_test
     sync_device_timestamp_test
     benchmark_report_test
+    system_logger_test
+    script_node_rvc4_test
     gate_rpc_test
     calibration_override_test
     stereo_depth_node_test
     stereo_depth_alignment_test
     stereo_depth_host_frames_test
     image_align_node_test
+    img_detections_filter_device_test
     neural_network_nnarchive_behavior_test
     spatial_location_calculator_test
+    object_tracker_parity_test
 )
 if(DEPTHAI_XTENSOR_SUPPORT)
     list(APPEND rvc2ng_tests detection_parser_runtime_device_test)
+endif()
+if(TEST object_tracker_test)
+    list(APPEND rvc2ng_tests object_tracker_test)
 endif()
 foreach(name IN LISTS rvc2ng_tests)
     set_property(TEST ${name} APPEND PROPERTY LABELS rvc2ng)
 endforeach()
 # Every push on RVC2NG only, since none of these runs on RVC4
-set_property(TEST pipeline_test camera_capability_selection_test camera_native_orientation_test camera_isp_mode_test camera_isp_byte_limit_test
+set_property(TEST video_encoder_outputs_test pipeline_test camera_capability_selection_test camera_native_orientation_test camera_isp_mode_test camera_isp_byte_limit_test
              APPEND PROPERTY LABELS smoke)
