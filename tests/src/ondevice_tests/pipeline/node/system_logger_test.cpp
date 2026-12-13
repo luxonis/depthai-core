@@ -1,6 +1,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <cmath>
+#include <stdexcept>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/SystemLogger.hpp"
@@ -104,6 +105,7 @@ TEST_CASE("Test SystemLogger Node") {
             if(message.level == dai::LogLevel::INFO && message.payload.find("Temperatures - Average:") != std::string::npos) ++*reports;
         });
         device->setSystemInformationLoggingRate(3);
+        REQUIRE_THROWS_AS(device->setSystemInformationLoggingRate(1001), std::runtime_error);
         REQUIRE(device->getSystemInformationLoggingRate() == 3);
     }
 
@@ -119,13 +121,15 @@ TEST_CASE("Test SystemLogger Node") {
             REQUIRE_FALSE(timedOut);
             REQUIRE(sysInfo != nullptr);
             testSystemLoggerNode(*sysInfo, platform);
-            if(platform == dai::Platform::RVC2NG && i == 0) {
+            if(i == 0 && (platform == dai::Platform::RVC2NG || platform == dai::Platform::RVC4)) {
                 const auto memory = device->getDdrMemoryUsage();
                 REQUIRE(memory.total == sysInfo->ddrMemoryUsage.total);
                 REQUIRE(memory.used + memory.remaining == memory.total);
                 const auto rss = device->getProcessMemoryUsage();
                 REQUIRE(rss > 0);
                 REQUIRE(rss < memory.total / 1024);
+            }
+            if(i == 0 && platform == dai::Platform::RVC2NG) {
                 const auto t = device->getChipTemperature();
                 for(float value : {t.css, t.mss, t.upa, t.dss}) REQUIRE(std::isnan(value));
                 REQUIRE(t.average == Catch::Approx(sysInfo->chipTemperature.average).margin(5));
