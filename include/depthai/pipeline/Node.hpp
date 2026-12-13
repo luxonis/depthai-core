@@ -147,6 +147,7 @@ class Node : public std::enable_shared_from_this<Node> {
     friend class Subnode;
 
     class Output {
+        friend class Node;
         friend class PipelineImpl;
 
        public:
@@ -168,6 +169,8 @@ class Node : public std::enable_shared_from_this<Node> {
         OutputDescription desc;
         utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;
         std::shared_ptr<dai::node::internal::XLinkOutBridge> xLinkBridge;
+
+        void detachInput(Input& in);
 
        public:
         // std::vector<Capability> possibleCapabilities;

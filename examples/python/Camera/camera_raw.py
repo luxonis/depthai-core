@@ -76,10 +76,10 @@ with dai.Pipeline() as pipeline:
             assert isinstance(rawFrame, dai.ImgFrame)
             if rawFrame.getType() == dai.ImgFrame.Type.RAW16:
                 parsedImage = rawFrame.getFrame()
-            elif rawFrame.getType() == dai.ImgFrame.Type.RAW10:
+            elif rawFrame.getType() in (dai.ImgFrame.Type.PACK10, dai.ImgFrame.Type.RAW10):
                 parsedImage = unpackRaw10(rawFrame.getData(), rawFrame.getWidth(), rawFrame.getHeight(), rawFrame.getStride())
             else:
-                raise ValueError(f"Expected RAW10 or RAW16, got {rawFrame.getType()}")
+                raise ValueError(f"Expected PACK10, RAW10 or RAW16, got {rawFrame.getType()}")
             cv2.imshow("raw", parsedImage)
         if videoIn is not None:
             assert isinstance(videoIn, dai.ImgFrame)
