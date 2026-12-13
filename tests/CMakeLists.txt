@@ -1118,14 +1118,16 @@ dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
 
 # ObjectTracker tests
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
-    dai_set_test_labels(object_tracker_host_test onhost ci)
-endif()
-if(DEPTHAI_FETCH_ARTIFACTS)
+dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
+dai_set_test_labels(object_tracker_host_test onhost ci)
+dai_add_test(object_tracker_parity_test src/ondevice_tests/pipeline/node/object_tracker_parity_test.cpp)
+dai_set_test_labels(object_tracker_parity_test ondevice rvc4 ci smoke)
+# The video integration test also needs ReplayVideo.
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
     dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 ci)
-    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}")
+    target_include_directories(object_tracker_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../examples/cpp/utility")
+    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}" YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}")
 endif()
 
 # Record & Replay tests
@@ -1359,9 +1361,13 @@ set(rvc2ng_tests
     stereo_depth_host_frames_test
     image_align_node_test
     neural_network_nnarchive_behavior_test
+    object_tracker_parity_test
 )
 if(DEPTHAI_XTENSOR_SUPPORT)
     list(APPEND rvc2ng_tests detection_parser_runtime_device_test)
+endif()
+if(TEST object_tracker_test)
+    list(APPEND rvc2ng_tests object_tracker_test)
 endif()
 foreach(name IN LISTS rvc2ng_tests)
     set_property(TEST ${name} APPEND PROPERTY LABELS rvc2ng)
