@@ -65,7 +65,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @param sensorType Sensor type to use
      */
     std::shared_ptr<Camera> setSensorType(CameraSensorType sensorType) {
-        getProperties().sensorType = sensorType;
+        properties.sensorType = sensorType;
         return std::dynamic_pointer_cast<Camera>(shared_from_this());
     }
 
@@ -74,7 +74,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @return Sensor type
      */
     inline CameraSensorType getSensorType() {
-        return getProperties().sensorType;
+        return properties.sensorType;
     }
 
     /**
@@ -141,10 +141,9 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * than 16 bits. RAW can run alone or alongside processed outputs on
      * RVC2NG. Only the processed outputs follow image orientation.
      *
-     * Connecting RAW on RVC2NG enables automatic pool sizing. To enforce a limit
-     * of three frames or 10 MiB, use setRawNumFramesPool() or setMaxSizePoolRaw().
-     * Writing those values directly to the properties before connecting RAW
-     * leaves the default values unchanged and still selects automatic sizing.
+     * On RVC2NG, connecting RAW enables automatic sizing for each unset pool limit.
+     * Explicit counts and byte limits apply whether set through the setters or the
+     * public properties, including three frames or 10 MiB.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
