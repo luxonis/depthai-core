@@ -13,6 +13,15 @@
 namespace dai {
 namespace node {
 
+/**
+ * Run a Python script on the device.
+ *
+ * On RVC2NG, the default processor and ProcessorType::CPU both run on the CPU.
+ * The RVC2NG bindings support message forwarding through node.inputs, node.outputs
+ * and node.io, frame dimensions, and Buffer creation and editing. On this platform,
+ * Buffer.getData() returns a Python memoryview. Scripts can import the Python
+ * modules installed on the device.
+ */
 class Script : public DeviceNodeCRTP<DeviceNode, Script, ScriptProperties> {
    public:
     constexpr static const char* NAME = "Script";
