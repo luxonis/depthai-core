@@ -1,8 +1,10 @@
 #include <fp16/fp16.h>
 
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstring>
+#include <limits>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
@@ -31,6 +33,53 @@ std::shared_ptr<dai::NNData> makeDetections(bool yolo) {
         std::memcpy(bytes.data() + i * sizeof(value), &value, sizeof(value));
     }
     data->transformation = dai::ImgTransformation(16, 8);
+    return data;
+}
+
+// A native tensor can lock its backing allocation on every getData().
+struct CountedMemory : dai::VectorMemory {
+    mutable size_t accesses = 0;
+    size_t getSize() const override {
+        return size();
+    }
+    dai::span<uint8_t> getData() override {
+        ++accesses;
+        return VectorMemory::getData();
+    }
+    dai::span<const uint8_t> getData() const override {
+        ++accesses;
+        return VectorMemory::getData();
+    }
+};
+
+std::shared_ptr<dai::NNData> makeOverlappingBoxes(bool planar, float scale, const std::shared_ptr<CountedMemory>& memory) {
+    auto data = std::make_shared<dai::NNData>();
+    memory->resize(64);  // Exercise a nonzero layer offset.
+    data->data = memory;
+    dai::TensorInfo info;
+    info.name = "output_yolo";
+    info.order = planar ? dai::TensorInfo::StorageOrder::NCHW : dai::TensorInfo::StorageOrder::NHWC;
+    info.dataType = dai::TensorInfo::DataType::FP16;
+    info.numDimensions = 4;
+    info.dims = planar ? std::vector<unsigned>{1, 7, 1, 4} : std::vector<unsigned>{1, 1, 4, 7};
+    info.strides = planar ? std::vector<unsigned>{56, 8, 8, 2} : std::vector<unsigned>{56, 56, 14, 2};
+    info.qpScale = scale;
+    auto bytes = data->emplaceTensor(info);
+    // Left, top, right, bottom, objectness and two class probabilities.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::array<std::array<float, 7>, 4> cells = {{{0.5f, 0.5f, 1, 0.5f, 1, nan, 0.875f},
+                                                        {1, 0.5f, 0.5f, 0.5f, 1, 0.75f, 0},
+                                                        {1.5f, 0.5f, 0, 0.5f, 1, 0.625f, 0.625f},
+                                                        {0.5f, 0.5f, 0.5f, 0.5f, 1, -1, 0.25f}}};
+    for(size_t col = 0; col < cells.size(); ++col) {
+        for(size_t c = 0; c < cells[col].size(); ++c) {
+            const auto bits = fp16_ieee_from_fp32_value(cells[col][c] / scale);
+            const auto index = planar ? c * 4 + col : col * 7 + c;
+            std::memcpy(bytes.data() + index * sizeof(bits), &bits, sizeof(bits));
+        }
+    }
+    data->transformation = dai::ImgTransformation(32, 8);
+    memory->accesses = 0;
     return data;
 }
 }  // namespace
@@ -116,6 +165,52 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
     // Runtime messages do not overwrite startup configuration.
     REQUIRE(parser->getConfidenceThreshold() == Catch::Approx(0.25f));
     REQUIRE(parser->getIouThreshold() == Catch::Approx(0.3f));
+}
+
+TEST_CASE("YOLO keeps the highest scoring independent boxes across layouts", "[detection-parser-runtime]") {
+    dai::Pipeline pipeline(TEST_ON_DEVICE);
+    if(TEST_ON_DEVICE && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        SKIP("RVC2 firmware uses its own YOLO parser without NHWC and scaled FP16 support");
+    }
+
+    // At IoU 0.5 the first box suppresses the second, even across labels. The
+    // suppressed box must not suppress the third. The fourth is disjoint.
+    auto parser = pipeline.create<dai::node::DetectionParser>();
+    parser->setRunOnHost(!TEST_ON_DEVICE);
+    parser->setNNFamily(DetectionNetworkType::YOLO);
+    parser->setInputImageSize(32, 8);
+    parser->setNumClasses(2);
+    parser->setCoordinateSize(4);
+    parser->setSubtype("yolov6r2");
+    parser->setStrides({8});
+    parser->setConfidenceThreshold(0.25f);
+    parser->setIouThreshold(0.5f);
+    auto input = parser->input.createInputQueue();
+    auto output = parser->out.createOutputQueue();
+    pipeline.start();
+
+    for(bool planar : {true, false}) {
+        for(float scale : {1.0f, 0.5f}) {
+            CAPTURE(planar, scale);
+            auto memory = std::make_shared<CountedMemory>();
+            auto data = makeOverlappingBoxes(planar, scale, memory);
+            input->send(data);
+            bool timedOut = false;
+            auto result = output->get<dai::ImgDetections>(std::chrono::seconds(5), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(result);
+            const auto& boxes = result->detections;
+            REQUIRE(boxes.size() == 3);
+            REQUIRE(boxes[0].label == 1);
+            REQUIRE(boxes[0].confidence == 0.875f);
+            REQUIRE(boxes[1].label == 0);
+            REQUIRE(boxes[1].confidence == 0.625f);
+            REQUIRE(boxes[1].xmin == 0.25f);
+            REQUIRE(boxes[2].label == 1);
+            REQUIRE(boxes[2].confidence == 0.25f);
+            if(!TEST_ON_DEVICE) REQUIRE(memory->accesses == 1);
+        }
+    }
 }
 
 TEST_CASE("DetectionParserConfig serialization roundtrip", "[detection-parser-runtime]") {
