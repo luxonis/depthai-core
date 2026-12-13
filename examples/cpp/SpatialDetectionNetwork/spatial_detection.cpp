@@ -168,8 +168,8 @@ int main(int argc, char** argv) {
 
         spatialDetectionNetwork->spatialLocationCalculator->initialConfig->setSegmentationPassthrough(false);
 
-        // Each result has one RGB and one depth passthrough. Keep them in order even when
-        // the cameras have different timestamps.
+        // RGB and detections share a sequence number. The calculator emits one depth
+        // passthrough per result, with the stereo camera's own sequence number.
         auto rgbQueue = spatialDetectionNetwork->passthrough.createOutputQueue(4, true);
         auto depthQueue = spatialDetectionNetwork->passthroughDepth.createOutputQueue(4, true);
         auto detectionsQueue = spatialDetectionNetwork->out.createOutputQueue(4, true);
@@ -180,11 +180,21 @@ int main(int argc, char** argv) {
             auto detections = detectionsQueue->get<dai::SpatialImgDetections>();
             auto rgb = rgbQueue->get<dai::ImgFrame>();
             auto depth = depthQueue->get<dai::ImgFrame>();
+            while(rgb && detections && rgb->getSequenceNum() != detections->getSequenceNum()) {
+                if(rgb->getSequenceNum() < detections->getSequenceNum()) {
+                    rgb = rgbQueue->get<dai::ImgFrame>();
+                } else {
+                    detections = detectionsQueue->get<dai::SpatialImgDetections>();
+                    depth = depthQueue->get<dai::ImgFrame>();
+                }
+            }
             if(!detections || !rgb || !depth) break;
             visualizer.displayResults(*rgb, *depth, detections->detections);
             if(cv::waitKey(1) == 'q') break;
         }
         pipeline.stop();
+    } catch(const dai::MessageQueue::QueueException&) {
+        return EXIT_SUCCESS;
     } catch(const std::exception& e) {
         std::cerr << "Error: " << e.what() << '\n';
         return EXIT_FAILURE;

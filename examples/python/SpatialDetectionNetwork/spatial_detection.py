@@ -67,17 +67,25 @@ with dai.Pipeline() as p:
     spatialDetectionNetwork.setDepthLowerThreshold(100)
     spatialDetectionNetwork.setDepthUpperThreshold(5000)
 
-    # Keep both passthrough frames with their result even when camera timestamps differ.
+    # RGB and detections share a sequence number. Each result has one depth
+    # passthrough with the stereo camera's own sequence number.
     rgbQueue = spatialDetectionNetwork.passthrough.createOutputQueue(maxSize=4, blocking=True)
     depthQueue = spatialDetectionNetwork.passthroughDepth.createOutputQueue(maxSize=4, blocking=True)
     detectionsQueue = spatialDetectionNetwork.out.createOutputQueue(maxSize=4, blocking=True)
     visualizer = SpatialVisualizer()
     p.start()
     while p.isRunning():
-        detections = detectionsQueue.get()
-        rgb = rgbQueue.get()
-        depthFrame = depthQueue.get()
-        if detections is None or rgb is None or depthFrame is None:
+        try:
+            detections = detectionsQueue.get()
+            rgb = rgbQueue.get()
+            depthFrame = depthQueue.get()
+            while rgb.getSequenceNum() != detections.getSequenceNum():
+                if rgb.getSequenceNum() < detections.getSequenceNum():
+                    rgb = rgbQueue.get()
+                else:
+                    detections = detectionsQueue.get()
+                    depthFrame = depthQueue.get()
+        except dai.MessageQueue.QueueException:
             break
         visualizer.displayResults(rgb, depthFrame, detections.detections)
         if cv2.waitKey(1) == ord('q'):
