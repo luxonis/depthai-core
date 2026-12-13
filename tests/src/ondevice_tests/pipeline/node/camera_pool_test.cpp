@@ -9,6 +9,16 @@
 
 using Catch::Matchers::ContainsSubstring;
 
+static nlohmann::json serializedCameraProperties(dai::Pipeline& p) {
+    const auto serialized = p.serializeToJson(false);
+    std::vector<nlohmann::json> properties;
+    for(const auto& node : serialized["pipeline"]["nodes"]) {
+        if(node[1]["name"] == "Camera") properties.push_back(node[1]["properties"]);
+    }
+    REQUIRE(properties.size() == 1);
+    return properties.front();
+}
+
 TEST_CASE("Camera pool defaults follow the platform and reach the device", "[camera-hil]") {
     const auto count = GENERATE(std::optional<int>{}, std::optional<int>{3});
     CAPTURE(count.value_or(-1));
@@ -25,17 +35,12 @@ TEST_CASE("Camera pool defaults follow the platform and reach the device", "[cam
     REQUIRE(camera->getIspNumFramesPool() == expectedCount);
     REQUIRE(camera->getMaxSizePoolIsp() == expectedBytes);
 
-    const auto serialized = p.serializeToJson(false);
-    std::vector<nlohmann::json> properties;
-    for(const auto& node : serialized["pipeline"]["nodes"]) {
-        if(node[1]["name"] == "Camera") properties.push_back(node[1]["properties"]);
-    }
-    REQUIRE(properties.size() == 1);
-    REQUIRE(properties.front()["numFramesPoolIsp"] == expectedCount);
-    REQUIRE(properties.front()["maxSizePoolIsp"] == expectedBytes);
-    REQUIRE(properties.front()["numFramesPoolRaw"] == 3);
+    const auto properties = serializedCameraProperties(p);
+    REQUIRE(properties["numFramesPoolIsp"] == expectedCount);
+    REQUIRE(properties["maxSizePoolIsp"] == expectedBytes);
+    REQUIRE(properties["numFramesPoolRaw"] == 3);
     REQUIRE(camera->getRawNumFramesPool() == 3);
-    REQUIRE(properties.front()["maxSizePoolRaw"] == 10 * 1024 * 1024);
+    REQUIRE(properties["maxSizePoolRaw"] == 10 * 1024 * 1024);
     REQUIRE(camera->getMaxSizePoolRaw() == 10 * 1024 * 1024);
 
     auto queue = camera->requestOutput({320, 240}, dai::ImgFrame::Type::GRAY8)->createOutputQueue(1, false);
@@ -73,6 +78,26 @@ TEST_CASE("An ISP byte limit below one frame is refused", "[.][isp-byte-limit]")
     camera->setMaxSizePoolIsp(1);
     camera->requestFullResolutionOutput()->createOutputQueue(1, false);
     REQUIRE_THROWS_WITH(p.start(), ContainsSubstring("Camera frame exceeds the configured pool size limit"));
+}
+
+TEST_CASE("Explicit RAW limits equal to the defaults survive linking and serialization", "[.][camera-raw]") {
+    const bool bulk = GENERATE(false, true);
+    dai::Pipeline p;
+    REQUIRE(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC2NG);
+    auto camera = p.create<dai::node::Camera>()->build();
+    constexpr int RAW_POOL_BYTES = 10 * 1024 * 1024;
+    if(bulk) {
+        camera->setNumFramesPools(3, 3, 3)->setMaxSizePools(RAW_POOL_BYTES, RAW_POOL_BYTES, RAW_POOL_BYTES);
+    } else {
+        camera->setRawNumFramesPool(3)->setMaxSizePoolRaw(RAW_POOL_BYTES);
+    }
+    auto queue = camera->raw.createOutputQueue(1, false);
+    REQUIRE(camera->raw.isConnected());
+    REQUIRE(camera->getRawNumFramesPool() == 3);
+    REQUIRE(camera->getMaxSizePoolRaw() == RAW_POOL_BYTES);
+    const auto properties = serializedCameraProperties(p);
+    REQUIRE(properties.at("numFramesPoolRaw") == 3);
+    REQUIRE(properties.at("maxSizePoolRaw") == RAW_POOL_BYTES);
 }
 
 TEST_CASE("Sensor RAW runs alone and alongside ISP and preview outputs", "[.][camera-raw]") {

@@ -2,6 +2,7 @@
 #include <csignal>
 #include <iostream>
 #include <limits>
+#include <magic_enum/magic_enum.hpp>
 #include <memory>
 #include <opencv2/opencv.hpp>
 #include <stdexcept>
@@ -60,18 +61,20 @@ int main() {
         auto rawFrame = rawQueue->tryGet<dai::ImgFrame>();
 
         if(rawFrame != nullptr) {
+            const auto type = rawFrame->getType();
             try {
                 cv::Mat parsedImage;
-                if(rawFrame->getType() == dai::ImgFrame::Type::RAW16) {
+                if(type == dai::ImgFrame::Type::RAW16) {
                     parsedImage = rawFrame->getFrame();
-                } else if(rawFrame->getType() == dai::ImgFrame::Type::RAW10) {
+                } else if(type == dai::ImgFrame::Type::PACK10 || type == dai::ImgFrame::Type::RAW10) {
                     parsedImage = unpackRaw10(*rawFrame);
                 } else {
-                    throw std::runtime_error("Expected RAW10 or RAW16");
+                    std::cerr << "Expected PACK10, RAW10 or RAW16, got " << magic_enum::enum_name(type) << std::endl;
+                    return 1;
                 }
                 cv::imshow("raw", parsedImage);
             } catch(const std::exception& e) {
-                std::cerr << "Error processing raw frame: " << e.what() << std::endl;
+                std::cerr << "Error processing " << magic_enum::enum_name(type) << " frame: " << e.what() << std::endl;
             }
         }
 
