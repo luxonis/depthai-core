@@ -18,7 +18,7 @@ with dai.Pipeline() as pipeline:
     # ATM, AprilTags don't contain timestamps, so we can't sync them with frames
     manip = pipeline.create(dai.node.ImageManip)
     manip.initialConfig.setOutputSize(PREVIEW_SIZE[0], PREVIEW_SIZE[1], dai.ImageManipConfig.ResizeMode.STRETCH)
-    manip.setMaxOutputFrameSize(2162688)
+    manip.setMaxOutputFrameSize(PREVIEW_SIZE[0] * PREVIEW_SIZE[1] * 2)  # Allow two bytes per pixel for NV16
     outputCam.link(manip.inputImage)
     frameQ = manip.out.createOutputQueue()
 

@@ -38,7 +38,7 @@ int main() {
 
     // Configure ImageManip
     manip->initialConfig->setOutputSize(PREVIEW_SIZE.width, PREVIEW_SIZE.height, dai::ImageManipConfig::ResizeMode::STRETCH);
-    manip->setMaxOutputFrameSize(2162688);
+    manip->setMaxOutputFrameSize(PREVIEW_SIZE.width * PREVIEW_SIZE.height * 2);  // Allow two bytes per pixel for NV16
     outputCam->link(manip->inputImage);
 
     // Create output queues
