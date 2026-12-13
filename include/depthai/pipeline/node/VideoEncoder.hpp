@@ -10,11 +10,15 @@ namespace node {
 
 /**
  * @brief VideoEncoder node. Encodes frames into MJPEG, H264 or H265.
+ *
+ * On RVC2NG the maximum input width is 3840 pixels for H.264 and H.265 at
+ * every keyframe interval, and 4096 pixels for MJPEG.
  */
 class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncoderProperties> {
    public:
     constexpr static const char* NAME = "VideoEncoder";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    Properties& getProperties() override;
     std::shared_ptr<VideoEncoder> build(Node::Output& input);
 
     /**
@@ -55,6 +59,19 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     int getNumFramesPool() const;
 
     // encoder properties
+    /**
+     * Choose how the RVC2NG encoder submits pictures. Other platforms require AUTO.
+     * SINGLE submits immediately. PAIRED waits for two pictures after the initial keyframe.
+     * Use H264_HIGH with an even keyframe interval, a continuous primary camera output
+     * (NATIVE, 3840x2160, 3584x2016 or 3840x2880), at least four ISP buffers and
+     * at least two encoder output buffers. PAIRED requires compatible firmware and OS.
+     * AUTO can use pairs at 3840x2160 above 38 FPS or 3584x2016 above 47 FPS.
+     * It uses single pictures when pairing is unavailable.
+     */
+    void setFrameMode(Properties::FrameMode mode);
+    /// Return the requested mode. The device does not report which mode AUTO negotiated.
+    Properties::FrameMode getFrameMode() const;
+
     /// Set rate control mode
     void setRateControlMode(Properties::RateControlMode mode);
     /// Set encoding profile

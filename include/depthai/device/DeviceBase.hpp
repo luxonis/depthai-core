@@ -721,7 +721,7 @@ class DeviceBase {
     /**
      * Retrieves current DDR memory information from device
      *
-     * @returns Used, remaining and total ddr memory
+     * @returns Used, remaining and total DDR memory. RVC4 and RVC2NG report bytes.
      */
     MemoryInfo getDdrMemoryUsage();
 
@@ -747,7 +747,9 @@ class DeviceBase {
     MemoryInfo getLeonMssHeapUsage();
 
     /**
-     * Retrieves current chip temperature as measured by device
+     * Retrieves current chip temperature in degrees Celsius.
+     * On RVC2NG, average is the single chip reading and the subsystem fields are NaN.
+     * The getter throws if the sensor is unavailable on RVC2NG.
      *
      * @returns Temperature of various onboard sensors
      */
@@ -770,7 +772,7 @@ class DeviceBase {
     /**
      * Retrieves current Rss memory usage of the device process
      *
-     * @returns Current Rss memory used
+     * @returns Current resident set size. RVC4 and RVC2NG report KiB.
      */
     int64_t getProcessMemoryUsage();
 

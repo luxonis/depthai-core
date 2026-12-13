@@ -147,6 +147,7 @@ class Node : public std::enable_shared_from_this<Node> {
     friend class Subnode;
 
     class Output {
+        friend class Node;
         friend class PipelineImpl;
 
        public:
@@ -168,6 +169,8 @@ class Node : public std::enable_shared_from_this<Node> {
         OutputDescription desc;
         utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;
         std::shared_ptr<dai::node::internal::XLinkOutBridge> xLinkBridge;
+
+        void detachInput(Input& in);
 
        public:
         // std::vector<Capability> possibleCapabilities;
@@ -257,6 +260,11 @@ class Node : public std::enable_shared_from_this<Node> {
          * @returns Vector of connections
          */
         std::vector<ConnectionInternal> getConnections();
+
+        /** Whether a node input or an output queue is linked to this output. */
+        bool isConnected() const {
+            return !connectedInputs.empty();
+        }
 
         /**
          * Retrieve all queue connections from this output

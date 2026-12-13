@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
+#include <cstring>
+#include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "common/ImgTransformations.hpp"
@@ -23,23 +25,41 @@ namespace dai {
 namespace utilities {
 namespace SpatialUtils {
 
-DepthStats::DepthStats(std::uint32_t lowerThreshold, std::uint32_t upperThreshold, std::uint32_t maxNumPixels)
-    : lowerThreshold(lowerThreshold), upperThreshold(upperThreshold) {
-    validPixels.reserve(maxNumPixels);
-}
+namespace {
 
-void DepthStats::addPixel(uint16_t px) {
-    if(px > lowerThreshold && px < upperThreshold) {
-        validPixels.push_back(px);
-        sum += static_cast<std::double_t>(px);
-        ++counter;
-        if(px < min) min = static_cast<std::uint32_t>(px);
-        if(px > max) max = static_cast<std::uint32_t>(px);
+struct DepthStats {
+    std::double_t sum = 0;
+    std::uint16_t max = 0;
+    std::uint16_t min = std::numeric_limits<std::uint16_t>::max();
+    std::vector<uint16_t> validPixels;
+
+    float calculateDepth(SpatialLocationCalculatorAlgorithm algo);
+};
+
+// Select the upper median exactly. First locate its high byte, then count only
+// the low bytes in that bucket. Both passes share the same 1 KiB histogram.
+uint16_t selectMedian(const std::vector<uint16_t>& pixels) {
+    std::array<uint32_t, 256> counts{};
+    auto rank = pixels.size() / 2;
+    const auto selectByte = [&]() {
+        size_t i = 0;
+        while(rank >= counts[i]) {
+            rank -= counts[i];
+            ++i;
+        }
+        return i;
+    };
+    for(const auto px : pixels) ++counts[px >> 8];
+    const auto high = static_cast<uint16_t>(selectByte());
+    counts.fill(0);
+    for(const auto px : pixels) {
+        if((px >> 8) == high) ++counts[px & 0xFF];
     }
+    return static_cast<uint16_t>((high << 8) | selectByte());
 }
 
 float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
-    if(counter == 0 || validPixels.empty()) {
+    if(validPixels.empty()) {
         return 0;
     }
 
@@ -48,11 +68,13 @@ float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
     switch(algo) {
         default:
         case SpatialLocationCalculatorAlgorithm::MEDIAN:
+            // For small regions partitioning costs less than initializing and scanning the histograms.
+            if(validPixels.size() >= 1024) return selectMedian(validPixels);
             std::nth_element(validPixels.begin(), validPixels.begin() + midIndex, validPixels.end());
             z = validPixels[midIndex];
             break;
         case SpatialLocationCalculatorAlgorithm::AVERAGE:
-            z = (float)sum / counter;
+            z = static_cast<float>(sum) / static_cast<float>(validPixels.size());
             break;
         case SpatialLocationCalculatorAlgorithm::MIN:
             z = min;
@@ -131,15 +153,15 @@ dai::Point3f calculateSpatialCoordinates(float z, const std::array<std::array<fl
     return dai::Point3f(x, y, z);
 }
 
-static inline dai::Point2f clampPoint(dai::Point2f point, int width, int height) {
+dai::Point2f clampPoint(dai::Point2f point, int width, int height) {
     float x = std::min(std::max(0.0f, point.x), static_cast<float>(width));
     float y = std::min(std::max(0.0f, point.y), static_cast<float>(height));
     return dai::Point2f(x, y);
 }
 
-static inline std::array<int, 4> clampRectCorners(dai::Point2f topLeft, dai::Point2f bottomRight, int width, int height) {
-    dai::Point2f clampedTopLeft = clampPoint(topLeft, width - 1, height - 1);  // -1 to ensure start is within bounds
-    dai::Point2f clampedBottomRight = clampPoint(bottomRight, width, height);
+std::array<int, 4> clampRectCorners(const std::array<float, 4>& bounds, int width, int height) {
+    dai::Point2f clampedTopLeft = clampPoint({bounds[0], bounds[1]}, width - 1, height - 1);  // -1 to ensure start is within bounds
+    dai::Point2f clampedBottomRight = clampPoint({bounds[2], bounds[3]}, width, height);
 
     int xstart = std::min(std::max(0, static_cast<int>(clampedTopLeft.x)), width);
     int ystart = std::min(std::max(0, static_cast<int>(clampedTopLeft.y)), height);
@@ -147,18 +169,6 @@ static inline std::array<int, 4> clampRectCorners(dai::Point2f topLeft, dai::Poi
     int yend = std::min(std::max(0, static_cast<int>(clampedBottomRight.y)), height);
 
     return {xstart, ystart, xend, yend};
-}
-
-static inline unsigned int getStepSize(int stepSize, SpatialLocationCalculatorAlgorithm algo) {
-    if(stepSize == SpatialLocationCalculatorConfigData::AUTO) {
-        if(algo == SpatialLocationCalculatorAlgorithm::MODE || algo == SpatialLocationCalculatorAlgorithm::MEDIAN) {
-            return 2;
-        } else {
-            return 1;
-        }
-    }
-
-    return static_cast<unsigned int>(stepSize);
 }
 
 dai::SpatialKeypoint createSpatialKeypoint(const dai::Keypoint& keypoint, const dai::Point3f& spatialCoordinates) {
@@ -191,6 +201,129 @@ dai::RotatedRect scaleRect(const dai::RotatedRect& rect, float scaleFactor) {
     return scaledRect;
 }
 
+// Reuse storage across regions within a frame. Device buffers can be uncached,
+// so read contiguous parts of a sampled row in bulk instead of one load per pixel.
+class DepthSampler {
+    span<const uint8_t> depth;
+    span<const uint8_t> alignedMask;
+    std::vector<uint16_t> depthRow;
+    std::vector<uint16_t> cachedDepth;
+    std::vector<uint8_t> maskRow;
+    DepthStats stats;
+
+    span<const uint16_t> readDepthRow(size_t start, size_t length) {
+        if(!cachedDepth.empty()) return {&cachedDepth[start], length};
+        if(depthRow.size() < length) depthRow.resize(length);
+        std::memcpy(depthRow.data(), depth.data() + start * sizeof(uint16_t), length * sizeof(uint16_t));
+        return {depthRow.data(), length};
+    }
+
+    void collectMedianSamples(span<const uint16_t> row, SpatialLocationCalculatorConfigThresholds thresholds, int step, size_t& count) {
+        // At most one value per grid point. A rejected pixel leaves its slot for
+        // the next sample, avoiding a branch for each hole in the depth map.
+        for(size_t x = 0; x < row.size(); x += step) {
+            const auto px = row[x];
+            stats.validPixels[count] = px;
+            count += static_cast<size_t>(px > thresholds.lowerThreshold && px < thresholds.upperThreshold);
+        }
+    }
+
+    int firstSample(int instance, span<const uint8_t> row, int step) {
+        if(maskRow.size() < row.size()) maskRow.resize(row.size());
+        std::memcpy(maskRow.data(), row.data(), row.size());
+        int x = 0;
+        while(x < static_cast<int>(row.size()) && maskRow[x] != instance) x += step;
+        return x;
+    }
+
+   public:
+    int width;
+    int height;
+
+    explicit DepthSampler(const dai::ImgFrame& frame, span<const uint8_t> mask = {})
+        : depth(frame.data->getData()), alignedMask(mask), width(static_cast<int>(frame.getWidth())), height(static_cast<int>(frame.getHeight())) {
+        const auto area = static_cast<size_t>(width) * height;
+        if(depth.size() / sizeof(uint16_t) < area) {
+            throw std::invalid_argument("Depth buffer is smaller than the RAW16 frame dimensions.");
+        }
+    }
+
+    int getStepSize(int step, SpatialLocationCalculatorAlgorithm algo) const {
+        if(step == SpatialLocationCalculatorConfigData::AUTO) {
+            step = (algo == SpatialLocationCalculatorAlgorithm::MODE || algo == SpatialLocationCalculatorAlgorithm::MEDIAN) ? 2 : 1;
+        }
+        if(step <= 0) throw std::invalid_argument("Step size must be positive or AUTO.");
+        if(step >= width / 2 || step >= height / 2) {
+            throw std::invalid_argument(fmt::format(
+                "Step size {} is too large for depth frame size {}x{}. It must be less than half of the depth frame dimensions.", step, width, height));
+        }
+        return step;
+    }
+
+    // With many overlapping boxes one bulk read can be cheaper than repeatedly
+    // reading the same uncached rows. Allow two frames of row reads before
+    // paying for a full-frame allocation and copy. This only changes how we read.
+    void cacheIfDense(const std::vector<ImgDetection>& detections, float scale, int step) {
+        const auto area = static_cast<size_t>(width) * height;
+        float total = 0;
+        for(const auto& detection : detections) {
+            const auto size = detection.getBoundingBox().size;
+            total += size.width * size.height * (size.isNormalized() ? static_cast<float>(area) : 1.F);
+            if(total * scale * scale > 2.F * static_cast<float>(area) * static_cast<float>(step)) {
+                cachedDepth.resize(area);
+                std::memcpy(cachedDepth.data(), depth.data(), area * sizeof(uint16_t));
+                break;
+            }
+        }
+    }
+
+    enum class Output { SUMMARY, FILTERED_MEDIAN, UNMASKED_MEDIAN };
+
+    template <typename Accept>
+    DepthStats& sample(
+        const std::array<int, 4>& bounds, int step, SpatialLocationCalculatorConfigThresholds thresholds, Output output, Accept accept, int instance = 0) {
+        const auto [left, top, right, bottom] = bounds;
+        stats.sum = 0;
+        stats.min = std::numeric_limits<uint16_t>::max();
+        stats.max = 0;
+        auto& pixels = stats.validPixels;
+        if(right <= left || bottom <= top) {
+            pixels.clear();
+            return stats;
+        }
+        const int length = right - left;
+        const auto cols = static_cast<size_t>((length + step - 1) / step);
+        pixels.resize(cols * ((bottom - top + step - 1) / step));
+        size_t count = 0;
+        for(int y = top; y < bottom; y += step) {
+            const size_t start = static_cast<size_t>(y) * width + left;
+            // Keep the grid anchored at the ROI origin. Sparse masks often exclude entire rows.
+            const int first = alignedMask.empty() ? 0 : firstSample(instance, alignedMask.subspan(start, length), step);
+            if(first >= length) continue;
+            const auto row = readDepthRow(start, length);
+            if(output == Output::UNMASKED_MEDIAN) {
+                collectMedianSamples(row, thresholds, step, count);
+                continue;
+            }
+            for(int x = first; x < length; x += step) {
+                if((!alignedMask.empty() && maskRow[x] != instance) || !accept(left + x, y)) continue;
+                const auto px = row[x];
+                if(px <= thresholds.lowerThreshold || px >= thresholds.upperThreshold) continue;
+                pixels[count++] = px;
+                if(output == Output::SUMMARY) {
+                    stats.sum += px;
+                    stats.min = std::min(stats.min, px);
+                    stats.max = std::max(stats.max, px);
+                }
+            }
+        }
+        pixels.resize(count);
+        return stats;
+    }
+};
+
+}  // namespace
+
 void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
                         const std::vector<dai::SpatialLocationCalculatorConfigData>& configDataVec,
                         std::vector<dai::SpatialLocations>& spatialLocations,
@@ -205,22 +338,16 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
     }
 
     spatialLocations.resize(configDataVec.size());
-    std::int32_t depthWidth = depthFrame->getWidth();
-    std::int32_t depthHeight = depthFrame->getHeight();
+    DepthSampler sampler(*depthFrame);
+    const auto depthWidth = sampler.width;
+    const auto depthHeight = sampler.height;
     for(size_t i = 0; i < configDataVec.size(); i++) {
         const auto& cfg = configDataVec[i];
         const auto& roi = cfg.roi;
         float maxWidthSize = 1;
         float maxHeightSize = 1;
         const SpatialLocationCalculatorAlgorithm calcAlgo = cfg.calculationAlgorithm;
-        const int stepSize = getStepSize(cfg.stepSize, calcAlgo);
-        if(stepSize >= depthWidth / 2 || stepSize >= depthHeight / 2) {
-            auto message = fmt::format("Step size {} is too large for depth frame size {}x{}. It must be less than half of the depth frame dimensions.",
-                                       stepSize,
-                                       depthWidth,
-                                       depthHeight);
-            throw std::invalid_argument(message);
-        }
+        const int stepSize = sampler.getStepSize(cfg.stepSize, calcAlgo);
         if(!roi.isNormalized()) {
             maxWidthSize = depthFrame->getWidth();
             maxHeightSize = depthFrame->getHeight();
@@ -238,25 +365,16 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
         }
 
         dai::Rect denormRoi = roi.denormalize(depthWidth, depthHeight);
-        auto [xstart, ystart, xend, yend] = clampRectCorners(denormRoi.topLeft(), denormRoi.bottomRight(), depthWidth, depthHeight);
-
-        std::uint32_t maxNumPixels = ((xend - xstart + stepSize - 1) / stepSize) * ((yend - ystart + stepSize - 1) / stepSize);
-        DepthStats depthStats(cfg.depthThresholds.lowerThreshold, cfg.depthThresholds.upperThreshold, maxNumPixels);
-
-        const uint16_t* plane = reinterpret_cast<const uint16_t*>(depthFrame->data->getData().data());
-        for(int y = ystart; y < yend; y += stepSize) {
-            for(int x = xstart; x < xend; x += stepSize) {
-                uint16_t px = plane[y * depthWidth + x];
-                depthStats.addPixel(px);
-            }
-        }
+        const auto bottomRight = denormRoi.bottomRight();
+        const auto bounds = clampRectCorners({denormRoi.x, denormRoi.y, bottomRight.x, bottomRight.y}, depthWidth, depthHeight);
+        auto& depthStats = sampler.sample(bounds, stepSize, cfg.depthThresholds, DepthSampler::Output::SUMMARY, [](int, int) { return true; });
 
         SpatialLocations spatialData = {};
         spatialData.depthAverage = depthStats.calculateDepth(SpatialLocationCalculatorAlgorithm::AVERAGE);
         spatialData.depthMin = depthStats.min;
         spatialData.depthMax = depthStats.max;
         spatialData.config = cfg;
-        spatialData.depthAveragePixelCount = depthStats.counter;
+        spatialData.depthAveragePixelCount = static_cast<uint32_t>(depthStats.validPixels.size());
 
         float z = depthStats.calculateDepth(calcAlgo);
 
@@ -270,119 +388,118 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
         spatialLocations[i] = spatialData;
     }
 }
-template <typename PixelValidatorFn>
-void populateDepthStats(DepthStats& depthStats,
-                        dai::RotatedRect rectCorners,
-                        unsigned int stepSize,
-                        unsigned int widthMultiplier,
-                        const dai::ImgFrame& depthFrame,
-                        PixelValidatorFn&& validatePixelFn) {
-    const auto depthWidth = static_cast<std::int32_t>(depthFrame.getWidth());
-    const auto depthHeight = static_cast<std::int32_t>(depthFrame.getHeight());
 
-    const auto& outerPoints = rectCorners.getOuterRect();
-    auto [xstart, ystart, xend, yend] =
-        clampRectCorners(dai::Point2f{outerPoints[0], outerPoints[1]}, dai::Point2f{outerPoints[2], outerPoints[3]}, depthWidth, depthHeight);
+namespace {
 
-    const auto& depthData = depthFrame.data->getData();
-    span<const uint16_t> plane(reinterpret_cast<const uint16_t*>(depthData.data()), depthData.size() / sizeof(uint16_t));
-    for(int y = ystart; y < yend; y += static_cast<int>(stepSize)) {
-        for(int x = xstart; x < xend; x += static_cast<int>(stepSize)) {
-            int index = (y * widthMultiplier) + x;
-            uint16_t px = plane[index];
+struct DetectionDepth {
+    DepthSampler sampler;
+    const dai::ImgTransformation* depthTransformation;
+    const dai::ImgTransformation* detectionsTransformation;
+    const SpatialLocationCalculatorConfig* config;
+    int step;
+    bool aligned;
+    bool hasMask;
+    span<const uint8_t> remappedMask;
+    int maskWidth;
+    int maskHeight;
 
-            if(std::forward<PixelValidatorFn>(validatePixelFn)(x, y)) {
-                depthStats.addPixel(px);
-            }
+    DetectionDepth(const ImgFrame& depth,
+                   const ImgDetections& detections,
+                   const ImgTransformation& transform,
+                   const SpatialLocationCalculatorConfig& cfg,
+                   bool aligned,
+                   span<const uint8_t> mask)
+        : sampler(depth, aligned ? mask : span<const uint8_t>{}),
+          depthTransformation(&depth.transformation),
+          detectionsTransformation(&transform),
+          config(&cfg),
+          step(sampler.getStepSize(cfg.globalStepSize, cfg.globalCalculationAlgorithm)),
+          aligned(aligned),
+          hasMask(!mask.empty()),
+          remappedMask(aligned ? span<const uint8_t>{} : mask),
+          maskWidth(static_cast<int>(detections.getSegmentationMaskWidth())),
+          maskHeight(static_cast<int>(detections.getSegmentationMaskHeight())) {
+        if(mask.empty() && aligned) sampler.cacheIfDense(detections.detections, config->bBoxScaleFactor, step);
+        if(!mask.empty()
+           && (maskWidth <= 0 || maskHeight <= 0 || mask.size() != static_cast<size_t>(maskWidth) * maskHeight
+               || (aligned && (maskWidth != sampler.width || maskHeight != sampler.height)))) {
+            throw std::invalid_argument("Invalid segmentation mask dimensions for spatial detection.");
         }
     }
-}
 
-dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame,
-                                                 const dai::ImgDetection& detection,
-                                                 const span<const std::uint8_t>& maskSpan,
-                                                 const SpatialLocationCalculatorConfig& config,
-                                                 const int instanceIndex,
-                                                 const dai::ImgTransformation& detectionsTransformation,
-                                                 const int segMaskWidth,
-                                                 const int segMaskHeight) {
-    const uint32_t lowerThreshold = config.globalLowerThreshold;
-    const uint32_t upperThreshold = config.globalUpperThreshold;
-    const SpatialLocationCalculatorAlgorithm calculationAlgorithm = config.globalCalculationAlgorithm;
-    const unsigned int stepSize = getStepSize(config.globalStepSize, calculationAlgorithm);
-    const int32_t keypointRadius = config.globalKeypointRadius;
-    const unsigned int depthWidth = depthFrame.getWidth();
-    const unsigned int depthHeight = depthFrame.getHeight();
+    template <typename Accept = std::nullptr_t>
+    float sample(const dai::RotatedRect& rect, int stride, int instance, Accept accept = nullptr) {
+        static constexpr bool IS_BOX = std::is_same_v<Accept, std::nullptr_t>;
+        const auto bounds = clampRectCorners(rect.getOuterRect(), sampler.width, sampler.height);
+        auto validate = [&](int x, int y) {
+            if constexpr(!IS_BOX) {
+                if(!accept(x, y)) return false;
+            }
+            if(remappedMask.empty()) return true;
+            auto pt = detectionsTransformation->remapPointTo(*depthTransformation, {static_cast<float>(x), static_cast<float>(y)});
+            pt = clampPoint(pt, maskWidth - 1, maskHeight - 1);
+            return remappedMask[static_cast<size_t>(pt.y) * maskWidth + static_cast<int>(pt.x)] == instance;
+        };
+        const auto algo = config->globalCalculationAlgorithm;
+        const SpatialLocationCalculatorConfigThresholds thresholds{config->globalLowerThreshold, config->globalUpperThreshold};
+        auto output = DepthSampler::Output::SUMMARY;
+        if(algo == SpatialLocationCalculatorAlgorithm::MEDIAN) {
+            output = (IS_BOX && !hasMask) ? DepthSampler::Output::UNMASKED_MEDIAN : DepthSampler::Output::FILTERED_MEDIAN;
+        }
+        auto& stats = sampler.sample(bounds, stride, thresholds, output, validate, instance);
+        return stats.calculateDepth(algo);
+    }
 
-    const dai::ImgTransformation* depthTransformation = &depthFrame.transformation;
-    const bool areAligned = detectionsTransformation.isAlignedTo(*depthTransformation);
+    dai::SpatialImgDetection compute(const dai::ImgDetection& detection, int instanceIndex);
+};
 
+dai::SpatialImgDetection DetectionDepth::compute(const dai::ImgDetection& detection, int instanceIndex) {
+    const int32_t keypointRadius = config->globalKeypointRadius;
+    const auto depthWidth = sampler.width;
+    const auto depthHeight = sampler.height;
     SpatialLocationCalculatorConfigData boundingBoxMapping;
-    boundingBoxMapping.depthThresholds.lowerThreshold = lowerThreshold;
-    boundingBoxMapping.depthThresholds.upperThreshold = upperThreshold;
-    boundingBoxMapping.calculationAlgorithm = calculationAlgorithm;
+    boundingBoxMapping.depthThresholds.lowerThreshold = config->globalLowerThreshold;
+    boundingBoxMapping.depthThresholds.upperThreshold = config->globalUpperThreshold;
+    boundingBoxMapping.calculationAlgorithm = config->globalCalculationAlgorithm;
 
     const dai::RotatedRect detectionBBox = detection.getBoundingBox();
-    dai::RotatedRect denormalizedRect = scaleRect(detectionBBox, config.bBoxScaleFactor);
+    dai::RotatedRect denormalizedRect = scaleRect(detectionBBox, config->bBoxScaleFactor);
     // dai::Rect(RotatedRect) rotates normalized values; calculate the outer bounds in pixels of the detections frame.
-    const auto detectionsSize = detectionsTransformation.getSize();
+    const auto detectionsSize = detectionsTransformation->getSize();
     const auto [roiXmin, roiYmin, roiXmax, roiYmax] = denormalizedRect.getOuterRectInFrame(detectionsSize.first, detectionsSize.second);
     boundingBoxMapping.roi = dai::Rect(roiXmin, roiYmin, roiXmax - roiXmin, roiYmax - roiYmin);
-    if(!areAligned) denormalizedRect = detectionsTransformation.remapRectTo(*depthTransformation, denormalizedRect);
+    if(!aligned) denormalizedRect = detectionsTransformation->remapRectTo(*depthTransformation, denormalizedRect);
     denormalizedRect = denormalizedRect.denormalize(depthWidth, depthHeight);
 
-    if(!maskSpan.empty()) {
-        assert(maskSpan.size() == static_cast<size_t>(segMaskWidth * segMaskHeight));  // should never happen
-    }
-
-    auto usePixelSeg = [&](int x, int y) -> bool {
-        if(maskSpan.empty()) return true;
-        dai::Point2f pt{static_cast<float>(x), static_cast<float>(y)};
-        if(!areAligned) {
-            pt = detectionsTransformation.remapPointTo(*depthTransformation, pt);
-            pt = clampPoint(pt, segMaskWidth - 1, segMaskHeight - 1);
-        }
-        int maskIndex = static_cast<int>(pt.y) * segMaskWidth + static_cast<int>(pt.x);
-        return maskSpan[maskIndex] == instanceIndex;
-    };
-
-    // object depth
-    std::uint32_t maxNumPixels = ((denormalizedRect.size.width * denormalizedRect.size.height) / (stepSize * stepSize));
-    DepthStats depthStats(lowerThreshold, upperThreshold, maxNumPixels);
-    populateDepthStats(depthStats, denormalizedRect, stepSize, depthWidth, depthFrame, usePixelSeg);
+    const float z = sample(denormalizedRect, step, instanceIndex);
 
     dai::Point2f centerPoint = denormalizedRect.center;
-    if(!areAligned) centerPoint = depthTransformation->remapPointTo(detectionsTransformation, centerPoint);
-    dai::Point3f spatialCoordinates =
-        calculateSpatialCoordinates(depthStats.calculateDepth(calculationAlgorithm), detectionsTransformation.getIntrinsicMatrix(), centerPoint);
+    if(!aligned) centerPoint = depthTransformation->remapPointTo(*detectionsTransformation, centerPoint);
+    dai::Point3f spatialCoordinates = calculateSpatialCoordinates(z, detectionsTransformation->getIntrinsicMatrix(), centerPoint);
 
-    dai::SpatialImgDetection spatialDetection = createSpatialDetection(detection, spatialCoordinates, detectionsTransformation);
+    dai::SpatialImgDetection spatialDetection = createSpatialDetection(detection, spatialCoordinates, *detectionsTransformation);
 
-    if(config.calculateSpatialKeypoints) {  // keypoint depths
+    if(config->calculateSpatialKeypoints) {  // keypoint depths
         std::vector<dai::SpatialKeypoint> spatialKeypoints;
-        for(auto kp : detection.getKeypoints()) {
+        const auto keypoints = detection.getKeypoints();
+        spatialKeypoints.reserve(keypoints.size());
+        for(const auto& kp : keypoints) {
             dai::Point2f mappedKp = dai::Point2f{kp.imageCoordinates.x, kp.imageCoordinates.y};
 
-            float kpx = mappedKp.x * depthWidth;
-            float kpy = mappedKp.y * depthHeight;
+            const float kpx = mappedKp.x * static_cast<float>(depthWidth);
+            const float kpy = mappedKp.y * static_cast<float>(depthHeight);
             dai::RotatedRect keypointRect{
                 dai::Point2f{kpx, kpy, false},
                 dai::Size2f{static_cast<float>(keypointRadius * 2), static_cast<float>(keypointRadius * 2), false},
                 0.0f,
             };
 
-            auto useKpPixel = [kpx, kpy, keypointRadius, usePixelSeg](int x, int y) {
-                bool usePixel = (std::hypot(kpx - x, kpy - y) <= keypointRadius);
-                return usePixel && usePixelSeg(x, y);
-            };
-
-            DepthStats kpDepthStats(lowerThreshold, upperThreshold, static_cast<std::uint32_t>(keypointRadius * keypointRadius));
-            populateDepthStats(kpDepthStats, keypointRect, 1, depthWidth, depthFrame, useKpPixel);
-
-            float kpz = kpDepthStats.calculateDepth(calculationAlgorithm);
+            const float kpz = sample(keypointRect, 1, instanceIndex, [=](int x, int y) {
+                return std::hypot(kpx - static_cast<float>(x), kpy - static_cast<float>(y)) <= static_cast<float>(keypointRadius);
+            });
             dai::Point2f kpCenter{kpx, kpy};
-            if(!areAligned) kpCenter = depthTransformation->remapPointTo(detectionsTransformation, kpCenter);
-            dai::Point3f spatialCoordinates = calculateSpatialCoordinates(kpz, detectionsTransformation.getIntrinsicMatrix(), kpCenter);
+            if(!aligned) kpCenter = depthTransformation->remapPointTo(*detectionsTransformation, kpCenter);
+            dai::Point3f spatialCoordinates = calculateSpatialCoordinates(kpz, detectionsTransformation->getIntrinsicMatrix(), kpCenter);
 
             spatialKeypoints.push_back(createSpatialKeypoint(kp, spatialCoordinates));
         }
@@ -393,6 +510,8 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
 
     return spatialDetection;
 }
+
+}  // namespace
 
 void computeSpatialDetections(const dai::ImgFrame& depthFrame,
                               const SpatialLocationCalculatorConfig& config,
@@ -411,9 +530,11 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
         throw std::runtime_error("DepthFrame has invalid Image Transformations. Cannot map segmentation mask to depth frame.");
     }
 
-    const dai::ImgTransformation* depthTransformation = &depthFrame.transformation;
-    const dai::ImgTransformation* detectionsTransformation = &imgDetections.transformation.value();
-    const bool areAligned = detectionsTransformation->isAlignedTo(*depthTransformation);
+    const auto& detections = imgDetections.detections;
+    spatialDetections.detections.resize(detections.size());
+    if(detections.empty()) return;
+
+    const bool areAligned = imgDetections.transformation->isAlignedTo(depthFrame.transformation);
     if(!areAligned) {
         logger->warn(
             "DepthFrame and ImgDetections transformations are not aligned and processing may be slowed down due to need for remapping points. Consider "
@@ -421,46 +542,10 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
             "Align node beforehand.");
     }
 
-    std::vector<dai::ImgDetection> imgDetectionsVector = imgDetections.detections;
-    spatialDetections.detections.resize(imgDetectionsVector.size());
-
-    const SpatialLocationCalculatorAlgorithm calculationAlgorithm = config.globalCalculationAlgorithm;
-    const unsigned int stepSize = getStepSize(config.globalStepSize, calculationAlgorithm);
-
-    const unsigned int depthWidth = depthFrame.getWidth();
-    const unsigned int depthHeight = depthFrame.getHeight();
-    const std::size_t segmentationMaskWidth = imgDetections.getSegmentationMaskWidth();
-    const std::size_t segmentationMaskHeight = imgDetections.getSegmentationMaskHeight();
-
-    span<const std::uint8_t> maskSpan = imgDetections.getData();
-
-    if(imgDetectionsVector.size() == 0) {
-        return;
-    }
-
-    if(!config.useSegmentation) {  // ignore segmentation mask even if provided
-        maskSpan = span<const std::uint8_t>{};
-    }
-
-    if(stepSize >= depthWidth / 2 || stepSize >= depthHeight / 2) {
-        auto message = fmt::format("Step size {} is too large for depth frame size {}x{}. It must be less than half of the depth frame dimensions.",
-                                   stepSize,
-                                   depthWidth,
-                                   depthHeight);
-        throw std::invalid_argument(message);
-    }
-
-    for(int i = 0; i < static_cast<int>(imgDetectionsVector.size()); i++) {
-        const dai::ImgDetection& detection = imgDetectionsVector[i];
-        dai::SpatialImgDetection spatialImgDetection = computeSpatialDetection(depthFrame,
-                                                                               detection,
-                                                                               maskSpan,
-                                                                               config,
-                                                                               i,
-                                                                               *detectionsTransformation,
-                                                                               static_cast<int>(segmentationMaskWidth),
-                                                                               static_cast<int>(segmentationMaskHeight));
-        spatialDetections.detections[i] = spatialImgDetection;
+    const auto mask = config.useSegmentation ? imgDetections.getData() : span<const uint8_t>{};
+    DetectionDepth frame(depthFrame, imgDetections, *imgDetections.transformation, config, areAligned, mask);
+    for(size_t i = 0; i < detections.size(); ++i) {
+        spatialDetections.detections[i] = frame.compute(detections[i], static_cast<int>(i));
     }
 }
 

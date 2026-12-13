@@ -92,6 +92,15 @@ void ImageManip::setMaxPoolSize(unsigned int maxPoolSize) {
 }
 
 ImageManip::Properties& ImageManip::getProperties() {
+    if(!runOnHostVar && device && (properties.backend == Backend::CV || properties.backend == Backend::GPU)) {
+        const auto platform = device->getPlatform();
+        if(properties.backend == Backend::CV && platform != Platform::RVC2NG) {
+            throw std::invalid_argument("ImageManip backend CV requires RVC2NG. This device is " + platform2string(platform) + ". Use AUTO instead.");
+        }
+        if(properties.backend == Backend::GPU && platform == Platform::RVC2NG) {
+            throw std::invalid_argument("ImageManip backend GPU is unavailable on RVC2NG. Use AUTO, HW, CV or CPU.");
+        }
+    }
     properties.initialConfig = *initialConfig;
     return properties;
 }

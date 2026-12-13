@@ -17,15 +17,21 @@ class SystemLogger : public DeviceNodeCRTP<DeviceNode, SystemLogger, SystemLogge
     using DeviceNodeCRTP::DeviceNodeCRTP;
 
     /**
-     * Outputs SystemInformation[RVC4] message that carries various system information
-     * like memory and CPU usage, temperatures, ...
-     * For series 2 devices output SystemInformation message,
-     * for series 4 devices output SystemInformationRVC4 message
+     * Reports memory usage, CPU load and temperatures. RVC2 emits SystemInformation.
+     * RVC4 and RVC2NG emit SystemInformationRVC4.
+     *
+     * On RVC2NG, DDR values are Linux memory in bytes and process memory is RSS in KiB.
+     * CPU loads are fractions of capacity over the reported interval. Loads without
+     * a usable tick delta are NaN.
+     *
+     * RVC2NG reports one chip temperature in degrees Celsius in chipTemperature.average.
+     * The subsystem fields are NaN on RVC2NG, as is the average if the sensor is unavailable.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::SystemInformation, false}, {DatatypeEnum::SystemInformationRVC4, false}}}}};
 
     /**
-     * Specify logging rate, at which messages will be sent out
+     * Set the rate at which the node sends messages.
+     * On RVC2NG, the sampling period must be between 1 and 2147483647 milliseconds.
      * @param hz Sending rate in hertz (messages per second)
      */
     void setRate(float hz);

@@ -13,5 +13,5 @@ private_data(
 
 dai_add_example(object_tracker object_tracker.cpp ON OFF) 
 dai_add_example(object_tracker_replay object_tracker_replay.cpp ON OFF)
-target_compile_definitions(object_tracker_replay PRIVATE VIDEO_PATH="${construction_vest}")
+target_compile_definitions(object_tracker_replay PRIVATE VIDEO_PATH="${construction_vest}" YOLOV6N_RVC2NG_PATH="${yolov6n_rvc2ng}")
 dai_add_example(object_tracker_remap object_tracker_remap.cpp ON OFF) 

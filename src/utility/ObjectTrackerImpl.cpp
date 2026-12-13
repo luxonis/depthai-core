@@ -40,17 +40,15 @@ typedef enum fp_t { FP_1 = 1, FP_2 = 2, FP_DYNAMIC = 3 } fp_t;
 extern int_t lapjv_internal(const uint_t n, cost_t* cost[], int_t* x, int_t* y);
 
 extern int_t lapmod_internal(const uint_t n, cost_t* cc, uint_t* ii, uint_t* kk, int_t* x, int_t* y, fp_t fp_version);
-float execLapjv(
-    const std::vector<std::vector<float>>& cost, std::vector<int>& rowsol, std::vector<int>& colsol, bool extend_cost, float cost_limit, bool return_cost);
+std::pair<std::vector<int>, std::vector<int>> execLapjv(const Eigen::MatrixXf& scores);
 
-std::tuple<Eigen::MatrixXf, Eigen::MatrixXf> speed_direction_batch(const Eigen::MatrixXf& dets, const Eigen::MatrixXf& tracks);
 Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2);
 Eigen::MatrixXf giou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2);
-std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<int>> associate(Eigen::MatrixXf detections,
-                                                                                                Eigen::MatrixXf trackers,
+std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<int>> associate(const Eigen::MatrixXf& detections,
+                                                                                                const Eigen::MatrixXf& trackers,
                                                                                                 float iou_threshold,
-                                                                                                Eigen::MatrixXf velocities,
-                                                                                                Eigen::MatrixXf previous_obs_,
+                                                                                                const Eigen::MatrixXf& velocities,
+                                                                                                const Eigen::MatrixXf& previous_obs_,
                                                                                                 float vdc_weight,
                                                                                                 const Eigen::MatrixXf& detection_spatial,
                                                                                                 const Eigen::MatrixXf& tracker_spatial,
@@ -115,6 +113,7 @@ class OCSTracker::State {
         KalmanFilterNew(int dim_x_, int dim_z_, FilterType filterType_);
         void predict();
         void update(const Eigen::VectorXf& z_);
+        void correct(const Eigen::VectorXf& measurement);
         void freeze();
         void unfreeze();
         KalmanFilterNew& operator=(const KalmanFilterNew&) = delete;
@@ -134,8 +133,6 @@ class OCSTracker::State {
         Eigen::MatrixXf B;
         // F: Prediction matrix / state transition matrix. [7,7] for Box, [6,6] for Spatial.
         Eigen::MatrixXf F;
-        // H: Observation model / matrix. [4,7] for Box, [3,6] for Spatial
-        Eigen::MatrixXf H;
         // R: Observation noise covariance matrix. [4,4] for Box, [3,3] for Spatial
         Eigen::MatrixXf R;
         // _alpha_sq: Fading memory control, controlling the update weight. Float.
@@ -176,7 +173,6 @@ class OCSTracker::State {
             Eigen::MatrixXf Q;
             Eigen::MatrixXf B;
             Eigen::MatrixXf F;
-            Eigen::MatrixXf H;
             Eigen::MatrixXf R;
             float _alpha_sq = 1.;
             Eigen::MatrixXf M;
@@ -221,7 +217,6 @@ class OCSTracker::State {
         std::shared_ptr<KalmanFilterNew> kf;
         std::shared_ptr<KalmanFilterNew> kf_spatial;
         int time_since_update;
-        std::vector<Eigen::VectorXf> history;  //  [4,1]
         int hits;
         int hit_streak;
         int age = 0;
@@ -229,7 +224,6 @@ class OCSTracker::State {
         int cls;
         Eigen::RowVectorXf last_observation = Eigen::RowVectorXf::Zero(5);
         std::map<int, Eigen::VectorXf> observations;
-        std::vector<Eigen::VectorXf> history_observations;
         Eigen::RowVectorXf velocity = Eigen::RowVectorXf::Zero(2);   // [2,1]
         Eigen::Vector3f spatial_velocity = Eigen::Vector3f::Zero();  // [vx,vy,vz]
         SpatialPosition spatial_observation;
@@ -404,7 +398,6 @@ OCSTracker::State::KalmanBoxTracker::KalmanBoxTracker(Eigen::VectorXf bbox_, int
     delta_t = delta_t_;
     kf = std::make_shared<KalmanFilterNew>(7, 4, KalmanFilterNew::FilterType::boxFilter);
     kf->F << 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1;
-    kf->H << 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0;
     kf->R.block(2, 2, 2, 2) *= 10.0;
     kf->P.block(4, 4, 3, 3) *= 1000.0;
     kf->P *= 10.0;
@@ -413,16 +406,11 @@ OCSTracker::State::KalmanBoxTracker::KalmanBoxTracker(Eigen::VectorXf bbox_, int
     kf->x.head<4>() = convert_bbox_to_z(bbox);
 
     kf_spatial = std::make_shared<KalmanFilterNew>(6, 3, KalmanFilterNew::FilterType::spatialFilter);
-    kf_spatial->H = Eigen::MatrixXf::Zero(3, 6);
-    kf_spatial->H(0, 0) = 1.0f;
-    kf_spatial->H(1, 1) = 1.0f;
-    kf_spatial->H(2, 2) = 1.0f;
     kf_spatial->P.block(3, 3, 3, 3) *= 1000.0f;
     kf_spatial->P *= 10.0f;
     update_spatial_model_dt(kDefaultFrameDtSec);
 
     time_since_update = 0;
-    history.clear();
     hits = 0;
     hit_streak = 0;
     age = 0;
@@ -430,7 +418,6 @@ OCSTracker::State::KalmanBoxTracker::KalmanBoxTracker(Eigen::VectorXf bbox_, int
     cls = cls_;
     last_observation.fill(-1);
     observations.clear();
-    history_observations.clear();
     velocity.fill(0);
     spatial_observation = SpatialPosition(spatialPoint_);
     spatial_prediction = spatial_observation;
@@ -490,9 +477,7 @@ void OCSTracker::State::KalmanBoxTracker::update(Eigen::Matrix<float, 5, 1>* bbo
         }
         last_observation = *bbox_;
         observations[age] = *bbox_;
-        history_observations.push_back(*bbox_);
         time_since_update = 0;
-        history.clear();
         hits += 1;
         hit_streak += 1;
         Eigen::VectorXf tmp = convert_bbox_to_z(*bbox_);
@@ -596,53 +581,30 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
 
     prep();
     for(auto& tracker : trackers) {
-        tracker.update_spatial_model_dt(parent->frame_dt);
+        if(tracker.has_spatial_state) tracker.update_spatial_model_dt(parent->frame_dt);
     }
 
-    Eigen::Matrix<float, Eigen::Dynamic, 7> dets(detections.size(), 7);
-    Eigen::Matrix<float, Eigen::Dynamic, 4> dets_spatial(detections.size(), 4);
-
-    for(size_t i = 0; i < detections.size(); i++) {
+    const auto isFirst = [this](const TrackerDetection& d) { return d.source.confidence > det_thresh; };
+    const auto isSecond = [this](const TrackerDetection& d) { return d.source.confidence > 0.1f && d.source.confidence < det_thresh; };
+    const auto firstCount = std::count_if(detections.begin(), detections.end(), isFirst);
+    const auto secondCount = std::count_if(detections.begin(), detections.end(), isSecond);
+    Eigen::MatrixXf dets_first(firstCount, 7), dets_first_spatial(firstCount, 4);
+    Eigen::MatrixXf dets_second(secondCount, 7), dets_second_spatial(secondCount, 4);
+    Eigen::Index first = 0, second = 0;
+    for(size_t i = 0; i < detections.size(); ++i) {
         const auto& detection = detections[i];
-        dets(i, 0) = detection.roi.x;                         // x1
-        dets(i, 1) = detection.roi.y;                         // y1
-        dets(i, 2) = detection.roi.x + detection.roi.width;   // x2
-        dets(i, 3) = detection.roi.y + detection.roi.height;  // y2
-        dets(i, 4) = detection.source.confidence;             // confidence
-        dets(i, 5) = detection.source.label;                  // class_id
-        dets(i, 6) = i;
-        const SpatialPosition spatialMeasurement(spatialData[i]);
-        dets_spatial.row(i) << spatialMeasurement.position(0), spatialMeasurement.position(1), spatialMeasurement.position(2),
-            (spatialMeasurement.validPosition ? 1.0f : 0.0f);
+        const bool primary = isFirst(detection);
+        if(!primary && !isSecond(detection)) continue;
+        auto& boxes = primary ? dets_first : dets_second;
+        auto& positions = primary ? dets_first_spatial : dets_second_spatial;
+        const auto row = primary ? first++ : second++;
+        const auto& roi = detection.roi;
+        boxes.row(row) << roi.x, roi.y, roi.x + roi.width, roi.y + roi.height, detection.source.confidence, detection.source.label, i;
+        const auto& point = spatialData[i];
+        positions.row(row) << point.x, point.y, point.z, (point.z >= kSpatialMinDepthMm ? 1.f : 0.f);
     }
 
-    frame_count += 1;
-    Eigen::Matrix<float, Eigen::Dynamic, 4> xyxys = dets.leftCols(4);
-    Eigen::Matrix<float, 1, Eigen::Dynamic> confs = dets.col(4);
-    Eigen::Matrix<float, 1, Eigen::Dynamic> clss = dets.col(5);
-    Eigen::MatrixXf output_results = dets;
-    auto inds_low = confs.array() > 0.1;
-    auto inds_high = confs.array() < det_thresh;
-    auto inds_second = inds_low && inds_high;
-    Eigen::Matrix<float, Eigen::Dynamic, 7> dets_second(0, 7);
-    Eigen::Matrix<float, Eigen::Dynamic, 4> dets_second_spatial(0, 4);
-    Eigen::Matrix<bool, 1, Eigen::Dynamic> remain_inds = (confs.array() > det_thresh);
-    Eigen::Matrix<float, Eigen::Dynamic, 7> dets_first(0, 7);
-    Eigen::Matrix<float, Eigen::Dynamic, 4> dets_first_spatial(0, 4);
-    for(int i = 0; i < output_results.rows(); i++) {
-        if(true == inds_second(i)) {
-            dets_second.conservativeResize(dets_second.rows() + 1, Eigen::NoChange);
-            dets_second.row(dets_second.rows() - 1) = output_results.row(i);
-            dets_second_spatial.conservativeResize(dets_second_spatial.rows() + 1, Eigen::NoChange);
-            dets_second_spatial.row(dets_second_spatial.rows() - 1) = dets_spatial.row(i);
-        }
-        if(true == remain_inds(i)) {
-            dets_first.conservativeResize(dets_first.rows() + 1, Eigen::NoChange);
-            dets_first.row(dets_first.rows() - 1) = output_results.row(i);
-            dets_first_spatial.conservativeResize(dets_first_spatial.rows() + 1, Eigen::NoChange);
-            dets_first_spatial.row(dets_first_spatial.rows() - 1) = dets_spatial.row(i);
-        }
-    }
+    ++frame_count;
     /*get predicted locations from existing trackers.*/
     Eigen::MatrixXf trks = Eigen::MatrixXf::Zero(trackers.size(), 5);
     Eigen::MatrixXf trks_spatial = Eigen::MatrixXf::Zero(trackers.size(), 4);
@@ -765,14 +727,7 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
                 get a higher performance especially on MOT17/MOT20 datasets. But we keep it
                 uniform here for simplicity
              * */
-            std::vector<std::vector<float>> iou_matrix(iou_left.rows(), std::vector<float>(iou_left.cols()));
-            for(int i = 0; i < iou_left.rows(); i++) {
-                for(int j = 0; j < iou_left.cols(); j++) {
-                    iou_matrix[i][j] = -rematch_scores(i, j);
-                }
-            }
-            std::vector<int> rowsol, colsol;
-            execLapjv(iou_matrix, rowsol, colsol, true, 0.01, true);
+            const auto [rowsol, colsol] = execLapjv(rematch_scores);
             std::vector<std::vector<int>> matched_indices;
             for(uint32_t i = 0; i < rowsol.size(); i++) {
                 if(rowsol.at(i) >= 0) {
@@ -836,14 +791,7 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
                 get a higher performance especially on MOT17/MOT20 datasets. But we keep it
                 uniform here for simplicity
              * */
-            std::vector<std::vector<float>> iou_matrix(iou_left.rows(), std::vector<float>(iou_left.cols()));
-            for(int i = 0; i < iou_left.rows(); i++) {
-                for(int j = 0; j < iou_left.cols(); j++) {
-                    iou_matrix[i][j] = -rematch_scores(i, j);
-                }
-            }
-            std::vector<int> rowsol, colsol;
-            execLapjv(iou_matrix, rowsol, colsol, true, 0.01, true);
+            const auto [rowsol, colsol] = execLapjv(rematch_scores);
             std::vector<std::vector<int>> rematched_indices;
             for(uint32_t i = 0; i < rowsol.size(); i++) {
                 if(rowsol.at(i) >= 0) {
@@ -1011,41 +959,46 @@ OCSTracker::State::State(float det_thresh_,
     spatial_depth_aware_scale = spatial_depth_aware_scale_;
 }
 
-std::tuple<Eigen::MatrixXf, Eigen::MatrixXf> speed_direction_batch(const Eigen::MatrixXf& dets, const Eigen::MatrixXf& tracks) {
-    Eigen::VectorXf CX1 = (dets.col(0) + dets.col(2)) / 2.0;
-    Eigen::VectorXf CY1 = (dets.col(1) + dets.col(3)) / 2.f;
-    Eigen::MatrixXf CX2 = (tracks.col(0) + tracks.col(2)) / 2.f;
-    Eigen::MatrixXf CY2 = (tracks.col(1) + tracks.col(3)) / 2.f;
-    Eigen::MatrixXf dx = CX1.transpose().replicate(tracks.rows(), 1) - CX2.replicate(1, dets.rows());
-    Eigen::MatrixXf dy = CY1.transpose().replicate(tracks.rows(), 1) - CY2.replicate(1, dets.rows());
-    Eigen::MatrixXf norm = (dx.array().square() + dy.array().square()).sqrt() + 1e-6f;
-    dx = dx.array() / norm.array();
-    dy = dy.array() / norm.array();
-    return std::make_tuple(dy, dx);
-}
-Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
-    Eigen::Matrix<float, Eigen::Dynamic, 1> a = bboxes1.col(0);  // bboxes1[..., 0] (n1,1)
-    Eigen::Matrix<float, 1, Eigen::Dynamic> b = bboxes2.col(0);  // bboxes2[..., 0] (1,n2)
-    Eigen::MatrixXf xx1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(1);  // bboxes1[..., 1]
-    b = bboxes2.col(1);  // bboxes2[..., 1]
-    Eigen::MatrixXf yy1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(2);  // bboxes1[..., 2]
-    b = bboxes2.col(2);  // bboxes1[..., 2]
-    Eigen::MatrixXf xx2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    a = bboxes1.col(3);  // bboxes1[..., 3]
-    b = bboxes2.col(3);  // bboxes1[..., 3]
-    Eigen::MatrixXf yy2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    Eigen::MatrixXf w = (xx2 - xx1).cwiseMax(0);
-    Eigen::MatrixXf h = (yy2 - yy1).cwiseMax(0);
-    Eigen::MatrixXf wh = w.array() * h.array();
-    a = (bboxes1.col(2) - bboxes1.col(0)).array() * (bboxes1.col(3) - bboxes1.col(1)).array();
-    b = (bboxes2.col(2) - bboxes2.col(0)).array() * (bboxes2.col(3) - bboxes2.col(1)).array();
+static Eigen::MatrixXf motionCost(const Eigen::MatrixXf& detections, const Eigen::MatrixXf& previous, const Eigen::MatrixXf& velocities, float weight) {
+    const Eigen::ArrayXf centerX = (previous.col(0) + previous.col(2)) / 2.f;
+    const Eigen::ArrayXf centerY = (previous.col(1) + previous.col(3)) / 2.f;
+    Eigen::MatrixXf dx(previous.rows(), detections.rows()), dy(previous.rows(), detections.rows());
+    for(Eigen::Index i = 0; i < detections.rows(); ++i) {
+        dx.col(i) = (detections(i, 0) + detections(i, 2)) / 2.f - centerX;
+        dy.col(i) = (detections(i, 1) + detections(i, 3)) / 2.f - centerY;
+    }
+    // Keep the full batch for Eigen's vectorized math. Splitting it changes rounding at packet boundaries.
+    const Eigen::MatrixXf norm = (dx.array().square() + dy.array().square()).sqrt() + 1e-6f;
+    dx.array() /= norm.array();
+    dy.array() /= norm.array();
+    const Eigen::MatrixXf velocityX = velocities.col(1).replicate(1, detections.rows());
+    const Eigen::MatrixXf velocityY = velocities.col(0).replicate(1, detections.rows());
+    Eigen::MatrixXf angle = velocityX.array() * dx.array() + velocityY.array() * dy.array();
+    angle = angle.array().min(1).max(-1);
+    angle = Eigen::acos(angle.array());
+    angle = (pi / 2.0 - angle.array().abs()) / pi;
 
-    Eigen::MatrixXf part1_ = a.replicate(1, b.cols());
-    Eigen::MatrixXf part2_ = b.replicate(a.rows(), 1);
-    Eigen::MatrixXf Sum = part1_ + part2_ - wh;
-    return wh.cwiseQuotient(Sum);
+    const Eigen::ArrayXf valid = (previous.col(4).array() >= 0).cast<float>();
+    Eigen::MatrixXf cost(detections.rows(), previous.rows());
+    for(Eigen::Index i = 0; i < detections.rows(); ++i) {
+        cost.row(i) = (valid * angle.col(i).array() * weight * detections(i, 4)).transpose();
+    }
+    return cost;
+}
+
+Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
+    const Eigen::ArrayXf area1 = (bboxes1.col(2) - bboxes1.col(0)).array() * (bboxes1.col(3) - bboxes1.col(1)).array();
+    const Eigen::ArrayXf area2 = (bboxes2.col(2) - bboxes2.col(0)).array() * (bboxes2.col(3) - bboxes2.col(1)).array();
+    Eigen::MatrixXf iou(bboxes1.rows(), bboxes2.rows());
+    Eigen::ArrayXf intersection(bboxes1.rows());
+    // Work on contiguous columns without replicating each coordinate across the full matrix.
+    for(Eigen::Index j = 0; j < bboxes2.rows(); ++j) {
+        const auto width = (bboxes1.col(2).cwiseMin(bboxes2(j, 2)) - bboxes1.col(0).cwiseMax(bboxes2(j, 0))).cwiseMax(0.f);
+        const auto height = (bboxes1.col(3).cwiseMin(bboxes2(j, 3)) - bboxes1.col(1).cwiseMax(bboxes2(j, 1))).cwiseMax(0.f);
+        intersection = width.array() * height.array();
+        iou.col(j) = intersection / (area1 + area2[j] - intersection);
+    }
+    return iou;
 }
 /**
  *
@@ -1103,11 +1056,11 @@ Eigen::MatrixXf giou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf
     }
 }
 
-std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<int>> associate(Eigen::MatrixXf detections,
-                                                                                                Eigen::MatrixXf trackers,
+std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<int>> associate(const Eigen::MatrixXf& detections,
+                                                                                                const Eigen::MatrixXf& trackers,
                                                                                                 float iou_threshold,
-                                                                                                Eigen::MatrixXf velocities,
-                                                                                                Eigen::MatrixXf previous_obs_,
+                                                                                                const Eigen::MatrixXf& velocities,
+                                                                                                const Eigen::MatrixXf& previous_obs_,
                                                                                                 float vdc_weight,
                                                                                                 const Eigen::MatrixXf& detection_spatial,
                                                                                                 const Eigen::MatrixXf& tracker_spatial,
@@ -1130,49 +1083,21 @@ std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<
         }
         return std::make_tuple(std::vector<Eigen::Matrix<int, 1, 2>>(), unmatched_dets, std::vector<int>());
     }
-    Eigen::MatrixXf Y, X;
-    auto result = speed_direction_batch(detections, previous_obs_);
-    Y = std::get<0>(result);
-    X = std::get<1>(result);
-    Eigen::MatrixXf inertia_Y = velocities.col(0);
-    Eigen::MatrixXf inertia_X = velocities.col(1);
-    Eigen::MatrixXf inertia_Y_ = inertia_Y.replicate(1, Y.cols());
-    Eigen::MatrixXf inertia_X_ = inertia_X.replicate(1, X.cols());
-    Eigen::MatrixXf diff_angle_cos = inertia_X_.array() * X.array() + inertia_Y_.array() * Y.array();
-
-    diff_angle_cos = (diff_angle_cos.array().min(1).max(-1)).matrix();
-
-    Eigen::MatrixXf diff_angle = Eigen::acos(diff_angle_cos.array());
-
-    diff_angle = (pi / 2.0 - diff_angle.array().abs()).array() / (pi);
-    Eigen::Array<bool, 1, Eigen::Dynamic> valid_mask = Eigen::Array<bool, Eigen::Dynamic, 1>::Ones(previous_obs_.rows());
-    valid_mask = valid_mask.array() * ((previous_obs_.col(4).array() >= 0).transpose()).array();
-    Eigen::MatrixXf iou_matrix = iou_batch(detections, trackers);
-    Eigen::MatrixXf scores = detections.col(detections.cols() - 3).replicate(1, trackers.rows());
-    Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> valid_mask_ = (valid_mask.transpose()).replicate(1, X.cols());
-    Eigen::MatrixXf angle_diff_cost;
-    auto valid_float = valid_mask_.cast<float>();
-    auto intermediate_result = (valid_float.array() * diff_angle.array() * vdc_weight).transpose();
-    angle_diff_cost.noalias() = (intermediate_result.array() * scores.array()).matrix();
-    Eigen::MatrixXf base_score = iou_matrix.array() + angle_diff_cost.array();
-
-    bool spatial_available = use_spatial_association && detection_spatial.rows() == detections.rows() && tracker_spatial.rows() == trackers.rows()
-                             && detection_spatial.cols() >= 4 && tracker_spatial.cols() >= 4;
-    const float alpha = std::clamp(spatial_weight, 0.0f, 1.0f);
-    Eigen::MatrixXf spatial_similarity = Eigen::MatrixXf::Zero(detections.rows(), trackers.rows());
-    Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> spatial_pair_valid =
-        Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic>::Constant(detections.rows(), trackers.rows(), false);
-    Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> spatial_gate_ok =
-        Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic>::Constant(detections.rows(), trackers.rows(), false);
-    Eigen::MatrixXf combined_score = base_score;
-
+    const Eigen::MatrixXf iou_matrix = iou_batch(detections, trackers);
+    Eigen::MatrixXf combined_score = motionCost(detections, previous_obs_, velocities, vdc_weight);
+    combined_score += iou_matrix;
+    const bool spatial_available = use_spatial_association && detection_spatial.rows() == detections.rows() && tracker_spatial.rows() == trackers.rows()
+                                   && detection_spatial.cols() >= 4 && tracker_spatial.cols() >= 4;
+    Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> spatial_gate_ok;
     if(spatial_available) {
+        const float alpha = std::clamp(spatial_weight, 0.0f, 1.0f);
+        // Missing depth leaves the 2D match eligible.
+        spatial_gate_ok.setConstant(detections.rows(), trackers.rows(), true);
         for(int i = 0; i < detections.rows(); i++) {
             for(int j = 0; j < trackers.rows(); j++) {
                 const bool validPair = detection_spatial(i, 3) > 0.5f && tracker_spatial(j, 3) > 0.5f;
                 if(!validPair) continue;
 
-                spatial_pair_valid(i, j) = true;
                 const float dx = detection_spatial(i, 0) - tracker_spatial(j, 0);
                 const float dy = detection_spatial(i, 1) - tracker_spatial(j, 1);
                 const float dz = detection_spatial(i, 2) - tracker_spatial(j, 2);
@@ -1188,64 +1113,36 @@ std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<
                 }
 
                 const float normalizedDistance = std::min(spatialDistance / gate, 1.0f);
-                spatial_similarity(i, j) = 1.0f - normalizedDistance;
-                combined_score(i, j) = (1.0f - alpha) * base_score(i, j) + alpha * spatial_similarity(i, j);
+                const float similarity = 1.0f - normalizedDistance;
+                combined_score(i, j) = (1.0f - alpha) * combined_score(i, j) + alpha * similarity;
             }
         }
     }
 
-    Eigen::Matrix<float, Eigen::Dynamic, 2> matched_indices(0, 2);
-    if(std::min(iou_matrix.cols(), iou_matrix.rows()) > 0) {
-        std::vector<std::vector<float>> cost_iou_matrix(combined_score.rows(), std::vector<float>(combined_score.cols()));
-        for(int i = 0; i < combined_score.rows(); i++) {
-            for(int j = 0; j < combined_score.cols(); j++) {
-                cost_iou_matrix[i][j] = -combined_score(i, j);
-            }
-        }
-
-        std::vector<int> rowsol, colsol;
-        execLapjv(cost_iou_matrix, rowsol, colsol, true, 0.01, true);
-        for(uint32_t i = 0; i < rowsol.size(); i++) {
-            if(rowsol.at(i) >= 0) {
-                Eigen::RowVectorXf row(2);
-                row << colsol.at(rowsol.at(i)), rowsol.at(i);
-                matched_indices.conservativeResize(matched_indices.rows() + 1, Eigen::NoChange);
-                matched_indices.row(matched_indices.rows() - 1) = row;
-            }
-        }
-    } else {
-        matched_indices = Eigen::MatrixXf(0, 2);
-    }
+    const auto [rowsol, colsol] = execLapjv(combined_score);
+    // Keep unassigned indices ahead of rejected pairs for the rematching passes.
     std::vector<int> unmatched_detections;
-    for(int i = 0; i < detections.rows(); i++) {
-        if((matched_indices.col(0).array() == i).sum() == 0) {
-            unmatched_detections.push_back(i);
-        }
-    }
     std::vector<int> unmatched_trackers;
-    for(int i = 0; i < trackers.rows(); i++) {
-        if((matched_indices.col(1).array() == i).sum() == 0) {
-            unmatched_trackers.push_back(i);
-        }
+    for(int i = 0; i < detections.rows(); ++i) {
+        if(rowsol[i] < 0) unmatched_detections.push_back(i);
     }
+    for(int j = 0; j < trackers.rows(); ++j) {
+        if(colsol[j] < 0) unmatched_trackers.push_back(j);
+    }
+
     std::vector<Eigen::Matrix<int, 1, 2>> matches;
-    Eigen::Matrix<int, 1, 2> tmp;
-    for(int i = 0; i < matched_indices.rows(); i++) {
-        tmp = (matched_indices.row(i)).cast<int>();
-        const bool hasSpatial = spatial_available && spatial_pair_valid(tmp(0), tmp(1));
-        const bool iouAccepted = iou_matrix(tmp(0), tmp(1)) >= iou_threshold;
-        const bool pairAccepted = hasSpatial ? (spatial_gate_ok(tmp(0), tmp(1)) && iouAccepted) : iouAccepted;
-        if(!pairAccepted) {
-            unmatched_detections.push_back(tmp(0));
-            unmatched_trackers.push_back(tmp(1));
+    matches.reserve(std::min(rowsol.size(), colsol.size()));
+    for(int i = 0; i < detections.rows(); ++i) {
+        const int j = rowsol[i];
+        if(j < 0) continue;
+        if(iou_matrix(i, j) >= iou_threshold && (!spatial_available || spatial_gate_ok(i, j))) {
+            matches.emplace_back(i, j);
         } else {
-            matches.push_back(tmp);
+            unmatched_detections.push_back(i);
+            unmatched_trackers.push_back(j);
         }
     }
-    if(matches.size() == 0) {
-        matches.clear();
-    }
-    return std::make_tuple(matches, unmatched_detections, unmatched_trackers);
+    return std::make_tuple(std::move(matches), std::move(unmatched_detections), std::move(unmatched_trackers));
 }
 
 Eigen::RowVectorXf OCSTracker::State::KalmanBoxTracker::predict() {
@@ -1264,9 +1161,7 @@ Eigen::RowVectorXf OCSTracker::State::KalmanBoxTracker::predict() {
     if(time_since_update > 0) hit_streak = 0;
     time_since_update += 1;
 
-    auto vec_out = convert_x_to_bbox(kf->x);
-    history.push_back(vec_out);
-    return vec_out;
+    return convert_x_to_bbox(kf->x);
 }
 Eigen::VectorXf OCSTracker::State::KalmanBoxTracker::get_state() {
     return convert_x_to_bbox(kf->x);
@@ -1282,7 +1177,6 @@ OCSTracker::State::KalmanFilterNew::KalmanFilterNew(int dim_x_, int dim_z_, Filt
     Q = Eigen::MatrixXf::Identity(dim_x_, dim_x_);
     B = Eigen::MatrixXf::Identity(dim_x_, dim_x_);
     F = Eigen::MatrixXf::Identity(dim_x_, dim_x_);
-    H = Eigen::MatrixXf::Zero(dim_z_, dim_x_);
     R = Eigen::MatrixXf::Identity(dim_z_, dim_z_);
     M = Eigen::MatrixXf::Zero(dim_x_, dim_z_);
     z = Eigen::VectorXf::Zero(dim_z_, 1);
@@ -1326,24 +1220,6 @@ Q : np.array(dim_x, dim_x), scalar, or None
     P_prior = P;
 }
 void OCSTracker::State::KalmanFilterNew::update(const Eigen::VectorXf& z_) {
-    /*
-    Add a new measurement (z) to the Kalman filter.
-    If z is None, nothing is computed. However, x_post and P_post are
-    updated with the prior (x_prior, P_prior), and self.z is set to None.
-    Parameters
-    ----------
-    z : (dim_z, 1): array_like
-        measurement for this update. z can be a scalar if dim_z is 1,
-        otherwise it must be convertible to a column vector.
-        If you pass in a value of H, z must be a column vector the
-        of the correct size.
-    R : np.array, scalar, or None
-        Optionally provide R to override the measurement noise for this
-        one call, otherwise  self.R will be used.
-    H : np.array, or None
-        Optionally provide H to override the measurement function for this
-        one call, otherwise self.H will be used.
-     * */
     if(filterType == FilterType::boxFilter) {
         history_obs.push_back(z_);
     }
@@ -1361,27 +1237,28 @@ void OCSTracker::State::KalmanFilterNew::update(const Eigen::VectorXf& z_) {
     if(false == observed) unfreeze();
     observed = true;
 
-    // y = z - Hx
-    y.noalias() = z_ - H * x;
+    correct(z_);
+}
 
-    Eigen::MatrixXf PHT;
-    PHT.noalias() = P * H.transpose();
-    // S = HPH' + R
-    S.noalias() = H * PHT + R;
-
+void OCSTracker::State::KalmanFilterNew::correct(const Eigen::VectorXf& measurement) {
+    // Both filters observe the leading state components directly (H = [I 0]).
+    // H*x, P*H' and H*P*H' are views of x and P.
+    y = measurement - x.head(dim_z);
+    const auto PHT = P.leftCols(dim_z);
+    S = P.topLeftCorner(dim_z, dim_z) + R;
     SI = S.inverse();
     // K = PH'SI
     K.noalias() = PHT * SI;
     x.noalias() = x + K * y;
     /*This is more numerically stable and works for non-optimal K vs the
      * equation P = (I-KH)P usually seen in the literature.*/
-    Eigen::MatrixXf I_KH;
-    I_KH.noalias() = I - K * H;
+    Eigen::MatrixXf I_KH = I;
+    I_KH.leftCols(dim_z) -= K;
     Eigen::MatrixXf P_INT;
     P_INT.noalias() = (I_KH * P);
     P.noalias() = (P_INT * I_KH.transpose()) + ((K * R) * K.transpose());
     // save the measurement and posterior state
-    z = z_;
+    z = measurement;
     x_post = x;
     P_post = P;
 }
@@ -1393,7 +1270,6 @@ void OCSTracker::State::KalmanFilterNew::freeze() {
     attr_saved.Q = Q;
     attr_saved.B = B;
     attr_saved.F = F;
-    attr_saved.H = H;
     attr_saved.R = R;
     attr_saved._alpha_sq = _alpha_sq;
     attr_saved.M = M;
@@ -1417,7 +1293,6 @@ void OCSTracker::State::KalmanFilterNew::unfreeze() {
         Q = attr_saved.Q;
         B = attr_saved.B;
         F = attr_saved.F;
-        H = attr_saved.H;
         R = attr_saved.R;
         _alpha_sq = attr_saved._alpha_sq;
         M = attr_saved.M;
@@ -1490,31 +1365,7 @@ void OCSTracker::State::KalmanFilterNew::unfreeze() {
                 easy read and understanding
              */
 
-            // y = z - Hx
-            this->y.noalias() = new_box - this->H * this->x;
-
-            Eigen::MatrixXf PHT;
-            PHT.noalias() = this->P * this->H.transpose();
-            // S = HPH' + R
-            this->S.noalias() = this->H * PHT + this->R;
-
-            this->SI = (this->S).inverse();
-            // K = PH'SI
-            this->K.noalias() = PHT * this->SI;
-
-            this->x.noalias() = this->x + this->K * this->y;
-
-            /*This is more numerically stable and works for non-optimal K vs the
-             * equation P = (I-KH)P usually seen in the literature.*/
-            Eigen::MatrixXf I_KH;
-            I_KH.noalias() = this->I - this->K * this->H;
-            Eigen::MatrixXf P_INT;
-            P_INT.noalias() = (I_KH * this->P);
-            this->P.noalias() = (P_INT * I_KH.transpose()) + ((this->K * this->R) * (this->K).transpose());
-            // save the measurement and posterior state
-            this->z = new_box;
-            this->x_post = this->x;
-            this->P_post = this->P;
+            correct(new_box);
             if(i != (time_gap - 1)) predict();
         }
     } /* if attr_saved is null, do nothing */
@@ -1864,111 +1715,34 @@ int lapjv_internal(const uint_t n, cost_t* cost[], int_t* x, int_t* y) {
     delete[] free_rows;
     return ret;
 }
-float execLapjv(
-    const std::vector<std::vector<float>>& cost, std::vector<int>& rowsol, std::vector<int>& colsol, bool extend_cost, float cost_limit, bool return_cost) {
-    std::vector<std::vector<float>> cost_c;
-    cost_c.assign(cost.begin(), cost.end());
-    std::vector<std::vector<float>> cost_c_extended;
-    int n_rows = cost.size();
-    int n_cols = cost[0].size();
-    rowsol.resize(n_rows);
-    colsol.resize(n_cols);
-    int n = 0;
-    if(n_rows == n_cols) {
-        n = n_rows;
-    } else {
-        if(!extend_cost) {
-            throw std::runtime_error("The `extend_cost` variable should set True");
-        }
-    }
+std::pair<std::vector<int>, std::vector<int>> execLapjv(const Eigen::MatrixXf& scores) {
+    const int rows = scores.rows();
+    const int cols = scores.cols();
+    const int n = rows + cols;
+    // LAPJV minimizes a square cost matrix. Each unmatched pair costs two dummy edges.
+    constexpr float UNMATCHED_COST = 0.01f;
+    Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> cost(n, n);
+    cost.topLeftCorner(rows, cols) = -scores;
+    cost.topRightCorner(rows, rows).setConstant(UNMATCHED_COST / 2);
+    cost.bottomLeftCorner(cols, cols).setConstant(UNMATCHED_COST / 2);
+    cost.bottomRightCorner(cols, rows).setZero();
 
-    if(extend_cost || cost_limit < std::numeric_limits<float>::max()) {
-        n = n_rows + n_cols;
-        cost_c_extended.resize(n);
-        for(size_t i = 0; i < cost_c_extended.size(); i++) cost_c_extended[i].resize(n);
-
-        if(cost_limit < std::numeric_limits<float>::max()) {
-            for(size_t i = 0; i < cost_c_extended.size(); i++) {
-                for(size_t j = 0; j < cost_c_extended[i].size(); j++) {
-                    cost_c_extended[i][j] = cost_limit / 2.0f;
-                }
-            }
-        } else {
-            float cost_max = -1;
-            for(size_t i = 0; i < cost_c.size(); i++) {
-                for(size_t j = 0; j < cost_c[i].size(); j++) {
-                    if(cost_c[i][j] > cost_max) cost_max = cost_c[i][j];
-                }
-            }
-            for(size_t i = 0; i < cost_c_extended.size(); i++) {
-                for(size_t j = 0; j < cost_c_extended[i].size(); j++) {
-                    cost_c_extended[i][j] = cost_max + 1;
-                }
-            }
-        }
-
-        for(size_t i = n_rows; i < cost_c_extended.size(); i++) {
-            for(size_t j = n_cols; j < cost_c_extended[i].size(); j++) {
-                cost_c_extended[i][j] = 0;
-            }
-        }
-        for(int i = 0; i < n_rows; i++) {
-            for(int j = 0; j < n_cols; j++) {
-                cost_c_extended[i][j] = cost_c[i][j];
-            }
-        }
-
-        cost_c.clear();
-        cost_c.assign(cost_c_extended.begin(), cost_c_extended.end());
-    }
-
-    float** cost_ptr;
-    cost_ptr = new float*[n];
-    for(int i = 0; i < n; i++) cost_ptr[i] = new float[n];
-    for(int i = 0; i < n; i++) {
-        for(int j = 0; j < n; j++) {
-            cost_ptr[i][j] = cost_c[i][j];
-        }
-    }
-    int* x_c = new int[n];
-    int* y_c = new int[n];
-    int ret = lapjv_internal(n, cost_ptr, x_c, y_c);
-    if(ret != 0) {
+    std::vector<float*> rowPointers(n);
+    for(int i = 0; i < n; ++i) rowPointers[i] = cost.row(i).data();
+    std::vector<int> rowsol(n), colsol(n);
+    if(lapjv_internal(n, rowPointers.data(), rowsol.data(), colsol.data()) != 0) {
         throw std::runtime_error("The result of lapjv_internal() is invalid.");
     }
-    float opt = 0.0;
-    if(n != n_rows) {
-        for(int i = 0; i < n; i++) {
-            if(x_c[i] >= n_cols) x_c[i] = -1;
-            if(y_c[i] >= n_rows) y_c[i] = -1;
-        }
-        for(int i = 0; i < n_rows; i++) {
-            rowsol[i] = x_c[i];
-        }
-        for(int i = 0; i < n_cols; i++) {
-            colsol[i] = y_c[i];
-        }
 
-        if(return_cost) {
-            for(size_t i = 0; i < rowsol.size(); i++) {
-                if(rowsol[i] != -1) {
-                    opt += cost_ptr[i][rowsol[i]];
-                }
-            }
-        }
-    } else if(return_cost) {
-        for(size_t i = 0; i < rowsol.size(); i++) {
-            opt += cost_ptr[i][rowsol[i]];
-        }
+    rowsol.resize(rows);
+    colsol.resize(cols);
+    for(auto& col : rowsol) {
+        if(col >= cols) col = -1;
     }
-
-    for(int i = 0; i < n; i++) {
-        delete[] cost_ptr[i];
+    for(auto& row : colsol) {
+        if(row >= rows) row = -1;
     }
-    delete[] cost_ptr;
-    delete[] x_c;
-    delete[] y_c;
-    return opt;
+    return {std::move(rowsol), std::move(colsol)};
 }
 
 OCSTracker::OCSTracker(const ObjectTrackerProperties& properties)

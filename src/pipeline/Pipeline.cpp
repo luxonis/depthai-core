@@ -858,15 +858,11 @@ void PipelineImpl::remove(const std::shared_ptr<Node>& toRemove) {
     DAI_CHECK_V(toRemove->parent.lock() != nullptr, "Cannot remove a node that is not a part of any pipeline");
     DAI_CHECK_V(toRemove->parent.lock() == shared_from_this(), "Cannot remove a node that is not a part of this pipeline");
 
-    // First remove the node from the pipeline directly
-    auto it = std::remove(nodes.begin(), nodes.end(), toRemove);
-    nodes.erase(it, nodes.end());
-
-    // Then also remove it from all connections & subnodes
+    // Keep the source in the traversal until its outgoing links have been removed.
     for(auto& node : nodes) {
-        // The function below handles removing all the connections and removes the node if the node is not directly attached to a pipline
         node->remove(toRemove);
     }
+    nodes.erase(std::remove(nodes.begin(), nodes.end(), toRemove), nodes.end());
 }
 
 bool PipelineImpl::isSamePipeline(const Node::Output& out, const Node::Input& in) {

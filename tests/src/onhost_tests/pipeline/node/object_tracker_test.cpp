@@ -2,10 +2,60 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Serialization.hpp"
+
+TEST_CASE("ObjectTracker releases redundant detection frames and preserves early ones", "[object-tracker]") {
+    dai::Pipeline pipeline(false);
+    auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setRunOnHost(true);
+    auto frames = tracker->inputTrackerFrame.createInputQueue();
+    auto detectionFrames = tracker->inputDetectionFrame.createInputQueue();
+    auto detections = tracker->inputDetections.createInputQueue();
+    auto output = tracker->out.createOutputQueue();
+    auto passed = tracker->passthroughDetectionFrame.createOutputQueue();
+    pipeline.start();
+
+    const auto makeFrame = [](int64_t seq) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setSize(128, 64);
+        frame->setSequenceNum(seq);
+        frame->transformation = dai::ImgTransformation(128, 64);
+        return frame;
+    };
+    const auto firstSeq = GENERATE(0, 1);
+    auto redundant = makeFrame(firstSeq);
+    if(firstSeq == 0) redundant->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(1)));
+    std::weak_ptr<dai::ImgFrame> held = redundant;
+    detectionFrames->send(redundant);
+    redundant.reset();
+    // A caller can queue a frame with no sequence metadata for the next missing transform.
+    const auto future = makeFrame(GENERATE(0, 3));
+    detectionFrames->send(future);
+
+    for(int64_t seq = 1; seq <= 3; ++seq) {
+        auto frame = makeFrame(seq);
+        auto input = std::make_shared<dai::ImgDetections>();
+        input->setBufferMetadataFrom(frame);
+        if(seq != 3) input->transformation = frame->transformation;
+        detections->send(input);
+        frames->send(frame);
+        bool timedOut = false;
+        const auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->getSequenceNum() == seq);
+        REQUIRE(held.expired());
+        if(seq != 3) REQUIRE_FALSE(passed->has());
+    }
+    bool timedOut = false;
+    REQUIRE(passed->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut) == future);
+    pipeline.stop();
+}
 
 TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
     const bool spatial = GENERATE(false, true);
@@ -99,6 +149,56 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
             REQUIRE(tracklet.roi.height == Catch::Approx(0.2f));
             if(frameIndex == 3) REQUIRE(tracklet.status == dai::Tracklet::TrackingStatus::LOST);
             REQUIRE(tracklet.spatialCoordinates.z == (spatial ? 2000.0f : 0.0f));
+        }
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("ObjectTracker keeps IDs when the number of detections changes", "[object-tracker]") {
+    using Status = dai::Tracklet::TrackingStatus;
+    dai::Pipeline pipeline(false);
+    const auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setRunOnHost(true);
+    tracker->setTrackletBirthThreshold(2);
+    tracker->setSpatialAssociation(true);
+    const auto frames = tracker->inputTrackerFrame.createInputQueue();
+    const auto detections = tracker->inputDetections.createInputQueue();
+    const auto output = tracker->out.createOutputQueue();
+    pipeline.start();
+
+    // Miss the first object, then reacquire it together with a new object.
+    // Association must handle both fewer and more detections than tracks.
+    const std::array<std::vector<int>, 5> order{{{0, 1}, {1, 0}, {1}, {2, 0, 1}, {1, 2, 0}}};
+    for(size_t i = 0; i < order.size(); ++i) {
+        CAPTURE(i);
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setSize(320, 128);
+        frame->transformation = dai::ImgTransformation(320, 128);
+        frame->setSequenceNum(i + 1);
+        frame->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(40 * (i + 1))));
+        auto input = std::make_shared<dai::SpatialImgDetections>();
+        input->setBufferMetadataFrom(frame);
+        input->transformation = frame->transformation;
+        for(int id : order[i]) {
+            const dai::RotatedRect box(dai::Rect(10 + 96 * id + 2 * i, 16, 48, 48, false));
+            input->detections.emplace_back(box, dai::Point3f(10 * i, 0, 1000 + 500 * id), 0.9f, 7);
+        }
+        detections->send(input);
+        frames->send(frame);
+        bool timedOut = false;
+        const auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->tracklets.size() == (i < 3 ? 2 : 3));
+        for(size_t id = 0; id < result->tracklets.size(); ++id) {
+            CAPTURE(id);
+            const auto& track = result->tracklets.at(id);
+            REQUIRE(track.id == static_cast<int>(id));
+            REQUIRE(track.spatialCoordinates.z == 1000 + 500 * id);
+            const bool lost = i == 2 && id == 0;
+            const bool created = i == 0 || (i == 3 && id == 2);
+            REQUIRE(track.status == (created ? Status::NEW : lost ? Status::LOST : Status::TRACKED));
+            if(!lost) REQUIRE(track.roi.x == Catch::Approx((10 + 96 * id + 2 * i) / 320.f));
         }
     }
     pipeline.stop();

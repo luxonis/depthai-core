@@ -953,7 +953,8 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Legacy compute methods preserve backend
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Unsupported backend and zero CPU thread count are handled explicitly", "[PointCloud][Backend]") {
-    REQUIRE_THROWS_AS(pc->setBackend(dai::Backend::HW), std::invalid_argument);
+    const auto unsupported = GENERATE(dai::Backend::HW, dai::Backend::CV);
+    REQUIRE_THROWS_AS(pc->setBackend(unsupported), std::invalid_argument);
     REQUIRE(pc->getBackend() == dai::Backend::CPU);
     pc->setNumThreads(0);
     REQUIRE(pc->getNumThreads() == 1);

@@ -65,7 +65,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @param sensorType Sensor type to use
      */
     std::shared_ptr<Camera> setSensorType(CameraSensorType sensorType) {
-        getProperties().sensorType = sensorType;
+        properties.sensorType = sensorType;
         return std::dynamic_pointer_cast<Camera>(shared_from_this());
     }
 
@@ -74,7 +74,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * @return Sensor type
      */
     inline CameraSensorType getSensorType() {
-        return getProperties().sensorType;
+        return properties.sensorType;
     }
 
     /**
@@ -131,9 +131,19 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
     Input mockIsp{*this, {"mockIsp", DEFAULT_GROUP, true, 8, {{{DatatypeEnum::ImgFrame, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
     /**
-     * Outputs ImgFrame message that carries RAW10-packed (MIPI CSI-2 format) frame data.
+     * Sensor samples before ISP processing, at the selected sensor mode's resolution.
+     * RVC2 sends PACK10 and RVC4 sends RAW10. Both use MIPI CSI-2 packing.
+     * ImgFrame::getFrame() does not unpack them. Use getData() and the row
+     * stride as shown in the camera_raw example.
      *
-     * Captured directly from the camera sensor, and the source for the 'isp' output.
+     * On supported RVC2NG linear modes, getFrame() returns RAW16 directly,
+     * with one little-endian word per sample. Sensor precision can be lower
+     * than 16 bits. RAW can run alone or alongside processed outputs on
+     * RVC2NG. Only the processed outputs follow image orientation.
+     *
+     * On RVC2NG, connecting RAW enables automatic sizing for each unset pool limit.
+     * Explicit counts and byte limits apply whether set through the setters or the
+     * public properties, including three frames or 10 MiB.
      */
     Output raw{*this, {"raw", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -145,6 +155,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
 
     /**
      * Set number of frames in raw pool (will be automatically reduced if the maximum pool memory size is exceeded)
+     * RVC2NG defaults to four buffers. At least three must fit, including two kept for capture.
      * @param num Number of frames
      * @return Shared pointer to the camera node
      */
@@ -206,14 +217,16 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
     std::shared_ptr<Camera> setOutputsMaxSizePool(int size);
 
     /**
-     * Get number of frames in raw pool
-     * @return Number of frames
+     * Get the RAW pool frame count.
+     * @return The configured count. With no count set, returns CameraProperties::AUTO
+     * on RVC2NG when raw is connected, and 3 otherwise (including RVC2 and RVC4).
      */
     int getRawNumFramesPool() const;
 
     /**
-     * Get maximum size of raw pool
-     * @return Maximum size in bytes of raw pool
+     * Get the RAW pool size limit in bytes.
+     * @return The configured limit. With no byte limit set, returns CameraProperties::AUTO
+     * on RVC2NG when raw is connected, and 10 MiB otherwise (including RVC2 and RVC4).
      */
     int getMaxSizePoolRaw() const;
 
