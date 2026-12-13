@@ -168,9 +168,13 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
 }
 
 TEST_CASE("YOLO keeps the highest scoring independent boxes across layouts", "[detection-parser-runtime]") {
+    dai::Pipeline pipeline(TEST_ON_DEVICE);
+    if(TEST_ON_DEVICE && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        SKIP("RVC2 firmware uses its own YOLO parser without NHWC and scaled FP16 support");
+    }
+
     // At IoU 0.5 the first box suppresses the second, even across labels. The
     // suppressed box must not suppress the third. The fourth is disjoint.
-    dai::Pipeline pipeline(TEST_ON_DEVICE);
     auto parser = pipeline.create<dai::node::DetectionParser>();
     parser->setRunOnHost(!TEST_ON_DEVICE);
     parser->setNNFamily(DetectionNetworkType::YOLO);
