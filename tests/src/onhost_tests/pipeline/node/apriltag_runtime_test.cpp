@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <memory>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "buffer_test_utils.hpp"
+#include "depthai/device/Device.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/AprilTags.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -214,6 +216,11 @@ TEST_CASE("Device AprilTag accepts NV16 camera output", "[.][nv16]") {
 
 TEST_CASE("AprilTagConfig survives a device round trip", "[.][config]") {
     dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+        // Device CI supplies the firmware under test. The embedded RVC4 package still sends empty config metadata.
+        const auto* firmware = std::getenv("DEPTHAI_DEVICE_RVC4_FWP");
+        if(firmware == nullptr || *firmware == '\0') SKIP("AprilTagConfig return requires updated RVC4 firmware via DEPTHAI_DEVICE_RVC4_FWP");
+    }
     auto gate = pipeline.create<dai::node::Gate>();
     gate->setRunOnHost(false);
     gate->initialConfig->open = true;

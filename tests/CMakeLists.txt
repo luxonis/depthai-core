@@ -954,11 +954,12 @@ if(DEPTHAI_HAS_APRIL_TAG)
     dai_set_test_labels(apriltag_runtime_test onhost ci)
     dai_add_tagged_test(apriltag_device_test apriltag_runtime_test device)
     dai_set_test_labels(apriltag_device_test ondevice rvc4 ci smoke)
-    # Older firmware lacks NV16 and cannot serialize AprilTagConfig on the return path.
+    # The embedded RVC4 firmware lacks NV16 support.
     dai_add_tagged_test(apriltag_nv16_test apriltag_runtime_test nv16)
     dai_set_test_labels(apriltag_nv16_test ondevice ci)
     dai_add_tagged_test(apriltag_config_device_test apriltag_runtime_test config)
-    dai_set_test_labels(apriltag_config_device_test ondevice)
+    dai_set_test_labels(apriltag_config_device_test ondevice rvc4 ci smoke)
+    set_tests_properties(apriltag_config_device_test PROPERTIES SKIP_RETURN_CODE 4)
 endif()
 
 # Synthetic DetectionParser runtime tests do not require model downloads.
