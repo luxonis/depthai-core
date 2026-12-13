@@ -429,7 +429,7 @@ struct DetectionDepth {
 
     template <typename Accept = std::nullptr_t>
     float sample(const dai::RotatedRect& rect, int stride, int instance, Accept accept = nullptr) {
-        constexpr bool IS_BOX = std::is_same_v<Accept, std::nullptr_t>;
+        static constexpr bool IS_BOX = std::is_same_v<Accept, std::nullptr_t>;
         const auto bounds = clampRectCorners(rect.getOuterRect(), sampler.width, sampler.height);
         auto validate = [&](int x, int y) {
             if constexpr(!IS_BOX) {
