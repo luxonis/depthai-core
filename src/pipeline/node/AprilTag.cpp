@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include <limits>
 #include <stdexcept>
 
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -181,6 +182,25 @@ void setDetectorProperties(apriltag_detector_t* td, const dai::AprilTagPropertie
     td->nthreads = properties.numThreads;
 }
 
+static uint8_t* firstPlaneData(ImgFrame& frame) {
+    const auto frameWidth = frame.getWidth();
+    const auto frameHeight = frame.getHeight();
+    const auto maxDimension = static_cast<unsigned int>(std::numeric_limits<int32_t>::max());
+    if(!frame.data || frameWidth == 0 || frameHeight == 0 || frameWidth > maxDimension || frameHeight > maxDimension) {
+        throw std::runtime_error("AprilTag node: invalid first-plane dimensions or missing buffer");
+    }
+    const std::size_t frameStride = frame.getStride();
+    if(frameStride < frameWidth || frameStride > maxDimension / frameHeight) {
+        throw std::runtime_error("AprilTag node: invalid first-plane stride or size");
+    }
+    const auto pixels = frame.getData();
+    const std::size_t offset = frame.fb.p1Offset;
+    if(pixels.data() == nullptr || offset > pixels.size() || frameHeight > (pixels.size() - offset) / frameStride) {  // AprilTag reads height*stride
+        throw std::runtime_error("AprilTag node: first plane exceeds frame buffer");
+    }
+    return pixels.data() + offset;
+}
+
 void AprilTag::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -252,11 +272,16 @@ void AprilTag::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        if(frameType == ImgFrame::Type::GRAY8 || frameType == ImgFrame::Type::NV12) {
+        bool useFirstPlane = frameType == ImgFrame::Type::GRAY8 || frameType == ImgFrame::Type::NV12;
+    #ifndef DEPTHAI_HAVE_OPENCV_SUPPORT
+        // NV16 has the same Y plane as NV12. Keep the existing color conversion when OpenCV is available.
+        useFirstPlane = useFirstPlane || frameType == ImgFrame::Type::NV16;
+    #endif
+        if(useFirstPlane) {
+            imgbuf = firstPlaneData(*inFrame);
             width = static_cast<int32_t>(inFrame->getWidth());
             height = static_cast<int32_t>(inFrame->getHeight());
             stride = static_cast<int32_t>(inFrame->getStride());
-            imgbuf = inFrame->data->getData().data() + inFrame->fb.p1Offset;
         } else {
     #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             cvimgPtr = std::make_unique<cv::Mat>();
@@ -266,7 +291,7 @@ void AprilTag::run() {
             stride = cvimgPtr->cols;
             imgbuf = cvimgPtr->data;
     #else
-            throw std::runtime_error("AprilTag node: Unsupported frame type without opencv support, only GRAY8 and NV12 supported");
+            throw std::runtime_error("AprilTag node: without OpenCV, input must be GRAY8, NV12 or NV16");
     #endif
         }
 
