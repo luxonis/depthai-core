@@ -1,4 +1,5 @@
 #include <argparse/argparse.hpp>
+#include <atomic>
 #include <csignal>
 #include <iostream>
 #include <memory>
@@ -6,6 +7,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "yolov6.hpp"
 
 constexpr float NEURAL_FPS = 8.0f;
 constexpr float STEREO_DEFAULT_FPS = 20.0f;
@@ -16,46 +18,11 @@ void signalHandler(int) {
     quitEvent = true;
 }
 
-// Custom host node for spatial visualization
-class SpatialVisualizer : public dai::NodeCRTP<dai::node::HostNode, SpatialVisualizer> {
+class SpatialVisualizer {
    public:
-    Input& depthInput = inputs["depth"];
-    Input& detectionsInput = inputs["detections"];
-    Input& rgbInput = inputs["rgb"];
-
-    std::vector<std::string> labelMap;
-
-    std::shared_ptr<SpatialVisualizer> build(Output& depth, Output& detections, Output& rgb) {
-        depth.link(depthInput);
-        detections.link(detectionsInput);
-        rgb.link(rgbInput);
-        sendProcessingToPipeline(true);
-        return std::static_pointer_cast<SpatialVisualizer>(this->shared_from_this());
-    }
-
-    std::shared_ptr<dai::Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {
-        if(quitEvent) {
-            stopPipeline();
-            return nullptr;
-        }
-
-        auto depthFrame = in->get<dai::ImgFrame>("depth");
-        auto detections = in->get<dai::SpatialImgDetections>("detections");
-        auto rgbFrame = in->get<dai::ImgFrame>("rgb");
-
-        cv::Mat rgbCv = rgbFrame->getCvFrame();
-        cv::Mat depthFrameColor = processDepthFrame(*depthFrame);
-        displayResults(rgbCv, depthFrameColor, detections->detections);
-
-        return nullptr;
-    }
-
-   private:
-    cv::Mat processDepthFrame(const dai::ImgFrame& depthFrameImg) {
-        return dai::utility::colorizeDepthFrame(depthFrameImg, 500.0f, 12000.0f, cv::COLORMAP_HOT, true).getCvFrame();
-    }
-
-    void displayResults(cv::Mat& rgbFrame, cv::Mat& depthFrameColor, const std::vector<dai::SpatialImgDetection>& detections) {
+    void displayResults(dai::ImgFrame& rgb, const dai::ImgFrame& depth, const std::vector<dai::SpatialImgDetection>& detections) {
+        cv::Mat rgbFrame = rgb.getCvFrame();
+        cv::Mat depthFrameColor = dai::utility::colorizeDepthFrame(depth, 500.0f, 12000.0f, cv::COLORMAP_HOT, true).getCvFrame();
         int height = rgbFrame.rows;
         int width = rgbFrame.cols;
 
@@ -66,12 +33,9 @@ class SpatialVisualizer : public dai::NodeCRTP<dai::node::HostNode, SpatialVisua
 
         cv::imshow("depth", depthFrameColor);
         cv::imshow("rgb", rgbFrame);
-
-        if(cv::waitKey(1) == 'q') {
-            stopPipeline();
-        }
     }
 
+   private:
     void drawBoundingBoxes(cv::Mat& depthFrameColor, const dai::SpatialImgDetection& detection) {
         auto roi = detection.boundingBoxMapping.roi;
         roi = roi.denormalize(depthFrameColor.cols, depthFrameColor.rows);
@@ -90,13 +54,7 @@ class SpatialVisualizer : public dai::NodeCRTP<dai::node::HostNode, SpatialVisua
         int y1 = static_cast<int>(detection.ymin * frameHeight);
         int y2 = static_cast<int>(detection.ymax * frameHeight);
 
-        std::string label;
-        try {
-            label = labelMap[detection.label];
-        } catch(...) {
-            label = std::to_string(detection.label);
-        }
-
+        const auto label = detection.labelName.empty() ? std::to_string(detection.label) : detection.labelName;
         cv::Scalar color(255, 255, 255);
         cv::putText(frame, label, cv::Point(x1 + 10, y1 + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, color);
         cv::putText(frame, std::to_string(detection.confidence * 100), cv::Point(x1 + 10, y1 + 35), cv::FONT_HERSHEY_TRIPLEX, 0.5, color);
@@ -191,7 +149,6 @@ int main(int argc, char** argv) {
 
         // Create spatial detection network using the unified build method with DepthSource variant
         auto spatialDetectionNetwork = pipeline.create<dai::node::SpatialDetectionNetwork>();
-        auto visualizer = pipeline.create<SpatialVisualizer>();
 
         // Configure spatial detection network
         spatialDetectionNetwork->input.setBlocking(false);
@@ -199,25 +156,45 @@ int main(int argc, char** argv) {
         spatialDetectionNetwork->setDepthLowerThreshold(100);
         spatialDetectionNetwork->setDepthUpperThreshold(5000);
 
-        // Set up model and build with DepthSource variant
-        dai::NNModelDescription modelDesc;
         // For better results on OAK4, use a segmentation model like "luxonis/yolov8-instance-segmentation-large:coco-640x480"
         // for depth estimation over the objects mask instead of the full bounding box.
-        modelDesc.model = "yolov6-nano";
-        spatialDetectionNetwork->build(camRgb, depthSource, modelDesc);
+        const auto platform = pipeline.getDefaultDevice()->getPlatform();
+        spatialDetectionNetwork->build(camRgb, depthSource, yolov6Nano(platform));
+        if(platform == dai::Platform::RVC2NG) {
+            // Keep the latest RGB and depth inputs when inference falls behind the cameras.
+            spatialDetectionNetwork->input.setMaxSize(1);
+            spatialDetectionNetwork->inputDepth.setMaxSize(1);
+        }
 
-        // Set label map
-        visualizer->labelMap = spatialDetectionNetwork->getClasses().value();
         spatialDetectionNetwork->spatialLocationCalculator->initialConfig->setSegmentationPassthrough(false);
 
-        // Linking
-        visualizer->build(spatialDetectionNetwork->passthroughDepth, spatialDetectionNetwork->out, spatialDetectionNetwork->passthrough);
-
+        // RGB and detections share a sequence number. The calculator emits one depth
+        // passthrough per result, with the stereo camera's own sequence number.
+        auto rgbQueue = spatialDetectionNetwork->passthrough.createOutputQueue(4, true);
+        auto depthQueue = spatialDetectionNetwork->passthroughDepth.createOutputQueue(4, true);
+        auto detectionsQueue = spatialDetectionNetwork->out.createOutputQueue(4, true);
+        SpatialVisualizer visualizer;
         std::cout << "Pipeline starting with depth source: " << depthSourceArg << '\n';
-
-        // Start pipeline
-        pipeline.run();
-
+        pipeline.start();
+        while(pipeline.isRunning() && !quitEvent) {
+            auto detections = detectionsQueue->get<dai::SpatialImgDetections>();
+            auto rgb = rgbQueue->get<dai::ImgFrame>();
+            auto depth = depthQueue->get<dai::ImgFrame>();
+            while(rgb && detections && rgb->getSequenceNum() != detections->getSequenceNum()) {
+                if(rgb->getSequenceNum() < detections->getSequenceNum()) {
+                    rgb = rgbQueue->get<dai::ImgFrame>();
+                } else {
+                    detections = detectionsQueue->get<dai::SpatialImgDetections>();
+                    depth = depthQueue->get<dai::ImgFrame>();
+                }
+            }
+            if(!detections || !rgb || !depth) break;
+            visualizer.displayResults(*rgb, *depth, detections->detections);
+            if(cv::waitKey(1) == 'q') break;
+        }
+        pipeline.stop();
+    } catch(const dai::MessageQueue::QueueException&) {
+        return EXIT_SUCCESS;
     } catch(const std::exception& e) {
         std::cerr << "Error: " << e.what() << '\n';
         return EXIT_FAILURE;

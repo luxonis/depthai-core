@@ -61,11 +61,6 @@ const QuasiModel& deviceModel(dai::Pipeline& pipeline) {
     throw std::logic_error("unreachable");
 }
 
-std::vector<NodeType> nodesFor(dai::Platform platform) {
-    if(platform == dai::Platform::RVC2NG) return {NodeType::NEURAL_NETWORK, NodeType::DETECTION_NETWORK};
-    return {ALL_NODES.begin(), ALL_NODES.end()};
-}
-
 dai::ImgFrameCapability buildWithFps(dai::Pipeline& pipeline,
                                      const std::shared_ptr<dai::node::Camera>& camera,
                                      NodeType node,
@@ -149,7 +144,7 @@ TEST_CASE("Camera fps build: resize mode is the argument, else the archive resiz
         {"archive LETTERBOX, argument CROP", archiveLetterbox, dai::ImgResizeMode::CROP, dai::ImgResizeMode::CROP},
     }};
 
-    for(auto node : nodesFor(model.platform)) {
+    for(auto node : ALL_NODES) {
         for(const auto& row : rows) {
             INFO(nodeName(node) << ": " << row.label);
             const auto request = buildWithFps(pipeline, camera, node, row.archive, std::nullopt, row.argument);
@@ -187,7 +182,7 @@ TEST_CASE("Camera capability build: resize mode is the capability value and the 
         {"archive LETTERBOX, capability STRETCH", archiveLetterbox, stretchCapability, dai::ImgResizeMode::STRETCH},
     }};
 
-    for(auto node : nodesFor(model.platform)) {
+    for(auto node : ALL_NODES) {
         for(const auto& row : rows) {
             INFO(nodeName(node) << ": " << row.label);
             const auto request = buildWithCapability(pipeline, camera, node, row.archive, row.capability);
@@ -208,7 +203,7 @@ TEST_CASE("Camera fps build: fps comes from the argument, undistortion is set on
     const auto archive = quasiArchive(model, std::nullopt);
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    for(auto node : nodesFor(model.platform)) {
+    for(auto node : ALL_NODES) {
         INFO(nodeName(node));
         const std::optional<bool> expectedUndistortion = node == NodeType::SPATIAL_DETECTION_NETWORK ? std::optional<bool>(true) : std::nullopt;
 
@@ -238,7 +233,7 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
     const auto archive = quasiArchive(model, std::nullopt);
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    for(auto node : nodesFor(model.platform)) {
+    for(auto node : ALL_NODES) {
         for(const std::optional<bool> undistortion : {std::optional<bool>(), std::optional<bool>(false), std::optional<bool>(true)}) {
             INFO(nodeName(node) << ": capability enableUndistortion " << (undistortion.has_value() ? (*undistortion ? "true" : "false") : "not set"));
             dai::ImgFrameCapability capability;
@@ -306,7 +301,7 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
         const auto supported = archive.getSupportedPlatforms();
         const auto expected = "model supports [" + (supported.empty() ? std::string() : dai::platform2string(supported.front())) + "], device is "
                               + device->getPlatformAsString();
-        for(auto node : nodesFor(device->getPlatform())) {
+        for(auto node : ALL_NODES) {
             INFO(nodeName(node) << ": " << file);
             REQUIRE_THROWS_WITH(buildWithFps(pipeline, camera, node, archive, std::nullopt, std::nullopt), ContainsSubstring(expected));
             REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, node, archive, dai::ImgFrameCapability()), ContainsSubstring(expected));
@@ -314,16 +309,25 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
     }
 }
 
-TEST_CASE("Unsupported spatial stereo builds leave the camera unchanged") {
+TEST_CASE("SpatialDetectionNetwork aligns stereo depth to the inference frame on RVC2NG") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2NG) SKIP("RVC2NG only");
     auto camera = pipeline.create<dai::node::Camera>()->build();
-    const auto requests = camera->properties.outputRequests.size();
     const auto archive = quasiArchive(deviceModel(pipeline), std::nullopt);
-    constexpr auto SPATIAL = NodeType::SPATIAL_DETECTION_NETWORK;
-    const auto error = ContainsSubstring("SpatialDetectionNetwork with StereoDepth is not supported on RVC2NG");
-    REQUIRE_THROWS_WITH(buildWithFps(pipeline, camera, SPATIAL, archive, std::nullopt, std::nullopt), error);
-    REQUIRE(camera->properties.outputRequests.size() == requests);
-    REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, SPATIAL, archive, dai::ImgFrameCapability()), error);
-    REQUIRE(camera->properties.outputRequests.size() == requests);
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    auto spatial = pipeline.create<dai::node::SpatialDetectionNetwork>();
+    SECTION("FPS and resize mode") {
+        spatial->build(camera, stereo, archive, 15.0f, dai::ImgResizeMode::LETTERBOX);
+    }
+    SECTION("Frame capability") {
+        spatial->build(camera, stereo, archive, dai::ImgFrameCapability{});
+    }
+
+    const auto targets = spatial->passthrough.getConnections();
+    REQUIRE(targets.size() == 1);
+    CHECK(targets.front().in == &stereo->inputAlignTo);
+    const auto depths = stereo->depth.getConnections();
+    REQUIRE(depths.size() == 1);
+    CHECK(depths.front().in == &spatial->inputDepth);
+    CHECK_FALSE(spatial->spatialLocationCalculator->runOnHost());
 }
