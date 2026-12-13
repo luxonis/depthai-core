@@ -233,15 +233,7 @@ void decodeV3AB(const dai::NNData& nnData,
                     const float obj = sigmoid(outputData.get(ch0 + 4, row, col));
                     if(obj < confidenceThr) continue;
 
-                    int bestC = 0;
-                    float clsLogit = 0.0f;
-                    for(int c = 0; c < numClasses; ++c) {
-                        const float candidateLogit = outputData.get(ch0 + 5 + c, row, col);
-                        if(candidateLogit > clsLogit) {
-                            clsLogit = candidateLogit;
-                            bestC = c;
-                        }
-                    }
+                    const auto [bestC, clsLogit] = outputData.bestClass(ch0 + 5, numClasses, row, col);
                     const float conf = obj * sigmoid(clsLogit);
                     if(conf < confidenceThr) continue;
 
