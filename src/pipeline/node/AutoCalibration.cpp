@@ -585,6 +585,7 @@ void AutoCalibration::runContinuousMode() {
 void AutoCalibration::runOnStartMode() {
     auto startTime = std::chrono::steady_clock::now();
     const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
+    if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Nothing reads the loaded images after the one run; frees them
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
     recordAggregateCycle(elapsed.count());

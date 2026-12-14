@@ -8,6 +8,9 @@
     #include <opencv2/opencv.hpp>
 #endif
 #include <fmt/ranges.h>
+#ifdef __GLIBC__
+    #include <malloc.h>
+#endif
 
 #include <ThreadControl.hpp>
 #include <algorithm>
@@ -1619,6 +1622,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         }
         markerObservations.clear();
         lastMarkerCoverage.reset();
+#ifdef __GLIBC__
+        malloc_trim(0);  // The library's worker threads leave ~130 MB of freed images in their glibc arenas, held until exit
+#endif
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         syncInput.tryGetAll<dai::MessageGroup>();  // Drop frames queued before the reset; a device AutoCalibration cannot reach this queue
 #endif

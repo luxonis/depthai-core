@@ -8,8 +8,17 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <variant>
 
 using namespace std::chrono_literals;
+
+namespace dai::node {
+struct AutoCalibrationTestAccess {
+    static std::shared_ptr<MessageQueue> commands(AutoCalibration& node) {
+        return node.dynamicCalibrationCommandQueue.createOutputQueue(64, false);
+    }
+};
+}  // namespace dai::node
 
 namespace {
 constexpr std::pair<std::uint32_t, std::uint32_t> kAutoCalibrationRequiredResolution{1280u, 800u};
@@ -119,4 +128,31 @@ TEST_CASE("AutoCalibration: Do not crash") {
 
         REQUIRE_FALSE(sawUnsupportedResolutionWarning);
     }
+}
+
+TEST_CASE("AutoCalibration: ON_START releases its validation data after the run") {
+    auto device = std::make_shared<dai::Device>();
+    if(!hasResolution(device, dai::CameraBoardSocket::CAM_B, kAutoCalibrationRequiredResolution)
+       || !hasResolution(device, dai::CameraBoardSocket::CAM_C, kAutoCalibrationRequiredResolution)) {
+        SKIP("Skipping AutoCalibration test: CAM_B/C does not advertise 1280x800 required by AutoCalibration.");
+    }
+
+    std::shared_ptr<dai::node::AutoCalibration> autoCalibration;
+    auto pipeline = makePipeline(device, autoCalibration);
+    autoCalibration->initialConfig = std::make_shared<dai::AutoCalibrationConfig>(dai::AutoCalibrationConfig::ON_START, 10, 0.9f, 0.7f, 2, 10, 2, false);
+    auto commands = dai::node::AutoCalibrationTestAccess::commands(*autoCalibration);
+    auto output = autoCalibration->output.createOutputQueue();
+
+    pipeline.start();
+    bool timedOut = false;
+    auto result = output->get<dai::AutoCalibrationResult>(180s, timedOut);
+    std::this_thread::sleep_for(2s);  // The release follows the result
+    pipeline.stop();
+    pipeline.wait();
+
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(result != nullptr);
+    const auto sent = commands->tryGetAll<dai::DynamicCalibrationControl>();
+    REQUIRE_FALSE(sent.empty());
+    REQUIRE(std::holds_alternative<dai::DynamicCalibrationControl::Commands::ResetData>(sent.back()->command));
 }
