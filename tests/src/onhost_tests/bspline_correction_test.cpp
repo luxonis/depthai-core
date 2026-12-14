@@ -13,6 +13,12 @@ using namespace dai::utility;
 namespace {
 constexpr std::array<double, 4> NATIVE_K = {{800., 805., 640., 400.}};
 
+/** correctBspline with the pinhole intrinsic matrix of k = {fx, fy, cx, cy} */
+std::array<double, 2> correct(const dai::BsplineCorrection& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
+    const std::array<std::array<float, 3>, 3> matrix{{{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};
+    return correctBspline(c, matrix, p);
+}
+
 dai::BsplineCorrection correctionOf(double (*field)(double u, double v, int axis)) {
     dai::BsplineCorrection c;
     c.nx = 12;
@@ -49,7 +55,7 @@ TEST_CASE("A B-spline correction reproduces a linear displacement field exactly 
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {1280, 600}}) {
         CAPTURE(p[0], p[1]);
         const auto u = normalized(NATIVE_K, p);
-        const auto raw = correctBspline(c, NATIVE_K, p);
+        const auto raw = correct(c, NATIVE_K, p);
         CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * linearField(u[0], u[1], 0)).margin(1e-9));
         CHECK(raw[1] == Catch::Approx(p[1] + NATIVE_K[1] * linearField(u[0], u[1], 1)).margin(1e-9));
     }
@@ -61,19 +67,22 @@ TEST_CASE("Outside its grid a B-spline correction keeps the value at the nearest
     for(const double past : {100.0, 10000.0}) {
         CAPTURE(past);
         const std::array<double, 2> p = {{1280 + past, 802.5 + past}};
-        const auto raw = correctBspline(c, NATIVE_K, p);
+        const auto raw = correct(c, NATIVE_K, p);
         CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * linearField(0.8, 0.5, 0)).margin(1e-9));
         CHECK(raw[1] == Catch::Approx(p[1] + NATIVE_K[1] * linearField(0.8, 0.5, 1)).margin(1e-9));
     }
-    const auto low = correctBspline(c, NATIVE_K, {{-5000, -5000}});
+    const auto low = correct(c, NATIVE_K, {{-5000, -5000}});
     CHECK(low[0] == Catch::Approx(-5000 + NATIVE_K[0] * linearField(-0.8, -0.5, 0)).margin(1e-9));
 }
 
 TEST_CASE("A zero B-spline correction leaves the OpenCV pixel unchanged") {
     const auto c = correctionOf([](double, double, int) { return 0.0; });
-    const auto raw = correctBspline(c, NATIVE_K, {{123.5, 456.25}});
+    const auto raw = correct(c, NATIVE_K, {{123.5, 456.25}});
     CHECK(raw[0] == 123.5);
     CHECK(raw[1] == 456.25);
+    const auto huge = correct(c, NATIVE_K, {{1e307, 1e307}});  // Overflows in K^-1: passed through, not NaN
+    CHECK(huge[0] == Catch::Approx(1e307));
+    CHECK(huge[1] == Catch::Approx(1e307));
 }
 
 TEST_CASE("One B-spline correction serves a scaled and cropped image through its intrinsics") {
@@ -81,8 +90,8 @@ TEST_CASE("One B-spline correction serves a scaled and cropped image through its
     // 1280x800 downscaled by 2, then cropped at (40, 20)
     const std::array<double, 4> scaledK = {{NATIVE_K[0] / 2, NATIVE_K[1] / 2, NATIVE_K[2] / 2 - 40, NATIVE_K[3] / 2 - 20}};
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {300, 600}}) {
-        const auto native = correctBspline(c, NATIVE_K, p);
-        const auto scaled = correctBspline(c, scaledK, {{p[0] / 2 - 40, p[1] / 2 - 20}});
+        const auto native = correct(c, NATIVE_K, p);
+        const auto scaled = correct(c, scaledK, {{p[0] / 2 - 40, p[1] / 2 - 20}});
         CHECK(scaled[0] == Catch::Approx(native[0] / 2 - 40).margin(1e-9));
         CHECK(scaled[1] == Catch::Approx(native[1] / 2 - 20).margin(1e-9));
     }
@@ -93,7 +102,7 @@ TEST_CASE("Batched correction takes the intrinsic matrix and validates the corre
     const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
     const auto raw = correctPointsBspline({{{640, 400}}, {{100, 50}}}, matrix, c);
     REQUIRE(raw.size() == 2);
-    CHECK(raw[1][0] == Catch::Approx(correctBspline(c, NATIVE_K, {{100, 50}})[0]));
+    CHECK(raw[1][0] == Catch::Approx(correct(c, NATIVE_K, {{100, 50}})[0]));
     c.controlPoints.pop_back();
     CHECK_THROWS_AS(correctPointsBspline({{{640, 400}}}, matrix, c), std::invalid_argument);
     c = correctionOf(smoothField);
@@ -156,9 +165,8 @@ TEST_CASE("Random B-spline corrections match a reference sum over all control po
         for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.controlPoints.push_back(uniform(-0.05, 0.05));
         validateBspline(c);
         const std::array<double, 4> k{
+            // Integers: exact in the float intrinsic matrix
             {std::round(uniform(100, 3000)), std::round(uniform(100, 3000)), std::round(uniform(-500, 2500)), std::round(uniform(-500, 2500))}};
-        const std::array<std::array<float, 3>, 3> pinhole{
-            {{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};  // Integer k: exact in float
         const auto pixelAt = [&](double u, double v) { return std::array<double, 2>{{k[0] * u + k[2], k[1] * v + k[3]}}; };
         std::vector<std::array<double, 2>> pixels;
         for(int i = 0; i < 20; ++i) pixels.push_back(pixelAt(uniform(x0 - 1, c.gridBounds[2] + 1), uniform(y0 - 1, c.gridBounds[3] + 1)));
@@ -168,17 +176,14 @@ TEST_CASE("Random B-spline corrections match a reference sum over all control po
         for(const auto& p : pixels) {
             CAPTURE(trial, c.nx, c.ny, p[0], p[1]);
             const auto expected = referenceCorrection(c, k, p);
-            const auto actual = correctBspline(c, k, p);
+            const auto actual = correct(c, k, p);
             CHECK(actual[0] == Catch::Approx(expected[0]).margin(1e-9));
             CHECK(actual[1] == Catch::Approx(expected[1]).margin(1e-9));
-            const auto viaMatrix = correctBspline(c, pinhole, p);
-            CHECK(viaMatrix[0] == Catch::Approx(expected[0]).margin(1e-6));
-            CHECK(viaMatrix[1] == Catch::Approx(expected[1]).margin(1e-6));
         }
     }
 }
 
-TEST_CASE("A constant B-spline correction is the same shift everywhere, and a NaN pixel is rejected") {
+TEST_CASE("A constant B-spline correction is the same shift everywhere") {
     dai::BsplineCorrection c;
     c.nx = 5;
     c.ny = 4;
@@ -188,14 +193,13 @@ TEST_CASE("A constant B-spline correction is the same shift everywhere, and a Na
         c.controlPoints.push_back(-0.02);
     }
     for(const std::array<double, 2> p : {std::array<double, 2>{0, 0}, {640, 400}, {1e9, -1e9}, {240, 0}}) {
-        const auto raw = correctBspline(c, NATIVE_K, p);
+        const auto raw = correct(c, NATIVE_K, p);
         CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * 0.01).margin(1e-6));
         CHECK(raw[1] == Catch::Approx(p[1] - NATIVE_K[1] * 0.02).margin(1e-6));
     }
-    CHECK_THROWS_AS(correctBspline(c, NATIVE_K, {{std::nan(""), 0}}), std::invalid_argument);
 }
 
-TEST_CASE("The intrinsic matrix overload applies skew and passes nonfinite pixels through") {
+TEST_CASE("The intrinsic matrix applies skew, and a nonfinite pixel or one on the vanishing line passes through") {
     const auto c = correctionOf([](double, double, int axis) { return axis == 0 ? 0.0 : 0.01; });
     const std::array<std::array<float, 3>, 3> skewed = {{{800, 100, 640}, {0, 800, 400}, {0, 0, 1}}};
     const auto raw = correctBspline(c, skewed, {{640, 400}});
@@ -205,6 +209,10 @@ TEST_CASE("The intrinsic matrix overload applies skew and passes nonfinite pixel
     CHECK(std::isinf(invalid[0][0]));
     CHECK(invalid[0][1] == 400);
     CHECK(std::isnan(invalid[1][0]));
+    const std::array<std::array<float, 3>, 3> perspective = {{{1, 0, 0}, {0, 1, 0}, {1, 0, 1}}};  // K^-1 sends x = 1 to infinity
+    const auto onVanishingLine = correctBspline(c, perspective, {{1, 0.25}});
+    CHECK(onVanishingLine[0] == 1);
+    CHECK(onVanishingLine[1] == 0.25);
 }
 
 TEST_CASE("One B-spline correction serves an image warped by a homography through its intrinsic matrix") {
@@ -238,7 +246,7 @@ TEST_CASE("A point on the bound of a valid grid with a huge span stays finite") 
     c.gridBounds = {0, 0, 1e307, 1e307};
     c.controlPoints.assign(2 * 128 * 128, 0.0);
     validateBspline(c);
-    const auto raw = correctBspline(c, std::array<double, 4>{{1, 1, 0, 0}}, {{1e307, 1e307}});
+    const auto raw = correct(c, {{1, 1, 0, 0}}, {{1e307, 1e307}});
     CHECK(raw[0] == 1e307);
     CHECK(raw[1] == 1e307);
 }
@@ -260,8 +268,41 @@ TEST_CASE("A B-spline correction matches golden values from scipy.interpolate.BS
     };
     for(const auto& [u, d] : golden) {
         CAPTURE(u[0], u[1]);
-        const auto raw = correctBspline(c, std::array<double, 4>{{1, 1, 0, 0}}, u);
+        const auto raw = correct(c, {{1, 1, 0, 0}}, u);
         CHECK(raw[0] - u[0] == Catch::Approx(d[0]).margin(1e-12));
         CHECK(raw[1] - u[1] == Catch::Approx(d[1]).margin(1e-12));
+    }
+}
+
+TEST_CASE("A random B-spline correction is continuous across every knot, up to the largest grid") {
+    const auto seed = std::random_device{}();
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const auto uniform = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
+    for(int trial = 0; trial < 50; ++trial) {
+        dai::BsplineCorrection c;
+        c.nx = std::uniform_int_distribution<int>(4, 128)(rng);
+        c.ny = std::uniform_int_distribution<int>(4, 128)(rng);
+        c.gridBounds = {-1, -0.7, 1.2, 0.6};
+        for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.controlPoints.push_back(uniform(-0.05, 0.05));
+        validateBspline(c);
+        // Identity intrinsics: the pixel is the grid coordinate. A wrong span at a knot shows as a jump.
+        const auto jump = [&](const std::array<double, 2>& before, const std::array<double, 2>& after) {
+            const auto a = correct(c, {{1, 1, 0, 0}}, before);
+            const auto b = correct(c, {{1, 1, 0, 0}}, after);
+            return std::max(std::abs(a[0] - b[0]), std::abs(a[1] - b[1]));
+        };
+        for(int i = 1; i <= c.nx - 2; ++i) {
+            const double u = c.gridBounds[0] + (i - 1) * (c.gridBounds[2] - c.gridBounds[0]) / (c.nx - 3);
+            const double v = uniform(c.gridBounds[1], c.gridBounds[3]);
+            CAPTURE(trial, c.nx, c.ny, i);
+            CHECK(jump({{std::nextafter(u, -2.0), v}}, {{std::nextafter(u, 2.0), v}}) < 1e-12);
+        }
+        for(int j = 1; j <= c.ny - 2; ++j) {
+            const double v = c.gridBounds[1] + (j - 1) * (c.gridBounds[3] - c.gridBounds[1]) / (c.ny - 3);
+            const double u = uniform(c.gridBounds[0], c.gridBounds[2]);
+            CAPTURE(trial, c.nx, c.ny, j);
+            CHECK(jump({{u, std::nextafter(v, -2.0)}}, {{u, std::nextafter(v, 2.0)}}) < 1e-12);
+        }
     }
 }
