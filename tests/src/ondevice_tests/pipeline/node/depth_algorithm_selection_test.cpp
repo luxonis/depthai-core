@@ -216,6 +216,12 @@ TEST_CASE("Depth::selectBackend falls back to NAS when no NeuralDepth model meet
     REQUIRE(std::holds_alternative<std::monostate>(sel.config));
 }
 
+TEST_CASE("Depth::selectBackend skips NAS above the default NAS model FPS limit", "[Depth]") {
+    REQUIRE(select(std::make_pair(1280u, 800u), 61.f).algorithm != Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+    REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(std::make_pair(1280u, 800u), 61.f, kAllRvc4Backends, {}, true),
+                        Catch::Matchers::ContainsSubstring("no available algorithm"));
+}
+
 TEST_CASE("Depth::selectBackend picks GPUStereo via resolution-fit fallback when target FPS is not met", "[Depth]") {
     SECTION("oversized resolution falls back to highest-FPS profile that fits") {
         // 1920x1440 exceeds every non-GPU backend cap; GPUStereo 2592x1944 @5 FPS is the resolution-fit fallback.
@@ -320,6 +326,7 @@ TEST_CASE("Depth::nasCameraSize enlarges to the model size and aligns width to 1
     REQUIRE(Access::nasCameraSize({1280, 800}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1280, 800});
     REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 400});
     REQUIRE(Access::nasCameraSize({1000, 563}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 578});
+    REQUIRE(Access::nasCameraSize({640, 401}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 402});
 }
 
 TEST_CASE("Depth::nasCameraSize matches a brute-force reference for random sizes", "[Depth]") {
@@ -333,11 +340,8 @@ TEST_CASE("Depth::nasCameraSize matches a brute-force reference for random sizes
     const uint64_t h0 = std::max<uint64_t>(height, modelHeight);
     uint64_t expectedWidth = w0;
     while(expectedWidth % 128 != 0) ++expectedWidth;
-    uint64_t expectedHeight = h0;
-    if(expectedWidth != w0) {
-        expectedHeight = 2;
-        while(expectedHeight * w0 < h0 * expectedWidth) expectedHeight += 2;
-    }
+    uint64_t expectedHeight = 2;
+    while(expectedHeight * w0 < h0 * expectedWidth) expectedHeight += 2;
     REQUIRE(Access::nasCameraSize({width, height}, model) == std::pair<uint32_t, uint32_t>{expectedWidth, expectedHeight});
 }
 

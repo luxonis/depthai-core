@@ -277,7 +277,7 @@ class Depth : public DeviceNodeGroup {
     static Selection selectBackend(Platform platform,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
-                                   const std::vector<Algorithm>& supportedAlgorithms,
+                                   std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool requireFpsAndResolutionMatch = false);
 

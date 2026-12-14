@@ -670,7 +670,7 @@ bool Depth::exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height) {
 Depth::Selection Depth::selectBackend(Platform platform,
                                       std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                       float targetFps,
-                                      const std::vector<Algorithm>& supportedAlgorithms,
+                                      std::vector<Algorithm> supportedAlgorithms,
                                       const std::vector<DeviceModelZoo>& modelFilter,
                                       bool requireFpsAndResolutionMatch) {
     if(supportsAlgorithm(supportedAlgorithms, Algorithm::TOF) && (platform != Platform::RVC4 || !supportsAlgorithm(supportedAlgorithms, Algorithm::STEREO))) {
@@ -682,6 +682,10 @@ Depth::Selection Depth::selectBackend(Platform platform,
 
     targetFps = targetFpsWithDefault(targetFps);
     const float requiredFps = targetFps * SELECTION_FPS_SAFETY_MARGIN;
+    if(targetFps > *nasModelMaxFps(DEFAULT_NAS_NEURAL_MODEL)) {  // NAS would reject this FPS in buildInternal; the margin must not pick it
+        supportedAlgorithms.erase(std::remove(supportedAlgorithms.begin(), supportedAlgorithms.end(), Algorithm::NEURAL_ASSISTED_STEREO),
+                                  supportedAlgorithms.end());
+    }
 
     if(const auto picked = findBackendProfile(
            [&](const BackendProfile& profile) { return profileMatches(profile, supportedAlgorithms, modelFilter, requiredFps, resolution); })) {
@@ -808,10 +812,10 @@ std::pair<uint32_t, uint32_t> Depth::nasCameraSize(std::pair<uint32_t, uint32_t>
     uint32_t height = std::max(requested.second, static_cast<uint32_t>(modelHeight));
     if(width % NAS_STEREO_WIDTH_ALIGNMENT != 0) {
         const uint32_t alignedWidth = (width + NAS_STEREO_WIDTH_ALIGNMENT - 1) / NAS_STEREO_WIDTH_ALIGNMENT * NAS_STEREO_WIDTH_ALIGNMENT;
-        height = (static_cast<uint32_t>((static_cast<uint64_t>(height) * alignedWidth + width - 1) / width) + 1) / 2 * 2;
+        height = static_cast<uint32_t>((static_cast<uint64_t>(height) * alignedWidth + width - 1) / width);
         width = alignedWidth;
     }
-    return {width, height};
+    return {width, (height + 1) / 2 * 2};  // the device rejects odd frame sizes at pipeline start
 }
 
 Depth::StereoWiring Depth::ensureStereoOutputs(Pipeline& pipeline,
@@ -1002,12 +1006,13 @@ void Depth::buildInternal() {
                             maxW,
                             maxH);
                 if(*size != requested) {
-                    pimpl->logger->warn("Depth: NAS camera size raised from {}x{} to {}x{} (at least the model input size, width a multiple of {}).",
-                                        requested.first,
-                                        requested.second,
-                                        size->first,
-                                        size->second,
-                                        NAS_STEREO_WIDTH_ALIGNMENT);
+                    pimpl->logger->warn(
+                        "Depth: NAS camera size raised from {}x{} to {}x{} (at least the model input size, width a multiple of {}, even height).",
+                        requested.first,
+                        requested.second,
+                        size->first,
+                        size->second,
+                        NAS_STEREO_WIDTH_ALIGNMENT);
                 }
             }
             nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);
