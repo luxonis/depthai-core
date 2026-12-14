@@ -965,28 +965,28 @@ TEST_CASE("DynamicCalibration: refuses to flash B-spline corrections and keeps r
     const float flashedFx = fxOf(device->readCalibration());
     p.start();
 
-    // Nothing is written: before this check, the host flashCalibration refuses the corrections too
-    dai::BsplineCorrection correction;
-    correction.nx = correction.ny = 4;
-    correction.gridBounds = {-1, -1, 1, 1};
-    correction.controlPoints.assign(32, 0.0);
+    // Commands run in order once the node is up: wait until a runtime-only apply lands before the refused one
     auto eeprom = original.getEepromData();
-    eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = originalFx + 1.0f;
-    dai::CalibrationHandler rejected(eeprom);
-    rejected.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
-    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(rejected, true));
-    std::this_thread::sleep_for(1s);
-    CHECK(fxOf(device->getCalibration()) == originalFx);
-    REQUIRE(p.isRunning());
-
-    // Commands run in order: once this lands, the rejected command was handled without stopping the node
     eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = originalFx + 2.0f;
     commandInput->send(dai::DynamicCalibrationControl::applyCalibration(dai::CalibrationHandler(eeprom), false));
     const auto deadline = std::chrono::steady_clock::now() + 10s;
     while(fxOf(device->getCalibration()) != Catch::Approx(originalFx + 2.0f) && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(100ms);
     }
+    REQUIRE(fxOf(device->getCalibration()) == Catch::Approx(originalFx + 2.0f));
+
+    // Nothing is written: before this check, the host flashCalibration refuses the corrections too
+    dai::BsplineCorrection correction;
+    correction.nx = correction.ny = 4;
+    correction.gridBounds = {-1, -1, 1, 1};
+    correction.controlPoints.assign(32, 0.0);
+    eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = originalFx + 1.0f;
+    dai::CalibrationHandler rejected(eeprom);
+    rejected.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(rejected, true));
+    std::this_thread::sleep_for(1s);
     CHECK(fxOf(device->getCalibration()) == Catch::Approx(originalFx + 2.0f));
+    REQUIRE(p.isRunning());
     CHECK(fxOf(device->readCalibration()) == flashedFx);
 
     device->setCalibration(original);
