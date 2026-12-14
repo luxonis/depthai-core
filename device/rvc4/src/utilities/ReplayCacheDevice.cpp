@@ -378,7 +378,7 @@ std::tuple<bool, std::string, std::uint64_t> acquireSource(Entry& entry) {
     }
     const auto result = std::make_tuple(true, blobPath(entry.key).string(), entry.sizeBytes);
     const auto previous = entry;
-    if(entry.armed == 0) entry.persistent = true;
+    // replayCacheMarkPersistent is the only way a row becomes persistent. A hit must not pin an idle upload.
     ++entry.armed;
     ++entry.prepared;
     entry.lastUseMs = nowMs();

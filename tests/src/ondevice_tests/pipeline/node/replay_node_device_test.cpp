@@ -707,11 +707,10 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 
-TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
+TEST_CASE("VA28 a non-persistent device source drops its decoded entry", "[replay][device]") {
     DeviceReplay fx;
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
     const auto devicePath = makeDeviceSource(fx, dir);
-    std::string hash;
     {
         auto& pipeline = fx.begin();
         auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
@@ -722,8 +721,7 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
         fx.stop();
         const auto info = getReplayCacheInfo(*fx.device);
         CHECK(countKind(info, CacheKind::SOURCE) == 0);
-        CHECK(countKind(info, CacheKind::DECODED) == 1);
-        hash = info.entries[0].sourceHash;
+        CHECK(countKind(info, CacheKind::DECODED) == 0);
         fx.recordings.reset();
         fx.pipeline.reset();
     }
@@ -733,12 +731,13 @@ TEST_CASE("VA28 a device source reuses one decoded entry", "[replay][device]") {
     setPersistentUpload(*play.node, false);
     setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
     pipeline.start();
+    CHECK(takeFrames(play.out, 3).size() == 3);
     fx.stop();
     const auto info = getReplayCacheInfo(*fx.device);
-    CHECK(countKind(info, CacheKind::DECODED) == 1);
+    CHECK(countKind(info, CacheKind::DECODED) == 0);
     CHECK(countKind(info, CacheKind::SOURCE) == 0);
-    CHECK(info.entries[0].sourceHash == hash);
-    CHECK(replayLogCount(fx, "Replay decode") == decodes);
+    // Fewer than 10 frames: the device logs one Replay decode line per frame.
+    CHECK(replayLogCount(fx, "Replay decode") == decodes + 3);
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 

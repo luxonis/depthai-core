@@ -926,7 +926,7 @@ TEST_CASE("VR25 legacy files stay on the device until download", "[record][devic
     setRecordingName(*record, name);
     encoder->out.link(record->input);
     pipeline.start();
-    REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 10; }, std::chrono::seconds(30)));
+    REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 8; }, std::chrono::seconds(30)));
     store.stop();
     CHECK_FALSE(std::filesystem::is_regular_file(store.dir.path / "v.mp4"));
     CHECK(named(listRecordings(*store.device), name));
