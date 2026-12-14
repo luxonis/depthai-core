@@ -13,6 +13,7 @@
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "pipeline/PipelineBuilder.hpp"
+#include "utility/BsplineUtils.hpp"
 
 #include <chrono>
 #include <memory>
@@ -190,6 +191,14 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
     P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
     return rectification;
+}
+
+static void correctMesh(const dai::BsplineCorrection& correction, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+    for(auto& p : mesh) {
+        const auto raw = dai::utility::correctBspline(correction, intrinsicMatrix, {{p.x, p.y}});
+        p.x = static_cast<float>(raw[0]);
+        p.y = static_cast<float>(raw[1]);
+    }
 }
 
 template <typename T>
@@ -1482,6 +1491,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     std::cout << "Loading calibration data from socket leftSocket " << (int)leftSocket << " and rightSocket " << (int)rightSocket << std::endl;
 
     auto pipeline = getParentPipeline();
+    const bool splineRectification = pipeline.isBsplineCorrectionEnabled();
 
     bool isCalib = false;
     CalibrationHandler calib;
@@ -1523,6 +1533,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         outFrameHeight = tmp;
     }
 
+    if(splineRectification && enableRectification && (!isCalib || isVertical || properties.mesh.meshSize)) {
+        throw std::runtime_error("B-spline correction in StereoDepth needs a calibration, horizontal stereo and no custom mesh");
+    }
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
@@ -1720,6 +1733,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+
+            if(splineRectification) {
+                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), leftSocket), M1, leftMesh);
+                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), rightSocket), M2, rightMesh);
+            }
 
             for(auto& p : leftMesh) {
                 leftRawGridX.push_back(p.x);
