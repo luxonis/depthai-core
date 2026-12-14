@@ -308,8 +308,7 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
             if(hasCameraInfo) {
                 std::vector<CameraFeatures> camFeatures = jCamInfo["camera_features"];
                 std::string imu = jCamInfo["imu"];
-                // Older recordings store a missing IMU as ""
-                device.overrideCameraFeatures(camFeatures, imu.empty() ? "NONE" : imu);
+                device.overrideCameraFeatures(camFeatures, imu.empty() ? "NONE" : imu);  // older recordings store a missing IMU as ""
             }
         } catch(const std::runtime_error& e) {
             logger::warn("Recorded camera information is invalid: {}", e.what());
