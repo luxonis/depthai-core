@@ -243,6 +243,11 @@ And point CMake to your install directory:
 
 If library was installed to default search path like `/usr/local` on Linux, specifying `CMAKE_PREFIX_PATH` isn't necessary as CMake will find it automatically.
 
+A static install (`BUILD_SHARED_LIBS=OFF`) also needs the libraries it was built with, so add the vcpkg install directory of that build to the path as well:
+```
+-D'CMAKE_PREFIX_PATH=[path/to/install/dir];[path/to/build/dir]/vcpkg_installed/[triplet]'
+```
+
 
 ### Vcpkg integration
 For VCPKG integration, check out the example [here](https://github.com/luxonis/depthai_vcpkg_example).

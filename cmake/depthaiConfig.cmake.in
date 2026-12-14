@@ -39,6 +39,8 @@ if(NOT DEPTHAI_SHARED_LIBS)
     find_dependency(BZip2 REQUIRED)
     find_dependency(lz4 CONFIG REQUIRED)
     find_dependency(LibArchive REQUIRED)
+    find_dependency(ZLIB REQUIRED)
+    set_property(TARGET LibArchive::LibArchive APPEND PROPERTY INTERFACE_LINK_LIBRARIES ZLIB::ZLIB)  # FindLibArchive leaves out the zlib of a static libarchive; vcpkg's wrapper adds it only in the build
     find_dependency(liblzma CONFIG REQUIRED)
     find_dependency(httplib CONFIG REQUIRED)
     find_dependency(Eigen3 CONFIG REQUIRED)
