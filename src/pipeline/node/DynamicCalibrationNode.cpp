@@ -1344,6 +1344,27 @@ void DynamicCalibration::reportMarkersNotVisible() {
 DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     logger->trace("Initializing DynamicCalibration pipeline");
 
+    // Device reads come before the first frame: on PoE replay it can arrive only at the stop, which closes the device
+    {  // Perpendicular optical axis keeps the rectified frame stable
+        std::string productName;
+        std::string boardName;
+        try {
+            std::tie(productName, boardName) = getProductAndBoardName();
+        } catch(const std::exception& ex) {
+            if(!isRunning()) {
+                throw;
+            }
+            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
+        }
+        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
+                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
+                      productName,
+                      boardName);
+    }
+
+    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
+
     auto inSyncGroup = syncInput.get<dai::MessageGroup>();
     if(!inSyncGroup) {
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
@@ -1369,25 +1390,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
     }
 
-    {  // Perpendicular optical axis keeps the rectified frame stable. Read at start: pipeline stop closes the device under a running calibration
-        std::string productName;
-        std::string boardName;
-        try {
-            std::tie(productName, boardName) = getProductAndBoardName();
-        } catch(const std::exception& ex) {
-            if(!isRunning()) {
-                throw;
-            }
-            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
-        }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
-        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
-                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
-                      productName,
-                      boardName);
-    }
-
-    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
     auto eepromData = calibrationHandler.getEepromData();
 
     try {
