@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -652,6 +653,81 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
     ImgFrame empty;
     empty.setType(ImgFrame::Type::BGR888i);
     REQUIRE_THROWS_AS(empty.getFrame(), std::runtime_error);
+}
+TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgFrame][OpenCV]") {
+    using Type = dai::ImgFrame::Type;
+    auto to = [](const cv::Mat& m, int depth) {
+        cv::Mat out;
+        m.convertTo(out, depth);
+        return out;
+    };
+    auto cvt = [](const cv::Mat& m, int code) {
+        cv::Mat out;
+        cv::cvtColor(m, out, code);
+        return out;
+    };
+    auto semiPlanar = [&](const cv::Mat& bgr, bool vFirst) {
+        cv::Mat i420 = cvt(bgr, cv::COLOR_BGR2YUV_I420);
+        cv::Mat out = i420.clone();
+        const size_t ySize = bgr.total(), quarter = ySize / 4;
+        const uint8_t* u = i420.data + ySize;
+        const uint8_t* v = u + quarter;
+        for(size_t i = 0; i < quarter; ++i) {
+            out.data[ySize + 2 * i] = vFirst ? v[i] : u[i];
+            out.data[ySize + 2 * i + 1] = vFirst ? u[i] : v[i];
+        }
+        return out;
+    };
+    auto input = [](int cvType, cv::Size size, bool continuous) {
+        cv::Mat big(size.height + 3, size.width + 5, CV_MAKETYPE(CV_32F, CV_MAT_CN(cvType)));
+        cv::RNG(size.area() + cvType).fill(big, cv::RNG::UNIFORM, cv::Scalar::all(-20), cv::Scalar::all(300));  // out of range values exercise saturation
+        big.convertTo(big, cvType);
+        cv::Mat roi = big(cv::Rect(2, 1, size.width, size.height));
+        return continuous ? roi.clone() : roi;
+    };
+
+    struct Case {
+        Type type;
+        std::vector<int> inputTypes;
+        bool oddSizes;
+        std::function<cv::Mat(const cv::Mat&)> reference;
+    };
+    const std::vector<Case> cases = {
+        {Type::RGB888i, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_8U), cv::COLOR_BGR2RGB); }},
+        {Type::BGR888i, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return to(m, CV_8U); }},
+        {Type::RGB161616, {CV_8UC3, CV_16UC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_16U), cv::COLOR_BGR2RGB); }},
+        {Type::RGBF16F16F16i, {CV_8UC3, CV_16FC3}, true, [&](const cv::Mat& m) { return to(cvt(to(m, CV_32F), cv::COLOR_BGR2RGB), CV_16F); }},
+        {Type::BGRF16F16F16i, {CV_16FC3, CV_32FC3}, true, [&](const cv::Mat& m) { return to(m, CV_16F); }},
+        {Type::YUV420p, {CV_8UC3}, false, [&](const cv::Mat& m) { return cvt(m, cv::COLOR_BGR2YUV_I420); }},
+        {Type::NV12, {CV_8UC3}, false, [&](const cv::Mat& m) { return semiPlanar(m, false); }},
+        {Type::NV21, {CV_8UC3}, false, [&](const cv::Mat& m) { return semiPlanar(m, true); }},
+        {Type::GRAY8, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_8U), cv::COLOR_BGR2GRAY); }},
+        {Type::GRAY8, {CV_8UC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_8U); }},
+        {Type::RAW16, {CV_8UC3, CV_16UC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_16U), cv::COLOR_BGR2GRAY); }},
+        {Type::RAW16, {CV_16UC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_16U); }},
+        {Type::RAW32, {CV_32SC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_32S); }},
+        {Type::GRAYF16, {CV_16FC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_16F); }},
+    };
+    for(const auto& c : cases) {
+        for(int inputType : c.inputTypes) {
+            for(auto size : {cv::Size(18, 12), cv::Size(17, 15)}) {
+                if(size.width % 2 != 0 && !c.oddSizes) continue;
+                for(bool continuous : {true, false}) {
+                    CAPTURE(c.type, inputType, size.width, size.height, continuous);
+                    const cv::Mat src = input(inputType, size, continuous);
+                    const cv::Mat expected = c.reference(src).clone();
+                    dai::ImgFrame frame;
+                    frame.setCvFrame(src, c.type);
+                    REQUIRE(frame.getType() == c.type);
+                    REQUIRE(frame.getWidth() == static_cast<unsigned>(size.width));
+                    REQUIRE(frame.getHeight() == static_cast<unsigned>(size.height));
+                    REQUIRE(frame.getStride() == expected.cols * expected.elemSize());
+                    const auto data = frame.getData();
+                    REQUIRE(std::vector<uint8_t>(data.begin(), data.end()) == std::vector<uint8_t>(expected.datastart, expected.dataend));
+                }
+            }
+        }
+    }
 }
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;

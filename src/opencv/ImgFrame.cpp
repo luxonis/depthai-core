@@ -1,6 +1,5 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
-#include <cassert>
 #include <cmath>
 #include <opencv2/core/base.hpp>
 #include <opencv2/core/mat.hpp>
@@ -250,7 +249,6 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 }
 
 ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
-    cv::Mat output;
     setType(type);
     setSize(mat.cols, mat.rows);
     unsigned int size = mat.cols * mat.rows;
@@ -260,6 +258,14 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         cv::Mat converted;
         mat.convertTo(converted, depth);
         return converted;
+    };
+
+    auto writeData = [&](int rows, int cols, int cvType, auto&& write) {  // write into the new buffer directly instead of copying a temporary
+        std::vector<uint8_t> dataVec(static_cast<size_t>(rows) * cols * CV_ELEM_SIZE(cvType));
+        cv::Mat dst(rows, cols, cvType, dataVec.data());
+        write(dst);
+        CV_Assert(dst.data == dataVec.data());  // OpenCV reallocates dst on a size or type mismatch
+        setData(std::move(dataVec));
     };
 
     auto setPlanarDataVec =
@@ -275,13 +281,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            if(mat.type() != CV_8UC3) {
-                mat.convertTo(output, CV_8UC3);
-                cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            } else {
-                cv::cvtColor(mat, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            }
-            setFrame(output);
+            writeData(mat.rows, mat.cols, CV_8UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_8U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
         } break;
 
         case Type::BGR888i: {
@@ -294,18 +294,16 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB161616: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            mat.convertTo(output, CV_16UC3);
-            cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            setFrame(output);
+            writeData(
+                mat.rows, mat.cols, CV_16UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_16U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
         } break;
 
         case Type::RGBF16F16F16i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            mat.convertTo(output, CV_32F);  // opencv does not support color conversions from FP16 to RGB. Need to convert to FP32 first
-            cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            output.convertTo(output, CV_16FC3);
-            setFrame(output);
+            cv::Mat rgb;
+            cv::cvtColor(convertInputDepth(CV_32F), rgb, cv::ColorConversionCodes::COLOR_BGR2RGB);  // opencv has no FP16 color conversions
+            writeData(mat.rows, mat.cols, CV_16FC3, [&](cv::Mat& dst) { rgb.convertTo(dst, CV_16F); });
         } break;
 
         case Type::BGRF16F16F16i: {
@@ -369,8 +367,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = fb.p2Offset + size / 4;
-            cv::cvtColor(mat, output, cv::ColorConversionCodes::COLOR_BGR2YUV_I420);
-            setFrame(output);
+            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(mat, dst, cv::ColorConversionCodes::COLOR_BGR2YUV_I420); });
         } break;
 
         case Type::NV12:
@@ -381,24 +378,17 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.p2Offset = size;
             fb.p3Offset = size;
             auto code = type == Type::NV12 ? cv::COLOR_BGR2YUV_I420 : cv::COLOR_BGR2YUV_YV12;
-            cv::cvtColor(mat, output, code);
-            int chromaRows = mat.rows / 2;
-            int chromaCols = mat.cols / 2;
-            unsigned int ySize = mat.cols * mat.rows;
-            assert(ySize % 4 == 0);
-            unsigned int uvSize = ySize / 4;
-            assert(output.isContinuous());
-            assert(output.total() * output.elemSize() == mat.rows * mat.cols * 3UL / 2UL);
-            assert(ySize + 2 * uvSize == output.total());
-
-            std::vector<uint8_t> dataVec(ySize + 2 * uvSize);
-            std::memcpy(dataVec.data(), output.ptr(), ySize);
-            cv::Mat uvDest(chromaRows, chromaCols, CV_8UC2, dataVec.data() + ySize);
-            cv::Mat chromaPlane1(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize);           // if NV12: U plane, if NV21: V plane
-            cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize + uvSize);  // if NV12: V plane, if NV21: U plane
-            std::vector<cv::Mat> channels = {chromaPlane1, chromaPlane2};
-            cv::merge(channels, uvDest);
-            setData(std::move(dataVec));
+            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) {
+                cv::cvtColor(mat, dst, code);  // Y plane lands in place, the planar chroma below it is interleaved next
+                int chromaRows = mat.rows / 2;
+                int chromaCols = mat.cols / 2;
+                const cv::Mat planar = dst.rowRange(mat.rows, dst.rows).clone();
+                const size_t uvSize = planar.total() / 2;
+                cv::Mat uvDest(chromaRows, chromaCols, CV_8UC2, dst.ptr(mat.rows));
+                cv::Mat chromaPlane1(chromaRows, chromaCols, CV_8UC1, planar.data);           // if NV12: U plane, if NV21: V plane
+                cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, planar.data + uvSize);  // if NV12: V plane, if NV21: U plane
+                cv::merge(std::vector<cv::Mat>{chromaPlane1, chromaPlane2}, uvDest);
+            });
         } break;
 
         case Type::YUV422i: {
@@ -436,8 +426,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols;
             const cv::Mat input = convertInputDepth(CV_8U);
             if(input.channels() == 3) {
-                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
-                setFrame(output);
+                writeData(mat.rows, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
             } else {
                 setFrame(input);
             }
@@ -449,8 +438,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             const cv::Mat input = convertInputDepth(CV_16U);
             if(input.channels() == 3) {
-                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
-                setFrame(output);
+                writeData(mat.rows, mat.cols, CV_16UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
             } else {
                 setFrame(input);
             }
