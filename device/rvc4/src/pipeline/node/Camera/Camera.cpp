@@ -661,6 +661,8 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                 }
                 if(currentOutputs[i].fpsRegulator != nullptr) {
                     currentOutputs[i].fpsRegulator->inQueue.trySend(NV12frame);
+                } else if(currentOutputs[i].resizer != nullptr) {
+                    currentOutputs[i].resizer->inQ.trySend(NV12frame);
                 } else {
                     const auto& ispReq = properties.outputRequests[i];
                     trySendSyncedOutput(dynamicOutputs[std::to_string(i)], toCorrectFormat(ispReq, NV12frame));
@@ -1084,11 +1086,16 @@ void Camera::setupResizers(const SensorConfig& config) {
                     height,
                     maxWidth,
                     maxHeight);
-        if(!spec.ispOutput) {
-            if(resolutionWidth != width || resolutionHeight != height || (spec.enableUndistortion && *spec.enableUndistortion)) {
-                DAI_CHECK_V(width % 2 == 0 && height % 2 == 0, "We only support even numbers for resolution sizes. Got {}x{}.", width, height);
-                ImageManipConfig config;
-                config.setOutputSize(width, height, ImageManipConfig::ResizeMode::STRETCH);  // Explicit size: auto ImageManip sizing is capped at 4000x3000
+        const int flips = std::max(0, static_cast<int>(properties.imageOrientation));  // CameraImageOrientation bits: 1 mirror, 2 flip; AUTO is NORMAL
+        const bool resize =
+            !spec.ispOutput && (resolutionWidth != width || resolutionHeight != height || (spec.enableUndistortion && *spec.enableUndistortion));
+        if(resize || flips != 0) {
+            DAI_CHECK_V(width % 2 == 0 && height % 2 == 0, "We only support even numbers for resolution sizes. Got {}x{}.", width, height);
+            ImageManipConfig config;
+            if(flips & 1) config.addFlipHorizontal();  // The sensors read out unflipped, so ImageManip flips the image and its transformation
+            if(flips & 2) config.addFlipVertical();
+            config.setOutputSize(width, height, ImageManipConfig::ResizeMode::STRETCH);  // Explicit size: auto ImageManip sizing is capped at 4000x3000
+            if(!spec.ispOutput) {
                 if(resolutionWidth != width || resolutionHeight != height) {
                     switch(spec.resizeMode) {
                         using E = ImgResizeMode;
@@ -1108,8 +1115,8 @@ void Camera::setupResizers(const SensorConfig& config) {
                     }
                 }
                 config.setUndistort(spec.enableUndistortion && *spec.enableUndistortion);
-                cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
             }
+            cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
             if(cameraOutput.resizer == nullptr) {

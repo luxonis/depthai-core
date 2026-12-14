@@ -16,7 +16,7 @@ std::map<dai::CameraBoardSocket, dai::ImgTransformation> capture(const dai::Devi
     auto rebooted = [&] {
         const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
         return std::any_of(devices.begin(), devices.end(), [&](const auto& info) {
-            return info.deviceId == deviceInfo.deviceId && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER);
+            return info.deviceId == deviceInfo.deviceId && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER || info.state == X_LINK_GATE);
         });
     };
     while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -44,7 +44,6 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
     std::vector<dai::CameraBoardSocket> sockets;
     {
         dai::Device device;
-        if(device.getPlatform() != dai::Platform::RVC2) SKIP("setImageOrientation flips the sensor readout only on RVC2");
         deviceInfo = device.getDeviceInfo();
         deviceInfo.state = X_LINK_ANY_STATE;
         const auto eeprom = device.readCalibration().getEepromData();
