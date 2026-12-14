@@ -146,13 +146,13 @@ TEST_CASE("AutoCalibration: ON_START releases its validation data after the run"
     pipeline.start();
     bool timedOut = false;
     auto result = output->get<dai::AutoCalibrationResult>(180s, timedOut);
-    std::this_thread::sleep_for(2s);  // The release follows the result
+    std::this_thread::sleep_for(2s);                                          // The release follows the result
+    const auto sent = commands->tryGetAll<dai::DynamicCalibrationControl>();  // Stopping the pipeline closes the queue
     pipeline.stop();
     pipeline.wait();
 
     REQUIRE_FALSE(timedOut);
     REQUIRE(result != nullptr);
-    const auto sent = commands->tryGetAll<dai::DynamicCalibrationControl>();
     REQUIRE_FALSE(sent.empty());
     REQUIRE(std::holds_alternative<dai::DynamicCalibrationControl::Commands::ResetData>(sent.back()->command));
 }
