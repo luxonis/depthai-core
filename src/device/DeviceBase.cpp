@@ -877,7 +877,7 @@ void DeviceBase::closeImpl() {
     }
 
     bool waitForGate = true;
-    if(!isRvc2) {
+    if(!isRvc2 && gate) {
         // Check if the device is still alive and well, if yes, don't wait for gate, crash dump not relevant
         try {
             auto gateState = gate->getState();
@@ -1501,8 +1501,13 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             std::chrono::milliseconds reconnectTimeout(reconnectionTimeoutMs);
 
             pimpl->logger.warn("Closed connection\n");
-            // Reconnect
+            // Reconnect. prev.deviceInfo is what the app gave: DeviceInfo("<ip>") has no id and X_LINK_ANY_PLATFORM.
+            // Keep both of the lost device: closeImpl() tells RVC2 from gate devices by the platform, and the crash dump search uses the id.
+            const std::string lostDeviceId = deviceInfo.deviceId;
+            const XLinkPlatform_t lostPlatform = deviceInfo.platform;
             deviceInfo = prev.deviceInfo;
+            if(deviceInfo.deviceId.empty()) deviceInfo.deviceId = lostDeviceId;
+            if(deviceInfo.platform == X_LINK_ANY_PLATFORM) deviceInfo.platform = lostPlatform;
             watchdogRunning = true;
             timesyncRunning = true;
             loggingRunning = true;
