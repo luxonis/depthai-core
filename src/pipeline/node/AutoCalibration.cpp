@@ -321,6 +321,8 @@ std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Ca
     auto outputCameraRight = cameraRight->requestIspOutput();
     outputCameraLeft->link(left);
     outputCameraRight->link(right);
+    left.setMaxSize(1);  // Sync holds the queued frames of one camera while it waits for the other; a deeper queue drains that camera's ISP pool
+    right.setMaxSize(1);
     sync->out.link(gate->input);
     gate->output.link(dynamicCalibration->syncInput);
     if(device->getPlatform() == Platform::RVC2) {

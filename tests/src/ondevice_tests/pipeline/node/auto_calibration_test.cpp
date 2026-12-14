@@ -120,3 +120,35 @@ TEST_CASE("AutoCalibration: Do not crash") {
         REQUIRE_FALSE(sawUnsupportedResolutionWarning);
     }
 }
+
+TEST_CASE("AutoCalibration: an undrained blocking queue on one camera does not stall the other camera") {
+    auto device = std::make_shared<dai::Device>();
+    if(!hasResolution(device, dai::CameraBoardSocket::CAM_B, kAutoCalibrationRequiredResolution)
+       || !hasResolution(device, dai::CameraBoardSocket::CAM_C, kAutoCalibrationRequiredResolution)) {
+        SKIP("Skipping AutoCalibration test: CAM_B/C does not advertise 1280x800 required by AutoCalibration.");
+    }
+
+    dai::Pipeline pipeline(device);
+    pipeline.setAutoCalibrationMode(dai::Pipeline::AutoCalibrationMode::ON_START);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto blockedQueue = camLeft->requestOutput({640, 400})->createOutputQueue(4, true);  // Never drained
+    auto rightQueue = camRight->requestOutput({640, 400})->createOutputQueue(4, false);
+
+    pipeline.start();
+    const auto countRightFrames = [&](std::chrono::seconds duration) {
+        int frames = 0;
+        const auto end = std::chrono::steady_clock::now() + duration;
+        while(std::chrono::steady_clock::now() < end) {
+            bool timedOut = false;
+            if(rightQueue->get<dai::ImgFrame>(100ms, timedOut)) ++frames;
+        }
+        return frames;
+    };
+    countRightFrames(3s);  // Long enough for the blocked queue to fill
+    const int framesAfterStall = countRightFrames(2s);
+    pipeline.stop();
+    pipeline.wait();
+
+    REQUIRE(framesAfterStall > 10);
+}
