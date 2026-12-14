@@ -105,9 +105,8 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
     } else {
         output->data = AcceleratorMemory::create(dispatcher.getMinOutImgSize());
     }
-    // EVA writes each output row at a stride of 128 bytes; packRows removes the padding after the warp
-    constexpr uint32_t alignment = 128;
-    const uint32_t stride = (output->getWidth() + alignment - 1) / alignment * alignment;
+    constexpr uint32_t evaRowStrideAlignment = 128;
+    const uint32_t stride = (output->getWidth() + evaRowStrideAlignment - 1) / evaRowStrideAlignment * evaRowStrideAlignment;
     if(output->data->getMaxSize() < static_cast<size_t>(stride) * output->getHeight()) {
         throw std::runtime_error("Hardware remap: the output buffer is smaller than the padded image");
     }

@@ -109,7 +109,7 @@ void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputInd
 }
 
 void WarpDispatcher::SetWarpMeshFromMaps(
-    const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float phase, size_t inputIndex) {
+    const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float meshPointOffsetFromPixelCenter, size_t inputIndex) {
     if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1 || mapX.size() != mapY.size() || mapX.cols < 2 || mapX.rows < 2 || step == 0) {
         throw std::invalid_argument("Warp mesh requires two float maps of one size and a mesh step");
     }
@@ -117,8 +117,8 @@ void WarpDispatcher::SetWarpMeshFromMaps(
         int first;       // The map sample before the position, so that first + 1 is a sample too
         float fraction;  // From first to the position; outside 0..1 where the map is extrapolated
     };
-    const auto position = [phase](uint32_t point, int samples) {
-        const float at = static_cast<float>(point) - phase;
+    const auto position = [meshPointOffsetFromPixelCenter](uint32_t point, int samples) {
+        const float at = static_cast<float>(point) - meshPointOffsetFromPixelCenter;
         const int first = std::clamp(static_cast<int>(std::floor(at)), 0, samples - 2);
         return Position{first, at - static_cast<float>(first)};
     };
@@ -133,7 +133,7 @@ void WarpDispatcher::SetWarpMeshFromMaps(
             const auto sample = [&](const cv::Mat& map) {
                 const float top = (1 - col.fraction) * map.at<float>(row.first, col.first) + col.fraction * map.at<float>(row.first, col.first + 1);
                 const float bottom = (1 - col.fraction) * map.at<float>(row.first + 1, col.first) + col.fraction * map.at<float>(row.first + 1, col.first + 1);
-                return (1 - row.fraction) * top + row.fraction * bottom + phase;
+                return (1 - row.fraction) * top + row.fraction * bottom + meshPointOffsetFromPixelCenter;
             };
             gridX.push_back(sample(mapX));
             gridY.push_back(sample(mapY));

@@ -99,8 +99,8 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
             const double tz = -sy * cx * px + sx * py + cy * cx;
             const double z = tz != 0 ? tz : 1;
             const double x0 = tx / z, y0 = ty / z;
-            // A negative radial factor before any estimate: keep the distorted point
-            const auto undistorted = undistortNormalizedPoint(d, x0, y0, fx, fy).value_or(std::array<double, 2>{u, v});
+            const std::array<double, 2> distortedPoint{u, v};
+            const auto undistorted = undistortNormalizedPoint(d, x0, y0, fx, fy).value_or(distortedPoint);
             double x = undistorted[0], y = undistorted[1];
             const double rx = rotation[0][0] * x + rotation[0][1] * y + rotation[0][2];
             const double ry = rotation[1][0] * x + rotation[1][1] * y + rotation[1][2];
