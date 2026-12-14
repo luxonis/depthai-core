@@ -582,6 +582,8 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
 
     alignedImg->setBufferMetadataFrom(inputImg);
     alignedImg->setInstanceNum(inputImg->getInstanceNum());
+    alignedImg->cam = inputImg->cam;
+    alignedImg->category = inputImg->category;
 
     const auto [alignedWidth, alignedHeight] = alignOutputSize();
     setTightFrameLayout(*alignedImg, alignedWidth, alignedHeight, frameType);

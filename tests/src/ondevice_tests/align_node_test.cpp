@@ -507,6 +507,22 @@ constexpr size_t kPixels = kSourceWidth * kSourceHeight;
 // Every color pixel carries its depth divided by 25, so an aligned color pixel tells which depth pixel it followed.
 constexpr uint16_t kColorScale = 25;
 
+void setCameraMetadata(dai::ImgFrame& frame, int64_t sequenceNum) {
+    frame.cam.exposureTimeUs = static_cast<int32_t>(1000 + sequenceNum);
+    frame.cam.sensitivityIso = static_cast<int32_t>(200 + sequenceNum);
+    frame.cam.lensPosition = static_cast<int32_t>(100 + sequenceNum);
+    frame.setCategory(static_cast<unsigned int>(40 + sequenceNum));
+}
+
+void requireCameraMetadata(const dai::ImgFrame& expected, const dai::ImgFrame& actual) {
+    REQUIRE(expected.getExposureTime().count() > 0);
+    REQUIRE(expected.getCategory() != 0);
+    REQUIRE(actual.getExposureTime() == expected.getExposureTime());
+    REQUIRE(actual.getSensitivity() == expected.getSensitivity());
+    REQUIRE(actual.getLensPosition() == expected.getLensPosition());
+    REQUIRE(actual.getCategory() == expected.getCategory());
+}
+
 // A "depth" frame with two depth levels and holes, and GRAY8, NV12 and RGB888p frames registered to it.
 shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation& transform) {
     auto depth = createUniformDepthFrame(transform, kDepthMillimeters, 11);
@@ -528,9 +544,11 @@ shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation
         frame->setData(std::move(data));
         frame->setInstanceNum(static_cast<unsigned int>(700 + sequenceNum));
         setCommonMetadata(*frame, sequenceNum);
+        setCameraMetadata(*frame, sequenceNum);
         frame->setTransformation(transform);
         return frame;
     };
+    setCameraMetadata(*depth, 11);
     // The depth pattern is constant in every 2x2 block, so U repeats the luma of its block and V is its complement.
     vector<uint8_t> nv12(kPixels * 3 / 2);
     copy(gray.begin(), gray.end(), nv12.begin());
@@ -957,6 +975,7 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
             requireCommonMetadata(*input, *output);
             requireTransformEqual(expectedAlignedTransform(alignToTransform), output->transformation);
             REQUIRE(output->getInstanceNum() == input->getInstanceNum());
+            requireCameraMetadata(*input, *output);
             REQUIRE(output->getType() == input->getType());
             REQUIRE(output->getWidth() == kSourceWidth);
             REQUIRE(output->getHeight() == kSourceHeight);
@@ -1059,6 +1078,7 @@ TEST_CASE("Test Align gives the same MessageGroup output on the device and on th
         requireCommonMetadata(*hostFrame, *deviceFrame);
         requireTransformEqual(hostFrame->transformation, deviceFrame->transformation);
         REQUIRE(deviceFrame->getInstanceNum() == hostFrame->getInstanceNum());
+        requireCameraMetadata(*hostFrame, *deviceFrame);
         REQUIRE(deviceFrame->getType() == hostFrame->getType());
         REQUIRE(deviceFrame->getWidth() == hostFrame->getWidth());
         REQUIRE(deviceFrame->getHeight() == hostFrame->getHeight());
