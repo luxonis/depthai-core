@@ -580,6 +580,22 @@ struct RecordVideo::State {
         }
     }
 
+    // close() keeps messages already queued. Write them, or one camera can drop more than another at stop.
+    void drainInput() {
+        try {
+            while(auto frame = node.input.tryGet<Buffer>()) {
+                accept(frame);
+                HeldFrame held{frame, std::chrono::steady_clock::now(), frame->getData().size()};
+                if(recording)
+                    pending.push_back(std::move(held));
+                else
+                    idle(std::move(held));
+            }
+        } catch(const MessageQueue::QueueException&) {
+            // tryGet throws once the closed queue is empty.
+        }
+    }
+
     void flushPending() {
         while(recording && !pending.empty()) {
             auto frame = std::move(pending.front());
@@ -652,6 +668,7 @@ void RecordVideo::run() {
     if(!state) throw std::runtime_error("RecordVideo started before the pipeline build");
     try {
         state->loop();
+        state->drainInput();
         state->flushPending();
         state->end();
         state->store->finish(state->config.recordingName, state->stream);
