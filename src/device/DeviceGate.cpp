@@ -36,6 +36,7 @@ const std::string API_ROOT{"/api/v1"};
 const auto sessionsEndpoint = API_ROOT + "/sessions";
 const int DEFAULT_PORT{11492};
 const int gateTimeout = 2000;
+constexpr int RVC2NG_UPLOAD_ACK_TIMEOUT_MS = 10000;
 
 enum USBRequestID_t {
     RESPONSE_OK,
@@ -71,6 +72,10 @@ class GateTransaction {
     GateTransaction& operator=(const GateTransaction&) = delete;
     ~GateTransaction() {
         if(transaction) XLinkGateEnd(transaction, outcome);
+    }
+
+    void setTimeout(int timeoutMs) {
+        timeout = timeoutMs;
     }
 
     XLinkError_t write(const void* data, size_t size) {
@@ -450,7 +455,10 @@ bool DeviceGate::USBImpl::createSession(
             }
         }
 
+        // On a cache miss RVC2NG Gate unpacks the firmware before acknowledging the upload.
+        if(deviceInfo.platform == X_LINK_RVC2NG) transaction.setTimeout(RVC2NG_UPLOAD_ACK_TIMEOUT_MS);
         if(transaction.readHeader(request, false) == X_LINK_ERROR) {
+            lastError = "DeviceGate failed to read the firmware upload acknowledgement";
             return false;
         }
         if(request.RequestNum == RESPONSE_ERROR) {

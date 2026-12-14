@@ -31,6 +31,7 @@ UsbFixture* activeUsb = nullptr;
 
 struct UsbFixture {
     std::deque<std::vector<uint8_t>> reads;
+    int ackDelayMs = 0;
     std::vector<std::vector<uint8_t>> writes;
     bool failWrite = false;
     bool failBegin = false;
@@ -100,13 +101,14 @@ extern "C" XLinkError_t __wrap_XLinkGateTransactionWrite(XLinkGateTransaction* t
     return activeUsb->failWrite ? X_LINK_ERROR : X_LINK_SUCCESS;
 }
 
-extern "C" XLinkError_t __wrap_XLinkGateTransactionRead(XLinkGateTransaction* transaction, void* data, int size, int) {
+extern "C" XLinkError_t __wrap_XLinkGateTransactionRead(XLinkGateTransaction* transaction, void* data, int size, int timeout) {
     if(!transaction) return X_LINK_ERROR;
     REQUIRE(transaction == reinterpret_cast<XLinkGateTransaction*>(activeUsb));
     REQUIRE(activeUsb->owned);
     if(activeUsb->failRead || activeUsb->reads.empty() || size < 0) return X_LINK_ERROR;
     auto response = std::move(activeUsb->reads.front());
     activeUsb->reads.pop_front();
+    if(response == header(0, 0) && timeout > 0 && activeUsb->ackDelayMs > timeout) return X_LINK_ERROR;
     CHECK(response.size() == static_cast<size_t>(size));
     if(response.size() != static_cast<size_t>(size)) return X_LINK_ERROR;
     std::memcpy(data, response.data(), response.size());
@@ -127,7 +129,10 @@ TEST_CASE("RVC2NG USB Gate sends firmware with the existing session framing", "[
     fixture.respond(R"({"state":"CREATED"})");
     fixture.respond();
     fixture.respond(R"({"state":"RUNNING"})");
+    // A cold device unpacks the firmware before acknowledging the upload.
+    fixture.ackDelayMs = 2500;
     REQUIRE(gate.createSession());
+    fixture.ackDelayMs = 0;
     REQUIRE(gate.getState() == dai::DeviceGate::SessionState::CREATED);
     REQUIRE(gate.startSession());
     REQUIRE(gate.getState() == dai::DeviceGate::SessionState::RUNNING);
@@ -151,6 +156,15 @@ TEST_CASE("RVC2NG USB Gate sends firmware with the existing session framing", "[
     REQUIRE(fixture.reads.empty());
     REQUIRE(fixture.writeTransactions == std::vector<unsigned>{1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4});
     REQUIRE(fixture.outcomes == std::vector<XLinkGateOutcome>(4, XLINK_GATE_COMPLETE));
+    // A cached session still uses the normal deadline for START_SESSION.
+    dai::DeviceGate cached(usbDevice(X_LINK_RVC2NG));
+    fixture.respond(R"({"id":"cached","fwp_exists":true})");
+    fixture.respond();
+    fixture.ackDelayMs = 2500;
+    REQUIRE(cached.createSession());
+    REQUIRE_FALSE(cached.startSession());
+    REQUIRE(fixture.outcomes.back() == XLINK_GATE_ABORTED);
+
     fixture.failWrite = true;
     dai::DeviceGate disconnected(usbDevice(X_LINK_RVC2NG));
     REQUIRE_FALSE(disconnected.createSession());
