@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <iterator>
 #include <memory>
 #include <unordered_map>
 
@@ -305,6 +306,25 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
             "getFrame",
             [](ImgFrame& self) { return self.getFrame(false); },
             DOC(dai, ImgFrame, getFrame))
+        .def(
+            "getFrameShared",
+            [](ImgFrame& self) {
+                static const char* const dtypes[] = {"uint8", "int8", "uint16", "int16", "int32", "float32", "float64", "float16"};  // indexed by cv depth
+                auto mat = std::make_unique<cv::Mat>(self.getFrameShared());
+                if(mat->depth() >= static_cast<int>(std::size(dtypes))) throw std::runtime_error("getFrameShared: unsupported frame depth");
+                std::vector<py::ssize_t> shape{mat->rows, mat->cols};
+                std::vector<py::ssize_t> strides{static_cast<py::ssize_t>(mat->step[0]), static_cast<py::ssize_t>(mat->elemSize())};
+                if(mat->channels() > 1) {
+                    shape.push_back(mat->channels());
+                    strides.push_back(static_cast<py::ssize_t>(mat->elemSize1()));
+                }
+                const py::dtype dtype(dtypes[mat->depth()]);
+                void* data = mat->data;
+                py::capsule owner(mat.get(), [](void* ptr) { delete static_cast<cv::Mat*>(ptr); });  // the cv::Mat keeps the frame data alive
+                mat.release();
+                return py::array(dtype, shape, strides, data, owner);
+            },
+            DOC(dai, ImgFrame, getFrameShared))
         .def("setFrame", &ImgFrame::setFrame, py::arg("array"), DOC(dai, ImgFrame, setFrame))
         .def(
             "getCvFrame", [](ImgFrame& self) { return self.getCvFrame(&g_numpyAllocator); }, DOC(dai, ImgFrame, getCvFrame))
@@ -317,6 +337,10 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
             },
             py::arg("copy") = true,
             DOC(dai, ImgFrame, getFrame))
+        .def(
+            "getFrameShared",
+            [](ImgFrame& self) { throw std::runtime_error("OpenCV support is not available. Please recompile with OpenCV support to use this function."); },
+            DOC(dai, ImgFrame, getFrameShared))
         .def(
             "setFrame",
             [](ImgFrame& self, cv::Mat frame) {

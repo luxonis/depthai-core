@@ -1,6 +1,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 #include <cmath>
+#include <memory>
 #include <opencv2/core/base.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
@@ -122,6 +123,35 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
         }
     }
 
+    return mat;
+}
+
+namespace {
+class FrameMemoryAllocator : public cv::MatAllocator {  // a cv::Mat that holds the frame Memory, freed with its last header
+   public:
+    cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+    }
+    bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
+    }
+    void deallocate(cv::UMatData* u) const override {
+        delete static_cast<std::shared_ptr<Memory>*>(u->userdata);
+        delete u;
+    }
+};
+}  // namespace
+
+cv::Mat ImgFrame::getFrameShared() {
+    static cv::MatAllocator* const allocator = new FrameMemoryAllocator();  // never freed, like cv::Mat::getStdAllocator, so a Mat may outlive statics
+    cv::Mat mat = getFrame(false);
+    auto memory = std::make_unique<std::shared_ptr<Memory>>(data);
+    mat.u = new cv::UMatData(allocator);
+    mat.u->data = mat.u->origdata = mat.data;
+    mat.u->size = mat.dataend - mat.datastart;
+    mat.u->userdata = memory.release();
+    mat.addref();
+    mat.allocator = allocator;
     return mat;
 }
 

@@ -442,6 +442,17 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     /**
      * @note This API only available if OpenCV support is enabled
      *
+     * Retrieves data without a copy. Unlike getFrame(false), the result shares ownership of the data,
+     * so it stays valid after the ImgFrame is destroyed or its data is replaced.
+     * Writes to the result change the ImgFrame data.
+     *
+     * @returns cv::Mat (numpy array in Python) that shares the ImgFrame data
+     */
+    cv::Mat getFrameShared();
+
+    /**
+     * @note This API only available if OpenCV support is enabled
+     *
      * Retrieves cv::Mat suitable for use in common opencv functions.
      * ImgFrame is converted to color BGR interleaved or grayscale depending on type.
      *
@@ -474,6 +485,10 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     }
     template <typename... T>
     void getFrame(T...) {
+        static_assert(dependent_false<T...>::value, "Library not configured with OpenCV support");
+    }
+    template <typename... T>
+    void getFrameShared(T...) {
         static_assert(dependent_false<T...>::value, "Library not configured with OpenCV support");
     }
     template <typename... T>

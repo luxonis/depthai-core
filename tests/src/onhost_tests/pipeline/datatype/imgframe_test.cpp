@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -728,6 +729,37 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
             }
         }
     }
+}
+TEST_CASE("getFrameShared views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(dai::ImgFrame::Type::GRAY8).setSize(5, 4).setStride(8);
+    frame->setData(makeSequential(8 * 4));
+    const cv::Mat expected = frame->getFrame(false).clone();
+    std::weak_ptr<dai::Memory> memory = frame->data;
+
+    cv::Mat shared = frame->getFrameShared();
+    REQUIRE(shared.data == frame->getData().data());
+    REQUIRE(shared.size() == cv::Size(5, 4));
+    REQUIRE(shared.step[0] == 8);
+    REQUIRE(cv::norm(shared, expected, cv::NORM_INF) == 0);
+    shared.at<uint8_t>(1, 2) = 200;
+    REQUIRE(frame->getData()[8 + 2] == 200);
+
+    cv::Mat header = shared;
+    frame.reset();
+    shared.release();
+    REQUIRE_FALSE(memory.expired());
+    REQUIRE(header.at<uint8_t>(1, 2) == 200);
+    header.at<uint8_t>(1, 2) = expected.at<uint8_t>(1, 2);
+    REQUIRE(cv::norm(header, expected, cv::NORM_INF) == 0);
+
+    const cv::Mat cloned = header.clone();
+    REQUIRE(cv::norm(cloned, expected, cv::NORM_INF) == 0);
+    header.create(3, 7, CV_16UC1);
+    header.setTo(7);
+    REQUIRE(cv::countNonZero(header != 7) == 0);
+    REQUIRE(memory.expired());
+    REQUIRE(cv::norm(cloned, expected, cv::NORM_INF) == 0);
 }
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
