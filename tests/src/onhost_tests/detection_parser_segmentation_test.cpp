@@ -74,6 +74,21 @@ TEST_CASE("Segmentation mask works with a proto larger than the input", "[detect
     CHECK(cv::countNonZero(mask == 0) == 8 * 8);
 }
 
+TEST_CASE("Segmentation mask reads the proto cells under each box", "[detection-parser-segmentation]") {
+    const int inputSize = GENERATE(64, 70);
+    INFO("input " << inputSize << "x" << inputSize << ", proto 16x16");
+    xt::xarray<float> protoValues = xt::zeros<float>({1, 1, 16, 16});
+    for(int y = 0; y < 16; ++y) {
+        for(int x = 0; x < 16; ++x) protoValues(0, 0, y, x) = x < 8 ? 1.f : -1.f;  // positive in the left half only
+    }
+    const float left = inputSize * 0.05f, right = inputSize * 0.65f, width = inputSize * 0.3f;
+    const cv::Mat mask =
+        decode(protoValues, inputSize, inputSize, {box(left, left, left + width, left + width), box(right, right, right + width, right + width)});
+    const int leftPixels = int(std::ceil(left + width) - std::floor(left));
+    CHECK(cv::countNonZero(mask == 0) == leftPixels * leftPixels);
+    CHECK(cv::countNonZero(mask == 1) == 0);
+}
+
 TEST_CASE("Segmentation mask matches a per-pixel reference for random boxes and proto sizes", "[detection-parser-segmentation]") {
     constexpr int width = 24, height = 18;
     const auto seed = GENERATE(take(40, random(0u, 1000000u)));
@@ -88,7 +103,7 @@ TEST_CASE("Segmentation mask matches a per-pixel reference for random boxes and 
     INFO("proto " << protoWidth << "x" << protoHeight);
 
     xt::xarray<float> protoValues = xt::zeros<float>({1, 1, protoHeight, protoWidth});
-    const float sign = proto(rng) > 0 ? 1.f : -1.f;
+    const float sign = sameSize ? 0.f : (proto(rng) > 0 ? 1.f : -1.f);  // drawn only here, so same-size seeds reproduce as before
     for(auto& v : protoValues) v = sameSize ? proto(rng) : sign;
 
     std::vector<DetectionCandidate> candidates;
