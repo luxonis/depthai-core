@@ -22,6 +22,7 @@ struct IspSensorRequest {
     float fps{0.0f};
     std::string manualFullIfe;  // Manual "beta-full-ife" / "beta-shared-isp" misc controls (empty = automatic)
     std::string manualSharedIsp;
+    bool rawOnly{false};
 };
 
 struct IspRouteDecision {  // Exactly one of fullIfe/sharedIsp is set for an explicit route; both empty = legacy realtime path

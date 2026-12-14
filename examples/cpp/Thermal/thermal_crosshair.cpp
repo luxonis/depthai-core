@@ -18,7 +18,7 @@ int main() {
     auto thermal = pipeline.create<dai::node::Thermal>();
     // Output raw: FP16 temperature data (degrees Celsius)
     auto qTemperature = thermal->temperature.createOutputQueue();
-    // Output color: YUV422i image data
+    // Output color: YUV422i (RVC2) or NV12 (RVC4) image data
     auto qColor = thermal->color.createOutputQueue();
 
     // Start pipeline
