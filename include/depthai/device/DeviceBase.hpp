@@ -1218,7 +1218,7 @@ class DeviceBase {
      * Sets connected camera features.
      * Used for holistic record and replay
      * @param features Vector of camera features to set
-     * @param imu IMU type to set. An empty string keeps the detected IMU, "NONE" sets no IMU
+     * @param imu IMU type to set. "NONE" sets no IMU. On RVC4 an empty string keeps the detected IMU; on RVC2 it sets no IMU
      */
     void overrideCameraFeatures(const std::vector<CameraFeatures>& features, const std::string& imu = "");
 

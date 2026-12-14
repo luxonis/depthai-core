@@ -1700,7 +1700,7 @@ std::unordered_map<CameraBoardSocket, std::string> DeviceBase::getCameraSensorNa
 std::string DeviceBase::getConnectedIMU() {
     isClosed();
     auto imu = pimpl->rpcCallChecked<std::string>("getConnectedIMU");
-    return imu == "NONE" ? std::string{} : imu;  // firmware reports a missing IMU as "NONE"
+    return imu == "NONE" ? std::string{} : imu;  // RVC4 firmware reports a missing IMU as "NONE"
 }
 
 void DeviceBase::crashDevice() {
