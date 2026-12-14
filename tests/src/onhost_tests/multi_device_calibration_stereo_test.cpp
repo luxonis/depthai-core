@@ -196,18 +196,25 @@ TEST_CASE("Multi-device calibration STEREO_REGISTRATION places a device that ove
 }
 
 TEST_CASE("Multi-device calibration STEREO_REGISTRATION refuses a chained pose that contradicts the approximate distance") {
-    // device-c is placed through device-m, so the node itself checks the reference to device-c distance
+    // device-c is placed through device-m, so only the jointly solved poses can contradict the distance to device-c
     const auto result = calibrate({REFERENCE, MIDDLE, THIRD}, true, {{REFERENCE.id, THIRD.id, distance(REFERENCE, THIRD) + 1.0}});
 
     REQUIRE_FALSE(result->passed);
-    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("pose does not fit an approximate distance"));
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("No device pose passed"));
 }
 
 TEST_CASE("Multi-device calibration STEREO_REGISTRATION refuses a pose that contradicts the approximate distance") {
     const auto result = calibrate({REFERENCE, OTHER}, true, {{OTHER.id, REFERENCE.id, distance(REFERENCE, OTHER) + 1.0}});
 
     REQUIRE_FALSE(result->passed);
-    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring(OTHER.id));
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("No device pose passed"));
+}
+
+TEST_CASE("Multi-device calibration STEREO_REGISTRATION refuses an approximate distance to a device without cameras") {
+    const auto result = calibrate({REFERENCE, OTHER}, true, {{REFERENCE.id, "device-z", 1.0}});
+
+    REQUIRE_FALSE(result->passed);
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("approximate-distance devices must both have registered cameras"));
 }
 
 TEST_CASE("Multi-device calibration STEREO_REGISTRATION needs a stereo pair on every device") {

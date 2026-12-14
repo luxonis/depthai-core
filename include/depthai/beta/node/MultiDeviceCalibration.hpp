@@ -117,9 +117,10 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
          * must be 8-bit.
          * Every device needs a stereo pair. The solver uses the per-pixel mean of the setSampleCount() frames,
          * so the devices and the scene must stay still while the node collects them. The result's
-         * dataConfidence is the lowest image agreement of the returned poses; sampsonError stays 0.
-         * A device that does not overlap the reference is placed through a device that does. Known distances
-         * and initial guesses do not apply to this method.
+         * dataConfidence is the lowest image agreement of the pair poses used; sampsonError stays 0.
+         * Every pair of devices is registered, and the poses are solved jointly from the pairs that pass, so a
+         * device that does not overlap the reference is placed through a device that does. Known distances and
+         * initial guesses do not apply to this method.
          */
         STEREO_REGISTRATION,
     };
@@ -132,8 +133,8 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
     /**
      * Optional, for Method::STEREO_REGISTRATION. A rough distance between the calibration origins of two
      * devices, for example measured with a tape. A pose whose distance differs from it by more than the
-     * tolerance is refused, which resolves repeated structure such as shelving or stacked boxes. Also checked
-     * for a device placed through another one. FEATURE_GRAPH ignores it.
+     * tolerance is not used, which resolves repeated structure such as shelving or stacked boxes. The solved
+     * poses must fit it too, also for a device placed through another one. FEATURE_GRAPH ignores it.
      * @param deviceIdA First device; the order of the two devices does not matter.
      * @param deviceIdB Second device, different from deviceIdA.
      * @param distance Approximate distance between their calibration origins, in unit. Must be positive.
@@ -152,7 +153,6 @@ class MultiDeviceCalibration : public NodeCRTP<dai::node::ThreadedHostNode, Mult
     bool initializeCycle(const std::shared_ptr<MessageGroup>& firstGroup, std::string& error);
     bool loadCompleteGroup(const std::shared_ptr<MessageGroup>& group, std::string& error);
     void estimateAndEmit();
-    void estimateStereoAndEmit();
 #endif
 
     void run() override;
