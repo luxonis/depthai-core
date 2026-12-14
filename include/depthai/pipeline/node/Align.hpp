@@ -67,6 +67,8 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
      * bilinear for NV12/YUV420p and nearest-neighbor for other image formats.
      * RAW16 depth and typed segmentation masks always use nearest-neighbor.
      * Plain ImgFrame masks must explicitly select NEAREST_NEIGHBOR.
+     * GRAYF16 (thermal temperature) pixels outside the source image are NaN; with BILINEAR or
+     * BICUBIC, the pixels next to the image edge or to a NaN source pixel are NaN too.
      * @param interpolation AUTO, NEAREST_NEIGHBOR, BILINEAR, or BICUBIC.
      * @return This node for chaining.
      */
