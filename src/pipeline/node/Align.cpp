@@ -200,7 +200,6 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
     auto destination = output.getFrame();
     const bool shiftPositive = state.inputToAlignExtrinsics[0][3] > 0;
     if(shiftMaps) {
-        // Source pixel of each shifted depth pixel: frames registered to the depth grid follow the same shift.
         shiftMaps->first = cv::Mat(height, width, CV_32FC1, cv::Scalar(-1));
         shiftMaps->second = cv::Mat(height, width, CV_32FC1, cv::Scalar(-1));
     }
@@ -393,18 +392,16 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     }
     if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = cv::INTER_NEAREST;
 
-    // In a MessageGroup, shiftMaps carries the shift of the "depth" frame to the frames registered to it (followsDepth).
-    const bool followShiftMaps = followsDepth && shiftMaps != nullptr;
+    const bool followsGroupDepthShift = followsDepth && shiftMaps != nullptr;
     const bool isDepth = state.inputIsDepth && !isSegmentationMask && !followsDepth;
 
-    // warp1: undistort + rectify in the input camera frame
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
     remapFrame(inputImg, *rectified, state.mapX1, state.mapY1, interp, bgColor);
 
     auto warp2Input = rectified;
-    if(followShiftMaps) {
-        // Registered to the depth grid: follow the shift the depth frame of the group recorded, if it shifted.
-        if(!shiftMaps->first.empty()) {
+    if(followsGroupDepthShift) {
+        const bool groupDepthShifted = !shiftMaps->first.empty();
+        if(groupDepthShifted) {
             auto shifted = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
             remapFrame(*rectified, *shifted, shiftMaps->first, shiftMaps->second, cv::INTER_NEAREST, bgColor);
             warp2Input = shifted;
