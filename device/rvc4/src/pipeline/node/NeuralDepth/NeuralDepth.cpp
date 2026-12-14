@@ -39,11 +39,8 @@ void disparityToDepth(const cv::Mat& disparity, std::shared_ptr<dai::ImgFrame>& 
     uint16_t* depth = (std::uint16_t*)depthFrame->data->getData().data();
     float* disparityData = (float*)disparity.data;
     for(int i = 0; i < depthFrame->getWidth() * depthFrame->getHeight(); i++) {
-        if(disparityData[i] == 0.f) {
-            depth[i] = 0;
-        } else {
-            depth[i] = disp2DepthMult / disparityData[i];
-        }
+        const float value = disparityData[i] == 0.f ? 0.f : disp2DepthMult / disparityData[i];
+        depth[i] = (value >= 0.f && value <= 65535.f) ? static_cast<uint16_t>(value) : 0;
     }
 }
 

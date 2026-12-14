@@ -356,6 +356,16 @@ if(DEPTHAI_TESTS_PCH)
     endif()
 endif()
 
+# For a test that includes MCAP: core builds MCAP without zstd, and may keep its MCAP symbols local
+# (cmake/depthai-core-hide-mcap.map), in which case the test needs its own
+function(dai_test_uses_mcap test_name)
+    target_compile_definitions(${test_name} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
+    if(DEPTHAI_HIDES_MCAP_SYMBOLS)
+        target_sources(${test_name} PRIVATE ${PROJECT_SOURCE_DIR}/src/utility/McapImpl.cpp)
+        target_link_libraries(${test_name} PRIVATE lz4::lz4)
+    endif()
+endfunction()
+
 # Function for adding new tests
 function(dai_add_test test_name test_src)
     # Parse arguments
@@ -622,6 +632,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# ISP route allocation of the RVC4 firmware, built from its sources
+dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
+target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
+target_include_directories(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_isp_route_allocator_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -631,6 +647,12 @@ dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
+
+# Host library log callback test
+dai_add_test(log_callback_test src/onhost_tests/utility/log_callback_test.cpp)
+dai_set_test_labels(log_callback_test onhost ci)
+dai_add_test(log_callback_exit_test src/onhost_tests/utility/log_callback_exit_test.cpp)
+dai_set_test_labels(log_callback_exit_test onhost ci)
 
 # XLINK_LEVEL parsing test: it reads XLink's log level, which a shared libdepthai-core exports only when it keeps
 # the symbols of its static libraries (not on Windows, not with DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
@@ -695,6 +717,8 @@ dai_set_test_labels(circular_buffer_test onhost ci)
 # EventsManager test
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
     dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)
+    # The fake events service uses the generated protobuf message types.
+    target_link_libraries(events_manager_test PRIVATE httplib::httplib messages)
     dai_set_test_labels(events_manager_test onhost ci)
 endif()
 
@@ -726,6 +750,10 @@ dai_set_test_labels(encoded_frame_type_test onhost ci)
 # ToF configuration transport tests
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
+
+# Thermal configuration transport tests; no thermal camera needed
+dai_add_test(thermalconfig_device_test src/ondevice_tests/thermalconfig_device_test.cpp)
+dai_set_test_labels(thermalconfig_device_test ondevice rvc2_all rvc4 ci)
 
 #ImageManipConfig tests
 dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
@@ -798,6 +826,11 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
     dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
     dai_set_test_labels(fixed_blender_test onhost ci)
+endif()
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
+    dai_set_test_labels(image_align_cpu_test onhost ci)
 endif()
 
 # Remote connection tests
@@ -878,6 +911,7 @@ dai_set_test_labels(gpu_stereo_device_test ondevice rvc4 ci)
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(dynamic_calibration_test src/ondevice_tests/dynamic_calibration_test.cpp)
     dai_set_test_labels(dynamic_calibration_test ondevice rvc2_all rvc4 ci)
+    set_tests_properties(dynamic_calibration_test PROPERTIES FAIL_REGULAR_EXPRESSION "could not read the device name")
     target_compile_definitions(
         dynamic_calibration_test
         PRIVATE RECORDING_PATH="${dynamic_calibration_test_data}"
@@ -904,6 +938,11 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(dynamic_calibration_cheirality_test src/onhost_tests/dynamic_calibration_cheirality_test.cpp)
     target_link_libraries(dynamic_calibration_cheirality_test PRIVATE dynamic_calibration_imported)
     dai_set_test_labels(dynamic_calibration_cheirality_test onhost ci)
+
+    # Conversion of depthai calibration data to the calibration library's handles.
+    dai_add_test(dynamic_calibration_utils_test src/onhost_tests/dynamic_calibration_utils_test.cpp)
+    target_link_libraries(dynamic_calibration_utils_test PRIVATE dynamic_calibration_imported)
+    dai_set_test_labels(dynamic_calibration_utils_test onhost ci)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
@@ -1084,6 +1123,10 @@ endif()
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(detection_parser_runtime_test src/onhost_tests/detection_parser_runtime_test.cpp)
     dai_set_test_labels(detection_parser_runtime_test onhost ci)
+    if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # segmentationDecode is compiled into depthai::core only when OpenCV is merged into it
+        dai_add_test(detection_parser_segmentation_test src/onhost_tests/detection_parser_segmentation_test.cpp)
+        dai_set_test_labels(detection_parser_segmentation_test onhost ci)
+    endif()
     dai_add_test(detection_parser_runtime_device_test src/onhost_tests/detection_parser_runtime_test.cpp)
     target_compile_definitions(detection_parser_runtime_device_test PRIVATE DETECTION_PARSER_TEST_DEVICE)
     dai_set_test_labels(detection_parser_runtime_device_test ondevice rvc2_all rvc4 rvc4ffc ci)
@@ -1128,6 +1171,9 @@ dai_add_test(neural_network_udo_test src/ondevice_tests/pipeline/node/neural_net
 target_link_libraries(neural_network_udo_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
 dai_set_test_labels(neural_network_udo_test ondevice rvc4 rvc4ffc ci)
 
+dai_add_test(neural_network_strided_input_test src/ondevice_tests/pipeline/node/neural_network_strided_input_test.cpp)
+dai_set_test_labels(neural_network_strided_input_test ondevice rvc4 ci)
+
 # NeuralNetwork node test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(neural_network_node_test src/ondevice_tests/pipeline/node/neural_network_node_test.cpp)
@@ -1135,9 +1181,15 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
 endif()
 
+if(DEPTHAI_XTENSOR_SUPPORT)
+    dai_add_test(neural_network_rvc4_test src/ondevice_tests/pipeline/node/neural_network_rvc4_test.cpp)
+    dai_set_test_labels(neural_network_rvc4_test ondevice rvc4 ci)
+endif()
+
 # ImgTransformations tests
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(img_transformation_test src/ondevice_tests/img_transformation_test.cpp CXX_STANDARD 17)
+    dai_test_uses_mcap(img_transformation_test)
     target_compile_definitions(img_transformation_test PRIVATE TRANSFORMATION_TEST_DATA="${img_transformations_test_data}")
     dai_set_test_labels(img_transformation_test ondevice rvc2_all rvc4 ci noreplayci)  # Replayed frames have no extrinsics device ID
 endif()
@@ -1215,9 +1267,11 @@ dai_set_test_labels(align_node_test ondevice rvc4 ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     # Shared ImageAlign/Align bounds checks and synthetic rotated depth coverage.
-    dai_add_test(align_coverage_test src/ondevice_tests/align_coverage_test.cpp)
-    target_include_directories(align_coverage_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src)
-    dai_set_test_labels(align_coverage_test ondevice rvc2_all rvc4 ci)
+    dai_add_test(align_node_onhost_test src/onhost_tests/align_node_onhost_test.cpp)
+    target_include_directories(align_node_onhost_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src)
+    dai_set_test_labels(align_node_onhost_test onhost ci)
+    dai_add_test(align_node_rvc4_test src/ondevice_tests/align_node_rvc4_test.cpp)
+    dai_set_test_labels(align_node_rvc4_test ondevice rvc4 ci)  # RVC2 runs Align on the host
 endif()
 
 # Align device execution test (device-side Align is only available on RVC4)
@@ -1297,6 +1351,7 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(record_replay_test ondevice rvc2_all rvc4 rvc4ffc) # TODO(Morato) add to CI once the test is stable
     target_compile_definitions(record_replay_test PRIVATE RECORDING_PATH="${recording_path}")
     dai_add_test(replay_test src/onhost_tests/replay_test.cpp)
+    dai_test_uses_mcap(replay_test)
     dai_set_test_labels(replay_test onhost ci)
     target_compile_definitions(replay_test PRIVATE RECORDING_PATH="${recording_path}")
     target_include_directories(replay_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
@@ -1327,6 +1382,7 @@ set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
 
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
+    dai_test_uses_mcap(camera_replay_geometry_test)
     dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all ci noreplayci)
     target_include_directories(camera_replay_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     target_link_libraries(camera_replay_geometry_test PRIVATE messages)

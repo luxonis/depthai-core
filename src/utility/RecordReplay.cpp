@@ -1,7 +1,5 @@
 #include "depthai/utility/RecordReplay.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <mcap/types.hpp>
 #include <optional>
 #include <stdexcept>
@@ -10,6 +8,7 @@
 #include "RecordReplayImpl.hpp"
 #include "build/version.hpp"
 #include "utility/Compression.hpp"
+#include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <google/protobuf/descriptor.pb.h>
@@ -168,7 +167,7 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
         if(recordPath.extension() != ".json") {
             std::filesystem::create_directories(recordPath);
         } else {
-            spdlog::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
+            logger::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
             return false;
         }
     }
@@ -176,7 +175,7 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
         config.outputDir = recordPath;
     } else {
         if(recordPath.extension() != ".json") {
-            spdlog::warn("DEPTHAI_RECORD path is not a directory or a json file. Record disabled.");
+            logger::warn("DEPTHAI_RECORD path is not a directory or a json file. Record disabled.");
             return false;
         }
         try {
@@ -187,11 +186,11 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
             if(platform::checkPathExists(config.outputDir, true)) {
                 recordPath = config.outputDir;
             } else {
-                spdlog::warn("DEPTHAI_RECORD outputDir is not a directory. Record disabled.");
+                logger::warn("DEPTHAI_RECORD outputDir is not a directory. Record disabled.");
                 return false;
             }
         } catch(const std::exception& e) {
-            spdlog::warn("Error while processing DEPTHAI_RECORD json file: {}. Record disabled.", e.what());
+            logger::warn("Error while processing DEPTHAI_RECORD json file: {}. Record disabled.", e.what());
             return false;
         }
     }

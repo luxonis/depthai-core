@@ -51,7 +51,6 @@ TEST_CASE("DeviceInfo from a non-IP dotted name keeps ANY protocol") {
 }
 
 TEST_CASE("DeviceInfo from a dotted quad with leading zeros keeps ANY protocol") {
-    // inet_pton semantics: "01.2.3.4" is not an IPv4 address
     REQUIRE(dai::DeviceInfo("01.2.3.4").protocol == X_LINK_ANY_PROTOCOL);
     REQUIRE(dai::DeviceInfo("1.2.3.04").protocol == X_LINK_ANY_PROTOCOL);
     REQUIRE(dai::DeviceInfo("256.1.1.1").protocol == X_LINK_ANY_PROTOCOL);

@@ -67,6 +67,7 @@ const char* eeprom_status_to_str(eeprom_status status) {
 struct OpenEeprom {  // Index AUTO is the device's own EEPROM; cbaAddress is the one of two CBA addresses it was opened at
     int fd = -1;
     uint16_t cbaAddress = 0;
+    std::vector<uint8_t> image;  // Content from EEPROM address 0, read-only, when not opened on a bus
 };
 static constexpr size_t EEPROM_FD_COUNT = CAM_OFFSET + static_cast<size_t>(dai::CameraBoardSocket::CAM_J) + 1;
 static std::array<OpenEeprom, EEPROM_FD_COUNT> open_eeproms;
@@ -122,6 +123,9 @@ static eeprom_status eeprom_store(const void* data, size_t size, size_t add_offs
         return EEPROM_NOT_AVAILABLE;
     }
     const auto* eeprom = getOpenEeprom(camSocket);
+    if(!eeprom->image.empty()) {
+        return EEPROM_ERROR;
+    }
 
     if(area == EEPROM_AREA_USER) {
         if(size + add_offset > EEPROM_FACTORY_OFFSET) {
@@ -173,6 +177,15 @@ static eeprom_status eeprom_read(void* data, size_t size, size_t add_offset, eep
         return EEPROM_INVALID_AREA;
     }
 
+    if(!eeprom->image.empty()) {
+        const size_t at = EEPROM_DATA_OFFSET + add_offset;
+        if(at > eeprom->image.size() || size > eeprom->image.size() - at) {
+            return EEPROM_OUT_OF_BOUNDS;
+        }
+        std::memcpy(data, eeprom->image.data() + at, size);
+        return EEPROM_OK;
+    }
+
     if(camSocket != dai::CameraBoardSocket::AUTO) {
         const auto error = i2c_eeprom_read(eeprom->fd, eeprom->cbaAddress, static_cast<uint8_t*>(data), size, EEPROM_DATA_OFFSET + add_offset);
         if(!error.empty()) {
@@ -219,6 +232,16 @@ int eeprom_open_cba(dai::CameraBoardSocket camSocket, int bus, uint16_t address)
     return 0;
 }
 
+int eeprom_open_image(dai::CameraBoardSocket camSocket, std::vector<uint8_t> image) {
+    auto* eeprom = getOpenEeprom(camSocket);
+    if(eeprom == nullptr || camSocket == dai::CameraBoardSocket::AUTO || image.empty()) {
+        return -1;
+    }
+    eeprom_close(camSocket);
+    eeprom->image = std::move(image);
+    return 0;
+}
+
 int eeprom_open(dai::CameraBoardSocket camSocket) {
     auto* eeprom = getOpenEeprom(camSocket);
     if(eeprom == nullptr) {
@@ -259,12 +282,13 @@ int eeprom_close(dai::CameraBoardSocket camSocket) {
         close(eeprom->fd);
     }
     eeprom->fd = -1;
+    eeprom->image.clear();
     return 0;
 }
 
 bool eeprom_found(dai::CameraBoardSocket camSocket) {
     const auto* eeprom = getOpenEeprom(camSocket);
-    return eeprom != nullptr && eeprom->fd >= 0;
+    return eeprom != nullptr && (eeprom->fd >= 0 || !eeprom->image.empty());
 }
 
 std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area area, dai::CameraBoardSocket camSocket) {
@@ -331,7 +355,10 @@ std::string i2c_eeprom_read(int fd, uint16_t address, uint8_t* data, size_t size
         i2c_msg msgs[2] = {{address, 0, sizeof(memoryAddress), memoryAddress}, {address, I2C_M_RD, static_cast<uint16_t>(chunk), data + done}};
         i2c_rdwr_ioctl_data transfer{msgs, 2};
         if(ioctl(fd, I2C_RDWR, &transfer) < 0) {
-            return "read failed at offset " + std::to_string(at) + ": " + strerror(errno);
+            const int error = errno;
+            auto message = "read failed at offset " + std::to_string(at) + ": " + strerror(error);
+            errno = error;  // Lets the caller tell a bus timeout (ETIMEDOUT) from a NACK
+            return message;
         }
         done += chunk;
     }
@@ -750,7 +777,7 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
             if(version == EEPROM_VERSION_V7) {
                 misc_offset = misc_offset + sizeof(gen2_eeprom_ex_data);
             }
-            ret = eeprom_read(&misc_data, header.misc_data_size, misc_offset, area, camSocket);
+            ret = eeprom_read(misc_data.data(), header.misc_data_size, misc_offset, area, camSocket);
             if(ret != EEPROM_OK) return ret;
         }
 

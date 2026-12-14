@@ -319,7 +319,6 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     auto inputDistortionCoefficients = inputTransformation.getDistortionCoefficients();
     auto alignDistortionCoefficients = alignToTransformation.getDistortionCoefficients();
 
-    depthSourceIntrinsics = inputTransformation.getIntrinsicMatrix();
     alignSourceIntrinsics = alignToTransformation.getIntrinsicMatrix();
 
     std::array<std::array<float, 3>, 3> inputToAlignRotation;
@@ -336,7 +335,7 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
                         e.what()));
     }
 
-    auto cv_M1 = arrayToCvMat(depthSourceIntrinsics);
+    auto cv_M1 = arrayToCvMat(inputTransformation.getIntrinsicMatrix());
     auto cv_M2 = arrayToCvMat(alignSourceIntrinsics);
 
     cv::Mat cv_d1;
@@ -398,22 +397,24 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     }
 
     const auto [outputWidth, outputHeight] = alignOutputSize();
+    const auto rectifiedK = detail::rectifiedCameraMatrix(cv_M1);
     const auto bounds =
-        detail::rectifiedBounds({inputWidth, inputHeight}, cv_M1, cv_d1, cv_R1, {outputWidth, outputHeight}, cv_M2, cv_R_back.t(), logger.get());
+        detail::rectifiedBounds({inputWidth, inputHeight}, cv_M1, cv_d1, cv_R1, {outputWidth, outputHeight}, cv_M2, cv_R_back.t(), logger.get(), rectifiedK);
     auto cv_meshSize = bounds.size();
     if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
         cv_meshSize.width += cv_meshSize.width % 2;
         cv_meshSize.height += cv_meshSize.height % 2;
     }
-    auto cv_targetCamMatrix = cv_M1.clone();
+    auto cv_targetCamMatrix = rectifiedK.clone();
     cv_targetCamMatrix.at<float>(0, 2) -= bounds.x;
     cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
+    depthSourceIntrinsics = matrix::cvMatToMatrix3x3(cv_targetCamMatrix);  // The depth shift (DSP) works on the rectified image
     auto shiftedProjection = cv_targetCamMatrix.clone();  // Shift the projection, not map_x_1: after rotation rectified X/Y can map to both source axes
     if(staticDepthPlane != 0) {                           // No rounding: it is magnified at the output resolution
-        shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / staticDepthPlane;
-        shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / staticDepthPlane;
+        shiftedProjection.at<float>(0, 2) += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / static_cast<float>(staticDepthPlane);
+        shiftedProjection.at<float>(1, 2) += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / static_cast<float>(staticDepthPlane);
     }
-    cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+    detail::initRectifyMap(cv_M1, cv_d1, cv_R1, shiftedProjection, cv_meshSize, map_x_1, map_y_1);
 
     if(inputFrameType == ImgFrame::Type::RAW16) {
         auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, cv_meshSize, cv_R, cv_M2, cv_T, {outputWidth, outputHeight});
@@ -501,6 +502,8 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
             remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1, interpolation);
         } else if(inputIsPlanarRgb) {
             remapPlanarRgb(inputImg, depthImgRectified, map_x_1, map_y_1, interpolation, borderColor);
+        } else if(frameType == ImgFrame::Type::GRAYF16) {
+            detail::remapGrayF16(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation);
         } else {
             cv::remap(frameForRemap(*inputImg), depthImgRectifiedFrame, map_x_1, map_y_1, interpolation, cv::BORDER_CONSTANT, borderColor);
         }
@@ -565,6 +568,8 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         remapFrame(*warp2Input, *alignedImg, map_x_2, map_y_2, interpolation);
     } else if(inputIsPlanarRgb) {
         remapPlanarRgb(warp2Input, alignedImg, map_x_2, map_y_2, interpolation, borderColor);
+    } else if(frameType == ImgFrame::Type::GRAYF16) {
+        detail::remapGrayF16(frameForRemap(*warp2Input), alignedImgFrame, map_x_2, map_y_2, interpolation);
     } else {
         cv::remap(frameForRemap(*warp2Input), alignedImgFrame, map_x_2, map_y_2, interpolation, cv::BORDER_CONSTANT, borderColor);
     }

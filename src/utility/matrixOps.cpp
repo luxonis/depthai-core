@@ -7,6 +7,11 @@
 #include <stdexcept>
 #include <vector>
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include <opencv2/calib3d.hpp>
+    #include <sstream>
+#endif
+
 namespace dai {
 namespace matrix {
 
@@ -712,6 +717,36 @@ cv::Mat matrix4x4ToCvMat(const std::array<std::array<float, 4>, 4>& matrix) {
         }
     }
     return cvMat;
+}
+
+cv::Mat vecToCvMat(const std::vector<float>& v) {
+    return cv::Mat(1, static_cast<int>(v.size()), CV_32FC1, const_cast<float*>(v.data())).clone();
+}
+
+std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(
+    const cv::Mat& M1, const cv::Mat& d1, const cv::Mat& M2, const cv::Mat& d2, cv::Size imageSize, const cv::Mat& R, const cv::Mat& T) {
+    cv::Mat m1, m2, dist1, dist2, r, t;
+    M1.convertTo(m1, CV_64FC1);
+    M2.convertTo(m2, CV_64FC1);
+    d1.convertTo(dist1, CV_64FC1);
+    d2.convertTo(dist2, CV_64FC1);
+    R.convertTo(r, CV_64FC1);
+    T.convertTo(t, CV_64FC1);
+    t = t.t();
+
+    cv::Mat r1, r2, p1, p2, q;
+    cv::stereoRectify(m1, dist1, m2, dist2, imageSize, r, t, r1, r2, p1, p2, q);  // todo expose alpha param to user for increased fov, maybe flags?
+
+    cv::Mat R1, R2;
+    r1.convertTo(R1, CV_32FC1);
+    r2.convertTo(R2, CV_32FC1);
+    return {R1, R2};
+}
+
+std::string matToString(const cv::Mat& mat) {
+    std::ostringstream oss;
+    oss << mat;
+    return oss.str();
 }
 
 #endif

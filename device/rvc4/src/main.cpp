@@ -67,6 +67,7 @@
 #include "pipeline/Pool.hpp"
 #include "utilities/FsyncController.hpp"
 #include "camera/LuxonisSidechannel.hpp"
+#include "camera/SeekEagle.hpp"
 #include "luxonis_sidechannel_data.h"
 
 namespace {
@@ -748,8 +749,6 @@ void onLinkDownCallback(linkId_t linkId) {
     printf("onLinkDownCallback!\n");
 
     dai::gate::enableCrashDump(false);  // Host is gone: avoid large core files filling the RAM tmpfs
-
-    dai::gate::FsyncController::getInstance().cleanup();
 
     isRunning = false;
     dai::gate::FsyncController::getInstance().stop();
@@ -1731,6 +1730,7 @@ int main(int argc, char** args) {
     if(lowMemoryCheckThread.joinable()) lowMemoryCheckThread.join();
     pipeline.stop();
     pipeline.wait();
+    dai::gate::seek_eagle::shutdown();  // its threads log: stop them before spdlog::shutdown() and the static destructors
     dai::gate::FsyncController::getInstance().stop();
     dai::DeviceTelemetry::getInstance().stop();
 
@@ -1743,8 +1743,8 @@ int main(int argc, char** args) {
     logging = nullptr;
 
     printf("DepthAI Device KB - Bye Bye!\n");
-
-    return 0;
+    fflush(stdout);
+    _exit(0);
 }
 
 /*
