@@ -5,9 +5,7 @@
 #include <depthai/device/DeviceBootloader.hpp>
 #include <depthai/openvino/OpenVINO.hpp>
 #include <filesystem>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -28,27 +26,11 @@ class TarXzAccessor {
 };
 
 class Resources {
-    Resources();
-    ~Resources();
-
-    mutable std::mutex mtxDevice;
-    mutable std::condition_variable cvDevice;
-    std::thread lazyThreadDevice;
-    bool readyDevice;
-    std::unordered_map<std::string, std::vector<std::uint8_t>> resourceMapDevice;
-
-    mutable std::mutex mtxBootloader;
-    mutable std::condition_variable cvBootloader;
-    std::thread lazyThreadBootloader;
-    bool readyBootloader;
-    std::unordered_map<std::string, std::vector<std::uint8_t>> resourceMapBootloader;
+    Resources() = default;
     std::vector<std::uint8_t> getDeviceFwp(const std::string& fwPath, const std::string& envPath) const;
-
-    std::mutex joinMutex;  // concurrent forks, or a fork during exit, would join the same thread twice
 
    public:
     static Resources& getInstance();
-    void joinLazyThreads();  // also before fork(): the unpack threads do not exist in the child
     Resources(Resources const&) = delete;
     void operator=(Resources const&) = delete;
 

@@ -2,17 +2,15 @@
 
 #include <fmt/std.h>
 
-#include <array>
-#include <atomic>
+#include <algorithm>
 #include <cassert>
-#include <condition_variable>
 #include <exception>
 #include <fstream>
 #include <iostream>
 #include <mutex>
 #include <new>
 #include <stdexcept>
-#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "archive.h"
@@ -118,26 +116,34 @@ constexpr static auto DEPTHAI_CMD_OPENVINO_2021_1_PATCH_PATH = "depthai-device-o
 constexpr static auto DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH = "depthai-device-openvino-2021.2-" DEPTHAI_DEVICE_VERSION ".patch";
 constexpr static auto DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH = "depthai-device-openvino-2021.3-" DEPTHAI_DEVICE_VERSION ".patch";
 
-template <typename V, typename... T>
-static constexpr auto array_of(T&&... t) -> std::array<V, sizeof...(T)> {
-    return {{std::forward<T>(t)...}};
-}
+#ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
+static std::unordered_map<std::string, std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrcPath, std::initializer_list<const char*> paths) {
+    auto tarXz = cmrc::depthai::get_filesystem().open(cmrcPath);
+    struct archive* aPtr = archive_read_new();
+    DAI_CHECK_IN(aPtr);
+    dai::utility::ArchiveUtil archive(aPtr);
+    archive_read_support_filter_xz(archive.getA());
+    archive_read_support_format_tar(archive.getA());
+    int r = archive_read_open_memory(archive.getA(), tarXz.begin(), tarXz.size());
+    if(r != ARCHIVE_OK) {
+        throw std::runtime_error(fmt::format("Could not open embedded tar.xz. Returned {}", r));
+    }
 
-constexpr static auto RESOURCE_LIST_DEVICE = array_of<const char*>(DEPTHAI_CMD_OPENVINO_UNIVERSAL_PATH,
-                                                                   DEPTHAI_CMD_OPENVINO_2020_4_PATCH_PATH,
-                                                                   DEPTHAI_CMD_OPENVINO_2021_1_PATCH_PATH,
-                                                                   DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH,
-                                                                   DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH);
+    std::unordered_map<std::string, std::vector<std::uint8_t>> files;
+    struct archive_entry* entry;
+    while(files.size() < paths.size() && archive_read_next_header(archive.getA(), &entry) == ARCHIVE_OK) {
+        const std::string name = archive_entry_pathname(entry);
+        if(std::find(paths.begin(), paths.end(), name) != paths.end()) archive.readEntry(entry, files[name]);
+    }
+    if(files.size() != paths.size()) throw std::runtime_error(fmt::format("Embedded archive '{}' is missing a requested file", cmrcPath));
+    return files;  // not cached: a resident copy cost every process about 45 MiB
+}
+#endif
 
 std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs::path pathToMvcmd) const {
 #ifndef DEPTHAI_ENABLE_DEVICE_FW
     throw std::invalid_argument("DepthAI compiled without support for MyriadX Device FW");
 #endif
-
-    {
-        std::unique_lock<std::mutex> lock(mtxDevice);
-        cvDevice.wait(lock, [this]() { return readyDevice; });
-    }
 
     std::vector<std::uint8_t> finalFwBinary;
 
@@ -170,41 +176,41 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
             logger::warn("OpenVINO {} is deprecated!", OpenVINO::getVersionName(version));
         }
 
-        std::vector<std::uint8_t> depthaiBinary;
-        std::vector<std::uint8_t> depthaiPatch;
-
+        const char* patchPath = nullptr;
         switch(version) {
             case OpenVINO::VERSION_2020_3:
                 throw std::runtime_error(fmt::format("OpenVINO {} is not available anymore", OpenVINO::getVersionName(version)));
                 break;
 
             case OpenVINO::VERSION_2020_4:
-                depthaiPatch = resourceMapDevice.at(DEPTHAI_CMD_OPENVINO_2020_4_PATCH_PATH);
+                patchPath = DEPTHAI_CMD_OPENVINO_2020_4_PATCH_PATH;
                 break;
 
             case OpenVINO::VERSION_2021_1:
-                depthaiPatch = resourceMapDevice.at(DEPTHAI_CMD_OPENVINO_2021_1_PATCH_PATH);
+                patchPath = DEPTHAI_CMD_OPENVINO_2021_1_PATCH_PATH;
                 break;
 
             case OpenVINO::VERSION_2021_2:
-                depthaiPatch = resourceMapDevice.at(DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH);
+                patchPath = DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH;
                 break;
 
             case OpenVINO::VERSION_2021_3:
-                depthaiPatch = resourceMapDevice.at(DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH);
+                patchPath = DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH;
                 break;
 
             case OpenVINO::VERSION_2021_4:
             case OpenVINO::VERSION_2022_1:
             case MAIN_FW_VERSION:
-                depthaiBinary = resourceMapDevice.at(MAIN_FW_PATH);
                 break;
         }
 
-        if(!depthaiPatch.empty()) {
-            logger::debug("Patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version));
+        auto files = patchPath ? readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH, patchPath})
+                               : readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH});
+        std::vector<std::uint8_t> depthaiBinary = std::move(files.at(MAIN_FW_PATH));
 
-            depthaiBinary = resourceMapDevice.at(MAIN_FW_PATH);
+        if(patchPath) {
+            logger::debug("Patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version));
+            const auto& depthaiPatch = files.at(patchPath);
 
             int64_t patchedSize = bspatch_mem_get_newsize(depthaiPatch.data(), depthaiPatch.size());
             if(patchedSize < 0) throw std::runtime_error("Invalid OpenVINO FW patch");
@@ -240,20 +246,10 @@ constexpr static auto CMRC_DEPTHAI_BOOTLOADER_TAR_XZ = "depthai-bootloader-fwp-"
 constexpr static auto DEVICE_BOOTLOADER_USB_PATH = "depthai-bootloader-usb.cmd";
 constexpr static auto DEVICE_BOOTLOADER_ETH_PATH = "depthai-bootloader-eth.cmd";
 
-constexpr static std::array<const char*, 2> RESOURCE_LIST_BOOTLOADER = {
-    DEVICE_BOOTLOADER_USB_PATH,
-    DEVICE_BOOTLOADER_ETH_PATH,
-};
-
 std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type type) const {
 #ifndef DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW
     throw std::invalid_argument("DepthAI compiled without support for MyriadX Device Bootloader FW");
 #endif
-
-    {
-        std::unique_lock<std::mutex> lock(mtxBootloader);
-        cvBootloader.wait(lock, [this]() { return readyBootloader; });
-    }
 
     std::string blEnvVar;
     if(type == dai::bootloader::Type::USB) {
@@ -280,7 +276,7 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
 
         case dai::bootloader::Type::USB:
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-            return resourceMapBootloader.at(DEVICE_BOOTLOADER_USB_PATH);
+            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_USB_PATH}).at(DEVICE_BOOTLOADER_USB_PATH));
 #else
             throw std::runtime_error(
                 "DepthAI compiled without embedded MyriadX Device Bootloader FW resources. Provide firmware with DEPTHAI_BOOTLOADER_BINARY_USB.");
@@ -289,7 +285,7 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
 
         case dai::bootloader::Type::NETWORK:
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-            return resourceMapBootloader.at(DEVICE_BOOTLOADER_ETH_PATH);
+            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_ETH_PATH}).at(DEVICE_BOOTLOADER_ETH_PATH));
 #else
             throw std::runtime_error(
                 "DepthAI compiled without embedded MyriadX Device Bootloader FW resources. Provide firmware with DEPTHAI_BOOTLOADER_BINARY_ETH.");
@@ -360,104 +356,18 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
     }
 }
 
-namespace {
-std::atomic<Resources*> forkTarget{nullptr};  // cleared by the destructor, so the fork handler never uses a destroyed instance
-
 #if defined(__unix__) || defined(__APPLE__)
+namespace {
 [[maybe_unused]] const int forkHandlers = pthread_atfork(  // the library's fork handler, registered at load
-    [] {
-        if(auto* resources = forkTarget.load()) resources->joinLazyThreads();  // the unpack threads log
-    },
+    nullptr,
     nullptr,
     [] { new(&spdlog::details::console_mutex::mutex()) std::mutex(); });  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
-#endif
 }  // namespace
+#endif
 
 Resources& Resources::getInstance() {
     static Resources instance;  // Guaranteed to be destroyed, instantiated on first use.
     return instance;
-}
-
-#ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-template <typename CV, typename BOOL, typename MTX, typename PATH, typename LIST, typename MAP>
-std::function<void()> getLazyTarXzFunction(MTX& mtx, CV& cv, BOOL& ready, PATH cmrcPath, LIST& resourceList, MAP& resourceMap) {
-    return [&mtx, &cv, &ready, cmrcPath, &resourceList, &resourceMap] {
-        using namespace std::chrono;
-
-        auto fs = cmrc::depthai::get_filesystem();
-        auto tarXz = fs.open(cmrcPath);
-
-        auto t1 = steady_clock::now();
-
-        struct archive* aPtr = archive_read_new();
-        DAI_CHECK_IN(aPtr);
-        dai::utility::ArchiveUtil archive(aPtr);
-        archive_read_support_filter_xz(archive.getA());
-        archive_read_support_format_tar(archive.getA());
-        int r = archive_read_open_memory(archive.getA(), tarXz.begin(), tarXz.size());
-        if(r != ARCHIVE_OK) {
-            throw std::runtime_error(fmt::format("Could not open embedded tar.xz. Returned {}", r));
-        }
-
-        auto t2 = steady_clock::now();
-
-        struct archive_entry* entry;
-        while(archive_read_next_header(archive.getA(), &entry) == ARCHIVE_OK) {
-            for(const auto& cpath : resourceList) {
-                std::string resPath(cpath);
-                if(resPath == std::string(archive_entry_pathname(entry))) {
-                    archive.readEntry(entry, resourceMap[resPath]);
-                    break;
-                }
-            }
-        }
-
-        for(const auto& cpath : resourceList) {
-            std::string resPath(cpath);
-            assert(resourceMap.count(resPath) > 0);
-        }
-
-        auto t3 = steady_clock::now();
-
-        logger::debug(
-            "Resources - Archive '{}' open: {}, archive read: {}", cmrcPath, duration_cast<milliseconds>(t2 - t1), duration_cast<milliseconds>(t3 - t2));
-
-        {
-            std::unique_lock<std::mutex> l(mtx);
-            ready = true;
-        }
-        cv.notify_all();
-    };
-}
-#endif
-
-Resources::Resources() {
-    struct archive* a = archive_read_new();  // Preinit libarchive
-    auto r = archive_read_free(a);
-    assert(r == ARCHIVE_OK);
-    (void)r;
-
-#if defined(DEPTHAI_ENABLE_DEVICE_FW) && defined(DEPTHAI_RESOURCE_COMPILED_BINARIES)
-    lazyThreadDevice = std::thread(getLazyTarXzFunction(mtxDevice, cvDevice, readyDevice, CMRC_DEPTHAI_DEVICE_TAR_XZ, RESOURCE_LIST_DEVICE, resourceMapDevice));
-#endif
-
-#if defined(DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW) && defined(DEPTHAI_RESOURCE_COMPILED_BINARIES)
-    lazyThreadBootloader = std::thread(
-        getLazyTarXzFunction(mtxBootloader, cvBootloader, readyBootloader, CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, RESOURCE_LIST_BOOTLOADER, resourceMapBootloader));
-#endif
-
-    forkTarget = this;
-}
-
-Resources::~Resources() {
-    forkTarget = nullptr;
-    joinLazyThreads();
-}
-
-void Resources::joinLazyThreads() {
-    std::lock_guard<std::mutex> lock(joinMutex);
-    if(lazyThreadDevice.joinable()) lazyThreadDevice.join();
-    if(lazyThreadBootloader.joinable()) lazyThreadBootloader.join();
 }
 
 std::vector<std::uint8_t> Resources::getDeviceFirmware(bool usb2Mode, OpenVINO::Version version) const {
