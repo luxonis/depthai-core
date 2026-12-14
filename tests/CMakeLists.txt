@@ -1310,6 +1310,9 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
 endif()
 
+dai_add_test(imgframe_host_frames_test src/ondevice_tests/imgframe_host_frames_test.cpp)
+dai_set_test_labels(imgframe_host_frames_test ondevice rvc2_all rvc4 ci)
+
 # Benchmark tests
 dai_add_test(benchmark_test src/ondevice_tests/pipeline/node/benchmark_test.cpp)
 dai_set_test_labels(benchmark_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci)
