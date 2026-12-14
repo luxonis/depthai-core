@@ -373,9 +373,12 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Rectify input images or not. Turns the Rectification subnode on or off.
      *
-     * @deprecated This API is deprecated and will be removed in a future release.
+     * @deprecated This function is deprecated and will be removed in a future release. The rectification state is now automatically detected from
+     * the image transformations of the input frames: frames that are already rectified are forwarded unchanged.
      */
-    [[deprecated("StereoDepth::setRectification is deprecated and will be removed in a future release.")]] void setRectification(bool enable);
+    [[deprecated("StereoDepth::setRectification is deprecated and will be removed in a future release. The rectification state is now automatically "
+                 "detected from the image transformations of the input frames.")]]
+    void setRectification(bool enable);
 
     /**
      * Computes and combines disparities in both L-R and R-L directions, and combine them.

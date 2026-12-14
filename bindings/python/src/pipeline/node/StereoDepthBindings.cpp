@@ -223,7 +223,9 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
              py::arg("camera"),
              DOC(dai, node, StereoDepth, setDepthAlign, 2))
         .def("setRectification",
-             deprecatedMethod(&StereoDepth::setRectification, "StereoDepth.setRectification is deprecated and will be removed in a future release."),
+             deprecatedMethod(&StereoDepth::setRectification,
+                              "StereoDepth.setRectification is deprecated and will be removed in a future release. The rectification state is now "
+                              "automatically detected from the image transformations of the input frames."),
              py::arg("enable"),
              DOC(dai, node, StereoDepth, setRectification))
         .def("setLeftRightCheck",
