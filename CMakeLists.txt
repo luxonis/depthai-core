@@ -460,6 +460,7 @@ set(TARGET_CORE_SOURCES
     src/utility/Compression.cpp
     src/utility/Telemetry.cpp
     src/utility/Uuid.cpp
+    src/utility/BsplineUtils.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp

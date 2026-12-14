@@ -58,6 +58,13 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
                     py::arg("validateExtrinsics") = std::nullopt,
                     DOC(dai, CalibrationHandler, fromJson))
 
+        .def("setBsplineCorrection",
+             &CalibrationHandler::setBsplineCorrection,
+             py::arg("cameraId"),
+             py::arg("correction"),
+             DOC(dai, CalibrationHandler, setBsplineCorrection))
+        .def("getBsplineCorrection", &CalibrationHandler::getBsplineCorrection, py::arg("cameraId"), DOC(dai, CalibrationHandler, getBsplineCorrection))
+        .def("clearBsplineCorrection", &CalibrationHandler::clearBsplineCorrection, py::arg("cameraId"), DOC(dai, CalibrationHandler, clearBsplineCorrection))
         .def("getEepromData", &CalibrationHandler::getEepromData, DOC(dai, CalibrationHandler, getEepromData))
         .def("hasCalibrationData", &CalibrationHandler::hasCalibrationData, DOC(dai, CalibrationHandler, hasCalibrationData))
         .def("hasCameraCalibration", &CalibrationHandler::hasCameraCalibration, py::arg("cameraId"), DOC(dai, CalibrationHandler, hasCameraCalibration))

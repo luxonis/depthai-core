@@ -951,6 +951,49 @@ TEST_CASE("DynamicCalibration: on the RVC4 device, loads camera frames and appli
     p.wait();
 }
 
+TEST_CASE("DynamicCalibration: refuses to flash B-spline corrections and keeps running") {
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, true);
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+
+    const auto original = device->getCalibration();
+    const auto fxOf = [](const dai::CalibrationHandler& calibration) {
+        return calibration.getEepromData().cameraData.at(dai::CameraBoardSocket::CAM_B).intrinsicMatrix[0][0];
+    };
+    const float originalFx = fxOf(original);
+    const float flashedFx = fxOf(device->readCalibration());
+    p.start();
+
+    // Nothing is written: before this check, the host flashCalibration refuses the corrections too
+    dai::BsplineCorrection correction;
+    correction.nx = correction.ny = 4;
+    correction.gridBounds = {-1, -1, 1, 1};
+    correction.controlPoints.assign(32, 0.0);
+    auto eeprom = original.getEepromData();
+    eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = originalFx + 1.0f;
+    dai::CalibrationHandler rejected(eeprom);
+    rejected.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(rejected, true));
+    std::this_thread::sleep_for(1s);
+    CHECK(fxOf(device->getCalibration()) == originalFx);
+    REQUIRE(p.isRunning());
+
+    // Commands run in order: once this lands, the rejected command was handled without stopping the node
+    eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = originalFx + 2.0f;
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(dai::CalibrationHandler(eeprom), false));
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while(fxOf(device->getCalibration()) != Catch::Approx(originalFx + 2.0f) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(100ms);
+    }
+    CHECK(fxOf(device->getCalibration()) == Catch::Approx(originalFx + 2.0f));
+    CHECK(fxOf(device->readCalibration()) == flashedFx);
+
+    device->setCalibration(original);
+    p.stop();
+    p.wait();
+}
+
 namespace {
 // Lists the calibration library's threads ("dcl-worker") in the firmware with their allowed CPUs and nice value.
 const char* kDclThreadsScript = R"(
