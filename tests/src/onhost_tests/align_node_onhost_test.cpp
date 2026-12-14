@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "pipeline/utilities/Alignment/AlignGroup.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 
 namespace {
@@ -887,4 +888,34 @@ TEST_CASE("Test alignment maps of a turned source match the camera model for ran
     }
     CAPTURE(boundsChecks);
     CHECK(boundsChecks >= 170);  // 185 of the 200 seeds reach the bounds check on Linux x86_64
+}
+
+TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a padded NV12 frame") {
+    const std::array<std::array<float, 3>, 3> k = {{{4, 0, 2}, {0, 4, 2}, {0, 0, 1}}};
+    const dai::ImgTransformation transformation(4, 4, k);
+    const auto makeFrame = [&](dai::ImgFrame::Type type, size_t bytes) {
+        auto result = std::make_shared<dai::ImgFrame>();
+        result->setType(type);
+        result->setSize(4, 4);
+        result->setData(std::vector<uint8_t>(bytes));
+        result->setTransformation(transformation);
+        return result;
+    };
+    const auto depth = makeFrame(dai::ImgFrame::Type::RAW16, 32);
+    const auto groupWithNv12 = [&](size_t bytes, unsigned int chromaOffset) {
+        auto color = makeFrame(dai::ImgFrame::Type::NV12, bytes);
+        color->fb.stride = 4;
+        color->fb.p2Offset = chromaOffset;
+        dai::MessageGroup group;
+        group.add("depth", depth);
+        group.add("color", color);
+        return group;
+    };
+
+    CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithNv12(40, 32), *depth, transformation));
+    CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithNv12(24, 0), *depth, transformation));
+    CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(39, 32), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+    CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(40, 36), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+    CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(23, 0), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+    CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(40, 48), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
 }

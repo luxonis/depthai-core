@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -21,6 +22,46 @@ inline bool isAlignGroupFrameType(ImgFrame::Type type) {
         if(type == supported) return true;
     }
     return false;
+}
+
+struct AlignGroupPlane {
+    size_t offset;
+    size_t rows;
+    size_t rowBytes;
+    size_t stride;
+};
+
+inline bool alignGroupPlaneFits(const AlignGroupPlane& plane, size_t dataSize) {
+    if(plane.rows == 0 || plane.rowBytes == 0 || plane.stride < plane.rowBytes || plane.offset > dataSize || plane.rowBytes > dataSize - plane.offset) {
+        return false;
+    }
+    return plane.rows - 1 <= (dataSize - plane.offset - plane.rowBytes) / plane.stride;
+}
+
+inline std::vector<AlignGroupPlane> alignGroupPlanes(const ImgFrame& frame) {
+    using Type = ImgFrame::Type;
+    const size_t width = frame.getWidth();
+    const size_t height = frame.getHeight();
+    const size_t stride = frame.getStride();
+    const size_t first = frame.fb.p1Offset;
+    const Type type = frame.getType();
+    if(type == Type::NV12) {
+        const size_t chroma = frame.fb.p2Offset ? frame.fb.p2Offset : first + stride * height;
+        return {{first, height, width, stride}, {chroma, height / 2, width / 2 * 2, stride}};
+    }
+    if(type == Type::YUV420p) {
+        const size_t second = frame.fb.p2Offset ? frame.fb.p2Offset : first + stride * height;
+        const size_t third = frame.fb.p3Offset ? frame.fb.p3Offset : second + stride / 2 * (height / 2);
+        return {{first, height, width, stride}, {second, height / 2, width / 2, stride / 2}, {third, height / 2, width / 2, stride / 2}};
+    }
+    if(type == Type::RGB888p || type == Type::BGR888p) {
+        const size_t planeSize = stride * height;
+        const size_t second = frame.fb.p2Offset > first ? frame.fb.p2Offset : first + planeSize;
+        const size_t third = frame.fb.p3Offset > frame.fb.p2Offset ? frame.fb.p3Offset : first + 2 * planeSize;
+        return {{first, height, width, stride}, {second, height, width, stride}, {third, height, width, stride}};
+    }
+    const size_t bytesPerPixel = (type == Type::RGB888i || type == Type::BGR888i) ? 3 : (type == Type::RAW16 ? 2 : 1);
+    return {{first, height, width * bytesPerPixel, stride}};
 }
 
 inline std::shared_ptr<ImgFrame> alignGroupDepth(const MessageGroup& group) {
@@ -49,14 +90,15 @@ inline void validateAlignGroup(const MessageGroup& group, const ImgFrame& depth,
             throw std::runtime_error(
                 fmt::format("Align MessageGroup entry '{}' must have the same intrinsics, extrinsics, distortion and pixel grid as depth", entry.first));
         }
-        const auto layout = frame->getFrame();
-        const size_t required = (layout.rows - 1) * layout.step[0] + layout.cols * layout.elemSize();
-        if(required > frame->getData().size()) {
-            throw std::runtime_error("Align MessageGroup frame buffer is smaller than its strided layout");
-        }
         const bool chromaSubsampled = frame->getType() == ImgFrame::Type::NV12 || frame->getType() == ImgFrame::Type::YUV420p;
         if(chromaSubsampled && oddSize) {
             throw std::runtime_error("Align MessageGroup YUV frames require even dimensions");
+        }
+        const size_t dataSize = frame->getData().size();
+        for(const auto& plane : alignGroupPlanes(*frame)) {
+            if(!alignGroupPlaneFits(plane, dataSize)) {
+                throw std::runtime_error("Align MessageGroup frame buffer is smaller than its strided layout");
+            }
         }
     }
 }
