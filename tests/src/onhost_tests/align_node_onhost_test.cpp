@@ -918,4 +918,17 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(40, 36), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(23, 0), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithNv12(40, 48), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+
+    const auto groupWithYuv420 = [&](size_t bytes) {
+        auto color = makeFrame(dai::ImgFrame::Type::YUV420p, bytes);
+        color->fb.stride = 4;
+        color->fb.p2Offset = 64;
+        color->fb.p3Offset = 128;
+        dai::MessageGroup group;
+        group.add("depth", depth);
+        group.add("color", color);
+        return group;
+    };
+    CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithYuv420(132), *depth, transformation));
+    CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithYuv420(131), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
 }
