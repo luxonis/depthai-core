@@ -26,6 +26,10 @@ struct AutoCalibrationTestAccess {
         return {std::move(calibration), std::move(report.coveragesAcquired)};
     }
 
+    static bool update(AutoCalibration& node) {
+        return node.updateCalibrationProcess(std::make_shared<CalibrationHandler>());
+    }
+
     static std::shared_ptr<MessageQueue> connect(AutoCalibration& node) {
         node.dynamicCalibration->calibrationOutput.link(node.dynamicCalibrationQueue);
         node.dynamicCalibration->coverageOutput.link(node.coverageQueue);
@@ -84,9 +88,31 @@ class RecalibrationConsumer : public dai::node::AutoCalibration {
     std::promise<Access::Result> completed;
 };
 
+class UpdateConsumer : public dai::node::AutoCalibration {
+   public:
+    UpdateConsumer() {
+        initialConfig->dataConfidenceThreshold = 0.85f;
+        initialConfig->maxImagesPerRecalibration = 2;
+        initialConfig->validationSetSize = 0;  // Apply the first new calibration without validating it
+        initialConfig->flashCalibration = true;
+        buildInternal();
+    }
+
+    void run() override {
+        try {
+            completed.set_value(Access::update(*this));
+        } catch(...) {
+            completed.set_exception(std::current_exception());
+        }
+    }
+
+    std::promise<bool> completed;
+};
+
+template <typename Consumer = RecalibrationConsumer>
 struct ConsumerFixture {
     dai::Pipeline pipeline{false};
-    std::shared_ptr<RecalibrationConsumer> consumer = std::make_shared<RecalibrationConsumer>();
+    std::shared_ptr<Consumer> consumer = std::make_shared<Consumer>();
 
     ConsumerFixture() {
         pipeline.add(consumer);
@@ -104,7 +130,7 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     const auto stale = GENERATE(std::make_pair(false, false), std::make_pair(true, false), std::make_pair(false, true), std::make_pair(true, true));
     CAPTURE(stale.first, stale.second);
 
-    ConsumerFixture fixture;
+    ConsumerFixture<> fixture;
     auto& consumer = *fixture.consumer;
     auto commands = Access::connect(consumer);
     if(stale.first) {
@@ -157,6 +183,44 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     REQUIRE(result.coverages.size() == 1);
     REQUIRE(result.coverages.front().first == Catch::Approx(0.75f));
     REQUIRE(result.coverages.front().second == Catch::Approx(0.9f));
+}
+
+TEST_CASE("AutoCalibration applies a calibration with B-spline corrections without flashing it", "[AutoCalibration]") {
+    ConsumerFixture<UpdateConsumer> fixture;
+    auto& consumer = *fixture.consumer;
+    auto commands = Access::connect(consumer);
+    const auto nextCommand = [&commands]() {
+        bool timedOut = false;
+        auto command = commands->get<dai::DynamicCalibrationControl>(5s, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(command != nullptr);
+        return command->command;
+    };
+    auto completed = consumer.completed.get_future();
+    consumer.start();
+    while(!std::holds_alternative<dai::DynamicCalibrationControl::Commands::StartCalibration>(nextCommand())) {
+    }
+
+    auto coverage = std::make_shared<dai::CoverageData>();
+    coverage->coverageAcquired = 1.0f;
+    coverage->dataAcquired = 1.0f;
+    Access::sendCoverage(consumer, coverage);
+    dai::BsplineCorrection correction;
+    correction.nx = correction.ny = 4;
+    correction.gridBounds = {-1, -1, 1, 1};
+    correction.controlPoints.assign(32, 0.0);
+    dai::DynamicCalibrationResult::Data data;
+    data.newCalibration.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
+    data.dataConfidence = 1.0f;
+    Access::sendResult(consumer, std::make_shared<dai::DynamicCalibrationResult>(data, "Calibration succeeded"));
+
+    auto command = nextCommand();
+    while(!std::holds_alternative<dai::DynamicCalibrationControl::Commands::ApplyCalibration>(command)) command = nextCommand();
+    const auto& apply = std::get<dai::DynamicCalibrationControl::Commands::ApplyCalibration>(command);
+    CHECK_FALSE(apply.flash);
+    CHECK(apply.calibration.getBsplineCorrection(dai::CameraBoardSocket::CAM_B).has_value());
+    REQUIRE(completed.wait_for(5s) == std::future_status::ready);
+    CHECK(completed.get());
 }
 
 // The RVC4 firmware constructs the node from these properties and starts from their config; the construction itself

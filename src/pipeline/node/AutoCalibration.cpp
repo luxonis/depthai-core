@@ -33,6 +33,16 @@ void addAutoCalibrationAggregateRotationDifference(
     properties["auto_calibration_pairwise_rotation_difference_sums"] = std::move(pairwiseRotationDifferenceJson);
 }
 
+std::shared_ptr<DynamicCalibrationControl> applyCommand(const CalibrationHandler& calibration, bool flash, spdlog::async_logger& logger) {
+    if(flash && !calibration.getEepromData().bsplineCorrections.empty()) {
+        logger.warn(
+            "AutoCalibration: the calibration carries B-spline corrections, which the EEPROM cannot store. Applying it without "
+            "flashing (AutoCalibrationConfig::flashCalibration)");
+        flash = false;
+    }
+    return DynamicCalibrationControl::applyCalibration(calibration, flash);
+}
+
 }  // namespace
 
 struct AutoCalibration::TelemetryAggregateState {
@@ -508,7 +518,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
         if(initialConfig->validationSetSize == 0) {
             auto newCalibration = getNewCalibration(MAX_FAILS_PER_RECALIBRATION_DEFAULT, report);
             if(newCalibration) {
-                dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*newCalibration, initialConfig->flashCalibration));
+                dynamicCalibrationCommandQueue.send(applyCommand(*newCalibration, initialConfig->flashCalibration, *logger));
                 auto resultOutput = std::make_shared<AutoCalibrationResult>(0., 0., true, *newCalibration);
                 output.send(resultOutput);
                 recordAggregateOutput(true);
@@ -528,7 +538,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
             recordAggregateValidationMetrics(report.dataConfidence, report.calibrationConfidence);
             if(metrics->dataConfidence > initialConfig->dataConfidenceThreshold) {
                 if(metrics->calibrationConfidence > initialConfig->calibrationConfidenceThreshold) {
-                    dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*calibration, initialConfig->flashCalibration));
+                    dynamicCalibrationCommandQueue.send(applyCommand(*calibration, initialConfig->flashCalibration, *logger));
                     auto resultOutput = std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *calibration);
                     output.send(resultOutput);
                     recordAggregateOutput(true);
