@@ -1,0 +1,79 @@
+#include <algorithm>
+#include <catch2/catch_all.hpp>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <thread>
+#include <vector>
+
+#include "depthai/depthai.hpp"
+
+namespace {
+std::map<dai::CameraBoardSocket, dai::ImgTransformation> capture(const dai::DeviceInfo& deviceInfo,
+                                                                 const std::vector<dai::CameraBoardSocket>& sockets,
+                                                                 dai::CameraImageOrientation orientation) {
+    const auto start = std::chrono::steady_clock::now();
+    auto rebooted = [&] {
+        const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
+        return std::any_of(devices.begin(), devices.end(), [&](const auto& info) {
+            return info.deviceId == deviceInfo.deviceId && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER);
+        });
+    };
+    while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    std::map<dai::CameraBoardSocket, std::shared_ptr<dai::MessageQueue>> queues;
+    for(const auto socket : sockets) {
+        auto camera = pipeline.create<dai::node::Camera>()->build(socket);
+        camera->setImageOrientation(orientation);
+        queues[socket] = camera->requestOutput({640, 400})->createOutputQueue();
+    }
+    pipeline.start();
+    std::map<dai::CameraBoardSocket, dai::ImgTransformation> captures;
+    for(const auto& [socket, queue] : queues) {
+        const auto frame = queue->get<dai::ImgFrame>();
+        REQUIRE(frame != nullptr);
+        captures[socket] = frame->getTransformation();
+    }
+    pipeline.stop();
+    return captures;
+}
+}  // namespace
+
+TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]") {
+    dai::DeviceInfo deviceInfo;
+    std::vector<dai::CameraBoardSocket> sockets;
+    {
+        dai::Device device;
+        if(device.getPlatform() != dai::Platform::RVC2) SKIP("setImageOrientation flips the sensor readout only on RVC2");
+        deviceInfo = device.getDeviceInfo();
+        deviceInfo.state = X_LINK_ANY_STATE;
+        const auto eeprom = device.readCalibration().getEepromData();
+        for(const auto& camera : device.getConnectedCameraFeatures()) {
+            const bool isIsp = std::any_of(camera.supportedTypes.begin(), camera.supportedTypes.end(), [](auto type) {
+                return type == dai::CameraSensorType::COLOR || type == dai::CameraSensorType::MONO;
+            });
+            if(isIsp && eeprom.cameraData.count(camera.socket)) sockets.push_back(camera.socket);
+        }
+    }
+    if(sockets.empty()) SKIP("No calibrated camera");
+
+    const auto normal = capture(deviceInfo, sockets, dai::CameraImageOrientation::NORMAL);
+    for(const auto orientation :
+        {dai::CameraImageOrientation::HORIZONTAL_MIRROR, dai::CameraImageOrientation::VERTICAL_FLIP, dai::CameraImageOrientation::ROTATE_180_DEG}) {
+        const int flips = static_cast<int>(orientation);
+        for(const auto& [socket, oriented] : capture(deviceInfo, sockets, orientation)) {
+            CAPTURE(flips, static_cast<int>(socket));
+            auto expected = normal.at(socket);
+            if(flips & 1) expected.addFlipHorizontal();
+            if(flips & 2) expected.addFlipVertical();
+            const auto actualK = oriented.getIntrinsicMatrix();
+            const auto expectedK = expected.getIntrinsicMatrix();
+            for(int row = 0; row < 3; ++row) {
+                for(int col = 0; col < 3; ++col) {
+                    CAPTURE(row, col);
+                    CHECK_THAT(actualK[row][col], Catch::Matchers::WithinAbs(expectedK[row][col], 1e-2));
+                }
+            }
+        }
+    }
+}
