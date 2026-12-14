@@ -23,14 +23,14 @@ __kernel void scatter_depth(__global const ushort* src, __global const int* map,
     float projected = x + shifts[depth] * rays[i];
     if(!(projected > -1.5f && projected < width + 0.5f)) return;
     int u = projected >= 0.5f ? (int)(projected + 0.5f) : (projected <= -0.5f ? -1 : 0);
-    // Match the DSP's ordered overwrite, including its one-pixel hole fill.
-    // High bits reproduce traversal order; low bits carry the winning source depth.
-    uint rank = ((uint)(shift > 0 ? width - x : x + 1) << 16) | depth;
+    // Match the CPU's ordered splat: the last splat wins, and a one-pixel crack fill only lands where no splat does (the first fill wins).
+    // Bit 31 marks a splat, bits 16-30 the traversal order (inverted for fills), the low bits the source depth.
+    uint order = (uint)(shift > 0 ? width - x : x + 1);
     int row = i - x;
-    if(u >= 0 && u < width) atomic_max(winners + row + u, rank);
+    if(u >= 0 && u < width) atomic_max(winners + row + u, 0x80000000u | (order << 16) | depth);
     if(u != x) {
         u += shift > 0 ? 1 : -1;
-        if(u >= 0 && u < width) atomic_max(winners + row + u, rank);
+        if(u >= 0 && u < width) atomic_max(winners + row + u, ((uint)(width + 1) - order) << 16 | depth);
     }
 }
 __kernel void gather_depth(__global const int* map2, __global const uint* winners,

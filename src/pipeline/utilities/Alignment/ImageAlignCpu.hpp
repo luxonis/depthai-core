@@ -138,9 +138,9 @@ inline void remapAndShiftDepth(const cv::Mat& input,
                         write(x, x, depth);
                         continue;
                     }
-                    for(const int target : {u, u + (shiftPositive ? 1 : -1)}) {
-                        if(target >= 0 && target < width) write(target, x, depth);
-                    }
+                    if(u >= 0 && u < width) write(u, x, depth);
+                    const int crack = u + (shiftPositive ? 1 : -1);
+                    if(crack >= 0 && crack < width && aligned[crack] == 0) write(crack, x, depth);  // Fill a crack, never cover the previous splat
                 }
             }
         },

@@ -1079,7 +1079,7 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                     if(u >= 0 && u < rectified.cols) shifted.at<uint16_t>(y, u) = depth;
                     if(u != x) {
                         u += shift > 0 ? 1 : -1;
-                        if(u >= 0 && u < rectified.cols) shifted.at<uint16_t>(y, u) = depth;
+                        if(u >= 0 && u < rectified.cols && shifted.at<uint16_t>(y, u) == 0) shifted.at<uint16_t>(y, u) = depth;
                     }
                 }
             cv::remap(shifted, expected, x2, y2, cv::INTER_NEAREST, cv::BORDER_CONSTANT);

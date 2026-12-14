@@ -231,9 +231,9 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
                         write(x, x);
                         continue;
                     }
-                    for(const int column : {u, u + (shiftPositive ? 1 : -1)}) {
-                        if(column >= 0 && column < width) write(column, x);
-                    }
+                    if(u >= 0 && u < width) write(u, x);
+                    const int crack = u + (shiftPositive ? 1 : -1);
+                    if(crack >= 0 && crack < width && aligned[crack] == 0) write(crack, x);  // Fill a crack, never cover the previous splat
                 }
             }
         },

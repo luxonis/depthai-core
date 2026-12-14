@@ -1237,3 +1237,43 @@ TEST_CASE("Align MessageGroup followers equal aligned depth for random geometrie
     pipeline.stop();
     pipeline.wait();
 }
+
+TEST_CASE("Align MessageGroup followers move by the rounded depth shift", "[align][group]") {
+    const float baseline = GENERATE(-100.0f, 100.0f);
+    const uint16_t z = GENERATE(400, 1333);  // 2.0 px and 0.6 px shifts at f = 8
+    CAPTURE(baseline, z);
+    const int shift = static_cast<int>(std::lround(8.0f * 100.0f / z)) * (baseline < 0 ? 1 : -1);
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 8}, {0, 8, 4}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::ImgTransformation source(
+        16, 8, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    const dai::ImgTransformation target(
+        16, 8, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    std::vector<uint8_t> columns(128);
+    for(size_t i = 0; i < columns.size(); ++i) columns[i] = static_cast<uint8_t>(100 + i % 16);
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(128, z))));
+    group->add("column", frame(dai::ImgFrame::Type::GRAY8, source, columns));
+    targetQueue->send(frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(128)));
+    input->send(group);
+    bool timedOut = false;
+    auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(aligned != nullptr);
+    const auto column = aligned->get<dai::ImgFrame>("column");
+    for(int x = 2; x < 14; ++x) {
+        CAPTURE(x);
+        CHECK(column->getData()[4 * 16 + x] - 100 - x == shift);
+    }
+    pipeline.stop();
+    pipeline.wait();
+}
