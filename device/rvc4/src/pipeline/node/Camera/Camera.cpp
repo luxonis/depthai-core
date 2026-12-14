@@ -912,6 +912,7 @@ std::vector<size_t> Camera::getIspIndices() const {
 void Camera::setupResizers(const SensorConfig& config) {
     std::vector<std::tuple<uint32_t, uint32_t, float, size_t>> outSizes;
     size_t specIndex = 0;
+    const int flips = std::max(0, static_cast<int>(properties.imageOrientation));  // CameraImageOrientation bits: 1 mirror, 2 flip; AUTO is NORMAL
     auto cameraFeautures = CameraDiscovery::getInstance().getCameraFeatures(properties.cameraName, properties.boardSocket);
     auto sensorName = cameraFeautures.sensorName;
     const auto ispScalers = CameraDiscovery::getInstance().getAvailableISPScalers(properties.boardSocket);
@@ -1086,7 +1087,6 @@ void Camera::setupResizers(const SensorConfig& config) {
                     height,
                     maxWidth,
                     maxHeight);
-        const int flips = std::max(0, static_cast<int>(properties.imageOrientation));  // CameraImageOrientation bits: 1 mirror, 2 flip; AUTO is NORMAL
         const bool resize =
             !spec.ispOutput && (resolutionWidth != width || resolutionHeight != height || (spec.enableUndistortion && *spec.enableUndistortion));
         if(resize || flips != 0) {
@@ -1094,8 +1094,8 @@ void Camera::setupResizers(const SensorConfig& config) {
             ImageManipConfig config;
             if(flips & 1) config.addFlipHorizontal();  // The sensors read out unflipped, so ImageManip flips the image and its transformation
             if(flips & 2) config.addFlipVertical();
-            config.setOutputSize(width, height, ImageManipConfig::ResizeMode::STRETCH);  // Explicit size: auto ImageManip sizing is capped at 4000x3000
             if(!spec.ispOutput) {
+                config.setOutputSize(width, height, ImageManipConfig::ResizeMode::STRETCH);  // Explicit size: auto ImageManip sizing is capped at 4000x3000
                 if(resolutionWidth != width || resolutionHeight != height) {
                     switch(spec.resizeMode) {
                         using E = ImgResizeMode;

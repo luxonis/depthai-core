@@ -4,14 +4,15 @@
 #include <map>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "depthai/depthai.hpp"
 
 namespace {
-std::map<dai::CameraBoardSocket, dai::ImgTransformation> capture(const dai::DeviceInfo& deviceInfo,
-                                                                 const std::vector<dai::CameraBoardSocket>& sockets,
-                                                                 dai::CameraImageOrientation orientation) {
+std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> capture(const dai::DeviceInfo& deviceInfo,
+                                                                                  const std::vector<dai::CameraBoardSocket>& sockets,
+                                                                                  dai::CameraImageOrientation orientation) {
     const auto start = std::chrono::steady_clock::now();
     auto rebooted = [&] {
         const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
@@ -21,18 +22,19 @@ std::map<dai::CameraBoardSocket, dai::ImgTransformation> capture(const dai::Devi
     };
     while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
-    std::map<dai::CameraBoardSocket, std::shared_ptr<dai::MessageQueue>> queues;
+    std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;  // Key: socket, ISP output
     for(const auto socket : sockets) {
         auto camera = pipeline.create<dai::node::Camera>()->build(socket);
         camera->setImageOrientation(orientation);
-        queues[socket] = camera->requestOutput({640, 400})->createOutputQueue();
+        queues[{socket, false}] = camera->requestOutput({640, 400})->createOutputQueue();
+        queues[{socket, true}] = camera->requestIspOutput()->createOutputQueue();
     }
     pipeline.start();
-    std::map<dai::CameraBoardSocket, dai::ImgTransformation> captures;
-    for(const auto& [socket, queue] : queues) {
+    std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captures;
+    for(const auto& [key, queue] : queues) {
         const auto frame = queue->get<dai::ImgFrame>();
         REQUIRE(frame != nullptr);
-        captures[socket] = frame->getTransformation();
+        captures[key] = frame->getTransformation();
     }
     pipeline.stop();
     return captures;
@@ -60,9 +62,10 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
     for(const auto orientation :
         {dai::CameraImageOrientation::HORIZONTAL_MIRROR, dai::CameraImageOrientation::VERTICAL_FLIP, dai::CameraImageOrientation::ROTATE_180_DEG}) {
         const int flips = static_cast<int>(orientation);
-        for(const auto& [socket, oriented] : capture(deviceInfo, sockets, orientation)) {
-            CAPTURE(flips, static_cast<int>(socket));
-            auto expected = normal.at(socket);
+        for(const auto& [key, oriented] : capture(deviceInfo, sockets, orientation)) {
+            CAPTURE(flips, static_cast<int>(key.first), key.second);
+            auto expected = normal.at(key);
+            CHECK(oriented.getSize() == expected.getSize());
             if(flips & 1) expected.addFlipHorizontal();
             if(flips & 2) expected.addFlipVertical();
             const auto actualK = oriented.getIntrinsicMatrix();

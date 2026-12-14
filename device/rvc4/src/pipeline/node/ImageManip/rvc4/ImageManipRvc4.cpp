@@ -624,6 +624,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                 if(!msg) continue;
                 if(first) {
                     first = false;
+                    if(cfg.base.outputWidth == 0) cfg.setOutputSize(msg->getWidth(), msg->getHeight());  // ISP outputs keep the ISP frame size
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
                     auto undistortBaseIntrinsics =
