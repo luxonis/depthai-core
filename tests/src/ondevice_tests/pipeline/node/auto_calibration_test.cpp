@@ -128,10 +128,11 @@ TEST_CASE("AutoCalibration: an undrained blocking queue on one camera does not s
         SKIP("Skipping AutoCalibration test: CAM_B/C does not advertise 1280x800 required by AutoCalibration.");
     }
 
+    constexpr float fps = 30.f;
     dai::Pipeline pipeline(device);
-    pipeline.setAutoCalibrationMode(dai::Pipeline::AutoCalibrationMode::ON_START);
-    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
-    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B, kAutoCalibrationRequiredResolution, fps);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C, kAutoCalibrationRequiredResolution, fps);
+    pipeline.create<dai::node::AutoCalibration>()->build(camLeft, camRight);
     auto blockedQueue = camLeft->requestOutput({640, 400})->createOutputQueue(4, true);  // Never drained
     auto rightQueue = camRight->requestOutput({640, 400})->createOutputQueue(4, false);
 
@@ -146,9 +147,10 @@ TEST_CASE("AutoCalibration: an undrained blocking queue on one camera does not s
         return frames;
     };
     countRightFrames(3s);  // Long enough for the blocked queue to fill
-    const int framesAfterStall = countRightFrames(2s);
+    constexpr auto window = 2s;
+    const int framesAfterStall = countRightFrames(window);
     pipeline.stop();
     pipeline.wait();
 
-    REQUIRE(framesAfterStall > 10);
+    REQUIRE(framesAfterStall >= int(fps * window.count() / 2));  // at least half the frame rate; 0 while stalled
 }
