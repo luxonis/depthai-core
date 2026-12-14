@@ -75,7 +75,7 @@ TEST_CASE("Segmentation mask works with a proto larger than the input", "[detect
 }
 
 TEST_CASE("Segmentation mask reads the proto cells under each box", "[detection-parser-segmentation]") {
-    const int inputSize = GENERATE(64, 70);
+    const int inputSize = GENERATE(64, 70, 8);
     INFO("input " << inputSize << "x" << inputSize << ", proto 16x16");
     xt::xarray<float> protoValues = xt::zeros<float>({1, 1, 16, 16});
     for(int y = 0; y < 16; ++y) {
