@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
@@ -69,9 +71,9 @@ inline void remapFrame(ImgFrame& input, ImgFrame& output, const cv::Mat& mapX, c
     }
 
     CV_Assert(input.getWidth() % 2 == 0 && input.getHeight() % 2 == 0 && output.getWidth() % 2 == 0 && output.getHeight() % 2 == 0);
-    auto inputY = yuvPlaneView(input, 0);
+    const auto inputY = yuvPlaneView(input, 0);
     auto outputY = yuvPlaneView(output, 0);
-    cv::remap(inputY, outputY, mapX, mapY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(0));
+    CV_Assert(mapX.size() == outputY.size() && mapY.size() == outputY.size());
 
     const cv::Size chromaSize(output.getWidth() / 2, output.getHeight() / 2);
     cv::Mat chromaX, chromaY;
@@ -83,12 +85,30 @@ inline void remapFrame(ImgFrame& input, ImgFrame& output, const cv::Mat& mapX, c
         chromaX *= 0.5f;
         chromaY *= 0.5f;
     }
-    const bool interleaved = hasInterleavedChroma(input.getType());
-    for(int plane = 1; plane <= (interleaved ? 1 : 2); ++plane) {
-        auto inputChroma = yuvPlaneView(input, plane);
-        auto outputChroma = yuvPlaneView(output, plane);
-        cv::remap(inputChroma, outputChroma, chromaX, chromaY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(128, 128));
+    const int chromaPlanes = hasInterleavedChroma(input.getType()) ? 1 : 2;
+    std::array<cv::Mat, 2> inputChroma, outputChroma;
+    for(int plane = 0; plane < chromaPlanes; ++plane) {
+        inputChroma[plane] = yuvPlaneView(input, plane + 1);
+        outputChroma[plane] = yuvPlaneView(output, plane + 1);
     }
+
+    constexpr double kLumaPixelsPerBand = 32768.0;
+    const double bands = std::max(1.0, static_cast<double>(outputY.total()) / kLumaPixelsPerBand);
+    cv::parallel_for_(
+        cv::Range(0, chromaSize.height),
+        [&](const cv::Range& chromaRows) {
+            const cv::Range lumaRows(2 * chromaRows.start, 2 * chromaRows.end);
+            auto lumaBand = outputY.rowRange(lumaRows);
+            cv::remap(inputY, lumaBand, mapX.rowRange(lumaRows), mapY.rowRange(lumaRows), interpolation, cv::BORDER_CONSTANT, cv::Scalar(0));
+
+            const cv::Mat bandX = chromaX.rowRange(chromaRows);
+            const cv::Mat bandY = chromaY.empty() ? chromaY : chromaY.rowRange(chromaRows);
+            for(int plane = 0; plane < chromaPlanes; ++plane) {
+                auto chromaBand = outputChroma[plane].rowRange(chromaRows);
+                cv::remap(inputChroma[plane], chromaBand, bandX, bandY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(128, 128));
+            }
+        },
+        bands);
 }
 
 }  // namespace detail
