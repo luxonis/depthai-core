@@ -8,6 +8,7 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/utility/ReplayCache.hpp"
+#include "opencv/ReplayInternal.hpp"
 
 namespace replay_test {
 
@@ -98,6 +99,10 @@ inline void clearHostCache() {
 
 inline void setReplayCacheLimit(dai::Device& device, std::uint64_t bytes) {
     device.setReplayCacheLimit(bytes);
+}
+// The device keeps this quota in its cache index across sessions. Each case opens its own device.
+inline void resetReplayCacheLimit(dai::Device& device) {
+    setReplayCacheLimit(device, dai::replay::kDefaultCacheLimit);
 }
 inline dai::ReplayCacheInfo getReplayCacheInfo(dai::Device& device) {
     return device.getReplayCacheInfo();

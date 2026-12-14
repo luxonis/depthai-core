@@ -45,6 +45,7 @@ using replay_test::rangeSeq;
 using replay_test::rangeTs;
 using replay_test::replayDataAvailable;
 using replay_test::replayDataRoot;
+using replay_test::resetReplayCacheLimit;
 using replay_test::setArchiveEntry;
 using replay_test::setDecodeMode;
 using replay_test::setFast;
@@ -548,6 +549,7 @@ TEST_CASE("VA17 the larger entry at the same time is evicted first", "[replay][d
 
 TEST_CASE("VA18 the cache limit survives a closed device", "[replay][device]") {
     auto first = record_test::openRvc4OrSkip();
+    resetReplayCacheLimit(*first);
     const auto saved = getReplayCacheInfo(*first).limitBytes;
     first.reset();
     {

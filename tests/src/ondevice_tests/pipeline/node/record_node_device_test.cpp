@@ -75,6 +75,7 @@ struct Store {
     std::unique_ptr<RecordingGuard> guard;
 
     Store() : device(openRvc4OrSkip()), unsetReplay("DEPTHAI_REPLAY"), unsetRecord("DEPTHAI_RECORD"), devLog(*device, dai::LogLevel::DEBUG) {
+        replay_test::resetReplayCacheLimit(*device);
         try {
             deleteRecording(*device, "test");
         } catch(const std::exception&) {
@@ -94,6 +95,7 @@ struct Store {
         if(device && !device->isClosed()) return;
         auto fresh = skipIfMissing ? openRvc4OrSkip() : record_test::openFirst(dai::Platform::RVC4);
         if(!fresh) return;
+        replay_test::resetReplayCacheLimit(*fresh);
         devLog.rebind(*fresh);
         if(guard) guard->rebind(*fresh);
         device = std::move(fresh);

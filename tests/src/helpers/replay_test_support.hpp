@@ -308,6 +308,12 @@ inline TimedFrames takeTimedFrames(const std::shared_ptr<dai::MessageQueue>& que
     return taken;
 }
 
+inline std::shared_ptr<dai::Device> openReplayDevice() {
+    auto opened = record_test::openRvc4OrSkip();
+    resetReplayCacheLimit(*opened);
+    return opened;
+}
+
 struct DeviceReplay {
     std::shared_ptr<dai::Device> device;
     EnvGuard unsetReplay;
@@ -321,7 +327,7 @@ struct DeviceReplay {
     std::unique_ptr<RecordingGuard> recordings;
 
     DeviceReplay()
-        : device(record_test::openRvc4OrSkip()),
+        : device(openReplayDevice()),
           unsetReplay("DEPTHAI_REPLAY"),
           unsetRecord("DEPTHAI_RECORD"),
           unsetDecode("DEPTHAI_REPLAY_DECODE_MODE"),
