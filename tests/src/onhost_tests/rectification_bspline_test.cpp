@@ -56,7 +56,6 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
     const auto correction = *calib.getBsplineCorrection(socket);
-    const std::array<double, 4> intrinsics{{f, f, width / 2.0, height / 2.0}};
     const cv::Matx33d cameraMatrix(f, 0, width / 2.0, 0, f, height / 2.0, 0, 0, 1);
     std::vector<std::uint8_t> pixels(width * height);
     for(int y = 0; y < height; ++y) {
@@ -64,7 +63,7 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
             // OpenCV pixel p whose corrected pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
             std::array<double, 2> p{{double(x), double(y)}};
             for(int i = 0; i < 20; ++i) {
-                const auto raw = dai::utility::correctBspline(correction, intrinsics, p);
+                const auto raw = dai::utility::correctBspline(correction, k, p);
                 p = {{p[0] + x - raw[0], p[1] + y - raw[1]}};
             }
             std::vector<cv::Point2d> distorted{{p[0], p[1]}}, ideal;

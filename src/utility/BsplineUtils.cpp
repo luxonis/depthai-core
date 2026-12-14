@@ -19,7 +19,6 @@ std::array<double, 4> cubicBasis(double t) {
 }
 
 std::array<double, 2> bsplineDelta(const BsplineCorrection& c, double ux, double uy) {
-    require(!std::isnan(ux) && !std::isnan(uy), "NaN B-spline grid coordinate");  // std::clamp of NaN is undefined
     const double ix = 1
                       + (std::clamp(ux, c.gridBounds[0], c.gridBounds[2]) - c.gridBounds[0]) / (c.gridBounds[2] - c.gridBounds[0])
                             * (c.nx - 3);  // Control point i at ix = i; offset / span is in [0, 1], so no overflow
@@ -66,19 +65,10 @@ BsplineCorrection requireBsplineCorrection(const EepromData& eeprom, CameraBoard
     return it->second;
 }
 
-std::array<double, 2> correctBspline(const BsplineCorrection& c, const std::array<double, 4>& intrinsics, const std::array<double, 2>& pixel) {
-    const auto [fx, fy, cx, cy] = intrinsics;
-    const double ux = (pixel[0] - cx) / fx;
-    const double uy = (pixel[1] - cy) / fy;
-    const auto d = bsplineDelta(c, ux, uy);
-    return {{fx * (ux + d[0]) + cx, fy * (uy + d[1]) + cy}};
-}
-
 std::array<double, 2> correctBspline(const BsplineCorrection& c,
                                      const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
                                      const std::array<double, 2>& pixel) {
-    if(!std::isfinite(pixel[0]) || !std::isfinite(pixel[1])) return pixel;  // An invalid mesh or map point stays invalid instead of failing the whole mesh
-    const auto apply = [](const auto& m, double x, double y) {              // Homogeneous: K may carry skew, rotation or perspective from ImgTransformation
+    const auto apply = [](const auto& m, double x, double y) {  // Homogeneous: K may carry skew, rotation or perspective from ImgTransformation
         const double w = m[2][0] * x + m[2][1] * y + m[2][2];
         return std::array<double, 2>{{(m[0][0] * x + m[0][1] * y + m[0][2]) / w, (m[1][0] * x + m[1][1] * y + m[1][2]) / w}};
     };
@@ -94,6 +84,7 @@ std::array<double, 2> correctBspline(const BsplineCorrection& c,
         k[0][0] * adjugate[0][0] + k[0][1] * adjugate[1][0] + k[0][2] * adjugate[2][0];  // adjugate = det * K^-1; the homogeneous division cancels det
     require(det != 0 && std::isfinite(det), "Singular or nonfinite intrinsic matrix");
     const auto u = apply(adjugate, pixel[0], pixel[1]);
+    if(!std::isfinite(u[0]) || !std::isfinite(u[1])) return pixel;  // A nonfinite or huge pixel, or one on the vanishing line of K, stays as it is
     const auto d = bsplineDelta(c, u[0], u[1]);
     return apply(k, u[0] + d[0], u[1] + d[1]);
 }
