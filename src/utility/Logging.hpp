@@ -1,17 +1,30 @@
 #pragma once
-#include <spdlog/fmt/std.h>
-#include <spdlog/sinks/stdout_color_sinks.h>
-#include <spdlog/spdlog.h>
 
-#include <atomic>
-#include <condition_variable>
-#include <depthai/log/LogConstants.hpp>
-#include <depthai/log/LogLevel.hpp>
-#include <functional>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <string>
+#ifdef RVC2_FW
+
+    #include <spdlog/spdlog.h>
+
+namespace dai {
+
+namespace logger = spdlog;
+
+}  // namespace dai
+
+#else
+
+    #include <spdlog/fmt/std.h>
+    #include <spdlog/sinks/stdout_color_sinks.h>
+    #include <spdlog/spdlog.h>
+
+    #include <atomic>
+    #include <condition_variable>
+    #include <depthai/log/LogConstants.hpp>
+    #include <depthai/log/LogLevel.hpp>
+    #include <functional>
+    #include <map>
+    #include <memory>
+    #include <mutex>
+    #include <string>
 
 namespace dai {
 
@@ -42,7 +55,7 @@ class LogCallbackSink : public spdlog::sinks::sink {
     std::condition_variable callEnded;
     std::atomic<size_t> callbackCount{0};
     int nextId = 0;
-    std::map<int, std::shared_ptr<Entry>> callbacks;
+    std::map<int, std::shared_ptr<Entry> > callbacks;
 };
 
 class Logging {
@@ -151,3 +164,5 @@ inline void critical(const T& msg) {
 }  // namespace logger
 
 }  // namespace dai
+
+#endif
