@@ -16,6 +16,10 @@ namespace detail {
 
 inline constexpr const char* kAlignGroupDepthName = "depth";
 
+inline bool isChromaSubsampled(ImgFrame::Type type) {
+    return type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p;
+}
+
 inline bool isAlignGroupFrameType(ImgFrame::Type type) {
     using Type = ImgFrame::Type;
     for(const auto supported : {Type::RAW16, Type::GRAY8, Type::RAW8, Type::NV12, Type::YUV420p, Type::RGB888i, Type::BGR888i, Type::RGB888p, Type::BGR888p}) {
@@ -90,8 +94,7 @@ inline void validateAlignGroup(const MessageGroup& group, const ImgFrame& depth,
             throw std::runtime_error(
                 fmt::format("Align MessageGroup entry '{}' must have the same intrinsics, extrinsics, distortion and pixel grid as depth", entry.first));
         }
-        const bool chromaSubsampled = frame->getType() == ImgFrame::Type::NV12 || frame->getType() == ImgFrame::Type::YUV420p;
-        if(chromaSubsampled && oddSize) {
+        if(isChromaSubsampled(frame->getType()) && oddSize) {
             throw std::runtime_error("Align MessageGroup YUV frames require even dimensions");
         }
         const size_t dataSize = frame->getData().size();

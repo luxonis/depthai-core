@@ -392,14 +392,13 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     }
     if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = cv::INTER_NEAREST;
 
-    const bool followsGroupDepthShift = followsDepth && shiftMaps != nullptr;
     const bool isDepth = state.inputIsDepth && !isSegmentationMask && !followsDepth;
 
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
     remapFrame(inputImg, *rectified, state.mapX1, state.mapY1, interp, bgColor);
 
     auto warp2Input = rectified;
-    if(followsGroupDepthShift) {
+    if(followsDepth) {
         const bool groupDepthShifted = !shiftMaps->first.empty();
         if(groupDepthShifted) {
             auto shifted = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
@@ -660,12 +659,12 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
 }
 
 std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
+                                         const std::shared_ptr<ImgFrame>& depth,
                                          const ImgTransformation& target,
                                          const ImgFrameRunState& state,
                                          bool& warnedAboutDistortion,
                                          spdlog::async_logger& logger,
                                          Interpolation interpolation) {
-    const auto depth = detail::alignGroupDepth(group);
     detail::validateAlignGroup(group, *depth, target);
     std::pair<cv::Mat, cv::Mat> shiftMaps;
     auto output = std::make_shared<MessageGroup>();
@@ -759,7 +758,8 @@ void Align::run() {
 
         std::shared_ptr<Buffer> alignedInputMsg;
         if(group) {
-            alignedInputMsg = alignGroup(*group, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
+            alignedInputMsg = alignGroup(
+                *group, std::static_pointer_cast<ImgFrame>(geometry), alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
         } else {
             alignedInputMsg =
                 buildAlignedOutputMessage(inputMsg, inputDatatype, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);

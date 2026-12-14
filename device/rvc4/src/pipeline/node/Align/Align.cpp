@@ -131,10 +131,6 @@ void remapPlanarRgb(const std::shared_ptr<ImgFrame>& input,
     }
 }
 
-bool isChromaSubsampled(ImgFrame::Type type) {
-    return type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p;
-}
-
 bool isPlanarRgb(ImgFrame::Type type) {
     return type == ImgFrame::Type::RGB888p || type == ImgFrame::Type::BGR888p;
 }
@@ -179,7 +175,7 @@ void remapImage(const std::shared_ptr<ImgFrame>& input,
                 const cv::Mat& mapY,
                 const cv::InterpolationFlags interpolation,
                 const cv::Scalar& borderColor) {
-    if(isChromaSubsampled(input->getType())) {
+    if(detail::isChromaSubsampled(input->getType())) {
         remapFrame(*input, *output, mapX, mapY, interpolation);
     } else if(isPlanarRgb(input->getType())) {
         remapPlanarRgb(input, output, mapX, mapY, interpolation, borderColor);
@@ -445,7 +441,7 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     const auto bounds =
         detail::rectifiedBounds({inputWidth, inputHeight}, cv_M1, cv_d1, cv_R1, {outputWidth, outputHeight}, cv_M2, cv_R_back.t(), logger.get(), rectifiedK);
     auto cv_meshSize = bounds.size();
-    if(isChromaSubsampled(inputFrameType) || inputIsGroup) {
+    if(detail::isChromaSubsampled(inputFrameType) || inputIsGroup) {
         cv_meshSize.width += cv_meshSize.width % 2;
         cv_meshSize.height += cv_meshSize.height % 2;
     }

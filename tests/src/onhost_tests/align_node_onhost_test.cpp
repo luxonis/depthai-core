@@ -3,8 +3,10 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -931,4 +933,307 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
     };
     CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithYuv420(132), *depth, transformation));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithYuv420(131), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+}
+
+namespace {
+std::shared_ptr<dai::ImgFrame> frame(dai::ImgFrame::Type type, const dai::ImgTransformation& transform, const std::vector<uint8_t>& data) {
+    auto result = std::make_shared<dai::ImgFrame>();
+    const auto [width, height] = transform.getSize();
+    result->setType(type);
+    result->setSize(width, height);
+    result->setData(data);
+    result->setTransformation(transform);
+    return result;
+}
+
+std::vector<uint8_t> depthBytes(const std::vector<uint16_t>& pixels) {
+    std::vector<uint8_t> bytes(pixels.size() * sizeof(uint16_t));
+    std::memcpy(bytes.data(), pixels.data(), bytes.size());
+    return bytes;
+}
+
+uint16_t depthAt(const dai::ImgFrame& image, size_t index) {
+    uint16_t value;
+    std::memcpy(&value, image.getData().data() + index * sizeof(uint16_t), sizeof(value));
+    return value;
+}
+}  // namespace
+
+TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", "[align][group]") {
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
+    auto target = source;
+    const bool downscale = GENERATE(false, true);
+    if(downscale) target.addScale(0.5f, 0.5f);
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::BICUBIC);
+    align->initialConfig->staticDepthPlane = 42;
+    auto input = align->input.createInputQueue();
+    auto reference = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    auto passthrough = align->passthroughInput.createOutputQueue();
+
+    std::vector<uint16_t> depths(64, 0);
+    std::vector<uint8_t> gray(64, 0);
+    std::vector<uint8_t> planar(64 * 3, 0);
+    // Distinct depth and color values exercise the shared remaps when scaling.
+    depths[4 * 8 + 3] = 2000;
+    depths[4 * 8 + 4] = 1000;
+    gray[4 * 8 + 3] = 50;
+    gray[4 * 8 + 4] = 200;
+    for(size_t plane = 0; plane < 3; ++plane) {
+        planar[plane * 64 + 4 * 8 + 3] = 10 + plane;
+        planar[plane * 64 + 4 * 8 + 4] = 100 + plane;
+    }
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->setSequenceNum(123);
+    group->setTimestamp(std::chrono::steady_clock::now());
+    group->setTimestampSource(dai::SyncProperties::TimestampSource::HOST);
+    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths)));
+    group->add("gray", frame(dai::ImgFrame::Type::GRAY8, source, gray));
+    group->add("rgb", frame(dai::ImgFrame::Type::RGB888p, source, planar));
+    const auto [width, height] = target.getSize();
+    auto targetFrame = frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(width * height));
+
+    pipeline.start();
+    reference->send(targetFrame);
+    input->send(group);
+    bool timedOut = false;
+    auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(aligned != nullptr);
+    CHECK(aligned->getSequenceNum() == 123);
+    CHECK(aligned->getTimestamp() == group->getTimestamp());
+    CHECK(aligned->getTimestampSource() == group->getTimestampSource());
+    CHECK(aligned->getMessageNames() == group->getMessageNames());
+    auto depth = aligned->get<dai::ImgFrame>("depth");
+    auto color = aligned->get<dai::ImgFrame>("gray");
+    auto rgb = aligned->get<dai::ImgFrame>("rgb");
+    REQUIRE(depth != nullptr);
+    REQUIRE(color != nullptr);
+    REQUIRE(rgb != nullptr);
+    CHECK(depth->getWidth() == width);
+    CHECK(depth->getHeight() == height);
+    CHECK(depth->transformation.isEqualTransformation(target));
+    const size_t pixel = downscale ? 2 * width + 2 : 4 * width + 4;
+    CHECK(depthAt(*depth, pixel) == 1000);
+    CHECK(color->getData()[pixel] == 200);
+    for(size_t plane = 0; plane < 3; ++plane) CHECK(rgb->getData()[plane * width * height + pixel] == 100 + plane);
+    CHECK(depthAt(*depth, 0) == 0);
+    CHECK(color->getData()[0] == 0);
+    CHECK(passthrough->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut) == group);
+    REQUIRE_FALSE(timedOut);
+
+    // A single frame following a group must use the same rectification state.
+    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
+    input->send(frame(dai::ImgFrame::Type::GRAY8, source, gray));
+    auto single = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(single != nullptr);
+    CHECK(std::equal(single->getData().begin(), single->getData().end(), gray.begin(), gray.end()));
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Align MessageGroup rejects coloring calibration mismatches", "[align][group]") {
+    const bool changeIntrinsics = GENERATE(false, true);
+    CAPTURE(changeIntrinsics);
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
+    auto colorK = k;
+    auto colorExtrinsics = extrinsics;
+    if(changeIntrinsics) {
+        colorK[0][0] += 1;
+    } else {
+        colorExtrinsics.translation.x += 1;
+    }
+    const dai::ImgTransformation coloring(8, 8, colorK, dai::CameraModel::Perspective, {}, colorExtrinsics);
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    auto input = align->input.createInputQueue();
+    auto reference = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(64, 1000))));
+    group->add("color", frame(dai::ImgFrame::Type::GRAY8, coloring, std::vector<uint8_t>(64, 100)));
+    pipeline.start();
+    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
+    input->send(group);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(align->isRunning() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const bool rejected = !align->isRunning();
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(rejected);
+    CHECK(output->getSize() == 0);
+}
+
+TEST_CASE("Grouped depth matches standalone depth and shifts coloring with it", "[align][group]") {
+    const float baseline = GENERATE(-100.0f, 0.0f, 100.0f);
+    const uint16_t staticDepth = GENERATE(0, 1000);
+    CAPTURE(baseline, staticDepth);
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+    const dai::ImgTransformation target(8, 8, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    std::vector<uint16_t> depths(64);
+    std::vector<uint8_t> colors(64);
+    for(size_t i = 0; i < depths.size(); ++i) {
+        depths[i] = i % 3 == 0 ? 0 : (i % 2 == 0 ? 1000 : 2000);
+        colors[i] = depths[i] / 100;
+    }
+    auto depth = frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths));
+    auto color = frame(dai::ImgFrame::Type::GRAY8, source, colors);
+    auto reference = frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(64));
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    align->initialConfig->staticDepthPlane = staticDepth;
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    targetQueue->send(reference);
+    input->send(depth);
+    bool timedOut = false;
+    auto standalone = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(standalone != nullptr);
+    for(bool withColor : {false, true}) {
+        CAPTURE(withColor);
+        auto group = std::make_shared<dai::MessageGroup>();
+        group->add("depth", depth);
+        if(withColor) group->add("color", color);
+        targetQueue->send(reference);
+        input->send(group);
+        auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        auto groupedDepth = aligned->get<dai::ImgFrame>("depth");
+        REQUIRE(groupedDepth != nullptr);
+        CHECK(std::equal(groupedDepth->getData().begin(), groupedDepth->getData().end(), standalone->getData().begin(), standalone->getData().end()));
+        CHECK(groupedDepth->transformation.isEqualTransformation(standalone->transformation));
+        if(withColor) {
+            auto groupedColor = aligned->get<dai::ImgFrame>("color");
+            REQUIRE(groupedColor != nullptr);
+            for(size_t i = 0; i < groupedColor->getData().size(); ++i) CHECK(groupedColor->getData()[i] == depthAt(*groupedDepth, i) / 100);
+        }
+    }
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Align MessageGroup plane bounds match a per-row reference", "[align][group]") {
+    const auto naiveFits = [](const dai::detail::AlignGroupPlane& plane, size_t size) {
+        if(plane.rows == 0 || plane.rowBytes == 0 || plane.stride < plane.rowBytes) return false;
+        for(size_t row = 0; row < plane.rows; ++row) {
+            if(plane.offset + row * plane.stride + plane.rowBytes > size) return false;
+        }
+        return true;
+    };
+    const auto seed = std::random_device{}();
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const auto upTo = [&](size_t max) { return std::uniform_int_distribution<size_t>(0, max)(rng); };
+    for(int i = 0; i < 20000; ++i) {
+        const dai::detail::AlignGroupPlane plane{upTo(300), upTo(40), upTo(40), upTo(48)};
+        const size_t size = upTo(2000);
+        CAPTURE(plane.offset, plane.rows, plane.rowBytes, plane.stride, size);
+        REQUIRE(dai::detail::alignGroupPlaneFits(plane, size) == naiveFits(plane, size));
+    }
+    constexpr size_t kMax = std::numeric_limits<size_t>::max();
+    CHECK_FALSE(dai::detail::alignGroupPlaneFits({kMax, 1, 1, 1}, 16));
+    CHECK_FALSE(dai::detail::alignGroupPlaneFits({0, 1, kMax, kMax}, 16));
+    CHECK_FALSE(dai::detail::alignGroupPlaneFits({0, kMax, 1, kMax / 2}, kMax));
+    CHECK_FALSE(dai::detail::alignGroupPlaneFits({8, 2, 8, 8}, 16));
+    CHECK(dai::detail::alignGroupPlaneFits({0, 2, 8, 8}, 16));
+    CHECK(dai::detail::alignGroupPlaneFits({0, 1, kMax, kMax}, kMax));
+}
+
+TEST_CASE("Align MessageGroup followers equal aligned depth for random geometries", "[align][group]") {
+    const auto seed = std::random_device{}();
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const auto uniform = [&](int low, int high) { return std::uniform_int_distribution<int>(low, high)(rng); };
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    const auto interpolation = GENERATE(dai::Interpolation::NEAREST_NEIGHBOR, dai::Interpolation::BILINEAR);
+    const uint16_t staticDepth = GENERATE(0, 700);
+    CAPTURE(interpolation, staticDepth);
+    align->setInterpolation(interpolation);
+    align->initialConfig->staticDepthPlane = staticDepth;
+    auto input = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for(int iteration = 0; iteration < 25; ++iteration) {
+        const int width = uniform(2, 48);
+        const int height = uniform(2, 48);
+        const int targetWidth = uniform(2, 64);
+        const int targetHeight = uniform(2, 64);
+        const float focal = static_cast<float>(uniform(4, 60));
+        const float baseline = static_cast<float>(uniform(-150, 150));
+        CAPTURE(iteration, width, height, targetWidth, targetHeight, focal, baseline);
+        const auto intrinsics = [&](int w, int h) {
+            const float scale = static_cast<float>(w) / static_cast<float>(width);
+            return std::array<std::array<float, 3>, 3>{{{focal * scale, 0, w / 2.0f}, {0, focal * scale, h / 2.0f}, {0, 0, 1}}};
+        };
+        const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation source(width, height, intrinsics(width, height), dai::CameraModel::Perspective, {}, sourceExtrinsics);
+        const dai::ImgTransformation target(
+            targetWidth, targetHeight, intrinsics(targetWidth, targetHeight), dai::CameraModel::Perspective, {}, targetExtrinsics);
+
+        std::vector<uint16_t> depths(static_cast<size_t>(width) * height);
+        std::vector<uint8_t> rgb(depths.size() * 3);
+        for(size_t i = 0; i < depths.size(); ++i) {
+            depths[i] = uniform(0, 3) == 0 ? 0 : static_cast<uint16_t>(uniform(1, 65535));
+            rgb[3 * i] = depths[i] & 0xff;
+            rgb[3 * i + 1] = depths[i] >> 8;
+            rgb[3 * i + 2] = depths[i] == 0 ? 0 : 7;
+        }
+        auto group = std::make_shared<dai::MessageGroup>();
+        group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths)));
+        group->add("copy", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths)));
+        group->add("rgb", frame(dai::ImgFrame::Type::RGB888i, source, rgb));
+        targetQueue->send(frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(static_cast<size_t>(targetWidth) * targetHeight)));
+        input->send(group);
+
+        bool timedOut = false;
+        auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        const auto depth = aligned->get<dai::ImgFrame>("depth");
+        const auto copy = aligned->get<dai::ImgFrame>("copy");
+        const auto colors = aligned->get<dai::ImgFrame>("rgb");
+        REQUIRE(depth->getWidth() == static_cast<unsigned>(targetWidth));
+        REQUIRE(depth->getHeight() == static_cast<unsigned>(targetHeight));
+        const bool nearest = interpolation == dai::Interpolation::NEAREST_NEIGHBOR;
+        size_t mismatches = 0;
+        for(size_t i = 0; i < static_cast<size_t>(targetWidth) * targetHeight; ++i) {
+            const uint16_t z = depthAt(*depth, i);
+            const auto* color = colors->getData().data() + 3 * i;
+            // Pure x translation keeps axial depth, so each nearest-sampled follower is the aligned depth itself; RAW16 is always nearest.
+            const bool colorExact = color[0] == (z & 0xff) && color[1] == (z >> 8) && color[2] == (z == 0 ? 0 : 7);
+            mismatches += depthAt(*copy, i) != z || (nearest && !colorExact) ? 1 : 0;
+        }
+        CHECK(mismatches == 0);
+    }
+    pipeline.stop();
+    pipeline.wait();
 }
