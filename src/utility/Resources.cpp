@@ -1,16 +1,15 @@
 #include "Resources.hpp"
 
+#include <fmt/ranges.h>
 #include <fmt/std.h>
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <exception>
 #include <fstream>
 #include <iostream>
-#include <mutex>
-#include <new>
 #include <stdexcept>
-#include <unordered_map>
 #include <unordered_set>
 
 #include "archive.h"
@@ -18,7 +17,6 @@
 #include "depthai/device/BoardConfig.hpp"
 #include "depthai/utility/Checksum.hpp"
 #include "depthai/utility/Serialization.hpp"
-#include "spdlog/details/console_globals.h"
 #include "spdlog/details/os.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
@@ -31,10 +29,6 @@
 extern "C" {
 #include "bspatch/bspatch.h"
 }
-
-#if defined(__unix__) || defined(__APPLE__)
-    #include <pthread.h>
-#endif
 
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
     #include "cmrc/cmrc.hpp"
@@ -117,7 +111,8 @@ constexpr static auto DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH = "depthai-device-o
 constexpr static auto DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH = "depthai-device-openvino-2021.3-" DEPTHAI_DEVICE_VERSION ".patch";
 
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-static std::unordered_map<std::string, std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrcPath, std::initializer_list<const char*> paths) {
+static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrcPath, const std::vector<const char*>& paths) {
+    const auto start = std::chrono::steady_clock::now();
     auto tarXz = cmrc::depthai::get_filesystem().open(cmrcPath);
     struct archive* aPtr = archive_read_new();
     DAI_CHECK_IN(aPtr);
@@ -129,13 +124,21 @@ static std::unordered_map<std::string, std::vector<std::uint8_t>> readEmbeddedTa
         throw std::runtime_error(fmt::format("Could not open embedded tar.xz. Returned {}", r));
     }
 
-    std::unordered_map<std::string, std::vector<std::uint8_t>> files;
+    std::vector<std::vector<std::uint8_t>> files(paths.size());
+    size_t found = 0;
     struct archive_entry* entry;
-    while(files.size() < paths.size() && archive_read_next_header(archive.getA(), &entry) == ARCHIVE_OK) {
+    while(found < paths.size() && archive_read_next_header(archive.getA(), &entry) == ARCHIVE_OK) {
         const std::string name = archive_entry_pathname(entry);
-        if(std::find(paths.begin(), paths.end(), name) != paths.end()) archive.readEntry(entry, files[name]);
+        const auto it = std::find(paths.begin(), paths.end(), name);
+        if(it == paths.end()) continue;
+        archive.readEntry(entry, files[it - paths.begin()]);
+        ++found;
     }
-    if(files.size() != paths.size()) throw std::runtime_error(fmt::format("Embedded archive '{}' is missing a requested file", cmrcPath));
+    if(found != paths.size()) throw std::runtime_error(fmt::format("Embedded archive '{}' is missing a requested file", cmrcPath));
+    logger::debug("Resources - unpacked {} from '{}' in {}",
+                  fmt::join(paths, ", "),
+                  cmrcPath,
+                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start));
     return files;  // not cached: a resident copy cost every process about 45 MiB
 }
 #endif
@@ -204,13 +207,14 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
                 break;
         }
 
-        auto files = patchPath ? readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH, patchPath})
-                               : readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH});
-        std::vector<std::uint8_t> depthaiBinary = std::move(files.at(MAIN_FW_PATH));
+        std::vector<const char*> paths{MAIN_FW_PATH};
+        if(patchPath) paths.push_back(patchPath);
+        auto files = readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, paths);
+        std::vector<std::uint8_t> depthaiBinary = std::move(files[0]);
 
         if(patchPath) {
             logger::debug("Patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version));
-            const auto& depthaiPatch = files.at(patchPath);
+            const auto& depthaiPatch = files[1];
 
             int64_t patchedSize = bspatch_mem_get_newsize(depthaiPatch.data(), depthaiPatch.size());
             if(patchedSize < 0) throw std::runtime_error("Invalid OpenVINO FW patch");
@@ -276,7 +280,7 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
 
         case dai::bootloader::Type::USB:
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_USB_PATH}).at(DEVICE_BOOTLOADER_USB_PATH));
+            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_USB_PATH})[0]);
 #else
             throw std::runtime_error(
                 "DepthAI compiled without embedded MyriadX Device Bootloader FW resources. Provide firmware with DEPTHAI_BOOTLOADER_BINARY_USB.");
@@ -285,7 +289,7 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
 
         case dai::bootloader::Type::NETWORK:
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_ETH_PATH}).at(DEVICE_BOOTLOADER_ETH_PATH));
+            return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_BOOTLOADER_TAR_XZ, {DEVICE_BOOTLOADER_ETH_PATH})[0]);
 #else
             throw std::runtime_error(
                 "DepthAI compiled without embedded MyriadX Device Bootloader FW resources. Provide firmware with DEPTHAI_BOOTLOADER_BINARY_ETH.");
@@ -355,15 +359,6 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
 #endif
     }
 }
-
-#if defined(__unix__) || defined(__APPLE__)
-namespace {
-[[maybe_unused]] const int forkHandlers = pthread_atfork(  // the library's fork handler, registered at load
-    nullptr,
-    nullptr,
-    [] { new(&spdlog::details::console_mutex::mutex()) std::mutex(); });  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
-}  // namespace
-#endif
 
 Resources& Resources::getInstance() {
     static Resources instance;  // Guaranteed to be destroyed, instantiated on first use.

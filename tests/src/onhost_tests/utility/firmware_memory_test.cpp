@@ -1,18 +1,10 @@
 #include <catch2/catch_all.hpp>
-#include <fstream>
-#include <string>
 
+#include "../../helpers/rss.hpp"
 #include "depthai/depthai.hpp"
 #include "utility/Resources.hpp"
 
-static long rssAnonMiB() {
-    std::ifstream status("/proc/self/status");
-    for(std::string line; std::getline(status, line);) {
-        if(line.rfind("RssAnon:", 0) == 0) return std::stol(line.substr(8)) / 1024;
-    }
-    FAIL("no RssAnon in /proc/self/status");
-    return 0;
-}
+using dai::test::rssAnonMiB;
 
 TEST_CASE("the embedded firmware is not kept in memory after use") {
     const long before = rssAnonMiB();
@@ -28,6 +20,6 @@ TEST_CASE("the patched OpenVINO firmware differs from the universal one") {
     const auto universal = dai::Resources::getInstance().getDeviceFirmware(false);
     const auto patched = dai::Resources::getInstance().getDeviceFirmware(false, dai::OpenVINO::VERSION_2021_3);
     REQUIRE(!patched.empty());
-    const bool same = patched == universal;
+    const bool same = patched == universal;  // REQUIRE on the vectors would print 40 MiB of bytes on failure
     REQUIRE_FALSE(same);
 }
