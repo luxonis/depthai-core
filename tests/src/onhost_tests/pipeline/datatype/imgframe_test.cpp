@@ -247,6 +247,28 @@ TEST_CASE("ImgFrame metadata copy, clone, and data handling", "[ImgFrame][Copy]"
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEST_CASE("ImgFrame getFrame rejects a strided view larger than the buffer", "[ImgFrame][OpenCV]") {
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8);
+    frame.setSize(4, 4);
+    frame.fb.stride = 8;
+    frame.setData(std::vector<uint8_t>(28));  // 3 padded rows and one 4-byte row
+    CHECK(frame.getFrame().rows == 4);
+    frame.setData(std::vector<uint8_t>(27));
+    CHECK_THROWS_WITH(frame.getFrame(), Catch::Matchers::ContainsSubstring("enough data"));
+
+    // NV12 whose chroma offset implies 8 luma rows: the view spans 12 rows of 8 bytes.
+    frame.setType(dai::ImgFrame::Type::NV12);
+    frame.setSize(4, 4);
+    frame.fb.stride = 8;
+    frame.fb.p1Offset = 0;
+    frame.fb.p2Offset = 64;
+    frame.setData(std::vector<uint8_t>(76));
+    CHECK_THROWS_WITH(frame.getFrame(), Catch::Matchers::ContainsSubstring("enough data"));
+    frame.setData(std::vector<uint8_t>(92));
+    CHECK(frame.getFrame().rows == 12);
+}
+
 TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
     using dai::ImgFrame;
 

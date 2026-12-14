@@ -1,5 +1,6 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <opencv2/core/base.hpp>
@@ -98,6 +99,10 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
     }
 
     long requiredSize = CV_ELEM_SIZE(type) * size.area();
+    if(!deepCopy && fb.stride != 0 && size.height > 0) {
+        // The view reads each row at its stride, so the last row ends past rows * width when the stride is padded.
+        requiredSize = std::max(requiredSize, static_cast<long>(getStride()) * (size.height - 1) + CV_ELEM_SIZE(type) * size.width);
+    }
 
     long actualSize = static_cast<long>(data->getSize());
 
