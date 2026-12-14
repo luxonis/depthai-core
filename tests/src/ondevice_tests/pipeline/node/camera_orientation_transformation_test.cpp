@@ -10,9 +10,26 @@
 #include "depthai/depthai.hpp"
 
 namespace {
+// Calibrated color/mono sockets of the first device, and that device's info to reopen it
+std::pair<dai::DeviceInfo, std::vector<dai::CameraBoardSocket>> findCalibratedCameras() {
+    dai::Device device;
+    auto deviceInfo = device.getDeviceInfo();
+    deviceInfo.state = X_LINK_ANY_STATE;
+    std::vector<dai::CameraBoardSocket> sockets;
+    const auto eeprom = device.readCalibration().getEepromData();
+    for(const auto& camera : device.getConnectedCameraFeatures()) {
+        const bool isIsp = std::any_of(camera.supportedTypes.begin(), camera.supportedTypes.end(), [](auto type) {
+            return type == dai::CameraSensorType::COLOR || type == dai::CameraSensorType::MONO;
+        });
+        if(isIsp && eeprom.cameraData.count(camera.socket)) sockets.push_back(camera.socket);
+    }
+    return {deviceInfo, sockets};
+}
+
 std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> capture(const dai::DeviceInfo& deviceInfo,
                                                                                   const std::vector<dai::CameraBoardSocket>& sockets,
-                                                                                  dai::CameraImageOrientation orientation) {
+                                                                                  dai::CameraImageOrientation orientation,
+                                                                                  const dai::Device::Config& config = {}) {
     const auto start = std::chrono::steady_clock::now();
     auto rebooted = [&] {
         const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
@@ -21,7 +38,7 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
         });
     };
     while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(config, deviceInfo));
     std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;  // Key: socket, ISP output
     for(const auto socket : sockets) {
         auto camera = pipeline.create<dai::node::Camera>()->build(socket);
@@ -39,23 +56,22 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
     pipeline.stop();
     return captures;
 }
+
+void checkIntrinsics(const dai::ImgTransformation& actual, const dai::ImgTransformation& expected) {
+    CHECK(actual.getSize() == expected.getSize());
+    const auto actualK = actual.getIntrinsicMatrix();
+    const auto expectedK = expected.getIntrinsicMatrix();
+    for(int row = 0; row < 3; ++row) {
+        for(int col = 0; col < 3; ++col) {
+            CAPTURE(row, col);
+            CHECK_THAT(actualK[row][col], Catch::Matchers::WithinAbs(expectedK[row][col], 1e-2));
+        }
+    }
+}
 }  // namespace
 
 TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]") {
-    dai::DeviceInfo deviceInfo;
-    std::vector<dai::CameraBoardSocket> sockets;
-    {
-        dai::Device device;
-        deviceInfo = device.getDeviceInfo();
-        deviceInfo.state = X_LINK_ANY_STATE;
-        const auto eeprom = device.readCalibration().getEepromData();
-        for(const auto& camera : device.getConnectedCameraFeatures()) {
-            const bool isIsp = std::any_of(camera.supportedTypes.begin(), camera.supportedTypes.end(), [](auto type) {
-                return type == dai::CameraSensorType::COLOR || type == dai::CameraSensorType::MONO;
-            });
-            if(isIsp && eeprom.cameraData.count(camera.socket)) sockets.push_back(camera.socket);
-        }
-    }
+    const auto [deviceInfo, sockets] = findCalibratedCameras();
     if(sockets.empty()) SKIP("No calibrated camera");
 
     const auto normal = capture(deviceInfo, sockets, dai::CameraImageOrientation::NORMAL);
@@ -65,17 +81,24 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
         for(const auto& [key, oriented] : capture(deviceInfo, sockets, orientation)) {
             CAPTURE(flips, static_cast<int>(key.first), key.second);
             auto expected = normal.at(key);
-            CHECK(oriented.getSize() == expected.getSize());
             if(flips & 1) expected.addFlipHorizontal();
             if(flips & 2) expected.addFlipVertical();
-            const auto actualK = oriented.getIntrinsicMatrix();
-            const auto expectedK = expected.getIntrinsicMatrix();
-            for(int row = 0; row < 3; ++row) {
-                for(int col = 0; col < 3; ++col) {
-                    CAPTURE(row, col);
-                    CHECK_THAT(actualK[row][col], Catch::Matchers::WithinAbs(expectedK[row][col], 1e-2));
-                }
-            }
+            checkIntrinsics(oriented, expected);
         }
+    }
+}
+
+// The camera is calibrated in the orientation the firmware delivers, BoardConfig orientation included, so only a
+// setImageOrientation request flips the intrinsics.
+TEST_CASE("BoardConfig orientation keeps the calibrated intrinsics", "[camera][orientation]") {
+    const auto [deviceInfo, sockets] = findCalibratedCameras();
+    if(sockets.empty()) SKIP("No calibrated camera");
+
+    const auto calibrated = capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO);
+    dai::Device::Config config;
+    for(const auto socket : sockets) config.board.camera[socket].orientation = dai::CameraImageOrientation::ROTATE_180_DEG;
+    for(const auto& [key, transformation] : capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO, config)) {
+        CAPTURE(static_cast<int>(key.first), key.second);
+        checkIntrinsics(transformation, calibrated.at(key));
     }
 }
