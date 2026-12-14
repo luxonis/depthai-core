@@ -1433,6 +1433,8 @@ dai_set_test_labels(gate_node_test ondevice rvc4 rvc2_all ci noreplayci)
 # AutoCalibration test
 dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
 dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
+dai_add_test(auto_calibration_stall_test src/ondevice_tests/pipeline/node/auto_calibration_stall_test.cpp)
+dai_set_test_labels(auto_calibration_stall_test ondevice rvc4 rvc2_all ci noreplayci)  # replayed cameras bypass the ISP pool that this test drains
 
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)
