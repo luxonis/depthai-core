@@ -11,7 +11,6 @@
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "depthai/pipeline/node/AutoCalibration.hpp"
 #endif
-#include "depthai/pipeline/node/host/Record.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -27,6 +26,7 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
+#include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"

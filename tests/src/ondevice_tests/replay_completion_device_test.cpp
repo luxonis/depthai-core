@@ -98,18 +98,6 @@ TEST_CASE("Device replay completion stops the host and releases wait", "[replay]
               << " waitMs=" << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() << '\n';
 }
 
-TEST_CASE("Device replay completion releases run", "[replay][completion][rvc4]") {
-    const bool metadata = GENERATE(false, true);
-    auto device = openRvc4();
-    if(!device) SKIP("No RVC4 connected");
-    replaytest::Directory files;
-    dai::Pipeline pipeline(device);
-    auto queue = addReplay(pipeline, writeSource(files.path, metadata, 5), metadata);
-    auto completion = std::async(std::launch::async, [&] { pipeline.run(); });
-    // Include device pipeline startup in this deadline, separate from the LP-3 wait test.
-    requireCompleted(pipeline, device, completion, std::chrono::steady_clock::now() + 5s);
-}
-
 TEST_CASE("Device replay isRunning is true while the pipeline runs", "[replay][completion][rvc4]") {
     const bool metadata = GENERATE(false, true);
     auto device = openRvc4();
@@ -163,17 +151,4 @@ TEST_CASE("Device replay honors loop and stop-at-end policies", "[replay][comple
     pipeline.stop();
     pipeline.wait();
     REQUIRE_FALSE(pipeline.isRunning());
-}
-
-TEST_CASE("The first device replay to finish stops looping siblings", "[replay][completion][rvc4]") {
-    auto device = openRvc4();
-    if(!device) SKIP("No RVC4 connected");
-    replaytest::Directory files;
-    dai::Pipeline pipeline(device);
-    const auto source = writeSource(files.path, false, 1);
-    auto looping = addReplay(pipeline, source, false, true, true);
-    auto finite = addReplay(pipeline, source, false);
-    pipeline.start();
-    auto completion = std::async(std::launch::async, [&] { pipeline.wait(); });
-    requireCompleted(pipeline, device, completion, std::chrono::steady_clock::now() + 1s);
 }

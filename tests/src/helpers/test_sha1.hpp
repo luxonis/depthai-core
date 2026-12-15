@@ -134,20 +134,4 @@ inline std::string sha1Dir(const std::filesystem::path& dir) {
     return sha1Hex(blob.data(), blob.size());
 }
 
-// File plus metadata: fileName, 0x00, file bytes, metaName, 0x00, meta bytes. Names are base names.
-inline std::string sha1FileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata) {
-    std::vector<std::uint8_t> blob;
-    const auto fileName = file.filename().string();
-    const auto metaName = metadata.filename().string();
-    blob.insert(blob.end(), fileName.begin(), fileName.end());
-    blob.push_back(0);
-    const auto fileBytes = readBytes(file);
-    blob.insert(blob.end(), fileBytes.begin(), fileBytes.end());
-    blob.insert(blob.end(), metaName.begin(), metaName.end());
-    blob.push_back(0);
-    const auto metaBytes = readBytes(metadata);
-    blob.insert(blob.end(), metaBytes.begin(), metaBytes.end());
-    return sha1Hex(blob.data(), blob.size());
-}
-
 }  // namespace test_hash

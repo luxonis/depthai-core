@@ -7,12 +7,14 @@
 #endif
 #include <pybind11/stl/filesystem.h>
 
-#include "DeviceBindings.hpp"
-#include "node/NodeBindings.hpp"
+#include <algorithm>
+#include <memory>
+#include <mutex>
+#include <vector>
 
+#include "DeviceBindings.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
-
 #include "depthai/pipeline/node/AprilTag.hpp"
 #include "depthai/pipeline/node/BenchmarkIn.hpp"
 #include "depthai/pipeline/node/BenchmarkOut.hpp"
@@ -42,14 +44,9 @@
 #include "depthai/pipeline/node/Warp.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
-
-#include <algorithm>
-#include <memory>
-#include <mutex>
-#include <vector>
-
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
+#include "node/NodeBindings.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
     auto nodeCreateMap = NodeBindings::getNodeCreateMap();

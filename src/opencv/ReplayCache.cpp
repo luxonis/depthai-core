@@ -408,9 +408,7 @@ void ensureSpace(const std::filesystem::path& dir, const CacheSlotRequest& reque
 }
 
 void addHold(Entry& entry, std::uint64_t nodeId, std::uint64_t token, bool persistent) {
-    const auto same = std::find_if(entry.holds.begin(), entry.holds.end(), [&](const Hold& hold) {
-        return hold.nodeId == nodeId && hold.token == token;
-    });
+    const auto same = std::find_if(entry.holds.begin(), entry.holds.end(), [&](const Hold& hold) { return hold.nodeId == nodeId && hold.token == token; });
     if(same == entry.holds.end()) entry.holds.push_back(Hold{nodeId, token, currentPid()});
     entry.lastUseMs = nowMs();
     if(persistent) entry.persistent = true;

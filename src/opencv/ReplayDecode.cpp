@@ -864,8 +864,8 @@ std::shared_ptr<ImgFrame> repack(const ImgFrame& frame) {
         const auto alignedLumaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height), static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT));
         const auto alignedChromaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height) / 2, static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT) / 2);
         const auto deviceSecond = first + dai::impl::ALIGN_UP(deviceLumaStride * alignedLumaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
-        const auto deviceThird = deviceSecond
-                                 + dai::impl::ALIGN_UP(deviceChromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
+        const auto deviceThird =
+            deviceSecond + dai::impl::ALIGN_UP(deviceChromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
         const bool deviceLayout = rowStride == deviceLumaStride && second == deviceSecond && third == deviceThird;
         const bool stackedLayout = second == stackedSecond && third == stackedThird;
         if(!deviceLayout && !stackedLayout) fail("ReplayVideo YUV420p plane offsets do not match a supported layout");

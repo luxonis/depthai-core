@@ -35,9 +35,6 @@ inline dai::node::RecordVideo& setFps(dai::node::RecordVideo& rec, float fps) {
 inline dai::node::RecordVideo& setFps(dai::node::RecordVideo& rec, unsigned int fps) {
     return rec.setFps(fps);
 }
-inline dai::node::RecordVideo& setCompressionLevel(dai::node::RecordVideo& rec, Compression level) {
-    return rec.setCompressionLevel(level);
-}
 inline dai::node::RecordVideo& setWaitForTrigger(dai::node::RecordVideo& rec, bool wait) {
     return rec.setWaitForTrigger(wait);
 }
@@ -101,13 +98,6 @@ inline void downloadRecording(dai::Device& device, const std::string& name, cons
 }
 inline void deleteRecording(dai::Device& device, const std::string& name) {
     device.deleteRecording(name);
-}
-
-inline void setRecordConfigFormat(dai::RecordConfig& config, Format format) {
-    config.format = format;
-}
-inline void setRecordConfigKeepOnDevice(dai::RecordConfig& config, bool keep) {
-    config.keepOnDevice = keep;
 }
 
 // DeviceInfo.platform is XLinkPlatform_t. The spec comparison with dai::Platform does not compile.

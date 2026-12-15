@@ -66,17 +66,11 @@ inline bool replayDataAvailable() {
 #endif
 }
 
-inline std::string sha1(const std::vector<std::uint8_t>& bytes) {
-    return test_hash::sha1Hex(bytes);
-}
 inline std::string hashFile(const std::filesystem::path& path) {
     return test_hash::sha1File(path);
 }
 inline std::string hashDir(const std::filesystem::path& dir) {
     return test_hash::sha1Dir(dir);
-}
-inline std::string hashFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata) {
-    return test_hash::sha1FileAndMetadata(file, metadata);
 }
 
 inline int bytesPerPixel(dai::ImgFrame::Type type) {
@@ -179,48 +173,6 @@ inline std::vector<std::int64_t> rangeTs(int count, std::int64_t stepMs = 100) {
     std::vector<std::int64_t> values(static_cast<std::size_t>(count));
     for(int i = 0; i < count; ++i) values[static_cast<std::size_t>(i)] = static_cast<std::int64_t>(i) * stepMs;
     return values;
-}
-
-enum class OtherKind { IMU, H264, MJPEG };
-
-inline void makeDaiOther(const std::filesystem::path& path, OtherKind kind, std::int64_t sequence = 0) {
-    const auto when = record_test::steadyAtMs(sequence * 100);
-    if(kind == OtherKind::IMU) {
-        dai::IMUData imu;
-        imu.setSequenceNum(sequence);
-        imu.setTimestamp(when);
-        imu.setTimestampDevice(when);
-        dai::IMUPacket packet;
-        packet.acceleroMeter.sequence = static_cast<std::int32_t>(sequence);
-        packet.acceleroMeter.timestamp.sec = (sequence * 100) / 1000;
-        packet.acceleroMeter.timestamp.nsec = ((sequence * 100) % 1000) * 1000000;
-        packet.acceleroMeter.tsDevice = packet.acceleroMeter.timestamp;
-        imu.packets.push_back(packet);
-        imu.save(path);
-        return;
-    }
-    if(!replayDataAvailable() && !record_test::recordDataAvailable()) {
-        throw std::runtime_error("generated replay data is missing");
-    }
-    auto frame = std::make_shared<dai::EncodedFrame>();
-    frame->setWidth(64);
-    frame->setHeight(48);
-    frame->setSequenceNum(sequence);
-    frame->setTimestamp(when);
-    frame->setTimestampDevice(when);
-    if(kind == OtherKind::H264) {
-        const auto h264 = replayDataAvailable() ? replayDataRoot() / "plain_h264_small.h264" : record_test::recordDataRoot() / "plain_h264_small.h264";
-        const auto units = record_test::accessUnits(h264);
-        if(units.empty()) throw std::runtime_error("no access unit");
-        frame->setProfile(dai::EncodedFrame::Profile::AVC);
-        frame->setFrameType(dai::EncodedFrame::FrameType::I);
-        frame->setData(units.front());
-    } else {
-        const auto jpg = replayDataAvailable() ? replayDataRoot() / "gray100.jpg" : record_test::recordDataRoot() / "gray_64x48.jpg";
-        frame->setProfile(dai::EncodedFrame::Profile::JPEG);
-        frame->setData(test_hash::readBytes(jpg));
-    }
-    frame->save(path);
 }
 
 inline void makeMcap(const std::filesystem::path& path, const std::vector<record_test::McapEntry>& entries) {

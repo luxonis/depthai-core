@@ -154,14 +154,6 @@ inline std::shared_ptr<dai::EncodedFrame> makeEncPad(int n, std::size_t bytes) {
     return makeEncoded(n, dai::EncodedFrame::Profile::AVC, std::move(data));
 }
 
-inline void makeDaiDir(const std::filesystem::path& dir, int width, int height, int count) {
-    std::filesystem::create_directories(dir);
-    for(int i = 0; i < count; ++i) {
-        auto frame = makeImg(width, height, i);
-        frame->save(dir / ("cam_" + std::to_string(i) + ".dai"));
-    }
-}
-
 struct McapEntry {
     std::int64_t sequenceNum = 0;
     std::int64_t tsMs = 0;
@@ -184,21 +176,6 @@ inline void makeMcap(const std::filesystem::path& path, const std::vector<McapEn
         recorder.write(frame.serializeProto(true));
     }
     recorder.close();
-}
-
-inline void writeJson(const std::filesystem::path& path, const std::string& json) {
-    std::ofstream output(path);
-    if(!output) throw std::runtime_error("cannot write " + path.string());
-    output << json;
-}
-
-inline std::string recordConfigJson(const std::string& outputDir, const std::string& format, bool keepOnDevice, bool writeFormat = true, bool writeKeep = true) {
-    std::ostringstream out;
-    out << "{\"outputDir\": \"" << outputDir << "\", \"videoEncoding\": {\"enabled\": true, \"bitrate\": 0, \"profile\": \"H264_MAIN\", \"lossless\": false, \"quality\": 80}, \"compressionLevel\": 3, \"syncCameraOutputs\": true";
-    if(writeFormat) out << ", \"format\": \"" << format << "\"";
-    if(writeKeep) out << ", \"keepOnDevice\": " << (keepOnDevice ? "true" : "false");
-    out << "}";
-    return out.str();
 }
 
 }  // namespace record_test

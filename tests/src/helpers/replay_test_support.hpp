@@ -280,17 +280,6 @@ inline std::vector<std::shared_ptr<dai::ImgFrame>> takeFrames(const std::shared_
     return frames;
 }
 
-inline std::vector<std::chrono::steady_clock::time_point> takeTimed(const std::shared_ptr<dai::MessageQueue>& queue, int count) {
-    std::vector<std::chrono::steady_clock::time_point> times;
-    for(int i = 0; i < count; ++i) {
-        auto frame = record_test::getFor<dai::ImgFrame>(*queue, std::chrono::seconds(30));
-        REQUIRE(frame != nullptr);
-        times.push_back(std::chrono::steady_clock::now());
-        (void)frame;
-    }
-    return times;
-}
-
 struct TimedFrames {
     std::vector<std::shared_ptr<dai::ImgFrame>> frames;
     std::vector<std::chrono::steady_clock::time_point> arrivals;

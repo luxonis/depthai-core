@@ -116,8 +116,5 @@ inline std::shared_ptr<dai::node::Camera> buildCamera(dai::Pipeline& pipeline, d
     camera->build(socket, replay);
     return camera;
 }
-inline void setMockIsp(dai::node::Camera& camera, dai::node::ReplayVideo& replay) {
-    camera.setMockIsp(replay);
-}
 
 }  // namespace replay_test

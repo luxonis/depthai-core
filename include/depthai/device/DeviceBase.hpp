@@ -17,9 +17,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "depthai/utility/RecordingStore.hpp"
-#include "depthai/utility/ReplayCache.hpp"
-
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/ChipTemperature.hpp"
@@ -45,6 +42,8 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/Pimpl.hpp"
 #include "depthai/utility/ProfilingData.hpp"
+#include "depthai/utility/RecordingStore.hpp"
+#include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "depthai/xlink/XLinkStream.hpp"
 

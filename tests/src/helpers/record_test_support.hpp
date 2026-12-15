@@ -116,15 +116,6 @@ inline int fileCount(const std::filesystem::path& dir, const std::string& stream
     return count;
 }
 
-inline std::uint64_t fileSizeSum(const std::filesystem::path& dir) {
-    std::uint64_t sum = 0;
-    if(!std::filesystem::exists(dir)) return 0;
-    for(const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
-        if(entry.is_regular_file()) sum += static_cast<std::uint64_t>(entry.file_size());
-    }
-    return sum;
-}
-
 enum class LineLevel { TRACE, DEBUG, INFO, WARN, ERROR, CRITICAL, OTHER };
 
 inline LineLevel fromSpd(spdlog::level::level_enum level) {
@@ -578,27 +569,6 @@ inline SendRecord sendPaced(const std::shared_ptr<dai::InputQueue>& queue,
     return record;
 }
 
-inline SendRecord sendPacedUntilStop(const std::shared_ptr<dai::InputQueue>& queue,
-                                     const std::function<std::shared_ptr<dai::ADatatype>(int)>& makeFrame,
-                                     int periodMs,
-                                     dai::Pipeline* pipeline) {
-    SendRecord record;
-    std::thread worker([&] {
-        try {
-            for(int i = 0; pipeline == nullptr || pipeline->isRunning(); ++i) {
-                queue->send(makeFrame(i));
-                record.times.push_back(std::chrono::steady_clock::now());
-                ++record.sent;
-                if(periodMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(periodMs));
-            }
-        } catch(const std::exception& ex) {
-            record.error = ex.what();
-        }
-    });
-    worker.join();
-    return record;
-}
-
 inline void sendFrame(const std::shared_ptr<dai::InputQueue>& queue, const std::shared_ptr<dai::ADatatype>& frame) {
     queue->send(frame);
 }
@@ -742,39 +712,6 @@ inline std::shared_ptr<dai::Device> openRvc4OrSkip() {
     auto device = openFirst(dai::Platform::RVC4);
     if(!device) SKIP("needs an RVC4");
     return device;
-}
-
-inline std::shared_ptr<dai::Device> openRvc2OrSkip() {
-    auto device = openFirst(dai::Platform::RVC2);
-    if(!device) SKIP("needs an RVC2");
-    return device;
-}
-
-struct DeviceRecord {
-    std::shared_ptr<dai::Device> device;
-    EnvGuard unsetReplay;
-    EnvGuard unsetRecord;
-    TempDir dir;
-    DeviceLogCapture devLog;
-    LogCapture hostLog;
-    dai::Pipeline pipeline;
-    RecordingGuard guard;
-
-    DeviceRecord()
-        : device(openRvc4OrSkip()),
-          unsetReplay("DEPTHAI_REPLAY"),
-          unsetRecord("DEPTHAI_RECORD"),
-          devLog(*device, dai::LogLevel::DEBUG),
-          pipeline(device),
-          guard(*device, pipeline) {}
-};
-
-inline void prepareRaw(dai::node::RecordVideo& rec, const std::filesystem::path& output, const std::string& name, bool transfer) {
-    setFormat(rec, Format::RAW_FRAMES);
-    setRecordingName(rec, name);
-    setOutputDirectory(rec, output);
-    setStreamName(rec, "cam");
-    setTransferToHost(rec, transfer);
 }
 
 }  // namespace record_test
