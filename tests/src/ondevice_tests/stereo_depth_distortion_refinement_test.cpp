@@ -348,6 +348,18 @@ TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibrati
     CHECK(pipeline.isRunning());
 }
 
+TEST_CASE("A calibration without refinements allows every node while refinement is enabled", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibrationOf({}, 1, {}));
+    pipeline.enableDistortionRefinement();
+    auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
+    auto output = stereo->depth.createOutputQueue();
+    pipeline.start();
+    receive(output);
+    CHECK(pipeline.isRunning());
+}
+
 TEST_CASE("Only a camera without a distortion refinement may undistort while refinement is enabled", "[distortion_refinement]") {
     const auto socket = GENERATE(Socket::CAM_B, Socket::CAM_C);
     dai::Pipeline pipeline;
