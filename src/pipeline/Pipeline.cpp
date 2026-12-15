@@ -842,7 +842,7 @@ void PipelineImpl::validateDistortionRefinement() const {
         }
     }
     if(hasCamera && !hasRefinement) {
-        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one, so it changes nothing");
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one: all use their OpenCV model");
     }
 }
 
