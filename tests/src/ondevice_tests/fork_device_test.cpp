@@ -32,6 +32,7 @@ void streamFrames() {
     pipeline.stop();
 }
 
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
 void runAutoCalibration() {
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline pipeline(device);
@@ -64,6 +65,7 @@ bool offers1280x800(dai::Device& device, dai::CameraBoardSocket socket) {
     }
     return false;
 }
+#endif
 
 }  // namespace
 
@@ -85,6 +87,7 @@ TEST_CASE("two fork children stream from a device one after another") {
     REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
 }
 
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
 TEST_CASE("a fork child runs AutoCalibration and exits") {
     {
         dai::Device device;
@@ -95,3 +98,4 @@ TEST_CASE("a fork child runs AutoCalibration and exits") {
     const auto how = GENERATE(ChildExit::Normal, ChildExit::Immediate);
     REQUIRE(exitedCleanly(runInForkedChild(runAutoCalibration, how, AUTO_CALIBRATION_TIMEOUT)));
 }
+#endif

@@ -223,7 +223,7 @@ if(DEPTHAI_OPENCV_SUPPORT)
     if(OPENCV_SUPPORT_AVAILABLE)
         # Add public compile definition indicating that OpenCV support is available
         set(DEPTHAI_HAVE_OPENCV_SUPPORT ON)
-        if("opencv_stitching" IN_LIST OpenCV_LIBS)
+        if("opencv_stitching" IN_LIST OpenCV_LIBS AND DEPTHAI_MERGED_TARGET)  # the Stitching node lives in depthai-core, so its OpenCV host path needs the merged target
             set(DEPTHAI_HAVE_OPENCV_STITCHING ON)
             set(OPTIONAL_OPENCV_LIBRARIES "opencv_stitching")
         endif()
