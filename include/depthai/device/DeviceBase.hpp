@@ -465,6 +465,35 @@ class DeviceBase {
     int64_t getEmmcMemorySize();
 
     /**
+     * Get the NOR flash capacity in bytes on RVC2.
+     */
+    uint64_t getFlashMemorySize();
+
+    /**
+     * Read the NOR flash on RVC2.
+     * @throws std::runtime_error if the read fails
+     */
+    std::vector<uint8_t> flashRead(uint32_t size, uint32_t offset = 0);
+
+    /**
+     * Write the NOR flash on RVC2. The device keeps the bytes around the written range and verifies the result.
+     * @throws std::runtime_error if the write or the verification fails
+     */
+    void flashWrite(const std::vector<uint8_t>& data, uint32_t offset = 0);
+
+    /**
+     * Write the header that boots the bootloader from NOR flash on RVC2. Erases the first 64 KiB, so flash the bootloader afterwards.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashBootHeader();
+
+    /**
+     * Write the header that makes an RVC2 device without a bootloader boot over USB. Erases the first 64 KiB.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashUsbRecoveryBootHeader();
+
+    /**
      * Sets the size of the SIPP buffer on the device.
      *
      * @param sizeBytes SIPP buffer size in bytes. Device default is 18 * 1024 bytes

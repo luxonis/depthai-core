@@ -1895,6 +1895,33 @@ int64_t DeviceBase::getEmmcMemorySize() {
     return pimpl->rpcCallChecked<int64_t>("getEmmcMemorySize");
 }
 
+uint64_t DeviceBase::getFlashMemorySize() {
+    return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
+}
+
+std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
+    return pimpl->rpcCallChecked<std::vector<uint8_t>>("flashRead", size, offset);
+}
+
+void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
+    // One 64 KiB flash sector per call, so a large write does not run into the RPC timeout
+    constexpr size_t SECTOR_SIZE = 64 * 1024;
+    for(size_t written = 0; written < data.size();) {
+        const size_t count = std::min(SECTOR_SIZE - (offset + written) % SECTOR_SIZE, data.size() - written);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
+        pimpl->rpcCallCheckedVoid("flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        written += count;
+    }
+}
+
+void DeviceBase::flashBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashBootHeader");
+}
+
+void DeviceBase::flashUsbRecoveryBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashUsbRecoveryBootHeader");
+}
+
 void DeviceBase::setSippBufferSize(int sizeBytes) {
     pimpl->rpcCall("setSippBufferSize", sizeBytes);
 }
