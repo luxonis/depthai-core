@@ -30,6 +30,11 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
                                 std::optional<float> alphaScaling = std::nullopt);
     /**
      * Request output with advanced controls. Mainly to be used by custom node writers.
+     *
+     * On RVC4, a discrete FPS list selects its first value; later entries are not fallbacks.
+     * The sensor uses the highest selected output FPS unless sensorFps is explicitly set.
+     * With an explicit sensor resolution, automatic sensor FPS is at least that mode's minimum.
+     * Outputs without an FPS request inherit the sensor FPS. Lower-rate outputs drop frames.
      */
     Node::Output* requestOutput(const Capability& capability, bool onHost) override;
 
