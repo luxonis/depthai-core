@@ -27,5 +27,8 @@ void bind_gpustereoconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("computeMode", &GPUStereoConfig::computeMode, DOC(dai, GPUStereoConfig, computeMode))
         .def("setTemporalFilter", &GPUStereoConfig::setTemporalFilter, py::arg("enable"), DOC(dai, GPUStereoConfig, setTemporalFilter))
         .def("getTemporalFilter", &GPUStereoConfig::getTemporalFilter, DOC(dai, GPUStereoConfig, getTemporalFilter))
-        .def_readwrite("temporalFilter", &GPUStereoConfig::temporalFilter, DOC(dai, GPUStereoConfig, temporalFilter));
+        .def_readwrite("temporalFilter", &GPUStereoConfig::temporalFilter, DOC(dai, GPUStereoConfig, temporalFilter))
+        .def("setMaxDisparity", &GPUStereoConfig::setMaxDisparity, py::arg("maxDisparity"), DOC(dai, GPUStereoConfig, setMaxDisparity))
+        .def("getMaxDisparity", &GPUStereoConfig::getMaxDisparity, DOC(dai, GPUStereoConfig, getMaxDisparity))
+        .def_readwrite("maxDisparity", &GPUStereoConfig::maxDisparity, DOC(dai, GPUStereoConfig, maxDisparity));
 }

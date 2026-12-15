@@ -33,6 +33,15 @@ bool GPUStereoConfig::getTemporalFilter() const {
     return temporalFilter;
 }
 
+GPUStereoConfig& GPUStereoConfig::setMaxDisparity(int maxDisp) {
+    maxDisparity = std::max(0, maxDisp);
+    return *this;
+}
+
+int GPUStereoConfig::getMaxDisparity() const {
+    return maxDisparity;
+}
+
 void GPUStereoConfig::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const {
     metadata = utility::serialize(*this);
     datatype = DatatypeEnum::GPUStereoConfig;
