@@ -826,6 +826,16 @@ std::shared_ptr<dai::CalibrationMetrics> computeMetrics(TestHelper& helper, dai:
     p.wait();
     return metrics;
 }
+
+dai::CalibrationHandler getRefinedHandler() {
+    auto refined = getHandler();
+    dai::DistortionRefinement refinement;  // Moves every pixel of the right camera down by 1 % of its focal length
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    for(int i = 0; i < 16; ++i) refinement.controlPoints.insert(refinement.controlPoints.end(), {0.0, 0.01});
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
+    return refined;
+}
 }  // namespace
 
 TEST_CASE("DynamicCalibration: Get metrics.") {
@@ -835,12 +845,7 @@ TEST_CASE("DynamicCalibration: Get metrics.") {
 
 TEST_CASE("DynamicCalibration: uses the distortion refinements only when the pipeline enables them") {
     TestHelper helper;
-    auto refined = getHandler();
-    dai::DistortionRefinement refinement;  // Moves every pixel of the right camera down by 1 % of its focal length
-    refinement.nx = refinement.ny = 4;
-    refinement.gridBounds = {-1, -1, 1, 1};
-    for(int i = 0; i < 16; ++i) refinement.controlPoints.insert(refinement.controlPoints.end(), {0.0, 0.01});
-    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
+    const auto refined = getRefinedHandler();
 
     const auto plain = computeMetrics(helper, getHandler(), true)->calibrationConfidence;
     CAPTURE(plain);
@@ -855,6 +860,7 @@ TEST_CASE("DynamicCalibration: world constraints refuse distortion refinements")
     dai::WorldConstraints constraints;
     constraints.markerSizes.emplace_back(0, 0.1f);
     dynCalib->setWorldConstraints(constraints);
+    p.setCalibrationData(getRefinedHandler());
     p.enableDistortionRefinement();
     REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("DynamicCalibration world constraints"));
 }
