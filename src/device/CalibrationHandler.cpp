@@ -22,7 +22,7 @@
 #include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
-#include "utility/BsplineUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 
@@ -136,11 +136,11 @@ CalibrationHandler::ExtrinsicGraphValidationResult CalibrationHandler::validateE
 }
 
 void CalibrationHandler::validateCalibrationHandler(bool throwOnError) const {
-    for(const auto& [socket, correction] : eepromData.bsplineCorrections) {
+    for(const auto& [socket, refinement] : eepromData.distortionRefinements) {
         try {
-            utility::validateBspline(correction);
+            utility::validateDistortionRefinement(refinement);
         } catch(const std::invalid_argument& e) {
-            const auto message = "Invalid B-spline correction of " + toString(socket) + ": " + e.what();
+            const auto message = "Invalid distortion refinement of " + toString(socket) + ": " + e.what();
             if(throwOnError) throw std::runtime_error(message);
             std::cout << "Warning: " << message << std::endl;
         }
@@ -829,19 +829,19 @@ dai::ImuCalibrationParams CalibrationHandler::getImuParameters() const {
     return params;
 }
 
-void CalibrationHandler::setBsplineCorrection(CameraBoardSocket cameraId, const BsplineCorrection& correction) {
-    utility::validateBspline(correction);
-    eepromData.bsplineCorrections[cameraId] = correction;
+void CalibrationHandler::setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement) {
+    utility::validateDistortionRefinement(refinement);
+    eepromData.distortionRefinements[cameraId] = refinement;
 }
 
-std::optional<BsplineCorrection> CalibrationHandler::getBsplineCorrection(CameraBoardSocket cameraId) const {
-    const auto it = eepromData.bsplineCorrections.find(cameraId);
-    if(it == eepromData.bsplineCorrections.end()) return std::nullopt;
+std::optional<DistortionRefinement> CalibrationHandler::getDistortionRefinement(CameraBoardSocket cameraId) const {
+    const auto it = eepromData.distortionRefinements.find(cameraId);
+    if(it == eepromData.distortionRefinements.end()) return std::nullopt;
     return it->second;
 }
 
-void CalibrationHandler::clearBsplineCorrection(CameraBoardSocket cameraId) {
-    eepromData.bsplineCorrections.erase(cameraId);
+void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
+    eepromData.distortionRefinements.erase(cameraId);
 }
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {

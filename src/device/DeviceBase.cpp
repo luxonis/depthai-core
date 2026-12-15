@@ -1699,7 +1699,8 @@ std::unordered_map<CameraBoardSocket, std::string> DeviceBase::getCameraSensorNa
 
 std::string DeviceBase::getConnectedIMU() {
     isClosed();
-    return pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    auto imu = pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    return imu == "NONE" ? std::string{} : imu;  // RVC4 firmware reports a missing IMU as "NONE"
 }
 
 void DeviceBase::crashDevice() {
@@ -2084,18 +2085,17 @@ bool DeviceBase::tryFlashCBACalibration(const CBACalibrationHandler& calibration
 }
 
 namespace {
-void requireNoBsplineCorrections(const EepromData& eepromData) {
-    if(!eepromData.bsplineCorrections.empty()) {
+void requireNoDistortionRefinements(const EepromData& eepromData) {
+    if(!eepromData.distortionRefinements.empty()) {
         throw EepromError(
-            "This EEPROM cannot store B-spline corrections (only the RVC4 device EEPROM can). Remove them with CalibrationHandler::clearBsplineCorrection "
-            "before flashing, and pass "
-            "them to the pipeline with Pipeline::setCalibrationData");
+            "Only an RVC4 device can store distortion refinements, not RVC2 or a camera module. Remove them with "
+            "CalibrationHandler::clearDistortionRefinement before flashing, and pass them to the pipeline with Pipeline::setCalibrationData");
     }
 }
 }  // namespace
 
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
-    if(getPlatform() != Platform::RVC4) requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2112,7 +2112,7 @@ void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandl
 }
 
 void DeviceBase::flashCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
-    requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2230,7 +2230,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
-    if(getPlatform() != Platform::RVC4) requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2250,7 +2250,7 @@ void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDa
 }
 
 void DeviceBase::flashFactoryCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
-    requireNoBsplineCorrections(calibrationDataHandler.getEepromData());
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");

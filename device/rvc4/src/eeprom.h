@@ -21,7 +21,7 @@ enum eeprom_status {
     EEPROM_OUT_OF_BOUNDS = -7,
     EEPROM_FIELD_TOO_LONG = -8,
     EEPROM_NO_BOARD_CONFIG = -9,
-    EEPROM_BSPLINE_ERROR = -10,
+    EEPROM_REFINEMENT_ERROR = -10,
 };
 
 enum eeprom_version {
@@ -170,6 +170,7 @@ struct gen2_eeprom_data {
 
 int eeprom_open(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 int eeprom_open_cba(dai::CameraBoardSocket camSocket, int bus, uint16_t address);  // Doesn't need CameraSingleton: works while it is still initializing
+int eeprom_open_image(dai::CameraBoardSocket camSocket, std::vector<uint8_t> image);  // Read-only, from EEPROM content at address 0 (e.g. what CamX read); doesn't need CameraSingleton
 int eeprom_close(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 bool eeprom_found(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 

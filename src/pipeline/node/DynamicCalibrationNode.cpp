@@ -438,7 +438,9 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        device->flashCalibration(handler);
+        auto eepromData = handler.getEepromData();
+        if(getPlatform() != Platform::RVC4) eepromData.distortionRefinements.clear();  // They cannot be stored, but stay active at runtime
+        device->flashCalibration(CalibrationHandler(eepromData));
     }
 }
 
@@ -1341,6 +1343,31 @@ void DynamicCalibration::reportMarkersNotVisible() {
     calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(info));
 }
 
+void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): Pipeline::stop() closes the device without joining the node thread
+    ensureInitialized();
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!device) {
+        return;  // run() reports the missing device
+    }
+#endif
+    {  // Perpendicular optical axis keeps the rectified frame stable
+        std::string productName;
+        std::string boardName;
+        try {
+            std::tie(productName, boardName) = getProductAndBoardName();
+        } catch(const std::exception& ex) {
+            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
+        }
+        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
+                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
+                      productName,
+                      boardName);
+    }
+
+    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
+}
+
 DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     logger->trace("Initializing DynamicCalibration pipeline");
 
@@ -1369,22 +1396,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
     }
 
-    {  // Perpendicular optical axis keeps the rectified frame stable. Read at start: pipeline stop closes the device under a running calibration
-        std::string productName;
-        std::string boardName;
-        try {
-            std::tie(productName, boardName) = getProductAndBoardName();
-        } catch(const std::exception& ex) {
-            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
-        }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
-        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
-                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
-                      productName,
-                      boardName);
-    }
-
-    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
     auto eepromData = calibrationHandler.getEepromData();
 
     try {

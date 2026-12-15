@@ -18,13 +18,13 @@
 #include <cstring>
 #include <thread>
 
-#include "BsplineCorrectionStore.hpp"
+#include "DistortionRefinementStore.hpp"
 #include "ImuModelData.hpp"
 #include "camera/CameraSingleton.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraModel.hpp"
 #include "utilities/OSUtils.hpp"
-#include "utility/BsplineUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #define EEPROM_DATA_OFFSET (128)  // EVM boards have 35 bytes written at the start; do not overwrite them
 #define TOTAL_DISTORTION_PARAMETERS (14)
@@ -62,8 +62,8 @@ const char* eeprom_status_to_str(eeprom_status status) {
             return "EEPROM_FIELD_TOO_LONG";
         case EEPROM_NO_BOARD_CONFIG:
             return "EEPROM_NO_BOARD_CONFIG";
-        case EEPROM_BSPLINE_ERROR:
-            return "EEPROM_BSPLINE_ERROR";
+        case EEPROM_REFINEMENT_ERROR:
+            return "EEPROM_REFINEMENT_ERROR";
     }
     return "EEPROM_UNKNOWN_STATUS";
 }
@@ -72,6 +72,7 @@ const char* eeprom_status_to_str(eeprom_status status) {
 struct OpenEeprom {  // Index AUTO is the device's own EEPROM; cbaAddress is the one of two CBA addresses it was opened at
     int fd = -1;
     uint16_t cbaAddress = 0;
+    std::vector<uint8_t> image;  // Content from EEPROM address 0, read-only, when not opened on a bus
 };
 static constexpr size_t EEPROM_FD_COUNT = CAM_OFFSET + static_cast<size_t>(dai::CameraBoardSocket::CAM_J) + 1;
 static std::array<OpenEeprom, EEPROM_FD_COUNT> open_eeproms;
@@ -127,6 +128,9 @@ static eeprom_status eeprom_store(const void* data, size_t size, size_t add_offs
         return EEPROM_NOT_AVAILABLE;
     }
     const auto* eeprom = getOpenEeprom(camSocket);
+    if(!eeprom->image.empty()) {
+        return EEPROM_ERROR;
+    }
 
     if(area == EEPROM_AREA_USER) {
         if(size + add_offset > EEPROM_FACTORY_OFFSET) {
@@ -178,6 +182,15 @@ static eeprom_status eeprom_read(void* data, size_t size, size_t add_offset, eep
         return EEPROM_INVALID_AREA;
     }
 
+    if(!eeprom->image.empty()) {
+        const size_t at = EEPROM_DATA_OFFSET + add_offset;
+        if(at > eeprom->image.size() || size > eeprom->image.size() - at) {
+            return EEPROM_OUT_OF_BOUNDS;
+        }
+        std::memcpy(data, eeprom->image.data() + at, size);
+        return EEPROM_OK;
+    }
+
     if(camSocket != dai::CameraBoardSocket::AUTO) {
         const auto error = i2c_eeprom_read(eeprom->fd, eeprom->cbaAddress, static_cast<uint8_t*>(data), size, EEPROM_DATA_OFFSET + add_offset);
         if(!error.empty()) {
@@ -224,6 +237,16 @@ int eeprom_open_cba(dai::CameraBoardSocket camSocket, int bus, uint16_t address)
     return 0;
 }
 
+int eeprom_open_image(dai::CameraBoardSocket camSocket, std::vector<uint8_t> image) {
+    auto* eeprom = getOpenEeprom(camSocket);
+    if(eeprom == nullptr || camSocket == dai::CameraBoardSocket::AUTO || image.empty()) {
+        return -1;
+    }
+    eeprom_close(camSocket);
+    eeprom->image = std::move(image);
+    return 0;
+}
+
 int eeprom_open(dai::CameraBoardSocket camSocket) {
     auto* eeprom = getOpenEeprom(camSocket);
     if(eeprom == nullptr) {
@@ -264,12 +287,13 @@ int eeprom_close(dai::CameraBoardSocket camSocket) {
         close(eeprom->fd);
     }
     eeprom->fd = -1;
+    eeprom->image.clear();
     return 0;
 }
 
 bool eeprom_found(dai::CameraBoardSocket camSocket) {
     const auto* eeprom = getOpenEeprom(camSocket);
-    return eeprom != nullptr && eeprom->fd >= 0;
+    return eeprom != nullptr && (eeprom->fd >= 0 || !eeprom->image.empty());
 }
 
 std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area area, dai::CameraBoardSocket camSocket) {
@@ -284,22 +308,22 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
-std::filesystem::path eeprom_bspline_file(eeprom_area area) {
-    return area == EEPROM_AREA_FACTORY ? "/persist/calibration/bspline-factory.cbor" : "/persist/calibration/bspline-user.cbor";
+std::filesystem::path eeprom_refinement_file(eeprom_area area) {
+    return area == EEPROM_AREA_FACTORY ? "/persist/calibration/distortion-refinement-factory.cbor" : "/persist/calibration/distortion-refinement-user.cbor";
 }
 
-eeprom_status eeprom_store_bspline(eeprom_area area, const dai::BsplineCorrections& corrections) {
+eeprom_status eeprom_store_refinements(eeprom_area area, const dai::DistortionRefinements& refinements) {
     std::vector<uint8_t> eeprom;  // Only a stored file needs the EEPROM checksum
-    if(!corrections.empty()) {
+    if(!refinements.empty()) {
         bool ok = false;
         std::tie(ok, std::ignore, eeprom) = eeprom_read_raw(area);
-        if(!ok) return EEPROM_BSPLINE_ERROR;
+        if(!ok) return EEPROM_REFINEMENT_ERROR;
     }
     try {
-        dai::storeBsplineCorrections(eeprom_bspline_file(area), eeprom, corrections, dai::gate::getSerialNumber());
+        dai::storeDistortionRefinements(eeprom_refinement_file(area), eeprom, refinements, dai::gate::getSerialNumber());
     } catch(const std::exception& ex) {
-        printf("Couldn't store B-spline corrections: %s\n", ex.what());
-        return EEPROM_BSPLINE_ERROR;
+        printf("Couldn't store distortion refinements: %s\n", ex.what());
+        return EEPROM_REFINEMENT_ERROR;
     }
     return EEPROM_OK;
 }
@@ -356,7 +380,10 @@ std::string i2c_eeprom_read(int fd, uint16_t address, uint8_t* data, size_t size
         i2c_msg msgs[2] = {{address, 0, sizeof(memoryAddress), memoryAddress}, {address, I2C_M_RD, static_cast<uint16_t>(chunk), data + done}};
         i2c_rdwr_ioctl_data transfer{msgs, 2};
         if(ioctl(fd, I2C_RDWR, &transfer) < 0) {
-            return "read failed at offset " + std::to_string(at) + ": " + strerror(errno);
+            const int error = errno;
+            auto message = "read failed at offset " + std::to_string(at) + ": " + strerror(error);
+            errno = error;  // Lets the caller tell a bus timeout (ETIMEDOUT) from a NACK
+            return message;
         }
         done += chunk;
     }
@@ -452,8 +479,9 @@ std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSoc
         return {false, "Couldn't flash factory defaults to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
-    if(camSocket == dai::CameraBoardSocket::AUTO && (status = eeprom_store_bspline(EEPROM_AREA_USER, board_data_config.bsplineCorrections)) != EEPROM_OK) {
-        return {false, "Couldn't restore factory B-spline corrections to USER area, error: " + std::string(eeprom_status_to_str(status))};
+    if(camSocket == dai::CameraBoardSocket::AUTO
+       && (status = eeprom_store_refinements(EEPROM_AREA_USER, board_data_config.distortionRefinements)) != EEPROM_OK) {
+        return {false, "Couldn't restore factory distortion refinements to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
     return {true, ""};
@@ -465,14 +493,14 @@ eeprom_status eeprom_store_config(
         return EEPROM_NOT_AVAILABLE;
     }
 
-    if(!board_data_config.bsplineCorrections.empty() && camSocket == dai::CameraBoardSocket::AUTO && board_data_config.version < 5) {
-        printf("B-spline corrections need EEPROM version 5 or later\n");
+    if(!board_data_config.distortionRefinements.empty() && (camSocket != dai::CameraBoardSocket::AUTO || board_data_config.version < 5)) {
+        printf("Distortion refinements need the device EEPROM, version 5 or later\n");
         return EEPROM_INVALID_DATA;
     }
     try {
-        for(const auto& [socket, correction] : board_data_config.bsplineCorrections) dai::utility::validateBspline(correction);
+        for(const auto& [socket, refinement] : board_data_config.distortionRefinements) dai::utility::validateDistortionRefinement(refinement);
     } catch(const std::invalid_argument& ex) {
-        printf("Invalid B-spline correction: %s\n", ex.what());
+        printf("Invalid distortion refinement: %s\n", ex.what());
         return EEPROM_INVALID_DATA;
     }
     eeprom_status ret = EEPROM_OK;
@@ -677,10 +705,7 @@ eeprom_status eeprom_store_config(
             }
         }
 
-        if(camSocket == dai::CameraBoardSocket::AUTO) {
-            return eeprom_store_bspline(area, board_data_config.bsplineCorrections);
-        }
-        return EEPROM_OK;
+        return camSocket == dai::CameraBoardSocket::AUTO ? eeprom_store_refinements(area, board_data_config.distortionRefinements) : EEPROM_OK;
     } else {
         eeprom_data board_data;
         board_data.version = version;
@@ -792,7 +817,7 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
             if(version == EEPROM_VERSION_V7) {
                 misc_offset = misc_offset + sizeof(gen2_eeprom_ex_data);
             }
-            ret = eeprom_read(&misc_data, header.misc_data_size, misc_offset, area, camSocket);
+            ret = eeprom_read(misc_data.data(), header.misc_data_size, misc_offset, area, camSocket);
             if(ret != EEPROM_OK) return ret;
         }
 
@@ -1054,14 +1079,14 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
         board_data_config.cameraData[dai::CameraBoardSocket::CAM_A].lensPosition = 135;
     }
 
-    board_data_config.bsplineCorrections.clear();
+    board_data_config.distortionRefinements.clear();
     std::error_code noFile;
-    if(camSocket == dai::CameraBoardSocket::AUTO && std::filesystem::exists(eeprom_bspline_file(area), noFile)) {
+    if(camSocket == dai::CameraBoardSocket::AUTO && std::filesystem::exists(eeprom_refinement_file(area), noFile)) {
         auto [ok, message, eeprom] = eeprom_read_raw(area);
         try {
-            if(ok) board_data_config.bsplineCorrections = dai::loadBsplineCorrections(eeprom_bspline_file(area), eeprom, dai::gate::getSerialNumber());
+            if(ok) board_data_config.distortionRefinements = dai::loadDistortionRefinements(eeprom_refinement_file(area), eeprom, dai::gate::getSerialNumber());
         } catch(const std::exception& ex) {
-            printf("B-spline corrections unavailable: %s\n", ex.what());
+            printf("Distortion refinements unavailable: %s\n", ex.what());
         }
     }
 
@@ -1084,8 +1109,8 @@ std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermi
 
     switch(status) {
         case EEPROM_OK:
-            if(camSocket == dai::CameraBoardSocket::AUTO && eeprom_store_bspline(area, {}) != EEPROM_OK) {
-                return {false, "Cleared EEPROM but couldn't clear the B-spline corrections"};
+            if(camSocket == dai::CameraBoardSocket::AUTO && eeprom_store_refinements(area, {}) != EEPROM_OK) {
+                return {false, "Cleared EEPROM but couldn't clear the distortion refinements"};
             }
             return {true, ""};
         case EEPROM_NOT_AVAILABLE:

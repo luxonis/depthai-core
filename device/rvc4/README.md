@@ -251,11 +251,12 @@ The library (and a Python wheel that you build from it) then contains your firmw
 variable. The version of the embedded firmware is `<version>+local.<hash of the package>`. A new package changes
 the version and the host library is compiled again, so use the environment variable while you iterate.
 
-## B-spline corrections
+## Distortion refinements
 
-`CalibrationHandler::setBsplineCorrection` data is not part of the EEPROM. The firmware stores it in
-`/persist/calibration/bspline-{user,factory}.cbor`, tied to the checksum of the EEPROM area and to the device serial
-number, and drops it when either changes. `/persist` survives OS updates and factory resets; `/data` does not.
+`CalibrationHandler::setDistortionRefinement` data is not part of the EEPROM. The firmware stores it in
+`/persist/calibration/distortion-refinement-{user,factory}.cbor`, tied to the checksum of the EEPROM area and to the
+device serial number, and drops it when either changes. `/persist` survives OS updates and factory resets; `/data` does
+not.
 
 ## Testing
 
@@ -307,6 +308,11 @@ material and cannot be published:
 * ST ToF support: the VD55H1 IPP library and the depthmapwrapper
 
 It also has the calibration overrides of some devices (`src/vendor/dai_device_calibration.h`).
+
+The vendor module sources and the prebuilt archive also carry the Seek Thermal SDK library (`libseekcamera.so.5.2`,
+Seek Thermal confidential) that the Seek Eagle thermal cores need. It is no code of the module and nothing links it:
+`src/camera/SeekEagle.cpp` loads it at run time, and the build puts it into `seek-eagle/` of the firmware package
+(`DEPTHAI_DEVICE_SEEK_SDK`), next to the loader stubs of `src/camera/seek_stubs/`.
 
 The public code uses the vendor module only through the C interface in `src/vendor/dai_device_*.h` (the rules are in
 `src/vendor/dai_device_common.h`). The interface has only C types, and a change of it needs a new vendor module. The
