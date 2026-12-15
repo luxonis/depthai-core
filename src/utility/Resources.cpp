@@ -125,16 +125,26 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
     }
 
     std::vector<std::vector<std::uint8_t>> files(paths.size());
-    size_t found = 0;
-    struct archive_entry* entry;
-    while(found < paths.size() && archive_read_next_header(archive.getA(), &entry) == ARCHIVE_OK) {
+    std::vector<bool> read(paths.size(), false);
+    size_t remaining = paths.size();
+    struct archive_entry* entry = nullptr;
+    while(remaining > 0 && (r = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK) {
         const std::string name = archive_entry_pathname(entry);
-        const auto it = std::find(paths.begin(), paths.end(), name);
-        if(it == paths.end()) continue;
-        archive.readEntry(entry, files[it - paths.begin()]);
-        ++found;
+        const size_t i = std::find(paths.begin(), paths.end(), name) - paths.begin();
+        if(i == paths.size() || read[i]) continue;
+        archive.readEntry(entry, files[i]);
+        read[i] = true;
+        --remaining;
     }
-    if(found != paths.size()) throw std::runtime_error(fmt::format("Embedded archive '{}' is missing a requested file", cmrcPath));
+    if(remaining > 0) {
+        std::vector<const char*> missing;
+        for(size_t i = 0; i < paths.size(); ++i) {
+            if(!read[i]) missing.push_back(paths[i]);
+        }
+        const char* error = r == ARCHIVE_EOF ? nullptr : archive_error_string(archive.getA());
+        throw std::runtime_error(fmt::format(
+            "Could not read {} from embedded archive '{}': {}", fmt::join(missing, ", "), cmrcPath, error != nullptr ? error : "not in the archive"));
+    }
     logger::debug("Resources - unpacked {} from '{}' in {}",
                   fmt::join(paths, ", "),
                   cmrcPath,

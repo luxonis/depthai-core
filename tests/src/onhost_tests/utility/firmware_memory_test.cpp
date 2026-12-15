@@ -1,4 +1,5 @@
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
 
 #include "../../helpers/rss.hpp"
 #include "depthai/depthai.hpp"
@@ -7,8 +8,9 @@
 using dai::test::rssAnonMiB;
 
 TEST_CASE("the embedded firmware is not kept in memory after use") {
-    const long before = rssAnonMiB();
+    if(dai::test::sanitized) SKIP("The sanitizer allocator keeps freed buffers in RSS");
     dai::initialize();
+    const long before = rssAnonMiB();
     REQUIRE(!dai::Resources::getInstance().getDeviceFirmware(false).empty());
     REQUIRE(!dai::Resources::getInstance().getBootloaderFirmware(dai::DeviceBootloader::Type::USB).empty());
     REQUIRE(!dai::Resources::getInstance().getBootloaderFirmware(dai::DeviceBootloader::Type::NETWORK).empty());
@@ -17,6 +19,7 @@ TEST_CASE("the embedded firmware is not kept in memory after use") {
 }
 
 TEST_CASE("the patched OpenVINO firmware differs from the universal one") {
+    if(std::getenv("DEPTHAI_DEVICE_BINARY")) SKIP("DEPTHAI_DEVICE_BINARY replaces the embedded firmware");
     const auto universal = dai::Resources::getInstance().getDeviceFirmware(false);
     const auto patched = dai::Resources::getInstance().getDeviceFirmware(false, dai::OpenVINO::VERSION_2021_3);
     REQUIRE(!patched.empty());

@@ -6,6 +6,7 @@
 using dai::test::rssAnonMiB;
 
 TEST_CASE("an open device does not keep the firmware it booted from") {
+    if(dai::test::sanitized) SKIP("The sanitizer allocator keeps freed buffers in RSS");
     dai::initialize();
     const long before = rssAnonMiB();
     dai::Device device;
