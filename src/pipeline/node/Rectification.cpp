@@ -293,10 +293,21 @@ void Rectification::run() {
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
     const bool refine = getParentPipeline().isDistortionRefinementEnabled() && properties.enableRectification;
     const auto readEepromId = [this]() { return device ? getParentPipeline().getEepromId(device) : getParentPipeline().getEepromId(); };
-    const auto readRefinements = [this](const ImgFrame& frame1, const ImgFrame& frame2) -> Refinements {
+    const auto readRefinements = [&](const ImgFrame& frame1, const ImgFrame& frame2) {
         const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
-        return {utility::findDistortionRefinement(eeprom, static_cast<CameraBoardSocket>(frame1.getInstanceNum())),
-                utility::findDistortionRefinement(eeprom, static_cast<CameraBoardSocket>(frame2.getInstanceNum()))};
+        Refinements refinements;
+        for(int side = 0; side < 2; ++side) {
+            const auto& frame = side == 0 ? frame1 : frame2;
+            const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
+            refinements[side] = utility::findDistortionRefinement(eeprom, socket);
+            if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, frame.transformation.getDistortionCoefficients())) {
+                logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
+                             side + 1,
+                             toString(socket));
+                refinements[side].reset();
+            }
+        }
+        return refinements;
     };
     uint32_t eepromId = 0;
     while(mainLoop()) {

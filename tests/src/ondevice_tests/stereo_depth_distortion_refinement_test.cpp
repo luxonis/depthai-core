@@ -307,6 +307,25 @@ TEST_CASE("Rectification on device applies the distortion refinement and follows
     CHECK(rectificationErrors(false, k1, {BOTH})[0] > 20);
 }
 
+TEST_CASE("Rectification on device does not refine an already rectified pair", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibrationOf({Socket::CAM_C, -0.1f}, 1, BOTH));
+    pipeline.enableDistortionRefinement();
+    auto rectification = pipeline.create<dai::node::Rectification>();
+    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
+    auto output = rectification->output1.createOutputQueue();
+    pipeline.start();
+    const auto images = stereoImages();
+    const Cameras rectified{Socket::AUTO, 0.0f};  // Both cameras have the virtual camera's intrinsics
+    for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], rectified, BOTH[side], false));
+    const auto frame = receive(output);
+    for(int y = 64; y < HEIGHT - 64; y += 8) {
+        const auto row = frame->getData().begin() + y * frame->getStride();
+        REQUIRE(std::equal(row, row + WIDTH, images[0].begin() + y * WIDTH));
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibration without refinements", "[distortion_refinement]") {
     dai::Pipeline pipeline;
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("MonoCamera is for RVC2");

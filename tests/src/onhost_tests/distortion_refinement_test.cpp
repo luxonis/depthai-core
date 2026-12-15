@@ -137,6 +137,17 @@ TEST_CASE("findDistortionRefinement returns a valid refinement, nothing for a ca
     CHECK_THROWS_WITH(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid distortion refinement of camera CAM_B"));
 }
 
+TEST_CASE("hasCalibratedDistortion compares the coefficients with missing ones as zero") {
+    using dai::CameraBoardSocket;
+    using dai::utility::hasCalibratedDistortion;
+    dai::EepromData eeprom;
+    eeprom.cameraData[CameraBoardSocket::CAM_B].distortionCoeff = {0.1f, -0.2f};
+    CHECK(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {0.1f, -0.2f, 0, 0}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {0.1f, -0.2f, 0.3f}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_C, {}));
+}
+
 namespace {
 double cubicKernel(double t) {
     t = std::abs(t);

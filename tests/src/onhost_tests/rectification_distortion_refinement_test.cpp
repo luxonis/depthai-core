@@ -149,6 +149,35 @@ TEST_CASE("Rectification follows a runtime calibration that removes or adds dist
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1, 2})) CHECK(error < 2.0);
 }
 
+TEST_CASE("Rectification passes an already rectified pair through unchanged while refinement is enabled") {
+    dai::Pipeline pipeline(false);
+    pipeline.setCalibrationData(calibration(2, -0.05f));
+    pipeline.enableDistortionRefinement();
+    auto rectification = pipeline.create<dai::node::Rectification>();
+    rectification->setRunOnHost(true);
+    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
+    const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectification->output1.createOutputQueue(), rectification->output2.createOutputQueue()};
+    pipeline.start();
+    for(int side = 0; side < 2; ++side) inputs[side]->send(renderedFrame(calibration(0, 0.0f), SOCKETS[side], 1));
+    for(const auto& output : outputs) {
+        bool timedOut = false;
+        const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        CHECK(meanPatternError(*frame, 1) < 0.5);
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("A pipeline without cameras refuses to start on an invalid distortion refinement") {
+    dai::Pipeline pipeline(false);
+    auto eeprom = calibration(2, -0.05f).getEepromData();
+    eeprom.distortionRefinements.at(SOCKETS[1]).controlPoints.pop_back();
+    pipeline.setCalibrationData(dai::CalibrationHandler(eeprom));
+    pipeline.enableDistortionRefinement();
+    pipeline.create<dai::node::Rectification>()->setRunOnHost(true);
+    CHECK_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("Invalid distortion refinement of camera CAM_C"));
+}
+
 TEST_CASE("Rectification applies the distortion refinement to a pair that OpenCV alone would pass through") {
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1}, 0.0f)) CHECK(error < 2.0);
 }

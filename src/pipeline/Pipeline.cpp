@@ -811,6 +811,9 @@ void PipelineImpl::validateDistortionRefinement() const {
         throw std::runtime_error(fmt::format(
             "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", what));
     };
+    if(const auto eeprom = getEepromData()) {
+        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
+    }
     bool hasCamera = false, hasRefinement = false;
     for(const auto& node : getAllNodes()) {
         if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
