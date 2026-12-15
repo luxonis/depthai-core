@@ -30,7 +30,7 @@ class async_logger;
 namespace dcl {
 class CameraSensorHandle;
 class CameraCalibrationHandle;
-}
+}  // namespace dcl
 namespace dai {
 namespace node {
 
