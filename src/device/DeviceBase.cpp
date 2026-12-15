@@ -1899,7 +1899,6 @@ uint64_t DeviceBase::getFlashMemorySize() {
     return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
 }
 
-// The device writes one flash sector per call. Reads use the same size, so that neither runs into the RPC timeout or message size limit.
 constexpr size_t FLASH_SECTOR_SIZE = 64 * 1024;
 
 std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
@@ -1913,7 +1912,6 @@ std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
 }
 
 void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
-    // Checked here, because the device checks each sector only when it gets to it
     if(offset + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
     for(size_t written = 0; written < data.size();) {
         const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
