@@ -1,16 +1,12 @@
 #pragma once
 
-#include <depthai/pipeline/ThreadedNode.hpp>
-
-// shared
-#include <depthai/properties/internal/XLinkOutProperties.hpp>
-
-// project
 #include <atomic>
 #include <depthai/pipeline/DeviceNode.hpp>
+#include <depthai/pipeline/ThreadedNode.hpp>
 #include <depthai/pipeline/datatype/RecordControl.hpp>
 #include <depthai/pipeline/datatype/RecordStatus.hpp>
 #include <depthai/properties/RecordVideoProperties.hpp>
+#include <depthai/properties/internal/XLinkOutProperties.hpp>
 #include <depthai/utility/RecordReplay.hpp>
 #include <mutex>
 #include <optional>
@@ -107,15 +103,25 @@ class RecordVideo : public DeviceNodeCRTP<DeviceNode, RecordVideo, RecordVideoPr
     /** Force host (true) or device (false). The default follows the device. */
     RecordVideo& setRunOnHost(bool runOnHost);
 
+    /** VIDEO or RAW_FRAMES. */
     RecordFormat getFormat() const;
+    /** Directory name of the recording. */
     std::string getRecordingName() const;
+    /** Host directory that holds the recording, or that receives it at pipeline stop. */
     std::filesystem::path getOutputDirectory() const;
+    /** Stream name. The default is frames. */
     std::string getStreamName() const;
+    /** Configured frames per second, or the resolved stream rate after the pipeline prepares the node. */
     float getFps() const;
+    /** True when recording stays idle until a RecordControl START arrives. */
     bool getWaitForTrigger() const;
+    /** Number of newest idle frames written at the next START. 0 keeps none. */
     std::int32_t getPreTriggerFrames() const;
+    /** Byte limit of the pre-trigger buffer. */
     std::uint64_t getMaxPreTriggerBytes() const;
+    /** True when a device recording is copied to the host at pipeline stop. */
     bool getTransferToHost() const;
+    /** True when the device copy is kept after the transfer. */
     bool getKeepOnDevice() const;
     /** True when setRecordVideoFile or setRecordMetadataFile was called. */
     bool isLegacyLayout() const;

@@ -36,8 +36,6 @@ class PlaybackPacer {
             recordedInterval, running, [] { return PlaybackClock::now(); }, [](Duration delay) { std::this_thread::sleep_for(delay); }, notBefore);
     }
 
-    // Clock and sleeper are supplied by deterministic policy tests as well as
-    // the real-clock overload above; there is only one scheduling implementation.
     template <typename Running, typename Now, typename Sleep>
     std::optional<Time> waitToSend(
         std::optional<Duration> recordedInterval, Running running, Now now, Sleep sleep, std::optional<Time> notBefore = std::nullopt) {

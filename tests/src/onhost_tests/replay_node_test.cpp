@@ -14,7 +14,6 @@
 #include <thread>
 #include <vector>
 
-#include "../ReplayImageArchiveFixture.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Compression.hpp"
 #include "depthai/utility/Serialization.hpp"

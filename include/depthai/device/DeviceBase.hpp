@@ -1479,7 +1479,6 @@ class DeviceBase {
     void init(const Config& config, const DeviceInfo& devInfo, const std::filesystem::path& pathToCmd);
 
    private:
-    // Stop device writers and return their final serialized status snapshots.
     std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> prepareRecordingDownloadWithStatus();
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
@@ -1562,7 +1561,6 @@ class DeviceBase {
 
     void notifyPipelineDeviceState(DeviceState state);
 
-    // Apply camera features and calibration from a holistic recording. A later call does nothing.
     void mockCameraFeatures(const std::filesystem::path& replayPath);
     bool hasMockedFeatures = false;
 };

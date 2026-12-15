@@ -1,8 +1,7 @@
 #ifndef SHA1_HPP  // From https://github.com/vog/sha1/blob/3f8a4aa032d144309d00dbfe972906a49b3631b9/sha1.hpp (public domain)
 #define SHA1_HPP
 
-// The firmware build compiles the callers of this header and does not link libcrypto.
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // firmware callers of this header do not link libcrypto
 
     #include <openssl/evp.h>
 

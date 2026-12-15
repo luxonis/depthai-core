@@ -54,10 +54,15 @@ class ReplayVideo : public DeviceNodeCRTP<DeviceNode, ReplayVideo, ReplayVideoPr
     bool getLoop() const;
     /** True when setOutFrameType was called. The frames of an unset .dai stream keep their stored type. */
     bool getOutFrameTypeSet() const;
+    /** HOST or DEVICE. */
     ReplaySourceLocation getSourceLocation() const;
+    /** STREAM or PRE_DECODE. */
     ReplayDecodeMode getDecodeMode() const;
+    /** True when the cache entries of this start are kept after the pipeline stops. */
     bool getPersistentUpload() const;
+    /** Record name selected inside an archive or a holistic directory. */
     std::string getArchiveEntry() const;
+    /** True to stop the pipeline after the last frame when loop is off. Ignored when loop is on. */
     bool getStopPipelineAtEnd() const;
 
     /** Host path of a video file, a frame directory, or an archive. */
@@ -78,6 +83,7 @@ class ReplayVideo : public DeviceNodeCRTP<DeviceNode, ReplayVideo, ReplayVideoPr
     ReplayVideo& setSource(const std::filesystem::path& path, ReplaySourceLocation location = ReplaySourceLocation::HOST);
     /** Metadata .mcap. setReplayMetadataFile is this setter. */
     ReplayVideo& setMetadataFile(const std::filesystem::path& path);
+    /** STREAM decodes during the run. PRE_DECODE decodes every frame before the pipeline starts. */
     ReplayVideo& setDecodeMode(ReplayDecodeMode mode);
     /** Force host (true) or device (false). The default follows the device. */
     ReplayVideo& setRunOnHost(bool runOnHost);
@@ -147,9 +153,13 @@ class ReplayMetadataOnly : public DeviceNodeCRTP<DeviceNode, ReplayMetadataOnly,
     std::filesystem::path getReplayFile() const;
     float getFps() const;
     bool getLoop() const;
+    /** HOST or DEVICE. */
     ReplaySourceLocation getSourceLocation() const;
+    /** True when the cache entries of this start are kept after the pipeline stops. */
     bool getPersistentUpload() const;
+    /** Inside an archive or a holistic directory, the selected file is `<entry>.mcap`. */
     std::string getArchiveEntry() const;
+    /** True to stop the pipeline after the last message when loop is off. Ignored when loop is on. */
     bool getStopPipelineAtEnd() const;
 
     /** Host path of the .mcap file. */

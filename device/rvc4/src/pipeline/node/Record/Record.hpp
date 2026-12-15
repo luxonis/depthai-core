@@ -26,7 +26,6 @@ class RecordVideo : public ::dai::node::RecordVideo {
     void stop() override;
     void wait() override;
     void releaseRecording();
-    // Called only after wait(), so no writer can update the snapshot concurrently.
     std::vector<std::uint8_t> statusMetadata() const;
 
    private:

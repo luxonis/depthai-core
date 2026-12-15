@@ -102,11 +102,6 @@ inline std::vector<std::uint8_t> readBytes(const std::filesystem::path& path) {
     return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
 
-inline std::string sha1File(const std::filesystem::path& path) {
-    const auto bytes = readBytes(path);
-    return sha1Hex(bytes.data(), bytes.size());
-}
-
 inline bool nameBefore(const std::string& left, const std::string& right) {
     return std::lexicographical_compare(reinterpret_cast<const unsigned char*>(left.data()),
                                         reinterpret_cast<const unsigned char*>(left.data() + left.size()),

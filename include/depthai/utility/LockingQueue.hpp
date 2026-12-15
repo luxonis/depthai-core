@@ -102,7 +102,6 @@ class LockingQueue {
         {
             std::unique_lock<std::mutex> lock(guard);
 
-            // First checks predicate, then waits
             signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
             if(queue.empty()) return false;
 
@@ -333,7 +332,6 @@ class LockingQueue {
         {
             std::unique_lock<std::mutex> lock(guard);
 
-            // First checks predicate, then waits
             signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
             if(queue.empty()) return false;
 

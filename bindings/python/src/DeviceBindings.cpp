@@ -5,7 +5,6 @@
 #include <pybind11/detail/common.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pytypes.h>
-#include <pybind11/stl.h>
 #include <pybind11/stl_bind.h>
 
 #include <filesystem>
@@ -146,9 +145,12 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    replaySourceLocation.value("HOST", ReplaySourceLocation::HOST).value("DEVICE", ReplaySourceLocation::DEVICE);
-    replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM).value("PRE_DECODE", ReplayDecodeMode::PRE_DECODE);
-    replayCacheKind.value("SOURCE", ReplayCacheKind::SOURCE).value("DECODED", ReplayCacheKind::DECODED);
+    replaySourceLocation.value("HOST", ReplaySourceLocation::HOST, DOC(dai, ReplaySourceLocation, HOST))
+        .value("DEVICE", ReplaySourceLocation::DEVICE, DOC(dai, ReplaySourceLocation, DEVICE));
+    replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM, DOC(dai, ReplayDecodeMode, STREAM))
+        .value("PRE_DECODE", ReplayDecodeMode::PRE_DECODE, DOC(dai, ReplayDecodeMode, PRE_DECODE));
+    replayCacheKind.value("SOURCE", ReplayCacheKind::SOURCE, DOC(dai, ReplayCacheKind, SOURCE))
+        .value("DECODED", ReplayCacheKind::DECODED, DOC(dai, ReplayCacheKind, DECODED));
     replayCacheEntry.def(py::init<>())
         .def_readwrite("key", &ReplayCacheEntry::key, DOC(dai, ReplayCacheEntry, key))
         .def_readwrite("kind", &ReplayCacheEntry::kind, DOC(dai, ReplayCacheEntry, kind))
@@ -157,9 +159,9 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("lastUseMs", &ReplayCacheEntry::lastUseMs, DOC(dai, ReplayCacheEntry, lastUseMs))
         .def_readwrite("inUse", &ReplayCacheEntry::inUse, DOC(dai, ReplayCacheEntry, inUse));
     replayCacheInfo.def(py::init<>())
-        .def_readwrite("limitBytes", &ReplayCacheInfo::limitBytes)
-        .def_readwrite("usedBytes", &ReplayCacheInfo::usedBytes)
-        .def_readwrite("entries", &ReplayCacheInfo::entries);
+        .def_readwrite("limitBytes", &ReplayCacheInfo::limitBytes, DOC(dai, ReplayCacheInfo, limitBytes))
+        .def_readwrite("usedBytes", &ReplayCacheInfo::usedBytes, DOC(dai, ReplayCacheInfo, usedBytes))
+        .def_readwrite("entries", &ReplayCacheInfo::entries, DOC(dai, ReplayCacheInfo, entries));
     recordingInfo.def(py::init<>())
         .def_readwrite("name", &RecordingInfo::name, DOC(dai, RecordingInfo, name))
         .def_readwrite("sizeBytes", &RecordingInfo::sizeBytes, DOC(dai, RecordingInfo, sizeBytes))

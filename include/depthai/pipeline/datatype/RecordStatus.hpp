@@ -15,7 +15,15 @@ namespace dai {
  */
 class RecordStatus : public Buffer {
    public:
-    enum class State : std::int32_t { STARTED = 0, STOPPED = 1, ERROR = 2 };
+    /** STARTED while a segment is open, STOPPED after it closes, ERROR when recording failed. */
+    enum class State : std::int32_t {
+        /// A segment is open.
+        STARTED = 0,
+        /// The segment has closed.
+        STOPPED = 1,
+        /// Recording failed. The error field is set.
+        ERROR = 2
+    };
 
     /** STARTED, STOPPED, or ERROR. */
     State state = State::STOPPED;

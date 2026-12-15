@@ -1,7 +1,5 @@
-#include <chrono>
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <memory>
-#include <thread>
 
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/Pipeline.hpp"

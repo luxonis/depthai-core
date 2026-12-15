@@ -17,8 +17,11 @@ namespace dai {
 namespace utility {
 namespace {
 constexpr unsigned int MP4V2_TIMESCALE = 90000;
+constexpr uint8_t kH264MainProfileIndication = 77;
+constexpr uint8_t kH264ProfileCompatibilityNone = 0;
+constexpr uint8_t kH264Level40Indication = 40;
 
-enum class NALU { P = 1, I = 5, SPS = 7, PPS = 8, INVALID = 0x00 };
+enum class NALU { P = 1, Idr = 5, SPS = 7, PPS = 8, INVALID = 0x00 };
 
 struct NaluView {
     dai::span<const uint8_t> data;
@@ -123,13 +126,11 @@ struct EncodedVideoRecorder::State {
         if(mjpeg) {
             mp4Track = MP4AddVideoTrack(mp4Writer, MP4V2_TIMESCALE, duration, width, height, MP4_JPEG_VIDEO_TYPE);
         } else {
-            // A triggered segment can start before the next SPS/keyframe. Keep its
-            // samples; a later SPS supplies the decoder configuration for this track.
             const auto profileSource = sps.size() >= 4 ? sps : span<const uint8_t>(cachedSps);
             const bool haveProfile = profileSource.size() >= 4;
-            const uint8_t avcProfile = haveProfile ? profileSource[1] : 77;
-            const uint8_t compatibility = haveProfile ? profileSource[2] : 0;
-            const uint8_t level = haveProfile ? profileSource[3] : 40;
+            const uint8_t avcProfile = haveProfile ? profileSource[1] : kH264MainProfileIndication;
+            const uint8_t compatibility = haveProfile ? profileSource[2] : kH264ProfileCompatibilityNone;
+            const uint8_t level = haveProfile ? profileSource[3] : kH264Level40Indication;
             mp4Track = MP4AddH264VideoTrack(mp4Writer, MP4V2_TIMESCALE, duration, width, height, avcProfile, compatibility, level, 3);
         }
         if(mp4Track == MP4_INVALID_TRACK_ID) throw std::runtime_error("Failed to create MP4 video track");
@@ -169,7 +170,7 @@ struct EncodedVideoRecorder::State {
                 parameterSet(*nal);
                 continue;
             }
-            if(nal->type == NALU::I) sync = true;
+            if(nal->type == NALU::Idr) sync = true;
             const auto size = static_cast<uint32_t>(nal->data.size());
             constexpr auto MAX_SAMPLE = std::numeric_limits<uint32_t>::max();
             if(sample.size() > MAX_SAMPLE - 4 || nal->data.size() > MAX_SAMPLE - 4 - sample.size()) throw std::runtime_error("Record H264 sample is too large");
@@ -200,7 +201,6 @@ EncodedVideoRecorder::~EncodedVideoRecorder() {
     try {
         close();
     } catch(const std::exception&) {
-        // Explicit close reports errors. Destruction must release resources without throwing.
     }
 }
 
@@ -273,7 +273,7 @@ H264ParameterSets EncodedVideoRecorder::peekH264ParameterSets(span<const uint8_t
 bool EncodedVideoRecorder::containsIdr(span<const uint8_t> data) {
     H26xNals nals(data);
     while(auto nal = nals.next()) {
-        if(nal->type == NALU::I) return true;
+        if(nal->type == NALU::Idr) return true;
     }
     return false;
 }

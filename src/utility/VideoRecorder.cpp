@@ -2,8 +2,6 @@
 
 #include <stdexcept>
 
-// Encoded recording also works in builds without OpenCV. The raw-video backend
-// remains in opencv/RecordReplay.cpp, which supplies these methods in host builds.
 namespace dai {
 namespace utility {
 

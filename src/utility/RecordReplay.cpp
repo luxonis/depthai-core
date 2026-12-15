@@ -87,7 +87,6 @@ ByteRecorder::~ByteRecorder() {
     try {
         close();
     } catch(const std::exception&) {
-        // Recording nodes report errors from explicit close; destructors only clean up.
     }
 }
 

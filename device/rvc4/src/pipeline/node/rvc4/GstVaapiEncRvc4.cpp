@@ -83,9 +83,7 @@ static GstFlowReturn on_new_sample(GstElement* elem, GstVaapiEnc* vaapiEncClass)
 
         gst_buffer_map(buffer, &map, GST_MAP_READ);
 
-        // Codec2 delivers this sample on its own thread. An exception leaving this
-        // callback crosses the GStreamer C boundary and aborts the process.
-        try {
+        try {  // Codec2 calls this on its own thread. An exception leaving the callback crosses the GStreamer C boundary and aborts the process.
             vaapiEncClass->handle_buffer(map.data, gst_buffer_get_size(buffer) * sizeof(uint8_t), sample_width, sample_height);
             vaapiEncClass->noteEncodedFrame();
         } catch(const dai::MessageQueue::QueueException& exception) {
@@ -101,8 +99,6 @@ static GstFlowReturn on_new_sample(GstElement* elem, GstVaapiEnc* vaapiEncClass)
                 vaapiEncClass->logger->error("Unknown exception in VideoEncoder encoded-frame callback");
             }
         }
-        // size_t size = map.size;
-        // int fd = gst_dmabuf_memory_get_fd(map.memory);
         gst_buffer_unmap(buffer, &map);
 
         gst_sample_unref(sample);  // GstBufferMemory adds its own buffer reference; the sample still has to be unrefed
@@ -112,10 +108,9 @@ static GstFlowReturn on_new_sample(GstElement* elem, GstVaapiEnc* vaapiEncClass)
 }
 const char* GstVaapiEnc::get_encoder_name_by_video_prop(dai::VideoEncoderProperties::Profile profile) {
     switch(profile) {
-        case dai::VideoEncoderProperties::Profile::MJPEG:
-            // qtijpegenc opens a QMMF session and does not return while the camera
-            // already holds that service. jpegenc encodes the mapped NV12 on the CPU.
-            return "jpegenc";
+        case dai::VideoEncoderProperties::Profile::MJPEG: {
+            return "jpegenc";  // qtijpegenc opens QMMF and does not return while the camera already holds it
+        }
         case dai::VideoEncoderProperties::Profile::H265_MAIN:
         case dai::VideoEncoderProperties::Profile::H264_BASELINE:
         case dai::VideoEncoderProperties::Profile::H264_HIGH:
@@ -277,10 +272,7 @@ void GstVaapiEnc::requestKeyframe() {
         return;
     }
     if(props.profile == dai::VideoEncoderProperties::Profile::MJPEG) return;
-    // qtic2venc does not act on GstForceKeyUnit. trigger-iframe sets the Codec2 sync-frame
-    // parameter, but the handler dereferences the engine with no null check. The engine is
-    // created while the first picture is encoded, so the signal is emitted on a later push.
-    keyframeRequested.store(true, std::memory_order_release);
+    keyframeRequested.store(true, std::memory_order_release);  // Defer trigger-iframe: it null-dereferences the Codec2 engine before the first encoded picture.
     logger->debug("VideoEncoder queued an IDR request");
 }
 
@@ -291,18 +283,14 @@ void GstVaapiEnc::noteEncodedFrame() {
 void GstVaapiEnc::emitQueuedKeyframe() {
     if(!encoderStarted.load(std::memory_order_acquire)) return;
     if(!keyframeRequested.load(std::memory_order_acquire)) return;
-    // Look the signal up before clearing the request. A missing signal used to drop the IDR for good.
     if(encoder == nullptr || g_signal_lookup("trigger-iframe", G_OBJECT_TYPE(encoder)) == 0) {
         logger->warn("VideoEncoder has no trigger-iframe signal");
         keyframeRequested.store(false, std::memory_order_release);
         return;
     }
     if(!keyframeRequested.exchange(false, std::memory_order_acq_rel)) return;
-    // Flush before the signal. A null engine pointer kills the process with no dump.
-    // The signal returns gboolean. The plugin reports false when the engine call returns 0,
-    // but the next picture is still an IDR, so the return is not a rejection.
     logger->debug("VideoEncoder emitting trigger-iframe");
-    logger->flush();
+    logger->flush();  // Flush first. A null Codec2 engine aborts with no dump. A false return is not a rejection.
     gboolean triggered = FALSE;
     g_signal_emit_by_name(encoder, "trigger-iframe", &triggered);
     logger->debug("VideoEncoder requested an IDR frame");
@@ -328,7 +316,6 @@ void GstVaapiEnc::set_appsrc_caps(const int width, const int height, const int f
     }
     printf("Setting the datatype: %s\n", formatName.c_str());
 
-    // jpegenc reads ordinary system memory. qtic2venc requires the GBM feature.
     GstCaps* caps = gst_caps_from_string(props.profile == dai::VideoEncoderProperties::Profile::MJPEG ? "video/x-raw" : "video/x-raw(memory:GBM)");
 
     gst_caps_set_simple(caps, "format", G_TYPE_STRING, formatName.c_str(), NULL);
@@ -359,7 +346,6 @@ std::tuple<bool, std::string> GstVaapiEnc::push_to_encoder(std::shared_ptr<dai::
         int stride = frame->getStride();
         int planeStride = frame->getPlaneStride();
 
-        // qtic2venc imports the camera dmabuf. jpegenc reads the mapping HalBufferMemory already made.
         auto* halMem = dynamic_cast<dai::gate::HalBufferMemory*>(data.get());
         if(props.profile != dai::VideoEncoderProperties::Profile::MJPEG && halMem != nullptr && halMem->privHnd != nullptr && halMem->privHnd->fd >= 0) {
             if(inputFdAllocator == nullptr) {
@@ -379,7 +365,6 @@ std::tuple<bool, std::string> GstVaapiEnc::push_to_encoder(std::shared_ptr<dai::
                 return {false, "Failed to create input buffer!"};
             }
             gst_buffer_append_memory(buffer, mem);
-            // Keep the camera buffer alive until GStreamer releases its non-owning dmabuf import.
             gst_mini_object_set_qdata(
                 GST_MINI_OBJECT(buffer), g_quark_from_static_string("dai-imgframe"), new std::shared_ptr<dai::ImgFrame>(frame), on_destroy_buffer);
         } else {

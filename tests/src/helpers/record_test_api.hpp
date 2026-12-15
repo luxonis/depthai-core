@@ -14,7 +14,6 @@
 namespace record_test {
 
 using Format = dai::RecordFormat;
-using Compression = dai::RecordConfig::CompressionLevel;
 
 inline dai::node::RecordVideo& setFormat(dai::node::RecordVideo& rec, Format format) {
     return rec.setFormat(format);

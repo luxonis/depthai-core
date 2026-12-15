@@ -5,9 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import cv2
-import numpy as np
-
 
 def run(cmd):
     subprocess.run(cmd, check=True)
@@ -68,8 +65,6 @@ def main():
         ]
     )
 
-    gray = np.full((48, 64, 3), 98, dtype=np.uint8)
-    cv2.imwrite(str(out / "gray_64x48.jpg"), gray, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
     (out / ".done").write_text("ok\n")
 
 

@@ -30,7 +30,6 @@ using replay_test::DeviceReplay;
 using replay_test::FrameFill;
 using replay_test::getReplayCacheInfo;
 using replay_test::hashDir;
-using replay_test::hashFile;
 using replay_test::HostReplay;
 using replay_test::Location;
 using replay_test::makeDaiDir;

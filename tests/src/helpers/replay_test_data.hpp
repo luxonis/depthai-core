@@ -31,9 +31,6 @@ struct FrameFill {
     std::uint8_t u = 128;
     std::uint8_t v = 128;
     std::uint8_t byte = 0;
-    static FrameFill gradient() {
-        return {};
-    }
     static FrameFill plainYuv(std::uint8_t y, std::uint8_t u, std::uint8_t v) {
         FrameFill fill;
         fill.kind = Kind::PLAIN_YUV;
@@ -66,9 +63,6 @@ inline bool replayDataAvailable() {
 #endif
 }
 
-inline std::string hashFile(const std::filesystem::path& path) {
-    return test_hash::sha1File(path);
-}
 inline std::string hashDir(const std::filesystem::path& dir) {
     return test_hash::sha1Dir(dir);
 }

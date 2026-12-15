@@ -107,7 +107,6 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<std::shared_ptr<Node>> getSourceNodes();
 
    private:
-    /// Apply recorded camera features on the default device. No-op without a device.
     void mockDefaultDeviceCameraFeatures(const std::filesystem::path& replayPath);
 
     static std::string createTelemetryPipelineId();
@@ -211,7 +210,6 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::mutex asyncStopMtx;
     void stopAsync();  // No-op when a stop on asyncStopThread was already requested
     void joinAsyncStop();
-    // This worker owns no pipeline reference; start(), wait(), and destruction join it.
     std::thread devicePipelineMonitorThread;
     std::mutex devicePipelineMonitorMtx;
     void startDevicePipelineMonitor();
@@ -552,7 +550,7 @@ class Pipeline {
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
-    // RecordVideo scans producer-side connections. The map still lives on PipelineImpl.
+    /// Get each node's output connections, keyed by node id.
     NodeConnectionMap getConnectionMap() const {
         return impl()->getConnectionMap();
     }

@@ -232,8 +232,8 @@ void loadIndex() {
         entry.sourceHash = row.value("sourceHash", entry.key);
         entry.sizeBytes = row.value("sizeBytes", 0ull);
         entry.lastUseMs = row.value("lastUseMs", 0ll);
-        // Holds belong to the previous firmware process, not to saved files.
-        entry.armed = 0;
+        constexpr int kHoldsDoNotSurviveRestart = 0;
+        entry.armed = kHoldsDoNotSurviveRestart;
         entry.persistent = row.value("persistent", false);
         if(!entry.key.empty() && std::filesystem::exists(blobPath(entry.key))) gBook.entries.push_back(std::move(entry));
     }
@@ -292,8 +292,6 @@ void ensureSpace(std::uint64_t sizeBytes) {
         if(pending.second > std::numeric_limits<std::uint64_t>::max() - needed) throwFit(std::numeric_limits<std::uint64_t>::max());
         needed += pending.second;
         const auto directory = gBook.pendingDirectories.find(pending.first);
-        // Directory writes are ordered, so already-written bytes consume free
-        // space and need no second disk reservation. File uploads may be sparse.
         if(directory != gBook.pendingDirectories.end())
             diskNeeded += pending.second - directory->second.writtenBytes;
         else if(gBook.pendingPrepared.count(pending.first) != 0)
@@ -308,8 +306,6 @@ void ensureSpace(std::uint64_t sizeBytes) {
         if(entry.sizeBytes > std::numeric_limits<std::uint64_t>::max() - protectedBytes) throwFit(std::numeric_limits<std::uint64_t>::max());
         protectedBytes += entry.sizeBytes;
     }
-    // Evicting idle entries cannot help when the reservations and live sources
-    // alone exceed the limit. Fail before removing any of those idle entries.
     for(const auto& dir : scratchDirs()) {
         if(!scratchHeld(dir.name)) continue;
         if(dir.bytes > std::numeric_limits<std::uint64_t>::max() - protectedBytes) throwFit(std::numeric_limits<std::uint64_t>::max());
@@ -378,7 +374,6 @@ std::tuple<bool, std::string, std::uint64_t> acquireSource(Entry& entry) {
     }
     const auto result = std::make_tuple(true, blobPath(entry.key).string(), entry.sizeBytes);
     const auto previous = entry;
-    // replayCacheMarkPersistent is the only way a row becomes persistent. A hit must not pin an idle upload.
     ++entry.armed;
     ++entry.prepared;
     entry.lastUseMs = nowMs();
@@ -395,9 +390,7 @@ void beginFileUpload(const std::string& hash, std::uint64_t totalBytes) {
     if(!validHash(hash)) throw std::runtime_error("Replay cache invalid source hash");
     if(findEntry(hash) != nullptr) throw std::runtime_error("Replay cache upload already exists");
     if(gBook.pendingBytes.count(hash) != 0) throw std::runtime_error("Replay cache upload already started");
-    // A previous process can die after the final rename but before publishing
-    // its index. Such an unindexed blob owns no live holds and is replaceable.
-    std::filesystem::remove_all(blobPath(hash));
+    std::filesystem::remove_all(blobPath(hash));  // An unindexed blob from a process that died after rename and before the index write is replaceable.
     ensureSpace(totalBytes);
     std::filesystem::create_directories(cacheDir());
     std::error_code error;

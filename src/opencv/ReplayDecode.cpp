@@ -1194,8 +1194,7 @@ FrameReader::FrameReader(FrameReader&&) noexcept = default;
 FrameReader& FrameReader::operator=(FrameReader&&) noexcept = default;
 
 void FrameReader::open(const ListedSource& source) {
-    // Copy first. A loop reopens with state->source, and replacing state frees that object.
-    ListedSource kept = source;
+    ListedSource kept = source;  // Copy first. A loop reopens with state->source, and replacing state frees that object.
     state = std::make_unique<State>();
     state->source = std::move(kept);
     if(state->source.kind == ListedSource::Kind::VIDEO) {

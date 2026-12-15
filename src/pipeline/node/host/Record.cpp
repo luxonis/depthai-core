@@ -196,9 +196,7 @@ struct RecordHostState {
     std::chrono::steady_clock::time_point segmentStart{};
     std::unique_ptr<utility::VideoRecorder> video;
     std::unique_ptr<utility::ByteRecorder> metadata;
-    // H.264 files start on an IDR. Frames before that IDR are not written.
-    // The host cannot ask the device encoder for that IDR.
-    bool waitingForIdr = false;
+    bool waitingForIdr = false;  // H.264 starts on an IDR. Frames before it are not written. The host cannot ask the device encoder for that IDR.
     std::vector<std::uint8_t> h264Sps;
     std::vector<std::uint8_t> h264Pps;
     bool measuredReady = false;
@@ -823,8 +821,6 @@ struct RecordHostState {
         if(counted) --pretriggerRemaining;
         const bool avc = isAvc(held.message);
         const bool idr = avc && utility::EncodedVideoRecorder::containsIdr(held.message->getData());
-        // A limit is an automatic stop. The frame that arrives after the
-        // duration is not written, and recording stays idle until the next start.
         if(pastDuration(held.received)) {
             closeSegment();
             logger->debug("Record idle frame {}", held.message->getSequenceNum());
@@ -970,9 +966,6 @@ struct RecordHostState {
                     closeSegment();
                     continue;
                 }
-                // Take a frame only after the controls already queued have been applied.
-                // Blocking on the frame queue would handle a frame that arrived after a
-                // start or stop still sitting in inputControl.
                 if(auto message = node.input.tryGet<Buffer>()) {
                     noteFrame(message, std::chrono::steady_clock::now());
                     continue;
@@ -1034,7 +1027,6 @@ bool RecordVideo::runOnHost() const {
     bool linked = false;
     bool rawOnly = true;
     try {
-        // Connections are stored on the producing node, so scan the whole map for this input.
         const auto connectionMap = getParentPipeline().getConnectionMap();
         for(const auto& entry : connectionMap) {
             for(const auto& connection : entry.second) {
@@ -1063,7 +1055,6 @@ void RecordVideo::buildStage1() {
     }
     bool rawOnly = false;
     bool linked = false;
-    // Connections are stored on the producing node, so scan the whole map for this input.
     const auto connectionMap = getParentPipeline().getConnectionMap();
     for(const auto& entry : connectionMap) {
         for(const auto& connection : entry.second) {
@@ -1304,7 +1295,6 @@ void RecordVideo::publishStatus(const std::shared_ptr<RecordStatus>& message) {
         auto block = outputBlockEvent();
         status.trySend(message);
     } catch(const std::exception&) {
-        // The status is kept for getStatus even when the output queue is already closed.
     }
 }
 

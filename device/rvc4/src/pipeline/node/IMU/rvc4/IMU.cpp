@@ -686,8 +686,6 @@ void IMU::run() {
     dai::IMUPacket lastEmittedPacket;
     bool packetEmitted = false;
     unsigned int sampleCnt = 0;
-    // Buffer::sequenceNum is the replay order key. Packet reports already have their own
-    // sequence; the batch message did not, so every recorded message stayed at 0.
     std::int64_t messageSequence = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();

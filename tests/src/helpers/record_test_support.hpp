@@ -118,25 +118,6 @@ inline int fileCount(const std::filesystem::path& dir, const std::string& stream
 
 enum class LineLevel { TRACE, DEBUG, INFO, WARN, ERROR, CRITICAL, OTHER };
 
-inline LineLevel fromSpd(spdlog::level::level_enum level) {
-    switch(level) {
-        case spdlog::level::trace:
-            return LineLevel::TRACE;
-        case spdlog::level::debug:
-            return LineLevel::DEBUG;
-        case spdlog::level::info:
-            return LineLevel::INFO;
-        case spdlog::level::warn:
-            return LineLevel::WARN;
-        case spdlog::level::err:
-            return LineLevel::ERROR;
-        case spdlog::level::critical:
-            return LineLevel::CRITICAL;
-        default:
-            return LineLevel::OTHER;
-    }
-}
-
 inline LineLevel fromDai(dai::LogLevel level) {
     switch(level) {
         case dai::LogLevel::TRACE:
@@ -368,14 +349,6 @@ class LogCapture {
         for(const auto& line : sink->lines) out.push_back(line.text);
         return out;
     }
-    std::vector<std::string> textsAt(LineLevel level) const {
-        std::lock_guard<std::mutex> lock(sink->linesMutex);
-        std::vector<std::string> out;
-        for(const auto& line : sink->lines) {
-            if(line.level == level) out.push_back(line.text);
-        }
-        return out;
-    }
 
    private:
     std::shared_ptr<LineSink> sink;
@@ -430,14 +403,6 @@ class DeviceLogCapture {
         std::vector<std::string> out;
         out.reserve(lines.size());
         for(const auto& line : lines) out.push_back(line.text);
-        return out;
-    }
-    std::vector<std::string> textsAt(LineLevel level) const {
-        std::lock_guard<std::mutex> lock(mutex);
-        std::vector<std::string> out;
-        for(const auto& line : lines) {
-            if(line.level == level) out.push_back(line.text);
-        }
         return out;
     }
 

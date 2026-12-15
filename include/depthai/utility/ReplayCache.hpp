@@ -10,15 +10,30 @@ namespace dai {
  * Where a replay source is stored.
  * HOST paths are relative to the process working directory. DEVICE paths must be absolute.
  */
-enum class ReplaySourceLocation : std::int32_t { HOST = 0, DEVICE = 1 };
+enum class ReplaySourceLocation : std::int32_t {
+    /// Path relative to the process working directory.
+    HOST = 0,
+    /// Absolute path on the device.
+    DEVICE = 1
+};
 
 /**
  * STREAM decodes during the run. PRE_DECODE decodes every frame before the pipeline starts.
  */
-enum class ReplayDecodeMode : std::int32_t { STREAM = 0, PRE_DECODE = 1 };
+enum class ReplayDecodeMode : std::int32_t {
+    /// Decode frames during the run.
+    STREAM = 0,
+    /// Decode every frame before the pipeline starts.
+    PRE_DECODE = 1
+};
 
 /// A cache entry is either the source or a pre-decoded frame set.
-enum class ReplayCacheKind : std::int32_t { SOURCE = 0, DECODED = 1 };
+enum class ReplayCacheKind : std::int32_t {
+    /// The uploaded source.
+    SOURCE = 0,
+    /// A pre-decoded frame set.
+    DECODED = 1
+};
 
 /**
  * One replay-cache entry.
@@ -41,28 +56,12 @@ struct ReplayCacheEntry {
 
 /// Limit, bytes in use, and the entries of one replay cache.
 struct ReplayCacheInfo {
+    /// Cache limit in bytes.
     std::uint64_t limitBytes = 0;
+    /// Bytes occupied by the entries.
     std::uint64_t usedBytes = 0;
+    /// Entries in the cache.
     std::vector<ReplayCacheEntry> entries;
 };
 
 }  // namespace dai
-
-/*
- * Device cache RPC contract (implemented by RVC4 firmware, called by the host):
- *   replayCacheInfo -> (limitBytes, usedBytes, rows of (key, kind, sourceHash, sizeBytes, lastUseMs, inUse))
- *   replayCacheSetLimit(uint64_t)
- *   replayCacheClear()
- *   replayCacheQuery(hash) -> (present, devicePath, sizeBytes)
- *   replayCacheBegin(hash, totalBytes)
- *   replayCachePrepareFile(hash, totalBytes) -> (hit, devicePath, sizeBytes), holds the source until release
- *   replayCacheBeginDirectory(hash, map of direct filenames to sizes) -> (hit, devicePath, sizeBytes), also holds the source
- *   replayCacheWrite(hash, offset, bytes)
- *   replayCacheWriteFile(hash, filename, offset, bytes)
- *   replayCacheCommit(hash)
- *   replayCacheAbort(hash)
- *   replayCacheRelease(keys)
- *   replayCacheSourceSize(absolutePath) -> (width, height, fps)
- * A hash mismatch or an interrupted upload leaves no entry. Chunk size is 1 MiB.
- * Progress line: "Replay upload <hash> <done>/<total> bytes".
- */

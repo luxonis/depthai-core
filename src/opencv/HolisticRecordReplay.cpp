@@ -258,12 +258,11 @@ bool setupHolisticRecord(Pipeline pipeline,
             }
         }
 
-        // RVC4 cannot write an AVI on the device. Keep the host nodes and say so.
-        const bool hostVideoFallback = !legacy && recordConfig.format == RecordFormat::VIDEO && !recordConfig.videoEncoding.enabled;
-        if(hostVideoFallback) {
+        const bool rvc4RawAviUsesHostNodes = !legacy && recordConfig.format == RecordFormat::VIDEO && !recordConfig.videoEncoding.enabled;
+        if(rvc4RawAviUsesHostNodes) {
             logger::warn("Record holistic: video encoding off, host nodes used");
         }
-        const bool useLegacyLayout = legacy || hostVideoFallback;
+        const bool useLegacyLayout = legacy || rvc4RawAviUsesHostNodes;
         const std::string sharedRecordingName = "holistic_" + deviceId + "_" + makeRecordingTimestamp();
         if(!useLegacyLayout) {
             outFilenames["holistic_recording"] = platform::joinPaths(recordPath, sharedRecordingName);
@@ -316,7 +315,7 @@ bool setupHolisticRecord(Pipeline pipeline,
                 if(useLegacyLayout) {
                     recordNode->setRecordMetadataFile(std::filesystem::path(filePath).concat(".mcap"));
                     recordNode->setRecordVideoFile(std::filesystem::path(filePath).concat(encode ? ".mp4" : ".avi"));
-                    if(hostVideoFallback) recordNode->setRunOnHost(true);
+                    if(rvc4RawAviUsesHostNodes) recordNode->setRunOnHost(true);
                 } else {
                     recordNode->setFormat(recordConfig.format);
                     recordNode->setRecordingName(sharedRecordingName);
@@ -690,9 +689,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         probes[name] = probe;
     }
 
-    // The device cache stores one blob. A directory recording is packed into a tar for that upload.
-    // The size probe above is a separate read and is not the cache upload.
-    const auto sourcePath = archive ? replayPath : packDirectory(replayPath, scratch);
+    const auto deviceCacheBlob = archive ? replayPath : packDirectory(replayPath, scratch);
 
     for(const auto& node : sources) {
         auto source = std::dynamic_pointer_cast<SourceNode>(node);
@@ -703,7 +700,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         if(camera) {
             auto replay = pipeline.create<dai::node::ReplayVideo>();
             replay->setPersistentUpload(false);
-            replay->setSource(sourcePath);
+            replay->setSource(deviceCacheBlob);
             replay->setArchiveEntry(archiveEntry);
             applyHolisticOnEnd(replay, onEnd);
             replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
@@ -713,7 +710,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         } else {
             auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
             replay->setPersistentUpload(false);
-            replay->setSource(sourcePath);
+            replay->setSource(deviceCacheBlob);
             replay->setArchiveEntry(archiveEntry);
             applyHolisticOnEnd(replay, onEnd);
             if(probes.count(name) != 0) {

@@ -33,7 +33,6 @@ Properties& DeviceNode::getProperties() {
 void DeviceNode::run() {}
 
 void DeviceNode::setLogLevel(dai::LogLevel level) {
-    // Cache and record messages on the host use this logger even when run() is on the device.
     ThreadedNode::setLogLevel(level);
     if(!runOnHost()) {
         int64_t myid = id;

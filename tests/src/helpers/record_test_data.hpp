@@ -142,11 +142,6 @@ inline std::shared_ptr<dai::EncodedFrame> makeEnc265(int n) {
     return makeEncoded(n, dai::EncodedFrame::Profile::HEVC, accessUnitN(n));
 }
 
-inline std::shared_ptr<dai::EncodedFrame> makeEncJ(int n) {
-    if(!recordDataAvailable()) throw std::runtime_error("generated record data is missing");
-    return makeEncoded(n, dai::EncodedFrame::Profile::JPEG, test_hash::readBytes(recordDataRoot() / "gray_64x48.jpg"));
-}
-
 inline std::shared_ptr<dai::EncodedFrame> makeEncPad(int n, std::size_t bytes) {
     auto data = accessUnitN(n);
     if(data.size() > bytes) throw std::runtime_error("access unit is larger than the padded size");

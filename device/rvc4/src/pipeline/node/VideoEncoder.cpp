@@ -42,15 +42,13 @@ static GstBufferPool* createPool(GstCaps* caps, int width, int height) {
     GstStructure* config = NULL;
     GstAllocator* allocator = NULL;
 
-    // image/jpeg is not video/x-raw. gst_video_info_from_caps rejects it, and a
-    // failed pool here used to take down MJPEG recording on the first frame.
     DAI_CHECK_IN(width > 0 && height > 0);
 
     pool = gst_image_buffer_pool_new(GST_IMAGE_BUFFER_POOL_TYPE_ION);
 
-    // Align size to 64 lines
-    const gint alignedw = (width + 64 - 1) & ~(64 - 1);
-    const gint alignedh = (height + 64 - 1) & ~(64 - 1);
+    constexpr int kIonPoolAlign = 64;
+    const gint alignedw = (width + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
+    const gint alignedh = (height + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
     const gsize aligned_size = static_cast<gsize>(alignedw) * static_cast<gsize>(alignedh) * 4;
 
     config = gst_buffer_pool_get_config(pool);
@@ -272,7 +270,7 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
 void VideoEncoder::initialize(const int width, const int height, const int fps, dai::ImgFrame::Type type) {
     GstCaps* outcaps = NULL;
 
-    outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
+    outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);  // gst_video_info_from_caps rejects image/jpeg
     outpool = createPool(outcaps, width, height);
     DAI_CHECK_IN(outpool);
 
@@ -291,10 +289,9 @@ void VideoEncoder::run() {
         logger->warn("Both bitrate and maxBitrate are set, bitrate will be ignored.");
         properties.bitrate = properties.maxBitrate;
     }
-    // jpegenc encodes MJPEG from the mapped camera buffer. qtijpegenc does not
-    // return while the camera holds QMMF, and the offline JPEG CHI postproc faults
-    // inside DoEncode.
-    const auto useGstreamer = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
+    const auto useGstreamer =
+        properties.profile
+        != VideoEncoderProperties::Profile::MJPEG;  // qtijpegenc blocks while the camera holds QMMF. The offline JPEG CHI postproc faults in DoEncode.
     if(useGstreamer) {
         auto pipeline = std::make_shared<GstVaapiEnc>(properties, logger);
         if(pipeline->encoder == nullptr || pipeline->src == nullptr || pipeline->appsink == nullptr) {

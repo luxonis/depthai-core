@@ -2703,7 +2703,6 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
                 if(bytes.empty() || bytes.size() > length) {
                     throw std::runtime_error("Record download returned an invalid chunk");
                 }
-                // ofstream::write takes char*. The chunk is raw file bytes.
                 output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
                 if(!output) {
                     throw std::runtime_error("Record download write failed");
@@ -2812,9 +2811,7 @@ void DeviceBase::replayCacheAbort(const std::string& hash) {
 
 void DeviceBase::replayCacheRelease(const std::vector<std::string>& keys) {
     requireReplayCache(*this);
-    // NanoRPC's argument-tuple conversion interprets a two-string vector as
-    // a JSON object. Release keys individually to preserve the existing wire format.
-    for(const auto& key : keys) {
+    for(const auto& key : keys) {  // NanoRPC treats a two-string vector as a JSON object, so each key is released alone.
         pimpl->rpcCallCheckedVoid("replayCacheRelease", std::vector<std::string>{key});
     }
 }

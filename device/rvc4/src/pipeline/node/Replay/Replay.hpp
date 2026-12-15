@@ -10,10 +10,6 @@
 namespace dai {
 namespace gate {
 
-/**
- * Device-side ReplayVideo. The host uploads the source and sends resolved properties.
- * H.264 and H.265 are decoded to linear NV12. FFV1, MJPEG, JPEG, and PNG use the software GStreamer elements.
- */
 class ReplayVideo : public ::dai::node::ReplayVideo {
    public:
     constexpr static const char* NAME = ::dai::node::ReplayVideo::NAME;

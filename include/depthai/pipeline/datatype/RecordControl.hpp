@@ -16,7 +16,13 @@ namespace dai {
  */
 class RecordControl : public Buffer {
    public:
-    enum class Command : std::int32_t { START = 0, STOP = 1 };
+    /** START begins a segment and STOP ends it. */
+    enum class Command : std::int32_t {
+        /// Begin a segment.
+        START = 0,
+        /// End the current segment.
+        STOP = 1
+    };
 
     /** START records and STOP ends the current segment. */
     Command command = Command::START;

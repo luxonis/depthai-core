@@ -15,7 +15,6 @@ VideoRecorder::~VideoRecorder() {
     try {
         close();
     } catch(const std::exception&) {
-        // Explicit close reports write errors. Destructors must still release the writer.
     }
 }
 

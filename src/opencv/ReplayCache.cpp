@@ -448,12 +448,6 @@ std::filesystem::path hostCacheDirectory(bool standalone) {
     return platform::getDaiCacheDir() / "replay-cache";
 }
 
-std::string sha1OfBytes(const std::uint8_t* data, std::size_t size) {
-    SHA1 hash;
-    hash.update(data, size);
-    return hash.final();
-}
-
 std::string sha1OfFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if(!in) throw std::runtime_error("ReplayVideo source cannot be read: " + path.string());
@@ -593,8 +587,6 @@ void commitCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool pe
         else
             gIndex.entries.erase(std::remove_if(gIndex.entries.begin(), gIndex.entries.end(), [&](const Entry& entry) { return entry.key == request.key; }),
                                  gIndex.entries.end());
-        // The caller still owns the failed reservation. abortCacheEntry removes
-        // its files before releasing the key to a waiting writer.
         throw;
     }
     gPending.erase(request.key);

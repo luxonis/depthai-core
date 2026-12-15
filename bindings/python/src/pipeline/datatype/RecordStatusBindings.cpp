@@ -14,7 +14,9 @@ void bind_record_status(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    state.value("STARTED", RecordStatus::State::STARTED).value("STOPPED", RecordStatus::State::STOPPED).value("ERROR", RecordStatus::State::ERROR);
+    state.value("STARTED", RecordStatus::State::STARTED, DOC(dai, RecordStatus, State, STARTED))
+        .value("STOPPED", RecordStatus::State::STOPPED, DOC(dai, RecordStatus, State, STOPPED))
+        .value("ERROR", RecordStatus::State::ERROR, DOC(dai, RecordStatus, State, ERROR));
 
     recordStatus.def(py::init<>())
         .def_readwrite("state", &RecordStatus::state, DOC(dai, RecordStatus, state))

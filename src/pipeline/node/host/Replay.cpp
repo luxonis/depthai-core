@@ -189,7 +189,6 @@ bool deviceIsRvc4(const DeviceNode& node) {
 }
 
 bool fpsIsSentinel(bool fpsSet, float fps) {
-    // 1000 paces at 1 ms, but pass-boundary timestamps keep the recorded mean. Only exactly 1000 is that sentinel.
     return !fpsSet || !(fps > 0.f);
 }
 
@@ -645,8 +644,7 @@ std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logge
     } catch(const nanorpc::core::exception::logic& error) {
         const std::string message = error.what();
         if(message.find("Function not found.") == std::string::npos || message.find("(replayCachePrepareFile)") == std::string::npos) throw;
-        // Older firmware still supports file replay through the original RPCs.
-        legacy = true;
+        legacy = true;  // Firmware without replayCachePrepareFile still supports file replay through replayCacheQuery and replayCacheBegin.
         prepared = device.replayCacheQuery(hash);
         if(!std::get<0>(prepared)) device.replayCacheBegin(hash, total);
     }
@@ -706,9 +704,8 @@ void checkRecordingClosed(const replay::ListedSource& source) {
 std::pair<std::string, std::string> uploadDirectory(Device& device,
                                                     const std::shared_ptr<spdlog::async_logger>& logger,
                                                     const std::filesystem::path& directory) {
-    // Keep the flat directory layout and its TR-1 hash, including automatic
-    // metadata sidecars. A tar would have a different hash and cache size.
-    std::map<std::string, std::uint64_t> files;
+    std::map<std::string, std::uint64_t>
+        files;  // Flat directory and its TR-1 hash, including metadata sidecars. A tar would change the hash and the cache size.
     std::uint64_t total = 0;
     for(const auto& entry : std::filesystem::directory_iterator(directory)) {
         const auto name = entry.path().filename().string();

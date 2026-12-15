@@ -22,7 +22,12 @@ namespace dai {
 /**
  * RecordVideo container. VIDEO writes a video file and metadata. RAW_FRAMES writes one .dai file per frame.
  */
-enum class RecordFormat : std::int32_t { VIDEO = 0, RAW_FRAMES = 1 };
+enum class RecordFormat : std::int32_t {
+    /// Video file plus .mcap metadata.
+    VIDEO = 0,
+    /// One .dai file per frame.
+    RAW_FRAMES = 1
+};
 
 /**
  * How holistic replay ends.
@@ -90,6 +95,7 @@ struct RecordConfig {
      * Fps of one holistic stream, stored in record_config.json under streams.
      */
     struct StreamConfig {
+        /** Frames per second of this stream. */
         float fps = 30.f;
     };
 

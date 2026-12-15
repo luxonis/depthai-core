@@ -14,7 +14,8 @@ void bind_record_control(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    command.value("START", RecordControl::Command::START).value("STOP", RecordControl::Command::STOP);
+    command.value("START", RecordControl::Command::START, DOC(dai, RecordControl, Command, START))
+        .value("STOP", RecordControl::Command::STOP, DOC(dai, RecordControl, Command, STOP));
 
     recordControl.def(py::init<>())
         .def_readwrite("command", &RecordControl::command, DOC(dai, RecordControl, command))

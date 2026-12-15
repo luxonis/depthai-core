@@ -1,21 +1,16 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 
-// depthai
-#include <algorithm>
-#include <cctype>
-#include <filesystem>
-
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/utility/ReplayCache.hpp"
-
-// depthai internal utilities
 #include "utility/ErrorMacros.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -316,7 +311,6 @@ Camera& Camera::setMockIsp(ReplayVideo& replay) {
         throw std::runtime_error("ReplayVideo video path not set");
     }
 
-    // The output type follows the camera platform. A pipeline with no device is not RVC2.
     auto mockDevice = device ? device : getParentPipeline().getDefaultDevice();
     const bool rvc2 = mockDevice && mockDevice->getPlatform() == Platform::RVC2;
     replay.setOutFrameType(rvc2 ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);

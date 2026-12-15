@@ -11,25 +11,26 @@
 namespace dai {
 namespace gate {
 
-/**
- * Re-lays out NV12 and GRAY8 frames into the stride and plane alignment that the
- * vision accelerator expects (128-byte strides, 32/16-row planes, 4096-byte plane sizes).
- */
 class FrameAlignment {
+    static constexpr uint32_t kStrideAlign = 128;
+    static constexpr uint32_t kLumaHeightAlign = 32;
+    static constexpr uint32_t kChromaHeightAlign = 16;
+    static constexpr uint32_t kPlaneSizeAlign = 4096;
+
     static constexpr uint32_t alignUp(uint32_t value, uint32_t alignment) {
         return ((value + alignment - 1) / alignment) * alignment;
     }
     static constexpr uint32_t alignedWidth(uint32_t w) {
-        return alignUp(w, 128);
+        return alignUp(w, kStrideAlign);
     }
     static constexpr uint32_t alignedHeight(uint32_t h) {
-        return alignUp(h, 32);
+        return alignUp(h, kLumaHeightAlign);
     }
     static constexpr uint32_t alignedHeight2(uint32_t h) {
-        return alignUp(h, 16);
+        return alignUp(h, kChromaHeightAlign);
     }
     static constexpr uint32_t alignedSize(uint32_t s) {
-        return alignUp(s, 4096);
+        return alignUp(s, kPlaneSizeAlign);
     }
 
         static size_t getFirstPlaneSize(const dai::ImgFrame& frm) {
@@ -68,15 +69,15 @@ class FrameAlignment {
 
         static bool nv12ReadyForAccelerator(const dai::ImgFrame& frame) {
             if(frame.fb.p2Offset <= frame.fb.p1Offset) return false;
-            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0 && getSecondPlaneSize(frame) % 4096 == 0;
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % kPlaneSizeAlign == 0
+                   && getSecondPlaneSize(frame) % kPlaneSizeAlign == 0;
         }
 
         static bool gray8ReadyForAccelerator(const dai::ImgFrame& frame) {
-            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % 4096 == 0;
+            return frame.getStride() == alignedWidth(frame.getStride()) && getFirstPlaneSize(frame) % kPlaneSizeAlign == 0;
         }
 
    public:
-    // Converts only NV12 and GRAY8. Leaves the rest as is.
     static ImgFrame convertImgFrameMeta(const dai::ImgFrame& frame) {
         ImgFrame dst = frame;
         switch(frame.getType()) {

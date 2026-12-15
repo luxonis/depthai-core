@@ -148,8 +148,6 @@ struct RecordVideo::State {
     EncodedFrame::Profile profile = EncodedFrame::Profile::AVC;
     std::vector<std::uint8_t> h264Sps;
     std::vector<std::uint8_t> h264Pps;
-    // H.264 stays closed until an IDR. A frame, duration, or size limit stops
-    // the segment and leaves the node idle until the next start.
     bool waitingForIdr = false;
 
     State(RecordVideo& self, const RecordVideoProperties& properties)
@@ -191,7 +189,6 @@ struct RecordVideo::State {
     }
 
     void closeFiles() {
-        // Finish metadata first, including on a full disk.
         std::exception_ptr failure;
         if(metadata) {
             try {
@@ -304,7 +301,6 @@ struct RecordVideo::State {
         buffered.clear();
         bufferedBytes = 0;
         dropUndecodablePretrigger();
-        // A manual start can land mid-GOP. Ask for an IDR now. Pipeline start does not.
         if(manualStart && config.format == static_cast<std::int32_t>(RecordFormat::VIDEO)) requestUpstreamKeyframe();
         publish(RecordStatus::State::STARTED);
     }
@@ -370,8 +366,6 @@ struct RecordVideo::State {
         if(config.format != static_cast<std::int32_t>(RecordFormat::VIDEO)) return;
         const auto encoded = std::dynamic_pointer_cast<EncodedFrame>(frame);
         if(!encoded || encoded->getProfile() != EncodedFrame::Profile::AVC) return;
-        // The first IDR, which carries SPS and PPS, often arrives before the trigger.
-        // Keep those sets so the next file's avcC is complete even if that IDR is not recorded.
         std::optional<DmaHeapMemory::CpuAccessGuard> access;
         if(auto memory = std::dynamic_pointer_cast<DmaHeapMemory>(frame->data)) access.emplace(memory->scopedCpuReadAccess());
         const auto sets = utility::EncodedVideoRecorder::peekH264ParameterSets(encoded->getData());
@@ -400,8 +394,6 @@ struct RecordVideo::State {
         }
         while(!buffered.empty() && (held.bytes > config.maxPreTriggerBytes || bufferedBytes > config.maxPreTriggerBytes - held.bytes)) dropOldest();
         if(held.bytes > config.maxPreTriggerBytes) return;
-        // Return the producer's pool buffer immediately. Retaining camera/DMA buffers
-        // for an idle pre-trigger history can exhaust the pool and stop the camera.
         held.message = copyForHistory(held.message);
         bufferedBytes += held.bytes;
         buffered.push_back(std::move(held));
@@ -461,8 +453,6 @@ struct RecordVideo::State {
         const bool mjpeg = profile == EncodedFrame::Profile::JPEG;
         ensureVideoFps();
         video->init(videoPath.string(), width, height, videoFps, mjpeg);
-        // The node drops only the undecodable prefix. Later frames are written
-        // until a limit or STOP closes the segment.
         if(!mjpeg && !h264Sps.empty() && !h264Pps.empty()) video->setH264ParameterSets(h264Sps, h264Pps);
         videoOpened = true;
 #ifndef DEPTHAI_ENABLE_PROTOBUF
@@ -496,7 +486,6 @@ struct RecordVideo::State {
         if(latest.frameCount == 0) {
             latest.firstSequenceNum = sequence;
         } else if(sequence > latest.lastSequenceNum && static_cast<std::uint64_t>(sequence) - static_cast<std::uint64_t>(latest.lastSequenceNum) > 1) {
-            // Unsigned subtraction also handles the full signed sequence-number range.
             const auto gap = static_cast<std::uint64_t>(sequence) - static_cast<std::uint64_t>(latest.lastSequenceNum) - 1;
             const auto room = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max() - latest.skippedFrames);
             latest.skippedFrames += static_cast<std::int32_t>(std::min(gap, room));
@@ -553,8 +542,6 @@ struct RecordVideo::State {
         while(node.mainLoop()) {
             try {
                 controls();
-                // Read one live frame for each write, including while flushing.
-                // This keeps pending bounded by the pre-trigger backlog plus one frame.
                 if(recording) {
                     if(auto frame = node.input.tryGet<Buffer>()) {
                         accept(frame);
@@ -574,13 +561,11 @@ struct RecordVideo::State {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
             } catch(const MessageQueue::QueueException&) {
-                // stop() closes the input queues; final status still goes out on status.
                 break;
             }
         }
     }
 
-    // close() keeps messages already queued. Write them, or one camera can drop more than another at stop.
     void drainInput() {
         try {
             while(auto frame = node.input.tryGet<Buffer>()) {
@@ -592,7 +577,6 @@ struct RecordVideo::State {
                     idle(std::move(held));
             }
         } catch(const MessageQueue::QueueException&) {
-            // tryGet throws once the closed queue is empty.
         }
     }
 
@@ -618,7 +602,6 @@ struct RecordVideo::State {
         if(videoOpened) error += mp4CloseOk ? "; mp4 close succeeded" : "; mp4 close failed";
         if(!recording) resetCounts();
         publish(RecordStatus::State::ERROR, error);
-        // The error path has closed every file; an abrupt process exit never reaches finish().
         logger->error("{}", error);
         try {
             store->finish(config.recordingName, stream);

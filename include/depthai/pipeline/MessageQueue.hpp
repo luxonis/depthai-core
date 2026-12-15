@@ -428,11 +428,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     std::vector<std::shared_ptr<T>> tryGetAll() {
         auto getInput = [this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
-            auto take = [&messages](std::shared_ptr<ADatatype>& msg) {
-                // dynamic pointer cast may return nullptr
-                // in which case that message in vector will be nullptr
-                messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg)));
-            };
+            auto take = [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); };
             this->queue.consumeAll(take);
             if(messages.empty() && this->queue.isDestroyed()) {
                 this->queue.consumeAll(take);
@@ -512,12 +508,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
         auto getInput = [&, this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
             hasTimedout = !this->queue.waitAndConsumeAll(
-                [&messages](std::shared_ptr<ADatatype>& msg) {
-                    // dynamic pointer cast may return nullptr
-                    // in which case that message in vector will be nullptr
-                    messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg)));
-                },
-                timeout);
+                [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); }, timeout);
             if(messages.empty() && this->queue.isDestroyed()) {
                 throw QueueException(CLOSED_QUEUE_MESSAGE);
             }

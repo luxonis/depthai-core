@@ -1594,16 +1594,13 @@ void PipelineImpl::build() {
 void PipelineImpl::start() {
     DAI_CHECK_V(!running, "Pipeline is already running");
     joinDevicePipelineMonitor();
-    // A stop triggered by a device loss or by Node::stopPipeline() may still be finishing on its
-    // own thread - it must complete before the pipeline is started again (it takes stateMtx itself)
-    joinAsyncStop();
+    joinAsyncStop();  // An async stop may still run and takes stateMtx itself: join it before locking
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) node->wait();
     }
     {
         std::lock_guard<std::mutex> transferLock(recordTransferMtx);
         pulledRecordings.clear();
-        // A later wait() may pack again. A second wait() without start() stays idempotent.
         holisticRecordPacked = false;
         recordTransferFailed = false;
     }
@@ -1763,7 +1760,6 @@ void PipelineImpl::start() {
 
     mirrorDeviceReplayRunning(true);
 
-    // Starts pipeline, go through all nodes and start them
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             node->start();
@@ -1844,7 +1840,6 @@ void PipelineImpl::startDevicePipelineMonitor() {
             try {
                 if(device->isPipelineRunning()) return false;
             } catch(const std::exception& ex) {
-                // Connection loss and recovery are handled by the device monitor.
                 Logging::getInstance().logger.debug("Could not query {} pipeline state: {}", purpose, ex.what());
                 return false;
             }
@@ -2007,17 +2002,12 @@ void PipelineImpl::setDeviceStateCallback(std::function<void(std::shared_ptr<Dev
 }
 
 void PipelineImpl::wait() {
-    // The completion worker stops and joins replay nodes as part of teardown.
-    // Join it first so wait() cannot join those same node threads concurrently.
     joinDevicePipelineMonitor();
-    // Waits for all nodes to finish the execution
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             node->wait();
         }
     }
-    // A stop triggered by a device loss or by Node::stopPipeline() runs on its own thread -
-    // waiting for the pipeline includes waiting for that teardown (device close) to finish.
     joinAsyncStop();
     if(packRecordingOnWait) {
         utility::PipelineImplHelper::packHolisticRecording(this);
@@ -2227,8 +2217,8 @@ void PipelineImpl::transferRecordings(Device* onlyDevice) {
                     }
                     std::error_code removeError;
                     std::filesystem::remove_all(tempRoot, removeError);
-                    // The device copy stays so a later transfer can retry. Do not mark it copied or delete it.
-                    if(videoMissing) continue;
+                    const bool keepDeviceCopyForLaterRetry = videoMissing;
+                    if(keepDeviceCopyForLaterRetry) continue;
                 } else {
                     group.device->downloadRecording(group.name, group.outputDirectory);
                 }
@@ -2316,18 +2306,13 @@ void PipelineImpl::stop() {
         telemetryPipelineStartedAt.reset();
     }
 
-    // Device writers must close while host status receivers are still running.
-    // This also releases recordings configured to remain on the device.
-    transferRecordings();
+    transferRecordings();  // Device writers close while host status receivers still run. Also releases recordings that stay on the device.
 
-    // Wake transports parked waiting for reconnection before joining them.
-    disconnectXLinkHosts();
+    disconnectXLinkHosts();  // Wakes parked XLink host nodes: stop joins node threads and a parked node never exits
 
     mirrorDeviceReplayRunning(false);
 
-    // Stops the pipeline execution. A node that fails to stop is logged and skipped: the other nodes,
-    // the queues and the devices below must still be stopped, or run() and wait() never return
-    for(const auto& node : getAllNodes()) {
+    for(const auto& node : getAllNodes()) {  // A failing node is logged and skipped, or run() and wait() never return
         if(node->runOnHost()) {
             try {
                 node->stop();
@@ -2345,7 +2330,6 @@ void PipelineImpl::stop() {
 
     waitForReplayNodes();
 
-    // Close the task queue
     tasks.destruct();
 
     auto devicesToClose = getDevices();  // Close in parallel: each close waits on its own watchdog and monitor threads

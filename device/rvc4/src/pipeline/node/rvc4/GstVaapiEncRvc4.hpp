@@ -1,6 +1,5 @@
 #pragma once
 
-// std
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -46,9 +45,7 @@ class GstVaapiEnc {
     }
     void set_appsrc_caps(const int width, const int height, const int fps, dai::ImgFrame::Type type);
     void set_encoder_props(dai::VideoEncoderProperties props);
-    // Ask the encoder to emit an IDR, with SPS and PPS, on a later frame.
     void requestKeyframe();
-    // The encoder has produced a buffer, so its Codec2 engine exists.
     void noteEncodedFrame();
     std::tuple<bool, std::string> push_to_encoder(std::shared_ptr<dai::ImgFrame> frame);
     void run(bool run_in_thread);
@@ -58,7 +55,6 @@ class GstVaapiEnc {
     int width, height;
 
    private:
-    // trigger-iframe faults if it runs before the first encoded frame.
     std::atomic<bool> keyframeRequested{false};
     std::atomic<bool> encoderStarted{false};
 

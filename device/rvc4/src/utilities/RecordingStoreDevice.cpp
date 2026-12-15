@@ -69,7 +69,6 @@ void RecordingStoreDevice::requireUnused(const std::string& name) const {
 
 std::filesystem::path RecordingStoreDevice::reserve(const std::string& name, const std::string& stream, const void* pipeline) {
     validateRecordingName(name);
-    // Legacy video stems allow trailing digits, but must still be safe path components.
     validateRecordingName(stream);
     std::lock_guard<std::mutex> lock(mutex);
     auto found = active.find(name);
@@ -148,7 +147,6 @@ std::vector<RecordingStoreDevice::File> RecordingStoreDevice::files(const std::f
         rejectSymlink(entry.path());
         if(!entry.is_regular_file()) continue;
         const auto filename = entry.path().filename().string();
-        // Store bookkeeping and unfinished frames are never part of a download.
         if(filename == MANIFEST || filename == ".recording.json.tmp" || filename.rfind(".dai_closed_", 0) == 0) continue;
         if(entry.path().extension() == ".tmp") continue;
         result.emplace_back(entry.path().lexically_relative(directory).generic_string(), entry.file_size());
@@ -173,7 +171,6 @@ std::vector<RecordingStoreDevice::Row> RecordingStoreDevice::list() {
             created = metadata.at("createdMs").get<std::int64_t>();
             closed = complete(metadata);
         } catch(const std::exception&) {
-            // A damaged manifest or interrupted initial creation is an incomplete recording.
         }
         const auto directory = std::filesystem::absolute(entry.path()).lexically_normal();
         result.emplace_back(directory.filename().string(), bytes, created, closed, directory.generic_string());

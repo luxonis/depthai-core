@@ -44,6 +44,9 @@ namespace dai {
 namespace gate {
 namespace {
 
+constexpr int kGstTryPullMilliseconds = 200;
+constexpr int kDecodeStallPullLimit = 25;
+
 using SteadyTime = dai::Clock::time_point;
 
 class RecordingReadLease {
@@ -150,7 +153,6 @@ struct RecordedTiming {
     std::optional<std::chrono::time_point<std::chrono::system_clock>> timestampSystem;
 };
 
-// One clock per pipeline, shared by ReplayVideo and ReplayMetadataOnly.
 struct ReplayLoopSlot {
     std::mutex mutex;
     SteadyTime::duration maxSpan{};
@@ -203,7 +205,6 @@ class ReplayLoopSession {
     ReplayLoopSlot& slot;
 };
 
-// loopIndex, shared span, sequence stride.
 std::int64_t playedPass(int sent, int count) {
     if(count <= 0 || sent <= 0) return 0;
     return static_cast<std::int64_t>(sent) / count;
@@ -222,7 +223,6 @@ std::tuple<std::int64_t, SteadyTime::duration, std::int64_t> updateReplayLoop(Re
     if(recorded) {
         const auto stride = std::max<std::int64_t>(seqLast - seqFirst + 1, 1);
         if(stride > slot.maxSeqStride) slot.maxSeqStride = stride;
-        // count == 0 means the container length is not known yet. Do not seed max span with one nominal period.
         if(count > 0) {
             const auto span = count < 2 ? nominal : (deviceLast - deviceFirst) + nominal;
             if(span > slot.maxSpan) slot.maxSpan = span;
@@ -275,7 +275,6 @@ bool takeReplayStop(State& state, bool natural) {
     if(!state.stopJoined) return natural && state.stopAtEnd && !state.loop;
     state.stopJoined = false;
     if(!state.loopSlot) return natural;
-    // Release the vote even when this end does not stop the pipeline.
     const bool noVotesLeft = leaveReplayStop(*state.loopSlot);
     return natural && noVotesLeft;
 }
@@ -369,7 +368,6 @@ class GstPlayer {
         GstElement* convert = chain.mmapOutput ? nullptr : gst_element_factory_make("videoconvert", "convert");
         GstElement* filter = gst_element_factory_make("capsfilter", "filter");
         appsink = gst_element_factory_make("appsink", "sink");
-        // The bin owns every successfully created element, including on a failed open.
         for(auto* element : {source, demux, parser, decoder, linearizer, convert, filter, appsink}) {
             if(element != nullptr) gst_bin_add(GST_BIN(pipeline), element);
         }
@@ -427,7 +425,6 @@ class GstPlayer {
         if(message != nullptr) gst_message_unref(message);
         GstSample* sample = nullptr;
         if(!failed && timedOut) {
-            // A chain that posts neither an error nor a sample must not spend another pull timeout.
             sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), 0);
             failed = sample == nullptr;
         } else if(!failed) {
@@ -439,7 +436,7 @@ class GstPlayer {
                     failed = true;
                     break;
                 }
-                sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), 200 * GST_MSECOND);
+                sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), kGstTryPullMilliseconds * GST_MSECOND);
                 if(sample == nullptr && gst_app_sink_is_eos(GST_APP_SINK(appsink))) break;
             }
         }
@@ -469,7 +466,7 @@ class GstPlayer {
             eos = true;
             return nullptr;
         }
-        GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), 200 * GST_MSECOND);
+        GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), kGstTryPullMilliseconds * GST_MSECOND);
         if(sample == nullptr && gst_app_sink_is_eos(GST_APP_SINK(appsink))) eos = true;
         return sample;
     }
@@ -556,14 +553,13 @@ class GstPlayer {
     std::mutex mutex;
 };
 
-// A null sample without EOS is a stall (try_pull waits 200 ms). Give up after about five seconds.
 GstSample* pullSample(GstPlayer& player, bool& eos, const std::function<bool()>& alive) {
     eos = false;
     int stalls = 0;
     while(alive()) {
         GstSample* sample = player.pull(eos);
         if(sample != nullptr || eos) return sample;
-        if(++stalls >= 25) throw std::runtime_error("ReplayVideo frame decode failed");
+        if(++stalls >= kDecodeStallPullLimit) throw std::runtime_error("ReplayVideo frame decode failed");
     }
     return nullptr;
 }
@@ -590,7 +586,6 @@ std::shared_ptr<ImgFrame> frameFromNv12(const std::uint8_t* nv12,
                                         const std::shared_ptr<Memory>& zeroCopy) {
     auto frame = std::make_shared<ImgFrame>();
     const bool sameSize = outW == srcW && outH == srcH;
-    // Qualcomm NV12 stride is often wider than the width. Keep the decoder buffer and publish the real stride.
     if(outType == ImgFrame::Type::NV12 && sameSize && zeroCopy != nullptr) {
         frame->data = zeroCopy;
         frame->setSize(static_cast<unsigned>(outW), static_cast<unsigned>(outH));
@@ -665,19 +660,22 @@ std::shared_ptr<ImgFrame> frameFromNv12(const std::uint8_t* nv12,
         frame->setType(outType);
         frame->fb.stride = outW * 3;
     } else {
-        // OpenCV's NV12 conversions are studio swing. Full-range coefficients stay here.
         const auto bytes = static_cast<std::size_t>(outW) * outH * 3;
         frame->data = memoryFrom(bytes);
         auto* dst = frame->data->getData().data();
+        constexpr int kFullRangeCrToRed = 359;
+        constexpr int kFullRangeCbToGreen = 88;
+        constexpr int kFullRangeCrToGreen = 183;
+        constexpr int kFullRangeCbToBlue = 454;
         for(int row = 0; row < outH; row++) {
             for(int col = 0; col < outW; col++) {
                 const int luma = y[static_cast<std::size_t>(row) * outW + col];
                 const int chromaIndex = (row / 2) * (outW / 2) + (col / 2);
                 const int cb = uv[static_cast<std::size_t>(chromaIndex) * 2];
                 const int cr = uv[static_cast<std::size_t>(chromaIndex) * 2 + 1];
-                const int red = luma + ((cr - 128) * 359 >> 8);
-                const int green = luma - ((cb - 128) * 88 >> 8) - ((cr - 128) * 183 >> 8);
-                const int blue = luma + ((cb - 128) * 454 >> 8);
+                const int red = luma + ((cr - 128) * kFullRangeCrToRed >> 8);
+                const int green = luma - ((cb - 128) * kFullRangeCbToGreen >> 8) - ((cr - 128) * kFullRangeCrToGreen >> 8);
+                const int blue = luma + ((cb - 128) * kFullRangeCbToBlue >> 8);
                 const auto offset = (static_cast<std::size_t>(row) * outW + col) * 3;
                 if(outType == ImgFrame::Type::BGR888i) {
                     dst[offset] = clampByte(blue);
@@ -1070,7 +1068,6 @@ std::string archiveIdentityText(const ArchiveIdentity& identity) {
     return identity.path + '\n' + std::to_string(identity.size) + '\n' + std::to_string(identity.ticks) + '\n';
 }
 
-// One field per line. A missing line, extra line, or non-canonical integer is not this archive.
 bool archiveMarkerMatches(const std::filesystem::path& marker, const ArchiveIdentity& identity) {
     std::ifstream input(marker);
     if(!input) return false;
@@ -1089,7 +1086,6 @@ std::filesystem::path extractArchive(const std::filesystem::path& archive, const
     const auto marker = root / ".extracted-v2";
     std::string markerText;
     if(hash.empty()) {
-        // Basename scratch is shared. Reuse only when path, size, and mtime still match.
         const auto identity = archiveIdentityOf(archive);
         if(archiveMarkerMatches(marker, identity)) return root;
         markerText = archiveIdentityText(identity);
@@ -1098,7 +1094,6 @@ std::filesystem::path extractArchive(const std::filesystem::path& archive, const
         markerText = kExtractMarkerText;
     }
     if(replayCacheScratchHolders(name) > 1) throw std::runtime_error("Replay cache scratch is in use: " + name);
-    // Replace partial extractions and the older extractor's cache entries.
     std::filesystem::remove_all(root);
     try {
         const auto payload = replay::archivePayloadBytes(archive);
@@ -1332,7 +1327,6 @@ void readMetadata(const std::filesystem::path& path, ReplayVideo::State& state, 
     state.seqLast = previousSeq;
     state.deviceLast = previousDevice;
     state.recorded = true;
-    // An unknown container duration must not be replaced by the metadata length. Playback discovers it at EOS.
     if(frameCount > 0) state.count = frameCount;
 #endif
 }
@@ -1605,8 +1599,6 @@ void ReplayVideo::buildStage1() {
                 }
             }
         } else {
-            // The cache file has no extension. An unpacked frame does. Prefer the file
-            // that is actually opened, and fall back to the caller's source name.
             const auto fromMedia = chainsFor(mediaName);
             const auto chains = !fromMedia.empty() ? fromMedia : chainsFor(originalName);
             if(chains.empty()) throw std::runtime_error("ReplayVideo unknown extension");
