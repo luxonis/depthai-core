@@ -90,24 +90,23 @@ class Depth : public DeviceNodeGroup {
      * Set stereo camera FPS for stereo-based backends.
      * Must be called before first output access or hasRectifiedOutputs() call.
      * @param fps Requested stereo camera FPS; uses Camera default if not set. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera
-     * FPS can serve it; an explicit StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime
-     * throughput may vary.
+     * FPS can serve it. Exceptions: an explicit StereoDepth backend only warns, ToF backends do not check their own limit, and on Luxonis OS older than 1.47
+     * AUTO accepts NEURAL_ASSISTED_STEREO rated up to 10 % below it. Without a size, existing camera outputs then do not set the processing size: the fixed
+     * sensor mode or the default full-FOV mode does. Runtime throughput may vary.
      */
     std::shared_ptr<Depth> build(std::optional<float> fps = std::nullopt);
 
     /**
      * Set algorithm and optional FPS before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
-     * StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps = std::nullopt);
 
     /**
      * Set algorithm, optional FPS, and preferred internal processing size before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
-     * StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
      * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps, std::optional<std::pair<uint32_t, uint32_t>> size);
@@ -116,8 +115,7 @@ class Depth : public DeviceNodeGroup {
      * Set algorithm and config before wiring. algorithm must not be AUTO.
      * @param algorithm Backend to use
      * @param config Algorithm-specific configuration
-     * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
-     * StereoDepth backend only warns. Runtime throughput may vary.
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
      * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm,
@@ -288,7 +286,7 @@ class Depth : public DeviceNodeGroup {
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool fpsPinned = false,
                                    bool allowAnyNeuralSize = false,
-                                   bool keepFpsMargin = false);
+                                   bool nasFpsMargin = false);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 

@@ -36,9 +36,9 @@ struct DepthTestAccess {
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
                                                                     bool allowAnyNeuralSize = false,
-                                                                    bool keepFpsMargin = false) {
+                                                                    bool nasFpsMargin = false) {
         const auto selection =
-            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, keepFpsMargin);
+            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, nasFpsMargin);
         return {selection.algorithm, selection.config};
     }
 
@@ -754,7 +754,7 @@ TEST_CASE("Depth: fusion validates existing camera FPS before adding a backend",
         expectedCamera = "right";
     }
     const auto nodeCount = pipeline.getAllNodes().size();
-    REQUIRE_THROWS_WITH(depth->depth(), "Depth: TOF_STEREO_FUSION camera " + expectedCamera + " FPS (15) must not be below fusion FPS (30).");
+    REQUIRE_THROWS_WITH(depth->depth(), "Depth: camera " + expectedCamera + " FPS (15) must not be below requested depth FPS (30).");
     REQUIRE(depth->getNodeMap().empty());
     REQUIRE(pipeline.getAllNodes().size() == nodeCount);
     // A rejected request must leave the node reusable with a compatible explicit rate.
@@ -1407,7 +1407,8 @@ TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][Fp
         const auto models = device->getSupportedDeviceModels();
         std::optional<std::pair<node::Depth::Algorithm, node::Depth::Config>> expected;
         try {
-            expected = node::DepthTestAccess::selectBackend(std::make_pair(c.width, c.height), c.fps, algorithms, models, true);
+            expected = node::DepthTestAccess::selectBackend(
+                std::make_pair(c.width, c.height), c.fps, algorithms, models, true, c.algorithm == node::Depth::Algorithm::NEURAL);
         } catch(const std::runtime_error&) {
             // A pinned FPS must fail rather than silently accept a slower backend.
         }
@@ -1501,6 +1502,18 @@ TEST_CASE("Depth: explicit NEURAL model that cannot reach the requested FPS thro
                             && Catch::Matchers::ContainsSubstring("limit at that size is 20 FPS"));
 }
 
+TEST_CASE("Depth: explicit NEURAL drops a preferred size that no model serves at the FPS", "[Depth][ExplicitFps]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    if(device->getPlatform() != Platform::RVC4 || !device->isNeuralDepthSupported()) {
+        SKIP("Requires NeuralDepth on RVC4.");
+    }
+    (void)requireFirstStereoPairForTest(device);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL, 60.f, std::make_pair(1280u, 800u));
+    REQUIRE_NOTHROW((void)depth->depth());
+    REQUIRE(std::get<DeviceModelZoo>(depth->getResolvedConfig()) == DeviceModelZoo::NEURAL_DEPTH_768X480);
+}
+
 TEST_CASE("Depth: explicit FPS selects at the camera size and ignores larger preview streams", "[Depth][ExplicitFps]") {
     Pipeline pipeline;
     const auto device = requireDefaultDevice(pipeline);
@@ -1532,7 +1545,8 @@ TEST_CASE("Depth: explicit FPS selects at the camera size and ignores larger pre
     const auto candidates =
         algorithm == node::Depth::Algorithm::AUTO ? node::Depth::getSupportedAlgorithms(device) : std::vector{node::Depth::Algorithm::NEURAL};
     // Pure selection tests cover the profile boundaries; this checks live wiring against this device's model catalog.
-    const auto expected = node::DepthTestAccess::selectBackend(preferredSize ? preferredSize : cameraMode, 30.f, candidates, models, true, !preferredSize);
+    const auto expected = node::DepthTestAccess::selectBackend(
+        preferredSize ? preferredSize : cameraMode, 30.f, candidates, models, true, !preferredSize || algorithm == node::Depth::Algorithm::NEURAL);
     REQUIRE_NOTHROW((void)depth->depth());
     REQUIRE(depth->getResolvedAlgorithm() == expected.first);
     REQUIRE(depth->getResolvedConfig() == expected.second);
@@ -1578,13 +1592,7 @@ TEST_CASE("Depth: explicit stereo FPS above the stereo profile only warns", "[De
         SKIP("Requires RVC4 backend profiles.");
     }
     (void)requireFirstStereoPairForTest(device);
-    std::shared_ptr<node::Depth> depth;
-    SECTION("DEFAULT preset at 30 FPS") {
-        depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::DEFAULT, 30.f, std::make_pair(640u, 400u));
-    }
-    SECTION("60 FPS is above every StereoDepth row") {
-        depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, 60.f, std::make_pair(640u, 400u));
-    }
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, 60.f, std::make_pair(640u, 400u));
     REQUIRE_NOTHROW((void)depth->depth());
     REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::STEREO);
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
@@ -1714,13 +1722,14 @@ TEST_CASE("Depth: invalid dimensions leave cameras and backend untouched for ret
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
 }
 
-TEST_CASE("Depth: validating a stereo preset alias preserves the requested preset", "[Depth][ExplicitFps]") {
+TEST_CASE("Depth: an explicit stereo preset is kept at 30 FPS", "[Depth][ExplicitFps]") {
     Pipeline pipeline;
     const auto device = requireDefaultDevice(pipeline);
     if(device->getPlatform() != Platform::RVC4) SKIP("Requires RVC4.");
     (void)requireFirstStereoPairForTest(device);
-    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, node::StereoDepth::PresetMode::FACE, 30.f, std::make_pair(640u, 400u));
+    const auto preset = GENERATE(node::StereoDepth::PresetMode::DEFAULT, node::StereoDepth::PresetMode::FACE);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, preset, 30.f, std::make_pair(640u, 400u));
     REQUIRE_NOTHROW((void)depth->depth());
-    REQUIRE(std::get<node::StereoDepth::PresetMode>(depth->getResolvedConfig()) == node::StereoDepth::PresetMode::FACE);
+    REQUIRE(std::get<node::StereoDepth::PresetMode>(depth->getResolvedConfig()) == preset);
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
 }
