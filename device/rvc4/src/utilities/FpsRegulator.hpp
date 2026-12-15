@@ -24,7 +24,6 @@ class FpsRegulator {
    private:
     float inputFps = 0;
     float outputFps = 0;
-    bool isAlive{true};
     Node::Output* output{nullptr};
     MessageQueue* outputQueue{nullptr};
     std::shared_ptr<spdlog::async_logger> logger;

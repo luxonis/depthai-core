@@ -1,7 +1,8 @@
 #include "FpsRegulator.hpp"
 
+#include <stdexcept>
+
 #include "depthai/pipeline/datatype/ADatatype.hpp"
-#include "utilities/ErrorMacros.hpp"
 
 namespace dai {
 namespace gate {
@@ -37,27 +38,31 @@ void FpsRegulator::mainLoop() {
             keptFrames++;
         }
     }
-    while(isAlive) {
-        std::shared_ptr<dai::ADatatype> msg = inQueue.get();
-        if(msg == nullptr) {
-            logger->error("Got null for FpsRegulator input message. Skipping this one.");
-            continue;
-        }
-        if(frameKeepArray[frameCount % GRANULARITY]) {
-            if(output != nullptr) {
-                output->send(msg);
-            } else if(outputQueue != nullptr) {
-                outputQueue->send(msg);
-            } else {
-                DAI_CHECK_IN(false);
+    try {
+        while(true) {
+            std::shared_ptr<dai::ADatatype> msg = inQueue.get();
+            if(msg == nullptr) {
+                logger->error("Got null for FpsRegulator input message. Skipping this one.");
+                continue;
             }
+            if(frameKeepArray[frameCount % GRANULARITY]) {
+                if(output != nullptr) {
+                    output->send(msg);
+                } else if(outputQueue != nullptr) {
+                    outputQueue->send(msg);
+                } else {
+                    throw std::logic_error("FpsRegulator has no output");
+                }
+            }
+            frameCount++;
         }
-        frameCount++;
+    } catch(const MessageQueue::QueueException&) {
+        return;
     }
 }
 
 void FpsRegulator::stop() {
-    isAlive = false;
+    inQueue.close();
     if(mainThread.joinable()) {
         mainThread.join();
     }
