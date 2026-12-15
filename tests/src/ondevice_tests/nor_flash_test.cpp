@@ -34,4 +34,6 @@ TEST_CASE("NOR flash write keeps the bytes around it", "[Device][flash]") {
     REQUIRE(restoredOk);
     REQUIRE_THROWS(device.flashRead(16, size - 8));
     REQUIRE_THROWS(device.flashWrite(data, size - 8));
+    const bool unchangedOk = device.flashRead(2 * SECTOR_SIZE, start) == original;
+    REQUIRE(unchangedOk);
 }
