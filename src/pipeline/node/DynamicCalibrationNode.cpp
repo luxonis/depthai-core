@@ -8,6 +8,9 @@
     #include <opencv2/opencv.hpp>
 #endif
 #include <fmt/ranges.h>
+#ifdef __GLIBC__
+    #include <malloc.h>
+#endif
 
 #include <ThreadControl.hpp>
 #include <algorithm>
@@ -439,8 +442,13 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
     device->setCalibration(handler);
     if(flash) {
         auto eepromData = handler.getEepromData();
-        if(getPlatform() != Platform::RVC4) eepromData.distortionRefinements.clear();  // They cannot be stored, but stay active at runtime
+        const bool dropRefinements = getPlatform() != Platform::RVC4 && !eepromData.distortionRefinements.empty();
+        if(dropRefinements) eepromData.distortionRefinements.clear();
         device->flashCalibration(CalibrationHandler(eepromData));
+        if(dropRefinements) {
+            logger->info("The EEPROM stores the calibration without its distortion refinements; they stay active until the device restarts");
+            device->setCalibration(handler);  // The flash replaced the runtime calibration with the stored one
+        }
     }
 }
 
@@ -1621,6 +1629,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         }
         markerObservations.clear();
         lastMarkerCoverage.reset();
+#ifdef __GLIBC__
+        malloc_trim(0);  // Keep: gives the OS back the ~130 MB the library's threads freed; glibc alone holds it until exit
+#endif
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         syncInput.tryGetAll<dai::MessageGroup>();  // Drop frames queued before the reset; a device AutoCalibration cannot reach this queue
 #endif
