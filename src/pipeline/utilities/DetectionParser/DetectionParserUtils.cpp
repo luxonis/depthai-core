@@ -873,9 +873,6 @@ void segmentationDecode(const dai::NNData& nnData,
         logger->error("Invalid proto tensor dimensions: channels {}, height {}, width {}.", protoChannels, protoHeight, protoWidth);
         return;
     }
-    int protoWidthScaleFactor = inputWidth / protoWidth;
-    int protoHeightScaleFactor = inputHeight / protoHeight;
-
     cv::Mat maskUp;
     cv::Mat maskLow(protoHeight, protoWidth, CV_32F);
 
@@ -938,10 +935,10 @@ void segmentationDecode(const dai::NNData& nnData,
         if(x1 <= x0 || y1 <= y0) continue;
         const cv::Rect roi(x0, y0, x1 - x0, y1 - y0);
 
-        int protoX0 = x0 / protoWidthScaleFactor;
-        int protoY0 = y0 / protoHeightScaleFactor;
-        int protoX1 = x1 / protoWidthScaleFactor;
-        int protoY1 = y1 / protoHeightScaleFactor;
+        int protoX0 = x0 * protoWidth / inputWidth;
+        int protoY0 = y0 * protoHeight / inputHeight;
+        int protoX1 = std::max(x1 * protoWidth / inputWidth, protoX0 + 1);  // a box inside one proto cell still reads that cell
+        int protoY1 = std::max(y1 * protoHeight / inputHeight, protoY0 + 1);
         const cv::Rect protoROI(protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0);
 
         cv::Mat roiProb;
