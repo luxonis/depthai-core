@@ -12,7 +12,6 @@ namespace utility {
 
 void validateDistortionRefinement(const DistortionRefinement& refinement);
 
-/** The distortion refinement of a camera, if it has one. Throws if it is invalid. */
 std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket);
 
 std::array<double, 2> refinePixel(const DistortionRefinement& refinement,

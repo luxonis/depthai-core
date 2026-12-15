@@ -24,7 +24,7 @@ struct GlobalProperties : PropertiesSerializable<Properties, GlobalProperties> {
      */
     std::optional<std::vector<MultiDeviceExtrinsics>> multiDeviceCalibration;
     /**
-     * Apply the cameras' distortion refinements wherever a node uses a camera's lens model.
+     * Apply the cameras' distortion refinements when images are rectified.
      * Set it with Pipeline::enableDistortionRefinement.
      */
     bool distortionRefinement = false;

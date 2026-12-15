@@ -22,8 +22,6 @@ struct IspSensorRequest {
     float fps{0.0f};
     std::string manualFullIfe;  // Manual "beta-full-ife" / "beta-shared-isp" misc controls (empty = automatic)
     std::string manualSharedIsp;
-    // Only a raw output, no ISP processing (Seek Eagle): on the realtime path the camera stack serves it with an IFE-lite
-    // RDI, so it needs no full IFE, pool or BPS
     bool rawOnly{false};
 };
 

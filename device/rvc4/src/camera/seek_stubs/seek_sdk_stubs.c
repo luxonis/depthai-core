@@ -1,6 +1,3 @@
-/* Loader stubs for the Seek SDK (libseekcamera.so.5.2): built three times with the SONAMEs of its DT_NEEDED entries
- * libv4l2.so.0, libv4l2subdev.so.0 and libmediactl.so.0. The firmware replaces every function libseekcamera imports
- * from these libraries right after dlopen() (src/camera/SeekEagle.cpp), so none of these is ever called. */
 #include <errno.h>
 #include <stddef.h>
 

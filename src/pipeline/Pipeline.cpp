@@ -24,12 +24,14 @@
 #include <unordered_set>
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
+#include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
@@ -807,7 +809,7 @@ void PipelineImpl::validateDistortionRefinement() const {
                                                                            "ToFStereoFusion"};
     const auto refuse = [](const std::string& what) {
         throw std::runtime_error(fmt::format(
-            "Distortion refinement is enabled, but {} does not apply it. Remove it, or build the pipeline without Pipeline::enableDistortionRefinement", what));
+            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", what));
     };
     bool hasCamera = false, hasRefinement = false;
     for(const auto& node : getAllNodes()) {
@@ -823,15 +825,17 @@ void PipelineImpl::validateDistortionRefinement() const {
             }
             hasRefinement = true;
             for(const auto& request : camera->properties.outputRequests) {
-                if(request.enableUndistortion.value_or(false)) refuse("the undistortion of " + toString(socket));
+                if(request.enableUndistortion.value_or(false)) {
+                    refuse("the undistortion of " + toString(socket) + " (enableUndistortion in requestOutput, which nodes like SpatialDetectionNetwork set)");
+                }
             }
         } else if(const auto manip = std::dynamic_pointer_cast<node::ImageManip>(node)) {
             if(manip->initialConfig->base.undistort) refuse("ImageManip undistortion");
         } else if(const auto stereo = std::dynamic_pointer_cast<node::StereoDepth>(node)) {
             using DepthAlign = StereoDepthConfig::AlgorithmControl::DepthAlign;
             const auto align = stereo->initialConfig->algorithmControl.depthAlign;
-            if(stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT || align == DepthAlign::RIGHT
-               || align == DepthAlign::CENTER) {
+            if(stereo->inputAlignTo.isConnected() || stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT
+               || align == DepthAlign::RIGHT || align == DepthAlign::CENTER) {
                 refuse("StereoDepth depth alignment to an unrectified image");
             }
             if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");
@@ -840,7 +844,7 @@ void PipelineImpl::validateDistortionRefinement() const {
         }
     }
     if(hasCamera && !hasRefinement) {
-        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one, so it changes nothing");
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one: all use their OpenCV model");
     }
 }
 
@@ -1651,6 +1655,10 @@ void PipelineImpl::start() {
     //     }
     // }
 
+    for(const auto& node : getAllNodes()) {
+        if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
+    }
+
     build();
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     validateDistortionRefinement();
@@ -1675,7 +1683,19 @@ void PipelineImpl::start() {
         const auto weak = std::weak_ptr<PipelineImpl>(shared_from_this());
         for(const auto& device : pipelineDevices) {
             device->pipelinePtr = weak;
-            device->setActiveTelemetryPipelineId(telemetryPipelineId);
+            auto imuNode = nlohmann::json::object();
+            for(const auto& node : getAllNodes()) {
+                const auto imu = std::dynamic_pointer_cast<node::IMU>(node);
+                if(imu && imu->getDevice() == device) {
+                    std::vector<int> sensorIds;
+                    for(const auto& sensor : imu->properties.imuSensors) {
+                        sensorIds.push_back(static_cast<int>(sensor.sensorId));
+                    }
+                    imuNode = {
+                        {"node_id", imu->id}, {"enable_firmware_update", imu->properties.enableFirmwareUpdate.value_or(false)}, {"sensor_ids", sensorIds}};
+                }
+            }
+            device->setActiveTelemetryPipeline(telemetryPipelineId, std::move(imuNode));
         }
     }
 

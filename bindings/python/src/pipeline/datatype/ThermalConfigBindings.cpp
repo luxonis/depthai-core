@@ -11,7 +11,7 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ThermalConfig::ThermalFFCParams> thermalFFCParams(m, "ThermalFFCParams", DOC(dai, ThermalConfig, ThermalFFCParams));
     py::class_<ThermalConfig::ThermalAmbientParams> thermalAmbientParams(m, "ThermalAmbientParams", DOC(dai, ThermalConfig, ThermalAmbientParams));
     py::class_<ThermalConfig::ThermalHistEqParams> thermalHistEqParams(m, "ThermalHistEqParams", DOC(dai, ThermalConfig, ThermalHistEqParams));
-    py::class_<ThermalConfig::ThermalAgcParams> thermalAgcParams(m, "ThermalAgcParams", DOC(dai, ThermalConfig, ThermalAgcParams));
+    py::class_<ThermalConfig::ThermalAGCParams> thermalAgcParams(m, "ThermalAGCParams", DOC(dai, ThermalConfig, ThermalAGCParams));
     py::class_<ThermalConfig::ThermalFSCParams> thermalFSCParams(m, "ThermalFSCParams", DOC(dai, ThermalConfig, ThermalFSCParams));
 
     py::enum_<ThermalConfig::ThermalGainMode> thermalGainMode(m, "ThermalGainMode", DOC(dai, ThermalConfig, ThermalGainMode));
@@ -19,9 +19,9 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         m, "ThermalImageOrientation", DOC(dai, ThermalConfig, ThermalImageOrientation));
     py::enum_<ThermalConfig::ThermalColorPalette> thermalColorPalette(m, "ThermalColorPalette", DOC(dai, ThermalConfig, ThermalColorPalette));
     py::enum_<ThermalConfig::ThermalPipelineMode> thermalPipelineMode(m, "ThermalPipelineMode", DOC(dai, ThermalConfig, ThermalPipelineMode));
-    py::enum_<ThermalConfig::ThermalAgcMode> thermalAgcMode(m, "ThermalAgcMode", DOC(dai, ThermalConfig, ThermalAgcMode));
-    py::enum_<ThermalConfig::ThermalLinearAgcLockMode> thermalLinearAgcLockMode(
-        m, "ThermalLinearAgcLockMode", DOC(dai, ThermalConfig, ThermalLinearAgcLockMode));
+    py::enum_<ThermalConfig::ThermalAGCMode> thermalAgcMode(m, "ThermalAGCMode", DOC(dai, ThermalConfig, ThermalAGCMode));
+    py::enum_<ThermalConfig::ThermalLinearAGCLockMode> thermalLinearAgcLockMode(
+        m, "ThermalLinearAGCLockMode", DOC(dai, ThermalConfig, ThermalLinearAGCLockMode));
     py::enum_<ThermalConfig::ThermalHistEqGainLimitFactorMode> thermalHistEqGainLimitFactorMode(
         m, "ThermalHistEqGainLimitFactorMode", DOC(dai, ThermalConfig, ThermalHistEqGainLimitFactorMode));
     py::enum_<ThermalConfig::ThermalHistEqPlateauRedistributionMode> thermalHistEqPlateauRedistributionMode(
@@ -106,11 +106,11 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("roi", &ThermalConfig::ThermalHistEqParams::roi, DOC(dai, ThermalConfig, ThermalHistEqParams, roi));
 
     thermalAgcParams.def(py::init<>())
-        .def_readwrite("mode", &ThermalConfig::ThermalAgcParams::mode, DOC(dai, ThermalConfig, ThermalAgcParams, mode))
-        .def_readwrite("linearLockMode", &ThermalConfig::ThermalAgcParams::linearLockMode, DOC(dai, ThermalConfig, ThermalAgcParams, linearLockMode))
-        .def_readwrite("linearMin", &ThermalConfig::ThermalAgcParams::linearMin, DOC(dai, ThermalConfig, ThermalAgcParams, linearMin))
-        .def_readwrite("linearMax", &ThermalConfig::ThermalAgcParams::linearMax, DOC(dai, ThermalConfig, ThermalAgcParams, linearMax))
-        .def_readwrite("histEq", &ThermalConfig::ThermalAgcParams::histEq, DOC(dai, ThermalConfig, ThermalAgcParams, histEq));
+        .def_readwrite("mode", &ThermalConfig::ThermalAGCParams::mode, DOC(dai, ThermalConfig, ThermalAGCParams, mode))
+        .def_readwrite("linearLockMode", &ThermalConfig::ThermalAGCParams::linearLockMode, DOC(dai, ThermalConfig, ThermalAGCParams, linearLockMode))
+        .def_readwrite("linearMin", &ThermalConfig::ThermalAGCParams::linearMin, DOC(dai, ThermalConfig, ThermalAGCParams, linearMin))
+        .def_readwrite("linearMax", &ThermalConfig::ThermalAGCParams::linearMax, DOC(dai, ThermalConfig, ThermalAGCParams, linearMax))
+        .def_readwrite("histEq", &ThermalConfig::ThermalAGCParams::histEq, DOC(dai, ThermalConfig, ThermalAGCParams, histEq));
 
     thermalFSCParams.def(py::init<>())
         .def_readwrite("enable", &ThermalConfig::ThermalFSCParams::enable, DOC(dai, ThermalConfig, ThermalFSCParams, enable))
@@ -139,14 +139,14 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         .value("SEEKVISION", ThermalConfig::ThermalPipelineMode::SEEKVISION)
         .value("EAGLE", ThermalConfig::ThermalPipelineMode::EAGLE);
 
-    thermalAgcMode.value("LINEAR", ThermalConfig::ThermalAgcMode::LINEAR)
-        .value("HISTEQ", ThermalConfig::ThermalAgcMode::HISTEQ)
-        .value("LEGACY_HISTEQ", ThermalConfig::ThermalAgcMode::LEGACY_HISTEQ);
+    thermalAgcMode.value("LINEAR", ThermalConfig::ThermalAGCMode::LINEAR)
+        .value("HISTEQ", ThermalConfig::ThermalAGCMode::HISTEQ)
+        .value("LEGACY_HISTEQ", ThermalConfig::ThermalAGCMode::LEGACY_HISTEQ);
 
-    thermalLinearAgcLockMode.value("AUTO", ThermalConfig::ThermalLinearAgcLockMode::AUTO)
-        .value("MANUAL", ThermalConfig::ThermalLinearAgcLockMode::MANUAL)
-        .value("MANUAL_MIN", ThermalConfig::ThermalLinearAgcLockMode::MANUAL_MIN)
-        .value("MANUAL_MAX", ThermalConfig::ThermalLinearAgcLockMode::MANUAL_MAX);
+    thermalLinearAgcLockMode.value("AUTO", ThermalConfig::ThermalLinearAGCLockMode::AUTO)
+        .value("MANUAL", ThermalConfig::ThermalLinearAGCLockMode::MANUAL)
+        .value("MANUAL_MIN", ThermalConfig::ThermalLinearAGCLockMode::MANUAL_MIN)
+        .value("MANUAL_MAX", ThermalConfig::ThermalLinearAGCLockMode::MANUAL_MAX);
 
     thermalHistEqGainLimitFactorMode.value("AUTO", ThermalConfig::ThermalHistEqGainLimitFactorMode::AUTO)
         .value("MANUAL", ThermalConfig::ThermalHistEqGainLimitFactorMode::MANUAL);

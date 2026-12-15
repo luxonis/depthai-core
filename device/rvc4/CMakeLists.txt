@@ -549,6 +549,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Measurements.cpp
     src/pipeline/node/SystemResourceCounters.cpp
     src/pipeline/node/Warp/Warp.cpp
+    src/pipeline/node/Rectification.cpp
     src/pipeline/node/PipelineEventAggregation.cpp
     src/pipeline/node/Vpp/Vpp.cpp
     src/pipeline/node/Vpp/VppImpl.cpp
@@ -1055,6 +1056,8 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
 
 
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
+
+target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
 
 # ---------------------------------------------------------------------
 # Post-build packaging and debug info stripping
