@@ -138,8 +138,8 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
     }
 
     const long rowBytes = static_cast<long>(CV_ELEM_SIZE(type)) * size.width;
-    const long step = fb.stride == 0 ? rowBytes : static_cast<long>(fb.stride);
-    requireData(*this, std::max(rowBytes * size.height, step * (size.height - 1) + rowBytes));  // the last row needs no padding
+    const long step = std::max(rowBytes, static_cast<long>(fb.stride));  // BITSTREAM frames keep the stride of the encoder input
+    requireData(*this, step * (size.height - 1) + rowBytes);             // the last row needs no padding
 
     cv::Mat mat(size, type, data->getData().data(), step);
     if(deepCopy) return mat.clone();

@@ -779,6 +779,16 @@ TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", 
     REQUIRE(copy.data != view.data);
     REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
 }
+TEST_CASE("getFrame reads a frame as packed when the stride is smaller than a row", "[ImgFrame][OpenCV]") {
+    const auto data = makeSequential(8 * 3 * 4);
+    const bool copy = GENERATE(false, true);
+    dai::ImgFrame frame;
+    frame.setType(GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i)).setSize(8, 4).setStride(8);
+    frame.setData(std::vector<uint8_t>(data));
+    const cv::Mat mat = frame.getFrame(copy);
+    REQUIRE(mat.isContinuous());
+    REQUIRE(std::vector<uint8_t>(mat.datastart, mat.dataend) == data);
+}
 TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the chroma rows", "[ImgFrame][OpenCV]") {
     constexpr int width = 32, height = 20, stride = 40, planeHeight = 24;
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
