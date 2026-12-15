@@ -4,8 +4,8 @@
  * The scene is seen by two virtual pinhole cameras (f = 800 px, 1280x800, 7.5 cm baseline). The raw images come from real
  * ones: one of them has another focal length and principal point, both have radial distortion k1, and each raw pixel sits
  * where the camera's distortion refinement puts it. The refinement moves pixels by up to 15 px and changes over the
- * image, so using the wrong intrinsics for it also fails. With the refinement enabled, rectification must give the
- * virtual images back, and so the true depth of textured squares at known disparities; without it, it must not. With a
+ * image, so using the wrong intrinsics for it also fails. With the refinement enabled, rectification must undo
+ * all of it, and so give the true depth of textured squares at known disparities; without it, it must not. With a
  * native scale of 2 the calibration is 2560x1600 and the 1280x800 frames are a downscaled input, so the refinement must
  * follow the frame's intrinsics. stereoEnableDistortionCorrection stays false, its default, so the distortion must be
  * applied because of the refinement. The calibration exists only in the pipeline: nothing is written to the device.
@@ -47,7 +47,7 @@ constexpr std::array<Square, 2> SQUARES = {{{256, 128, 128, 32}, {896, 448, 128,
 using Matrix3x3 = std::array<std::array<float, 3>, 3>;
 const std::vector<std::vector<float>> IDENTITY = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
-/** The rectified images have the intrinsics of the virtual camera: the right one for StereoDepth, input1 for Rectification. The other camera differs */
+/** One camera has the virtual camera's intrinsics, the other differs: CAM_C for Rectification, whose outputs get input1's intrinsics */
 struct Cameras {
     Socket differing = Socket::CAM_B;
     float k1 = 0;
@@ -186,6 +186,8 @@ double squareMatch(const dai::ImgFrame& depth) {
     REQUIRE(depth.getWidth() == static_cast<unsigned>(WIDTH));
     REQUIRE(depth.getHeight() == static_cast<unsigned>(HEIGHT));
     const auto& bytes = depth.getData();
+    const auto k = depth.transformation.getIntrinsicMatrix();  // RVC2 rectifies to the right camera's intrinsics, RVC4 to a mix of both
+    CAPTURE(k);
     double worst = 1;
     for(const auto& square : SQUARES) {
         CAPTURE(square.x, square.y, square.disparity);
@@ -194,8 +196,9 @@ double squareMatch(const dai::ImgFrame& depth) {
         std::size_t interior = 0, correct = 0;
         for(int y = square.y + margin; y < square.y + square.side - margin; ++y) {
             for(int x = x0 + margin; x < x0 + square.side - margin; ++x) {
+                const auto u = std::lround((x - WIDTH / 2.0) / FOCAL * k[0][0] + k[0][2]), v = std::lround((y - HEIGHT / 2.0) / FOCAL * k[1][1] + k[1][2]);
                 std::uint16_t value;
-                std::memcpy(&value, bytes.data() + y * depth.getStride() + x * sizeof(value), sizeof(value));
+                std::memcpy(&value, bytes.data() + v * depth.getStride() + u * sizeof(value), sizeof(value));
                 ++interior;
                 if(std::abs(value - expected) < expected * 0.05f) ++correct;
             }
