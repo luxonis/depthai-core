@@ -1,5 +1,11 @@
 #include "Logging.hpp"
 
+#include <new>
+
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
+
 #include "Environment.hpp"
 
 namespace dai {
@@ -47,24 +53,88 @@ spdlog::level::level_enum logLevelToSpdlogLevel(LogLevel level, spdlog::level::l
     }
 }
 
-Logging::Logging() : logger("depthai", {std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
-    // Default global logging level set to WARN; override with ENV variable 'DEPTHAI_LEVEL'
-    // Taken from spdlog, to replace with DEPTHAI_LEVEL instead of SPDLOG_LEVEL
-    // spdlog::cfg::load_env_levels();
+namespace {
+thread_local const void* runningLogCallback = nullptr;
+}  // namespace
+
+int LogCallbackSink::addCallback(Callback callback) {
+    auto entry = std::make_shared<Entry>();
+    entry->callback = std::move(callback);
+    std::unique_lock<std::mutex> l(mtx);
+    int id = nextId++;
+    callbacks.emplace(id, std::move(entry));
+    callbackCount = callbacks.size();
+    return id;
+}
+
+bool LogCallbackSink::removeCallback(int id) {
+    std::shared_ptr<Entry> entry;
+    std::unique_lock<std::mutex> l(mtx);
+    auto it = callbacks.find(id);
+    if(it == callbacks.end()) return false;
+    entry = it->second;
+    callbacks.erase(it);
+    callbackCount = callbacks.size();
+    entry->removed = true;
+    int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;
+    callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
+    return true;
+}
+
+void LogCallbackSink::resetInForkChild() {
+    new(&mtx) std::mutex();
+    new(&callEnded) std::condition_variable();
+    for(auto& kv : callbacks) kv.second->calls = 0;
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(nullptr, nullptr, [] { Logging::getInstance().callbackSink->resetInForkChild(); });
+#endif
+
+void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
+    if(runningLogCallback) return;
+    if(callbackCount == 0) return;
+
+    std::vector<std::shared_ptr<Entry>> snapshot;
+    {
+        std::unique_lock<std::mutex> l(mtx);
+        if(callbacks.empty()) return;
+        snapshot.reserve(callbacks.size());
+        for(const auto& kv : callbacks) snapshot.push_back(kv.second);
+    }
+
+    for(const auto& entry : snapshot) {
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            if(entry->removed) continue;
+            entry->calls++;
+        }
+        runningLogCallback = entry.get();
+        try {
+            if(entry->callback) entry->callback(msg);
+        } catch(...) {
+        }
+        runningLogCallback = nullptr;
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            entry->calls--;
+        }
+        callEnded.notify_all();
+    }
+}
+
+Logging::Logging() : logger("depthai", {callbackSink, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
     auto level = spdlog::level::warn;
-    // Set the logging level to warn by default, so it doesn't spam the consol with the env checks.
-    logger.set_level(level);
+    logger.set_level(level);  // Before the env reads, so their logs do not spam the console
     auto envLevel = utility::getEnvAs<std::string>("DEPTHAI_LEVEL", "", logger);
     if(!envLevel.empty()) {
         level = parseLevel(envLevel);
     }
 
-    // Set the logging level to the parsed level
     logger.set_level(level);
 
     auto debugStr = utility::getEnvAs<std::string>("DEPTHAI_DEBUG", "", logger);
     if(!debugStr.empty()) {
-        // Try parsing the string as a number
         try {
             int debug{std::stoi(debugStr)};
             if(debug && (level > spdlog::level::debug)) {

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import numpy as np
 import cv2
 import depthai as dai
 import time
@@ -31,11 +30,13 @@ platform = pipeline.getDefaultDevice().getPlatform()
 
 # Define sources and outputs
 camRgb = pipeline.create(dai.node.Camera).build(RGB_SOCKET)
+# Leave room for RGB history in Sync and frames in flight.
+camRgb.setOutputsNumFramesPool(8)
 left = pipeline.create(dai.node.Camera).build(LEFT_SOCKET)
 right = pipeline.create(dai.node.Camera).build(RIGHT_SOCKET)
 stereo = pipeline.create(dai.node.NeuralDepth)
 sync = pipeline.create(dai.node.Sync)
-align = pipeline.create(dai.node.ImageAlign)
+align = pipeline.create(dai.node.Align)
 
 sync.setSyncThreshold(timedelta(seconds=1/(2*FPS)))
 
@@ -49,35 +50,14 @@ rgbOut.link(align.inputAlignTo)
 rgbOut.link(sync.inputs["rgb"])
 align.outputAligned.link(sync.inputs["depth_aligned"])
 
+# Use nonblocking queues to limit backpressure while synchronizing.
+for name in ("rgb", "depth_aligned"):
+    sync.inputs[name].setBlocking(False)
+    sync.inputs[name].setMaxSize(1)
+# Retain 160 ms of RGB history at 25 FPS for delayed neural depth results.
+sync.inputs["rgb"].setMaxSize(4)
+
 queue = sync.out.createOutputQueue()
-
-def colorizeDepth(frameDepth):
-    invalidMask = frameDepth == 0
-    # Log the depth, minDepth and maxDepth
-    try:
-        minDepth = np.percentile(frameDepth[frameDepth != 0], 3)
-        maxDepth = np.percentile(frameDepth[frameDepth != 0], 95)
-        logDepth = np.log(frameDepth, where=frameDepth != 0)
-        logMinDepth = np.log(minDepth)
-        logMaxDepth = np.log(maxDepth)
-        np.nan_to_num(logDepth, copy=False, nan=logMinDepth)
-        # Clip the values to be in the 0-255 range
-        logDepth = np.clip(logDepth, logMinDepth, logMaxDepth)
-
-        # Interpolate only valid logDepth values, setting the rest based on the mask
-        depthFrameColor = np.interp(logDepth, (logMinDepth, logMaxDepth), (0, 255))
-        depthFrameColor = np.nan_to_num(depthFrameColor)
-        depthFrameColor = depthFrameColor.astype(np.uint8)
-        depthFrameColor = cv2.applyColorMap(depthFrameColor, cv2.COLORMAP_JET)
-        # Set invalid depth pixels to black
-        depthFrameColor[invalidMask] = 0
-    except IndexError:
-        # Frame is likely empty
-        depthFrameColor = np.zeros((frameDepth.shape[0], frameDepth.shape[1], 3), dtype=np.uint8)
-    except Exception as e:
-        raise e
-    return depthFrameColor
-
 
 rgbWeight = 0.4
 depthWeight = 0.6
@@ -126,7 +106,7 @@ with pipeline:
         if frameDepth is not None:
             cvFrame = frameRgb.getCvFrame()
             # Colorize the aligned depth
-            alignedDepthColorized = colorizeDepth(frameDepth.getFrame())
+            alignedDepthColorized = dai.utility.colorizeDepthFrame(frameDepth).getCvFrame()
             # Resize depth to match the rgb frame
             cv2.imshow("Depth aligned", alignedDepthColorized)
 

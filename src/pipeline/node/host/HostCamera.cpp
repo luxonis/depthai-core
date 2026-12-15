@@ -7,7 +7,6 @@ namespace dai {
 namespace node {
 
 void HostCamera::run() {
-    // Open a opencv camera
     cv::VideoCapture cap(0);
     if(!cap.isOpened()) {
         throw std::runtime_error("Couldn't open camera");
@@ -29,8 +28,9 @@ void HostCamera::run() {
         imgFrame->setWidth(frameResized.cols);
         imgFrame->setHeight(frameResized.rows);
 
-        cv::imshow("HostCameraPreview", imgFrame->getCvFrame());
-        // Send message
+        cv::Mat preview;
+        cv::cvtColor(frameResized, preview, cv::COLOR_RGB2BGR);
+        cv::imshow("HostCameraPreview", preview);
         out.send(imgFrame);
     }
 }

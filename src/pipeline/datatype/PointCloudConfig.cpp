@@ -1,6 +1,8 @@
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 
-#include <spdlog/spdlog.h>
+#ifndef RVC2_FW
+    #include "utility/Logging.hpp"
+#endif
 
 namespace dai {
 
@@ -45,36 +47,50 @@ PointCloudConfig& PointCloudConfig::setLengthUnit(LengthUnit unit) {
 }
 
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera) {
-    coordSystemType = CoordinateSystemType::CAMERA_SOCKET;
-    targetCameraSocket = targetCamera;
-    return *this;
+    return setTargetCoordinateSystem(std::string{}, targetCamera);
 }
 
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem housingCS) {
-    coordSystemType = CoordinateSystemType::HOUSING;
-    targetHousingCS = housingCS;
+    return setTargetCoordinateSystem(std::string{}, housingCS);
+}
+
+PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string& deviceId, CameraBoardSocket targetCamera) {
+    coordSystemType = CoordinateSystemType::CAMERA_SOCKET;
+    targetCameraSocket = targetCamera;
+    targetDeviceId = deviceId;
     return *this;
 }
 
+PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string& deviceId, HousingCoordinateSystem housingCS) {
+    coordSystemType = CoordinateSystemType::HOUSING;
+    targetHousingCS = housingCS;
+    targetDeviceId = deviceId;
+    return *this;
+}
+
+#ifndef RVC2_FW
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera, bool useSpec) {
-    spdlog::warn(
+    logger::warn(
         "PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket, bool) is deprecated. "
         "Use PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket) instead.");
     coordSystemType = CoordinateSystemType::CAMERA_SOCKET;
     targetCameraSocket = targetCamera;
+    targetDeviceId.clear();
     useSpecTranslation = useSpec;
     return *this;
 }
 
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem housingCS, bool useSpec) {
-    spdlog::warn(
+    logger::warn(
         "PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem, bool) is deprecated. "
         "Use PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem) instead.");
     coordSystemType = CoordinateSystemType::HOUSING;
     targetHousingCS = housingCS;
+    targetDeviceId.clear();
     useSpecTranslation = useSpec;
     return *this;
 }
+#endif
 
 PointCloudConfig::CoordinateSystemType PointCloudConfig::getCoordinateSystemType() const {
     return coordSystemType;
@@ -90,6 +106,10 @@ HousingCoordinateSystem PointCloudConfig::getTargetHousingCS() const {
 
 bool PointCloudConfig::getUseSpecTranslation() const {
     return useSpecTranslation;
+}
+
+std::string PointCloudConfig::getTargetDeviceId() const {
+    return targetDeviceId;
 }
 
 }  // namespace dai

@@ -4,35 +4,22 @@
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/AprilTags.hpp"
 
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_apriltags(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<AprilTag> aprilTag(m, "AprilTag", DOC(dai, AprilTag));
-    py::class_<AprilTags, Py<AprilTags>, Buffer, Transformable, std::shared_ptr<AprilTags>> aprilTags(m, "AprilTags", DOC(dai, AprilTags));
+    py::class_<AprilTags, Py<AprilTags>, Buffer, Transformable, py::smart_holder> aprilTags(m, "AprilTags", DOC(dai, AprilTags));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Metadata / raw
     aprilTag.def(py::init<>())
         .def_readwrite("id", &AprilTag::id, DOC(dai, AprilTag, id))
         .def_readwrite("hamming", &AprilTag::hamming, DOC(dai, AprilTag, hamming))
@@ -42,17 +29,8 @@ void bind_apriltags(pybind11::module& m, void* pCallstack) {
         .def_readwrite("bottomRight", &AprilTag::bottomRight, DOC(dai, AprilTag, bottomRight))
         .def_readwrite("bottomLeft", &AprilTag::bottomLeft, DOC(dai, AprilTag, bottomLeft));
 
-    // Message
     aprilTags.def(py::init<>())
         .def("__repr__", &AprilTags::str)
         .def_readwrite("aprilTags", &AprilTags::aprilTags)
-        .def("getTimestamp", &AprilTags::Buffer::getTimestamp, DOC(dai, Buffer, getTimestamp))
-        .def("getTimestampDevice", &AprilTags::Buffer::getTimestampDevice, DOC(dai, Buffer, getTimestampDevice))
-        .def("getTimestampSystem", &AprilTags::Buffer::getTimestampSystem, DOC(dai, Buffer, getTimestampSystem))
-        .def("getSequenceNum", &AprilTags::Buffer::getSequenceNum, DOC(dai, Buffer, getSequenceNum))
-        .def("transformTo", &AprilTags::transformTo, py::arg("target"), DOC(dai, AprilTags, transformTo))
-        // .def("setTimestamp", &AprilTags::setTimestamp, DOC(dai, Buffer, setTimestamp))
-        // .def("setTimestampDevice", &AprilTags::setTimestampDevice, DOC(dai, Buffer, setTimestampDevice))
-        // .def("setSequenceNum", &AprilTags::setSequenceNum, DOC(dai, Buffer, setSequenceNum))
-        ;
+        .def("transformTo", &AprilTags::transformTo, py::arg("target"), DOC(dai, AprilTags, transformTo));
 }

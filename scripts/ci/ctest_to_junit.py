@@ -8,14 +8,29 @@ from xml.etree import ElementTree as ET
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 SUMMARY_RE = re.compile(
-    r"\[(?P<config>[^\]]+)\]\s+\d+% tests passed,\s+(?P<failed>\d+) tests failed out of (?P<total>\d+)"
+    r"^\[(?P<config>[^\]]+)\]\s+\d+% tests passed,\s+(?P<failed>\d+) tests failed out of (?P<total>\d+)"
 )
-FAILED_LIST_RE = re.compile(
-    r"\[(?P<config>[^\]]+)\]\s+(?P<num>\d+)\s*-\s*(?P<name>.+?)"
+LIST_ITEM_RE = re.compile(
+    r"^\[(?P<config>[^\]]+)\]\s+(?P<num>\d+)\s*-\s*(?P<name>.+?)"
     r"(?:\s+\((?P<cause>[^)]+)\))?\s*$"
 )
+FAILED_LIST_START_RE = re.compile(r"^\[(?P<config>[^\]]+)\]\s+The following tests FAILED:\s*$")
+NOT_RUN_LIST_START_RE = re.compile(r"^\[(?P<config>[^\]]+)\]\s+The following tests did not run:\s*$")
 TEST_OUTPUT_RE = re.compile(
-    r"\[(?P<config>[^\]]+)\]\s+(?P<num>\d+):\s*(?P<text>.*)$"
+    r"^\[(?P<config>[^\]]+)\]\s+(?P<num>\d+):\s*(?P<text>.*)$"
+)
+START_RE = re.compile(
+    r"^\[(?P<config>[^\]]+)\]\s+Start\s+(?P<num>\d+):\s+(?P<name>.+?)\s*$"
+)
+RESULT_RE = re.compile(
+    r"^\[(?P<config>[^\]]+)\]\s+\d+/(?P<planned>\d+)\s+Test\s+#(?P<num>\d+):\s+(?P<name>.+?)\s+\.*\s*"
+    r"(?P<status>Passed|\*\*\*.+?)\s+(?P<seconds>\d+(?:\.\d+)?)\s+sec\s*$"
+)
+TESTSUITE_RE = re.compile(
+    r"^(Running tests for configuration: )(?P<name>.+?), on platform: (?P<platform>.+?), on protocol: (?P<protocol>.+?), with labels:\s*(?P<labels>.*)$"
+)
+TESTBED_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2},\d{3}\s+\[INFO\]\s+Using\s+testbed:\s+(?P<name>.+?)\s*$"
 )
 
 def normalize_name(name: str) -> str:
@@ -31,19 +46,48 @@ def parse_args(argv):
     context = " ".join(argv[3:]).strip()
     return log_path, junit_path, context
 
+def classify_status(status: str):
+    """Map a ctest result status ("Passed", "***Failed", "***Timeout", ...) to (kind, cause)."""
+    cause = normalize_name(status.lstrip("*"))
+    if cause == "Passed":
+        return "passed", ""
+    if cause.startswith("Skipped") or cause == "Not Run (Disabled)":
+        return "skipped", cause
+    return "failed", cause
+
 
 def parse_log(log_path: Path):
     order = []
     summaries = {}
     failures = {}
+    passes = {}
+    skips = {}
     test_outputs = {}
+    descriptions = {}
+    started = {}
+    planned = {}
+    testbedId = None
+    list_config = None
+    list_kind = None
 
     def ensure_config(config: str) -> None:
         if config not in summaries:
             summaries[config] = None
             failures[config] = OrderedDict()
+            passes[config] = OrderedDict()
+            skips[config] = OrderedDict()
             test_outputs[config] = {}
+            started[config] = OrderedDict()
             order.append(config)
+            descriptions[config] = {"name": "null", "DEPTHAI_PLATFORM": 'null', "DEPTHAI_PROTOCOL": 'null', "labels": ''}
+
+    def add_failure(config: str, num: str, name: str, cause: str) -> None:
+        if num not in failures[config]:
+            failures[config][num] = (name, cause)
+        else:
+            _, prev_cause = failures[config][num]
+            if not prev_cause and cause:
+                failures[config][num] = (name, cause)
 
     with log_path.open("r", errors="ignore") as handle:
         for raw_line in handle:
@@ -60,6 +104,15 @@ def parse_log(log_path: Path):
                 passed = total - failed
                 summaries[config] = (passed, failed, total)
 
+            description_match = TESTSUITE_RE.search(line)
+            if description_match:
+                config = description_match.group("name").strip()
+                ensure_config(config)
+                descriptions[config]["name"] = config
+                descriptions[config]["DEPTHAI_PLATFORM"] = description_match.group("platform").strip()
+                descriptions[config]["DEPTHAI_PROTOCOL"] = description_match.group("protocol").strip()
+                descriptions[config]["labels"] = description_match.group("labels").strip()
+
             output_match = TEST_OUTPUT_RE.search(line)
             if output_match:
                 config = output_match.group("config").strip()
@@ -69,24 +122,66 @@ def parse_log(log_path: Path):
                 if text:
                     test_outputs[config].setdefault(num, []).append(text)
 
-            failed_match = FAILED_LIST_RE.search(line)
-            if failed_match:
-                config = failed_match.group("config").strip()
+            start_match = START_RE.search(line)
+            if start_match:
+                config = start_match.group("config").strip()
                 ensure_config(config)
-                num = failed_match.group("num").strip()
-                name = normalize_name(failed_match.group("name"))
-                cause = failed_match.group("cause")
-                cause = normalize_name(cause) if cause else ""
-                if num not in failures[config]:
-                    failures[config][num] = (name, cause)
-                else:
-                    prev_name, prev_cause = failures[config][num]
-                    if not prev_cause and cause:
-                        failures[config][num] = (name, cause)
-                    else:
-                        failures[config][num] = (prev_name, prev_cause)
+                started[config][start_match.group("num")] = normalize_name(start_match.group("name"))
 
-    return order, summaries, failures, test_outputs
+            result_match = RESULT_RE.search(line)  # ctest prints a result line also when the run is cancelled
+            if result_match:
+                config = result_match.group("config").strip()
+                ensure_config(config)
+                num = result_match.group("num").strip()
+                name = normalize_name(result_match.group("name"))
+                seconds = float(result_match.group("seconds"))
+                planned[config] = max(planned.get(config, 0), int(result_match.group("planned")))
+                kind, cause = classify_status(result_match.group("status"))
+                if kind == "passed":
+                    passes[config][num] = (name, seconds)
+                elif kind == "skipped":
+                    skips[config][num] = (name, seconds)
+                else:
+                    add_failure(config, num, name, cause)
+
+            list_start = FAILED_LIST_START_RE.search(line) or NOT_RUN_LIST_START_RE.search(line)
+            if list_start:
+                list_config = list_start.group("config").strip()
+                list_kind = "failed" if "FAILED" in line else "skipped"
+                ensure_config(list_config)
+                continue
+
+            item_match = LIST_ITEM_RE.search(line) if list_config is not None else None  # Other lines: test output
+            if item_match and item_match.group("config").strip() == list_config:
+                num = item_match.group("num").strip()
+                name = normalize_name(item_match.group("name"))
+                cause = item_match.group("cause")
+                cause = normalize_name(cause) if cause else ""
+                if list_kind == "failed":
+                    add_failure(list_config, num, name, cause)
+                elif num not in skips[list_config]:
+                    skips[list_config][num] = (name, 0.0)
+            elif list_config is not None and line.startswith(f"[{list_config}]"):
+                list_config = None
+                list_kind = None
+
+            if testbedId is None:
+                testbedMatch = TESTBED_RE.search(line)
+                if testbedMatch:
+                    testbedId = testbedMatch.group("name")
+
+    unfinished = {}
+    for config in order:
+        unfinished[config] = OrderedDict(
+            (num, name)
+            for num, name in started[config].items()
+            if num not in passes[config] and num not in skips[config] and num not in failures[config]
+        )
+        for num, name in unfinished[config].items():
+            add_failure(config, num, name, "Did not finish")
+            test_outputs[config].setdefault(num, []).append("Test did not finish: no ctest result line (run cancelled or log truncated).")
+
+    return order, summaries, failures, passes, skips, test_outputs, descriptions, testbedId, unfinished, planned
 
 
 def iter_configs(order, summaries, failures):
@@ -120,8 +215,16 @@ def write_junit(
     order,
     summaries,
     failures,
+    passes,
+    skips,
     test_outputs,
+    descriptions,
+    testbedId,
+    unfinished=None,
+    planned=None
 ):
+    unfinished = unfinished or {}
+    planned = planned or {}
     root = ET.Element("testsuites")
     all_tests = 0
     all_failures = 0
@@ -142,7 +245,7 @@ def write_junit(
             empty_suite,
             "testcase",
             classname=f"{context or 'ctest'}",
-            name="summary",
+            name="summary empty",
             time="0",
         )
         system_out = ET.SubElement(empty_case, "system-out")
@@ -152,15 +255,26 @@ def write_junit(
     for config in configs:
         summary = summaries.get(config)
         parsed_failures = failures.get(config, OrderedDict())
+        parsed_passes = passes.get(config, OrderedDict())
+        parsed_skips = skips.get(config, OrderedDict())
+        description = descriptions.get(config, {"name": "null", "DEPTHAI_PLATFORM": 'null', "DEPTHAI_PROTOCOL": 'null', "labels": ''})
+        parsed_unfinished = unfinished.get(config, OrderedDict())
+        finished_count = len(parsed_passes) + len(parsed_skips) + len(parsed_failures) - len(parsed_unfinished)
 
-        declared_failed = summary[1] if summary else len(parsed_failures)
-        declared_total = summary[2] if summary else len(parsed_failures)
-        declared_passed = summary[0] if summary else max(declared_total - declared_failed, 0)
+        incomplete = summary is None and (  # A configuration can crash before any test starts
+            description["name"] != "null" or finished_count > 0 or len(parsed_unfinished) > 0
+        )
+        written_failures = len(parsed_failures) + (1 if incomplete else 0)
 
-        suite_failures = max(declared_failed, len(parsed_failures))
+        suite_failures = max(summary[1] if summary else 0, written_failures)  # ctest's passed count includes skips
+        suite_passes = len(parsed_passes)
+        suite_skips = len(parsed_skips)
         suite_name = f"{context} / {config}" if context else config
-        # Report only emitted failed/unknown testcases in JUnit.
-        suite_tests = suite_failures
+        suite_tests = suite_failures+suite_passes+suite_skips
+
+        declared_failed = summary[1] if summary else suite_failures
+        declared_total = summary[2] if summary else suite_tests
+        declared_passed = summary[0] if summary else declared_total - declared_failed
 
         suite = ET.SubElement(
             root,
@@ -168,9 +282,12 @@ def write_junit(
             name=suite_name,
             tests=str(suite_tests),
             failures=str(suite_failures),
-            errors="0",
-            skipped="0",
+            errors="?",
+            skipped=str(suite_skips),
             time="0",
+            labels=description['labels'],
+            DEPTHAI_PLATFORM=description['DEPTHAI_PLATFORM'],
+            DEPTHAI_PROTOCOL=description['DEPTHAI_PROTOCOL']
         )
 
         props = ET.SubElement(suite, "properties")
@@ -202,13 +319,34 @@ def write_junit(
                 output_lines=output_lines,
             )
 
-        missing_failures = suite_failures - len(parsed_failures)
+        if incomplete:
+            not_started = max(planned.get(config, 0) - finished_count - len(parsed_unfinished), 0)
+            case = ET.SubElement(
+                suite,
+                "testcase",
+                classname=suite_name,
+                name="#0 ctest_incomplete",
+                time="0",
+            )
+            failure = ET.SubElement(
+                case,
+                "failure",
+                type="failure",
+                message="CTest run did not complete",
+            )
+            failure.text = (
+                "No CTest summary line found: the run was cancelled, timed out or crashed. "
+                f"{finished_count} tests finished, {len(parsed_unfinished)} did not finish, "
+                f"{not_started} of {planned.get(config, 0)} planned tests did not start."
+            )
+
+        missing_failures = suite_failures - written_failures
         for index in range(1, missing_failures + 1):
             case = ET.SubElement(
                 suite,
                 "testcase",
                 classname=suite_name,
-                name=f"unknown failure {index}",
+                name=f"unknown_failure {index}",
                 time="0",
             )
             failure = ET.SubElement(
@@ -219,6 +357,35 @@ def write_junit(
             )
             failure.text = "CTest reported an extra failure that was not listed by name."
 
+        for num, entry in parsed_skips.items():
+            test_name, time = entry
+            case = ET.SubElement(
+                suite,
+                "testcase",
+                classname=suite_name,
+                name=f"#{num} {test_name}",
+                time=str(time),
+            )
+            skip = ET.SubElement(
+                case,
+                "skip",
+            )
+        
+
+        for num, entry in parsed_passes.items():
+            test_name, time = entry
+            case = ET.SubElement(
+                suite,
+                "testcase",
+                classname=suite_name,
+                name=f"#{num} {test_name}",
+                time=str(time),
+            )
+            success = ET.SubElement(
+                case,
+                "success",
+            )
+
         all_tests += suite_tests
         all_failures += suite_failures
 
@@ -226,6 +393,7 @@ def write_junit(
     root.set("failures", str(all_failures))
     root.set("errors", "0")
     root.set("time", "0")
+    root.set("testbedId", testbedId if testbedId is not None else "")
 
     tree = ET.ElementTree(root)
     if hasattr(ET, "indent"):
@@ -244,14 +412,20 @@ def main() -> int:
         print(f"Log file not found: {log_path}")
         return 0
 
-    order, summaries, failures, test_outputs = parse_log(log_path)
+    order, summaries, failures, passes, skips, test_outputs, descriptions, testbedId, unfinished, planned = parse_log(log_path)
     write_junit(
         junit_path=junit_path,
         context=context,
         order=order,
         summaries=summaries,
         failures=failures,
+        passes=passes,
+        skips=skips,
         test_outputs=test_outputs,
+        descriptions=descriptions,
+        testbedId=testbedId,
+        unfinished=unfinished,
+        planned=planned
     )
     print(f"Wrote JUnit report: {junit_path}")
     return 0

@@ -8,9 +8,11 @@
 #include "depthai/pipeline/datatype/IMUData.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/pipeline/datatype/Odometry.hpp"
 #include "depthai/pipeline/datatype/TrackedFeatures.hpp"
 #include "depthai/pipeline/datatype/TransformData.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
+#include "depthai/utility/Pimpl.hpp"
 
 namespace dai {
 namespace node {
@@ -48,9 +50,9 @@ class RTABMapVIO : public NodeCRTP<ThreadedHostNode, RTABMapVIO> {
      */
     Input imu{*this, {"imu", DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{DatatypeEnum::IMUData, true}}}}};
     /**
-     * Output transform.
+     * Output odometry.
      */
-    Output transform{*this, {"transform", DEFAULT_GROUP, {{{DatatypeEnum::TransformData, true}}}}};
+    Output transform{*this, {"transform", DEFAULT_GROUP, {{{DatatypeEnum::Odometry, true}}}}};
     /**
      * Passthrough rectified frame.
      */
@@ -69,7 +71,7 @@ class RTABMapVIO : public NodeCRTP<ThreadedHostNode, RTABMapVIO> {
      */
     void setParams(const std::map<std::string, std::string>& params);
     /**
-     * Whether to use input features or calculate them internally.
+     * Whether to use input features or calculate them internally. False by default.
      */
     void setUseFeatures(bool use);
 
@@ -83,7 +85,6 @@ class RTABMapVIO : public NodeCRTP<ThreadedHostNode, RTABMapVIO> {
     void buildInternal() override;
 
    private:
-    // pimpl
     class Impl;
     Pimpl<Impl> pimplRtabmap;
     void run() override;
@@ -94,7 +95,7 @@ class RTABMapVIO : public NodeCRTP<ThreadedHostNode, RTABMapVIO> {
     std::mutex imuMtx;
     float alphaScaling = -1.0;
     bool initialized = false;
-    bool useFeatures = true;
+    bool useFeatures = false;
 };
 }  // namespace node
 }  // namespace dai

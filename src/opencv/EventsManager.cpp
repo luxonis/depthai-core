@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "depthai/schemas/Event.pb.h"
+#include "utility/ImgFrameView.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai::utility {
@@ -21,7 +22,7 @@ FileData::FileData(const std::shared_ptr<ImgFrame>& imgFrame, std::string fileTa
     : mimeType("image/jpeg"), fileTag(std::move(fileTag)), classification(proto::event::PrepareFileUploadClass::IMAGE_COLOR) {
     std::vector<uchar> buffer;
     try {
-        cv::Mat cvFrame = imgFrame->getCvFrame();
+        const cv::Mat cvFrame = utility::getCvFrameView(*imgFrame);
         if(!cv::imencode(".jpg", cvFrame, buffer)) {
             throw std::runtime_error("ImgFrame encoding failed");
         }

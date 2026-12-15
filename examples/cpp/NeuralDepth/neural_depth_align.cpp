@@ -40,73 +40,6 @@ class FPSCounter {
     std::deque<std::chrono::steady_clock::time_point> frameTimes;
 };
 
-// Function to colorize a depth frame for visualization
-cv::Mat colorizeDepth(const cv::Mat& frameDepth) {
-    if(frameDepth.empty() || frameDepth.channels() != 1) {
-        return cv::Mat::zeros(frameDepth.size(), CV_8UC3);
-    }
-
-    cv::Mat depth32f;
-    frameDepth.convertTo(depth32f, CV_32F);
-
-    const cv::Mat nonZeroMask = depth32f != 0.0f;
-    const int nz = cv::countNonZero(nonZeroMask);
-    if(nz == 0) {
-        return cv::Mat::zeros(frameDepth.size(), CV_8UC3);
-    }
-
-    // Extract non-zero depth values to calculate percentiles
-    std::vector<float> values;
-    values.reserve(nz);
-    for(int r = 0; r < depth32f.rows; ++r) {
-        const float* d = depth32f.ptr<float>(r);
-        const uchar* m = nonZeroMask.ptr<uchar>(r);
-        for(int c = 0; c < depth32f.cols; ++c) {
-            if(m[c]) {
-                values.push_back(d[c]);
-            }
-        }
-    }
-
-    std::sort(values.begin(), values.end());
-
-    // Lambda to calculate percentile
-    auto pct = [&](double p) {
-        if(values.empty()) return 0.0f;
-        size_t idx = static_cast<size_t>(std::round((p / 100.0) * (values.size() - 1)));
-        return values[idx];
-    };
-
-    const float minDepth = pct(3.0);
-    const float maxDepth = pct(95.0);
-
-    // Apply logarithmic scaling
-    cv::Mat logDepth;
-    depth32f.copyTo(logDepth);
-    logDepth.setTo(minDepth, ~nonZeroMask);  // Replace zeros to avoid log(0)
-    cv::log(logDepth, logDepth);
-
-    const float logMinDepth = std::log(minDepth);
-    const float logMaxDepth = std::log(maxDepth);
-
-    // Clip and linearly scale to the [0, 255] range
-    cv::min(logDepth, logMaxDepth, logDepth);
-    cv::max(logDepth, logMinDepth, logDepth);
-    if(logMaxDepth > logMinDepth) {
-        logDepth = (logDepth - logMinDepth) * (255.0f / (logMaxDepth - logMinDepth));
-    }
-
-    cv::Mat depth8U;
-    logDepth.convertTo(depth8U, CV_8U);
-
-    // Apply color map and set invalid pixels to black
-    cv::Mat depthFrameColor;
-    cv::applyColorMap(depth8U, depthFrameColor, cv::COLORMAP_JET);
-    depthFrameColor.setTo(cv::Scalar::all(0), ~nonZeroMask);
-
-    return depthFrameColor;
-}
-
 // Global variables for blending weights, controlled by the trackbar
 float rgbWeight = 0.4f;
 float depthWeight = 0.6f;
@@ -124,6 +57,8 @@ int main() {
     // --- Define pipeline nodes ---
     auto camRgb = pipeline.create<dai::node::Camera>();
     camRgb->build(RGB_SOCKET);
+    // Leave room for RGB history in Sync and frames in flight.
+    camRgb->setOutputsNumFramesPool(8);
 
     auto left = pipeline.create<dai::node::Camera>();
     left->build(LEFT_SOCKET);
@@ -133,7 +68,7 @@ int main() {
 
     auto stereo = pipeline.create<dai::node::NeuralDepth>();
     auto sync = pipeline.create<dai::node::Sync>();
-    auto align = pipeline.create<dai::node::ImageAlign>();
+    auto align = pipeline.create<dai::node::Align>();
 
     // --- Configure nodes ---
     sync->setSyncThreshold(std::chrono::milliseconds(static_cast<long long>(1000.0 / (2.0 * FPS))));
@@ -150,6 +85,14 @@ int main() {
     rgbOut->link(align->inputAlignTo);
     rgbOut->link(sync->inputs["rgb"]);
     align->outputAligned.link(sync->inputs["depth_aligned"]);
+
+    // Use nonblocking queues to limit backpressure while synchronizing.
+    for(const auto* name : {"rgb", "depth_aligned"}) {
+        sync->inputs[name].setBlocking(false);
+        sync->inputs[name].setMaxSize(1);
+    }
+    // Retain 160 ms of RGB history at 25 FPS for delayed neural depth results.
+    sync->inputs["rgb"].setMaxSize(4);
 
     // Create an output queue for the synchronized frames
     auto queue = sync->out.createOutputQueue();
@@ -178,7 +121,7 @@ int main() {
             cv::Mat cvFrame = frameRgb->getCvFrame();
 
             // Colorize the aligned depth frame for visualization
-            cv::Mat alignedDepthColorized = colorizeDepth(frameDepth->getFrame());
+            cv::Mat alignedDepthColorized = dai::utility::colorizeDepthFrame(*frameDepth).getCvFrame();
             cv::imshow("Depth aligned", alignedDepthColorized);
 
             // Blend the RGB and colorized depth frames

@@ -32,6 +32,8 @@ option(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT "Enable Dynamic Calibration support" 
 
 # Build Behaviour
 option(DEPTHAI_MERGED_TARGET "Enable merged target build" ON)
+option(DEPTHAI_BUILD_DEVICE_MANAGER "Build depthai::device-manager, a bootloader/XLink-only library without the pipeline" OFF)
+option(DEPTHAI_BUILD_BETA "Build beta namespace APIs" ON)
 option(DEPTHAI_BUILD_PYTHON "Build python bindings" OFF)
 option(DEPTHAI_BUILD_TESTS "Build tests" OFF)
 option(DEPTHAI_BUILD_EXAMPLES "Build examples - Requires OpenCV library to be installed" OFF)
@@ -48,6 +50,12 @@ endif()
 # ---------- Dependency Management -------------
 option(DEPTHAI_BOOTSTRAP_VCPKG "Automatically bootstrap VCPKG" ON)
 option(DEPTHAI_VCPKG_INTERNAL_ONLY "Use VCPKG internally, but not for interface libraries" ON)
+# GNU ld only (-Wl,--exclude-libs=ALL). Without it, a shared depthai-core exports all symbols of
+# the static dependencies (PCL, RTAB-Map, OpenSSL, ...), which makes .dynsym/.dynstr large.
+option(DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS "Do not export the symbols of static libraries linked into depthai-core" ${DEPTHAI_VCPKG_INTERNAL_ONLY})
+# GNU ld only (-Wl,--gc-sections). Removes most code only together with
+# DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS, because the linker must keep all exported symbols.
+option(DEPTHAI_LINK_GC_SECTIONS "Remove unused code and data sections when depthai-core and the Python module are linked" OFF)
 
 set(USE_EXTERNAL_INTERFACE_LIBS_DEFAULT ON)
 if(DEPTHAI_VCPKG_INTERNAL_ONLY)
@@ -117,17 +125,28 @@ if(DEPTHAI_ENABLE_REMOTE_CONNECTION)
 else()
     option(DEPTHAI_EMBED_FRONTEND "Embed frontend resources into library" OFF)
 endif()
+option(DEPTHAI_UPDATE_VISUALIZER_LICENSE "Overwrite notices/depthai-visualizer-LICENSE with the license extracted from the bundled visualizer instead of failing on mismatch" OFF)
 
 # ---------- Embedded firmware  ---------------------------
 option(DEPTHAI_ENABLE_DEVICE_FW "Enable MyriadX Device FW" ON)
 option(DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW "Enable MyriadX Device Bootloader FW" ON)
 option(DEPTHAI_ENABLE_DEVICE_RVC3_FW "Enable RVC3 Device FW" OFF)
 option(DEPTHAI_ENABLE_DEVICE_RVC4_FW "Enable RVC4 Device FW" ON)
+cmake_path(SET _depthai_device_rvc4_fwp_path_default "$ENV{DEPTHAI_DEVICE_RVC4_FWP_PATH}")
+set(DEPTHAI_DEVICE_RVC4_FWP_PATH "${_depthai_device_rvc4_fwp_path_default}" CACHE FILEPATH "Local RVC4 firmware package (depthai-device-rvc4-fwp.tar.xz) to embed in place of the pinned package. Default: the environment variable DEPTHAI_DEVICE_RVC4_FWP_PATH")
 option(DEPTHAI_BINARIES_RESOURCE_COMPILE "Compile Depthai device side binaries into library" ON)
 
 # ---------- Development Aids -------------------
 option(DEPTHAI_CLANG_FORMAT "Enable clang-format target" ON)
 option(DEPTHAI_CLANG_TIDY "Enable clang-tidy checks during compilation" OFF)
+# clang-tidy must check the real sources, not the generated unity batches. Projects that add
+# depthai-core with add_subdirectory (for example the RVC4 firmware) keep their normal build.
+if(DEPTHAI_CLANG_TIDY OR NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(DEPTHAI_UNITY_BUILD_DEFAULT OFF)
+else()
+    set(DEPTHAI_UNITY_BUILD_DEFAULT ON)
+endif()
+option(DEPTHAI_UNITY_BUILD "Compile the core library and the Python bindings in batches of source files (unity build)" ${DEPTHAI_UNITY_BUILD_DEFAULT})
 option(DEPTHAI_SANITIZE "Enable Address and Undefined sanitizers for library, examples and tests" OFF)
 
 # Local override paths
@@ -138,3 +157,4 @@ set(DEPTHAI_BOOTLOADER_SHARED_LOCAL "" CACHE STRING "Path to local depthai-bootl
 option(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 "This build is part of the rvc4 firmware build" OFF)
 option(DEPTHAI_GENERATE_HOUSING_COORDS "Generate housing coordinate system data from JSON files" ON)
 option(DEPTHAI_TESTS_ENABLE_REPLAY "Set DEPTHAI_REPLAY for all tests" OFF)
+set(DEPTHAI_TEST_DEVICE_SEARCH_TIMEOUT 30 CACHE STRING "Seconds test_wrapper waits for a device before giving up")

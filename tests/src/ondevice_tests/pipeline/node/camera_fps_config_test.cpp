@@ -78,7 +78,7 @@ TEST_CASE("Camera sensor configs configurations") {
 TEST_CASE("Camera pool sizes") {
     auto firstDevice = dai::Device::getFirstAvailableDevice();
     auto isRvc4 = std::get<1>(firstDevice).platform == X_LINK_RVC4;
-    for(const int overrideQueueSize : (isRvc4 ? std::vector<int>{-1, 2, 17, 3} : std::vector<int>{-1, 2, 17})) {
+    for(const int overrideQueueSize : (isRvc4 ? std::vector<int>{-1, 2, 17, 3, 50, 4, 5} : std::vector<int>{-1, 2, 17, 3, 4, 5})) {
         std::cout << "Testing num frames = " << overrideQueueSize << "\n" << std::flush;
         dai::Pipeline pipeline;
         std::map<dai::CameraBoardSocket, std::vector<std::tuple<int, int, float>>> streamsRvc4{
@@ -109,6 +109,7 @@ TEST_CASE("Camera pool sizes") {
         const int defaultQueueSizeBase = isRvc4 ? 7 : 3;
         const int defaultQueueSize = defaultQueueSizeBase + (autoCalibrationOnStartup ? 3 : 0);
         int queueSize = overrideQueueSize == -1 ? defaultQueueSize : overrideQueueSize;
+        constexpr unsigned int messageQueueSize = 1000;
         for(const auto& [socket, resolutions] : streams) {
             auto camera = pipeline.create<dai::node::Camera>()->build(socket);
             camera->properties.maxSizePoolOutputs = 1 * 1024 * 1024 * 1024;  // 1G size limit to only test num frames limitation
@@ -122,8 +123,8 @@ TEST_CASE("Camera pool sizes") {
                 camera->requestOutput({std::get<0>(resolution), std::get<1>(resolution)}, std::nullopt, dai::ImgResizeMode::CROP, std::get<2>(resolution))
                     ->link(script->inputs[inputName]);
                 script->inputs[inputName].setBlocking(false);
-                script->inputs[inputName].setMaxSize(1000);
-                outQueues.push_back(script->outputs[outputName].createOutputQueue());
+                script->inputs[inputName].setMaxSize(messageQueueSize);
+                outQueues.push_back(script->outputs[outputName].createOutputQueue(messageQueueSize, false));
                 outQueuesCounter.push_back(0);
             }
             cameras.push_back(camera);

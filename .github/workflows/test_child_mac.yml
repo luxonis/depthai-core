@@ -20,13 +20,21 @@ on:
         required: true
       CI_TELEMETRY_API_KEY:
         required: true
+      INFLUXDB_TEST_REPORT_BUCKET:
+        required: true
+      INFLUXDB_ORG:
+        required: true
+      INFLUXDB_TOKEN:
+        required: true
+      INFLUXDB_URL:
+        required: true
 
 jobs:
 #  mac_rvc2_test:
 #     needs: [build_docker_container]
 #     runs-on: ['self-hosted', 'testbed-runner']
 #     steps:
-#     - uses: actions/checkout@v3
+#     - uses: actions/checkout@v7
 
 #     - name: Run RVC2 tests
 #       run: |
@@ -34,18 +42,25 @@ jobs:
 #         export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc2-${{ inputs.flavor }}"
 #         exec hil_runner --capabilities depthai-core-hil --platforms 'rvc2 and rvc2' --reservation-name $RESERVATION_NAME --wait --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "./tests/run_tests_entrypoint.sh rvc2"
 
+ rvc4-fwp:
+    uses: ./.github/workflows/rvc4_fwp.yml
+
   # Testing
  mac_rvc4_test:
+      needs: rvc4-fwp
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
             submodules: recursive
             fetch-depth: 0
+      - uses: ./.github/actions/rvc4-fwp
+        with:
+          artifact: ${{ needs.rvc4-fwp.outputs.artifact }}
 
       - name: Run RVC4 tests
         run: |
@@ -61,23 +76,27 @@ jobs:
             exec hil_runner --models "oak4_pro or oak4_d" -os mac --sync-workspace --rsync-args="--exclude=venv" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --commands "cd /tmp/depthai-core && export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}' && export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}' && ./scripts/hil/run_hil_tests_mac.sh $PULL_REQUEST ${{ inputs.flavor }} --rvc4" 2>&1 | tee mac_rvc4_test_output.log
       - name: Upload test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ctest-log-mac-rvc4_test-rvc4os=${{ matrix.rvc4os }}
           path: mac_rvc4_test_output.log
           if-no-files-found: warn
 
  mac_rvc4_test_usb:
+      needs: rvc4-fwp
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_usb) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
             submodules: recursive
             fetch-depth: 0
+      - uses: ./.github/actions/rvc4-fwp
+        with:
+          artifact: ${{ needs.rvc4-fwp.outputs.artifact }}
 
       - name: Run RVC4 tests
         run: |
@@ -93,7 +112,7 @@ jobs:
             exec hil_runner --models "oak4_pro or oak4_d" -os mac --sync-workspace --rsync-args="--exclude=venv" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --commands "cd /tmp/depthai-core && export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}' && export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}' && ./scripts/hil/run_hil_tests_mac.sh $PULL_REQUEST ${{ inputs.flavor }} --rvc4usb" 2>&1 | tee mac_rvc4_usb_test_output.log
       - name: Upload test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ctest-log-mac-rvc4_usb_test-rvc4os=${{ matrix.rvc4os }}
           path: mac_rvc4_usb_test_output.log
@@ -102,18 +121,49 @@ jobs:
  report_mac_test_results:
     name: Report mac test results
     needs: [mac_rvc4_test_usb, mac_rvc4_test]
-    if: always()
-    runs-on: ubuntu-latest
+    # Skip the report when the run was cancelled (by a user or by concurrency).
+    # Keep it for crashes, failures and job timeouts.
+    if: ${{ !cancelled() }}
+    runs-on: ['self-hosted', 'testbed-runner']
     permissions:
+      actions: read
       contents: read
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
     - name: Download test logs
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         pattern: ctest-log-mac-*
         path: ctest-logs
+    - name: Restore single-artifact log directory
+      if: hashFiles('ctest-logs/*.log') != ''
+      uses: actions/github-script@v9
+      env:
+        ARTIFACT_PREFIX: ctest-log-mac-
+      with:
+        script: |
+          const fs = require('node:fs');
+          const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+            ...context.repo, run_id: context.runId
+          });
+          const artifact = artifacts.find(a => !a.expired && a.name.startsWith(process.env.ARTIFACT_PREFIX));
+          if (!artifact) throw new Error('Test log artifact not found');
+          const directory = `ctest-logs/${artifact.name}`;
+          fs.mkdirSync(directory, {recursive: true});
+          for (const file of fs.readdirSync('ctest-logs').filter(f => f.endsWith('.log'))) {
+            fs.renameSync(`ctest-logs/${file}`, `${directory}/${file}`);
+          }
     - name: Generate combined summary
+      env:
+        INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
+        INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
+        INFLUXDB_TOKEN: ${{ secrets.INFLUXDB_TOKEN }}
+        INFLUXDB_URL: ${{ secrets.INFLUXDB_URL }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_SHA: ${{ github.sha }}
+        GITHUB_REF: ${{ github.ref }}
+        GITHUB_HEAD_REF: ${{ github.head_ref }}
+        GITHUB_WORKFLOW: ${{ github.workflow }}
       run: |
         if ! command -v python3 >/dev/null 2>&1; then
           echo "python3 not available, skipping test summary." >> "$GITHUB_STEP_SUMMARY"
@@ -125,6 +175,7 @@ jobs:
         first_summary=1
         mkdir -p ctest-reports
         artifact_prefix="ctest-log-mac-"
+        current_time_stamp=$(date +%Y-%m-%dT%H:%M:%S)
         for dir in ctest-logs/${artifact_prefix}*; do
           [ -d "$dir" ] || continue
           log_files=("$dir"/*.log)
@@ -142,6 +193,7 @@ jobs:
           report_context="${context//\//_}"
           report_context="${report_context// /_}"
           python3 scripts/ci/ctest_to_junit.py "${log_files[0]}" "ctest-reports/${report_context}.xml" "$context"
+          python3 scripts/ci/junit_to_influxdb.py "$current_time_stamp" "macos" "ctest-reports/${report_context}.xml"
           echo "" >> "$GITHUB_STEP_SUMMARY"
         done
 
@@ -150,7 +202,7 @@ jobs:
         fi
     - name: Upload JUnit XML reports
       if: always() && hashFiles('ctest-reports/*.xml') != ''
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: junit-reports-mac
         path: ctest-reports/*.xml

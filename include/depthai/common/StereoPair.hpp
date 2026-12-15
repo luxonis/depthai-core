@@ -16,11 +16,10 @@ struct StereoPair {
      */
     float baseline = -1;
     bool isVertical = false;
-    DEPTHAI_SERIALIZE(StereoPair, left, right, baseline, isVertical);
+    DEPTHAI_SERIALIZE_DECL(StereoPair, left, right, baseline, isVertical);
 };
 }  // namespace dai
 
-// Global namespace
 inline std::ostream& operator<<(std::ostream& out, const dai::StereoPair& pair) {
     out << "{left: " << pair.left << ", ";
     out << "right: " << pair.right << ", ";

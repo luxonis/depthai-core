@@ -30,6 +30,10 @@ namespace dai {
 namespace node {
 class DclUtils;
 }  // namespace node
+namespace detail {
+class StereoPairCalculator;
+}  // namespace detail
+class DeviceBase;
 
 class CalibrationHandler {
    public:
@@ -498,7 +502,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name.
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -521,7 +525,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name. Not supported anymore
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -607,7 +611,7 @@ class CalibrationHandler {
      * Sets the distortion Coefficients obtained from camera calibration
      *
      * @param cameraId Camera Id of the camera for which distortion coefficients are computed
-     * @param distortionCoefficients Distortion Coefficients of the respective Camera.
+     * @param distortionCoefficients Distortion Coefficients of the respective Camera. At most 14; fewer are padded with zeros to 14.
      */
     void setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients);
 
@@ -748,15 +752,18 @@ class CalibrationHandler {
      */
     dai::CameraBoardSocket getCameraWithLowestId() const;
 
-   private:
-    /** when the user is writing extrinsics do we validate if
-     * the connection between all the cameras exists ?
-     * Some users might not need that connection so they might ignore adding
-     * that in that case if the user calls the extrinsics betwwn those cameras it
-     * fails We can provide an appropriate error that connection doesn't exist between the requested camera id's..
-     * And other option is making sure the connection exists all the time by validating the links.
+    /**
+     * Get the Transformation matrix from the given camera to the coordinate system origin (one without extrinsics
+     * and linked to CameraBoardSocket.AUTO).
+     *
+     * @param cameraId Camera Id of the camera for which the origin matrix is being calculated.
+     * @param useSpecTranslation Enabling this bool uses the translation information from the board design data.
+     * @param originSocket Output socket of the local calibration origin.
+     * @return A transformation matrix which is 4x4 in homogeneous coordinate system.
      */
-    // bool isCameraArrayConnected;
+    std::vector<std::vector<float>> getExtrinsicsToOrigin(CameraBoardSocket cameraId, bool useSpecTranslation, CameraBoardSocket& originSocket) const;
+
+   private:
     dai::EepromData eepromData;
     std::vector<std::vector<float>> computeExtrinsicMatrix(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera, bool useSpecTranslation = false) const;
     bool checkExtrinsicsLink(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera) const;
@@ -769,14 +776,6 @@ class CalibrationHandler {
     };
     ExtrinsicGraphValidationResult validateExtrinsicGraph() const;
 
-    /**
-     * Get the Transformation matrix from the given camera to the coordinate system origin (one without extrinsics
-     * and linked to CameraBoardSocket.AUTO)
-     * @param cameraId Camera Id of the camera for which the origin matrix is being calculated
-     * @param useSpecTranslation Enabling this bool uses the translation information from the board design data
-     * @return a transformationMatrix which is 4x4 in homogeneous coordinate system
-     */
-    std::vector<std::vector<float>> getExtrinsicsToOrigin(CameraBoardSocket cameraId, bool useSpecTranslation, CameraBoardSocket& originSocket) const;
     std::vector<std::vector<float>> getHousingToHousingOriginExtrinsics(const HousingCoordinateSystem housingCS,
                                                                         bool useSpecTranslation,
                                                                         CameraBoardSocket& originSocket,
@@ -786,7 +785,7 @@ class CalibrationHandler {
                                              std::vector<float> translation,
                                              LengthUnit unit = LengthUnit::CENTIMETER);
 
-    DEPTHAI_SERIALIZE(CalibrationHandler, eepromData);
+    DEPTHAI_SERIALIZE_DECL(CalibrationHandler, eepromData);
     void scaleTranslationInPlace(std::vector<std::vector<float>>& mat, LengthUnit unit) const;
     void validateIntrinsicsMatrix(CameraBoardSocket cameraId) const;
     friend dai::node::DclUtils;
@@ -794,6 +793,20 @@ class CalibrationHandler {
    protected:
     static constexpr LengthUnit eepromTranslationUnits = LengthUnit::CENTIMETER;
     LengthUnit getEepromTranslationUnits() const;
+    friend DeviceBase;
+    friend detail::StereoPairCalculator;
+
+    /**
+     * Get the angle in radians between the optical z-axes of two cameras.
+     *
+     * The angle is computed from the relative camera rotation matrix and
+     * returned in the range [0, pi].
+     *
+     * @param cameraId1 first camera socket
+     * @param cameraId2 second camera socket
+     * @return angle in radians between the two camera z-axes
+     */
+    float getCameraZAxisAngle(CameraBoardSocket cameraId1, CameraBoardSocket cameraId2) const;
 };
 
 /**

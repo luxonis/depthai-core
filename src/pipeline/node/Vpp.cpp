@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/Vpp.hpp"
 
+#include "depthai/device/Device.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
 #include "utility/Logging.hpp"
 
@@ -14,6 +15,11 @@ std::shared_ptr<Vpp> Vpp::build(Output& leftInput, Output& rightInput, Output& d
     rightInput.link(right);
     disparityInput.link(disparity);
     confidenceInput.link(confidence);
+#else
+    (void)leftInput;
+    (void)rightInput;
+    (void)disparityInput;
+    (void)confidenceInput;
 #endif
     return std::static_pointer_cast<Vpp>(shared_from_this());
 }
@@ -35,6 +41,42 @@ void Vpp::buildInternal() {
         }
     }
     sync->out.link(syncedInputs);
+}
+
+void Vpp::postBuildStage() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->inputs.merge(unusedSyncInputs);
+    auto isConnected = [&](const std::string& name) { return sync->inputs.has(name) && sync->inputs[name].isConnected(); };
+    const bool hasDisparity = isConnected(disparityName);
+    const bool hasDepth = isConnected(depthName);
+    if(hasDirectSyncedInput && !hasDisparity && !hasDepth) {  // Legacy direct MessageGroup input: the device validates its contents
+        return;
+    }
+    if(hasDisparity == hasDepth) {
+        throw std::invalid_argument("VPP expects exactly one of depth or disparity to be linked");
+    }
+
+    for(const auto& name : {disparityName, depthName, confidenceName}) {  // Sync waits for every input: move unlinked ones out, keep Vpp references valid
+        auto it = sync->inputs.find({sync->inputs.name, name});
+        if(it != sync->inputs.end() && !it->second.isConnected()) {
+            unusedSyncInputs.insert(sync->inputs.extract(it));
+        }
+    }
+#endif
+}
+
+void Vpp::buildStage1() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    for(const auto& connection : sync->out.getConnections()) {  // Must run before host/device bridges replace the original connections
+        if(connection.in == &syncedInputs) {
+            sync->out.unlink(syncedInputs);
+            hasDirectSyncedInput = syncedInputs.isConnected();
+            sync->out.link(syncedInputs);
+            return;
+        }
+    }
+    hasDirectSyncedInput = syncedInputs.isConnected();
+#endif
 }
 
 }  // namespace node

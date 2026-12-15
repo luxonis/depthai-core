@@ -9,7 +9,6 @@
         "nlohmann-json",
         "yaml-cpp",
         "spdlog",
-        "zlib",
         "bzip2",
         "lz4",
         "liblzma",
@@ -32,10 +31,22 @@
           "host": true
         }
     ],
+    "default-features": [
+        "usb",
+        "recording",
+        {
+            "name": "curl-support",
+            "platform": "windows | !(x86 | arm32)"
+        }
+    ],
     "overrides": [
     {
         "name": "vcpkg-tool-meson",
         "version": "1.9.0"
+    },
+    {
+        "name": "openssl",
+        "version": "3.5.10"
     }
     ],
     "features": {
@@ -149,6 +160,14 @@
                 {
                     "name": "rtabmap",
                     "default-features": false
+                },
+                {
+                    "$comment": "rtabmap -> g2o/ceres -> lapack -> blas pulls in OpenBLAS. Without DYNAMIC_ARCH, OpenBLAS builds only for the CPU of the build machine, and 0.3.29 fails to compile on Emerald Rapids CI runners.",
+                    "name": "openblas",
+                    "features": [
+                        "dynamic-arch"
+                    ],
+                    "platform": "linux & x64"
                 }
             ]
         },
@@ -243,5 +262,5 @@
             ]
         }
     },
-    "builtin-baseline": "a9eee3b18df395dbb8be71a31bd78ea441056e42"
+    "builtin-baseline": "6fa128f2b6e1dd260ebfb30fdb1c38a191369812"
 }

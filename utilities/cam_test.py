@@ -44,7 +44,6 @@ For the 'Select control: ...' options, use these keys to modify the value:
 
 import depthai as dai
 import os
-# os.environ["DEPTHAI_LEVEL"] = "debug"
 
 import cv2
 import numpy as np
@@ -87,44 +86,34 @@ def unpackRaw10(rawData, width, height, stride=None):
     if len(rawData) < expectedSize:
         raise ValueError(f"Data too small: {len(rawData)} bytes, expected {expectedSize}")
 
-    # Convert raw_data to numpy array
     packedData = np.frombuffer(rawData, dtype=np.uint8)
 
-    # Process image row by row to handle stride correctly
     result = np.zeros((height, width), dtype=np.uint16)
 
     for row in range(height):
-        # Get row data using stride
         rowStart = row * stride
         rowData = packedData[rowStart:rowStart + stride]
-        # Calculate how many complete 5-byte groups we need for width pixels
         numGroups = (width + 3) // 4  # Ceiling division
         rowBytes = numGroups * 5
-        # Ensure we don't go beyond available data
         if len(rowData) < rowBytes:
             break
 
-        # Process only the bytes we need for this row
         rowPacked = rowData[:rowBytes].reshape(-1, 5)
         rowUnpacked = np.zeros((rowPacked.shape[0], 4), dtype=np.uint16)
 
-        # Extract 8 most significant bits
         rowUnpacked[:, 0] = rowPacked[:, 0].astype(np.uint16) << 2
         rowUnpacked[:, 1] = rowPacked[:, 1].astype(np.uint16) << 2
         rowUnpacked[:, 2] = rowPacked[:, 2].astype(np.uint16) << 2
         rowUnpacked[:, 3] = rowPacked[:, 3].astype(np.uint16) << 2
 
-        # Extract least significant 2 bits from 5th byte
         rowUnpacked[:, 0] |= (rowPacked[:, 4] & 0b00000011)
         rowUnpacked[:, 1] |= (rowPacked[:, 4] & 0b00001100) >> 2
         rowUnpacked[:, 2] |= (rowPacked[:, 4] & 0b00110000) >> 4
         rowUnpacked[:, 3] |= (rowPacked[:, 4] & 0b11000000) >> 6
 
-        # Flatten and copy only the required width pixels to result
         rowFlat = rowUnpacked.flatten()
         result[row, :width] = rowFlat[:width]
 
-    # Scale from 10-bit (0-1023) to 16-bit (0-65535) for proper display
     result16bit = (result * 64).astype(np.uint16)
     return result16bit
 
@@ -147,11 +136,9 @@ def camera_tuning_item(arg: str):
       - SOCKET,PATH
     Returns (socket_or_all, Path).
     """
-    # Case 1: plain path = global tuning for all cameras
     if ',' not in arg:
         return ("__all__", Path(arg))
 
-    # Case 2: socket,path
     socket, path_str = arg.split(',', 1)
 
     if socket not in ALL_SOCKETS:
@@ -199,7 +186,7 @@ parser.add_argument('-res', '--resolution', type=resolution_entry, action='appen
                     metavar='[socket:](width,height)',
                     help="Select camera resolution as a tuple (width, height). "
                     "Use socket:(width,height) to override specific sockets (same names as -cams). "
-                    "Default is (1280, 800) for all sockets. Can be provided multiple times."
+                    "Default is auto-selected from connected camera features. Can be provided multiple times."
                     "Example is -res cama:1920,1080, -res 640,480")
 parser.add_argument('-rot', '--rotate', const='all', choices={'all', 'rgb', 'mono'}, nargs="?",
                     help="Which cameras to rotate 180 degrees. All if not filtered")
@@ -237,9 +224,6 @@ parser.add_argument('-ctimeout', '--connection-timeout', default=30000,
 parser.add_argument('-btimeout', '--boot-timeout', default=30000,
                     help="Boot timeout in ms. Default: %(default)s (sets DEPTHAI_BOOT_TIMEOUT environment variable)")
 
-# parser.add_argument('-stress', action='store_true',
-#                     help="Run stress test. This will override all other options (except -d/--device) and will run a heavy pipeline until the user stops it.")
-
 parser.add_argument("-stereo", action="store_true", default=False,
                     help="Create a stereo depth node if the device has a stereo pair.")
 
@@ -250,25 +234,54 @@ parser.add_argument("-h", "--help", action="store_true", default=False,
 
 args = parser.parse_args()
 
-resolution_default = DEFAULT_RESOLUTION
+resolution_default_override = None
 socket_resolution_overrides = {}
 for socket, resolution in args.resolution:
     if socket:
         socket_resolution_overrides[socket] = resolution
     else:
-        resolution_default = resolution
+        resolution_default_override = resolution
 
 
-def get_socket_resolution(socket):
-    return socket_resolution_overrides.get(socket, resolution_default)
+def get_default_resolution(cam_feature):
+    configs = [cfg for cfg in cam_feature.configs if cfg.width > 0 and cfg.height > 0]
+    target_width, target_height = DEFAULT_RESOLUTION
 
-# Set timeouts before importing depthai
+    if not configs:
+        if cam_feature.width > 0 and cam_feature.height > 0:
+            selected = (min(cam_feature.width, target_width), min(cam_feature.height, target_height))
+            return selected, f"{cam_feature.width}x{cam_feature.height} -> {selected[0]}x{selected[1]}"
+        return DEFAULT_RESOLUTION, f"default {DEFAULT_RESOLUTION[0]}x{DEFAULT_RESOLUTION[1]}"
+
+    configs.sort(key=lambda cfg: (cfg.width * cfg.height, cfg.width, cfg.height))
+    bounded_configs = [cfg for cfg in configs if cfg.width <= target_width and cfg.height <= target_height]
+    if bounded_configs:
+        best = bounded_configs[-1]
+        return (best.width, best.height), f"{cam_feature.width}x{cam_feature.height} -> {best.width}x{best.height}"
+
+    best = min(configs, key=lambda cfg: (cfg.width * cfg.height, cfg.width, cfg.height))
+    return (best.width, best.height), f"{cam_feature.width}x{cam_feature.height} -> {best.width}x{best.height}"
+
+
+def build_socket_resolution_defaults(camera_features):
+    resolutions = {}
+    for cam_feature in camera_features:
+        socket_name = socket_to_socket_opt(cam_feature.socket)
+        resolution, source = get_default_resolution(cam_feature)
+        resolutions[socket_name] = resolution
+        print(f"Auto resolution {socket_name}: {source}")
+    return resolutions
+
+
+def get_socket_resolution(socket, socket_default_resolutions):
+    if socket in socket_resolution_overrides:
+        return socket_resolution_overrides[socket]
+    if resolution_default_override is not None:
+        return resolution_default_override
+    return socket_default_resolutions.get(socket, DEFAULT_RESOLUTION)
+
 os.environ["DEPTHAI_CONNECTION_TIMEOUT"] = str(args.connection_timeout)
 os.environ["DEPTHAI_BOOT_TIMEOUT"] = str(args.boot_timeout)
-
-# if args.stress:
-#     stress_test(args.device)
-#     exit(0)
 
 if args.help:
     parser.print_help()
@@ -295,8 +308,6 @@ rotate = {
 def clamp(num, v0, v1):
     return max(v0, min(num, v1))
 
-# Calculates FPS over a moving window, configurable
-
 
 class FPS:
     def __init__(self, window_size=30):
@@ -317,7 +328,6 @@ class FPS:
 class Cycle:
     def __init__(self, enum_type, start_item=None):
         self.items = [item for name, item in vars(enum_type).items() if name.isupper()]
-        # If start_item is provided, set the index to its position. Otherwise, default to 0
         self.index = self.items.index(start_item) if start_item else 0
 
     def step(self, n):
@@ -342,7 +352,6 @@ def socket_to_socket_opt(socket: dai.CameraBoardSocket) -> str:
 
 signal.signal(signal.SIGINT, exit_cleanly)
 
-# Connect to device, so that we can get connected cameras in case of no args
 dai_device_args = []
 if args.device:
     success, device_info = dai.Device.getDeviceById(args.device)
@@ -356,8 +365,8 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
     cam_type_thermal = {}
 
     device: dai.Device = pipeline.getDefaultDevice()
+    connected_cameras = device.getConnectedCameraFeatures()
     if not args.cameras:
-        connected_cameras = device.getConnectedCameraFeatures()
         args.cameras = [(socket_to_socket_opt(cam.socket), cam.supportedTypes[0] ==
                          dai.CameraSensorType.COLOR, cam.supportedTypes[0] == dai.CameraSensorType.TOF, cam.supportedTypes[0] == dai.CameraSensorType.THERMAL) for cam in connected_cameras]
         if not args.cameras:
@@ -371,9 +380,7 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
         cam_type_tof[socket] = is_tof
         cam_type_thermal[socket] = is_thermal
         print(socket.rjust(7), ':', 'tof' if is_tof else 'color' if is_color else 'thermal' if is_thermal else 'mono')
-
-    # Uncomment to get better throughput
-    # pipeline.setXLinkChunkSize(0)
+    socket_default_resolutions = build_socket_resolution_defaults(connected_cameras)
 
     cam = {}
     tof = {}
@@ -410,7 +417,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
             cam[c] = pipeline.create(dai.node.Thermal).build(cam_socket_opts[c])
             thermal_name = 'thermal_temperature_' + c
             xout[thermal_name] = cam[c].temperature
-            # streams.append(thermal_name)
             thermal_color_name = c
             xout[thermal_color_name] = cam[c].color
             streams.append(thermal_color_name)
@@ -419,7 +425,7 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
             cam[c].setSensorType(dai.CameraSensorType.COLOR if cam_type_color[c] else dai.CameraSensorType.MONO)
             cam[c].build(cam_socket_opts[c], sensorFps=args.fps)
             cap = dai.ImgFrameCapability()
-            cap.size.fixed(get_socket_resolution(c))
+            cap.size.fixed(get_socket_resolution(c, socket_default_resolutions))
             cap.fps.fixed(args.fps)
             stream_name = c
             xout[stream_name] = cam[c].requestOutput(cap, True)
@@ -432,12 +438,10 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
     if args.camera_tuning:
         if len(args.camera_tuning) == 1 and args.camera_tuning[0][0] == "__all__":
-            # Single tuning for all cameras
             tuning_path = args.camera_tuning[0][1]
             print(f'Applying camera tuning from {tuning_path} to all cameras')
             pipeline.setCameraTuningBlobPath(str(tuning_path))
         else:
-            # Per-socket tuning
             for socket, tuning_path in args.camera_tuning:
                 if socket == "__all__":
                     print(f'Cannot apply all tuning to all and specific sockets at the same time.')
@@ -456,8 +460,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
                 raise Exception("Device is not calibrated.")
             eeprom = calib.getEepromData()
             left, right = eeprom.stereoRectificationData.leftCameraSocket, eeprom.stereoRectificationData.rightCameraSocket
-            # Get the actual camera nodes
-            # The cameras may have been specified with -cams rgb,c left,m right,m kind of names, so we need to handle these edge cases
             left_sock_opt = socket_to_socket_opt(left)
             right_sock_opt = socket_to_socket_opt(right)
             left_cam = cam.get(left_sock_opt, None)
@@ -517,7 +519,7 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
     print('Connected cameras:')
     cam_name = {}
-    for p in device.getConnectedCameraFeatures():
+    for p in connected_cameras:
         print(
             f' -socket {p.socket.name:6}: {p.sensorName:6} {p.width:4} x {p.height:4} focus:', end='')
         print('auto ' if p.hasAutofocus else 'fixed', '- ', end='')
@@ -530,15 +532,11 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
     print('USB speed:', device.getUsbSpeed().name)
 
-    #print('IR drivers:', device.getIrDrivers())
-
     q = {}
     fps_host = {}  # FPS computed based on the time we receive frames in app
     fps_capt = {}  # FPS computed based on capture timestamps from device
     for c in streams:
-        # q[c] = device.getOutputQueue(name=c, maxSize=4, blocking=False)
         q[c] = xout[c].createOutputQueue(maxSize=4, blocking=False)
-        # The OpenCV window resize may produce some artifacts
         if args.resizable_windows:
             cv2.namedWindow(c, cv2.WINDOW_NORMAL)
             cv2.resizeWindow(c, (640, 480))
@@ -547,7 +545,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
     pipeline.start()
 
-    # Manual exposure/focus set step
     EXP_STEP = 500  # us
     ISO_STEP = 50
     LENS_STEP = 1 / 1024
@@ -556,7 +553,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
     DOT_MAX = 1
     FLOOD_MAX = 1
 
-    # Defaults and limits for manual focus/exposure controls
     lensPos = 0.59
     lensMin = 0.0
     lensMax = 1.0
@@ -633,8 +629,7 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
                     if cam_type_tof.get(cam_skt, None) and not (c.startswith('raw_') or c.startswith('tof_amplitude_')):
                         if args.tof_cm:
-                            # pixels represent `cm`, capped to 255. Value can be checked hovering the mouse
-                            frame = (frame // 10).clip(0, 255).astype(np.uint8)
+                            frame = (frame // 10).clip(0, 255).astype(np.uint8)  # Pixel value = cm, capped to 255
                         else:
                             frame = (frame.view(np.int16).astype(float))
                             frame = cv2.normalize(
@@ -672,7 +667,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
                             print('Saving:', filename)
                             frame.tofile(filename)
                     else:
-                        # Save YUV too, but only when RAW is also enabled (for tuning purposes)
                         if capture and args.enable_raw:
                             payload = pkt.getData()
                             filename = capture_file_info + '_P420.yuv'
@@ -698,7 +692,6 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
             break
         elif key == ord('/'):
             show = not show
-            # Print empty string as FPS status new-line separator
             print("" if show else "Printing camera settings: OFF")
         elif key == ord('c'):
             capture_list = streams.copy()

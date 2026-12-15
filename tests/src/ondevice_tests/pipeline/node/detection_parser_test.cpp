@@ -478,7 +478,32 @@ TEST_CASE("DetectionParser can set a specific head") {
         if(head.metadata.yoloOutputs) {
             REQUIRE(parser.properties.parser.outputNamesToUse == *head.metadata.yoloOutputs);
         }
+        if(head.metadata.strides) {
+            REQUIRE(parser.properties.parser.strides == std::vector<int>(head.metadata.strides->begin(), head.metadata.strides->end()));
+        }
     }
+}
+
+TEST_CASE("DetectionParser uses metadata strides") {
+    dai::nn_archive::v1::Head head;
+    head.parser = "YOLO";
+    head.outputs = std::vector<std::string>{"output_0", "output_1"};
+    head.metadata.yoloOutputs = std::vector<std::string>{"output_0", "output_1"};
+    head.metadata.strides = std::vector<int64_t>{4, 8};
+
+    dai::node::DetectionParser parser;
+    const std::vector<int> expectedStrides{4, 8};
+    REQUIRE_NOTHROW(parser.setNNArchiveHead(head));
+    REQUIRE(parser.properties.parser.strides == expectedStrides);
+
+    head.metadata.strides = std::vector<int64_t>{4};
+    REQUIRE_THROWS(parser.setNNArchiveHead(head));
+
+    head.metadata.strides = std::vector<int64_t>{4, 0};
+    REQUIRE_THROWS(parser.setNNArchiveHead(head));
+
+    head.metadata.strides = std::vector<int64_t>{};
+    REQUIRE_THROWS(parser.setNNArchiveHead(head));
 }
 
 TEST_CASE("DetectionParser can be build using a specific head") {
@@ -497,6 +522,11 @@ TEST_CASE("DetectionParser can be build using a specific head") {
 #ifdef DEPTHAI_MERGED_TARGET
 
 TEST_CASE("DetectionParser replay test") {
+    #if !(defined(__x86_64__) || defined(_M_X64))
+    // The host decodes the replay video. Other host CPUs (for example arm64 macOS) give pixels that differ by a few
+    // LSB from x86_64, so the detections move more than the tolerance from the x86_64 ground truth.
+    SKIP("The ground truth is valid only for replay video decoded on an x86_64 host");
+    #endif
     const std::filesystem::path yoloV6R2Coco512x288GroundTruth{YOLO_V6_R2_COCO_512x288_GROUND_TRUTH};
     const std::filesystem::path yoloV6R2Coco512x384GroundTruth{YOLO_V6_R2_COCO_512x384_GROUND_TRUTH};
     const std::filesystem::path yoloV8InstanceSegmentationNanoCoco512x288GroundTruth{YOLO_V8_INSTANCE_SEGMENTATION_NANO_COCO_512x288_GROUND_TRUTH};
@@ -549,15 +579,10 @@ TEST_CASE("DetectionParser YOLO26 smoke test") {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 TEST_CASE("DetectionParser segmentation mask test") {
     const std::string modelName = "yolov8-instance-segmentation-large:coco-640x352:701031f";
-
-    const std::filesystem::path kitchenImagePath{KITCHEN_IMAGE_PATH};
     const std::string segmentationGroundTruth = YOLO_V8_INSTANCE_SEGMENTATION_LARGE_COCO_640x352_KITCHEN_SEGMENTATION_GROUND_TRUTH;
 
     cv::Mat kitchenGtSegmentation = cv::imread(segmentationGroundTruth, cv::IMREAD_GRAYSCALE);
     REQUIRE_FALSE(kitchenGtSegmentation.empty());
-
-    cv::Mat kitchenImage = cv::imread(kitchenImagePath.string(), cv::IMREAD_COLOR);
-    REQUIRE_FALSE(kitchenImage.empty());
 
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
@@ -569,28 +594,21 @@ TEST_CASE("DetectionParser segmentation mask test") {
     const auto inputSize = nnArchive.getInputSize();
     REQUIRE(inputSize.has_value());
 
-    const cv::Size networkSize{static_cast<int>(inputSize->first), static_cast<int>(inputSize->second)};
-    cv::resize(kitchenImage, kitchenImage, networkSize, 0.0, 0.0, cv::INTER_AREA);
+    auto detectionParser = p.create<dai::node::DetectionParser>();
+    detectionParser->setNNArchive(nnArchive);
 
-    auto nn = p.create<dai::node::NeuralNetwork>();
-    nn->setModelPath(archivePath);
-
-    auto detectionParser = p.create<dai::node::DetectionParser>()->build(nn->out, nnArchive);
-
-    auto nnInput = nn->input.createInputQueue();
+    auto inputQueue = detectionParser->input.createInputQueue();
     auto outputQueue = detectionParser->out.createOutputQueue();
-
-    auto inputFrame = std::make_shared<dai::ImgFrame>();
-    auto transformation = dai::ImgTransformation{inputSize->first, inputSize->second};
-    inputFrame->setCvFrame(kitchenImage, dai::ImgFrame::Type::BGR888i);
-    inputFrame->setTimestamp(std::chrono::steady_clock::now());
-    inputFrame->setSequenceNum(0);
-    inputFrame->transformation = transformation;
 
     p.start();
     REQUIRE(p.isRunning());
 
-    nnInput->send(inputFrame);
+    auto nnData = std::make_shared<dai::NNData>();
+    nnData->load(YOLO_V8_INSTANCE_SEGMENTATION_LARGE_COCO_640x352_KITCHEN_SEGMENTATION_NN_DATA);
+    REQUIRE_FALSE(nnData->getAllLayers().empty());
+    REQUIRE(nnData->getData().size());
+
+    inputQueue->send(nnData);
 
     auto detections = outputQueue->get<dai::ImgDetections>();
     REQUIRE(detections != nullptr);

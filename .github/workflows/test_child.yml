@@ -17,6 +17,14 @@ on:
         required: false
         type: number
         default: 720
+      rvc2_protocol:
+        required: false
+        type: string
+        default: "all"
+      test_label:
+        required: false
+        type: string
+        default: "ci"
       luxonis_os_versions_to_test:
         required: true
         type: string
@@ -24,10 +32,18 @@ on:
         required: false
         type: string
         default: "[]"
+      luxonis_os_versions_to_test_ffc:
+        required: false
+        type: string
+        default: "[]"
       luxonis_os_versions_to_test_usb:
         required: false
         type: string
         default: "[]"
+      usb_link_speed_sanity:
+        required: false
+        type: boolean
+        default: false
       luxonis_os_versions_to_test_fsync:
         required: false
         type: string
@@ -45,14 +61,32 @@ on:
         required: true
       CI_TELEMETRY_API_KEY:
         required: true
+      INFLUXDB_TEST_REPORT_BUCKET:
+        required: true
+      INFLUXDB_ORG:
+        required: true
+      INFLUXDB_TOKEN:
+        required: true
+      INFLUXDB_URL:
+        required: true
 
 jobs:
+ rvc4-fwp:
+    uses: ./.github/workflows/rvc4_fwp.yml
+    with:
+      # The asan-ubsan toolchain sets DEPTHAI_SANITIZE. tests/Dockerfile uses no toolchain for tsan.
+      target: ${{ inputs.flavor == 'asan-ubsan' && 'rvc4-asan-ubsan' || 'rvc4' }}
+
  build_docker_container:
+    needs: rvc4-fwp
     runs-on: ['self-hosted', 'hil-test-v3']
     outputs:
         tag: ${{ steps.build_and_push.outputs.tag }}
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/rvc4-fwp
+      with:
+        artifact: ${{ needs.rvc4-fwp.outputs.artifact }}
     - name: Build and push
       id: build_and_push
       env:
@@ -64,7 +98,7 @@ jobs:
         fi
         BRANCH_NAME="${{ github.ref_name }}"
         PULL_REQUEST="false"
-        if [[ -n "${{ github.head_ref }}" ]]; then
+        if [[ "${{ github.workflow }}" = "DepthAI Core HIL Testing PR" ]]; then
          BRANCH_NAME="${{ github.ref }}"
          PULL_REQUEST="true"
         fi
@@ -82,7 +116,7 @@ jobs:
     runs-on: ['self-hosted', 'testbed-runner']
     timeout-minutes: ${{ inputs.rvc2_timeout_minutes }}
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
 
     - name: Run RVC2 tests
       run: |
@@ -93,11 +127,11 @@ jobs:
         fi
         export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc2-${{ inputs.job_prefix || inputs.flavor }}"
         set -o pipefail
-        hil_runner --capabilities depthai-core-hil --platforms 'rvc2 and rvc2' --reservation-name $RESERVATION_NAME --wait --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG" 2>&1 | tee rvc2_test_output.log
+        hil_runner --capabilities depthai-core-hil --platforms 'rvc2 and rvc2' --reservation-name $RESERVATION_NAME --wait --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG --rvc2-protocol '${{ inputs.rvc2_protocol }}' --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc2_test_output.log
 
     - name: Upload test log
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-linux_rvc2_test
         path: rvc2_test_output.log
@@ -106,13 +140,14 @@ jobs:
   #  Testing
  linux_rvc4_test:
       needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test != '[]'
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Run RVC4 tests
         run: |
@@ -123,11 +158,11 @@ jobs:
           fi
           export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.job_prefix || inputs.flavor }}"
           set -o pipefail
-          hil_runner --models "oak4_pro or oak4_d" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG" 2>&1 | tee rvc4_test_output.log
+          hil_runner --models "oak4_pro or oak4_d" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_test_output.log
 
       - name: Upload test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-linux_rvc4_test-rvc4os=${{ matrix.rvc4os }}
           path: rvc4_test_output.log
@@ -135,24 +170,30 @@ jobs:
 
  linux_rvc4_usb_test:
       needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test_usb != '[]'
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_usb) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Run RVC4 tests
         run: |
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
           export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.flavor }}-usb"
+          SANITY_ARGS=""
+          if [ "${{ inputs.usb_link_speed_sanity }}" = "true" ]; then
+            # Skip testbeds with a USB 2.0 link. The check is destructive, so it needs -d.
+            SANITY_ARGS="--sanity usb-link-speed -d"
+          fi
           set -o pipefail
-          hil_runner --models "oak4_pro or oak4_d" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4usb" 2>&1 | tee rvc4_usb_test_output.log
+          hil_runner --models "oak4_pro or oak4_d" $SANITY_ARGS --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4usb --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_usb_test_output.log
 
       - name: Upload test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-linux_rvc4_usb_test-rvc4os=${{ matrix.rvc4os }}
           path: rvc4_usb_test_output.log
@@ -160,44 +201,102 @@ jobs:
 
  linux_rvc4_rgb_test:
       needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test_rgb != '[]'
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_rgb) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Run RVC4 tests
         run: |
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
           export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.flavor }}-rgb"
           set -o pipefail
-          hil_runner --models "oak4_s" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4rgb" 2>&1 | tee rvc4_rgb_test_output.log
+          hil_runner --models "oak4_s" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4rgb --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_rgb_test_output.log
 
       - name: Upload test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-linux_rvc4_rgb_test-rvc4os=${{ matrix.rvc4os }}
           path: rvc4_rgb_test_output.log
           if-no-files-found: warn
 
+ linux_rvc4_ffc_test:
+      needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test_ffc != '[]'
+      strategy:
+        matrix:
+          rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_ffc) }}
+        fail-fast: false
+      runs-on: ['self-hosted', 'testbed-runner']
+      steps:
+      - uses: actions/checkout@v7
+
+      - name: Run RVC4 FFC tests
+        run: |
+          source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
+          export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.job_prefix || inputs.flavor }}-ffc"
+          set -o pipefail
+          hil_runner --models "oak4_ffc" --scope 4ffc --sanity no-usb-link-speed --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4ffc --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_ffc_test_output.log
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-linux_rvc4_ffc_test-rvc4os=${{ matrix.rvc4os }}
+          path: rvc4_ffc_test_output.log
+          if-no-files-found: warn
+
  report_linux_test_results:
     name: Report Linux test results (${{ inputs.job_prefix || inputs.flavor }})
-    needs: [linux_rvc2_test, linux_rvc4_test,linux_rvc4_usb_test, linux_rvc4_rgb_test]
-    if: always()
-    runs-on: ubuntu-latest
+    needs: [linux_rvc2_test, linux_rvc4_test,linux_rvc4_usb_test, linux_rvc4_rgb_test, linux_rvc4_ffc_test]
+    # Skip the report when the run was cancelled (by a user or by concurrency).
+    # Keep it for crashes, failures and job timeouts.
+    if: ${{ !cancelled() }}
+    runs-on: ['self-hosted', 'testbed-runner']
     permissions:
+      actions: read
       contents: read
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
     - name: Download test logs
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         pattern: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-*
         path: ctest-logs
+    - name: Restore single-artifact log directory
+      if: hashFiles('ctest-logs/*.log') != ''
+      uses: actions/github-script@v9
+      env:
+        ARTIFACT_PREFIX: ctest-log-${{ inputs.job_prefix || inputs.flavor }}-
+      with:
+        script: |
+          const fs = require('node:fs');
+          const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+            ...context.repo, run_id: context.runId
+          });
+          const artifact = artifacts.find(a => !a.expired && a.name.startsWith(process.env.ARTIFACT_PREFIX));
+          if (!artifact) throw new Error('Test log artifact not found');
+          const directory = `ctest-logs/${artifact.name}`;
+          fs.mkdirSync(directory, {recursive: true});
+          for (const file of fs.readdirSync('ctest-logs').filter(f => f.endsWith('.log'))) {
+            fs.renameSync(`ctest-logs/${file}`, `${directory}/${file}`);
+          }
     - name: Generate combined summary
+      env:
+        INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
+        INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
+        INFLUXDB_TOKEN: ${{ secrets.INFLUXDB_TOKEN }}
+        INFLUXDB_URL: ${{ secrets.INFLUXDB_URL }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_SHA: ${{ github.sha }}
+        GITHUB_REF: ${{ github.ref }}
+        GITHUB_HEAD_REF: ${{ github.head_ref }}
+        GITHUB_WORKFLOW: ${{ github.workflow }}
       run: |
         if ! command -v python3 >/dev/null 2>&1; then
           echo "python3 not available, skipping test summary." >> "$GITHUB_STEP_SUMMARY"
@@ -209,6 +308,7 @@ jobs:
         first_summary=1
         mkdir -p ctest-reports
         job_prefix="ctest-log-${{ inputs.job_prefix || inputs.flavor }}-"
+        current_time_stamp=$(date +%Y-%m-%dT%H:%M:%S)
         for dir in ctest-logs/${job_prefix}*; do
           [ -d "$dir" ] || continue
           log_files=("$dir"/*.log)
@@ -226,6 +326,7 @@ jobs:
           report_context="${context//\//_}"
           report_context="${report_context// /_}"
           python3 scripts/ci/ctest_to_junit.py "${log_files[0]}" "ctest-reports/${report_context}.xml" "$context"
+          python3 scripts/ci/junit_to_influxdb.py "$current_time_stamp" "linux" "ctest-reports/${report_context}.xml"
           echo "" >> "$GITHUB_STEP_SUMMARY"
         done
 
@@ -234,7 +335,7 @@ jobs:
         fi
     - name: Upload JUnit XML reports
       if: always() && hashFiles('ctest-reports/*.xml') != ''
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: junit-reports-${{ inputs.job_prefix || inputs.flavor }}
         path: ctest-reports/*.xml
@@ -242,13 +343,14 @@ jobs:
 
  linux_rvc4_fsync_test:
       needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test_fsync != '[]'
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_fsync) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Run RVC4 Fsync tests
         run: |
@@ -265,13 +367,14 @@ jobs:
 
  linux_rvc4_ptp_test:
       needs: [build_docker_container]
+      if: inputs.luxonis_os_versions_to_test_ptp != '[]'
       strategy:
         matrix:
           rvc4os: ${{ fromJson(inputs.luxonis_os_versions_to_test_ptp) }}
         fail-fast: false
       runs-on: ['self-hosted', 'testbed-runner']
       steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Run RVC4 PTP tests
         run: |

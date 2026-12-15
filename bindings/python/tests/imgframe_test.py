@@ -1,7 +1,7 @@
-import cv2
+import pytest
+cv2 = pytest.importorskip("cv2")
 import depthai as dai
 import numpy as np
-import pytest
 import numpy.typing as npt
 
 DEBUG = False
@@ -43,6 +43,10 @@ def assert_images_close(expected, recovered, tolerance, msg):
     max_diff = max_abs_diff(expected, recovered)
     assert max_diff <= tolerance, f"{msg} max abs diff too high: {max_diff} > {tolerance}"
 
+
+def test_colorize_depth_frame_is_in_utility_namespace():
+    assert callable(dai.utility.colorizeDepthFrame)
+    assert not hasattr(dai, "colorizeDepthFrame")
 
 
 COLOR_TYPES = [

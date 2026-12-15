@@ -20,25 +20,32 @@ std::shared_ptr<Camera> Camera::build(ReplayVideo& replay) {
 }
 
 Camera& Camera::setMockIsp(ReplayVideo& replay) {
-    if(replay.getReplayVideoFile().empty()) {
+    if(!replay.getReplayVideoFile().empty()) {
+        auto [width, height] = replay.getSize();
+        double fps = (double)replay.getFps();
+        if(width <= 0 || height <= 0) {
+            const auto& [vidWidth, vidHeight, vidFps] = utility::getVideoSize(replay.getReplayVideoFile().string());
+            width = vidWidth;
+            height = vidHeight;
+            fps = vidFps;
+        }
+        properties.mockIspWidth = width;
+        properties.mockIspHeight = height;
+        properties.mockIspFps = fps;
+
+        auto mockDevice = device ? device : getParentPipeline().getDefaultDevice();
+        if(mockDevice) {
+            if(mockDevice->getPlatform() == Platform::RVC2) {
+                replay.setOutFrameType(ImgFrame::Type::YUV420p);
+            } else {
+                replay.setOutFrameType(ImgFrame::Type::NV12);
+            }
+        }
+
+        replay.out.link(mockIsp);
+    } else {
         throw std::runtime_error("ReplayVideo video path not set");
     }
-
-    auto [width, height] = replay.getSize();
-    double fps = replay.getFps();
-    if(width <= 0 || height <= 0) {
-        const auto& [vidWidth, vidHeight, vidFps] = utility::getVideoSize(replay.getReplayVideoFile().string());
-        width = vidWidth;
-        height = vidHeight;
-        fps = vidFps;
-    }
-    properties.mockIspWidth = width;
-    properties.mockIspHeight = height;
-    properties.mockIspFps = fps;
-
-    auto device = getParentPipeline().getDefaultDevice();
-    replay.setOutFrameType(device && device->getPlatform() == Platform::RVC2 ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
-    replay.out.link(mockIsp);
     return *this;
 }
 

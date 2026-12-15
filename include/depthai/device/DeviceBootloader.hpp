@@ -1,42 +1,41 @@
 // IWYU pragma: private, include "depthai/depthai.hpp"
 #pragma once
 
-// std
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
+#include <vector>
 
-// project
-#include "CallbackHandler.hpp"
 #include "depthai/common/UsbSpeed.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
-#include "depthai/xlink/XLinkConnection.hpp"
-#include "depthai/xlink/XLinkStream.hpp"
-
-// shared
+#include "depthai/device/Version.hpp"
+#ifndef DEPTHAI_DEVICE_MANAGER_ONLY
+    #include "depthai/pipeline/Pipeline.hpp"
+#endif  // DEPTHAI_DEVICE_MANAGER_ONLY
 #include "depthai-bootloader-shared/Config.hpp"
 #include "depthai-bootloader-shared/Memory.hpp"
 #include "depthai-bootloader-shared/Section.hpp"
 #include "depthai-bootloader-shared/Type.hpp"
+#include "depthai/xlink/XLinkConnection.hpp"
+#include "depthai/xlink/XLinkStream.hpp"
 
 namespace dai {
 
 namespace fs = std::filesystem;
-// DeviceBootloader (RAII), connects to device and maintains watchdog ...
 
 /**
  * Represents the DepthAI bootloader with the methods to interact with it.
  */
 class DeviceBootloader {
    public:
-    // Alias
     using Type = dai::bootloader::Type;
     using Memory = dai::bootloader::Memory;
     using Section = dai::bootloader::Section;
     using UsbConfig = dai::bootloader::UsbConfig;
     using NetworkConfig = dai::bootloader::NetworkConfig;
 
-    // Derive and extend bootloader::Config for easier usage
     struct Config : public bootloader::Config {
         /// Setting a static IPv4 won't start DHCP client
         void setStaticIPv4(const std::string& ip, const std::string& mask, const std::string& gateway);
@@ -87,7 +86,6 @@ class DeviceBootloader {
         nlohmann::json data;
     };
 
-    // Add an alias to Version
     using Version = dai::Version;
 
     struct ApplicationInfo {
@@ -103,12 +101,9 @@ class DeviceBootloader {
         std::string info;
     };
 
-    // constants
-
     /// Default Bootloader type
     static constexpr const Type DEFAULT_TYPE{Type::USB};
 
-    // Static API
     /**
      * Searches for connected devices in either UNBOOTED or BOOTLOADER states and returns first available.
      * @returns Tuple of boolean and DeviceInfo. If found boolean is true and DeviceInfo describes the device. Otherwise false
@@ -120,54 +115,6 @@ class DeviceBootloader {
      * @returns Vector of all found devices
      */
     static std::vector<DeviceInfo> getAllAvailableDevices();
-
-    /**
-     * Creates application package which can be flashed to depthai device.
-     * @param pipeline Pipeline from which to create the application package
-     * @param pathToCmd Optional path to custom device firmware
-     * @param compress Optional boolean which specifies if contents should be compressed
-     * @param applicationName Optional name the application that is flashed
-     * @returns Depthai application package
-     */
-    static std::vector<uint8_t> createDepthaiApplicationPackage(
-        const Pipeline& pipeline, const fs::path& pathToCmd = {}, bool compress = false, std::string applicationName = "", bool checkChecksum = false);
-
-    /**
-     * Creates application package which can be flashed to depthai device.
-     * @param pipeline Pipeline from which to create the application package
-     * @param compress Specifies if contents should be compressed
-     * @param applicationName Name the application that is flashed
-     * @returns Depthai application package
-     */
-    static std::vector<uint8_t> createDepthaiApplicationPackage(const Pipeline& pipeline,
-                                                                bool compress,
-                                                                const std::string& applicationName = "",
-                                                                bool checkChecksum = false);
-
-    /**
-     * Saves application package to a file which can be flashed to depthai device.
-     * @param path Path where to save the application package
-     * @param pipeline Pipeline from which to create the application package
-     * @param pathToCmd Optional path to custom device firmware
-     * @param compress Optional boolean which specifies if contents should be compressed
-     * @param applicationName Optional name the application that is flashed
-     */
-    static void saveDepthaiApplicationPackage(const fs::path& path,
-                                              const Pipeline& pipeline,
-                                              const fs::path& pathToCmd = {},
-                                              bool compress = false,
-                                              const std::string& applicationName = "",
-                                              bool checkChecksum = false);
-
-    /**
-     * Saves application package to a file which can be flashed to depthai device.
-     * @param path Path where to save the application package
-     * @param pipeline Pipeline from which to create the application package
-     * @param compress Specifies if contents should be compressed
-     * @param applicationName Optional name the application that is flashed
-     */
-    static void saveDepthaiApplicationPackage(
-        const fs::path& path, const Pipeline& pipeline, bool compress, const std::string& applicationName = "", bool checkChecksum = false);
 
     /**
      * @returns Embedded bootloader version
@@ -227,48 +174,10 @@ class DeviceBootloader {
     ~DeviceBootloader();
 
     /**
-     * Flashes a given pipeline to the device.
-     * @param progressCallback Callback that sends back a value between 0..1 which signifies current flashing progress
-     * @param pipeline Pipeline to flash to the board
-     * @param compress Compresses application to reduce needed memory size
-     * @param applicationName Name the application that is flashed
-     */
-    std::tuple<bool, std::string> flash(const std::function<void(float)>& progressCallback,
-                                        const Pipeline& pipeline,
-                                        bool compress = false,
-                                        const std::string& applicationName = "",
-                                        Memory memory = Memory::AUTO,
-                                        bool checkChecksum = false);
-
-    /**
-     * Flashes a given pipeline to the device.
-     * @param pipeline Pipeline to flash to the board
-     * @param compress Compresses application to reduce needed memory size
-     * @param applicationName Optional name the application that is flashed
-     */
-    std::tuple<bool, std::string> flash(
-        const Pipeline& pipeline, bool compress = false, const std::string& applicationName = "", Memory memory = Memory::AUTO, bool checkChecksum = false);
-
-    /**
      * Reads information about flashed application in specified memory from device
      * @param memory Specifies which memory to query
      */
     ApplicationInfo readApplicationInfo(Memory memory);
-
-    /**
-     * Flashes a specific depthai application package that was generated using createDepthaiApplicationPackage or saveDepthaiApplicationPackage
-     * @param progressCallback Callback that sends back a value between 0..1 which signifies current flashing progress
-     * @param package Depthai application package to flash to the board
-     */
-    std::tuple<bool, std::string> flashDepthaiApplicationPackage(const std::function<void(float)>& progressCallback,
-                                                                 const std::vector<uint8_t>& package,
-                                                                 Memory memory = Memory::AUTO);
-
-    /**
-     * Flashes a specific depthai application package that was generated using createDepthaiApplicationPackage or saveDepthaiApplicationPackage
-     * @param package Depthai application package to flash to the board
-     */
-    std::tuple<bool, std::string> flashDepthaiApplicationPackage(const std::vector<uint8_t>& package, Memory memory = Memory::AUTO);
 
     /**
      * Clears flashed application on the device, by removing SBR boot structure
@@ -486,9 +395,6 @@ class DeviceBootloader {
     bool isClosed() const;
 
    private:
-    // private static
-
-    // private methods
     void init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std::optional<bootloader::Type> type, bool allowBlFlash);
     template <typename T>
     bool sendRequest(const T& request);
@@ -510,38 +416,30 @@ class DeviceBootloader {
     void createWatchdog();
     void destroyWatchdog();
 
-    // private variables
     std::shared_ptr<XLinkConnection> connection;
     DeviceInfo deviceInfo = {};
 
     bool isEmbedded = false;
     Type bootloaderType;
 
-    // closed
     std::atomic<bool> closed{false};
 
-    // Watchdog thread
     std::thread watchdogThread;
     std::atomic<bool> watchdogRunning{true};
 
-    // Monitor thread
     std::thread monitorThread;
     std::mutex lastWatchdogPingTimeMtx;
     std::chrono::steady_clock::time_point lastWatchdogPingTime;
 
-    // bootloader stream
     std::unique_ptr<XLinkStream> stream;
 
-    // Allow flashing bootloader flag
     bool allowFlashingBootloader = false;
 
-    // Current connected bootloader version
     Version version{0, 0, 2};
 };
 
 }  // namespace dai
 
-// Global namespace
 inline std::ostream& operator<<(std::ostream& out, const dai::DeviceBootloader::Type& type) {
     switch(type) {
         case dai::DeviceBootloader::Type::AUTO:

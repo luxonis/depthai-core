@@ -1,5 +1,4 @@
-// https://herbsutter.com/gotw/_101/
-#pragma once
+#pragma once  // Pimpl pattern from https://herbsutter.com/gotw/_101/
 
 #include <utility>
 
@@ -21,7 +20,17 @@ T* Pimpl<T>::operator->() {
 }
 
 template <typename T>
+const T* Pimpl<T>::operator->() const {
+    return m.get();
+}
+
+template <typename T>
 T& Pimpl<T>::operator*() {
+    return *m.get();
+}
+
+template <typename T>
+const T& Pimpl<T>::operator*() const {
     return *m.get();
 }
 

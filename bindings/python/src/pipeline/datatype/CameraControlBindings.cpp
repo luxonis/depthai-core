@@ -4,20 +4,18 @@
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/CameraControl.hpp"
 
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // py::class_<RawCameraControl, RawBuffer, std::shared_ptr<RawCameraControl>> rawCameraControl(m, "RawCameraControl", DOC(dai, RawCameraControl));
-    py::class_<CameraControl, Py<CameraControl>, Buffer, std::shared_ptr<CameraControl>> cameraControl(m, "CameraControl", DOC(dai, CameraControl));
+    py::class_<CameraControl, Py<CameraControl>, Buffer, py::smart_holder> cameraControl(m, "CameraControl", DOC(dai, CameraControl));
+    py::class_<CameraControl::ManualExposureParams> manualExposure(cameraControl, "ManualExposureParams", DOC(dai, CameraControl, ManualExposureParams));
+    py::class_<CameraControl::RegionParams> region(cameraControl, "RegionParams", DOC(dai, CameraControl, RegionParams));
+
     py::enum_<CameraControl::Command> cameraControlCommand(cameraControl, "Command", DOC(dai, CameraControl, Command));
     py::enum_<CameraControl::AutoFocusMode> cameraControlAutoFocusMode(cameraControl, "AutoFocusMode", DOC(dai, CameraControl, AutoFocusMode));
     py::enum_<CameraControl::AutoWhiteBalanceMode> cameraControlAutoWhiteBalanceMode(
@@ -29,23 +27,45 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
     py::enum_<CameraControl::EffectMode> cameraControlEffectMode(cameraControl, "EffectMode", DOC(dai, CameraControl, EffectMode));
     py::enum_<CameraControl::FrameSyncMode> cameraControlFrameSyncMode(cameraControl, "FrameSyncMode", DOC(dai, CameraControl, FrameSyncMode));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Metadata / raw
+    manualExposure.def(py::init<>())
+        .def_readwrite("exposureTimeUs", &CameraControl::ManualExposureParams::exposureTimeUs, DOC(dai, CameraControl, ManualExposureParams, exposureTimeUs))
+        .def_readwrite("sensitivityIso", &CameraControl::ManualExposureParams::sensitivityIso, DOC(dai, CameraControl, ManualExposureParams, sensitivityIso))
+        .def_readwrite(
+            "frameDurationUs", &CameraControl::ManualExposureParams::frameDurationUs, DOC(dai, CameraControl, ManualExposureParams, frameDurationUs));
+    region.def(py::init<>())
+        .def_readwrite("x", &CameraControl::RegionParams::x, DOC(dai, CameraControl, RegionParams, x))
+        .def_readwrite("y", &CameraControl::RegionParams::y, DOC(dai, CameraControl, RegionParams, y))
+        .def_readwrite("width", &CameraControl::RegionParams::width, DOC(dai, CameraControl, RegionParams, width))
+        .def_readwrite("height", &CameraControl::RegionParams::height, DOC(dai, CameraControl, RegionParams, height))
+        .def_readwrite("priority", &CameraControl::RegionParams::priority, DOC(dai, CameraControl, RegionParams, priority));
+    cameraControl.def(py::init<>())
+        .def(py::init<>(), DOC(dai, CameraControl, CameraControl))
+        .def_readwrite("aeRegion", &CameraControl::aeRegion, DOC(dai, CameraControl, aeRegion))
+        .def_readwrite("aeMaxISO", &CameraControl::aeMaxISO, DOC(dai, CameraControl, aeMaxISO))
+        .def_readwrite("enableHdr", &CameraControl::enableHdr, DOC(dai, CameraControl, enableHdr))
+        .def_readwrite("frameSyncMode", &CameraControl::frameSyncMode, DOC(dai, CameraControl, frameSyncMode))
+        .def_readwrite("lensPosAutoInfinity", &CameraControl::lensPosAutoInfinity, DOC(dai, CameraControl, lensPosAutoInfinity))
+        .def_readwrite("lensPosAutoMacro", &CameraControl::lensPosAutoMacro, DOC(dai, CameraControl, lensPosAutoMacro))
+        .def_readwrite("lensPositionRaw", &CameraControl::lensPositionRaw, DOC(dai, CameraControl, lensPositionRaw))
+        .def_readwrite("lowPowerNumFramesBurst", &CameraControl::lowPowerNumFramesBurst, DOC(dai, CameraControl, lowPowerNumFramesBurst))
+        .def_readwrite("lowPowerNumFramesDiscard", &CameraControl::lowPowerNumFramesDiscard, DOC(dai, CameraControl, lowPowerNumFramesDiscard))
+        .def_readwrite("miscControls", &CameraControl::miscControls, DOC(dai, CameraControl, miscControls));
+
     std::vector<const char*> camCtrlAttr;
     camCtrlAttr.push_back("Command");
-    cameraControlCommand.value("START_STREAM", CameraControl::Command::START_STREAM)
+    cameraControlCommand.value("AF_LENS_RANGE", dai::CameraControl::Command::AF_LENS_RANGE)
+        .value("EXTERNAL_TRIGGER", dai::CameraControl::Command::EXTERNAL_TRIGGER)
+        .value("FRAME_SYNC", dai::CameraControl::Command::FRAME_SYNC)
+        .value("HDR", dai::CameraControl::Command::HDR)
+        .value("MOVE_LENS_RAW", dai::CameraControl::Command::MOVE_LENS_RAW)
+        .value("STROBE_CONFIG", dai::CameraControl::Command::STROBE_CONFIG)
+        .value("STROBE_TIMINGS", dai::CameraControl::Command::STROBE_TIMINGS)
+        .value("START_STREAM", CameraControl::Command::START_STREAM)
         .value("STOP_STREAM", CameraControl::Command::STOP_STREAM)
         .value("STILL_CAPTURE", CameraControl::Command::STILL_CAPTURE)
         .value("MOVE_LENS", CameraControl::Command::MOVE_LENS)
@@ -158,8 +178,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .value("INPUT", CameraControl::FrameSyncMode::INPUT)
         .value("TIME_PTP", CameraControl::FrameSyncMode::TIME_PTP);
 
-    cameraControl.def(py::init<>())
-        .def_readwrite("cmdMask", &CameraControl::cmdMask)
+    cameraControl.def_readwrite("cmdMask", &CameraControl::cmdMask)
         .def_readwrite("autoFocusMode", &CameraControl::autoFocusMode)
         .def_readwrite("lensPosition", &CameraControl::lensPosition)
         .def_readwrite("expManual", &CameraControl::expManual)
@@ -181,14 +200,11 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .def_readwrite("lumaDenoise", &CameraControl::lumaDenoise)
         .def_readwrite("chromaDenoise", &CameraControl::chromaDenoise)
         .def_readwrite("wbColorTemp", &CameraControl::wbColorTemp)
-        .def("setCommand", &CameraControl::setCommand)
+        .def("setCommand", &CameraControl::setCommand, py::arg("cmd"), py::arg("value") = true, DOC(dai, CameraControl, setCommand))
         .def("clearCommand", &CameraControl::clearCommand)
         .def("getCommand", &CameraControl::getCommand);
 
-    // Message
-    cameraControl.def(py::init<>(), DOC(dai, CameraControl, CameraControl))
-        .def("__repr__", &CameraControl::str)
-        // setters
+    cameraControl.def("__repr__", &CameraControl::str)
         .def("setCaptureStill", &CameraControl::setCaptureStill, py::arg("capture"), DOC(dai, CameraControl, setCaptureStill))
         .def("setStartStreaming", &CameraControl::setStartStreaming, DOC(dai, CameraControl, setStartStreaming))
         .def("setStopStreaming", &CameraControl::setStopStreaming, DOC(dai, CameraControl, setStopStreaming))
@@ -198,8 +214,12 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
              py::arg("numFramesDiscard"),
              DOC(dai, CameraControl, setExternalTrigger))
         .def("setFrameSyncMode", &CameraControl::setFrameSyncMode, py::arg("mode"), DOC(dai, CameraControl, setFrameSyncMode))
-        .def("setStrobeSensor", &CameraControl::setStrobeSensor, py::arg("activeLevel"), DOC(dai, CameraControl, setStrobeSensor))
-        .def("setStrobeExternal", &CameraControl::setStrobeExternal, py::arg("gpioNumber"), py::arg("activeLevel"), DOC(dai, CameraControl, setStrobeExternal))
+        .def("setStrobeSensor", &CameraControl::setStrobeSensor, py::arg("activeLevel") = 1, DOC(dai, CameraControl, setStrobeSensor))
+        .def("setStrobeExternal",
+             &CameraControl::setStrobeExternal,
+             py::arg("gpioNumber"),
+             py::arg("activeLevel") = 1,
+             DOC(dai, CameraControl, setStrobeExternal))
         .def("setStrobeDisable", &CameraControl::setStrobeDisable, DOC(dai, CameraControl, setStrobeDisable))
         .def("setAutoFocusMode", &CameraControl::setAutoFocusMode, py::arg("mode"), DOC(dai, CameraControl, setAutoFocusMode))
         .def("setAutoFocusTrigger", &CameraControl::setAutoFocusTrigger, DOC(dai, CameraControl, setAutoFocusTrigger))
@@ -209,23 +229,33 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
              py::arg("macroPosition"),
              DOC(dai, CameraControl, setAutoFocusLensRange))
         .def("setAutoFocusRegion",
-             &CameraControl::setAutoFocusRegion,
+             py::overload_cast<uint16_t, uint16_t, uint16_t, uint16_t>(&CameraControl::setAutoFocusRegion),
              py::arg("startX"),
              py::arg("startY"),
              py::arg("width"),
              py::arg("height"),
              DOC(dai, CameraControl, setAutoFocusRegion))
+        .def("setAutoFocusRegion",
+             py::overload_cast<const Rect&, const ImgTransformation&>(&CameraControl::setAutoFocusRegion),
+             py::arg("rect"),
+             py::arg("transformation"),
+             DOC(dai, CameraControl, setAutoFocusRegion, 2))
         .def("setManualFocus", &CameraControl::setManualFocus, py::arg("lensPosition"), DOC(dai, CameraControl, setManualFocus))
         .def("setManualFocusRaw", &CameraControl::setManualFocusRaw, py::arg("lensPositionRaw"), DOC(dai, CameraControl, setManualFocusRaw))
         .def("setAutoExposureEnable", &CameraControl::setAutoExposureEnable, DOC(dai, CameraControl, setAutoExposureEnable))
         .def("setAutoExposureLock", &CameraControl::setAutoExposureLock, py::arg("lock"), DOC(dai, CameraControl, setAutoExposureLock))
         .def("setAutoExposureRegion",
-             &CameraControl::setAutoExposureRegion,
+             py::overload_cast<uint16_t, uint16_t, uint16_t, uint16_t>(&CameraControl::setAutoExposureRegion),
              py::arg("startX"),
              py::arg("startY"),
              py::arg("width"),
              py::arg("height"),
              DOC(dai, CameraControl, setAutoExposureRegion))
+        .def("setAutoExposureRegion",
+             py::overload_cast<const Rect&, const ImgTransformation&>(&CameraControl::setAutoExposureRegion),
+             py::arg("rect"),
+             py::arg("transformation"),
+             DOC(dai, CameraControl, setAutoExposureRegion, 2))
         .def("setAutoExposureCompensation",
              &CameraControl::setAutoExposureCompensation,
              py::arg("compensation"),
@@ -280,18 +310,13 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .def("setControlMode", &CameraControl::setControlMode, py::arg("mode"), DOC(dai, CameraControl, setControlMode))
         .def("setCaptureIntent", &CameraControl::setCaptureIntent, py::arg("mode"), DOC(dai, CameraControl, setCaptureIntent))
         .def("setHdr", &CameraControl::setHdr, py::arg("enable"), DOC(dai, CameraControl, setHdr))
-        // .def("set",         &CameraControl::set, py::arg("config"), DOC(dai, CameraControl, set))
-        // getters
         .def("getMiscControls", &CameraControl::getMiscControls, DOC(dai, CameraControl, getMiscControls))
         .def("getCaptureStill", &CameraControl::getCaptureStill, DOC(dai, CameraControl, getCaptureStill))
         .def("getExposureTime", &CameraControl::getExposureTime, DOC(dai, CameraControl, getExposureTime))
         .def("getSensitivity", &CameraControl::getSensitivity, DOC(dai, CameraControl, getSensitivity))
         .def("getLensPosition", &CameraControl::getLensPosition, DOC(dai, CameraControl, getLensPosition))
         .def("getLensPositionRaw", &CameraControl::getLensPositionRaw, DOC(dai, CameraControl, getLensPositionRaw))
-        .def("getHdr", &CameraControl::getHdr, DOC(dai, CameraControl, getHdr))
-        // .def("get",         &CameraControl::get, DOC(dai, CameraControl, get))
-        ;
-    // Add also enum attributes from CameraControl
+        .def("getHdr", &CameraControl::getHdr, DOC(dai, CameraControl, getHdr));
     for(const auto& a : camCtrlAttr) {
         m.attr("CameraControl").attr(a) = m.attr("CameraControl").attr(a);
     }

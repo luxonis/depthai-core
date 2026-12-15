@@ -1,36 +1,62 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 
 #include "../../datatype/PacketizedData.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "depthai/xlink/XLinkStream.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
-
-// libraries
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
 namespace node {
 namespace internal {
-// XLinkInHost::XLinkInHost(std::shared_ptr<XLinkConnection> conn, std::string streamName) : conn(std::move(conn)), streamName(std::move(streamName)){};
+
+namespace {
+constexpr auto CONNECTION_LOSS_GRACE = std::chrono::seconds(10);  // Open after this = not a device loss: the monitor closes lost ones in ~2 watchdog periods
+constexpr auto PARK_POLL_INTERVAL = std::chrono::milliseconds(100);
+}  // namespace
 
 void XLinkInHost::setStreamName(const std::string& name) {
     streamName = name;
 }
 
 void XLinkInHost::setConnection(std::shared_ptr<XLinkConnection> conn) {
-    this->conn = std::move(conn);
     std::lock_guard<std::mutex> lock(mtx);
+    this->conn = std::move(conn);
+    connectionRefreshed = true;
     isWaitingForReconnect.notify_all();
 }
 
 void XLinkInHost::disconnect() {
-    isDisconnected = true;
     std::lock_guard<std::mutex> lock(mtx);
+    isDisconnected = true;
     isWaitingForReconnect.notify_all();
+}
+
+bool XLinkInHost::parkUntilReconnect(const std::shared_ptr<XLinkConnection>& lostConn, bool streamOpenFailed) {
+    using namespace std::chrono;
+    const auto parkStart = steady_clock::now();
+    std::unique_lock<std::mutex> lck(mtx);
+    while(isRunning() && !isDisconnected && !connectionRefreshed) {
+        const bool connectionAlive = lostConn != nullptr && !lostConn->isClosed();
+        if(connectionAlive && steady_clock::now() - parkStart > CONNECTION_LOSS_GRACE) {
+            throw std::runtime_error(fmt::format(
+                "XLinkInHost '{}': stream {} although the device connection is healthy", streamName, streamOpenFailed ? "could not be opened" : "failed"));
+        }
+        isWaitingForReconnect.wait_for(lck, PARK_POLL_INTERVAL);
+    }
+    if(!isRunning()) {
+        return false;
+    }
+    if(isDisconnected) {
+        logger::warn("XLinkInHost '{}' stopping - device connection was lost", streamName);  // Return quietly: downstream goes idle, pipeline stays up
+        return false;
+    }
+    connectionRefreshed = false;
+    return true;
 }
 
 StreamPacketDesc XLinkInHost::readStreamMessage() const {
@@ -70,12 +96,7 @@ std::shared_ptr<ADatatype> XLinkInHost::parsePacketizedData(const std::shared_pt
             + std::to_string(packetizedData->totalSize) + ", but received size: " + std::to_string(currentSize) + ".");
     }
 
-    streamPacketDesc_t packet{};
-    packet.data = payload.data();
-    packet.length = static_cast<uint32_t>(payload.size());
-    packet.fd = -1;
-
-    return StreamMessageParser::parseMessage(&packet);
+    return StreamMessageParser::parseMessage(std::move(payload));
 }
 
 void XLinkInHost::parseMessageGroup(const std::shared_ptr<MessageGroup>& messageGroup) const {
@@ -85,19 +106,34 @@ void XLinkInHost::parseMessageGroup(const std::shared_ptr<MessageGroup>& message
 }
 
 void XLinkInHost::run() {
-    // Create a stream for the connection
+    {
+        std::lock_guard<std::mutex> lock(mtx);  // Drop a refresh recorded at build time, before the node started
+        connectionRefreshed = false;
+    }
     bool reconnect = true;
     while(reconnect) {
         reconnect = false;
-        stream = std::make_unique<XLinkStream>(std::move(conn), streamName, 1);
+        std::shared_ptr<XLinkConnection> currentConn;  // Copy under the lock: setConnection can rebind concurrently
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            currentConn = conn;
+        }
+        try {
+            stream = std::make_unique<XLinkStream>(currentConn, streamName, 1);
+        } catch(const std::exception& ex) {
+            logger::error("Cannot open stream '{}': {}", streamName, ex.what());
+            if(!parkUntilReconnect(currentConn, true)) {
+                return;
+            }
+            reconnect = true;
+            continue;
+        }
         while(mainLoop()) {
             try {
-                // Blocking -- parse packet and gather timing information
                 const auto t1Parse = std::chrono::steady_clock::now();
                 auto msg = readData();
                 const auto t2Parse = std::chrono::steady_clock::now();
 
-                // Trace level debugging
                 if(logger::get_level() == spdlog::level::trace) {
                     std::vector<std::uint8_t> metadata;
                     DatatypeEnum type;
@@ -114,23 +150,6 @@ void XLinkInHost::run() {
                     auto blockEvent = this->outputBlockEvent();
                     out.send(msg);
                 }
-                // // Add 'data' to queue
-                // if(!queue.push(msg)) {
-                //     throw std::runtime_error(fmt::format("Underlying queue destructed"));
-                // }
-
-                // Call callbacks
-                // {
-                //     std::unique_lock<std::mutex> l(callbacksMtx);
-                //     for(const auto& kv : callbacks) {
-                //         const auto& callback = kv.second;
-                //         try {
-                //             callback(name, msg);
-                //         } catch(const std::exception& ex) {
-                //             logger::error("Callback with id: {} throwed an exception: {}", kv.first, ex.what());
-                //         }
-                //     }
-                // }
             } catch(const dai::MessageQueue::QueueException& ex) {
                 logger::info("XLinkInHost node stopped - exception: {}", ex.what());
                 break;
@@ -138,15 +157,14 @@ void XLinkInHost::run() {
                 if(isRunning()) {
                     auto exceptionMessage = fmt::format("Communication exception - possible device error/misconfiguration. Original message '{}'", ex.what());
                     logger::error(exceptionMessage);
-                    std::unique_lock<std::mutex> lck(mtx);
                     logger::info("Waiting for reconnect (XLINKINHOST)\n");
-                    isWaitingForReconnect.wait(lck);
-                    if(isDisconnected) throw std::runtime_error(exceptionMessage);
+                    if(!parkUntilReconnect(currentConn, false)) {
+                        return;
+                    }
                     logger::info("Reconnected (XLINKINHOST)\n");
                     reconnect = true;
                     break;
                 } else {
-                    // If the node is not running, we can safely ignore the exception, since it's expected
                     logger::info("XLinkInHost node stopped - exception: {}", ex.what());
                     break;
                 }

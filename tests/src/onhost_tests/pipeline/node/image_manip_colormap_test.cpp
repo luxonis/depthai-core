@@ -1,0 +1,118 @@
+#include <catch2/catch_all.hpp>
+#include <chrono>
+#include <memory>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
+
+namespace {
+
+void checkColormap(dai::ImgFrame::Type outputType) {
+    using Type = dai::ImgFrame::Type;
+    const auto colormap = GENERATE(dai::Colormap::JET, dai::Colormap::TURBO);
+    CAPTURE(colormap);
+
+    constexpr int width = 640;
+    constexpr int height = 400;
+    cv::Mat gray(height, width, CV_8UC1);
+    cv::randu(gray, 0, 256);
+    cv::Mat expected;
+    cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
+
+    dai::Pipeline pipeline(false);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(true);
+    manip->initialConfig->setColormap(colormap);
+    if(outputType != Type::NONE) manip->initialConfig->setFrameType(outputType);
+    auto input = manip->inputImage.createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+
+    // The first frame builds the operations, the next ones reuse them
+    for(int i = 0; i < 3; ++i) {
+        CAPTURE(i);
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(gray, Type::GRAY8);
+        frame->setSequenceNum(i);
+        input->send(frame);
+        bool timedOut = false;
+        auto result = output->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->getType() == Type::RGB888i);
+        REQUIRE(result->getWidth() == width);
+        REQUIRE(result->getHeight() == height);
+        REQUIRE(cv::norm(result->getCvFrame(), expected, cv::NORM_INF) == 0);
+    }
+    pipeline.stop();
+}
+
+// The reference is the same transform without a colormap: cv::resize does not match the ImageManip interpolation
+void checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode mode, int outputWidth, int outputHeight) {
+    using Type = dai::ImgFrame::Type;
+    cv::Mat gray(400, 640, CV_8UC1);
+    cv::randu(gray, 0, 256);
+
+    dai::Pipeline pipeline(false);
+    auto transform = pipeline.create<dai::node::ImageManip>();
+    transform->setRunOnHost(true);
+    transform->initialConfig->setOutputSize(outputWidth, outputHeight, mode);
+    auto colormap = pipeline.create<dai::node::ImageManip>();
+    colormap->setRunOnHost(true);
+    colormap->initialConfig->setOutputSize(outputWidth, outputHeight, mode);
+    colormap->initialConfig->setColormap(dai::Colormap::JET);
+    auto transformInput = transform->inputImage.createInputQueue();
+    auto colormapInput = colormap->inputImage.createInputQueue();
+    auto transformOutput = transform->out.createOutputQueue();
+    auto colormapOutput = colormap->out.createOutputQueue();
+    pipeline.start();
+
+    for(int i = 0; i < 3; ++i) {
+        CAPTURE(i);
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(gray, Type::GRAY8);
+        frame->setSequenceNum(i);
+        transformInput->send(frame);
+        colormapInput->send(frame);
+        bool timedOut = false;
+        auto transformed = transformOutput->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        auto result = colormapOutput->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(transformed != nullptr);
+        REQUIRE(result != nullptr);
+        REQUIRE(transformed->getType() == Type::GRAY8);
+        REQUIRE(transformed->getWidth() == outputWidth);
+        REQUIRE(transformed->getHeight() == outputHeight);
+        REQUIRE(result->getType() == Type::RGB888i);
+        REQUIRE(result->getWidth() == outputWidth);
+        REQUIRE(result->getHeight() == outputHeight);
+        cv::Mat expected;
+        cv::applyColorMap(transformed->getCvFrame(), expected, cv::COLORMAP_JET);
+        cv::cvtColor(expected, expected, cv::COLOR_BGR2RGB);
+        const cv::Mat rgb(outputHeight, outputWidth, CV_8UC3, result->getData().data(), result->getStride());
+        REQUIRE(cv::norm(rgb, expected, cv::NORM_INF) == 0);
+    }
+    pipeline.stop();
+}
+
+}  // namespace
+
+TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to the default output type", "[ImageManip][Colormap]") {
+    checkColormap(dai::ImgFrame::Type::NONE);
+}
+
+TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to RGB888i", "[ImageManip][Colormap]") {
+    checkColormap(dai::ImgFrame::Type::RGB888i);
+}
+
+TEST_CASE("Host ImageManip colormaps a centre crop of a non-square GRAY8 frame", "[ImageManip][Colormap]") {
+    checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode::NONE, 320, 200);
+}
+
+TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame scaled to another aspect ratio", "[ImageManip][Colormap]") {
+    checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode::STRETCH, 480, 200);
+}

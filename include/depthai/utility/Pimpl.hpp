@@ -1,6 +1,4 @@
-// https://herbsutter.com/gotw/_101/
-
-#pragma once
+#pragma once  // Pimpl from https://herbsutter.com/gotw/_101/
 
 #include <memory>
 
@@ -17,7 +15,9 @@ class Pimpl {
     Pimpl(Args&&...);
     ~Pimpl();
     T* operator->();
+    const T* operator->() const;
     T& operator*();
+    const T& operator*() const;
 };
 
 }  // namespace dai

@@ -18,8 +18,6 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/NNData.hpp"
 #include "pipeline/utilities/DetectionParser/DetectionParserUtils.hpp"
-
-// internal headers
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -29,20 +27,48 @@ DetectionParser::~DetectionParser() = default;
 
 void DetectionParser::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
-    switch(nnArchive.getModelType()) {
-        case dai::model::ModelType::BLOB:
-            setNNArchiveBlob(nnArchive);
-            break;
-        case dai::model::ModelType::SUPERBLOB:
-            setNNArchiveSuperblob(nnArchive, DEFAULT_SUPERBLOB_NUM_SHAVES);
-            break;
-        case dai::model::ModelType::DLC:
-        case dai::model::ModelType::OTHER:
-            setNNArchiveOther(nnArchive);
-            break;
-        case dai::model::ModelType::NNARCHIVE:
-            DAI_CHECK_V(false, "NNArchive inside NNArchive is not supported. Please unpack the inner archive first.");
-            break;
+    auto previous = getArchiveSettings();  // setConfig() resets the parser before it checks the heads
+    try {
+        switch(nnArchive.getModelType()) {
+            case dai::model::ModelType::BLOB:
+                setNNArchiveBlob(nnArchive);
+                break;
+            case dai::model::ModelType::SUPERBLOB:
+                setNNArchiveSuperblob(nnArchive, DEFAULT_SUPERBLOB_NUM_SHAVES);
+                break;
+            case dai::model::ModelType::DLC:
+            case dai::model::ModelType::OTHER:
+                setNNArchiveOther(nnArchive);
+                break;
+            case dai::model::ModelType::NNARCHIVE:
+                DAI_CHECK_V(false, "NNArchive inside NNArchive is not supported. Please unpack the inner archive first.");
+                break;
+        }
+    } catch(...) {
+        restoreArchiveSettings(std::move(previous));
+        throw;
+    }
+}
+
+DetectionParser::ArchiveSettings DetectionParser::getArchiveSettings() const {
+    return {properties, initialConfig->getConfidenceThreshold(), initialConfig->getIouThreshold(), archiveConfig};
+}
+
+void DetectionParser::restoreArchiveSettings(ArchiveSettings settings) {
+    properties = std::move(settings.properties);
+    initialConfig->setConfidenceThreshold(settings.confidenceThreshold);
+    initialConfig->setIouThreshold(settings.iouThreshold);
+    archiveConfig = std::move(settings.archiveConfig);
+}
+
+void DetectionParser::setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork) {
+    auto previous = getArchiveSettings();
+    setNNArchive(nnArchive);
+    try {
+        setNetwork();
+    } catch(...) {
+        restoreArchiveSettings(std::move(previous));
+        throw;
     }
 }
 
@@ -84,7 +110,6 @@ const NNArchiveVersionedConfig& DetectionParser::getNNArchiveVersionedConfig() c
 }
 
 void resetParser(DetectionParserOptions& parser) {
-    // Reset per-head YOLO overrides before applying optional metadata.
     parser.subtype.clear();
     parser.confidenceThreshold = 0.f;
     parser.decodingFamily = YoloDecodingFamily::TLBR;
@@ -148,6 +173,27 @@ void DetectionParser::configureYOLONetworkParser(DetectionParserOptions& parser,
     if(parser.decodingFamily == YoloDecodingFamily::YOLO26) {
         parser.strides = {1};
     }
+    if(metadata.strides) {
+        size_t numYoloOutputs = 0;
+        if(metadata.yoloOutputs)
+            numYoloOutputs = metadata.yoloOutputs->size();
+        else if(head.outputs.has_value()) {
+            for(const auto& name : *head.outputs)
+                if(name.find("_yolo") != std::string::npos) numYoloOutputs++;
+        }
+        DAI_CHECK_V(!metadata.strides->empty(), "`strides` must not be empty.");
+        DAI_CHECK_V(numYoloOutputs > 0, "YOLO outputs must be defined when `strides` is provided.");
+        DAI_CHECK_V(metadata.strides->size() == numYoloOutputs,
+                    "Number of `strides` must match number of YOLO outputs. Got {} strides for {} outputs.",
+                    metadata.strides->size(),
+                    numYoloOutputs);
+        parser.strides.clear();
+        parser.strides.reserve(metadata.strides->size());
+        for(const auto stride : *metadata.strides) {
+            DAI_CHECK_V(stride > 0, "All `strides` values must be positive.");
+            parser.strides.push_back(static_cast<int>(stride));
+        }
+    }
 
     parser.decodeSegmentation = decodeSegmentationResolver(*head.outputs);
 
@@ -206,6 +252,7 @@ void DetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
 void DetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
     auto& parser = properties.parser;
     resetParser(parser);
+    initialConfig->setConfidenceThreshold(parser.confidenceThreshold);
 
     if(head.parser == "YOLO" || head.parser == "YOLOExtendedParser") {
         configureYOLONetworkParser(parser, head);
@@ -226,7 +273,7 @@ void DetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
         setNumClasses(static_cast<int>(*head.metadata.nClasses));
     }
     if(head.metadata.iouThreshold) {
-        properties.parser.iouThreshold = static_cast<float>(*head.metadata.iouThreshold);
+        setIouThreshold(static_cast<float>(*head.metadata.iouThreshold));
     }
     if(head.metadata.confThreshold) {
         setConfidenceThreshold(static_cast<float>(*head.metadata.confThreshold));
@@ -255,13 +302,12 @@ void DetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
 }
 
 YoloDecodingFamily DetectionParser::yoloDecodingFamilyResolver(const std::string& name) {
-    // convert string to lower case
     std::string subtypeStr = name;
     std::transform(subtypeStr.begin(), subtypeStr.end(), subtypeStr.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-    if(subtypeStr == "yolov6r1") return YoloDecodingFamily::R1AF;
-    if(subtypeStr == "yolov6r2" || subtypeStr == "yolov8n" || subtypeStr == "yolov6" || subtypeStr == "yolov8" || subtypeStr == "yolov10"
-       || subtypeStr == "yolov11" || subtypeStr == "yolov12")
+    if(subtypeStr == "yolov6r1" || subtypeStr == "yolov6") return YoloDecodingFamily::R1AF;
+    if(subtypeStr == "yolov6r2" || subtypeStr == "yolov8n" || subtypeStr == "yolov8" || subtypeStr == "yolov10" || subtypeStr == "yolov11"
+       || subtypeStr == "yolov12")
         return YoloDecodingFamily::TLBR;
     if(subtypeStr == "yolov3" || subtypeStr == "yolov3-tiny") return YoloDecodingFamily::v3AB;
     if(subtypeStr == "yolov5" || subtypeStr == "yolov7" || subtypeStr == "yolo-p" || subtypeStr == "yolov5-u") return YoloDecodingFamily::v5AB;
@@ -340,11 +386,12 @@ DetectionNetworkType DetectionParser::getNNFamily() const {
 }
 
 void DetectionParser::setConfidenceThreshold(float thresh) {
+    initialConfig->setConfidenceThreshold(thresh);
     properties.parser.confidenceThreshold = thresh;
 }
 
 float DetectionParser::getConfidenceThreshold() const {
-    return properties.parser.confidenceThreshold;
+    return initialConfig->getConfidenceThreshold();
 }
 
 void DetectionParser::setNumClasses(const int numClasses) {
@@ -368,6 +415,7 @@ void DetectionParser::setAnchors(const std::vector<std::vector<std::vector<float
 }
 
 void DetectionParser::setIouThreshold(float thresh) {
+    initialConfig->setIouThreshold(thresh);
     properties.parser.iouThreshold = thresh;
 }
 
@@ -392,7 +440,6 @@ void DetectionParser::setNumKeypoints(int numKeypoints) {
     properties.parser.nKeypoints = numKeypoints;
 }
 
-/// Get num classes
 int DetectionParser::getNumClasses() const {
     return properties.parser.classes;
 }
@@ -414,24 +461,20 @@ void DetectionParser::setKeypointEdges(const std::vector<dai::Edge>& edges) {
     properties.parser.keypointEdges = edges;
 }
 
-/// Get coordianate size
 int DetectionParser::getCoordinateSize() const {
     return properties.parser.coordinates;
 }
 
-/// Get anchors
 std::vector<float> DetectionParser::getAnchors() const {
     return properties.parser.anchors;
 }
 
-/// Get anchor masks
 std::map<std::string, std::vector<int>> DetectionParser::getAnchorMasks() const {
     return properties.parser.anchorMasks;
 }
 
-/// Get Iou threshold
 float DetectionParser::getIouThreshold() const {
-    return properties.parser.iouThreshold;
+    return initialConfig->getIouThreshold();
 }
 
 std::string DetectionParser::getSubtype() const {
@@ -462,16 +505,24 @@ void DetectionParser::setRunOnHost(bool runOnHost) {
     explicitRunOnHostSet = true;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool DetectionParser::runOnHost() const {
     return runOnHostVar;
 }
 
+DetectionParser::Properties& DetectionParser::getProperties() {
+    properties.parser.confidenceThreshold = initialConfig->getConfidenceThreshold();
+    properties.parser.iouThreshold = initialConfig->getIouThreshold();
+    return properties;
+}
+
 void DetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
-    logger->info("Detection parser running on host.");
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+
+    auto runtimeProperties = properties;
+    runtimeProperties.parser.confidenceThreshold = initialConfig->getConfidenceThreshold();
+    runtimeProperties.parser.iouThreshold = initialConfig->getIouThreshold();
+    const bool inputConfigSync = inputConfig.getWaitForMessage();
 
     using namespace std::chrono;
     while(mainLoop()) {
@@ -479,6 +530,13 @@ void DetectionParser::run() {
         std::shared_ptr<dai::NNData> sharedInputData;
         {
             auto blockEvent = this->inputBlockEvent();
+            auto config = inputConfigSync ? inputConfig.get<dai::DetectionParserConfig>() : inputConfig.tryGet<dai::DetectionParserConfig>();
+            if(config) {
+                runtimeProperties.parser.confidenceThreshold = config->getConfidenceThreshold();
+                runtimeProperties.parser.iouThreshold = config->getIouThreshold();
+            } else if(inputConfigSync) {
+                logger->error("Invalid input config.");
+            }
             sharedInputData = input.get<dai::NNData>();
         }
         auto outDetections = std::make_shared<dai::ImgDetections>();
@@ -498,18 +556,16 @@ void DetectionParser::run() {
                 logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
                 continue;
             }
-            // We have determined the image size, no need to try again in the future
             imgSizesSet = true;
         }
 
-        // Parse detections
         switch(properties.parser.nnFamily) {
             case DetectionNetworkType::YOLO: {
-                decodeYolo(inputData, *outDetections);
+                decodeYolo(inputData, *outDetections, runtimeProperties);
                 break;
             }
             case DetectionNetworkType::MOBILENET: {
-                decodeMobilenet(inputData, *outDetections, properties.parser.confidenceThreshold);
+                decodeMobilenet(inputData, *outDetections, runtimeProperties.parser.confidenceThreshold);
                 break;
             }
             default: {
@@ -520,29 +576,22 @@ void DetectionParser::run() {
 
         auto tBeforeSend = steady_clock::now();
 
-        // Copy over seq and ts
         outDetections->setBufferMetadataFrom(&inputData);
         outDetections->transformation = inputData.transformation;
 
         {
             auto blockEvent = this->outputBlockEvent();
-            // Send detections
             out.send(outDetections);
         }
 
         auto tAbsoluteEnd = steady_clock::now();
-        logger->debug("Detection parser total took {}ms, processing {}ms, getting_frames {}ms, sending_frames {}ms",
-                      duration_cast<microseconds>(tAbsoluteEnd - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tBeforeSend - tAfterMessageBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAfterMessageBeginning - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAbsoluteEnd - tBeforeSend).count() / 1000);
+        this->logTiming(logger, tAbsoluteBeginning, tAfterMessageBeginning, tBeforeSend, tAbsoluteEnd);
     }
 }
 
 void DetectionParser::buildStage1() {
     auto& logger = ThreadedNode::pimpl->logger;
 
-    // Grab dimensions from input tensor info
     if(properties.networkInputs.size() > 0) {
         if(properties.networkInputs.size() > 1) {
             logger->warn("Detection parser supports only single input networks, assuming first input");
@@ -593,17 +642,6 @@ void DetectionParser::decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& o
     std::string tensorName;
     for(const auto& tensor : nnData.getAllLayers()) {
         if(tensor.offset == 0) {
-            // // The tensor we want to checkout
-            // if(tensor.numDimensions != 4) {
-            //     std::cout << "ERROR while decoding Mobilenet. Output tensor has incorrect dimensions. Number of dimensions: " << tensor.numDimensions
-            //               << std::endl;
-            // }
-            // // Get tensor output size in Bytes
-            // // Expected dimensions are [1, 1, N, 7] where N is number of detections
-            // if(tensor.dims[3] != 7) {
-            //     std::cout << "ERROR while decoding Mobilenet. Expecting 7 fields for every detection but: " << tensor.dims[3] << " found.\n";
-            // }
-            // maxDetections = tensor.dims[tensor.numDimensions - 2];
             tensorName = tensor.name;
         }
     }
@@ -631,7 +669,6 @@ void DetectionParser::decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& o
         // TODO This is likely unnecessary optimisation
         memcpy(&temp, &rawPtr[i * 7], sizeof(raw_Detection));
 
-        // if header == -1, stop sooner
         if(temp.header == -1.0f) break;
 
         float currentConfidence = temp.confidence;
@@ -652,23 +689,23 @@ void DetectionParser::decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& o
 #endif
 }
 
-void DetectionParser::decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections) {
+void DetectionParser::decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections, DetectionParserProperties& runtimeProperties) {
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
     switch(properties.parser.decodingFamily) {
-        case YoloDecodingFamily::R1AF:  // anchor free: yolo v6r1
-            utilities::DetectionParserUtils::decodeR1AF(nnData, outDetections, properties, logger);
+        case YoloDecodingFamily::R1AF:  // anchor free center/size: yolo v6, v6r1
+            utilities::DetectionParserUtils::decodeR1AF(nnData, outDetections, runtimeProperties, logger);
             break;
         case YoloDecodingFamily::v3AB:  // anchor based yolo v3 v3-Tiny
-            utilities::DetectionParserUtils::decodeV3AB(nnData, outDetections, properties, logger);
+            utilities::DetectionParserUtils::decodeV3AB(nnData, outDetections, runtimeProperties, logger);
             break;
         case YoloDecodingFamily::v5AB:  // anchor based yolo v5, v7, P
-            utilities::DetectionParserUtils::decodeV5AB(nnData, outDetections, properties, logger);
+            utilities::DetectionParserUtils::decodeV5AB(nnData, outDetections, runtimeProperties, logger);
             break;
-        case YoloDecodingFamily::TLBR:  // top left bottom right anchor free: yolo v6r2, v8 v10 v11
-            utilities::DetectionParserUtils::decodeTLBR(nnData, outDetections, properties, logger);
+        case YoloDecodingFamily::TLBR:  // top left bottom right anchor free: yolo v6r2, v8, v10, v11
+            utilities::DetectionParserUtils::decodeTLBR(nnData, outDetections, runtimeProperties, logger);
             break;
         case YoloDecodingFamily::YOLO26:  // already decoded TLBR model
-            utilities::DetectionParserUtils::decodeEndToEnd(nnData, outDetections, properties, logger);
+            utilities::DetectionParserUtils::decodeEndToEnd(nnData, outDetections, runtimeProperties, logger);
             break;
         default:
             logger->error("Unknown Yolo decoding family. 'R1AF', 'v3AB', 'v5AB', 'TLBR' and 'YOLO26' are supported.");

@@ -1,11 +1,13 @@
 #pragma once
 #include "depthai/common/Point2f.hpp"
 #include "depthai/common/Point3f.hpp"
+#include "depthai/config/config.hpp"
 #define _USE_MATH_DEFINES
 
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -38,7 +40,18 @@ std::vector<std::vector<float>> createScalingMatrix(float scaleX, float scaleY);
 std::vector<std::vector<float>> createTranslationMatrix(float dx, float dy);
 std::array<std::array<float, 4>, 4> createTransformationMatrix(const std::vector<std::vector<float>>& rotation, const dai::Point3f& translation);
 std::array<std::array<float, 4>, 4> createTransformationMatrix(const std::array<std::array<float, 3>, 3>& rotation, const dai::Point3f& translation);
+/**
+ * Re-express a source -> local-origin pose in a new target frame.
+ *
+ * Both inputs are 4x4 homogeneous transforms in the same length unit. The result is
+ * source -> target = localOriginToTarget * sourceToLocalOrigin, the composition used by
+ * ImgTransformation::rebaseExtrinsics and the device-side multi-device rebasers.
+ */
+std::array<std::array<float, 4>, 4> rebaseTransformation(const std::array<std::array<float, 4>, 4>& sourceToLocalOrigin,
+                                                         const std::array<std::array<float, 4>, 4>& localOriginToTarget);
 dai::Point3f transformPoint3f(const std::array<std::array<float, 4>, 4>& matrix, const dai::Point3f& point);
+/** True when every component of the point is finite (no NaN or infinity). */
+bool isFinitePoint3f(const dai::Point3f& point);
 std::array<float, 4> dehomogenizePoint4(const std::array<float, 4>& point);
 std::array<float, 3> dehomogenizePoint3(const std::array<float, 3>& point);
 
@@ -47,6 +60,12 @@ std::vector<float> matrix3x3ToVector(const std::array<std::array<float, 3>, 3>& 
 std::vector<float> rotationMatrixToVector(const std::vector<std::vector<float>>& R);
 std::vector<std::vector<float>> matrix3x3ToVectorMatrix(const std::array<std::array<float, 3>, 3>& R);
 std::array<std::array<float, 3>, 3> vectorMatrixToMatrix3x3(const std::vector<std::vector<float>>& R);
+bool isValidIntrinsicsMatrix(const std::vector<std::vector<float>>& intrinsics);
+/**
+ * Validate that a matrix is a finite, proper 3x3 rotation matrix.
+ *
+ * @throws std::runtime_error when the matrix is not a valid rotation matrix.
+ */
 void validateRotationMatrix3x3(const std::vector<std::vector<float>>& rotationMatrix);
 std::vector<std::vector<float>> extractRotationMatrix(const std::vector<std::vector<float>>& transform);
 std::vector<float> extractTranslationVector(const std::vector<std::vector<float>>& transform);
@@ -73,6 +92,19 @@ std::array<std::array<float, 4>, 4> cvMatToMatrix4x4(const cv::Mat& cvMat);
 cv::Mat matrix3x3ToCvMat(const std::array<std::array<float, 3>, 3>& matrix);
 
 cv::Mat matrix4x4ToCvMat(const std::array<std::array<float, 4>, 4>& matrix);
+
+/** Copy v into a new 1 x v.size() CV_32FC1 row. An empty v gives an empty cv::Mat. */
+cv::Mat vecToCvMat(const std::vector<float>& v);
+
+/**
+ * Compute the rectification rotations R1 and R2 (CV_32FC1) with cv::stereoRectify.
+ * M = intrinsics, d = distortion, R = 3x3 rotation and T = 1x3 row translation from camera 1 to camera 2.
+ */
+std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(
+    const cv::Mat& M1, const cv::Mat& d1, const cv::Mat& M2, const cv::Mat& d2, cv::Size imageSize, const cv::Mat& R, const cv::Mat& T);
+
+/** Print a cv::Mat the way its operator<< does, for log messages. */
+std::string matToString(const cv::Mat& mat);
 
 #endif
 

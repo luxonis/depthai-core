@@ -1,7 +1,10 @@
 #include "depthai/pipeline/node/Sync.hpp"
 
 #include <chrono>
+#include <thread>
+#include <unordered_set>
 
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
@@ -40,13 +43,30 @@ int Sync::getSyncAttempts() const {
     return properties.syncAttempts;
 }
 
+void Sync::buildStage1() {
+    std::unordered_set<const Device*> sources;  // Per-device monotonic DEVICE timestamps are not comparable across devices
+    for(const auto& input : inputs) {
+        auto device = input.second.getSourceDevice();
+        if(device != nullptr) {
+            sources.insert(device.get());
+        }
+    }
+    if(sources.size() > 1) {
+        if(properties.timestampSource == TimestampSource::DEVICE) {
+            throw std::runtime_error("Sync: TimestampSource::DEVICE cannot synchronize inputs from more than one device - use HOST or SYSTEM");
+        }
+        if(!runOnHost() && properties.timestampSource == TimestampSource::DEFAULT) {
+            throw std::runtime_error(
+                "Sync: inputs from more than one device with the default timestamp source require the node to run on the host (setRunOnHost(true)), or an "
+                "explicit HOST/SYSTEM timestamp source");
+        }
+    }
+}
+
 void Sync::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool Sync::runOnHost() const {
     return runOnHostVar;
 }
@@ -54,10 +74,6 @@ bool Sync::runOnHost() const {
 Sync::TimestampSource Sync::getDefaultTimestampSource() const {
     return TimestampSource::HOST;
 }
-
-//////////////////////////////////////////////////////////////
-//---------------------- HELPERS ---------------------------//
-//////////////////////////////////////////////////////////////
 
 class InvalidTimestampException : public std::runtime_error {
    public:
@@ -229,13 +245,10 @@ class TimestampCompare {
     }
 };
 
-//////////////////////////////////////////////////////////////
-//-------------------- HELPERS END -------------------------//
-//////////////////////////////////////////////////////////////
-
 void Sync::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     const auto inputsName = inputs.name;
 
     auto timestampSource = properties.timestampSource;
@@ -248,32 +261,76 @@ void Sync::run() {
         throw std::runtime_error("Sync node must have at least 1 input!");
     }
 
+    bool anyConnected = false;  // Unlinked inputs would stall sync forever; if nothing is linked, all inputs stay
+    for(const auto& in : inputs) anyConnected = anyConnected || in.second.isConnected();
     std::vector<std::string> inputNames;
-    for(auto& in : inputs) {
-        auto inputName = in.first.second;
+    for(const auto& in : inputs) {
+        const auto& inputName = in.first.second;
+        if(anyConnected && !in.second.isConnected()) {
+            logger->warn("Input '{}' is not linked, leaving it out of the synchronization", inputName);
+            continue;
+        }
         inputNames.push_back(inputName);
     }
 
     auto syncThresholdNs = properties.syncThresholdNs;
     logger->trace("Sync threshold: {}", syncThresholdNs);
 
+    std::vector<std::weak_ptr<Device>> sourceDevices;  // Weak: owning the pipeline here could destruct it on a thread its destructor joins
+    for(const auto& name : inputNames) {
+        if(auto device = inputs[name].getSourceDevice()) {
+            sourceDevices.push_back(device);
+        }
+    }
+    auto anySourceNotRunning = [&sourceDevices]() {
+        for(const auto& weakDevice : sourceDevices) {
+            auto device = weakDevice.lock();
+            if(device == nullptr || device->getDeviceState() != DeviceState::RUNNING) {
+                return true;
+            }
+        }
+        return false;
+    };
+    auto receive = [this, &anySourceNotRunning](const std::string& name) -> std::shared_ptr<dai::Buffer> {  // nullptr: source device degraded or node stopping
+        auto& input = inputs[name];
+        while(isRunning()) {
+            auto msg = input.tryGet<dai::Buffer>();
+            if(msg != nullptr) return msg;
+            if(anySourceNotRunning()) return nullptr;
+            std::vector<std::reference_wrapper<MessageQueue>> queues{std::ref(static_cast<MessageQueue&>(input))};
+            MessageQueue::waitAny(queues, std::chrono::milliseconds(100));
+        }
+        return nullptr;
+    };
+
     time_point<steady_clock> tAfterMessageBeginning;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::unordered_map<std::string, std::shared_ptr<dai::Buffer>> inputFrames;
+        bool dropped = false;
         {
             auto blockEvent = this->inputBlockEvent();
 
+            if(anySourceNotRunning()) {
+                for(const auto& name : inputNames) {
+                    inputs[name].tryGetAll();
+                }
+                std::this_thread::sleep_for(milliseconds(100));
+                continue;
+            }
+
             for(auto name : inputNames) {
                 logger->trace("Receiving input: {}", name);
-                inputFrames[name] = inputs[name].get<dai::Buffer>();
+                inputFrames[name] = receive(name);
                 if(inputFrames[name] == nullptr) {
-                    logger->error("Received nullptr from input {}, sync node only accepts messages inherited from Buffer on the inputs", name);
-                    throw std::runtime_error("Received nullptr from input " + name);
+                    dropped = true;
+                    break;
                 }
             }
-            // Print out the timestamps
+            if(dropped) {
+                continue;
+            }
             for(const auto& frame : inputFrames) {
                 logger->debug("Starting input {} timestamp is {} ms", frame.first, getTimestampMs(timestampSource, *frame.second));
             }
@@ -286,6 +343,8 @@ void Sync::run() {
                     for(const auto& frame : inputFrames) {
                         logger->warn("Output {} timestamp is {} ms", frame.first, getTimestampMs(timestampSource, *frame.second));
                     }
+                    logger->warn("Current timestamp {} ms",
+                                 static_cast<double>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count()) / 1e6);
                 }
 
                 if(attempts > properties.syncAttempts && properties.syncAttempts != -1) {
@@ -309,12 +368,18 @@ void Sync::run() {
                     break;
                 }
 
-                // Get the message with the minimum timestamp (oldest message)
                 std::string minTsName = tsCompare.getMinName();
                 logger->trace("Receiving input: {}", minTsName);
-                inputFrames[minTsName] = inputs[minTsName].get<dai::Buffer>();
+                inputFrames[minTsName] = receive(minTsName);
+                if(inputFrames[minTsName] == nullptr) {
+                    dropped = true;
+                    break;
+                }
                 attempts++;
             }
+        }
+        if(dropped) {
+            continue;
         }
         auto tBeforeSend = steady_clock::now();
         auto outputGroup = std::make_shared<dai::MessageGroup>();
@@ -327,17 +392,14 @@ void Sync::run() {
         }
 
         outputGroup->setBufferMetadataFrom(newestFrame);
+        outputGroup->setTimestampSource(timestampSource);
 
         {
             auto blockEvent = this->outputBlockEvent();
             out.send(outputGroup);
         }
         auto tAbsoluteEnd = steady_clock::now();
-        logger->debug("Sync total took {}ms, processing {}ms, getting_frames {}ms, sending_frames {}ms",
-                      duration_cast<microseconds>(tAbsoluteEnd - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tBeforeSend - tAfterMessageBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAfterMessageBeginning - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAbsoluteEnd - tBeforeSend).count() / 1000);
+        this->logTiming(logger, tAbsoluteBeginning, tAfterMessageBeginning, tBeforeSend, tAbsoluteEnd);
     }
 }
 }  // namespace node

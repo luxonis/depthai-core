@@ -2,11 +2,9 @@
 
 #include <warnings.h>
 
-// std
 #include <cmath>
 #include <cstring>
 
-// depthai
 #include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "depthai/xlink/XLinkStream.hpp"
@@ -14,7 +12,6 @@
 void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // Type definitions
     py::class_<DeviceInfo> deviceInfo(m, "DeviceInfo", DOC(dai, DeviceInfo));
     py::class_<deviceDesc_t> deviceDesc(m, "DeviceDesc");
     py::enum_<XLinkDeviceState_t> xLinkDeviceState(m, "XLinkDeviceState");
@@ -23,32 +20,15 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<XLinkError_t> xLinkError(m, "XLinkError_t");
     py::class_<XLinkConnection, std::shared_ptr<XLinkConnection> > xLinkConnection(m, "XLinkConnection", DOC(dai, XLinkConnection));
 
-    // pybind11 limitation of having actual classes as exceptions
-    // Possible but requires a larger workaround
-    // https://stackoverflow.com/questions/62087383/how-can-you-bind-exceptions-with-custom-fields-and-constructors-in-pybind11-and
-
-    // For now just create simple exceptions that will expose what() message
-    auto xlinkError = py::register_exception<XLinkError>(m, "XLinkError", PyExc_RuntimeError);
+    auto xlinkError = py::register_exception<XLinkError>(m, "XLinkError", PyExc_RuntimeError);  // pybind11 cannot bind exceptions with fields: what() only
     auto xlinkReadError = py::register_exception<XLinkReadError>(m, "XLinkReadError", xlinkError.ptr());
     auto xlinkWriteError = py::register_exception<XLinkWriteError>(m, "XLinkWriteError", xlinkError.ptr());
 
-    // py::class_<XLinkError> xLinkError(m, "XLinkError", DOC(dai, XLinkError));
-    // py::class_<XLinkReadError, XLinkError> xLinkReadError(m, "XLinkReadError", DOC(dai, XLinkReadError));
-    // py::class_<XLinkWriteError, XLinkError> xLinkWriteError(m, "XLinkWriteError", DOC(dai, XLinkWriteError));
-
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Bindings
     deviceInfo.def(py::init<>(), DOC(dai, DeviceInfo, DeviceInfo))
         .def(py::init<std::string, std::string, XLinkDeviceState_t, XLinkProtocol_t, XLinkPlatform_t, XLinkError_t>(),
              py::arg("name"),
@@ -60,6 +40,7 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
              DOC(dai, DeviceInfo, DeviceInfo, 2))
         .def(py::init<std::string>(), py::arg("deviceIdOrName"), DOC(dai, DeviceInfo, DeviceInfo, 3))
         .def(py::init<const deviceDesc_t&>(), DOC(dai, DeviceInfo, DeviceInfo, 4))
+        .def_static("local", &DeviceInfo::local, DOC(dai, DeviceInfo, local))
         .def("getDeviceId", &DeviceInfo::getDeviceId, DOC(dai, DeviceInfo, getDeviceId))
         .def("getXLinkDeviceDesc", &DeviceInfo::getXLinkDeviceDesc)
         .def_readwrite("name", &DeviceInfo::name)
@@ -123,14 +104,33 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
     xLinkConnection.def(py::init<const DeviceInfo&, std::vector<std::uint8_t> >())
         .def(py::init<const DeviceInfo&, std::string>())
         .def(py::init<const DeviceInfo&>())
-        .def_static("getAllConnectedDevices",
-                    &XLinkConnection::getAllConnectedDevices,
-                    py::arg("state") = X_LINK_ANY_STATE,
-                    py::arg("skipInvalidDevices") = true,
-                    py::arg("timeoutMs") = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS)
-        .def_static("getFirstDevice", &XLinkConnection::getFirstDevice, py::arg("state") = X_LINK_ANY_STATE, py::arg("skipInvalidDevice") = true)
+        .def("getDeviceInfo", &XLinkConnection::getDeviceInfo, DOC(dai, XLinkConnection, getDeviceInfo))
         .def_static(
-            "getDeviceById", &XLinkConnection::getDeviceById, py::arg("deviceId"), py::arg("state") = X_LINK_ANY_STATE, py::arg("skipInvalidDevice") = true)
+            "getAllConnectedDevices",
+            [](XLinkDeviceState_t state, bool skipInvalidDevices, int timeoutMs) {
+                py::gil_scoped_release release;
+                return XLinkConnection::getAllConnectedDevices(state, skipInvalidDevices, timeoutMs);
+            },
+            py::arg("state") = X_LINK_ANY_STATE,
+            py::arg("skipInvalidDevices") = true,
+            py::arg("timeoutMs") = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS)
+        .def_static(
+            "getFirstDevice",
+            [](XLinkDeviceState_t state, bool skipInvalidDevice) {
+                py::gil_scoped_release release;
+                return XLinkConnection::getFirstDevice(state, skipInvalidDevice);
+            },
+            py::arg("state") = X_LINK_ANY_STATE,
+            py::arg("skipInvalidDevice") = true)
+        .def_static(
+            "getDeviceById",
+            [](const std::string& deviceId, XLinkDeviceState_t state, bool skipInvalidDevice) {
+                py::gil_scoped_release release;
+                return XLinkConnection::getDeviceById(deviceId, state, skipInvalidDevice);
+            },
+            py::arg("deviceId"),
+            py::arg("state") = X_LINK_ANY_STATE,
+            py::arg("skipInvalidDevice") = true)
         .def_static("bootBootloader", &XLinkConnection::bootBootloader, py::arg("devInfo"))
         .def_static("getGlobalProfilingData", &XLinkConnection::getGlobalProfilingData, DOC(dai, XLinkConnection, getGlobalProfilingData));
 
@@ -150,19 +150,4 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("X_LINK_INIT_TCP_IP_ERROR", X_LINK_INIT_TCP_IP_ERROR)
         .value("X_LINK_INIT_PCIE_ERROR", X_LINK_INIT_PCIE_ERROR)
         .export_values();
-
-    //// Exceptions
-
-    // Applicable if above pybind11 limitation is removed
-    // xLinkError
-    //     .def(py::init<XLinkError_t, const std::string &, const std::string &>())
-    //     .def_readonly("status", &XLinkError::status)
-    //     .def_readonly("streamName", &XLinkError::streamName)
-    //     .def("what", &XLinkError::what);
-    //
-    // xLinkReadError
-    //     .def(py::init<XLinkError_t, const std::string &>());
-    //
-    // xLinkWriteError
-    //     .def(py::init<XLinkError_t, const std::string &>());
 }

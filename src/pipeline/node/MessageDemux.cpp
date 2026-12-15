@@ -16,6 +16,7 @@ bool MessageDemux::runOnHost() const {
 
 void MessageDemux::run() {
     auto& logger = pimpl->logger;
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
     while(mainLoop()) {
         std::shared_ptr<MessageGroup> message = nullptr;
@@ -30,7 +31,6 @@ void MessageDemux::run() {
         {
             auto blockEvent = this->outputBlockEvent();
 
-            // Check that the outputs match the messages
             for(auto& output : outputs) {
                 auto messageName = output.first.second;
                 auto messageToSend = message->get(messageName);

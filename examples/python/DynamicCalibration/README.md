@@ -21,6 +21,7 @@ This folder contains minimal, end-to-end examples that use **`dai.node.DynamicCa
   - `dataAcquired: float` — amount of calibration-relevant data gathered [0–1].
   - `coveragePerCell: dict[CameraBoardSocket, list[list[float]]]` - per-sensor coverage matrices keyed by socket [0-1].
   - `coveragePerCellA/B: list[list[float]]` - deprecated aliases for the first two connected sensors.
+  - `markers: CoverageData.MarkerCoverage | None` — marker status of the frame set when world constraints are set: `requiredMarkers`, `seenBy` (socket list per marker), `missingMarkers`, `tooSmallPx`, `markersAcquired` [0–1], `accepted` (the set was loaded) and `observationSets` kept so far. A set is loaded only when every required marker is seen by two cameras.
 
 - **DynamicCalibrationResult** (`calibrationOutput`)
   - `calibrationData.newCalibration: dai.CalibrationHandler` — `CalibrationHandler` with updated parameters.
@@ -40,6 +41,37 @@ This folder contains minimal, end-to-end examples that use **`dai.node.DynamicCa
 
 ---
 
+## Extrinsics for cameras outside calibration
+
+The result preserves DCL-produced camera poses relative to housing, when housing
+calibration is available. Cameras that are not calibration inputs are positioned
+using measured factory extrinsics, rather than their previous housing poses.
+Every unobserved camera is anchored to a default stereo-depth reference camera: the
+result's transform from that anchor into the camera equals the measured factory
+transform. The anchor is taken from the first pair in `device.getStereoPairs()`
+whose reference camera is a calibration input, so calibrating a pair other than
+the device default still anchors to that pair's reference camera. Reference
+selection mirrors the firmware default: RVC4 selects the right camera when
+its measured distance to CAM_A is less than 80% of the left camera’s distance;
+otherwise it selects left, including when CAM_A extrinsics are unavailable.
+RVC2 selects left. StereoDepth keeps `AUTO` unchanged on the wire so firmware
+continues to resolve initial and runtime alignment. When any unobserved cameras
+are present, a stereo pair whose reference camera is a calibration input must
+exist; otherwise calibration fails explicitly. Fully observed rigs do not require
+a stereo pair.
+
+For the B–C–D–A chain with B as the default depth reference camera, calibrating B/C preserves factory B–D and B–A while keeping
+DCL's B/C poses. C–D is consequently recomputed; it is no longer constrained to
+its factory value. Housing–A is updated to represent the resulting poses.
+This behavior also applies through `AutoCalibration`.
+
+Factory calibration is required if any cameras in the handler are not calibration
+inputs. Missing factory data causes an explicit failure; current/user calibration
+is not used as a fallback. With no housing calibration, only relative camera poses
+can be represented. Intrinsics and design (`specTranslation`) values are retained.
+
+---
+
 ## 1) Real-time dynamic calibration (apply new calibration)
 
 **Script:** `calibration_dynamic.py`
@@ -47,7 +79,7 @@ This folder contains minimal, end-to-end examples that use **`dai.node.DynamicCa
 **Flow:**
 1. Create mono cameras → request **full-res NV12** (unrectified) → link to:
    - `DynamicCalibration.left/right`
-   - `StereoDepth.left/right` (for live disparity view)
+   - `StereoDepth.left/right` (for live depth view)
 2. Start the pipeline, give AE a moment to settle.
 3. **Start calibration** with:
    ```python
@@ -56,7 +88,7 @@ This folder contains minimal, end-to-end examples that use **`dai.node.DynamicCa
    )
    ```
 4. In the loop:
-   - Show `left`, `right`, and `disparity`.
+   - Show `left`, `right`, and `depth`.
    - Poll `coverageOutput` for progress (`meanCoverage`, `dataAcquired`).
    - Poll `calibrationOutput` for a result.
 5. When a result arrives:
@@ -103,6 +135,45 @@ Mean Sampson error current    = 0.38 px
 
 ---
 
+## 1c) Dynamic calibration with world constraints: a metric reference from markers in the scene
+
+**Script:** `calibration_dynamic_world_constraints.py` (constraints file: `world_constraints.json`)
+
+**What it does:**
+- Loads a JSON description of fiducial markers in the scene (ArUco / AprilTag or Luxonis Markers, `markerType` selects the kind): measured distances between marker centers,
+  from marker centers to camera sockets, and marker sizes (`setWorldConstraintsFromFile`, also available on `AutoCalibration`)
+- Detects the markers in every loaded image set; their centers are collected together with the image features
+- Runs the calibration: image features fix the relative pose except for the **vergence**, the turn about the
+  axis perpendicular to the baseline and the optical axis, which moves image points along the epipolar lines
+  and so sets the depth scale almost unseen; the marker distances fix that turn. Camera centers and the
+  baseline length are never changed.
+- Prints the relative rotation change reported by the node
+
+```json
+{
+    "markerType": "aruco",
+    "arucoDictionary": "DICT_4X4_50",
+    "markerDistances": [{"markers": [37, 43], "distance": 0.84}],
+    "socketDistances": [{"marker": 37, "socket": "CAM_A", "distance": 1.68}],
+    "markerSizes": [{"marker": 37, "size": 0.15}]
+}
+```
+
+Unknown or misspelled keys, malformed values, marker ids outside the dictionary and duplicate measurements raise an error. Names match regardless of case. Existing aliases (`dictionary`, dictionary names without `DICT_`, socket letters or numbers, numeric enums and `markerA` / `markerB`) remain accepted; conflicting aliases raise an error. When depthai is built with OpenCV support, the calibration checks reconstructed measurements against the final assembled camera poses and rejects measurements it cannot reconstruct; without OpenCV it only checks that the epipolar error does not grow. Any of the three lists may be left out. `markerSizes` needs no tape measure in the scene: the printed size of a
+marker tells each camera how far away the marker is. The size of an ArUco marker is the length of a side of its
+black square, the size of a Luxonis Marker is the outer diameter of its ring.
+
+The same description can be handed to the implicit `AutoCalibration` node that a plain pipeline creates at
+build time, without creating any node: `pipeline.setAutoCalibrationWorldConstraintsFromFile("world_constraints.json")`
+(also `setAutoCalibrationWorldConstraints(WorldConstraints)` / `...FromJson`), together with
+`pipeline.setAutoCalibrationMode(dai.Pipeline.AutoCalibrationMode.CONTINUOUS)` or the `DEPTHAI_AUTOCALIBRATION` variable.
+
+A socket that is not an image input (`CAM_A` above with a `CAM_B`/`CAM_C` pair) is used through its current
+calibration. A marker counts when it is visible in at least two of the calibrated cameras in the same frame set and is at
+least 25 px across in each image; a marker with a known size is measured in every camera that sees it.
+
+---
+
 ## 2) Calibration **quality check** (legacy)
 
 **Script:** `calibration_quality_dynamic.py`
@@ -110,7 +181,7 @@ Mean Sampson error current    = 0.38 px
 **Flow:**
 1. Same camera / StereoDepth / DynamicCalibration setup as above.
 2. In the loop:
-   - Show `left`, `right`, and `disparity`.
+   - Show `left`, `right`, and `depth`.
    - Ask for **coverage** on demand:
      ```python
      dynCalibInputControl.send(dai.DynamicCalibrationControl(dai.DynamicCalibrationControl.Commands.LoadImage()))
@@ -144,10 +215,10 @@ Use this only if you need a legacy reference while migrating old code.
 **Script:** `calibration_integration.py`
 
 **What it does:**  
-Runs one loop that periodically refreshes coverage, executes calibration, and applies a new calibration automatically when the returned metrics indicate drift — while showing `left`, `right`, and colorized `disparity` previews.
+Runs one loop that periodically refreshes coverage, executes calibration, and applies a new calibration automatically when the returned metrics indicate drift — while showing `left`, `right`, and colorized `depth` previews.
 
 **Flow:**
-1. Create mono cameras → request **full-res NV12** → link to `DynamicCalibration` and `StereoDepth` for live disparity. Read the device’s current calibration as baseline.
+1. Create mono cameras → request **full-res NV12** → link to `DynamicCalibration` and `StereoDepth` for live depth. Read the device’s current calibration as baseline.
 2. On a fixed interval (for example, every ~3 seconds), send:
    - `LoadImage()` to compute coverage on the current frames, and
    - `dai.DynamicCalibrationControl.calibrate(True)` (or equivalent) to compute a new candidate calibration and return metrics on `calibrationOutput`.
@@ -159,7 +230,7 @@ Runs one loop that periodically refreshes coverage, executes calibration, and ap
 5. Press **`q`** to exit.
 
 **Notes & defaults:**
-- Disparity preview is auto-scaled to the observed maximum; **zero disparity appears black** for clarity.
+- Depth preview uses the shared colorization helper with a 500–12000 mm range and logarithmic scaling.
 - The 0.05 px Sampson threshold is a simple heuristic — adjust per your tolerance.
 
 **Example console output:**
@@ -181,7 +252,7 @@ Mono CAM_B ──▶ [Camera] ── NV12 (full-res) ──▶ DynamicCalibratio
 
 Mono CAM_C ──▶ [Camera] ── NV12 (full-res) ──▶ DynamicCalibration.right
                   │
-                  └───────────▶ StereoDepth.right ──▶ disparity
+                  └───────────▶ StereoDepth.right ──▶ depth
 ```
 
 ---
@@ -206,6 +277,9 @@ python calibration_dynamic.py
 
 # Live calibration with CAM_A + CAM_B + CAM_C
 python calibration_dynamic_3_sensors.py
+
+# Live calibration with a metric reference from markers in the scene
+python calibration_dynamic_world_constraints.py --constraints world_constraints.json
 
 # Legacy quality evaluation flow
 python calibration_quality_dynamic.py
@@ -262,7 +336,7 @@ If you previously read fields from `CalibrationQuality.qualityData`, read the sa
 - **No quality data returned**  
   Ensure the pattern is visible, not motion-blurred, and covers diverse regions of the image. Increase lighting, adjust exposure, or hold the rig steady.
 
-- **Disparity looks worse after apply**  
+- **Depth preview looks worse after apply**
   Re-run to collect more diverse views (tilt/translate the target).
 
 - **Typos in prints**  

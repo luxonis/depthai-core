@@ -34,27 +34,6 @@ _ALGORITHM_CHOICES = {
 }
 
 
-def colorizeDepth(frameDepth: np.ndarray) -> np.ndarray:
-    """Log-scaled depth colorization with adaptive 3rd..95th percentile clipping (zero = invalid)."""
-    invalidMask = frameDepth == 0
-    try:
-        minDepth = np.percentile(frameDepth[frameDepth != 0], 3)
-        maxDepth = np.percentile(frameDepth[frameDepth != 0], 95)
-        logDepth = np.log(frameDepth, where=frameDepth != 0)
-        logMinDepth = np.log(minDepth)
-        logMaxDepth = np.log(maxDepth)
-        np.nan_to_num(logDepth, copy=False, nan=logMinDepth)
-        logDepth = np.clip(logDepth, logMinDepth, logMaxDepth)
-
-        depthFrameColor = np.interp(logDepth, (logMinDepth, logMaxDepth), (0, 255))
-        depthFrameColor = np.nan_to_num(depthFrameColor).astype(np.uint8)
-        depthFrameColor = cv2.applyColorMap(depthFrameColor, cv2.COLORMAP_JET)
-        depthFrameColor[invalidMask] = 0
-    except IndexError:
-        depthFrameColor = np.zeros((frameDepth.shape[0], frameDepth.shape[1], 3), dtype=np.uint8)
-    return depthFrameColor
-
-
 def colorizeConfidence(frame: np.ndarray) -> np.ndarray:
     if frame.dtype == np.uint16:
         vmax = int(np.max(frame))
@@ -125,6 +104,7 @@ def buildParser() -> argparse.ArgumentParser:
         epilog="""\
 Examples:
   %(prog)s
+  %(prog)s --algorithm stereo --rectified
   %(prog)s --fps 30
   %(prog)s --width 640 --height 480
   %(prog)s --algorithm neural --config NEURAL_DEPTH_LARGE --fps 8
@@ -132,6 +112,11 @@ Examples:
   %(prog)s --user-cameras --width 1280 --height 800 --fps 30
   %(prog)s --ip 192.168.1.10
 """,
+    )
+    parser.add_argument(
+        "--rectified",
+        action="store_true",
+        help="Show the active backend's rectified pair when available (unavailable for ToF).",
     )
     parser.add_argument(
         "--ip",
@@ -191,6 +176,20 @@ def main() -> int:
     depthQueue = depthNode.depth.createOutputQueue()
     confidenceQueue = depthNode.confidence.createOutputQueue()
 
+    rectifiedQueues = None
+    if args.rectified:
+        # Resolves AUTO but never switches a ToF selection to stereo.
+        if depthNode.hasRectifiedOutputs():
+            rectifiedQueues = (
+                depthNode.rectifiedLeft.createOutputQueue(maxSize=2, blocking=False),
+                depthNode.rectifiedRight.createOutputQueue(maxSize=2, blocking=False),
+            )
+        else:
+            print(
+                "Rectified stereo images unavailable for:",
+                depthNode.getResolvedAlgorithm(),
+            )
+
     pipeline.build()
 
     print("Resolved algorithm:", depthNode.getResolvedAlgorithm())
@@ -201,11 +200,19 @@ def main() -> int:
         while pipeline.isRunning():
             depthFrame = depthQueue.get()
             assert isinstance(depthFrame, dai.ImgFrame)
-            cv2.imshow("depth", colorizeDepth(depthFrame.getFrame()))
+            cv2.imshow("depth", dai.utility.colorizeDepthFrame(depthFrame).getCvFrame())
 
             confidenceFrame = confidenceQueue.get()
             assert isinstance(confidenceFrame, dai.ImgFrame)
             cv2.imshow("confidence", colorizeConfidence(confidenceFrame.getFrame()))
+
+            if rectifiedQueues is not None:
+                for name, queue in zip(
+                    ("Rectified left", "Rectified right"), rectifiedQueues
+                ):
+                    frame = queue.tryGet()
+                    if frame is not None:
+                        cv2.imshow(name, frame.getCvFrame())
 
             if cv2.waitKey(1) == ord("q"):
                 pipeline.stop()

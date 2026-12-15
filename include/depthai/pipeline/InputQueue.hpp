@@ -16,22 +16,24 @@ class InputQueue {
      */
     void send(const std::shared_ptr<ADatatype>& msg);
 
-   private:
     /**
-     * @brief Construct a new Input Queue object. The constructor is private as we only want to expose the relevant methods - only send for now
+     * @brief Try to send a message to the connected input, without waiting for space in the queue
      *
-     * @param maxSize: Maximum size of the input queue
-     * @param blocking: Whether the input queue should block when full
+     * @param msg: Message to send
+     * @returns True if the message was queued, false if the queue was full
      */
+    bool trySend(const std::shared_ptr<ADatatype>& msg);
+
+   private:
     explicit InputQueue(unsigned int maxSize = 16, bool blocking = false);
 
     class InputQueueNode : public node::ThreadedHostNode {
        public:
-        /** Constructor*/
         InputQueueNode(unsigned int maxSize, bool blocking);
 
-        /** Send message from host*/
         void send(const std::shared_ptr<ADatatype>& msg);
+
+        bool trySend(const std::shared_ptr<ADatatype>& msg);
 
         void run() override;
         const char* getName() const override;
@@ -43,7 +45,6 @@ class InputQueue {
         Node::Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
     };
 
-    // Helper access functions
     inline Node::Output& getNodeOutput() {
         return inputQueueNode->output;
     }
@@ -51,7 +52,6 @@ class InputQueue {
         return inputQueueNode;
     }
 
-    /** Pointer to InputQueueNode that does the actual communication between host and device */
     std::shared_ptr<InputQueueNode> inputQueueNode;
 };
 }  // namespace dai

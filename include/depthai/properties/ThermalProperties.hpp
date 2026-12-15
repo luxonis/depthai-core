@@ -27,13 +27,15 @@ struct ThermalProperties : PropertiesSerializable<Properties, ThermalProperties>
     CameraBoardSocket boardSocket = CameraBoardSocket::AUTO;
 
     /**
-     * Camera sensor FPS
+     * Camera sensor FPS. RVC2 only: the Seek Eagle on RVC4 runs at its own frame rate.
      */
     float fps = 25.0;
 
     ~ThermalProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(ThermalProperties, initialConfig, numFramesPool, boardSocket, fps);
+DEPTHAI_SERIALIZE_EXT_DECL(ThermalProperties, initialConfig, numFramesPool, boardSocket, fps);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::ThermalProperties>;

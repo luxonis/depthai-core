@@ -57,6 +57,8 @@ function(add_default_flags target)
         if(WIN32)
             get_target_property(_EXPORT ${target} WINDOWS_EXPORT_ALL_SYMBOLS)
             if(_EXPORT)
+                # CMake 4.1+ drops VS's /Zc:inline default; retain it to limit DLL exports.
+                target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Zc:inline>)
                 if(CMAKE_BUILD_TYPE)
                     string(TOUPPER "_${CMAKE_BUILD_TYPE}" _BUILD_TYPE)
                 else()
@@ -128,6 +130,19 @@ elseif("${CMAKE_CXX_COMPILER_ID}" MATCHES "^(AppleClang|Clang|GNU)$")
         set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "-std=gnu++23")
     endif()
 endif()
+
+# Remove the unused code and data sections when the target is linked
+function(gc_unused_sections target)
+    if(WIN32)
+        # MSVC uses /OPT:REF in Release builds by default
+    elseif(APPLE)
+        # ld64 equivalent is -dead_strip (not tested yet)
+    elseif(UNIX)
+        target_link_options(${target} PRIVATE "-Wl,--gc-sections")
+    else()
+        message(FATAL_ERROR "Unexpected host, stopping build")
+    endif()
+endfunction()
 
 # Don't include symbols for the linked libraries
 function(exclude_archive_libs_symbols target)

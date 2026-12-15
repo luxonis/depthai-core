@@ -35,7 +35,11 @@ void SegmentationParser::buildInternal() {
         auto platform = device->getPlatform();
         if(platform == Platform::RVC2) {
             setRunOnHost(true);
-            std::cout << "SegmentationParser: For RVC2 platform, running on host." << std::endl;
+            auto& logger = ThreadedNode::pimpl->logger;
+            if(logger)
+                logger->info("For RVC2 platform, running on host.");
+            else
+                std::cout << "SegmentationParser: For RVC2 platform, running on host." << std::endl;
         }
     }
 }
@@ -45,7 +49,6 @@ SegmentationParser::Properties& SegmentationParser::getProperties() {
 }
 
 NNArchive SegmentationParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set.");
         modelDesc.platform = getDevice()->getPlatformAsString();
@@ -85,12 +88,6 @@ void SegmentationParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head)
 
 std::shared_ptr<SegmentationParser> SegmentationParser::build(Node::Output& nnInput, const Model& model) {
     auto nnArchive = decodeModel(model);
-    setConfig(nnArchive.getVersionedConfig());
-    nnInput.link(input);
-    return std::static_pointer_cast<SegmentationParser>(shared_from_this());
-}
-
-std::shared_ptr<SegmentationParser> SegmentationParser::build(Node::Output& nnInput, const NNArchive& nnArchive) {
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<SegmentationParser>(shared_from_this());
@@ -139,8 +136,8 @@ void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {
         properties.classesInOneLayer = head.metadata.extraParams.at("classes_in_one_layer").get<bool>();
     }
 
-    if(head.metadata.extraParams.contains("background_class")) {
-        properties.backgroundClass = head.metadata.extraParams.at("background_class").get<bool>();
+    if(head.metadata.backgroundClass.has_value()) {
+        properties.backgroundClass = *head.metadata.backgroundClass;
     }
 
     if(head.metadata.classes) {
@@ -218,10 +215,8 @@ void SegmentationParser::validateTensor(std::optional<TensorInfo>& info) {
 
 void SegmentationParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
-    using std::chrono::duration_cast;
-    using std::chrono::microseconds;
     using std::chrono::steady_clock;
-    logger->debug("Start SegmentationParser");
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
     const bool inputConfigSync = inputConfig.getWaitForMessage();
     const bool classesInSingleLayer = properties.classesInOneLayer;
@@ -262,13 +257,11 @@ void SegmentationParser::run() {
 
         auto outMask = std::make_shared<dai::SegmentationMask>();
         if(!classesInSingleLayer) {
-            // Handle single-channel foreground score outputs, with no threshold configuration.
             if(tensorInfo->getChannels() == 1 && !properties.backgroundClass && inConfig->getConfidenceThreshold() == -1.0f) {
                 inConfig->setConfidenceThreshold(0.0f);
             }
             utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, *inConfig, properties.backgroundClass, logger);
-        } else {
-            // assume data is stored as INT in shape N x H x W  with N = 1
+        } else {  // Data is INT in shape N x H x W with N = 1
             DAI_CHECK_V(tensorInfo->dataType == dai::TensorInfo::DataType::INT, "When classes_in_one_layer is true, only INT data type is supported.");
             utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, *inConfig, logger);
         }
@@ -289,11 +282,7 @@ void SegmentationParser::run() {
         }
 
         auto tAbsoluteEnd = steady_clock::now();
-        logger->trace("Seg parser {}ms, processing {}ms, getting_frames {}ms, sending_frames {}ms",
-                      duration_cast<microseconds>(tAbsoluteEnd - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tBeforeSend - tAfterMessageBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAfterMessageBeginning - tAbsoluteBeginning).count() / 1000,
-                      duration_cast<microseconds>(tAbsoluteEnd - tBeforeSend).count() / 1000);
+        this->logTiming(logger, tAbsoluteBeginning, tAfterMessageBeginning, tBeforeSend, tAbsoluteEnd);
     }
 }
 

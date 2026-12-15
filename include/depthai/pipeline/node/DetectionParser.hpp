@@ -1,17 +1,17 @@
 #pragma once
 
 #include <depthai/modelzoo/Zoo.hpp>
-#include <depthai/pipeline/DeviceNode.hpp>
-
-// standard
 #include <depthai/nn_archive/NNArchive.hpp>
 #include <depthai/nn_archive/NNArchiveVersionedConfig.hpp>
 #include <depthai/openvino/OpenVINO.hpp>
+#include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/DetectionParserProperties.hpp>
+#include <functional>
 #include <optional>
 #include <string>
 
 #include "depthai/common/YoloDecodingFamily.hpp"
+#include "depthai/pipeline/datatype/DetectionParserConfig.hpp"
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 
@@ -28,6 +28,17 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     using DeviceNodeCRTP::DeviceNodeCRTP;
 
     ~DetectionParser() override;
+
+    /** Initial runtime thresholds. Send a config to inputConfig to change them after startup. */
+    std::shared_ptr<DetectionParserConfig> initialConfig = [this] {
+        auto config = std::make_shared<DetectionParserConfig>();
+        config->confidenceThreshold = properties.parser.confidenceThreshold;
+        config->iouThreshold = properties.parser.iouThreshold;
+        return config;
+    }();
+
+    /** Runtime threshold configuration. Non-blocking queue of size 4; does not wait by default. */
+    Input inputConfig{*this, {"inputConfig", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::DetectionParserConfig, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
     /**
      * @brief Build DetectionParser node. Connect output to this node's input. Also call setNNArchive() with provided NNArchive.
@@ -50,7 +61,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     Input input{*this, {"in", DEFAULT_GROUP, true, 5, {{{DatatypeEnum::NNData, true}}}, true}};
 
     /**
-     * Outputs image frame with detected edges
+     * Outputs the parsed detections as ImgDetections
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::ImgDetections, false}}}}};
 
@@ -139,6 +150,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     /**
      * Specifies confidence threshold at which to filter the rest of the detections.
      * @param thresh Detection confidence must be greater than specified threshold to be added to the list
+     * @note Sets startup configuration. Send DetectionParserConfig to inputConfig for runtime updates.
      */
     void setConfidenceThreshold(float thresh);
 
@@ -169,7 +181,7 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     /**
      * Set anchors for anchor-based yolo models
      * @param anchors Flattened vector of anchors
-     * @warning This method is deprecated, use setAnchorsV2 instead.
+     * @warning This method is deprecated. Use the setAnchors() overload that takes anchors per layer instead.
      */
     void setAnchors(const std::vector<float>& anchors);
 
@@ -188,13 +200,14 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     /**
      * Set IOU threshold for non-maxima suppression
      * @param thresh IOU threshold
+     * @note Sets startup configuration. Send DetectionParserConfig to inputConfig for runtime updates.
      */
     void setIouThreshold(float thresh);
 
     /**
      * Set subtype for the parser.
      * @param subtype Subtype string, currently supported subtypes are:
-     * yolov6r1, yolov6r2 yolov8n, yolov6, yolov8, yolov10, yolov11, yolov3, yolov3-tiny, yolov5, yolov7, yolo-p, yolov5-u
+     * yolov6r1, yolov6r2, yolov8n, yolov6, yolov8, yolov10, yolov11, yolov12, yolov3, yolov3-tiny, yolov5, yolov7, yolo-p, yolov5-u, yolo26
      */
     void setSubtype(const std::string& subtype);
 
@@ -298,12 +311,28 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
 
     void run() override;
 
+    /** Get serialized startup properties, including initialConfig thresholds. */
+    Properties& getProperties() override;
+
     /**
      * @brief Decode Mobilenet-SSD detections from NNData
      */
     void decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& outDetections, float confidenceThr);
 
    private:
+    friend class DetectionNetwork;         // Uses setNNArchiveAndNetwork()
+    friend class SpatialDetectionNetwork;  // Uses setNNArchiveAndNetwork()
+
+    struct ArchiveSettings {
+        DetectionParserProperties properties;
+        float confidenceThreshold = 0.0f;
+        float iouThreshold = 0.0f;
+        std::optional<NNArchiveVersionedConfig> archiveConfig;
+    };
+    ArchiveSettings getArchiveSettings() const;
+    void restoreArchiveSettings(ArchiveSettings settings);
+    void setNNArchiveAndNetwork(const NNArchive& nnArchive, const std::function<void()>& setNetwork);  // If either step throws, the parser keeps its settings
+
     bool runOnHostVar = false;
     bool explicitRunOnHostSet = false;
     void setNNArchiveBlob(const NNArchive& nnArchive);
@@ -315,9 +344,8 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     bool decodeSegmentationResolver(const std::vector<std::string>& outputs);
     void configureYOLONetworkParser(DetectionParserOptions& parser, const nn_archive::v1::Head& metadata);
     void checkKptExtraParams(DetectionParserOptions& parser, const nlohmann::json& extraParams);
-    // host runnable requirements
     void buildStage1() override;
-    void decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections);
+    void decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections, DetectionParserProperties& runtimeProperties);
     std::vector<dai::TensorInfo> inTensorInfo;
     uint32_t imgWidth;
     uint32_t imgHeight;

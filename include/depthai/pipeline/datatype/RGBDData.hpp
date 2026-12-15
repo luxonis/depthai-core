@@ -6,6 +6,7 @@
 #include "depthai/common/ADatatypeSharedPtrSerialization.hpp"
 #include "depthai/common/optional.hpp"
 #include "depthai/common/variant.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -29,12 +30,10 @@ class RGBDData : public Buffer, public ProtoSerializable {
 
     ~RGBDData() override;
 
-    // Setters
     void setRGBFrame(const FrameVariant& frame);
     void setDepthFrame(const FrameVariant& frame);
 
-    // Getters: return std::nullopt if no frame is set, otherwise a valid FrameVariant is returned (it's not a nullptr)
-    std::optional<FrameVariant> getRGBFrame() const;
+    std::optional<FrameVariant> getRGBFrame() const;  // std::nullopt if no frame is set, else a non-null FrameVariant
     std::optional<FrameVariant> getDepthFrame() const;
 
    private:
@@ -56,6 +55,11 @@ class RGBDData : public Buffer, public ProtoSerializable {
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
 
     /**
+     * @brief Set from a deserialized protobuf message of this object
+     */
+    void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
+
+    /**
      * Serialize schema to proto buffer
      *
      * @returns serialized schema
@@ -63,7 +67,7 @@ class RGBDData : public Buffer, public ProtoSerializable {
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    DEPTHAI_SERIALIZE(RGBDData, colorFrame, depthFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum);
+    DEPTHAI_SERIALIZE_DECL(RGBDData, colorFrame, depthFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum);
 };
 
 }  // namespace dai

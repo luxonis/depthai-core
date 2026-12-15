@@ -3,12 +3,21 @@
 #include "depthai/common/CameraModel.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
+#include "depthai/utility/Serialization.hpp"
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+    #include "depthai/schemas/ImgFrame.pb.h"
+    #include "utility/ProtoSerialize.hpp"
+#endif
 #define CATCH_CONFIG_MAIN
 
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <iostream>
+#include <limits>
+#include <numeric>
 #include <thread>
 
 #include "depthai/depthai.hpp"
@@ -40,6 +49,39 @@ inline std::array<float, 2> matvecmul(std::array<std::array<float, 3>, 3> M, std
     auto y = M[1][0] * vec[0] + M[1][1] * vec[1] + M[1][2];
     auto z = M[2][0] * vec[0] + M[2][1] * vec[1] + M[2][2];
     return {x / z, y / z};
+}
+
+TEST_CASE("ImgTransformation equality detects every alignment-relevant change") {
+    constexpr size_t width = 640;
+    constexpr size_t height = 480;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{400.0f, 0.0f, width / 2.0f}, {0.0f, 400.0f, height / 2.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identityRotation = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics extrinsics(identityRotation, {1.0f, 2.0f, 3.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation base(width, height, intrinsics, dai::CameraModel::Perspective, {0.1f}, extrinsics);
+
+    REQUIRE(base.isEqualTransformation(base));
+
+    auto requireDifferent = [&](auto mutate) {
+        auto changed = base;
+        mutate(changed);
+        REQUIRE_FALSE(base.isEqualTransformation(changed));
+    };
+
+    requireDifferent([width, height](auto& transformation) { transformation.addRotation(1.0f, {width / 2.0f, height / 2.0f}); });
+    requireDifferent([](auto& transformation) {
+        auto changedIntrinsics = transformation.getSourceIntrinsicMatrix();
+        changedIntrinsics[0][0] += 1.0f;
+        transformation.setIntrinsicMatrix(changedIntrinsics);
+    });
+    requireDifferent([](auto& transformation) { transformation.setDistortionModel(dai::CameraModel::Fisheye); });
+    requireDifferent([](auto& transformation) { transformation.setDistortionCoefficients({0.2f}); });
+    requireDifferent([](auto& transformation) {
+        auto changedExtrinsics = transformation.getExtrinsics();
+        changedExtrinsics.setTranslationVector({2.0f, 2.0f, 3.0f}, dai::LengthUnit::MILLIMETER);
+        transformation.setExtrinsics(changedExtrinsics);
+    });
+    requireDifferent([width, height](auto& transformation) { transformation.setSize(width - 1, height); });
+    requireDifferent([width, height](auto& transformation) { transformation.setSourceSize(width - 1, height); });
 }
 
 int testPadding() {
@@ -229,6 +271,81 @@ TEST_CASE("identityTransformation") {
     REQUIRE_THAT(back.y, Catch::Matchers::WithinAbs(r.y, 1e-6));
     REQUIRE_THAT(back.width, Catch::Matchers::WithinAbs(r.width, 1e-6));
     REQUIRE_THAT(back.height, Catch::Matchers::WithinAbs(r.height, 1e-6));
+}
+
+TEST_CASE("ImgTransformation target coordinate system metadata") {
+    auto makeTransformation = [](const std::string& toDeviceId, dai::CameraBoardSocket toCameraSocket) {
+        dai::ImgTransformation transformation(640, 480);
+        auto extrinsics = transformation.getExtrinsics();
+        extrinsics.toDeviceId = toDeviceId;
+        extrinsics.toCameraSocket = toCameraSocket;
+        transformation.setExtrinsics(extrinsics);
+        return transformation;
+    };
+
+    auto source = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_A);
+    REQUIRE(source.getExtrinsics().toDeviceId == "mxid-a");
+
+    auto sameTarget = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_A);
+    REQUIRE(source.getExtrinsics().hasCompatibleCoordinateSystem(sameTarget.getExtrinsics()));
+    REQUIRE(source.isEqualTransformation(sameTarget));
+    REQUIRE(source.isAlignedTo(sameTarget));
+
+    auto otherDevice = makeTransformation("mxid-b", dai::CameraBoardSocket::CAM_A);
+    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(otherDevice.getExtrinsics()));
+    REQUIRE_FALSE(source.isEqualTransformation(otherDevice));
+    REQUIRE_FALSE(source.isAlignedTo(otherDevice));
+    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(otherDevice));
+
+    auto otherSocket = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_B);
+    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(otherSocket.getExtrinsics()));
+    REQUIRE_FALSE(source.isAlignedTo(otherSocket));
+    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(otherSocket));
+
+    auto unknownDevice = makeTransformation("", dai::CameraBoardSocket::CAM_A);
+    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(unknownDevice.getExtrinsics()));
+    REQUIRE_FALSE(source.isAlignedTo(unknownDevice));
+    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(unknownDevice));
+
+    auto otherUnknownDevice = makeTransformation("", dai::CameraBoardSocket::CAM_A);
+    REQUIRE(unknownDevice.getExtrinsics().hasCompatibleCoordinateSystem(otherUnknownDevice.getExtrinsics()));
+    REQUIRE(unknownDevice.isAlignedTo(otherUnknownDevice));
+
+    auto unknownSocket = makeTransformation("mxid-a", dai::CameraBoardSocket::AUTO);
+    REQUIRE(source.getExtrinsics().hasCompatibleCoordinateSystem(unknownSocket.getExtrinsics()));
+
+    dai::Point2f point{10.0f, 20.0f};
+    REQUIRE_THROWS(source.remapPointTo(otherDevice, point));
+    REQUIRE_THROWS(source.remapPointTo(otherSocket, point));
+
+    dai::ImgTransformation replayTransformation(640, 480);
+    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(replayTransformation.getExtrinsics()));
+    REQUIRE_FALSE(source.isEqualTransformation(replayTransformation));
+    REQUIRE_FALSE(source.isAlignedTo(replayTransformation));
+
+    const auto remappedReplayPoint = replayTransformation.remapPointTo(source, point);
+    REQUIRE_THAT(remappedReplayPoint.x, Catch::Matchers::WithinAbs(point.x, 1e-6));
+    REQUIRE_THAT(remappedReplayPoint.y, Catch::Matchers::WithinAbs(point.y, 1e-6));
+
+    const auto serialized = dai::utility::serialize(source);
+    dai::ImgTransformation deserialized;
+    dai::utility::deserialize(serialized, deserialized);
+    REQUIRE(deserialized.getExtrinsics().toDeviceId == "mxid-a");
+    REQUIRE(deserialized.isEqualTransformation(source));
+
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+    dai::ImgFrame frame;
+    frame.transformation = source;
+    const auto serializedProto = frame.serializeProto();
+    dai::proto::img_frame::ImgFrame protoFrame;
+    REQUIRE(protoFrame.ParseFromArray(serializedProto.data(), static_cast<int>(serializedProto.size())));
+
+    dai::ImgFrame deserializedProtoFrame;
+    dai::utility::setProtoMessage(deserializedProtoFrame, &protoFrame, false);
+    const auto& deserializedProtoTransformation = deserializedProtoFrame.transformation;
+    REQUIRE(deserializedProtoTransformation.getExtrinsics().toDeviceId == "mxid-a");
+    REQUIRE(deserializedProtoTransformation.isEqualTransformation(source));
+#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -523,4 +640,247 @@ TEST_CASE("Get outer rect opencv comparison") {
     }
 }
 
+TEST_CASE("ImageManip four point transform validates points") {
+    const std::array<dai::Point2f, 4> points = {dai::Point2f{0.0F, 0.0F}, dai::Point2f{1.0F, 0.0F}, dai::Point2f{1.0F, 1.0F}, dai::Point2f{0.0F, 1.0F}};
+
+    dai::ImageManipConfig config;
+    REQUIRE_NOTHROW(config.addTransformFourPoints(points, points, true));
+
+    auto nonFinite = points;
+    nonFinite[1].x = std::numeric_limits<float>::infinity();
+    REQUIRE_THROWS_AS(config.addTransformFourPoints(nonFinite, points, false), std::invalid_argument);
+
+    auto collinearSource = points;
+    collinearSource[1] = {0.5F, 0.5F};
+    collinearSource[2] = {1.0F, 1.0F};
+    REQUIRE_THROWS_AS(config.addTransformFourPoints(collinearSource, points, true), std::invalid_argument);
+
+    auto nearlyCollinearSource = points;
+    nearlyCollinearSource[1] = {0.5F, 0.5F + std::numeric_limits<float>::epsilon() / 4.0F};
+    nearlyCollinearSource[2] = {1.0F, 1.0F};
+    REQUIRE_THROWS_AS(config.addTransformFourPoints(nearlyCollinearSource, points, true), std::invalid_argument);
+
+    auto collinearDestination = points;
+    collinearDestination[1] = {0.5F, 0.5F};
+    collinearDestination[2] = {1.0F, 1.0F};
+    REQUIRE_THROWS_AS(config.addTransformFourPoints(points, collinearDestination, true), std::invalid_argument);
+}
+
+TEST_CASE("ImageManip CropRotated maps the requested rectangle to the output") {
+    constexpr float inputWidth = 1000.0f;
+    constexpr float inputHeight = 800.0f;
+    const dai::RotatedRect crop{{400.0f, 300.0f}, {240.0f, 120.0f}, 30.0f};
+
+    dai::ImageManipConfig config;
+    config.addCropRotatedRect(crop);
+
+    REQUIRE(config.base.getOperations().size() == 2);
+    REQUIRE(std::holds_alternative<dai::CropRotated>(config.base.getOperations()[1].op));
+
+    dai::ImageManipConfig configCopy;
+    dai::utility::deserialize(dai::utility::serialize(config), configCopy);
+    REQUIRE(configCopy.base.getOperations().size() == 2);
+    const auto& serializedCrop = std::get<dai::CropRotated>(configCopy.base.getOperations()[1].op);
+    REQUIRE(serializedCrop.width == crop.size.width);
+    REQUIRE(serializedCrop.height == crop.size.height);
+    REQUIRE(serializedCrop.angle == crop.angle);
+    REQUIRE_FALSE(serializedCrop.normalized);
+
+    auto [matrix, imageCorners, srcCorners] = dai::impl::getTransform(config.base.getOperations(), inputWidth, inputHeight, 0, 0);
+    const auto cropCorners = crop.getPoints();
+    const std::array<std::array<float, 2>, 4> expected = {
+        {{0.0f, 0.0f}, {crop.size.width, 0.0f}, {crop.size.width, crop.size.height}, {0.0f, crop.size.height}}};
+
+    for(size_t i = 0; i < cropCorners.size(); ++i) {
+        const auto transformed = dai::impl::matvecmul(matrix, {cropCorners[i].x, cropCorners[i].y});
+        REQUIRE_THAT(transformed[0], Catch::Matchers::WithinAbs(expected[i][0], 1e-3f));
+        REQUIRE_THAT(transformed[1], Catch::Matchers::WithinAbs(expected[i][1], 1e-3f));
+    }
+    REQUIRE(imageCorners == expected);
+    REQUIRE(srcCorners.size() == 1);
+}
+
+TEST_CASE("A crop that covers only padding leaves no valid pixel", "[ImgTransformation]") {
+    // A 200 pixel wide sensor scaled to 100 pixels and padded by 40 pixels on the right.
+    // A crop of the padding at x = 110..130 of that frame is x = 220..260 on the sensor, outside of it.
+    dai::ImgTransformation transformation(200, 100);
+    transformation.addScale(0.5f, 0.5f);
+    transformation.addPadding(0, 0, 0, 40);
+    REQUIRE(transformation.getSize() == std::pair<size_t, size_t>(140, 50));
+    transformation.addSrcCrops({dai::RotatedRect(dai::Point2f(240.0f, 50.0f), dai::Size2f(40.0f, 100.0f), 0.0f)});
+
+    CHECK_FALSE(transformation.getSrcMaskPt(0, 0));     // the empty crop has no size, also at the origin
+    CHECK_FALSE(transformation.getSrcMaskPt(100, 50));  // inside the sensor
+    CHECK_FALSE(transformation.getSrcMaskPt(240, 50));  // inside the padding crop
+    CHECK_FALSE(transformation.getDstMaskPt(0, 0));
+    CHECK_FALSE(transformation.getDstMaskPt(70, 25));  // output centre
+}
+
+TEST_CASE("ImageManip source crops map to sensor pixels", "[ImageManip][ImgTransformation]") {
+    // A 400x300 frame of an 800x600 sensor, cropped at (100, 50) with size 200x100, which is (200, 100) with size 400x200 on the sensor
+    dai::ImgFrame frame;
+    frame.setWidth(400);
+    frame.setHeight(300);
+    frame.setType(dai::ImgFrame::Type::GRAY8);
+    dai::ImageManipConfig config;
+    config.addCrop(100, 50, 200, 100);
+    dai::impl::ImageManipOperations<dai::impl::_ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
+    manip.build(config.base, config.outputFrameType, dai::impl::getSrcFrameSpecs(frame.fb), frame.getType());
+    dai::ImgTransformation input(800, 600);
+    input.addScale(0.5f, 0.5f);
+
+    const auto crops = manip.getSrcCrops(input);
+    REQUIRE_FALSE(crops.empty());
+    for(const auto& crop : crops) {
+        CHECK(crop.center.x == Catch::Approx(400.0f));
+        CHECK(crop.center.y == Catch::Approx(200.0f));
+        CHECK(crop.size.width == Catch::Approx(400.0f));
+        CHECK(crop.size.height == Catch::Approx(200.0f));
+    }
+}
+
+namespace {
+
+using GeometryMatrix = std::array<std::array<float, 3>, 3>;
+
+struct CalibrationReferenceCase {
+    const char* name;
+    unsigned int width;
+    unsigned int height;
+    GeometryMatrix intrinsics;
+    int cropX;
+    int cropY;
+    int cropWidth;
+    int cropHeight;
+    float scaleX;
+    float scaleY;
+};
+
+// One physical 640x480 sensor, represented by five calibration image grids.
+// The cropped reference starts off-center at (40,24); binning may differ per axis.
+const std::array<CalibrationReferenceCase, 5> CALIBRATION_REFERENCES = {{
+    {"full", 640, 480, {{{800, 0, 347}, {0, 900, 219}, {0, 0, 1}}}, 96, 80, 320, 240, 0.5f, 0.25f},
+    {"cropped", 512, 384, {{{800, 0, 307}, {0, 900, 195}, {0, 0, 1}}}, 56, 56, 320, 240, 0.5f, 0.25f},
+    {"binned", 320, 240, {{{400, 0, 173.5f}, {0, 450, 109.5f}, {0, 0, 1}}}, 48, 40, 160, 120, 1.0f, 0.5f},
+    {"cropped and binned", 256, 192, {{{400, 0, 153.5f}, {0, 450, 97.5f}, {0, 0, 1}}}, 28, 28, 160, 120, 1.0f, 0.5f},
+    {"2x4 binning", 320, 120, {{{400, 0, 173.5f}, {0, 225, 54.75f}, {0, 0, 1}}}, 48, 20, 160, 60, 1.0f, 1.0f},
+}};
+
+const GeometryMatrix OUTPUT_INTRINSICS = {{{400, 0, 125.5f}, {0, 225, 34.75f}, {0, 0, 1}}};
+
+dai::ImgTransformation makeCalibrationReference(const CalibrationReferenceCase& reference, dai::CameraModel model) {
+    dai::Extrinsics pose({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {1, 2, 3}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::CENTIMETER);
+    pose.toDeviceId = "geometry-reference";
+    return dai::ImgTransformation(reference.width, reference.height, reference.intrinsics, model, {0.1f, 0, 0, 0, 0, 0, 0, 0}, pose);
+}
+
+void checkOutputIntrinsics(const dai::ImgTransformation& transformation) {
+    REQUIRE(transformation.getSize() == std::make_pair(size_t{160}, size_t{60}));
+    const auto actual = transformation.getIntrinsicMatrix();
+    for(size_t row = 0; row < 3; ++row) {
+        for(size_t column = 0; column < 3; ++column) {
+            CHECK(actual[row][column] == Catch::Approx(OUTPUT_INTRINSICS[row][column]).margin(1e-4f));
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("Calibrated crops and binning preserve physical ray projections", "[calibration-geometry]") {
+    const auto index = GENERATE(0, 1, 2, 3, 4);
+    const auto& reference = CALIBRATION_REFERENCES[index];
+    CAPTURE(reference.name);
+    const auto source = makeCalibrationReference(reference, dai::CameraModel::Perspective);
+    const auto fullSensor = makeCalibrationReference(CALIBRATION_REFERENCES.front(), dai::CameraModel::Perspective);
+    auto output = source;
+    output.addCrop(reference.cropX, reference.cropY, reference.cropWidth, reference.cropHeight);
+    // A pure pixel crop translates the principal point and preserves focal lengths.
+    CHECK(output.getIntrinsicMatrix()[0][0] == reference.intrinsics[0][0]);
+    CHECK(output.getIntrinsicMatrix()[1][1] == reference.intrinsics[1][1]);
+    output.addScale(reference.scaleX, reference.scaleY);
+    CHECK(output.getDistortionModel() == source.getDistortionModel());
+    CHECK(output.getDistortionCoefficients() == source.getDistortionCoefficients());
+    CHECK(output.getExtrinsics().isEqualExtrinsics(source.getExtrinsics()));
+    checkOutputIntrinsics(output);
+
+    // Independently calculated projections: k1=0.1, followed by the physical
+    // sensor crop (96,80,320,240) and a nonuniform resize to 160x60.
+    const std::array<dai::Point3f, 4> points = {{{-200, -100, 1000}, {-100, -50, 500}, {0, 0, 1000}, {50, -25, 1000}}};
+    const std::array<dai::Point2f, 4> expected = {{{45.1f, 12.1375f}, {45.1f, 12.1375f}, {125.5f, 34.75f}, {145.50625f, 29.123242f}}};
+    for(size_t i = 0; i < points.size(); ++i) {
+        const auto projected = output.project3DPoint(points[i]);
+        CHECK(projected.x == Catch::Approx(expected[i].x).margin(1e-3f));
+        CHECK(projected.y == Catch::Approx(expected[i].y).margin(1e-3f));
+        // Cross-reference remapping must also work when the source calibration
+        // grid differs from the full-sensor frame's grid.
+        const auto sensorPixel = fullSensor.project3DPoint(points[i]);
+        const auto remapped = fullSensor.remapPointTo(output, sensorPixel);
+        CHECK(remapped.x == Catch::Approx(expected[i].x).margin(1e-3f));
+        CHECK(remapped.y == Catch::Approx(expected[i].y).margin(1e-3f));
+    }
+}
+
+TEST_CASE("Frame transport preserves calibration after crop and binning", "[calibration-geometry]") {
+    const auto index = GENERATE(0, 1, 2, 3, 4);
+    const auto model = GENERATE(dai::CameraModel::Perspective, dai::CameraModel::Fisheye);
+    const auto& reference = CALIBRATION_REFERENCES[index];
+    CAPTURE(reference.name, model);
+    auto transformation = makeCalibrationReference(reference, model);
+    transformation.addCrop(reference.cropX, reference.cropY, reference.cropWidth, reference.cropHeight);
+    transformation.addScale(reference.scaleX, reference.scaleY);
+
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8);
+    frame.setSize(160, 60);
+    frame.setSourceSize(reference.width, reference.height);
+    frame.setTransformation(transformation);
+    frame.setSequenceNum(17);
+    std::vector<std::uint8_t> pixels(160 * 60);
+    std::iota(pixels.begin(), pixels.end(), std::uint8_t{0});
+    frame.setData(pixels);
+    REQUIRE(frame.validateTransformations());
+
+    auto checkReceived = [&](dai::ImgFrame& received) {
+        CHECK(received.getWidth() == 160);
+        CHECK(received.getHeight() == 60);
+        CHECK(received.getSequenceNum() == 17);
+        CHECK(received.getType() == dai::ImgFrame::Type::GRAY8);
+        const auto result = received.getTransformation();
+        CHECK(result.getSourceSize() == std::make_pair(size_t{reference.width}, size_t{reference.height}));
+        checkOutputIntrinsics(result);
+        CHECK(result.getSourceIntrinsicMatrix() == reference.intrinsics);
+        CHECK(result.getDistortionModel() == model);
+        CHECK(result.getDistortionCoefficients() == transformation.getDistortionCoefficients());
+        CHECK(result.getExtrinsics().isEqualExtrinsics(transformation.getExtrinsics()));
+        CHECK(result.getExtrinsics().toCameraSocket == dai::CameraBoardSocket::CAM_A);
+        CHECK(result.getExtrinsics().toDeviceId == "geometry-reference");
+        CHECK(received.validateTransformations());
+    };
+
+    SECTION("Device stream framing") {
+        const auto metadata = dai::StreamMessageParser::serializeMetadata(frame);
+        auto packetBytes = pixels;
+        packetBytes.insert(packetBytes.end(), metadata.begin(), metadata.end());
+        streamPacketDesc_t packet{};
+        packet.data = packetBytes.data();
+        packet.length = packetBytes.size();
+        packet.fd = -1;  // Inline transport payload, not shared-memory backing.
+        auto received = std::dynamic_pointer_cast<dai::ImgFrame>(dai::StreamMessageParser::parseMessage(&packet));
+        REQUIRE(received != nullptr);
+        checkReceived(*received);
+        const auto receivedPixels = received->getData();
+        REQUIRE(receivedPixels.size() == pixels.size());
+        CHECK(std::equal(receivedPixels.begin(), receivedPixels.end(), pixels.begin()));
+    }
+    #ifdef DEPTHAI_ENABLE_PROTOBUF
+    SECTION("Protobuf metadata") {
+        const auto serialized = frame.serializeProto();
+        dai::proto::img_frame::ImgFrame message;
+        REQUIRE(message.ParseFromArray(serialized.data(), static_cast<int>(serialized.size())));
+        dai::ImgFrame received;
+        dai::utility::setProtoMessage(received, &message, false);
+        checkReceived(received);
+    }
+    #endif
+}
 #endif

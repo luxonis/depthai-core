@@ -7,6 +7,7 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
@@ -31,11 +32,10 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
      * Internal transform hook used by transformTo().
      *
      * Segmentation mask remapping is currently not implemented here, so this hook is a no-op.
-     * Use ImageAlign to align segmentation masks instead.
+     * Use Align to align segmentation masks instead.
      */
     void transformToInternal(const ImgTransformation& target) override;
 
-    // Optimization option: if network is bottleneck, implement RLE compression for the mask data
    private:
     size_t width = 0;
     size_t height = 0;
@@ -67,7 +67,7 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
      *
      * Segmentation mask remapping is not implemented. For optimal performance,
      * segmentation masks should be generated from already aligned source messages instead
-     * of being transformed after the fact. Use ImageAlign on the source inputs to align
+     * of being transformed after the fact. Use Align on the source inputs to align
      * segmentation masks.
      *
      * @param target Target image transformation.
@@ -221,6 +221,11 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
     std::vector<std::uint8_t> serializeProto(bool = false) const override;
 
     /**
+     * @brief Set from a deserialized protobuf message of this object
+     */
+    void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
+
+    /**
      * Serialize schema to proto buffer
      *
      * @returns serialized schema
@@ -228,7 +233,7 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    DEPTHAI_SERIALIZE(SegmentationMask, ts, tsDevice, tsSystem, sequenceNum, transformation, width, height, labels);
+    DEPTHAI_SERIALIZE_DECL(SegmentationMask, ts, tsDevice, tsSystem, sequenceNum, transformation, width, height, labels);
 };
 
 }  // namespace dai

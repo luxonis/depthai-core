@@ -1,5 +1,6 @@
 #include "depthai/pipeline/datatype/ImgDetectionsT.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -21,58 +22,69 @@ void ImgDetectionsT<DetectionT>::setCvSegmentationMask(cv::Mat mask) {
     } else {
         dataVec.insert(dataVec.begin(), mask.datastart, mask.dataend);
     }
-    setData(std::move(dataVec));
+    setData(std::move(dataVec));  // Call the rvalue overload to allocate a new memory holder
     this->segmentationMaskWidth = mask.cols;
     this->segmentationMaskHeight = mask.rows;
 }
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMask(cv::MatAllocator* allocator) {
-    if(data->getData().data() == nullptr) return std::nullopt;
-
+    if(data->getSize() == 0) {
+        return std::nullopt;
+    }
     cv::Size size(getSegmentationMaskWidth(), getSegmentationMaskHeight());
-    constexpr int type = CV_8UC1;
+    int type = CV_8UC1;
     if(size.width <= 0 || size.height <= 0) {
         throw std::runtime_error("Segmentation mask metadata not valid (width or height <= 0).");
     }
 
     const size_t requiredSize = CV_ELEM_SIZE(type) * static_cast<size_t>(size.area());
     const size_t actualSize = data->getSize();
+
     if(actualSize != requiredSize) {
         throw std::runtime_error("Segmentation mask data size does not match the expected size, required " + std::to_string(requiredSize) + ", actual "
                                  + std::to_string(actualSize) + ".");
     }
 
-    cv::Mat mask(size, type, data->getData().data());
+    cv::Mat mask;
+    mask = cv::Mat(size, type, data->getData().data());
+    CV_Assert(mask.type() == CV_8UC1);
+
     cv::Mat output;
-    if(allocator != nullptr) output.allocator = allocator;
-    mask.copyTo(output);
+    if(allocator != nullptr) {
+        output.allocator = allocator;
+    }
+    (mask).copyTo(output);
     return output;
 }
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMaskByIndex(uint8_t index, cv::MatAllocator* allocator) {
-    auto mask = getCvSegmentationMask(allocator);
-    if(!mask) return std::nullopt;
+    std::optional<cv::Mat> mask = getCvSegmentationMask(allocator);
+    if(!mask.has_value()) {
+        return std::nullopt;
+    }
+    cv::Mat indexMask;
+    cv::compare(*mask, index, indexMask, cv::CmpTypes::CMP_NE);
 
-    cv::Mat classMask;
-    cv::compare(*mask, index, classMask, cv::CmpTypes::CMP_EQ);
-    return classMask;
+    return indexMask;
 }
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMaskByClass(uint8_t semanticClass, cv::MatAllocator* allocator) {
-    auto mask = getCvSegmentationMask(allocator);
-    if(!mask) return std::nullopt;
+    std::optional<cv::Mat> mask = getCvSegmentationMask(allocator);
+    if(!mask.has_value()) {
+        return std::nullopt;
+    }
+    cv::Mat classMask((*mask).size(), CV_8UC1, cv::Scalar(255));
 
-    cv::Mat classMask = cv::Mat::zeros(mask->size(), CV_8UC1) + 255;
-    for(uint8_t idx = 0; idx < detections.size(); idx++) {
+    const std::size_t indexCount = std::min<std::size_t>(detections.size(), 255);
+    for(std::size_t idx = 0; idx < indexCount; idx++) {
         if(detections[idx].label == semanticClass) {
-            auto indexMask = getCvSegmentationMaskByIndex(idx, allocator);
-            if(!indexMask) return std::nullopt;
-            classMask.setTo(0, *indexMask);
+            classMask.setTo(0, *mask == static_cast<double>(idx));
         }
     }
+
     return classMask;
 }
 

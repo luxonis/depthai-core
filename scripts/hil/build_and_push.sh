@@ -62,6 +62,11 @@ if [ "${PULL_REQUEST}" = "false" ]; then
   CACHE_TO=(--cache-to "type=local,dest=${CACHE_DIR}")
 fi
 
+RVC4_FWP=()
+if [ -f rvc4-fwp/depthai-device-rvc4-fwp.tar.xz ]; then
+  RVC4_FWP=(--build-context rvc4-fwp=rvc4-fwp --build-arg DEPTHAI_DEVICE_RVC4_FWP_PATH=/rvc4-fwp/depthai-device-rvc4-fwp.tar.xz)
+fi
+
 # Check if image exists locally
 if docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^${IMAGE_NAME}$"; then
   echo "✅ Local image ${IMAGE_NAME} already exists. Skipping build."
@@ -77,6 +82,7 @@ else
   --build-arg PULL_REQUEST="${PULL_REQUEST}" \
   "${CACHE_FROM[@]}" \
   "${CACHE_TO[@]}" \
+  "${RVC4_FWP[@]}" \
   --load
 fi
 
@@ -84,5 +90,8 @@ fi
 echo "🚀 Tagging and pushing image to ${REGISTRY}..."
 docker tag "${IMAGE_NAME}" "${FULL_IMAGE_NAME}"
 docker push "${FULL_IMAGE_NAME}"
-docker buildx prune --builder "${BUILDER_NAME}" -f --filter "until=12h"
+# Drop build layers older than 12h but keep the cache mounts (vcpkg binary cache, vcpkg downloads,
+# ccache, pip)
+docker buildx prune --builder "${BUILDER_NAME}" -f --filter "until=12h" --filter "type!=exec.cachemount" \
+  || { echo "⚠️  buildx prune with type!=exec.cachemount failed; pruning cache mounts too"; docker buildx prune --builder "${BUILDER_NAME}" -f --filter "until=12h"; }
 echo "✅ Done."

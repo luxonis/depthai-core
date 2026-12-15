@@ -8,7 +8,7 @@
 
 namespace dai {
 class DeviceBase;
-class Pipeline;
+class PipelineImpl;
 }  // namespace dai
 
 namespace dai {
@@ -30,19 +30,12 @@ class Telemetry {
     Telemetry(Telemetry&&) = delete;
     Telemetry& operator=(Telemetry&&) = delete;
 
-    /**
-     * Always prefix depthai only events with depthai_
-     * Don't prefix global events (shared across software stack)
-     */
-    void event(std::string eventName, nlohmann::json properties);
+    void event(std::string eventName, nlohmann::json properties);  // Prefix depthai-only events with depthai_, not global events
 
     void event(const DeviceBase& device, std::string eventName, nlohmann::json properties);
 
-    void event(const Pipeline& pipeline, std::string eventName, nlohmann::json properties);
+    void event(const PipelineImpl& pipeline, std::string eventName, nlohmann::json properties);  // Nodes: use the device overload (last owner joins itself)
 
-    /**
-     * Use this functions if you want to send aggregate metrics. Don't schedule your custom events
-     */
     AggregateMetricsHandle addAggregateMetrics(AggregateMetricsCallback functionLikeCb);
 
     void removeAggregateMetrics(AggregateMetricsHandle handle);

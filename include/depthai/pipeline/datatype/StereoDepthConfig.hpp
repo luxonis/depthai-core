@@ -55,7 +55,7 @@ class StereoDepthConfig : public Buffer {
         bool enableLeftRightCheck = true;
 
         /**
-         * Enables software left right check. Applicable to RVC4 only.
+         * Enables software left right check. RVC4 only.
          */
         bool enableSwLeftRightCheck = false;
 
@@ -67,6 +67,7 @@ class StereoDepthConfig : public Buffer {
 
         /**
          * Computes disparity with sub-pixel interpolation (5 fractional bits), suitable for long range
+         * RVC2 only.
          */
         bool enableSubpixel = true;
 
@@ -85,6 +86,7 @@ class StereoDepthConfig : public Buffer {
          * Defines the number of fractional disparities: 2^x
          *
          * Median filter postprocessing is supported only for 3 fractional bits
+         * RVC2 only.
          */
         std::int32_t subpixelFractionalBits = 5;
 
@@ -95,46 +97,38 @@ class StereoDepthConfig : public Buffer {
          * We normally only recommend doing this when it is known that there will be no objects
          * farther away than MaxZ, such as having a depth camera mounted above a table
          * pointing down at the table surface.
+         * RVC2 only.
          */
         std::int32_t disparityShift = 0;
 
-        /*
-         * Used only for debug purposes. centerAlignmentShiftFactor is set automatically in firmware,
-         * from camera extrinsics when depth alignment to camera is enabled.
-         * Center alignment is achieved by shifting the obtained disparity map by a scale factor.
-         * It's used to align to a different camera that is on the same horizontal baseline as the two stereo cameras.
-         * E.g. if we have a device with 10 cm stereo baseline, and we have another camera in between,
-         * 9cm from the LEFT camera and 1 cm from the RIGHT camera we can align the obtained disparity map using a scale factor of 0.9.
-         * Note that aligning disparity map to a different camera involves 2 steps:
-         * 1. Shifting obtained disparity map.
-         * 2. Warping the image to counter rotate and scaling to match the FOV.
-         * Center alignment factor 1 is equivalent to RECTIFIED_RIGHT
-         * Center alignment factor 0 is equivalent to RECTIFIED_LEFT
-         */
-        std::optional<float> centerAlignmentShiftFactor;
+        std::optional<float> centerAlignmentShiftFactor;  // Debug only, RVC2 only; firmware sets it. 1 = RECTIFIED_RIGHT, 0 = RECTIFIED_LEFT
 
         /**
          * Invalidate X amount of pixels at the edge of disparity frame.
          * For right and center alignment X pixels will be invalidated from the right edge,
          * for left alignment from the left edge.
+         * RVC2 only.
          */
         std::int32_t numInvalidateEdgePixels = 0;
 
-        DEPTHAI_SERIALIZE(AlgorithmControl,
-                          depthAlign,
-                          depthUnit,
-                          customDepthUnitMultiplier,
-                          enableLeftRightCheck,
-                          enableSwLeftRightCheck,
-                          enableExtended,
-                          enableSubpixel,
-                          leftRightCheckThreshold,
-                          subpixelFractionalBits,
-                          disparityShift,
-                          centerAlignmentShiftFactor,
-                          numInvalidateEdgePixels);
+        DEPTHAI_SERIALIZE_DECL(AlgorithmControl,
+                               depthAlign,
+                               depthUnit,
+                               customDepthUnitMultiplier,
+                               enableLeftRightCheck,
+                               enableSwLeftRightCheck,
+                               enableExtended,
+                               enableSubpixel,
+                               leftRightCheckThreshold,
+                               subpixelFractionalBits,
+                               disparityShift,
+                               centerAlignmentShiftFactor,
+                               numInvalidateEdgePixels);
     };
 
+    /**
+     * Confidence metrics settings. RVC4 only.
+     */
     struct ConfidenceMetrics {
         /**
          * Weight used with occlusion estimation to generate final confidence map.
@@ -167,13 +161,13 @@ class StereoDepthConfig : public Buffer {
          */
         bool flatnessOverride = false;
 
-        DEPTHAI_SERIALIZE(ConfidenceMetrics,
-                          occlusionConfidenceWeight,
-                          motionVectorConfidenceWeight,
-                          motionVectorConfidenceThreshold,
-                          flatnessConfidenceWeight,
-                          flatnessConfidenceThreshold,
-                          flatnessOverride);
+        DEPTHAI_SERIALIZE_DECL(ConfidenceMetrics,
+                               occlusionConfidenceWeight,
+                               motionVectorConfidenceWeight,
+                               motionVectorConfidenceThreshold,
+                               flatnessConfidenceWeight,
+                               flatnessConfidenceThreshold,
+                               flatnessOverride);
     };
 
     /**
@@ -195,6 +189,7 @@ class StereoDepthConfig : public Buffer {
         /**
          * Sigma value for bilateral filter. 0 means disabled.
          * A larger value of the parameter means that farther colors within the pixel neighborhood will be mixed together.
+         * RVC2 only.
          */
         std::int16_t bilateralSigmaValue = 0;
 
@@ -238,7 +233,7 @@ class StereoDepthConfig : public Buffer {
              */
             std::int32_t maxBrightness = 256;
 
-            DEPTHAI_SERIALIZE(BrightnessFilter, minBrightness, maxBrightness);
+            DEPTHAI_SERIALIZE_DECL(BrightnessFilter, minBrightness, maxBrightness);
         };
 
         /**
@@ -281,7 +276,7 @@ class StereoDepthConfig : public Buffer {
              */
             DecimationMode decimationMode = DecimationMode::PIXEL_SKIPPING;
 
-            DEPTHAI_SERIALIZE(DecimationFilter, decimationFactor, decimationMode);
+            DEPTHAI_SERIALIZE_DECL(DecimationFilter, decimationFactor, decimationMode);
         };
 
         /**
@@ -290,6 +285,9 @@ class StereoDepthConfig : public Buffer {
          */
         DecimationFilter decimationFilter;
 
+        /**
+         * Hole-filling configuration. RVC4 only.
+         */
         struct HoleFilling {
             /**
              * Flag to enable post-processing hole-filling.
@@ -321,11 +319,17 @@ class StereoDepthConfig : public Buffer {
              */
             bool invalidateDisparities = true;
 
-            DEPTHAI_SERIALIZE(HoleFilling, enable, highConfidenceThreshold, fillConfidenceThreshold, minValidDisparity, invalidateDisparities);
+            DEPTHAI_SERIALIZE_DECL(HoleFilling, enable, highConfidenceThreshold, fillConfidenceThreshold, minValidDisparity, invalidateDisparities);
         };
 
+        /**
+         * Hole-filling configuration. RVC4 only.
+         */
         HoleFilling holeFilling;
 
+        /**
+         * Adaptive median filter configuration. RVC4 only.
+         */
         struct AdaptiveMedianFilter {
             /**
              * Flag to enable adaptive median filtering for a final pass of filtering on low confidence pixels.
@@ -339,23 +343,26 @@ class StereoDepthConfig : public Buffer {
              */
             uint8_t confidenceThreshold = 200;
 
-            DEPTHAI_SERIALIZE(AdaptiveMedianFilter, enable, confidenceThreshold);
+            DEPTHAI_SERIALIZE_DECL(AdaptiveMedianFilter, enable, confidenceThreshold);
         };
 
+        /**
+         * Adaptive median filter configuration. RVC4 only.
+         */
         AdaptiveMedianFilter adaptiveMedianFilter;
 
-        DEPTHAI_SERIALIZE(PostProcessing,
-                          filteringOrder,
-                          median,
-                          bilateralSigmaValue,
-                          spatialFilter,
-                          temporalFilter,
-                          thresholdFilter,
-                          brightnessFilter,
-                          speckleFilter,
-                          decimationFilter,
-                          holeFilling,
-                          adaptiveMedianFilter);
+        DEPTHAI_SERIALIZE_DECL(PostProcessing,
+                               filteringOrder,
+                               median,
+                               bilateralSigmaValue,
+                               spatialFilter,
+                               temporalFilter,
+                               thresholdFilter,
+                               brightnessFilter,
+                               speckleFilter,
+                               decimationFilter,
+                               holeFilling,
+                               adaptiveMedianFilter);
     };
 
     /**
@@ -384,6 +391,7 @@ class StereoDepthConfig : public Buffer {
 
         /**
          * Census transform kernel size.
+         * RVC2 only.
          */
         KernelSize kernelSize = KernelSize::AUTO;
 
@@ -395,33 +403,38 @@ class StereoDepthConfig : public Buffer {
          * 0XAA02A8154055 for 7x7 census transform kernel.
          * 0X2AA00AA805540155 for 7x9 census transform kernel.
          * Empirical values.
+         * RVC2 only.
          */
         uint64_t kernelMask = 0;
 
         /**
          * If enabled, each pixel in the window is compared with the mean window value instead of the central pixel.
+         * RVC2 only.
          */
         bool enableMeanMode = true;
 
         /**
          * Census transform comparison threshold value.
+         * RVC2 only.
          */
         uint32_t threshold = 0;
 
         /**
          * Used to reduce small fixed levels of noise across all luminance values
          * in the current image.
-         * Valid range is [0,127]. Default value is 0.
+         * Valid range is [0,127]. Default value is 1.
+         * RVC4 only.
          */
         int8_t noiseThresholdOffset = 1;
         /**
          * Used to reduce noise values that increase with luminance in the
          * current image.
-         * Valid range is [-128,127]. Default value is 0.
+         * Valid range is [-128,127]. Default value is 1.
+         * RVC4 only.
          */
         int8_t noiseThresholdScale = 1;
 
-        DEPTHAI_SERIALIZE(CensusTransform, kernelSize, kernelMask, enableMeanMode, threshold, noiseThresholdOffset, noiseThresholdScale);
+        DEPTHAI_SERIALIZE_DECL(CensusTransform, kernelSize, kernelMask, enableMeanMode, threshold, noiseThresholdOffset, noiseThresholdScale);
     };
 
     /**
@@ -437,6 +450,7 @@ class StereoDepthConfig : public Buffer {
 
         /**
          * Disparity search range, default 96 pixels.
+         * RVC2 only.
          */
         DisparityWidth disparityWidth = DisparityWidth::DISPARITY_96;
 
@@ -448,11 +462,13 @@ class StereoDepthConfig : public Buffer {
          * In case of 96 disparities: N=48, M=32, T=16.
          * This way the search range is extended to 176 disparities, by sparse matching.
          * Note: when enabling this flag only depth map will be affected, disparity map is not.
+         * RVC2 only.
          */
         bool enableCompanding = false;
 
         /**
          * Used only for debug purposes, SW postprocessing handled only invalid value of 0 properly.
+         * RVC2 only.
          */
         uint8_t invalidDisparityValue = 0;
 
@@ -462,7 +478,7 @@ class StereoDepthConfig : public Buffer {
         uint8_t confidenceThreshold = 55;
 
         /**
-         * Enable software confidence thresholding. Applicable to RVC4 only.
+         * Enable software confidence thresholding. RVC4 only.
          */
         bool enableSwConfidenceThresholding = false;
 
@@ -473,27 +489,29 @@ class StereoDepthConfig : public Buffer {
          * Where AD is the Absolute Difference between 2 pixels values.
          * CTC is the Census Transform Cost between 2 pixels, based on Hamming distance (xor).
          * The α and β parameters are subject to fine tuning by the user.
+         * RVC2 only.
          */
         struct LinearEquationParameters {
             uint8_t alpha = 0;
             uint8_t beta = 2;
             uint8_t threshold = 127;
 
-            DEPTHAI_SERIALIZE(LinearEquationParameters, alpha, beta, threshold);
+            DEPTHAI_SERIALIZE_DECL(LinearEquationParameters, alpha, beta, threshold);
         };
 
         /**
          * Cost calculation linear equation parameters.
+         * RVC2 only.
          */
         LinearEquationParameters linearEquationParameters;
 
-        DEPTHAI_SERIALIZE(CostMatching,
-                          disparityWidth,
-                          enableCompanding,
-                          invalidDisparityValue,
-                          confidenceThreshold,
-                          enableSwConfidenceThresholding,
-                          linearEquationParameters);
+        DEPTHAI_SERIALIZE_DECL(CostMatching,
+                               disparityWidth,
+                               enableCompanding,
+                               invalidDisparityValue,
+                               confidenceThreshold,
+                               enableSwConfidenceThresholding,
+                               linearEquationParameters);
     };
 
     /**
@@ -509,29 +527,34 @@ class StereoDepthConfig : public Buffer {
 
         /**
          * Cost calculation linear equation parameters.
+         * RVC2 only.
          */
         uint8_t divisionFactor = 1;
 
         /**
          * Horizontal P1 penalty cost parameter.
+         * RVC2 only.
          */
         uint16_t horizontalPenaltyCostP1 = defaultPenaltyP1;
         /**
          * Horizontal P2 penalty cost parameter.
+         * RVC2 only.
          */
         uint16_t horizontalPenaltyCostP2 = defaultPenaltyP2;
 
         /**
          * Vertical P1 penalty cost parameter.
+         * RVC2 only.
          */
         uint16_t verticalPenaltyCostP1 = defaultPenaltyP1;
         /**
          * Vertical P2 penalty cost parameter.
+         * RVC2 only.
          */
         uint16_t verticalPenaltyCostP2 = defaultPenaltyP2;
 
         /**
-         * Structure for adaptive P1 penalty configuration.
+         * Adaptive P1 penalty configuration. RVC4 only.
          */
         struct P1Config {
             /**
@@ -574,13 +597,16 @@ class StereoDepthConfig : public Buffer {
              */
             uint8_t smoothThreshold = 5;
 
-            DEPTHAI_SERIALIZE(P1Config, enableAdaptive, defaultValue, edgeValue, smoothValue, edgeThreshold, smoothThreshold);
+            DEPTHAI_SERIALIZE_DECL(P1Config, enableAdaptive, defaultValue, edgeValue, smoothValue, edgeThreshold, smoothThreshold);
         };
 
+        /**
+         * Adaptive P1 penalty configuration. RVC4 only.
+         */
         P1Config p1Config;
 
         /**
-         * Structure for adaptive P2 penalty configuration.
+         * Adaptive P2 penalty configuration. RVC4 only.
          */
         struct P2Config {
             /**
@@ -609,19 +635,22 @@ class StereoDepthConfig : public Buffer {
              */
             uint8_t smoothValue = 63;
 
-            DEPTHAI_SERIALIZE(P2Config, enableAdaptive, defaultValue, edgeValue, smoothValue);
+            DEPTHAI_SERIALIZE_DECL(P2Config, enableAdaptive, defaultValue, edgeValue, smoothValue);
         };
 
+        /**
+         * Adaptive P2 penalty configuration. RVC4 only.
+         */
         P2Config p2Config;
 
-        DEPTHAI_SERIALIZE(CostAggregation,
-                          divisionFactor,
-                          horizontalPenaltyCostP1,
-                          horizontalPenaltyCostP2,
-                          verticalPenaltyCostP1,
-                          verticalPenaltyCostP2,
-                          p1Config,
-                          p2Config);
+        DEPTHAI_SERIALIZE_DECL(CostAggregation,
+                               divisionFactor,
+                               horizontalPenaltyCostP1,
+                               horizontalPenaltyCostP2,
+                               verticalPenaltyCostP1,
+                               verticalPenaltyCostP2,
+                               p1Config,
+                               p2Config);
     };
 
     /**
@@ -682,8 +711,10 @@ class StereoDepthConfig : public Buffer {
     bool getLeftRightCheck() const;
 
     /**
-     * Disparity range increased from 95 to 190, combined from full resolution and downscaled images.
-     * Suitable for short range objects
+     * Doubles the disparity range, combined from full resolution and downscaled images.
+     * The range increases from 0-95 to 0-190 pixels on RVC2 (default disparity search) and from 0-63 to 0-126 pixels on RVC4.
+     *
+     * Suitable for short range objects.
      */
     StereoDepthConfig& setExtendedDisparity(bool enable);
 
@@ -693,9 +724,11 @@ class StereoDepthConfig : public Buffer {
     bool getExtendedDisparity() const;
 
     /**
-     * Computes disparity with sub-pixel interpolation (3 fractional bits by default).
+     * Computes disparity with sub-pixel interpolation (by default 3 fractional bits on RVC2, 4 on RVC4).
+     * On RVC2, set the number of fractional bits with setSubpixelFractionalBits.
      *
-     * Suitable for long range. Currently incompatible with extended disparity
+     * Suitable for long range.
+     * On RVC4, subpixel is always enabled with 4 fractional bits.
      */
     StereoDepthConfig& setSubpixel(bool enable);
 
@@ -706,7 +739,8 @@ class StereoDepthConfig : public Buffer {
 
     /**
      * Number of fractional bits for subpixel mode.
-     * Default value: 3.
+     * Default value: 5. On RVC2, the DEFAULT and ROBOTICS presets set 3
+     * (StereoDepth::build() uses the DEFAULT preset by default).
      * Valid values: 3,4,5.
      * Defines the number of fractional disparities: 2^x.
      * Median filter postprocessing is supported only for 3 fractional bits.
@@ -759,11 +793,13 @@ class StereoDepthConfig : public Buffer {
 
     /**
      * Set filters compute backend
+     * RVC4 only.
      */
     StereoDepthConfig& setFiltersComputeBackend(dai::ProcessorType filtersBackend);
 
     /**
      * Get filters compute backend
+     * RVC4 only.
      */
     dai::ProcessorType getFiltersComputeBackend() const;
 
@@ -799,17 +835,21 @@ class StereoDepthConfig : public Buffer {
     CostAggregation costAggregation;
 
     /**
-     * Confidence metrics settings.
+     * Confidence metrics settings. RVC4 only.
      */
     ConfidenceMetrics confidenceMetrics;
 
+    /**
+     * Compute backend for post-processing filters. RVC4 only.
+     */
     dai::ProcessorType filtersBackend = dai::ProcessorType::CPU;
 
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
     DatatypeEnum getDatatype() const override {
         return DatatypeEnum::StereoDepthConfig;
     }
-    DEPTHAI_SERIALIZE(StereoDepthConfig, algorithmControl, postProcessing, censusTransform, costMatching, costAggregation, confidenceMetrics, filtersBackend);
+    DEPTHAI_SERIALIZE_DECL(
+        StereoDepthConfig, algorithmControl, postProcessing, censusTransform, costMatching, costAggregation, confidenceMetrics, filtersBackend);
 };
 
 }  // namespace dai

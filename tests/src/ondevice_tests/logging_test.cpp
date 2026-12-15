@@ -1,10 +1,73 @@
+#include <spdlog/common.h>
+
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
+
+// Run explicitly on a 63D board with updated firmware: logging_test '[.dangerous]'.
+TEST_CASE("63D IR shared power budget can be bypassed explicitly", "[.dangerous]") {
+    const bool dangerous = GENERATE(false, true);
+    std::mutex logMutex;
+    std::condition_variable logCv;
+    bool capped = false;
+    bool matchedCurrent = false;
+    dai::Device::Config config;
+    config.logLevel = dai::LogLevel::WARN;
+    config.board.logDevicePrints = true;
+    dai::DeviceInfo deviceInfo;
+    {
+        dai::Device probe(config);
+        if(probe.getPlatform() != dai::Platform::RVC2) {
+            SKIP("Requires an RVC2 device");
+        }
+        const auto properties = probe.getProperties();
+        if(!properties.calibData.has_value()) {
+            SKIP("Requires board calibration data to identify supported hardware");
+        }
+        const auto& eeprom = properties.calibData.value();
+        const bool limitedBoard = (eeprom.boardName == "EL2086" && eeprom.boardRev == "R6M5E6" && eeprom.boardConf == "IR-C59M00-00")
+                                  || (eeprom.boardName == "EL2086-ASM" && eeprom.boardConf == "IR-C59M07-00");
+        if(!limitedBoard) {
+            SKIP("Requires a 63D board with the shared IR power budget");
+        }
+        deviceInfo.deviceId = probe.getDeviceId();
+    }
+    config.dangerousIrPowerOverride = dangerous;
+    dai::Device device(config, deviceInfo);
+
+    // Calibration reads redo board lookups and must not cancel the explicit override.
+    device.readCalibrationOrDefault();
+    device.readFactoryCalibrationOrDefault();
+
+    const int callbackId = device.addLogCallback([&](dai::LogMessage message) {
+        std::lock_guard<std::mutex> lock(logMutex);
+        if(message.payload.find("combined power budget") != std::string::npos) capped = true;
+        if(message.payload.find(dangerous ? "flood: 450.00 mA" : "flood: 337.50 mA") != std::string::npos) matchedCurrent = true;
+        logCv.notify_all();
+    });
+
+    // Cross the normal 45% shared budget without requesting maximum emitter power.
+    REQUIRE(device.setIrLaserDotProjectorIntensity(0.3f));
+    REQUIRE(device.setIrFloodLightIntensity(0.3f));
+    REQUIRE(device.setIrLaserDotProjectorIntensity(0.0f));
+    REQUIRE(device.setIrFloodLightIntensity(0.0f));
+    {
+        std::unique_lock<std::mutex> lock(logMutex);
+        REQUIRE(logCv.wait_for(lock, std::chrono::seconds(2), [&]() { return matchedCurrent && (dangerous || capped); }));
+    }
+    REQUIRE(device.removeLogCallback(callbackId));
+    REQUIRE(capped == !dangerous);
+}
 
 class LoggingTestFixture {
    public:
@@ -219,4 +282,91 @@ TEST_CASE("Node CRITICAL") {
 
 TEST_CASE("Node OFF") {
     testNodeLogLevel(dai::LogLevel::OFF, true);
+}
+
+TEST_CASE("Device log messages reach the host log callback as they reach the device log callback") {
+    LoggingTestFixture fixture;
+    fixture.setupPipeline();
+    fixture.device->setLogLevel(dai::LogLevel::TRACE);
+    fixture.device->setLogOutputLevel(dai::LogLevel::TRACE);
+    const std::string scriptName = "Script(" + std::to_string(fixture.script->id) + ")";
+
+    std::mutex mtx;
+    std::vector<dai::LogMessage> fromDevice;
+    std::vector<dai::LogMessage> fromHost;
+    auto collect = [&](std::vector<dai::LogMessage>& into) {
+        return [&, scriptName](dai::LogMessage msg) {
+            if(msg.nodeIdName != scriptName) return;
+            std::lock_guard<std::mutex> l(mtx);
+            into.push_back(std::move(msg));
+        };
+    };
+    const int deviceCallbackId = fixture.device->addLogCallback(collect(fromDevice));
+    const int hostCallbackId = dai::addLogCallback(collect(fromHost));
+
+    std::atomic<bool> stop{false};
+    std::atomic<bool> calledAfterRemove{false};
+    std::atomic<bool> removeFailed{false};
+    std::atomic<int> churnCalls{0};
+    std::thread churn([&]() {
+        while(!stop) {
+            auto removed = std::make_shared<std::atomic<bool>>(false);
+            const int id = dai::addLogCallback([&, removed](dai::LogMessage) {
+                churnCalls++;
+                if(*removed) calledAfterRemove = true;
+            });
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+            if(!dai::removeLogCallback(id)) removeFailed = true;
+            *removed = true;
+        }
+    });
+    struct OnExit {
+        std::function<void()> run;
+        ~OnExit() {
+            run();
+        }
+    } cleanup{[&]() {
+        stop = true;
+        if(churn.joinable()) churn.join();
+        fixture.device->removeLogCallback(deviceCallbackId);
+        dai::removeLogCallback(hostCallbackId);
+    }};
+
+    fixture.pipeline.start();
+    constexpr size_t rounds = 200;
+    constexpr size_t messagesPerRound = 6;
+    for(size_t i = 0; i < rounds; i++) {
+        fixture.in->send(std::make_shared<dai::Buffer>());
+        fixture.out->get();
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<std::mutex> l(mtx);
+            if(fromDevice.size() >= rounds * messagesPerRound && fromHost.size() == fromDevice.size()) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    stop = true;
+    churn.join();
+    REQUIRE(fixture.device->removeLogCallback(deviceCallbackId));
+    REQUIRE(dai::removeLogCallback(hostCallbackId));
+    fixture.restoreLogLevels();
+
+    REQUIRE_FALSE(removeFailed);
+    REQUIRE_FALSE(calledAfterRemove);
+    REQUIRE(churnCalls > 0);
+    REQUIRE(fromDevice.size() >= rounds * messagesPerRound);
+    REQUIRE(fromHost.size() == fromDevice.size());
+    for(size_t i = 0; i < fromHost.size(); i++) {
+        const auto& host = fromHost[i];
+        const auto& device = fromDevice[i];
+        REQUIRE(host.payload == device.payload);
+        REQUIRE(host.level == device.level);
+        REQUIRE(host.colorRangeStart == device.colorRangeStart);
+        REQUIRE(host.colorRangeEnd == device.colorRangeEnd);
+        const auto hostTime = std::chrono::seconds(host.time.sec) + std::chrono::nanoseconds(host.time.nsec);
+        const auto deviceTime = std::chrono::seconds(device.time.sec) + std::chrono::nanoseconds(device.time.nsec);
+        REQUIRE(hostTime == std::chrono::duration_cast<spdlog::log_clock::duration>(deviceTime));
+    }
 }

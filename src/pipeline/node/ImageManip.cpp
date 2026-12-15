@@ -16,12 +16,17 @@ ImageManip::ImageManip(std::unique_ptr<Properties> props)
       initialConfig(std::make_shared<decltype(properties.initialConfig)>(properties.initialConfig)) {}
 
 void ImageManip::run() {
-    impl::ImageManipOperations<impl::_ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, pimpl->logger);
+    auto& logger = pimpl->logger;
+    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+    impl::ImageManipOperations<impl::_ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
     auto iConf = runOnHost() ? *initialConfig : properties.initialConfig;
     impl::loop<ImageManip>(
         *this,
         iConf,
-        pimpl->logger,
+        logger,
+        [this, &logger](auto tAbsoluteBeginning, auto tGotInput, auto tProcessed, auto tAbsoluteEnd) {
+            this->logTiming(logger, tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
+        },
         [&](const ImageManipConfig& config, const ImgFrame& frame) {
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
@@ -30,6 +35,7 @@ void ImageManip::run() {
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),
                                  frame.transformation.getDistortionCoefficients(),
+                                 std::nullopt,
                                  frame.getType(),
                                  frame.getWidth(),
                                  frame.getHeight(),
@@ -61,13 +67,11 @@ void ImageManip::run() {
             dstFrame.fb.p3Offset = dstSpecs.p3Offset;
             dstFrame.setType(outType);
 
-            // Transformations
             dstFrame.transformation = srcFrame.transformation;
             if(manip.undistortEnabled()) {
                 dstFrame.transformation.setDistortionCoefficients({});
             }
-            auto srcCrops = manip.getSrcCrops();
-            dstFrame.transformation.addSrcCrops(srcCrops);
+            dstFrame.transformation.addSrcCrops(manip.getSrcCrops(srcFrame.transformation));
             dstFrame.transformation.addTransformation(manip.getMatrix());
             dstFrame.transformation.setSize(dstSpecs.width, dstSpecs.height);
         });
@@ -79,6 +83,10 @@ void ImageManip::setNumFramesPool(int numFramesPool) {
 
 void ImageManip::setMaxOutputFrameSize(int maxFrameSize) {
     properties.outputFrameSize = maxFrameSize;
+}
+
+void ImageManip::setMaxPoolSize(unsigned int maxPoolSize) {
+    properties.maxPoolSize = maxPoolSize;
 }
 
 ImageManip::Properties& ImageManip::getProperties() {
@@ -98,9 +106,6 @@ ImageManip& ImageManip::setPerformanceMode(ImageManip::PerformanceMode performan
     return *this;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool ImageManip::runOnHost() const {
     return runOnHostVar;
 }

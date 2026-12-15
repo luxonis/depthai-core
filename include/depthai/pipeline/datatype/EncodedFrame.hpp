@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
@@ -36,7 +37,6 @@ class EncodedFrame : public Buffer, public ProtoSerializable {
 
     virtual ~EncodedFrame();
 
-    // getters
     /**
      * Retrieves instance number
      */
@@ -210,6 +210,11 @@ class EncodedFrame : public Buffer, public ProtoSerializable {
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
 
     /**
+     * @brief Set from a deserialized protobuf message of this object
+     */
+    void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
+
+    /**
      * Serialize schema to proto buffer
      *
      * @returns serialized schema
@@ -217,23 +222,23 @@ class EncodedFrame : public Buffer, public ProtoSerializable {
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    DEPTHAI_SERIALIZE(EncodedFrame,
-                      cam,
-                      instanceNum,
-                      width,
-                      height,
-                      quality,
-                      bitrate,
-                      profile,
-                      lossless,
-                      type,
-                      frameOffset,
-                      frameSize,
-                      transformation,
-                      Buffer::sequenceNum,
-                      Buffer::ts,
-                      Buffer::tsDevice,
-                      Buffer::tsSystem);
+    DEPTHAI_SERIALIZE_DECL(EncodedFrame,
+                           cam,
+                           instanceNum,
+                           width,
+                           height,
+                           quality,
+                           bitrate,
+                           profile,
+                           lossless,
+                           type,
+                           frameOffset,
+                           frameSize,
+                           transformation,
+                           Buffer::sequenceNum,
+                           Buffer::ts,
+                           Buffer::tsDevice,
+                           Buffer::tsSystem);
 };
 
 }  // namespace dai

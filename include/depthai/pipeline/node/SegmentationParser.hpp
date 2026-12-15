@@ -1,16 +1,14 @@
 #pragma once
 
 #include <depthai/modelzoo/Zoo.hpp>
-#include <depthai/pipeline/DeviceNode.hpp>
-
-#include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
-
-// standard
 #include <depthai/nn_archive/NNArchive.hpp>
 #include <depthai/nn_archive/NNArchiveVersionedConfig.hpp>
+#include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/SegmentationParserProperties.hpp>
 #include <memory>
 #include <optional>
+
+#include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
 
 namespace dai {
 namespace node {
@@ -61,13 +59,6 @@ class SegmentationParser : public DeviceNodeCRTP<DeviceNode, SegmentationParser,
      * @param model: Neural network model
      */
     std::shared_ptr<SegmentationParser> build(Node::Output& nnInput, const Model& model);
-
-    /**
-     * @brief Build SegmentationParser node
-     * @param nnInput: Output to link
-     * @param nnArchive: Neural network archive
-     */
-    std::shared_ptr<SegmentationParser> build(Node::Output& nnInput, const NNArchive& nnArchive);
 
     /**
      * @brief Build SegmentationParser node with the specific head from NNArchive. Useful when model outputs multiple segmentation heads.

@@ -3,6 +3,8 @@
 .vscode/
 .vs/
 .env
+# Local CMake presets (they can inherit CMakePresets.json)
+CMakeUserPresets.json
 build*/*
 # Auto-generated
 shared/version.hpp
@@ -50,3 +52,7 @@ install*
 !install_requirements.py
 build*
 depthai_calib_backup.json
+
+# agents
+# graphifyy files
+graphify-out

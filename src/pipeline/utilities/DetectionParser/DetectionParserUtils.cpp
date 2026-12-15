@@ -37,7 +37,6 @@ namespace dai {
 namespace utilities {
 namespace DetectionParserUtils {
 
-// yolo v6 r1 - anchor free
 void decodeR1AF(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -65,6 +64,7 @@ void decodeR1AF(const dai::NNData& nnData,
 
     for(int strideIdx = 0; strideIdx < static_cast<int>(layerNames.size()); ++strideIdx) {
         std::string layerName = layerNames[strideIdx];
+        int stride = strides[strideIdx];
         auto tensorInfo = nnData.getTensorInfo(layerName);
 
         DAI_CHECK_V(tensorInfo, "Tensor info for layer {} is null.", layerName);
@@ -95,14 +95,14 @@ void decodeR1AF(const dai::NNData& nnData,
                         bestC = c;
                     }
                 }
-                if(bestConf * objectnessScore < confidenceThr) {
+                if(bestConf < confidenceThr) {
                     continue;
                 }
 
-                float cx = outputData.get(0, row, col);
-                float cy = outputData.get(1, row, col);
-                float w = outputData.get(2, row, col);
-                float h = outputData.get(3, row, col);
+                float cx = (static_cast<float>(col) + outputData.get(0, row, col)) * static_cast<float>(stride);
+                float cy = (static_cast<float>(row) + outputData.get(1, row, col)) * static_cast<float>(stride);
+                float w = std::exp(outputData.get(2, row, col)) * static_cast<float>(stride);
+                float h = std::exp(outputData.get(3, row, col)) * static_cast<float>(stride);
 
                 float xmin = cx - w * 0.5f;
                 float ymin = cy - h * 0.5f;
@@ -130,7 +130,7 @@ void decodeR1AF(const dai::NNData& nnData,
                         ymax);
                     continue;
                 }
-                DetectionCandidate candidate = DetectionCandidate{xmin, ymin, xmax, ymax, bestConf * objectnessScore, bestC, strideIdx, row, col, std::nullopt};
+                DetectionCandidate candidate = DetectionCandidate{xmin, ymin, xmax, ymax, bestConf, bestC, strideIdx, row, col, std::nullopt};
 
                 detectionCandidates.emplace_back(std::move(candidate));
             }
@@ -164,9 +164,6 @@ void decodeR1AF(const dai::NNData& nnData,
     }
 }
 
-/*
-Decode anchor based yolo v3 and v3-Tiny
-*/
 void decodeV3AB(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -252,7 +249,6 @@ void decodeV3AB(const dai::NNData& nnData,
                     const float conf = obj * sigmoid(clsLogit);
                     if(conf < confidenceThr) continue;
 
-                    // YOLOv3 decode
                     const float cx = (static_cast<float>(col) + tx) * static_cast<float>(stride);
                     const float cy = (static_cast<float>(row) + ty) * static_cast<float>(stride);
                     const float w_exp = std::exp(tw);
@@ -308,13 +304,8 @@ void decodeV3AB(const dai::NNData& nnData,
         logger->trace("Keypoints decoding.");
         keypointDecode(nnData, keepCandidates, outDetections, properties, logger);
     }
-
-    //
 }
 
-/*
-Decode anchor based networks, e.g., yolo v5, v7, P
-*/
 void decodeV5AB(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -400,7 +391,6 @@ void decodeV5AB(const dai::NNData& nnData,
                     const float conf = obj * bestConf;
                     if(conf < confidenceThr) continue;
 
-                    // YOLOv5 decode
                     const float cx = ((tx * 2.0f - 0.5f) + static_cast<float>(col)) * static_cast<float>(stride);
                     const float cy = ((ty * 2.0f - 0.5f) + static_cast<float>(row)) * static_cast<float>(stride);
 
@@ -456,9 +446,6 @@ void decodeV5AB(const dai::NNData& nnData,
     }
 }
 
-/*
-Decode TLBR (top left bottom right) style networks, e.g., yolo v6r2, v8, v10, v11
-*/
 void decodeTLBR(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -569,7 +556,6 @@ void decodeTLBR(const dai::NNData& nnData,
     }
 }
 
-// End to end models that directly output TLBR boxes without any anchor, e.g., YOLO26
 void decodeEndToEnd(const dai::NNData& nnData,
                     dai::ImgDetections& outDetections,
                     DetectionParserProperties& properties,
@@ -832,7 +818,7 @@ void createImgDetections(const std::vector<DetectionCandidate>& detectionCandida
     for(const auto& det : detectionCandidates) {
         dai::ImgDetection detection;
         dai::RotatedRect rotatedRect(dai::Rect(dai::Point2f(det.xmin, det.ymin), dai::Point2f(det.xmax, det.ymax)), 0.0f);
-        detection.setBoundingBox(rotatedRect.normalize(width, height));
+        detection.setBoundingBox(rotatedRect.normalize(width, height), width, height);
         detection.confidence = det.score;
         detection.label = det.label;
         if(det.labelName) {
@@ -852,7 +838,8 @@ void segmentationDecode(const dai::NNData& nnData,
     int inputWidth = inputSize.first;
     int inputHeight = inputSize.second;
 
-    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(255));
+    constexpr uint8_t unassigned = 255;  // mask value of pixels without a detection, so at most 255 instances
+    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(unassigned));
 
     if(detectionCandidates.size() == 0) {
         outDetections.setCvSegmentationMask(indexMask);
@@ -886,9 +873,6 @@ void segmentationDecode(const dai::NNData& nnData,
         logger->error("Invalid proto tensor dimensions: channels {}, height {}, width {}.", protoChannels, protoHeight, protoWidth);
         return;
     }
-    int protoWidthScaleFactor = inputWidth / protoWidth;
-    int protoHeightScaleFactor = inputHeight / protoHeight;
-
     cv::Mat maskUp;
     cv::Mat maskLow(protoHeight, protoWidth, CV_32F);
 
@@ -907,9 +891,6 @@ void segmentationDecode(const dai::NNData& nnData,
 
         Eigen::Map<Eigen::RowVectorXf> logits(maskLow.ptr<float>(), protoHeight * protoWidth);
         logits.noalias() = coeffs * protos2d;
-
-        // no need to do sigmoid
-        // logits = (1.0f / (1.0f + (-logits.array()).exp())).matrix();
     };
 
     std::map<int, NNDataViewer> maskValues;
@@ -927,9 +908,15 @@ void segmentationDecode(const dai::NNData& nnData,
         }
     }
 
-    for(size_t i = 0; i < detectionCandidates.size(); ++i) {  // loop over all detections
+    if(detectionCandidates.size() > unassigned) {
+        logger->warn("Segmentation mask holds at most {} instances; the {} lowest-scoring detections (index {} and later) get no mask pixels.",
+                     unassigned,
+                     detectionCandidates.size() - unassigned,
+                     unassigned);
+    }
+    const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
+    for(size_t i = 0; i < maskedCount; ++i) {  // mask value = index in outDetections list
         const auto& c = detectionCandidates[i];
-        const int detIdx = static_cast<int>(i);  // index in outDetections list
 
         NNDataViewer& mask = maskValues.at(c.headIndex);
         for(int ch = 0; ch < protoChannels; ++ch) {
@@ -940,34 +927,32 @@ void segmentationDecode(const dai::NNData& nnData,
 
         maskFromCoeffs(protoMatrix, coeffs);
 
-        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth - 1);
-        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight - 1);
+        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth);
+        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight);
         int x1 = std::clamp(static_cast<int>(std::ceil(c.xmax)), 0, inputWidth);
         int y1 = std::clamp(static_cast<int>(std::ceil(c.ymax)), 0, inputHeight);
 
         if(x1 <= x0 || y1 <= y0) continue;
         const cv::Rect roi(x0, y0, x1 - x0, y1 - y0);
 
-        int protoX0 = x0 / protoWidthScaleFactor;
-        int protoY0 = y0 / protoHeightScaleFactor;
-        int protoX1 = x1 / protoWidthScaleFactor;
-        int protoY1 = y1 / protoHeightScaleFactor;
+        int protoX0 = x0 * protoWidth / inputWidth;
+        int protoY0 = y0 * protoHeight / inputHeight;
+        int protoX1 = std::max(x1 * protoWidth / inputWidth, protoX0 + 1);  // a box inside one proto cell still reads that cell
+        int protoY1 = std::max(y1 * protoHeight / inputHeight, protoY0 + 1);
         const cv::Rect protoROI(protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0);
 
         cv::Mat roiProb;
         cv::resize(maskLow(protoROI), roiProb, roi.size(), 0, 0, cv::INTER_LINEAR);
 
-        // Threshold & paint only unassigned pixels
         cv::Mat roiBin;
         cv::compare(roiProb, 0.0, roiBin, cv::CMP_GT);
         cv::Mat roiOut = indexMask(roi);
-        cv::Mat unassigned;
-        cv::compare(roiOut, 255, unassigned, cv::CMP_EQ);
+        cv::Mat unassignedPixels;
+        cv::compare(roiOut, unassigned, unassignedPixels, cv::CMP_EQ);
         cv::Mat paintMask;
-        cv::bitwise_and(roiBin, unassigned, paintMask);
+        cv::bitwise_and(roiBin, unassignedPixels, paintMask);
 
-        const uint8_t value = static_cast<uint8_t>(std::min(detIdx, 254));
-        roiOut.setTo(value, paintMask);
+        roiOut.setTo(static_cast<uint8_t>(i), paintMask);
     }
 
     outDetections.setCvSegmentationMask(indexMask);
@@ -1035,10 +1020,6 @@ void keypointDecode(const dai::NNData& nnData,
         for(int k = 0; k < nKeypoints; ++k) {
             int base = 3 * k;
 
-            // keypointValues tensor storage order HWC
-            //  H == 0
-            //  W == flattened spatial dimensions of row x col of the feature map
-            //  C == 51 == 17 * 3 (x, y, conf for each keypoint)
             float x = std::clamp(keypointMask.get(base + 0, 0, flattenedIndex) / inputWidth, 0.0f, 1.0f);
             float y = std::clamp(keypointMask.get(base + 1, 0, flattenedIndex) / inputHeight, 0.0f, 1.0f);
             float conf = 1.f / (1.f + std::exp(-(keypointMask.get(base + 2, 0, flattenedIndex))));

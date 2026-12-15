@@ -15,7 +15,11 @@ target_link_libraries(utility ${OpenCV_LIBS})
 
 set(test_env
     # Misc
-    "UBSAN_OPTIONS=halt_on_error=1"
+    "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
+    # vcpkg dependencies are built without ASan: protobuf containers then give false container-overflow
+    # reports (inline code from instrumented objects annotates memory that libprotobuf.a then writes)
+    # TODO: remove when the vcpkg dependencies are built with ASan
+    "ASAN_OPTIONS=detect_container_overflow=0"
     "RUNNING_AS_TEST=1"
     # DepthAI
     "DEPTHAI_SEARCH_TIMEOUT=20000"
@@ -25,9 +29,42 @@ set(test_env
 
 set(TOP_CPP_EXAMPLES_CMAKE_DIR ${CMAKE_CURRENT_LIST_DIR})
 
+# Almost every example is one source file that includes depthai.hpp and opencv.hpp. All examples
+# reuse one precompiled header, so these headers are parsed once and not once per example.
+option(DEPTHAI_EXAMPLES_PCH "Share one precompiled header between the examples" ON)
+if(DEPTHAI_EXAMPLES_PCH)
+    set(DEPTHAI_EXAMPLES_PCH_TARGET depthai_examples_pch)
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${DEPTHAI_EXAMPLES_PCH_TARGET}.cpp" CONTENT "int main() { return 0; }\n")
+    # An executable, so that its PIE flags match the examples that reuse its header.
+    add_executable(${DEPTHAI_EXAMPLES_PCH_TARGET} "${CMAKE_CURRENT_BINARY_DIR}/${DEPTHAI_EXAMPLES_PCH_TARGET}.cpp")
+    add_default_flags(${DEPTHAI_EXAMPLES_PCH_TARGET} LEAN)
+    set(_pch_depthai_target depthai::core)
+    if(NOT DEPTHAI_MERGED_TARGET)
+        set(_pch_depthai_target depthai::opencv)
+    endif()
+    target_link_libraries(${DEPTHAI_EXAMPLES_PCH_TARGET} PRIVATE utility ${_pch_depthai_target} ${OpenCV_LIBS} Threads::Threads argparse::argparse)
+    set_target_properties(${DEPTHAI_EXAMPLES_PCH_TARGET} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_precompile_headers(${DEPTHAI_EXAMPLES_PCH_TARGET} PRIVATE
+        <depthai/depthai.hpp>
+        <opencv2/opencv.hpp>
+        <atomic>
+        <chrono>
+        <csignal>
+        <iostream>
+        <memory>
+        <string>
+        <vector>
+    )
+    if(COMMAND add_sanitizers)
+        add_sanitizers(${DEPTHAI_EXAMPLES_PCH_TARGET})
+    endif()
+endif()
+
 # Regexes for example test failure
-set(STRICT_EXAMPLE_TEST_FAIL_REGEX "\\[warning\\];\\[error\\];\\[critical\\]")
-set(RELAXED_EXAMPLE_TEST_FAIL_REGEX "\\[error\\];\\[critical\\]")
+set(STRICT_EXAMPLE_TEST_FAIL_REGEX "\\\\[warning\\\\];\\\\[error\\\\];\\\\[critical\\\\]")
+# Emitted by test_wrapper when no device shows up; marks the test skipped rather than failed
+set(NO_DEVICE_SKIP_REGEX "No device found after .* skipping test")
+set(RELAXED_EXAMPLE_TEST_FAIL_REGEX "\\\\[error\\\\];\\\\[critical\\\\]")
 
 # Helper for adding new examples
 function(dai_add_example example_name example_src enable_test use_pcl)
@@ -35,6 +72,9 @@ function(dai_add_example example_name example_src enable_test use_pcl)
     # Add example
     add_executable(${example_name} ${example_src})
     add_default_flags(${example_name} LEAN)
+    if(DEPTHAI_EXAMPLES_PCH)
+        target_precompile_headers(${example_name} REUSE_FROM ${DEPTHAI_EXAMPLES_PCH_TARGET})
+    endif()
     set(DEPTHAI_TARGET depthai::core)
     if(use_pcl AND NOT DEPTHAI_MERGED_TARGET)
         set(DEPTHAI_TARGET depthai::all)
@@ -66,6 +106,7 @@ function(dai_add_example example_name example_src enable_test use_pcl)
             ${CMAKE_COMMAND}
             -DTIMEOUT_SECONDS=300
             -P ${TOP_CPP_EXAMPLES_CMAKE_DIR}/cmake/ExecuteTestTimeout.cmake
+            --
             $<TARGET_FILE:test_wrapper>
             40 # Set test timeout
             $<TARGET_FILE:${example_name}>
@@ -75,6 +116,8 @@ function(dai_add_example example_name example_src enable_test use_pcl)
         add_dependencies(${example_name} test_wrapper)
         # Sets a regex catching any logged warnings, errors or critical (coming either from device or host)
         set_tests_properties(${example_name} PROPERTIES FAIL_REGULAR_EXPRESSION "${STRICT_EXAMPLE_TEST_FAIL_REGEX}")
+        # No device available -> skip rather than fail
+        set_tests_properties(${example_name} PROPERTIES SKIP_REGULAR_EXPRESSION "${NO_DEVICE_SKIP_REGEX}")
 
         # Add ubsan halt on error
         set_tests_properties(${example_name} PROPERTIES ENVIRONMENT "${test_env}")
@@ -152,6 +195,7 @@ add_subdirectory(RecordReplay)
 add_subdirectory(RVC2)
 add_subdirectory(RVC4)
 add_subdirectory(StereoDepth)
+add_subdirectory(Thermal)
 add_subdirectory(ToF)
 add_subdirectory(Script)
 add_subdirectory(SpatialDetectionNetwork)
@@ -163,6 +207,7 @@ add_subdirectory(VSLAM)
 add_subdirectory(RGBD)
 add_subdirectory(Warp)
 add_subdirectory(ImageAlign)
+add_subdirectory(Align)
 add_subdirectory(NeuralDepth)
 add_subdirectory(Segmentation)
 add_subdirectory(Vpp)
@@ -170,6 +215,14 @@ add_subdirectory(NeuralAssistedStereo)
 add_subdirectory(GPUStereo)
 add_subdirectory(Gate)
 add_subdirectory(PointCloud)
+if(DEPTHAI_BUILD_BETA)
+    add_subdirectory(Beta)
+endif()
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     add_subdirectory(AutoCalibration)
 endif()
+if(DEPTHAI_BUILD_BETA AND DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+    add_subdirectory(MultiDeviceCalibration)
+endif()
+
+add_subdirectory(MultiDevice)

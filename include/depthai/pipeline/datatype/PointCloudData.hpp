@@ -6,11 +6,11 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/Point3fRGBA.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
-// optional
 #ifdef DEPTHAI_HAVE_PCL_SUPPORT
     #include <pcl/point_cloud.h>
     #include <pcl/point_types.h>
@@ -26,7 +26,7 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
     /**
      * Internal transform hook used by transformTo() to apply PointCloudData-specific transformation logic.
      *
-     * Point cloud remapping is currently not implemented here. Use ImageAlign on the source
+     * Point cloud remapping is currently not implemented here. Use Align on the source
      * images before generating the point cloud instead.
      */
     void transformToInternal(const ImgTransformation& target) override;
@@ -223,7 +223,11 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
     PointCloudData& setInstanceNum(unsigned int instanceNum);
 
     /**
-     * Retrieves image transformation data
+     * Retrieves image transformation data.
+     *
+     * For PointCloud output, the distortion model and coefficients describe the source image used
+     * to generate the cloud. The 3D points themselves are already compensated for that distortion,
+     * so the distortion fields are informational.
      */
     const ImgTransformation& getTransformation() const;
 
@@ -232,7 +236,7 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
      *
      * Due to efficiency reasons, point cloud remapping is currently not implemented. Point clouds
      * should be generated from already aligned source messages instead of being transformed after
-     * the fact. Use ImageAlign on the source inputs before creating the point cloud.
+     * the fact. Use Align on the source inputs before creating the point cloud.
      *
      * @param target Target image transformation.
      */
@@ -259,6 +263,11 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
      * @returns serialized message
      */
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
+
+    /**
+     * @brief Set from a deserialized protobuf message of this object
+     */
+    void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
 
     /**
      * Serialize schema to proto buffer
@@ -297,7 +306,7 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
         return DatatypeEnum::PointCloudData;
     }
 
-    DEPTHAI_SERIALIZE(
+    DEPTHAI_SERIALIZE_DECL(
         PointCloudData, width, height, minx, miny, minz, maxx, maxy, maxz, instanceNum, color, transformation, ts, tsDevice, tsSystem, sequenceNum);
 };
 

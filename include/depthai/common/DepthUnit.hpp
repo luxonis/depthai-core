@@ -13,7 +13,6 @@ enum class LengthUnit : int32_t { METER, CENTIMETER, MILLIMETER, INCH, FOOT, CUS
  * Measurement unit for angular quantities stored in radians.
  */
 enum class AngleUnit : int32_t { RADIAN, DEGREE };
-// Backward-compatible aliases.
 using DepthUnit = LengthUnit;
 
 constexpr float getSIPrefixMultiplier(SIPrefix unit);
@@ -72,6 +71,21 @@ constexpr float getAngleUnitToRadianMultiplier(AngleUnit unit) {
 
 constexpr float getDistanceUnitScale(LengthUnit targetUnit, LengthUnit sourceUnit) {
     return getLengthUnitMultiplier(targetUnit) / getLengthUnitMultiplier(sourceUnit);
+}
+
+/** True for units with a known metric scale, i.e. everything except CUSTOM. */
+constexpr bool isConvertibleLengthUnit(LengthUnit unit) {
+    switch(unit) {
+        case LengthUnit::METER:
+        case LengthUnit::CENTIMETER:
+        case LengthUnit::MILLIMETER:
+        case LengthUnit::INCH:
+        case LengthUnit::FOOT:
+            return true;
+        case LengthUnit::CUSTOM:
+        default:
+            return false;
+    }
 }
 
 }  // namespace dai

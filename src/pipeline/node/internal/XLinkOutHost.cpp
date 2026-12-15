@@ -1,35 +1,38 @@
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
 
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "depthai/xlink/XLinkStream.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
-
-// libraries
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "utility/Logging.hpp"
 #include "utility/SharedMemory.hpp"
 
 namespace dai {
 namespace node {
 namespace internal {
-// XLinkInHost::XLinkInHost(std::shared_ptr<XLinkConnection> conn, std::string streamName) : conn(std::move(conn)), streamName(std::move(streamName)){};
+
+namespace {
+constexpr auto CONNECTION_LOSS_GRACE = std::chrono::seconds(10);  // Open after this = not a device loss: the monitor closes lost ones in ~2 watchdog periods
+constexpr auto PARK_POLL_INTERVAL = std::chrono::milliseconds(100);
+}  // namespace
 
 void XLinkOutHost::setStreamName(const std::string& name) {
     streamName = name;
 }
 
 void XLinkOutHost::setConnection(std::shared_ptr<XLinkConnection> conn) {
-    this->conn = std::move(conn);
     std::lock_guard<std::mutex> lock(mtx);
+    this->conn = std::move(conn);
+    connectionRefreshed = true;
     isWaitingForReconnect.notify_all();
 }
 
 void XLinkOutHost::disconnect() {
-    isDisconnected = true;
     std::lock_guard<std::mutex> lock(mtx);
+    isDisconnected = true;
     isWaitingForReconnect.notify_all();
 }
 
@@ -37,20 +40,79 @@ void XLinkOutHost::allowStreamResize(bool allow) {
     allowResize = allow;
 }
 
+bool XLinkOutHost::parkUntilReconnect(const std::shared_ptr<XLinkConnection>& lostConn, bool streamOpenFailed) {
+    using namespace std::chrono;
+    const auto parkStart = steady_clock::now();
+    std::unique_lock<std::mutex> lck(mtx);
+    while(isRunning() && !isDisconnected && !connectionRefreshed) {
+        const bool connectionAlive = lostConn != nullptr && !lostConn->isClosed();
+        if(connectionAlive && steady_clock::now() - parkStart > CONNECTION_LOSS_GRACE) {
+            throw std::runtime_error(fmt::format(
+                "XLinkOutHost '{}': stream {} although the device connection is healthy", streamName, streamOpenFailed ? "could not be opened" : "failed"));
+        }
+        isWaitingForReconnect.wait_for(lck, PARK_POLL_INTERVAL);
+        lck.unlock();  // Discard queued input so producers never block on the dead stream
+        in.tryGetAll();
+        lck.lock();
+    }
+    if(!isRunning()) {
+        return false;
+    }
+    if(isDisconnected) {
+        lck.unlock();
+        logger::warn("XLinkOutHost '{}' idling - device connection was lost", streamName);  // Drain so linked producers keep serving other consumers
+        drainUntilStopped();
+        return false;
+    }
+    connectionRefreshed = false;
+    return true;
+}
+
+void XLinkOutHost::drainUntilStopped() {
+    while(mainLoop()) {
+        try {
+            in.get();
+        } catch(const MessageQueue::QueueException&) {
+            break;
+        }
+    }
+}
+
 void XLinkOutHost::run() {
+    {
+        std::lock_guard<std::mutex> lock(mtx);  // Drop a refresh recorded at build time, before the node started
+        connectionRefreshed = false;
+    }
     // // Create a stream for the connection
     // TODO(Morato) - automatically increase the buffer size lazily
     bool reconnect = true;
     while(reconnect) {
         reconnect = false;
         auto currentMaxSize = device::XLINK_USB_BUFFER_MAX_SIZE + device::XLINK_MESSAGE_METADATA_MAX_SIZE;
-        XLinkStream stream(conn, streamName, currentMaxSize);
-        auto increaseBufferSize = [&stream, &currentMaxSize, this](const std::size_t& maxSize) {
+        std::shared_ptr<XLinkConnection> currentConn;  // Copy under the lock: setConnection can rebind concurrently
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            currentConn = conn;
+        }
+        std::unique_ptr<XLinkStream> streamPtr;
+        try {
+            streamPtr = std::make_unique<XLinkStream>(currentConn, streamName, currentMaxSize);
+        } catch(const std::exception& ex) {
+            logger::error("Cannot open stream '{}': {}", streamName, ex.what());
+            if(!parkUntilReconnect(currentConn, true)) {
+                return;
+            }
+            reconnect = true;
+            continue;
+        }
+        XLinkStream& stream = *streamPtr;
+        const bool destinationIsLocalShdmem = currentConn != nullptr && currentConn->getDeviceInfo().protocol == X_LINK_LOCAL_SHDMEM;  // FDs need local shdmem
+        auto increaseBufferSize = [&stream, &currentMaxSize, &currentConn, this](const std::size_t& maxSize) {
             if(!this->allowResize) {
                 logger::error("Data size exceeds the maximum buffer size - please increase the buffer size");
                 throw std::runtime_error("Data size exceeds the maximum buffer size");
             }
-            stream = XLinkStream(this->conn, this->streamName, maxSize);
+            stream = XLinkStream(currentConn, this->streamName, maxSize);
             currentMaxSize = maxSize;
         };
         while(mainLoop()) {
@@ -63,7 +125,6 @@ void XLinkOutHost::run() {
                 auto metadata = StreamMessageParser::serializeMetadata(outgoing);
 
                 using namespace std::chrono;
-                // Blocking
                 auto t1 = steady_clock::now();
                 auto outgoingDataSize = outgoing->data->getSize();
                 if(outgoingDataSize > currentMaxSize - metadata.size()) {
@@ -71,7 +132,7 @@ void XLinkOutHost::run() {
                 }
                 if(outgoing->data->getSize() > 0) {
                     auto sharedMemory = std::dynamic_pointer_cast<SharedMemory>(outgoing->data);
-                    if(sharedMemory && sharedMemory->getFd() > 0) {
+                    if(sharedMemory && sharedMemory->getFd() > 0 && destinationIsLocalShdmem) {
                         stream.write(sharedMemory->getFd(), metadata);
                     } else {
                         stream.write(outgoing->data->getData(), metadata);
@@ -80,8 +141,7 @@ void XLinkOutHost::run() {
                     stream.write(metadata);
                 }
                 auto t2 = steady_clock::now();
-                // Log
-                if(spdlog::get_level() == spdlog::level::trace) {
+                if(logger::get_level() == spdlog::level::trace) {
                     logger::trace("Sent message to device ({}) - data size: {}, metadata: {}, sending time: {}",
                                   stream.getStreamName(),
                                   outgoing->data->getSize(),
@@ -89,7 +149,6 @@ void XLinkOutHost::run() {
                                   duration_cast<microseconds>(t2 - t1));
                 }
 
-                // Attempt dynamic cast to MessageGroup
                 if(auto msgGroupPtr = std::dynamic_pointer_cast<MessageGroup>(outgoing)) {
                     logger::trace("Sending group message to device with {} messages", msgGroupPtr->group.size());
                     for(auto& msg : msgGroupPtr->group) {
@@ -108,17 +167,16 @@ void XLinkOutHost::run() {
                 }
             } catch(const std::exception& ex) {
                 if(isRunning()) {
-                    auto exceptionMessage = fmt::format("Communication exception - possible device error/misconfiguration. Original message '{}'", ex.what());
-                    std::unique_lock<std::mutex> lck(mtx);
+                    logger::error("Communication exception - possible device error/misconfiguration. Original message '{}'", ex.what());
                     logger::info("Waiting for reconnect (XLINKOUTHOST)\n");
-                    isWaitingForReconnect.wait(lck);
-                    if(isDisconnected) throw std::runtime_error(exceptionMessage);
+                    if(!parkUntilReconnect(currentConn, false)) {
+                        return;
+                    }
                     logger::info("Reconnected (XLINKOUTHOST)\n");
                     reconnect = true;
                     break;
                 } else {
-                    // If the node is not running, we can safely ignore the exception, since it's expected
-                    logger::info("XLinkInHost node stopped - exception: {}", ex.what());
+                    logger::info("XLinkOutHost node stopped - exception: {}", ex.what());
                     break;
                 }
             }

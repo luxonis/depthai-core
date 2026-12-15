@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -113,11 +114,8 @@ class DeviceHealthCheck {
    public:
     DeviceHealthCheck() = delete;
 
-    /**
-     * Performs all configured health-check steps and aggregates the results.
-     */
    private:
-    static HealthCheckMetrics run(const DeviceInfo& devInfo, const HealthCheckConfig& config);
+    static HealthCheckMetrics run(const DeviceInfo& devInfo, const HealthCheckConfig& config, const std::function<bool()>& shouldStop = nullptr);
 };
 
 }  // namespace dai

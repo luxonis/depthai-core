@@ -30,6 +30,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
+#include "utility/ProcessLocal.hpp"
 #include "utility/Uuid.hpp"
 
 #ifdef DEPTHAI_ENABLE_CURL
@@ -51,6 +52,8 @@ constexpr std::chrono::seconds DEFAULT_FLUSH_INTERVAL{30};
 constexpr std::chrono::seconds DEFAULT_PING_INTERVAL{std::chrono::minutes(5)};
 constexpr std::chrono::seconds RETRY_DELAY{5};
 constexpr std::chrono::seconds MAX_RETRY_DELAY{30};
+constexpr std::chrono::milliseconds UPLOAD_TIMEOUT{10000};
+constexpr std::chrono::milliseconds SHUTDOWN_UPLOAD_BUDGET{2000};
 constexpr char DEFAULT_POSTHOG_HOST[] = "https://b.luxonis.com";
 constexpr char DEFAULT_POSTHOG_API_KEY[] = "phc_ojEByaCiZZ5eigzaM43PaEVbfLfFDF5NgkXEMPabrT9a";
 constexpr char DEFAULT_TELEMETRY_ROOT_DIR[] = "telemetry";
@@ -97,11 +100,6 @@ std::string normalizeCaptureUrl(std::string url) {
     }
 
     return url;
-}
-
-std::string lowercase(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return value;
 }
 
 std::filesystem::path defaultTelemetryBaseDir() {
@@ -225,7 +223,7 @@ std::string getTelemetryHostOSImpl() {
     if(platformName == "Windows") return "windows";
     if(platformName == "Linux") return "linux";
     if(platformName == "MacOS") return "mac";
-    return lowercase(platformName);
+    return dai::platform::lowercase(platformName);
 }
 
 std::string getTelemetryHostOS() {
@@ -329,8 +327,7 @@ class TemporaryIdsManager {
    public:
     std::string getHostId() {
         std::lock_guard<std::mutex> guard(mutex);
-        // Keep a stable host distinct_id for the lifetime of the process.
-        if(cachedHost.has_value()) {
+        if(cachedHost.has_value()) {  // Keep a stable host distinct_id for the lifetime of the process
             return cachedHost->id;
         }
 
@@ -444,6 +441,7 @@ struct TelemetrySharedState {
     bool initialized{false};
     std::size_t retryCount{0};
     std::optional<Clock::time_point> pausedUntil;
+    std::optional<std::chrono::steady_clock::time_point> uploadDeadline;
 
     TelemetrySharedState();
     ~TelemetrySharedState();
@@ -456,6 +454,7 @@ struct TelemetrySharedState {
     void workerLoop();
     void pingWorkerLoop();
     void flushOneBatch();
+    std::chrono::milliseconds uploadTimeLeft();
     void cleanupRunDirectory();
     void removeFileFromQueueLocked(const std::string& filename);
     void deleteFilesLocked(const std::vector<std::string>& filenames);
@@ -464,8 +463,7 @@ struct TelemetrySharedState {
 };
 
 TelemetrySharedState& telemetrySharedState() {
-    static TelemetrySharedState state;
-    return state;
+    return utility::processLocal<TelemetrySharedState>();
 }
 
 class Telemetry::Impl {
@@ -515,6 +513,8 @@ TelemetrySharedState::TelemetrySharedState() {
         logger::debug("Telemetry curl global init failed: {}", curl_easy_strerror(curlInitResult));
     }
 
+    { cpr::CurlHolder createInitMutex; }  // Creates cpr's static curl_easy_init mutex first, so it outlives this state at exit()
+
     worker = std::thread([this]() { workerLoop(); });
 #else
     logger::debug("Telemetry disabled: depthai-core was built without CURL support");
@@ -527,6 +527,7 @@ TelemetrySharedState::~TelemetrySharedState() {
         pingStopRequested = true;
         stopRequested = true;
         flushRequested = true;
+        uploadDeadline = std::chrono::steady_clock::now() + SHUTDOWN_UPLOAD_BUDGET;
     }
     condition.notify_all();
 
@@ -560,6 +561,7 @@ void TelemetrySharedState::init() {
                   {"host_os_version", getTelemetryHostOSVersion()},
                   {"is_oak_app", !readEnv("OAKAGENT_PRIVATE_HTTP_PWD").empty()},
                   {"uses_python", telemetryUsesPython.load()},
+                  {"correlation_id", readEnv("LUXONIS_TELEMETRY_CORRELATION_ID")},
               });
     }
 }
@@ -650,6 +652,7 @@ void TelemetrySharedState::event(std::string eventName, nlohmann::json propertie
         {"uuid", generateUuidV4()},
     };
 
+    const auto serializedPayload = payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     bool queued = false;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -669,7 +672,7 @@ void TelemetrySharedState::event(std::string eventName, nlohmann::json propertie
             return;
         }
 
-        output << payload.dump();
+        output << serializedPayload;
         if(!output.good()) {
             output.close();
             std::error_code ec;
@@ -811,9 +814,7 @@ void TelemetrySharedState::workerLoop() {
     }
     lock.unlock();
 
-    // Best effort flush on shutdown. This intentionally mirrors the one-shot
-    // behavior of the iOS queue rather than draining the entire backlog.
-    flushOneBatch();
+    flushOneBatch();  // One batch only, as the iOS queue does; the backlog is not drained
 }
 
 void TelemetrySharedState::flushOneBatch() {
@@ -876,6 +877,13 @@ void TelemetrySharedState::flushOneBatch() {
 #ifdef DEPTHAI_ENABLE_CURL
     try {
         for(std::size_t index = 0; index < events.size(); ++index) {
+            const auto timeLeft = uploadTimeLeft();
+            if(timeLeft <= std::chrono::milliseconds::zero()) {
+                logger::debug("Telemetry shutdown budget spent, {} events not sent", events.size() - index);
+                shouldRetry = true;
+                break;
+            }
+
             const auto& queuedEvent = events[index];
             auto properties = queuedEvent.value("properties", nlohmann::json::object());
             if(!properties.is_object()) {
@@ -902,7 +910,10 @@ void TelemetrySharedState::flushOneBatch() {
             auto response = cpr::Post(cpr::Url{captureUrl},
                                       cpr::Body{requestBody.dump()},
                                       cpr::Header{{"Content-Type", "application/json"}, {"User-Agent", std::string("depthai-core/") + build::VERSION}},
-                                      cpr::Timeout{10000},
+                                      cpr::Timeout{timeLeft},
+                                      cpr::ProgressCallback{[this](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, std::intptr_t) {
+                                          return uploadTimeLeft() > std::chrono::milliseconds::zero();
+                                      }},
                                       cpr::VerifySsl(true));
 
             const auto statusCode = response.status_code;
@@ -943,6 +954,15 @@ void TelemetrySharedState::flushOneBatch() {
     retryCount = 0;
     pausedUntil.reset();
     deleteFilesLocked(batchFiles);
+}
+
+std::chrono::milliseconds TelemetrySharedState::uploadTimeLeft() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!uploadDeadline) {
+        return UPLOAD_TIMEOUT;
+    }
+    const auto timeLeft = std::chrono::duration_cast<std::chrono::milliseconds>(*uploadDeadline - std::chrono::steady_clock::now());
+    return std::clamp(timeLeft, std::chrono::milliseconds::zero(), UPLOAD_TIMEOUT);
 }
 
 void TelemetrySharedState::removeFileFromQueueLocked(const std::string& filename) {
@@ -1008,14 +1028,14 @@ void addDeviceTelemetryProperties(const DeviceBase& device, nlohmann::json& prop
     }
 }
 
-void addPipelineTelemetryProperties(const Pipeline& pipeline, nlohmann::json& properties) {
+void addPipelineTelemetryProperties(const std::string& pipelineId, const std::shared_ptr<Device>& defaultDevice, nlohmann::json& properties) {
     normalizeTelemetryProperties(properties);
     if(!properties.contains("pipeline_id")) {
-        properties["pipeline_id"] = pipeline.getTelemetryPipelineId();
+        properties["pipeline_id"] = pipelineId;
     }
-    if(auto device = pipeline.getDefaultDevice()) {
+    if(defaultDevice) {
         if(!properties.contains("device_id")) {
-            properties["device_id"] = device->getTemporaryTelemetryDeviceId();
+            properties["device_id"] = defaultDevice->getTemporaryTelemetryDeviceId();
         }
     }
 }
@@ -1063,11 +1083,11 @@ void Telemetry::event(const DeviceBase& device, std::string eventName, nlohmann:
     }
 }
 
-void Telemetry::event(const Pipeline& pipeline, std::string eventName, nlohmann::json properties) {
+void Telemetry::event(const PipelineImpl& pipeline, std::string eventName, nlohmann::json properties) {
     if(!isTelemetryEnabled()) {
         return;
     }
-    addPipelineTelemetryProperties(pipeline, properties);
+    addPipelineTelemetryProperties(pipeline.telemetryPipelineId, pipeline.defaultDevice, properties);
     if(impl) {
         impl->event(std::move(eventName), std::move(properties));
     }
