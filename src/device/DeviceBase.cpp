@@ -822,17 +822,26 @@ void DeviceBase::waitForRebootAndCollectCrashDump() {
         if(found && (rebootingDeviceInfo.state == X_LINK_UNBOOTED || rebootingDeviceInfo.state == X_LINK_BOOTLOADER)) {
             pimpl->logger.trace("Found rebooting device in {}ns",
                                 std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t1).count());
-            DeviceBase rebootingDevice(config, rebootingDeviceInfo, firmwarePath, true);
-            if(gate) {
-                auto gateState = gate->getState();
-                crashed = (gateState == DeviceGate::SessionState::CRASHED || gateState == DeviceGate::SessionState::DESTROYED);
-            } else {
-                crashed = rebootingDevice.hasCrashDump();
-            }
-            if(crashed && !crashDumpHandled.load()) {
-                collectAndLogCrashDump(&rebootingDevice);
-            } else {
-                pimpl->logger.warn("Device crashed, but no crash dump could be extracted.");
+            try {
+                DeviceBase rebootingDevice(config, rebootingDeviceInfo, firmwarePath, true);
+                if(gate) {
+                    auto gateState = gate->getState();
+                    crashed = (gateState == DeviceGate::SessionState::CRASHED || gateState == DeviceGate::SessionState::DESTROYED);
+                } else {
+                    crashed = rebootingDevice.hasCrashDump();
+                }
+                if(crashed && !crashDumpHandled.load()) {
+                    collectAndLogCrashDump(&rebootingDevice);
+                } else {
+                    pimpl->logger.warn("Device crashed, but no crash dump could be extracted.");
+                }
+            } catch(const std::exception& ex) {
+                if(crashDumpHandled.load()) {
+                    pimpl->logger.warn("Crash dump was retrieved, but callback delivery or archive persistence failed: {}", ex.what());
+                } else {
+                    pimpl->logger.warn("Crash dump retrieval after the reboot failed: {}", ex.what());
+                }
+                return;
             }
             gotDump = crashDumpHandled.load();
             break;
