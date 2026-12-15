@@ -19,6 +19,7 @@
 
 #include "camera/CameraSingleton.hpp"
 #include "camera/LuxonisSidechannel.hpp"
+#include "camera/SeekEagle.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/String.hpp"
@@ -285,17 +286,22 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
             float maxFps;
         };
         std::vector<ModeKey> modeSeen;
-        // Seek Eagle: the 648x492 sensor mode only captures the core's flash passthrough for the Seek SDK (SeekEagle.cpp)
         const bool eagle = isThermalSensor(desc.camera);
-        const auto eagleFlashMode = [eagle](const cam_config_t& c) { return eagle && c.width == 648 && c.height == 492; };
+        const auto eagleFlashMode = [eagle](const cam_config_t& c) {
+            return eagle && c.width == seek_eagle::kFlashWireWidth && c.height == seek_eagle::kFlashCaptureHeight;
+        };
         for(const auto& config : camera.configs) {
             if(!eagle || eagleFlashMode(config)) continue;
             desc.camera.width = config.width;
             desc.camera.height = config.height;
             break;
         }
-        for(const auto& config : camera.configs) {
-            if(eagleFlashMode(config)) continue;
+        for(size_t mode = 0; mode < camera.configs.size(); mode++) {
+            const auto& config = camera.configs[mode];
+            if(eagleFlashMode(config)) {
+                desc.flashSensorMode = static_cast<int>(mode);
+                continue;
+            }
             dai::CameraSensorConfig sensorConfig;
             sensorConfig.width = config.width;
             sensorConfig.height = config.height;
@@ -325,6 +331,7 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
                 modeSeen.push_back({config.width, config.height, config.maxFps});
             }
             desc.camera.configs.push_back(sensorConfig);
+            desc.sensorModes.push_back(static_cast<int>(mode));
         }
         cameras.push_back(desc);
     }
@@ -335,6 +342,15 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
     }
     cameraFeatures = {};
     for(auto cam : cameras) {
+        if(isThermalSensor(cam.camera)) {
+            cam.camera.width = seek_eagle::kOutputWidth;  // the host sees the size of the Seek SDK's frames, not of the sensor's wire mode
+            cam.camera.height = seek_eagle::kOutputHeight;
+            for(auto& config : cam.camera.configs) {
+                config.width = seek_eagle::kOutputWidth;
+                config.height = seek_eagle::kOutputHeight;
+                config.fov = {0, 0, static_cast<float>(seek_eagle::kOutputWidth), static_cast<float>(seek_eagle::kOutputHeight)};
+            }
+        }
         cameraFeatures.push_back(cam.camera);
     }
     cameraNames = {};

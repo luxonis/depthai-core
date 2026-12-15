@@ -44,8 +44,11 @@ class Resources {
     std::unordered_map<std::string, std::vector<std::uint8_t>> resourceMapBootloader;
     std::vector<std::uint8_t> getDeviceFwp(const std::string& fwPath, const std::string& envPath) const;
 
+    std::mutex joinMutex;  // concurrent forks, or a fork during exit, would join the same thread twice
+
    public:
     static Resources& getInstance();
+    void joinLazyThreads();  // also before fork(): the unpack threads do not exist in the child
     Resources(Resources const&) = delete;
     void operator=(Resources const&) = delete;
 

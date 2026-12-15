@@ -1,8 +1,10 @@
 /*
     Thermal camera example.
-    Streams the temperature image from a thermal sensor and
-    displays it with a crosshair with the temperature value at that point.
+    Shows the color output of a thermal sensor, with keys for the settings that the device's sensor has:
+    Seek Eagle on RVC4, Tiny1-C on RVC2.
 */
+#include <algorithm>
+#include <array>
 #include <iostream>
 #include <opencv2/opencv.hpp>
 
@@ -10,133 +12,96 @@
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
 
-volatile int mouseX, mouseY = 0;
-void mouseCallback(int event, int x, int y, int flags, void* userdata) {
-    mouseX = x;
-    mouseY = y;
-}
-
-const cv::Scalar WHITE(255, 255, 255);
-
 constexpr int THERMAL_IMAGE_BRIGHTNESS_STEP = 10;
 
-int main(int argc, char** args) {
+using Palette = dai::ThermalConfig::ThermalColorPalette;
+using AgcMode = dai::ThermalConfig::ThermalAGCMode;
+using LockMode = dai::ThermalConfig::ThermalLinearAGCLockMode;
+const std::array<const char*, 9> PALETTE_NAMES = {"WHITE_HOT", "BLACK_HOT", "SPECTRA", "PRISM", "TYRIAN", "IRON", "AMBER", "HI", "GREEN"};
+const std::array<const char*, 3> AGC_MODE_NAMES = {"LINEAR", "HISTEQ", "LEGACY_HISTEQ"};
+
+int main() {
     dai::Pipeline pipeline(true);
     auto thermal = pipeline.create<dai::node::Thermal>();
-    auto outTemp = thermal->temperature.createOutputQueue();
-    auto inConfig = thermal->inputConfig.createInputQueue();
-    auto thermalConfig = std::make_shared<dai::ThermalConfig>();
-    pipeline.start();
+    auto thermalImgOut = thermal->color.createOutputQueue();
+    auto thermalConfIn = thermal->inputConfig.createInputQueue();
+    auto thermalConf = std::make_shared<dai::ThermalConfig>();
 
-    const char* TEMP_WINDOW = "Thermal";
-    cv::namedWindow(TEMP_WINDOW, cv::WINDOW_NORMAL);
-    cv::setMouseCallback(TEMP_WINDOW, mouseCallback);
-    const int WINDOW_SCALE_MULTIPLIER = 4;
-    bool initialWindowResizeDone = false;
+    pipeline.start();
+    // Keys only for the settings that the device's thermal sensor has: Seek Eagle on RVC4, Tiny1-C on RVC2
+    const bool rvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;
+    if(rvc4) {
+        std::cout << "Keys: p palette, g AGC mode, l fixed 20-40 deg C span, f shutter now, a auto shutter, q quit" << std::endl;
+    } else {
+        std::cout << "Keys: a auto shutter, s manual shutter, n/m brightness, q quit" << std::endl;
+    }
+    const char* WINDOW_NAME = "thermal";
+    cv::namedWindow(WINDOW_NAME, cv::WINDOW_NORMAL);
+    bool initialRescaleDone = false;
     while(true) {
-        auto tempImgFrame = outTemp->get<dai::ImgFrame>();
-        // On OAK-T the thermal stream is rather tiny, so we scale it up for better visualization.
-        if(!initialWindowResizeDone) {
-            cv::resizeWindow(TEMP_WINDOW, tempImgFrame->getWidth() * WINDOW_SCALE_MULTIPLIER, tempImgFrame->getHeight() * WINDOW_SCALE_MULTIPLIER);
-            initialWindowResizeDone = true;
+        auto thermalImg = thermalImgOut->get<dai::ImgFrame>();
+        if(!initialRescaleDone) {
+            cv::resizeWindow(WINDOW_NAME, static_cast<int>(thermalImg->getWidth()), static_cast<int>(thermalImg->getHeight()));
+            initialRescaleDone = true;
         }
-        // Convert the FP16 image frame to CV_32F.
-        cv::Mat frameFp32(tempImgFrame->getHeight(), tempImgFrame->getWidth(), CV_32F);
-        tempImgFrame->getCvFrame().convertTo(frameFp32, CV_32F);
-        // Colorize the temperature frame.
-        cv::Mat normalized;
-        cv::normalize(frameFp32, normalized, 0, 255, cv::NORM_MINMAX, CV_8UC1);
-        cv::Mat colormapped(tempImgFrame->getHeight(), tempImgFrame->getWidth(), CV_8UC3);
-        cv::applyColorMap(normalized, colormapped, cv::COLORMAP_MAGMA);
-        if(mouseX < 0 || mouseY < 0 || mouseX >= colormapped.cols || mouseY >= colormapped.rows) {
-            mouseX = std::max(0, std::min(static_cast<int>(mouseX), colormapped.cols - 1));
-            mouseY = std::max(0, std::min(static_cast<int>(mouseY), colormapped.rows - 1));
-        }
-        double min, max;
-        cv::minMaxLoc(frameFp32, &min, &max);
-        const cv::Scalar textColor(255, 255, 255);
-        ;
-        // Draw crosshair
-        cv::line(colormapped, cv::Point(mouseX - 10, mouseY), cv::Point(mouseX + 10, mouseY), textColor, 1);
-        cv::line(colormapped, cv::Point(mouseX, mouseY - 10), cv::Point(mouseX, mouseY + 10), textColor, 1);
-        // Draw deg C
-        char text[32];
-        snprintf(text, sizeof(text), "%.1f deg C", frameFp32.at<float>(mouseY, mouseX));
-        bool putTextLeft = mouseX > colormapped.cols / 2;
-        cv::putText(colormapped, text, cv::Point(putTextLeft ? mouseX - 100 : mouseX + 10, mouseY - 10), cv::FONT_HERSHEY_SIMPLEX, 0.5, textColor, 1);
-        cv::imshow(TEMP_WINDOW, colormapped);
-        // Can add controls for the sensor in the future here.
-        int key = cv::waitKey(1);
-        bool confUpdated = false;
+        cv::imshow(WINDOW_NAME, thermalImg->getCvFrame());
+        const int key = cv::waitKey(1);
+        bool changed = false;
+        auto& image = thermalConf->imageParams;
+        auto& ffc = thermalConf->ffcParams;
+        auto& agc = thermalConf->agcParams;
         if(key == 'q') {
             break;
+        } else if(key == 'n' && !rvc4) {
+            const int level = image.brightnessLevel.value_or(THERMAL_IMAGE_BRIGHTNESS_STEP);
+            image.brightnessLevel = static_cast<uint8_t>(std::max(level - THERMAL_IMAGE_BRIGHTNESS_STEP, 0));
+            std::cout << "Set image brightness level to " << static_cast<int>(*image.brightnessLevel) << std::endl;
+            changed = true;
+        } else if(key == 'm' && !rvc4) {
+            const int level = image.brightnessLevel.value_or(0);
+            image.brightnessLevel = static_cast<uint8_t>(std::min(level + THERMAL_IMAGE_BRIGHTNESS_STEP, 255));
+            std::cout << "Set image brightness level to " << static_cast<int>(*image.brightnessLevel) << std::endl;
+            changed = true;
         } else if(key == 'a') {
-            if(!thermalConfig->ffcParams.autoFFC) {
-                thermalConfig->ffcParams.autoFFC = false;
-            }
-            thermalConfig->ffcParams.autoFFC = !*thermalConfig->ffcParams.autoFFC;
-            confUpdated = true;
-        } else if(key == 'n') {
-            if(!thermalConfig->imageParams.brightnessLevel) {
-                thermalConfig->imageParams.brightnessLevel = 1;
-            }
-            if(*thermalConfig->imageParams.brightnessLevel >= 1) {
-                *thermalConfig->imageParams.brightnessLevel -= 1;
+            ffc.autoFFC = !ffc.autoFFC.value_or(true);
+            std::cout << "Set auto shutter to " << (*ffc.autoFFC ? "on." : "off.") << std::endl;
+            changed = true;
+        } else if(key == 's' && !rvc4) {
+            ffc.closeManualShutter = !ffc.closeManualShutter.value_or(false);
+            std::cout << (*ffc.closeManualShutter ? "Closing" : "Opening") << " manual shutter." << std::endl;
+            changed = true;
+        } else if(key == 'p' && rvc4) {
+            const auto palette = static_cast<size_t>(image.colorPalette.value_or(Palette::WHITE_HOT));  // WHITE_HOT at start
+            image.colorPalette = static_cast<Palette>((palette + 1) % PALETTE_NAMES.size());
+            std::cout << "Set color palette to " << PALETTE_NAMES[static_cast<size_t>(*image.colorPalette)] << std::endl;
+            changed = true;
+        } else if(key == 'g' && rvc4) {
+            agc.mode = static_cast<AgcMode>(agc.mode ? (static_cast<size_t>(*agc.mode) + 1) % AGC_MODE_NAMES.size() : 0);
+            std::cout << "Set AGC mode to " << AGC_MODE_NAMES[static_cast<size_t>(*agc.mode)] << std::endl;
+            changed = true;
+        } else if(key == 'l' && rvc4) {
+            // The same temperature gets the same color in every frame: 20 deg C and colder darkest, 40 deg C and hotter brightest
+            const bool fixed = agc.linearLockMode != LockMode::MANUAL;
+            agc.mode = AgcMode::LINEAR;
+            if(fixed) {
+                agc.linearLockMode = LockMode::MANUAL;
+                agc.linearMin = 20.0f;
+                agc.linearMax = 40.0f;
             } else {
-                thermalConfig->imageParams.brightnessLevel = 0;
+                agc.linearLockMode = LockMode::AUTO;
             }
-            confUpdated = true;
-        } else if(key == 'm') {
-            if(!thermalConfig->imageParams.brightnessLevel) {
-                thermalConfig->imageParams.brightnessLevel = 0;
-            }
-            if(thermalConfig->imageParams.brightnessLevel >= 3) {
-                thermalConfig->imageParams.brightnessLevel = 3;
-            }
-            *thermalConfig->imageParams.brightnessLevel += 1;
-            confUpdated = true;
-        } else if(key == 'r') {
-            if(!thermalConfig->imageParams.orientation) {
-                thermalConfig->imageParams.orientation = dai::ThermalConfig::ThermalImageOrientation::Normal;
-            }
-            auto orientation = static_cast<uint8_t>(*thermalConfig->imageParams.orientation) + 1;
-            if(orientation > 3) {
-                orientation = 0;
-            }
-            thermalConfig->imageParams.orientation = static_cast<dai::ThermalConfig::ThermalImageOrientation>(orientation);
-            confUpdated = true;
-        } else if(key == 't') {
-            if(!thermalConfig->imageParams.timeNoiseFilterLevel) {
-                thermalConfig->imageParams.timeNoiseFilterLevel = 1;
-            }
-            if(*thermalConfig->imageParams.timeNoiseFilterLevel == 0) {
-                thermalConfig->imageParams.timeNoiseFilterLevel = 0;
-            } else {
-                *thermalConfig->imageParams.timeNoiseFilterLevel -= 1;
-            }
-            confUpdated = true;
-        } else if(key == 'z') {
-            if(!thermalConfig->imageParams.timeNoiseFilterLevel) {
-                thermalConfig->imageParams.timeNoiseFilterLevel = 0;
-            }
-            if(*thermalConfig->imageParams.timeNoiseFilterLevel == 3) {
-                thermalConfig->imageParams.timeNoiseFilterLevel = 3;
-            } else {
-                *thermalConfig->imageParams.timeNoiseFilterLevel += 1;
-            }
-            confUpdated = true;
-        } else if(key == 's') {
-            if(!thermalConfig->ffcParams.closeManualShutter.has_value()) {
-                thermalConfig->ffcParams.closeManualShutter = false;
-            }
-            *thermalConfig->ffcParams.closeManualShutter = !*thermalConfig->ffcParams.closeManualShutter;
-            std::cout << (*thermalConfig->ffcParams.closeManualShutter ? "Closing" : "Opening") << " manual shutter." << std::endl;
-            confUpdated = true;
+            std::cout << "Set linear AGC to " << (fixed ? "20-40 deg C." : "the scene's range.") << std::endl;
+            changed = true;
+        } else if(key == 'f' && rvc4) {
+            // One shutter cycle; sent on its own, so later configs don't repeat it
+            auto trigger = std::make_shared<dai::ThermalConfig>();
+            trigger->ffcParams.triggerFFC = true;
+            thermalConfIn->send(trigger);
+            std::cout << "Shutter (flat field correction) triggered." << std::endl;
         }
-        if(confUpdated) {
-            inConfig->send(thermalConfig);
+        if(changed) {
+            thermalConfIn->send(thermalConf);
         }
     }
-
     return 0;
 }
