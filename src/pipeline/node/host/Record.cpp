@@ -1027,7 +1027,7 @@ bool RecordVideo::runOnHost() const {
     bool linked = false;
     bool rawOnly = true;
     try {
-        const auto connectionMap = getParentPipeline().getConnectionMap();
+        const auto connectionMap = getPipelineConnectionMap();
         for(const auto& entry : connectionMap) {
             for(const auto& connection : entry.second) {
                 if(connection.in != &input) continue;
@@ -1055,7 +1055,7 @@ void RecordVideo::buildStage1() {
     }
     bool rawOnly = false;
     bool linked = false;
-    const auto connectionMap = getParentPipeline().getConnectionMap();
+    const auto connectionMap = getPipelineConnectionMap();
     for(const auto& entry : connectionMap) {
         for(const auto& connection : entry.second) {
             if(connection.in != &input) continue;

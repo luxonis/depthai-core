@@ -70,6 +70,9 @@ class LockingQueue {
         return blocking;
     }
 
+   protected:
+    friend class MessageQueue;
+
     void allowOneOverflow() {
         std::unique_lock<std::mutex> lock(guard);
         ++overflowSlots;
@@ -81,6 +84,7 @@ class LockingQueue {
         overflowSlots = 0;
     }
 
+   public:
     void destruct() {
         std::unique_lock<std::mutex> lock(guard);
         if(!destructed) {

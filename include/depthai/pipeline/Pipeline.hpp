@@ -550,10 +550,6 @@ class Pipeline {
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
-    /// Get each node's output connections, keyed by node id.
-    NodeConnectionMap getConnectionMap() const {
-        return impl()->getConnectionMap();
-    }
 
     /// Get pipelines AssetManager as reference
     const AssetManager& getAssetManager() const {

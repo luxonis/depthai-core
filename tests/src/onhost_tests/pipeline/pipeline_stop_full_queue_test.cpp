@@ -112,6 +112,13 @@ std::filesystem::path writeTinyVideo(const std::filesystem::path& dir) {
     return {};
 }
 
+class OverflowLockingQueue : public dai::LockingQueue<int> {
+   public:
+    using dai::LockingQueue<int>::LockingQueue;
+    using dai::LockingQueue<int>::allowOneOverflow;
+    using dai::LockingQueue<int>::clearOverflow;
+};
+
 class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
    public:
     constexpr static const char* NAME = "StatusSink";
@@ -132,7 +139,7 @@ class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
 }  // namespace
 
 TEST_CASE("LockingQueue one-shot overflow leaves max size unchanged") {
-    dai::LockingQueue<int> queue(2, true);
+    OverflowLockingQueue queue(2, true);
     REQUIRE(queue.push(1));
     REQUIRE(queue.push(2));
     REQUIRE_FALSE(queue.tryWaitAndPush(3, std::chrono::milliseconds(30)));
@@ -164,7 +171,7 @@ TEST_CASE("LockingQueue one-shot overflow leaves max size unchanged") {
     REQUIRE_FALSE(queue.tryWaitAndPush(5, std::chrono::milliseconds(30)));
     REQUIRE(queue.getSize() == 4u);
 
-    dai::LockingQueue<int> dropping(1, false);
+    OverflowLockingQueue dropping(1, false);
     dropping.allowOneOverflow();
     REQUIRE(dropping.push(1));
     REQUIRE(dropping.push(2));
@@ -244,7 +251,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
 }
 
 TEST_CASE("pipeline stop returns when a full status queue has a queued stop then start") {
-    dai::LockingQueue<int> credits(2, true);
+    OverflowLockingQueue credits(2, true);
     REQUIRE(credits.push(1));
     REQUIRE(credits.push(2));
     credits.allowOneOverflow();

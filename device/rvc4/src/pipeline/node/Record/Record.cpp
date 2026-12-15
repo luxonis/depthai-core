@@ -157,7 +157,7 @@ struct RecordVideo::State {
         if(videoFpsReady) return;
         videoFpsReady = true;
         if(config.fpsSet) return;
-        const auto connections = node.getParentPipeline().getConnectionMap();
+        const auto connections = node.getPipelineConnectionMap();
         std::unordered_set<const Node::Input*> seen;
         if(const auto rate = fpsFromInput(connections, &node.input, 0, seen)) {
             videoFps = *rate;
@@ -220,7 +220,7 @@ struct RecordVideo::State {
 
     void requestUpstreamKeyframe() {
         bool found = false;
-        const auto connectionMap = node.getParentPipeline().getConnectionMap();
+        const auto connectionMap = node.getPipelineConnectionMap();
         for(const auto& entry : connectionMap) {
             for(const auto& connection : entry.second) {
                 if(connection.in != &node.input) continue;
