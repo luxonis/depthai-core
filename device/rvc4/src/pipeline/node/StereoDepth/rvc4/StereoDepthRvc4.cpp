@@ -3,20 +3,11 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
-
-#include "../StereoDepth.hpp"
-#include "depthai/common/Extrinsics.hpp"
-#include "depthai/common/ImgTransformations.hpp"
-#include "depthai/pipeline/Assets.hpp"
-#include "depthai/utility/matrixOps.hpp"
-#include "pipeline/PipelineBuilder.hpp"
-#include "utility/BsplineUtils.hpp"
-
-#include <chrono>
 #include <memory>
+#include <opencv2/calib3d.hpp>
 #include <vector>
 
 #include "../BrightnessFilter/BrightnessFilter.hpp"
@@ -24,14 +15,21 @@
 #include "../MedianFilter/MedianFilter.hpp"
 #include "../SpatialFilter/SpatialFilter.hpp"
 #include "../SpeckleFilter/SpeckleFilter.hpp"
+#include "../StereoDepth.hpp"
 #include "../TemporalFilter/TemporalFilter.hpp"
 #include "../ThresholdFilter/ThresholdFilter.hpp"
+#include "depthai/common/Extrinsics.hpp"
+#include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/LockingQueue.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "hexagon/StereoDepthDsp/shared/StereoDepthDspConfig.h"
 #include "hexagon/utilities/utilities.hpp"
+#include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
 
@@ -193,9 +191,9 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     return rectification;
 }
 
-static void correctMesh(const dai::BsplineCorrection& correction, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+static void refineMesh(const dai::DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
     for(auto& p : mesh) {
-        const auto raw = dai::utility::correctBspline(correction, intrinsicMatrix, {{p.x, p.y}});
+        const auto raw = dai::utility::refinePixel(refinement, intrinsicMatrix, {{p.x, p.y}});
         p.x = static_cast<float>(raw[0]);
         p.y = static_cast<float>(raw[1]);
     }
@@ -1491,7 +1489,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     std::cout << "Loading calibration data from socket leftSocket " << (int)leftSocket << " and rightSocket " << (int)rightSocket << std::endl;
 
     auto pipeline = getParentPipeline();
-    const bool splineRectification = pipeline.isBsplineCorrectionEnabled();
+    const bool refineRectification = pipeline.isDistortionRefinementEnabled();
 
     bool isCalib = false;
     CalibrationHandler calib;
@@ -1533,8 +1531,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         outFrameHeight = tmp;
     }
 
-    if(splineRectification && enableRectification && (!isCalib || isVertical || properties.mesh.meshSize)) {
-        throw std::runtime_error("B-spline correction in StereoDepth needs a calibration, horizontal stereo and no custom mesh");
+    if(refineRectification && enableRectification && (!isCalib || isVertical || properties.mesh.meshSize)) {
+        throw std::runtime_error("Distortion refinement in StereoDepth needs a calibration, horizontal stereo and no custom mesh");
     }
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
@@ -1734,9 +1732,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
 
-            if(splineRectification) {
-                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), leftSocket), M1, leftMesh);
-                correctMesh(dai::utility::requireBsplineCorrection(calib.getEepromData(), rightSocket), M2, rightMesh);
+            if(refineRectification) {
+                refineMesh(dai::utility::requireDistortionRefinement(calib.getEepromData(), leftSocket), M1, leftMesh);
+                refineMesh(dai::utility::requireDistortionRefinement(calib.getEepromData(), rightSocket), M2, rightMesh);
             }
 
             for(auto& p : leftMesh) {

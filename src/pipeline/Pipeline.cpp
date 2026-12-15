@@ -34,8 +34,8 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
-#include "utility/BsplineUtils.hpp"
 #include "utility/Compression.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -789,14 +789,14 @@ void PipelineImpl::setAutoCalibrationMode(PipelineAutoCalibrationMode mode) {
     autoCalibrationModeSetByApi = true;
 }
 
-void PipelineImpl::enableBsplineCorrection(bool enable) {
-    DAI_CHECK_V(!isBuilt(), "Cannot change B-spline correction once the pipeline is built.");
-    globalProperties.bsplineCorrection = enable;
+void PipelineImpl::enableDistortionRefinement(bool enable) {
+    DAI_CHECK_V(!isBuilt(), "Cannot change distortion refinement once the pipeline is built.");
+    globalProperties.distortionRefinement = enable;
 }
 
-void PipelineImpl::validateBsplineCorrection() const {
-    if(!globalProperties.bsplineCorrection) return;
-    static const std::unordered_set<std::string> nodesWithoutCorrection = {"Align",  // A node leaves this list once it applies the correction
+void PipelineImpl::validateDistortionRefinement() const {
+    if(!globalProperties.distortionRefinement) return;
+    static const std::unordered_set<std::string> nodesWithoutRefinement = {"Align",  // A node leaves this list once it applies the refinement
                                                                            "AutoCalibration",
                                                                            "BasaltVIO",
                                                                            "DynamicCalibration",
@@ -809,15 +809,15 @@ void PipelineImpl::validateBsplineCorrection() const {
                                                                            "ToFStereoFusion"};
     const auto refuse = [](const std::string& what) {
         throw std::runtime_error(fmt::format(
-            "B-spline correction is enabled, but {} does not apply it. Remove it, or build the pipeline without Pipeline::enableBsplineCorrection", what));
+            "Distortion refinement is enabled, but {} does not apply it. Remove it, or build the pipeline without Pipeline::enableDistortionRefinement", what));
     };
     for(const auto& node : getAllNodes()) {
-        if(nodesWithoutCorrection.count(node->getName()) != 0) refuse(node->getName());
+        if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
         if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
             const auto socket = camera->getBoardSocket();
             const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
-            DAI_CHECK_V(device != nullptr, "B-spline correction needs a device to read the calibration of {}", toString(socket));
-            utility::requireBsplineCorrection(device->getCalibration().getEepromData(), socket);
+            DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
+            utility::requireDistortionRefinement(device->getCalibration().getEepromData(), socket);
             for(const auto& request : camera->properties.outputRequests) {
                 if(request.enableUndistortion.value_or(false)) refuse("the undistortion of " + toString(socket));
             }
@@ -1321,9 +1321,9 @@ void PipelineImpl::build() {
         }
     }
     #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    if(globalProperties.bsplineCorrection && autoCalibrationMode != PipelineAutoCalibrationMode::OFF) {
+    if(globalProperties.distortionRefinement && autoCalibrationMode != PipelineAutoCalibrationMode::OFF) {
         Logging::getInstance().logger.info(
-            "B-spline correction is enabled and AutoCalibration does not apply it. Disabling implicit AutoCalibration at startup.");
+            "Distortion refinement is enabled and AutoCalibration does not apply it. Disabling implicit AutoCalibration at startup.");
         autoCalibrationMode = PipelineAutoCalibrationMode::OFF;
     }
     if((autoCalibrationMode == PipelineAutoCalibrationMode::CONTINUOUS || autoCalibrationMode == PipelineAutoCalibrationMode::ON_START)
@@ -1650,7 +1650,7 @@ void PipelineImpl::start() {
 
     build();
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    validateBsplineCorrection();
+    validateDistortionRefinement();
 #endif
 
     for(const auto& node : getAllNodes()) {

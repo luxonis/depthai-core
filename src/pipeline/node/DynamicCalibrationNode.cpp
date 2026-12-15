@@ -439,7 +439,7 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
     device->setCalibration(handler);
     if(flash) {
         auto eepromData = handler.getEepromData();
-        eepromData.bsplineCorrections.clear();  // The EEPROM stores the OpenCV model only; the corrections stay active at runtime
+        eepromData.distortionRefinements.clear();  // The EEPROM stores the OpenCV model only; the refinements stay active at runtime
         device->flashCalibration(CalibrationHandler(eepromData));
     }
 }

@@ -10,15 +10,15 @@ void signalHandler(int) {
     quitEvent = true;
 }
 
-// Usage: stereo_bspline [calibration.json with B-spline corrections of CAM_B and CAM_C; default: the device calibration]
+// Usage: stereo_distortion_refinement [calibration.json with distortion refinements of CAM_B and CAM_C; default: the device calibration]
 int main(int argc, char** argv) {
     signal(SIGTERM, signalHandler);
     signal(SIGINT, signalHandler);
 
     dai::Pipeline pipeline;
     if(argc > 1) pipeline.setCalibrationData(dai::CalibrationHandler(argv[1]));
-    // Every node that uses a camera's lens model applies its B-spline correction; start() fails if a camera has none
-    pipeline.enableBsplineCorrection();
+    // Every node that uses a camera's lens model applies its distortion refinement; start() fails if a camera has none
+    pipeline.enableDistortionRefinement();
 
     auto monoLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto monoRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);

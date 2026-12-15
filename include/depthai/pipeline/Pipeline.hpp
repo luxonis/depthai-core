@@ -121,8 +121,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;  // Non-master devices only; the master uses 'board'
     GlobalProperties getGlobalProperties() const;
     void setGlobalProperties(const GlobalProperties& globalProperties);
-    void enableBsplineCorrection(bool enable);
-    void validateBsplineCorrection() const;
+    void enableDistortionRefinement(bool enable);
+    void validateDistortionRefinement() const;
     void setDefaultDeviceProperties(const DeviceProperties& deviceProperties);
     void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
     std::optional<DeviceProperties> getDefaultDeviceProperties() const;
@@ -420,20 +420,20 @@ class Pipeline {
     }
 
     /**
-     * Apply the B-spline corrections of the calibration (see CalibrationHandler::setBsplineCorrection) in every node
+     * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) in every node
      * that uses a camera's lens model, so all outputs use the same camera model. Off by default.
-     * While on, the pipeline refuses to start when a camera has no valid correction or a node cannot apply
-     * corrections yet.
+     * While on, the pipeline refuses to start when a camera has no valid refinement or a node cannot apply
+     * refinements yet.
      */
-    void enableBsplineCorrection(bool enable = true) {
-        impl()->enableBsplineCorrection(enable);
+    void enableDistortionRefinement(bool enable = true) {
+        impl()->enableDistortionRefinement(enable);
     }
 
     /**
-     * Whether the pipeline applies B-spline corrections, see enableBsplineCorrection
+     * Whether the pipeline applies distortion refinements, see enableDistortionRefinement
      */
-    bool isBsplineCorrectionEnabled() const {
-        return impl()->getGlobalProperties().bsplineCorrection;
+    bool isDistortionRefinementEnabled() const {
+        return impl()->getGlobalProperties().distortionRefinement;
     }
 
     /**

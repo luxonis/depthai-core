@@ -6,14 +6,14 @@ import cv2
 import depthai as dai
 
 parser = argparse.ArgumentParser()
-parser.add_argument("calibration", nargs="?", help="Calibration JSON with B-spline corrections of CAM_B and CAM_C; default: the device calibration")
+parser.add_argument("calibration", nargs="?", help="Calibration JSON with distortion refinements of CAM_B and CAM_C; default: the device calibration")
 args = parser.parse_args()
 
 pipeline = dai.Pipeline()
 if args.calibration:
     pipeline.setCalibrationData(dai.CalibrationHandler(args.calibration))
-# Every node that uses a camera's lens model applies its B-spline correction; start() fails if a camera has none
-pipeline.enableBsplineCorrection()
+# Every node that uses a camera's lens model applies its distortion refinement; start() fails if a camera has none
+pipeline.enableDistortionRefinement()
 
 monoLeft = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
 monoRight = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)

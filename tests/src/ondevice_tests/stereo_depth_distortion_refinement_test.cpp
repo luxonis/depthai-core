@@ -1,14 +1,14 @@
 /**
- * B-spline correction in StereoDepth on device (RVC2 and RVC4).
+ * Distortion refinement in StereoDepth on device (RVC2 and RVC4).
  *
  * The synthetic cameras are pinhole (f = 800 px, 1280x800, 7.5 cm baseline) with an OpenCV model of radial distortion
  * k1. The raw left image is shifted 4 px right and the raw right image 2 px left of what that OpenCV model predicts,
- * and each camera's B-spline correction holds exactly that shift. With the correction enabled, rectification must undo
+ * and each camera's distortion refinement holds exactly that shift. With the refinement enabled, rectification must undo
  * both and give the true depth of textured squares at known disparities; without it, it must not. With a native scale
- * of 2 the calibration is 2560x1600 and the 1280x800 frames are a downscaled input, so the correction must follow the
+ * of 2 the calibration is 2560x1600 and the 1280x800 frames are a downscaled input, so the refinement must follow the
  * frame's intrinsics. stereoEnableDistortionCorrection stays false, its default, so the distortion must be applied
- * because of the correction. The calibration exists only in the pipeline: nothing is written to the device. Run with
- * the Catch2 filter [bspline] on an RVC2 or RVC4 device.
+ * because of the refinement. The calibration exists only in the pipeline: nothing is written to the device. Run with
+ * the Catch2 filter [distortion_refinement] on an RVC2 or RVC4 device.
  */
 #include <algorithm>
 #include <array>
@@ -59,17 +59,17 @@ dai::CalibrationHandler pinholeCalibration(int scale, float k1) {
     return result;
 }
 
-/** Correction that moves every pixel the OpenCV model predicts by shift pixels to the right (at the 1280x800 frames) */
-dai::BsplineCorrection shiftCorrection(int shift) {
-    dai::BsplineCorrection correction;
-    correction.nx = 8;
-    correction.ny = 6;
-    correction.gridBounds = {-WIDTH / 2 / FOCAL, -HEIGHT / 2 / FOCAL, WIDTH / 2 / FOCAL, HEIGHT / 2 / FOCAL};
-    for(int i = 0; i < correction.nx * correction.ny; ++i) {
-        correction.controlPoints.push_back(shift / FOCAL);
-        correction.controlPoints.push_back(0);
+/** Refinement that moves every pixel the OpenCV model predicts by shift pixels to the right (at the 1280x800 frames) */
+dai::DistortionRefinement shiftRefinement(int shift) {
+    dai::DistortionRefinement refinement;
+    refinement.nx = 8;
+    refinement.ny = 6;
+    refinement.gridBounds = {-WIDTH / 2 / FOCAL, -HEIGHT / 2 / FOCAL, WIDTH / 2 / FOCAL, HEIGHT / 2 / FOCAL};
+    for(int i = 0; i < refinement.nx * refinement.ny; ++i) {
+        refinement.controlPoints.push_back(shift / FOCAL);
+        refinement.controlPoints.push_back(0);
     }
-    return correction;
+    return refinement;
 }
 
 /** Smooth random texture (noise on a 4 px grid, bilinear), so that the sub-pixel resampling of rectification keeps the left and right images alike */
@@ -177,18 +177,18 @@ double squareMatch(const dai::ImgFrame& depth) {
     return worst;
 }
 
-dai::CalibrationHandler calibrationWithCorrections(int nativeScale, float k1) {
+dai::CalibrationHandler calibrationWithRefinements(int nativeScale, float k1) {
     auto calibration = pinholeCalibration(nativeScale, k1);
-    calibration.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, shiftCorrection(LEFT_SHIFT));
-    calibration.setBsplineCorrection(dai::CameraBoardSocket::CAM_C, shiftCorrection(RIGHT_SHIFT));
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, shiftRefinement(LEFT_SHIFT));
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, shiftRefinement(RIGHT_SHIFT));
     return calibration;
 }
 
 /** Depth of the synthetic pair */
-std::shared_ptr<dai::ImgFrame> runStereo(bool correction, int nativeScale, float k1) {
+std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float k1) {
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationWithCorrections(nativeScale, k1));  // pipeline-local only, never the device's storage
-    pipeline.enableBsplineCorrection(correction);
+    pipeline.setCalibrationData(calibrationWithRefinements(nativeScale, k1));  // pipeline-local only, never the device's storage
+    pipeline.enableDistortionRefinement(refinement);
 
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     stereo->setInputResolution(WIDTH, HEIGHT);
@@ -211,7 +211,7 @@ std::shared_ptr<dai::ImgFrame> runStereo(bool correction, int nativeScale, float
 }
 }  // namespace
 
-TEST_CASE("StereoDepth applies the B-spline correction on top of OpenCV, also for a scaled input", "[bspline]") {
+TEST_CASE("StereoDepth applies the distortion refinement on top of OpenCV, also for a scaled input", "[distortion_refinement]") {
     const int nativeScale = GENERATE(1, 2);
     const float k1 = GENERATE(0.0f, -0.1f);
     CAPTURE(nativeScale, k1);
@@ -219,18 +219,18 @@ TEST_CASE("StereoDepth applies the B-spline correction on top of OpenCV, also fo
     CHECK(squareMatch(*runStereo(false, nativeScale, k1)) < 0.5);   // 6 px of extra disparity puts the depth 16-27 % off
 }
 
-TEST_CASE("The pipeline refuses to start when B-spline correction cannot apply everywhere", "[bspline]") {
+TEST_CASE("The pipeline refuses to start when distortion refinement cannot apply everywhere", "[distortion_refinement]") {
     dai::Pipeline pipeline;
-    auto calibration = calibrationWithCorrections(1, 0.0f);
+    auto calibration = calibrationWithRefinements(1, 0.0f);
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
-    pipeline.enableBsplineCorrection();
+    pipeline.enableDistortionRefinement();
 
-    SECTION("a camera has no correction") {
-        calibration.clearBsplineCorrection(dai::CameraBoardSocket::CAM_C);
+    SECTION("a camera has no refinement") {
+        calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
         pipeline.setCalibrationData(calibration);
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("camera CAM_C has no B-spline correction"));
+        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("camera CAM_C has no distortion refinement"));
     }
-    SECTION("a node does not apply corrections") {
+    SECTION("a node does not apply refinements") {
         pipeline.setCalibrationData(calibration);
         pipeline.create<dai::node::ImageAlign>();
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("ImageAlign does not apply it"));

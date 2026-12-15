@@ -1,4 +1,4 @@
-#include "utility/BsplineUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +18,7 @@ std::array<double, 4> cubicBasis(double t) {
     return {{(1 - 3 * t + 3 * t2 - t3) / 6, (4 - 6 * t2 + 3 * t3) / 6, (1 + 3 * t + 3 * t2 - 3 * t3) / 6, t3 / 6}};
 }
 
-std::array<double, 2> bsplineDelta(const BsplineCorrection& c, double ux, double uy) {
+std::array<double, 2> refinementDelta(const DistortionRefinement& c, double ux, double uy) {
     const double ix = 1
                       + (std::clamp(ux, c.gridBounds[0], c.gridBounds[2]) - c.gridBounds[0]) / (c.gridBounds[2] - c.gridBounds[0])
                             * (c.nx - 3);  // Control point i at ix = i; offset / span is in [0, 1], so no overflow
@@ -40,34 +40,34 @@ std::array<double, 2> bsplineDelta(const BsplineCorrection& c, double ux, double
 
 }  // namespace
 
-void validateBspline(const BsplineCorrection& c) {
+void validateDistortionRefinement(const DistortionRefinement& c) {
     const auto finite = [](double v) { return std::isfinite(v); };
     require(c.nx >= 4 && c.ny >= 4 && c.nx <= 128 && c.ny <= 128 && c.controlPoints.size() == 2 * static_cast<size_t>(c.nx) * c.ny,
-            "Invalid B-spline correction grid size or control point count");
+            "Invalid distortion refinement grid size or control point count");
     require(std::all_of(c.gridBounds.begin(), c.gridBounds.end(), finite) && std::isfinite(c.gridBounds[2] - c.gridBounds[0])
                 && std::isfinite(c.gridBounds[3] - c.gridBounds[1]) && c.gridBounds[0] < c.gridBounds[2] && c.gridBounds[1] < c.gridBounds[3],
-            "Invalid B-spline correction grid bounds");
-    require(std::all_of(c.controlPoints.begin(), c.controlPoints.end(), finite), "Nonfinite B-spline control points");
+            "Invalid distortion refinement grid bounds");
+    require(std::all_of(c.controlPoints.begin(), c.controlPoints.end(), finite), "Nonfinite distortion refinement control points");
 }
 
-BsplineCorrection requireBsplineCorrection(const EepromData& eeprom, CameraBoardSocket socket) {
-    const auto it = eeprom.bsplineCorrections.find(socket);
-    if(it == eeprom.bsplineCorrections.end()) {
-        throw std::runtime_error("B-spline correction is enabled, but camera " + toString(socket)
-                                 + " has no B-spline correction. Set it with CalibrationHandler::setBsplineCorrection and "
-                                   "Pipeline::setCalibrationData, or build the pipeline without Pipeline::enableBsplineCorrection");
+DistortionRefinement requireDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket) {
+    const auto it = eeprom.distortionRefinements.find(socket);
+    if(it == eeprom.distortionRefinements.end()) {
+        throw std::runtime_error("Distortion refinement is enabled, but camera " + toString(socket)
+                                 + " has no distortion refinement. Set it with CalibrationHandler::setDistortionRefinement and "
+                                   "Pipeline::setCalibrationData, or build the pipeline without Pipeline::enableDistortionRefinement");
     }
     try {
-        validateBspline(it->second);
+        validateDistortionRefinement(it->second);
     } catch(const std::invalid_argument& e) {
-        throw std::runtime_error("Invalid B-spline correction of camera " + toString(socket) + ": " + e.what());
+        throw std::runtime_error("Invalid distortion refinement of camera " + toString(socket) + ": " + e.what());
     }
     return it->second;
 }
 
-std::array<double, 2> correctBspline(const BsplineCorrection& c,
-                                     const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
-                                     const std::array<double, 2>& pixel) {
+std::array<double, 2> refinePixel(const DistortionRefinement& c,
+                                  const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
+                                  const std::array<double, 2>& pixel) {
     const auto apply = [](const auto& m, double x, double y) {  // Homogeneous: K may carry skew, rotation or perspective from ImgTransformation
         const double w = m[2][0] * x + m[2][1] * y + m[2][2];
         return std::array<double, 2>{{(m[0][0] * x + m[0][1] * y + m[0][2]) / w, (m[1][0] * x + m[1][1] * y + m[1][2]) / w}};
@@ -85,17 +85,17 @@ std::array<double, 2> correctBspline(const BsplineCorrection& c,
     require(det != 0 && std::isfinite(det), "Singular or nonfinite intrinsic matrix");
     const auto u = apply(adjugate, pixel[0], pixel[1]);
     if(!std::isfinite(u[0]) || !std::isfinite(u[1])) return pixel;  // A nonfinite or huge pixel, or one on the vanishing line of K, stays as it is
-    const auto d = bsplineDelta(c, u[0], u[1]);
+    const auto d = refinementDelta(c, u[0], u[1]);
     return apply(k, u[0] + d[0], u[1] + d[1]);
 }
 
-std::vector<std::array<double, 2>> correctPointsBspline(const std::vector<std::array<double, 2>>& pixels,
-                                                        const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
-                                                        const BsplineCorrection& correction) {
-    validateBspline(correction);
+std::vector<std::array<double, 2>> applyDistortionRefinement(const std::vector<std::array<double, 2>>& pixels,
+                                                             const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
+                                                             const DistortionRefinement& refinement) {
+    validateDistortionRefinement(refinement);
     std::vector<std::array<double, 2>> raw;
     raw.reserve(pixels.size());
-    for(const auto& pixel : pixels) raw.push_back(correctBspline(correction, intrinsicMatrix, pixel));
+    for(const auto& pixel : pixels) raw.push_back(refinePixel(refinement, intrinsicMatrix, pixel));
     return raw;
 }
 

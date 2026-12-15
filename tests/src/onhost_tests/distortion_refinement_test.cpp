@@ -1,4 +1,4 @@
-// B-spline correction on top of the OpenCV model: what it does to pixels, and that one correction serves every scaled
+// Distortion refinement on top of the OpenCV model: what it does to pixels, and that one refinement serves every scaled
 // or cropped image of the camera.
 #include <algorithm>
 #include <catch2/catch_all.hpp>
@@ -6,21 +6,21 @@
 #include <random>
 
 #include "depthai/device/CalibrationHandler.hpp"
-#include "utility/BsplineUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 using namespace dai::utility;
 
 namespace {
 constexpr std::array<double, 4> NATIVE_K = {{800., 805., 640., 400.}};
 
-/** correctBspline with the pinhole intrinsic matrix of k = {fx, fy, cx, cy} */
-std::array<double, 2> correct(const dai::BsplineCorrection& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
+/** refinePixel with the pinhole intrinsic matrix of k = {fx, fy, cx, cy} */
+std::array<double, 2> correct(const dai::DistortionRefinement& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
     const std::array<std::array<float, 3>, 3> matrix{{{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};
-    return correctBspline(c, matrix, p);
+    return refinePixel(c, matrix, p);
 }
 
-dai::BsplineCorrection correctionOf(double (*field)(double u, double v, int axis)) {
-    dai::BsplineCorrection c;
+dai::DistortionRefinement refinementOf(double (*field)(double u, double v, int axis)) {
+    dai::DistortionRefinement c;
     c.nx = 12;
     c.ny = 8;
     c.gridBounds = {-0.8, -0.5, 0.8, 0.5};
@@ -33,7 +33,7 @@ dai::BsplineCorrection correctionOf(double (*field)(double u, double v, int axis
             c.controlPoints.push_back(field(u, v, 1));
         }
     }
-    validateBspline(c);
+    validateDistortionRefinement(c);
     return c;
 }
 
@@ -50,8 +50,8 @@ std::array<double, 2> normalized(const std::array<double, 4>& k, const std::arra
 }
 }  // namespace
 
-TEST_CASE("A B-spline correction reproduces a linear displacement field exactly inside its grid") {
-    const auto c = correctionOf(linearField);
+TEST_CASE("A distortion refinement reproduces a linear displacement field exactly inside its grid") {
+    const auto c = refinementOf(linearField);
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {1280, 600}}) {
         CAPTURE(p[0], p[1]);
         const auto u = normalized(NATIVE_K, p);
@@ -61,8 +61,8 @@ TEST_CASE("A B-spline correction reproduces a linear displacement field exactly 
     }
 }
 
-TEST_CASE("Outside its grid a B-spline correction keeps the value at the nearest grid point") {
-    const auto c = correctionOf(linearField);
+TEST_CASE("Outside its grid a distortion refinement keeps the value at the nearest grid point") {
+    const auto c = refinementOf(linearField);
     // gridBounds x 0.8 -> 1280 px, y 0.5 -> 802.5 px; a point 100 px and 10000 px past the corner gets the corner value
     for(const double past : {100.0, 10000.0}) {
         CAPTURE(past);
@@ -75,8 +75,8 @@ TEST_CASE("Outside its grid a B-spline correction keeps the value at the nearest
     CHECK(low[0] == Catch::Approx(-5000 + NATIVE_K[0] * linearField(-0.8, -0.5, 0)).margin(1e-9));
 }
 
-TEST_CASE("A zero B-spline correction leaves the OpenCV pixel unchanged") {
-    const auto c = correctionOf([](double, double, int) { return 0.0; });
+TEST_CASE("A zero distortion refinement leaves the OpenCV pixel unchanged") {
+    const auto c = refinementOf([](double, double, int) { return 0.0; });
     const auto raw = correct(c, NATIVE_K, {{123.5, 456.25}});
     CHECK(raw[0] == 123.5);
     CHECK(raw[1] == 456.25);
@@ -85,8 +85,8 @@ TEST_CASE("A zero B-spline correction leaves the OpenCV pixel unchanged") {
     CHECK(huge[1] == Catch::Approx(1e307));
 }
 
-TEST_CASE("One B-spline correction serves a scaled and cropped image through its intrinsics") {
-    const auto c = correctionOf(smoothField);
+TEST_CASE("One distortion refinement serves a scaled and cropped image through its intrinsics") {
+    const auto c = refinementOf(smoothField);
     // 1280x800 downscaled by 2, then cropped at (40, 20)
     const std::array<double, 4> scaledK = {{NATIVE_K[0] / 2, NATIVE_K[1] / 2, NATIVE_K[2] / 2 - 40, NATIVE_K[3] / 2 - 20}};
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {300, 600}}) {
@@ -97,44 +97,44 @@ TEST_CASE("One B-spline correction serves a scaled and cropped image through its
     }
 }
 
-TEST_CASE("Batched correction takes the intrinsic matrix and validates the correction") {
-    auto c = correctionOf(smoothField);
+TEST_CASE("Batched refinement takes the intrinsic matrix and validates the refinement") {
+    auto c = refinementOf(smoothField);
     const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
-    const auto raw = correctPointsBspline({{{640, 400}}, {{100, 50}}}, matrix, c);
+    const auto raw = applyDistortionRefinement({{{640, 400}}, {{100, 50}}}, matrix, c);
     REQUIRE(raw.size() == 2);
     CHECK(raw[1][0] == Catch::Approx(correct(c, NATIVE_K, {{100, 50}})[0]));
     c.controlPoints.pop_back();
-    CHECK_THROWS_AS(correctPointsBspline({{{640, 400}}}, matrix, c), std::invalid_argument);
-    c = correctionOf(smoothField);
+    CHECK_THROWS_AS(applyDistortionRefinement({{{640, 400}}}, matrix, c), std::invalid_argument);
+    c = refinementOf(smoothField);
     c.gridBounds[2] = c.gridBounds[0];
-    CHECK_THROWS_AS(validateBspline(c), std::invalid_argument);
-    c = correctionOf(smoothField);
+    CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
+    c = refinementOf(smoothField);
     c.gridBounds = {-1e308, -0.5, 1e308, 0.5};  // Finite bounds whose span overflows
-    CHECK_THROWS_AS(validateBspline(c), std::invalid_argument);
-    c = correctionOf(smoothField);
+    CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
+    c = refinementOf(smoothField);
     c.nx = 3;
     c.controlPoints.resize(2 * c.nx * c.ny);
-    CHECK_THROWS_AS(validateBspline(c), std::invalid_argument);
+    CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
 }
 
-TEST_CASE("Loading a calibration with validation rejects an invalid B-spline correction") {
+TEST_CASE("Loading a calibration with validation rejects an invalid distortion refinement") {
     dai::CalibrationHandler handler;
-    handler.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correctionOf(smoothField));
+    handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinementOf(smoothField));
     auto json = handler.eepromToJson();
     CHECK_NOTHROW(dai::CalibrationHandler::fromJson(json, true));
-    json["bsplineCorrections"][0][1]["controlPoints"].erase(0);
-    CHECK_THROWS_WITH(dai::CalibrationHandler::fromJson(json, true), Catch::Matchers::ContainsSubstring("Invalid B-spline correction of CAM_B"));
+    json["distortionRefinements"][0][1]["controlPoints"].erase(0);
+    CHECK_THROWS_WITH(dai::CalibrationHandler::fromJson(json, true), Catch::Matchers::ContainsSubstring("Invalid distortion refinement of CAM_B"));
 }
 
-TEST_CASE("requireBsplineCorrection returns a valid correction and names the camera of a missing or invalid one") {
+TEST_CASE("requireDistortionRefinement returns a valid refinement and names the camera of a missing or invalid one") {
     using Catch::Matchers::ContainsSubstring;
     using dai::CameraBoardSocket;
     dai::EepromData eeprom;
-    eeprom.bsplineCorrections[CameraBoardSocket::CAM_B] = correctionOf(smoothField);
-    CHECK(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_B).controlPoints == eeprom.bsplineCorrections[CameraBoardSocket::CAM_B].controlPoints);
-    CHECK_THROWS_WITH(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_C), ContainsSubstring("camera CAM_C has no B-spline correction"));
-    eeprom.bsplineCorrections[CameraBoardSocket::CAM_B].controlPoints.pop_back();
-    CHECK_THROWS_WITH(requireBsplineCorrection(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid B-spline correction of camera CAM_B"));
+    eeprom.distortionRefinements[CameraBoardSocket::CAM_B] = refinementOf(smoothField);
+    CHECK(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_B).controlPoints == eeprom.distortionRefinements[CameraBoardSocket::CAM_B].controlPoints);
+    CHECK_THROWS_WITH(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_C), ContainsSubstring("camera CAM_C has no distortion refinement"));
+    eeprom.distortionRefinements[CameraBoardSocket::CAM_B].controlPoints.pop_back();
+    CHECK_THROWS_WITH(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid distortion refinement of camera CAM_B"));
 }
 
 namespace {
@@ -145,8 +145,8 @@ double cubicKernel(double t) {
     return 0;
 }
 
-/** Sums every control point times its kernel weight: independent of the span selection of correctBspline */
-std::array<double, 2> referenceCorrection(const dai::BsplineCorrection& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
+/** Sums every control point times its kernel weight: independent of the span selection of refinePixel */
+std::array<double, 2> referenceRefinement(const dai::DistortionRefinement& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
     const double ux = (p[0] - k[2]) / k[0], uy = (p[1] - k[3]) / k[1];
     const double ix = 1 + (std::clamp(ux, c.gridBounds[0], c.gridBounds[2]) - c.gridBounds[0]) * (c.nx - 3) / (c.gridBounds[2] - c.gridBounds[0]);
     const double iy = 1 + (std::clamp(uy, c.gridBounds[1], c.gridBounds[3]) - c.gridBounds[1]) * (c.ny - 3) / (c.gridBounds[3] - c.gridBounds[1]);
@@ -162,19 +162,19 @@ std::array<double, 2> referenceCorrection(const dai::BsplineCorrection& c, const
 }
 }  // namespace
 
-TEST_CASE("Random B-spline corrections match a reference sum over all control points, on and outside the grid") {
+TEST_CASE("Random distortion refinements match a reference sum over all control points, on and outside the grid") {
     const auto seed = std::random_device{}();
     CAPTURE(seed);
     std::mt19937 rng(seed);
     const auto uniform = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
     for(int trial = 0; trial < 300; ++trial) {
-        dai::BsplineCorrection c;
+        dai::DistortionRefinement c;
         c.nx = std::uniform_int_distribution<int>(4, 40)(rng);
         c.ny = std::uniform_int_distribution<int>(4, 40)(rng);
         const double x0 = uniform(-2, 0), y0 = uniform(-2, 0);
         c.gridBounds = {x0, y0, x0 + uniform(0.01, 3), y0 + uniform(0.01, 3)};
         for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.controlPoints.push_back(uniform(-0.05, 0.05));
-        validateBspline(c);
+        validateDistortionRefinement(c);
         const std::array<double, 4> k{
             // Integers: exact in the float intrinsic matrix
             {std::round(uniform(100, 3000)), std::round(uniform(100, 3000)), std::round(uniform(-500, 2500)), std::round(uniform(-500, 2500))}};
@@ -186,7 +186,7 @@ TEST_CASE("Random B-spline corrections match a reference sum over all control po
         }
         for(const auto& p : pixels) {
             CAPTURE(trial, c.nx, c.ny, p[0], p[1]);
-            const auto expected = referenceCorrection(c, k, p);
+            const auto expected = referenceRefinement(c, k, p);
             const auto actual = correct(c, k, p);
             CHECK(actual[0] == Catch::Approx(expected[0]).margin(1e-9));
             CHECK(actual[1] == Catch::Approx(expected[1]).margin(1e-9));
@@ -194,8 +194,8 @@ TEST_CASE("Random B-spline corrections match a reference sum over all control po
     }
 }
 
-TEST_CASE("A constant B-spline correction is the same shift everywhere") {
-    dai::BsplineCorrection c;
+TEST_CASE("A constant distortion refinement is the same shift everywhere") {
+    dai::DistortionRefinement c;
     c.nx = 5;
     c.ny = 4;
     c.gridBounds = {-0.5, -0.5, 0.5, 0.5};
@@ -211,24 +211,24 @@ TEST_CASE("A constant B-spline correction is the same shift everywhere") {
 }
 
 TEST_CASE("The intrinsic matrix applies skew, and a nonfinite pixel or one on the vanishing line passes through") {
-    const auto c = correctionOf([](double, double, int axis) { return axis == 0 ? 0.0 : 0.01; });
+    const auto c = refinementOf([](double, double, int axis) { return axis == 0 ? 0.0 : 0.01; });
     const std::array<std::array<float, 3>, 3> skewed = {{{800, 100, 640}, {0, 800, 400}, {0, 0, 1}}};
-    const auto raw = correctBspline(c, skewed, {{640, 400}});
+    const auto raw = refinePixel(c, skewed, {{640, 400}});
     CHECK(raw[0] == Catch::Approx(641).margin(1e-9));
     CHECK(raw[1] == Catch::Approx(408).margin(1e-9));
-    const auto invalid = correctPointsBspline({{{INFINITY, 400}}, {{std::nan(""), 400}}}, skewed, c);
+    const auto invalid = applyDistortionRefinement({{{INFINITY, 400}}, {{std::nan(""), 400}}}, skewed, c);
     CHECK(std::isinf(invalid[0][0]));
     CHECK(invalid[0][1] == 400);
     CHECK(std::isnan(invalid[1][0]));
     const std::array<std::array<float, 3>, 3> perspective = {{{1, 0, 0}, {0, 1, 0}, {1, 0, 1}}};  // K^-1 sends x = 1 to infinity
-    const auto onVanishingLine = correctBspline(c, perspective, {{1, 0.25}});
+    const auto onVanishingLine = refinePixel(c, perspective, {{1, 0.25}});
     CHECK(onVanishingLine[0] == 1);
     CHECK(onVanishingLine[1] == 0.25);
 }
 
-TEST_CASE("One B-spline correction serves an image warped by a homography through its intrinsic matrix") {
-    const auto c = correctionOf(smoothField);
-    // Dyadic entries: H * K0 is exact in float, so any difference comes from correctBspline
+TEST_CASE("One distortion refinement serves an image warped by a homography through its intrinsic matrix") {
+    const auto c = refinementOf(smoothField);
+    // Dyadic entries: H * K0 is exact in float, so any difference comes from refinePixel
     const std::array<std::array<double, 3>, 3> h = {{{0.75, 0.125, 32}, {-0.0625, 1.25, -16}, {1. / 4096, -1. / 8192, 1}}};
     const std::array<std::array<float, 3>, 3> native = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
     std::array<std::array<float, 3>, 3> warped{};
@@ -243,27 +243,27 @@ TEST_CASE("One B-spline correction serves an image warped by a homography throug
     };
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {300, 600}}) {
         CAPTURE(p[0], p[1]);
-        const auto expected = warp(correctBspline(c, native, p));
-        const auto actual = correctBspline(c, warped, warp(p));
+        const auto expected = warp(refinePixel(c, native, p));
+        const auto actual = refinePixel(c, warped, warp(p));
         CHECK(actual[0] == Catch::Approx(expected[0]).margin(1e-6));
         CHECK(actual[1] == Catch::Approx(expected[1]).margin(1e-6));
     }
-    CHECK_THROWS_AS(correctBspline(c, std::array<std::array<float, 3>, 3>{}, {{0, 0}}), std::invalid_argument);
+    CHECK_THROWS_AS(refinePixel(c, std::array<std::array<float, 3>, 3>{}, {{0, 0}}), std::invalid_argument);
 }
 
 TEST_CASE("A point on the bound of a valid grid with a huge span stays finite") {
-    dai::BsplineCorrection c;
+    dai::DistortionRefinement c;
     c.nx = c.ny = 128;
     c.gridBounds = {0, 0, 1e307, 1e307};
     c.controlPoints.assign(2 * 128 * 128, 0.0);
-    validateBspline(c);
+    validateDistortionRefinement(c);
     const auto raw = correct(c, {{1, 1, 0, 0}}, {{1e307, 1e307}});
     CHECK(raw[0] == 1e307);
     CHECK(raw[1] == 1e307);
 }
 
-TEST_CASE("A B-spline correction matches golden values from scipy.interpolate.BSpline") {
-    dai::BsplineCorrection c;
+TEST_CASE("A distortion refinement matches golden values from scipy.interpolate.BSpline") {
+    dai::DistortionRefinement c;
     c.nx = 7;
     c.ny = 5;
     c.gridBounds = {-0.6, -0.4, 0.8, 0.5};
@@ -285,18 +285,18 @@ TEST_CASE("A B-spline correction matches golden values from scipy.interpolate.BS
     }
 }
 
-TEST_CASE("A random B-spline correction is continuous across every knot, up to the largest grid") {
+TEST_CASE("A random distortion refinement is continuous across every knot, up to the largest grid") {
     const auto seed = std::random_device{}();
     CAPTURE(seed);
     std::mt19937 rng(seed);
     const auto uniform = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
     for(int trial = 0; trial < 50; ++trial) {
-        dai::BsplineCorrection c;
+        dai::DistortionRefinement c;
         c.nx = std::uniform_int_distribution<int>(4, 128)(rng);
         c.ny = std::uniform_int_distribution<int>(4, 128)(rng);
         c.gridBounds = {-1, -0.7, 1.2, 0.6};
         for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.controlPoints.push_back(uniform(-0.05, 0.05));
-        validateBspline(c);
+        validateDistortionRefinement(c);
         // Identity intrinsics: the pixel is the grid coordinate. A wrong span at a knot shows as a jump.
         const auto jump = [&](const std::array<double, 2>& before, const std::array<double, 2>& after) {
             const auto a = correct(c, {{1, 1, 0, 0}}, before);
