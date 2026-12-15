@@ -1,14 +1,14 @@
 /**
- * Distortion refinement in StereoDepth on device (RVC2 and RVC4).
+ * Distortion refinement in StereoDepth and Rectification on device (RVC2 and RVC4).
  *
- * The synthetic cameras are pinhole (f = 800 px, 1280x800, 7.5 cm baseline) with an OpenCV model of radial distortion
- * k1. The raw left image is shifted 4 px right and the raw right image 2 px left of what that OpenCV model predicts,
- * and each camera's distortion refinement holds exactly that shift. With the refinement enabled, rectification must undo
- * both and give the true depth of textured squares at known disparities; without it, it must not. With a native scale
- * of 2 the calibration is 2560x1600 and the 1280x800 frames are a downscaled input, so the refinement must follow the
- * frame's intrinsics. stereoEnableDistortionCorrection stays false, its default, so the distortion must be applied
- * because of the refinement. The calibration exists only in the pipeline: nothing is written to the device. Run with
- * the Catch2 filter [distortion_refinement] on an RVC2 or RVC4 device.
+ * The scene is seen by two virtual pinhole cameras (f = 800 px, 1280x800, 7.5 cm baseline). The raw images come from real
+ * ones: one of them has another focal length and principal point, both have radial distortion k1, and each raw pixel sits
+ * where the camera's distortion refinement puts it. The refinement moves pixels by up to 15 px and changes over the
+ * image, so using the wrong intrinsics for it also fails. With the refinement enabled, rectification must give the
+ * virtual images back, and so the true depth of textured squares at known disparities; without it, it must not. With a
+ * native scale of 2 the calibration is 2560x1600 and the 1280x800 frames are a downscaled input, so the refinement must
+ * follow the frame's intrinsics. stereoEnableDistortionCorrection stays false, its default, so the distortion must be
+ * applied because of the refinement. The calibration exists only in the pipeline: nothing is written to the device.
  */
 #include <algorithm>
 #include <array>
@@ -26,7 +26,10 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
+#include "depthai/pipeline/node/MonoCamera.hpp"
+#include "depthai/pipeline/node/Rectification.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
+#include "depthai/utility/ApplyDistortionRefinement.hpp"
 
 namespace {
 constexpr int WIDTH = 1280;
@@ -34,44 +37,63 @@ constexpr int HEIGHT = 800;
 constexpr double FOCAL = 800.0;
 constexpr float BASELINE_CM = 7.5f;
 constexpr int BACKGROUND_DISPARITY = 8;
-constexpr int LEFT_SHIFT = 4, RIGHT_SHIFT = -2;
+using Socket = dai::CameraBoardSocket;
 
 struct Square {
     int x, y, side, disparity;
 };
 constexpr std::array<Square, 2> SQUARES = {{{256, 128, 128, 32}, {896, 448, 128, 16}}};
 
-std::vector<std::vector<float>> pinholeK(int scale = 1) {
-    return {{float(FOCAL * scale), 0, WIDTH * scale / 2.0f}, {0, float(FOCAL * scale), HEIGHT * scale / 2.0f}, {0, 0, 1}};
-}
+using Matrix3x3 = std::array<std::array<float, 3>, 3>;
 const std::vector<std::vector<float>> IDENTITY = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
-dai::CalibrationHandler pinholeCalibration(int scale, float k1) {
-    dai::CalibrationHandler result;
-    for(const auto socket : {dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}) {
-        result.setCameraIntrinsics(socket, pinholeK(scale), WIDTH * scale, HEIGHT * scale);
-        std::vector<float> distortion(14, 0.0f);
-        distortion[0] = k1;
-        result.setDistortionCoefficients(socket, distortion);
-        result.setCameraType(socket, dai::CameraModel::Perspective);
-    }
-    result.setCameraExtrinsics(dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C, IDENTITY, {-BASELINE_CM, 0, 0}, {-BASELINE_CM, 0, 0});
-    result.setStereoLeft(dai::CameraBoardSocket::CAM_B, IDENTITY);
-    result.setStereoRight(dai::CameraBoardSocket::CAM_C, IDENTITY);
-    return result;
-}
+/** The rectified images have the intrinsics of the virtual camera: the right one for StereoDepth, input1 for Rectification. The other camera differs */
+struct Cameras {
+    Socket differing = Socket::CAM_B;
+    float k1 = 0;
 
-/** Refinement that moves every pixel the OpenCV model predicts by shift pixels to the right (at the 1280x800 frames) */
-dai::DistortionRefinement shiftRefinement(int shift) {
+    Matrix3x3 intrinsics(Socket socket) const {
+        if(socket == differing) return {{{780, 0, 540}, {0, 780, 420}, {0, 0, 1}}};
+        return {{{float(FOCAL), 0, WIDTH / 2.0f}, {0, float(FOCAL), HEIGHT / 2.0f}, {0, 0, 1}}};
+    }
+    std::vector<float> distortion() const {
+        std::vector<float> coefficients(14, 0.0f);
+        coefficients[0] = k1;
+        return coefficients;
+    }
+};
+
+/** Refinement that changes linearly over the image, in opposite directions for the two cameras */
+dai::DistortionRefinement refinementOf(Socket socket) {
+    const double sign = socket == Socket::CAM_B ? 1 : -1;
     dai::DistortionRefinement refinement;
     refinement.nx = 8;
     refinement.ny = 6;
-    refinement.gridBounds = {-WIDTH / 2 / FOCAL, -HEIGHT / 2 / FOCAL, WIDTH / 2 / FOCAL, HEIGHT / 2 / FOCAL};
-    for(int i = 0; i < refinement.nx * refinement.ny; ++i) {
-        refinement.controlPoints.push_back(shift / FOCAL);
-        refinement.controlPoints.push_back(0);
+    refinement.gridBounds = {-1.0, -0.7, 1.0, 0.7};
+    for(int j = 0; j < refinement.ny; ++j) {
+        for(int i = 0; i < refinement.nx; ++i) {
+            refinement.controlPoints.push_back(sign * (0.004 + 0.02 * (i - 3.5) / 3.5));
+            refinement.controlPoints.push_back(sign * 0.005 * (j - 2.5) / 2.5);
+        }
     }
     return refinement;
+}
+
+dai::CalibrationHandler calibrationOf(const Cameras& cameras, int nativeScale, const std::vector<Socket>& refined) {
+    dai::CalibrationHandler result;
+    for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+        std::vector<std::vector<float>> k;
+        for(const auto& row : cameras.intrinsics(socket)) k.push_back({row[0] * nativeScale, row[1] * nativeScale, row[2] * nativeScale});
+        k[2] = {0, 0, 1};
+        result.setCameraIntrinsics(socket, k, WIDTH * nativeScale, HEIGHT * nativeScale);
+        result.setDistortionCoefficients(socket, cameras.distortion());
+        result.setCameraType(socket, dai::CameraModel::Perspective);
+    }
+    result.setCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, IDENTITY, {-BASELINE_CM, 0, 0}, {-BASELINE_CM, 0, 0});
+    result.setStereoLeft(Socket::CAM_B, IDENTITY);
+    result.setStereoRight(Socket::CAM_C, IDENTITY);
+    for(const auto socket : refined) result.setDistortionRefinement(socket, refinementOf(socket));
+    return result;
 }
 
 /** Smooth random texture (noise on a 4 px grid, bilinear), so that the sub-pixel resampling of rectification keeps the left and right images alike */
@@ -113,42 +135,46 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
-/** The raw image of a camera with radial distortion k1 whose pixels sit shift pixels right of where its OpenCV model predicts */
-std::vector<std::uint8_t> rawImage(const std::vector<std::uint8_t>& image, int shift, float k1) {
-    std::vector<std::uint8_t> raw(image.size());
-    const auto at = [&](int x, int y) { return float(image[std::clamp(y, 0, HEIGHT - 1) * WIDTH + std::clamp(x, 0, WIDTH - 1)]); };
+/** The raw image that a camera of the calibration takes of the scene in the virtual image */
+std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, const Cameras& cameras, Socket socket, bool refined) {
+    const auto k = cameras.intrinsics(socket);
+    std::vector<std::array<double, 2>> target, pixels;
     for(int y = 0; y < HEIGHT; ++y) {
-        for(int x = 0; x < WIDTH; ++x) {
-            const double xd = (x - shift - WIDTH / 2.0) / FOCAL, yd = (y - HEIGHT / 2.0) / FOCAL;
-            double xu = xd, yu = yd;
-            for(int i = 0; i < 20; ++i) {  // Inverts xd = xu * (1 + k1 * r^2)
-                const double scale = 1 + k1 * (xu * xu + yu * yu);
-                xu = xd / scale;
-                yu = yd / scale;
-            }
-            const double sx = xu * FOCAL + WIDTH / 2.0, sy = yu * FOCAL + HEIGHT / 2.0;
-            const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
-            const float tx = float(sx - x0), ty = float(sy - y0);
-            const float value = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
-            raw[y * WIDTH + x] = static_cast<std::uint8_t>(std::lround(value));
+        for(int x = 0; x < WIDTH; ++x) target.push_back({{double(x), double(y)}});
+    }
+    pixels = target;
+    for(int iteration = 0; refined && iteration < 8; ++iteration) {  // Inverts the refinement: pixels become what the OpenCV model predicts
+        const auto moved = dai::utility::applyDistortionRefinement(pixels, k, refinementOf(socket));
+        for(std::size_t i = 0; i < pixels.size(); ++i) {
+            for(int axis = 0; axis < 2; ++axis) pixels[i][axis] += target[i][axis] - moved[i][axis];
         }
     }
-    return raw;
-}
-
-std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::vector<std::uint8_t>& pixels) {
+    const auto at = [&](int x, int y) { return float(image[std::clamp(y, 0, HEIGHT - 1) * WIDTH + std::clamp(x, 0, WIDTH - 1)]); };
+    std::vector<std::uint8_t> raw;
+    raw.reserve(image.size());
+    for(const auto& pixel : pixels) {
+        const double xd = (pixel[0] - k[0][2]) / k[0][0], yd = (pixel[1] - k[1][2]) / k[1][1];
+        double xu = xd, yu = yd;
+        for(int i = 0; i < 20; ++i) {  // Inverts xd = xu * (1 + k1 * r^2)
+            const double scale = 1 + cameras.k1 * (xu * xu + yu * yu);
+            xu = xd / scale;
+            yu = yd / scale;
+        }
+        const double sx = xu * FOCAL + WIDTH / 2.0, sy = yu * FOCAL + HEIGHT / 2.0;
+        const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+        const float tx = float(sx - x0), ty = float(sy - y0);
+        const float value = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+        raw.push_back(static_cast<std::uint8_t>(std::lround(value)));
+    }
+    const dai::Extrinsics pose(IDENTITY, dai::Point3f(socket == Socket::CAM_B ? -BASELINE_CM : 0, 0, 0), Socket::CAM_C);
     auto result = std::make_shared<dai::ImgFrame>();
     result->setType(dai::ImgFrame::Type::GRAY8);
     result->setWidth(WIDTH);
     result->setHeight(HEIGHT);
     result->setStride(WIDTH);
     result->setInstanceNum(static_cast<unsigned>(socket));
-    const auto K = pinholeK();
-    std::array<std::array<float, 3>, 3> k{};
-    for(int i = 0; i < 3; ++i)
-        for(int j = 0; j < 3; ++j) k[i][j] = K[i][j];
-    result->setTransformation(dai::ImgTransformation(WIDTH, HEIGHT, k));
-    result->setData(pixels);
+    result->setTransformation(dai::ImgTransformation(WIDTH, HEIGHT, k, dai::CameraModel::Perspective, cameras.distortion(), pose));
+    result->setData(raw);
     result->setSequenceNum(1);
     result->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::seconds(1)));
     return result;
@@ -179,21 +205,28 @@ double squareMatch(const dai::ImgFrame& depth) {
     return worst;
 }
 
-dai::CalibrationHandler calibrationWithRefinements(int nativeScale, float k1) {
-    auto calibration = pinholeCalibration(nativeScale, k1);
-    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, shiftRefinement(LEFT_SHIFT));
-    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, shiftRefinement(RIGHT_SHIFT));
-    return calibration;
+std::shared_ptr<dai::ImgFrame> receive(const std::shared_ptr<dai::MessageQueue>& queue) {
+    bool timedOut = false;
+    auto frame = queue->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+    REQUIRE(frame != nullptr);
+    return frame;
 }
 
-/** Depth of the synthetic pair. Without refineRight, the right camera has no refinement and its OpenCV model is exact */
-std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float k1, bool refineRight = true) {
-    dai::Pipeline pipeline;
-    auto calibration = calibrationWithRefinements(nativeScale, k1);
-    if(!refineRight) calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
-    pipeline.setCalibrationData(calibration);  // pipeline-local only, never the device's storage
-    pipeline.enableDistortionRefinement(refinement);
+const std::vector<Socket> BOTH = {Socket::CAM_B, Socket::CAM_C};
 
+bool contains(const std::vector<Socket>& sockets, Socket socket) {
+    return std::find(sockets.begin(), sockets.end(), socket) != sockets.end();
+}
+
+/**
+ * Squares with the right depth, for each calibration in turn on one running pipeline. A calibration is the list of cameras
+ * that have a refinement, in the calibration and in the raw images
+ */
+std::vector<double> stereoMatches(bool refinement, int nativeScale, float k1, const std::vector<std::vector<Socket>>& calibrations) {
+    const Cameras cameras{Socket::CAM_B, k1};
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibrationOf(cameras, nativeScale, calibrations.front()));
+    pipeline.enableDistortionRefinement(refinement);
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     stereo->setInputResolution(WIDTH, HEIGHT);
     stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT);
@@ -205,13 +238,48 @@ std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float
     auto output = stereo->depth.createOutputQueue();
     pipeline.start();
     const auto images = stereoImages();
-    leftQueue->send(frame(dai::CameraBoardSocket::CAM_B, rawImage(images[0], LEFT_SHIFT, k1)));
-    rightQueue->send(frame(dai::CameraBoardSocket::CAM_C, rawImage(images[1], refineRight ? RIGHT_SHIFT : 0, k1)));
-    bool timedOut = false;
-    auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+    std::vector<double> matches;
+    for(const auto& refined : calibrations) {
+        if(!matches.empty()) pipeline.setCalibrationData(calibrationOf(cameras, nativeScale, refined));
+        leftQueue->send(rawFrame(images[0], cameras, Socket::CAM_B, contains(refined, Socket::CAM_B)));
+        rightQueue->send(rawFrame(images[1], cameras, Socket::CAM_C, contains(refined, Socket::CAM_C)));
+        matches.push_back(squareMatch(*receive(output)));
+    }
+    CHECK(pipeline.isRunning());
     pipeline.stop();
-    REQUIRE(depth != nullptr);
-    return depth;
+    return matches;
+}
+
+/** Largest mean difference between the rectified and the virtual images, for each calibration in turn as in stereoMatches */
+std::vector<double> rectificationErrors(bool refinement, float k1, const std::vector<std::vector<Socket>>& calibrations) {
+    const Cameras cameras{Socket::CAM_C, k1};
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibrationOf(cameras, 1, calibrations.front()));
+    pipeline.enableDistortionRefinement(refinement);
+    auto rectification = pipeline.create<dai::node::Rectification>();
+    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
+    const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectification->output1.createOutputQueue(), rectification->output2.createOutputQueue()};
+    pipeline.start();
+    const auto images = stereoImages();
+    std::vector<double> errors;
+    for(const auto& refined : calibrations) {
+        if(!errors.empty()) pipeline.setCalibrationData(calibrationOf(cameras, 1, refined));
+        for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], cameras, BOTH[side], contains(refined, BOTH[side])));
+        double worst = 0;
+        for(int side = 0; side < 2; ++side) {
+            const auto rectified = receive(outputs[side]);
+            double error = 0;
+            int count = 0;
+            for(int y = 64; y < HEIGHT - 64; ++y) {
+                for(int x = 160; x < WIDTH - 160; ++x, ++count)
+                    error += std::abs(rectified->getData()[y * rectified->getStride() + x] - images[side][y * WIDTH + x]);
+            }
+            worst = std::max(worst, error / count);
+        }
+        errors.push_back(worst);
+    }
+    pipeline.stop();
+    return errors;
 }
 }  // namespace
 
@@ -219,27 +287,73 @@ TEST_CASE("StereoDepth applies the distortion refinement on top of OpenCV, also 
     const int nativeScale = GENERATE(1, 2);
     const float k1 = GENERATE(0.0f, -0.1f);
     CAPTURE(nativeScale, k1);
-    CHECK(squareMatch(*runStereo(true, nativeScale, k1)) >= 0.80);  // RVC2 matches ~85 % of the near square on an exact pair
-    CHECK(squareMatch(*runStereo(false, nativeScale, k1)) < 0.5);   // 6 px of extra disparity puts the depth 16-27 % off
+    CHECK(stereoMatches(true, nativeScale, k1, {BOTH})[0] >= 0.80);  // RVC2 matches ~85 % of the near square on an exact pair
+    CHECK(stereoMatches(false, nativeScale, k1, {BOTH})[0] < 0.5);
 }
 
 TEST_CASE("StereoDepth uses the OpenCV model of a camera without a distortion refinement", "[distortion_refinement]") {
-    CHECK(squareMatch(*runStereo(true, 1, -0.1f, false)) >= 0.80);
-    CHECK(squareMatch(*runStereo(false, 1, -0.1f, false)) < 0.5);
+    CHECK(stereoMatches(true, 1, -0.1f, {{Socket::CAM_B}})[0] >= 0.80);
+    CHECK(stereoMatches(false, 1, -0.1f, {{Socket::CAM_B}})[0] < 0.5);
+}
+
+TEST_CASE("StereoDepth follows a runtime calibration that removes or adds distortion refinements", "[distortion_refinement]") {
+    for(const auto match : stereoMatches(true, 1, -0.1f, {BOTH, {}, {Socket::CAM_C}, BOTH})) CHECK(match >= 0.80);
+}
+
+TEST_CASE("Rectification on device applies the distortion refinement and follows a runtime calibration", "[distortion_refinement]") {
+    const float k1 = GENERATE(0.0f, -0.1f);
+    CAPTURE(k1);
+    for(const auto error : rectificationErrors(true, k1, {BOTH, {}, {Socket::CAM_C}, BOTH})) CHECK(error < 10);  // Two bilinear resamplings of the texture
+    CHECK(rectificationErrors(false, k1, {BOTH})[0] > 20);
+}
+
+TEST_CASE("Rectification on device does not refine an already rectified pair", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibrationOf({Socket::CAM_C, -0.1f}, 1, BOTH));
+    pipeline.enableDistortionRefinement();
+    auto rectification = pipeline.create<dai::node::Rectification>();
+    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
+    auto output = rectification->output1.createOutputQueue();
+    pipeline.start();
+    const auto images = stereoImages();
+    const Cameras rectified{Socket::AUTO, 0.0f};  // Both cameras have the virtual camera's intrinsics
+    for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], rectified, BOTH[side], false));
+    const auto frame = receive(output);
+    for(int y = 64; y < HEIGHT - 64; y += 8) {
+        const auto row = frame->getData().begin() + y * frame->getStride();
+        REQUIRE(std::equal(row, row + WIDTH, images[0].begin() + y * WIDTH));
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibration without refinements", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("MonoCamera is for RVC2");
+    pipeline.setCalibrationData(calibrationOf({}, 1, {}));
+    pipeline.enableDistortionRefinement();
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    for(const auto socket : BOTH) {
+        auto mono = pipeline.create<dai::node::MonoCamera>();
+        mono->setBoardSocket(socket);
+        mono->setResolution(dai::MonoCameraProperties::SensorResolution::THE_400_P);
+        mono->out.link(socket == Socket::CAM_B ? stereo->left : stereo->right);
+    }
+    auto output = stereo->depth.createOutputQueue();
+    pipeline.start();
+    for(int i = 0; i < 10; ++i) receive(output);
+    CHECK(pipeline.isRunning());
 }
 
 TEST_CASE("Only a camera without a distortion refinement may undistort while refinement is enabled", "[distortion_refinement]") {
-    const auto socket = GENERATE(dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C);
-    auto calibration = calibrationWithRefinements(1, -0.1f);
-    calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
+    const auto socket = GENERATE(Socket::CAM_B, Socket::CAM_C);
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibration);
+    pipeline.setCalibrationData(calibrationOf({}, 1, {Socket::CAM_B}));
     pipeline.enableDistortionRefinement();
     auto queue = pipeline.create<dai::node::Camera>()
                      ->build(socket)
                      ->requestOutput({640, 400}, std::nullopt, dai::ImgResizeMode::CROP, std::nullopt, true)
                      ->createOutputQueue();
-    if(socket == dai::CameraBoardSocket::CAM_B) {
+    if(socket == Socket::CAM_B) {
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("the undistortion of CAM_B"));
     } else {
         pipeline.start();
@@ -249,22 +363,23 @@ TEST_CASE("Only a camera without a distortion refinement may undistort while ref
 
 TEST_CASE("The pipeline refuses to start when distortion refinement cannot apply everywhere", "[distortion_refinement]") {
     dai::Pipeline pipeline;
-    const auto calibration = calibrationWithRefinements(1, 0.0f);
+    pipeline.setCalibrationData(calibrationOf({}, 1, BOTH));
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
     pipeline.enableDistortionRefinement();
 
     SECTION("a node does not apply refinements") {
-        pipeline.setCalibrationData(calibration);
         pipeline.create<dai::node::ImageAlign>();
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("ImageAlign does not apply it"));
     }
     SECTION("StereoDepth aligns depth to an unrectified image") {
-        pipeline.setCalibrationData(calibration);
         stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("depth alignment to an unrectified image"));
     }
+    SECTION("StereoDepth aligns depth to the image on inputAlignTo") {
+        auto alignTo = stereo->inputAlignTo.createInputQueue();
+        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("depth alignment to an unrectified image"));
+    }
     SECTION("StereoDepth rectifies with a homography") {
-        pipeline.setCalibrationData(calibration);
         stereo->enableDistortionCorrection(false);
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("homography rectification"));
     }

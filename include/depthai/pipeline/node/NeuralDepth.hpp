@@ -3,6 +3,7 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/datatype/NeuralDepthConfig.hpp>
+#include <depthai/pipeline/node/ImageManip.hpp>
 #include <depthai/pipeline/node/MessageDemux.hpp>
 #include <depthai/pipeline/node/NeuralNetwork.hpp>
 #include <depthai/pipeline/node/Rectification.hpp>
@@ -106,6 +107,10 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
     Output confidence{*this, {"confidence", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     void buildInternal() override;
+
+   private:
+    Subnode<ImageManip> leftToGray{*this, "leftToGray"};
+    Subnode<ImageManip> rightToGray{*this, "rightToGray"};
 };
 
 }  // namespace node

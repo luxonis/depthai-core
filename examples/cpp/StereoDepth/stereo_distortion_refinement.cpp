@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
 
     dai::Pipeline pipeline;
     if(argc > 1) pipeline.setCalibrationData(dai::CalibrationHandler(argv[1]));
-    // Every node that uses a camera's lens model applies its distortion refinement; a camera without one keeps its OpenCV model
+    // StereoDepth and Rectification apply the cameras' distortion refinements; a camera without one keeps its OpenCV model
     pipeline.enableDistortionRefinement();
 
     auto monoLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);

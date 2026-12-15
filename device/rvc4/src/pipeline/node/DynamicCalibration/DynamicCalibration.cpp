@@ -6,6 +6,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "device/StereoPairUtils.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "utilities/CalibrationAccess.hpp"
 #include "utilities/CameraDiscovery.hpp"
 #include "utility/EepromDataParser.hpp"
@@ -40,16 +41,24 @@ std::pair<std::string, std::string> DynamicCalibration::getProductAndBoardName()
 }
 
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
-    auto eepromData = handler.getEepromData();
-    auto [success, errorMessage] = ::setCalibration(eepromData);
-    if(!success) {
-        throw std::runtime_error("DynamicCalibration: failed to apply the calibration on the device: " + errorMessage);
-    }
-    if(flash) {                                    // User area only, like dai::Device::flashCalibration()
-        eepromData.distortionRefinements.clear();  // The EEPROM stores the OpenCV model only; the refinements stay active at runtime
+    const auto apply = [&handler]() {
+        auto [success, errorMessage] = ::setCalibration(handler.getEepromData());
+        if(!success) {
+            throw std::runtime_error("DynamicCalibration: failed to apply the calibration on the device: " + errorMessage);
+        }
+    };
+    apply();
+    if(flash) {  // User area only, like dai::Device::flashCalibration()
+        auto eepromData = handler.getEepromData();
+        const bool refined = !eepromData.distortionRefinements.empty();
+        eepromData.distortionRefinements.clear();
         auto [flashed, flashError] = ::storeToEeprom(eepromData, false, false, CameraBoardSocket::AUTO);
         if(!flashed) {
             throw std::runtime_error("DynamicCalibration: failed to flash the calibration: " + flashError);
+        }
+        if(refined) {
+            pimpl->logger->info("The EEPROM stores the calibration without its distortion refinements; they stay active until the device restarts");
+            apply();  // The flash replaced the runtime calibration with the stored one
         }
     }
 }
