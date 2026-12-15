@@ -77,3 +77,40 @@ TEST_CASE("EEPROM modify + round-trip") {
     for(int r = 0; r < 3; r++)
         for(int c = 0; c < 3; c++) REQUIRE(eeprom2.housingExtrinsics.rotationMatrix[r][c] == Catch::Approx(expected[r][c]));
 }
+
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+TEST_CASE("DynamicCalibration flashes a calibration with B-spline corrections as before and keeps them at runtime") {
+    using namespace std::chrono_literals;
+    auto device = std::make_shared<dai::Device>();
+    dai::Pipeline pipeline(device);
+    auto dynamicCalibration = pipeline.create<dai::node::DynamicCalibration>();
+    const auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    const auto right = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    left->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynamicCalibration->left);
+    right->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynamicCalibration->right);
+    auto commands = dynamicCalibration->inputControl.createInputQueue();
+    {
+        EepromRestoreGuard restore(device);  // Restores before pipeline.stop() closes the device
+        auto eeprom = device->readCalibration().getEepromData();
+        const float flashedX = eeprom.housingExtrinsics.specTranslation.x + 1.f;
+        eeprom.housingExtrinsics.specTranslation.x = flashedX;
+        dai::CalibrationHandler calibration(eeprom);
+        dai::BsplineCorrection correction;
+        correction.nx = correction.ny = 4;
+        correction.gridBounds = {-1, -1, 1, 1};
+        correction.controlPoints.assign(32, 0.0);
+        calibration.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
+
+        pipeline.start();
+        commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration, true));
+        const auto storedX = [&device]() { return device->readCalibration().getEepromData().housingExtrinsics.specTranslation.x; };
+        const auto deadline = std::chrono::steady_clock::now() + 20s;
+        while(storedX() != Catch::Approx(flashedX) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
+        CHECK(storedX() == Catch::Approx(flashedX));
+        CHECK(device->getCalibration().getBsplineCorrection(dai::CameraBoardSocket::CAM_B).has_value());
+        CHECK(pipeline.isRunning());
+    }
+    pipeline.stop();
+    pipeline.wait();
+}
+#endif

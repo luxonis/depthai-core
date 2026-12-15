@@ -45,7 +45,8 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
     if(!success) {
         throw std::runtime_error("DynamicCalibration: failed to apply the calibration on the device: " + errorMessage);
     }
-    if(flash) {  // User area only, like dai::Device::flashCalibration()
+    if(flash) {                                 // User area only, like dai::Device::flashCalibration()
+        eepromData.bsplineCorrections.clear();  // The EEPROM stores the OpenCV model only; the corrections stay active at runtime
         auto [flashed, flashError] = ::storeToEeprom(eepromData, false, false, CameraBoardSocket::AUTO);
         if(!flashed) {
             throw std::runtime_error("DynamicCalibration: failed to flash the calibration: " + flashError);
