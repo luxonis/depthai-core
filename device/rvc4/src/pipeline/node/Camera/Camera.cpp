@@ -377,7 +377,7 @@ float Camera::getFps() {
                 maxSelectedFps = std::max(maxSelectedFps, std::get<0>(*fps));
             } else if(const auto* fps = std::get_if<std::vector<float>>(&(*output.fps.value))) {
                 DAI_CHECK(fps->size() > 0, "When passing a vector to ImgFrameCapability->fps, please pass a non empty vector!");
-                maxSelectedFps = std::max(maxSelectedFps, *std::max_element(fps->begin(), fps->end()));
+                maxSelectedFps = std::max(maxSelectedFps, fps->front());
             } else {
                 DAI_CHECK_IN(false);
             }
@@ -405,7 +405,7 @@ size_t Camera::getMaxFpsIndex() const {
                 }
             } else if(const auto* fps = std::get_if<std::vector<float>>(&(*output.fps.value))) {
                 DAI_CHECK(fps->size() > 0, "When passing a vector to ImgFrameCapability->fps, please pass a non empty vector!");
-                const auto candidate = *std::max_element(fps->begin(), fps->end());
+                const auto candidate = fps->front();
                 if(candidate > maxFps) {
                     maxFps = candidate;
                     maxFpsIndex = i;

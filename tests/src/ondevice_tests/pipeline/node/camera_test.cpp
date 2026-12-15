@@ -658,3 +658,38 @@ TEST_CASE("Camera: Test three outputs + isp output") {
     REQUIRE(outputIsp->getWidth() >= 640);
     REQUIRE(outputIsp->getHeight() >= 400);
 }
+
+TEST_CASE("Camera discrete FPS uses the first value for sensor and output", "[Camera][DiscreteFps]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("Requires RVC4");
+    }
+    const auto pairs = pipeline.getDefaultDevice()->getStereoPairs();
+    if(pairs.empty()) {
+        SKIP("Requires a stereo camera");
+    }
+    const auto rates = GENERATE(std::vector<float>{8.f, 30.f}, std::vector<float>{30.f, 8.f});
+    auto camera = pipeline.create<dai::node::Camera>()->build(pairs.front().left);
+    dai::ImgFrameCapability capability;
+    capability.size.fixed({640, 400});
+    capability.type = dai::ImgFrame::Type::GRAY8;
+    capability.fps.discrete(rates);
+    auto queue = camera->requestOutput(capability, true)->createOutputQueue(16, false);
+    REQUIRE(camera->getMaxRequestedFps() == rates.front());
+    pipeline.start();
+    std::shared_ptr<dai::ImgFrame> first;
+    std::shared_ptr<dai::ImgFrame> last;
+    for(int i = 0; i < 20; ++i) {
+        bool timedOut = false;
+        auto frame = queue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(frame != nullptr);
+        REQUIRE(frame->cam.fps == Catch::Approx(rates.front()));
+        if(i == 2) first = frame;
+        last = frame;
+    }
+    const auto seconds = std::chrono::duration<double>(last->getTimestampDevice() - first->getTimestampDevice()).count();
+    REQUIRE(seconds > 0);
+    REQUIRE(17.0 / seconds == Catch::Approx(rates.front()).epsilon(0.1));
+    pipeline.stop();
+}
