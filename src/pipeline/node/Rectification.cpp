@@ -200,11 +200,15 @@ void Rectification::run() {
                                         CV_32FC1,
                                         cv_rectificationMap2X,
                                         cv_rectificationMap2Y);
-            if(distortionRefinement && properties.enableRectification) {  // Inputs are raw: the pipeline refuses nodes that undistort without the refinement
+            if(distortionRefinement && properties.enableRectification) {  // A refined input is raw: the pipeline refuses to undistort it
                 const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
                 const auto socket = [](const ImgFrame& frame) { return static_cast<CameraBoardSocket>(frame.getInstanceNum()); };
-                refineMap(utility::requireDistortionRefinement(eeprom, socket(*input1Frame)), M1, cv_rectificationMap1X, cv_rectificationMap1Y);
-                refineMap(utility::requireDistortionRefinement(eeprom, socket(*input2Frame)), M2, cv_rectificationMap2X, cv_rectificationMap2Y);
+                if(const auto refinement = utility::findDistortionRefinement(eeprom, socket(*input1Frame))) {
+                    refineMap(*refinement, M1, cv_rectificationMap1X, cv_rectificationMap1Y);
+                }
+                if(const auto refinement = utility::findDistortionRefinement(eeprom, socket(*input2Frame))) {
+                    refineMap(*refinement, M2, cv_rectificationMap2X, cv_rectificationMap2Y);
+                }
             }
 
             output1ImgTransformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, output1FrameWidth, output1FrameHeight);

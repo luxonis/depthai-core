@@ -242,6 +242,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
     };
 
+    void onStart() override;
     void run() override;
 
     ErrorCode runCalibration(const dai::CalibrationHandler& calibHandler, const bool force = false, const bool keepCameraCenters = true);

@@ -35,13 +35,14 @@ dai::DistortionRefinement smoothRefinement() {
     return c;
 }
 
-dai::CalibrationHandler calibration() {
+/** Both cameras have the OpenCV distortion; the second one has a refinement only if refineSecond */
+dai::CalibrationHandler calibration(bool refineSecond) {
     dai::CalibrationHandler result;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     for(const auto socket : SOCKETS) {
         result.setCameraIntrinsics(socket, {{FOCAL, 0, WIDTH / 2.0f}, {0, FOCAL, HEIGHT / 2.0f}, {0, 0, 1}}, WIDTH, HEIGHT);
         result.setDistortionCoefficients(socket, DISTORTION);
-        result.setDistortionRefinement(socket, smoothRefinement());
+        if(socket == SOCKETS[0] || refineSecond) result.setDistortionRefinement(socket, smoothRefinement());
     }
     result.setCameraExtrinsics(SOCKETS[0], SOCKETS[1], identity, {-7.5f, 0, 0}, {-7.5f, 0, 0});
     return result;
@@ -55,15 +56,15 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     const int width = WIDTH / scale, height = HEIGHT / scale;
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
-    const auto refinement = *calib.getDistortionRefinement(socket);
+    const auto refinement = calib.getDistortionRefinement(socket);
     const cv::Matx33d cameraMatrix(f, 0, width / 2.0, 0, f, height / 2.0, 0, 0, 1);
     std::vector<std::uint8_t> pixels(width * height);
     for(int y = 0; y < height; ++y) {
         for(int x = 0; x < width; ++x) {
-            // OpenCV pixel p whose corrected pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
+            // OpenCV pixel p whose refined pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
             std::array<double, 2> p{{double(x), double(y)}};
-            for(int i = 0; i < 20; ++i) {
-                const auto raw = dai::utility::refinePixel(refinement, k, p);
+            for(int i = 0; refinement && i < 20; ++i) {
+                const auto raw = dai::utility::refinePixel(*refinement, k, p);
                 p = {{p[0] + x - raw[0], p[1] + y - raw[1]}};
             }
             std::vector<cv::Point2d> distorted{{p[0], p[1]}}, ideal;
@@ -101,9 +102,9 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
     return error / count;
 }
 
-double rectifiedError(bool refinement, int scale) {
+double rectifiedError(bool refinement, int scale, bool refineSecond = true) {
     dai::Pipeline pipeline(false);
-    const auto calib = calibration();
+    const auto calib = calibration(refineSecond);
     pipeline.setCalibrationData(calib);
     pipeline.enableDistortionRefinement(refinement);
     auto rectification = pipeline.create<dai::node::Rectification>();
@@ -130,4 +131,8 @@ TEST_CASE("Rectification with distortion refinement removes the OpenCV distortio
     CAPTURE(scale);
     CHECK(rectifiedError(true, scale) < 2.0);
     CHECK(rectifiedError(false, scale) > 10.0);
+}
+
+TEST_CASE("Rectification uses the OpenCV model of a camera without a distortion refinement") {
+    CHECK(rectifiedError(true, 1, false) < 2.0);
 }

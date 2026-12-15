@@ -12,7 +12,7 @@ args = parser.parse_args()
 pipeline = dai.Pipeline()
 if args.calibration:
     pipeline.setCalibrationData(dai.CalibrationHandler(args.calibration))
-# Every node that uses a camera's lens model applies its distortion refinement; start() fails if a camera has none
+# Every node that uses a camera's lens model applies its distortion refinement; a camera without one keeps its OpenCV model
 pipeline.enableDistortionRefinement()
 
 monoLeft = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)

@@ -422,8 +422,8 @@ class Pipeline {
     /**
      * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) in every node
      * that uses a camera's lens model, so all outputs use the same camera model. Off by default.
-     * While on, the pipeline refuses to start when a camera has no valid refinement or a node cannot apply
-     * refinements yet.
+     * A camera without a refinement keeps using its OpenCV model. While on, the pipeline refuses to start when a refinement
+     * is invalid or a node cannot apply refinements yet.
      */
     void enableDistortionRefinement(bool enable = true) {
         impl()->enableDistortionRefinement(enable);

@@ -126,15 +126,15 @@ TEST_CASE("Loading a calibration with validation rejects an invalid distortion r
     CHECK_THROWS_WITH(dai::CalibrationHandler::fromJson(json, true), Catch::Matchers::ContainsSubstring("Invalid distortion refinement of CAM_B"));
 }
 
-TEST_CASE("requireDistortionRefinement returns a valid refinement and names the camera of a missing or invalid one") {
+TEST_CASE("findDistortionRefinement returns a valid refinement, nothing for a camera without one, and names the camera of an invalid one") {
     using Catch::Matchers::ContainsSubstring;
     using dai::CameraBoardSocket;
     dai::EepromData eeprom;
     eeprom.distortionRefinements[CameraBoardSocket::CAM_B] = refinementOf(smoothField);
-    CHECK(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_B).controlPoints == eeprom.distortionRefinements[CameraBoardSocket::CAM_B].controlPoints);
-    CHECK_THROWS_WITH(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_C), ContainsSubstring("camera CAM_C has no distortion refinement"));
+    CHECK(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_B)->controlPoints == eeprom.distortionRefinements[CameraBoardSocket::CAM_B].controlPoints);
+    CHECK_FALSE(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_C));
     eeprom.distortionRefinements[CameraBoardSocket::CAM_B].controlPoints.pop_back();
-    CHECK_THROWS_WITH(requireDistortionRefinement(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid distortion refinement of camera CAM_B"));
+    CHECK_THROWS_WITH(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid distortion refinement of camera CAM_B"));
 }
 
 namespace {

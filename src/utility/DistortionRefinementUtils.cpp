@@ -50,13 +50,9 @@ void validateDistortionRefinement(const DistortionRefinement& c) {
     require(std::all_of(c.controlPoints.begin(), c.controlPoints.end(), finite), "Nonfinite distortion refinement control points");
 }
 
-DistortionRefinement requireDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket) {
+std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket) {
     const auto it = eeprom.distortionRefinements.find(socket);
-    if(it == eeprom.distortionRefinements.end()) {
-        throw std::runtime_error("Distortion refinement is enabled, but camera " + toString(socket)
-                                 + " has no distortion refinement. Set it with CalibrationHandler::setDistortionRefinement and "
-                                   "Pipeline::setCalibrationData, or build the pipeline without Pipeline::enableDistortionRefinement");
-    }
+    if(it == eeprom.distortionRefinements.end()) return std::nullopt;
     try {
         validateDistortionRefinement(it->second);
     } catch(const std::invalid_argument& e) {

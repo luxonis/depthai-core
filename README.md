@@ -197,7 +197,7 @@ that folder and embeds it, so the firmware always matches the host library of th
 
 
 ## Installation and Integration
-Installation of the DepthAI library is currently only available as a dynamic library. To install the library, use the following command:
+To install the library as a dynamic library, use the following command (for a static library, set `BUILD_SHARED_LIBS=OFF` and see [Using find_package for integration](#using-find_package-for-integration)):
 
 ```
 cmake -S . -B build -D'BUILD_SHARED_LIBS=ON' -D'CMAKE_INSTALL_PREFIX=[path/to/install/dir]'
@@ -242,6 +242,11 @@ And point CMake to your install directory:
 
 
 If library was installed to default search path like `/usr/local` on Linux, specifying `CMAKE_PREFIX_PATH` isn't necessary as CMake will find it automatically.
+
+A static install (`BUILD_SHARED_LIBS=OFF`) also needs the libraries it was built with, so add the vcpkg install directory of that build to the path as well:
+```
+-D'CMAKE_PREFIX_PATH=[path/to/install/dir];[path/to/build/dir]/vcpkg_installed/[triplet]'
+```
 
 
 ### Vcpkg integration

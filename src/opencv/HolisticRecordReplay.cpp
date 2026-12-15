@@ -11,6 +11,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ColorCamera.hpp"
+#include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/MessageDemux.hpp"
 #include "depthai/pipeline/node/MonoCamera.hpp"
@@ -242,7 +243,8 @@ bool setupHolisticRecord(Pipeline pipeline,
         nlohmann::json cameraInfo;
         cameraInfo["calibration"] = calibData;
         cameraInfo["camera_features"] = cameraFeatures;
-        cameraInfo["imu"] = imu;
+        bool recordsImu = std::any_of(sources.begin(), sources.end(), [](const auto& node) { return std::dynamic_pointer_cast<node::IMU>(node) != nullptr; });
+        cameraInfo["imu"] = imu.empty() && !recordsImu ? "NONE" : imu;  // "" with an IMU recording: the IMU probe missed at boot but the IMU node records
         std::ofstream camInfoFile(pathCamInfo);
         camInfoFile << cameraInfo.dump(4);
         camInfoFile.close();
@@ -275,6 +277,8 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
         auto filename = pathObj.filename().string();
         return filename == "calibration.json";
     });
+    bool hasImuRecording = std::any_of(
+        tarNodenames.begin(), tarNodenames.end(), [](const std::string& path) { return std::filesystem::path(path).filename().string() == "IMU.mcap"; });
     if(useTar) tarRoot = tarNodenames.empty() ? "." : tarNodenames[0].substr(0, tarNodenames[0].find_last_of("/\\") + 1);
     if(hasCameraInfo || hasCalibration) {
         std::vector<uint8_t> cameraInfoData;
@@ -308,7 +312,7 @@ bool mockCameraFeatures(DeviceBase& device, std::filesystem::path replayPath) {
             if(hasCameraInfo) {
                 std::vector<CameraFeatures> camFeatures = jCamInfo["camera_features"];
                 std::string imu = jCamInfo["imu"];
-                device.overrideCameraFeatures(camFeatures, imu);
+                device.overrideCameraFeatures(camFeatures, imu.empty() && !hasImuRecording ? "NONE" : imu);  // older recordings store a missing IMU as ""
             }
         } catch(const std::runtime_error& e) {
             logger::warn("Recorded camera information is invalid: {}", e.what());

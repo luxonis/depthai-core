@@ -1,6 +1,8 @@
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 
-#include "utility/Logging.hpp"
+#ifndef RVC2_FW
+    #include "utility/Logging.hpp"
+#endif
 
 namespace dai {
 
@@ -66,6 +68,7 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string&
     return *this;
 }
 
+#ifndef RVC2_FW
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera, bool useSpec) {
     logger::warn(
         "PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket, bool) is deprecated. "
@@ -87,6 +90,7 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateS
     useSpecTranslation = useSpec;
     return *this;
 }
+#endif
 
 PointCloudConfig::CoordinateSystemType PointCloudConfig::getCoordinateSystemType() const {
     return coordSystemType;

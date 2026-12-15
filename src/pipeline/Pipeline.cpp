@@ -811,13 +811,19 @@ void PipelineImpl::validateDistortionRefinement() const {
         throw std::runtime_error(fmt::format(
             "Distortion refinement is enabled, but {} does not apply it. Remove it, or build the pipeline without Pipeline::enableDistortionRefinement", what));
     };
+    bool hasCamera = false, hasRefinement = false;
     for(const auto& node : getAllNodes()) {
         if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
         if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
+            hasCamera = true;
             const auto socket = camera->getBoardSocket();
             const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
             DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
-            utility::requireDistortionRefinement(device->getCalibration().getEepromData(), socket);
+            if(!utility::findDistortionRefinement(device->getCalibration().getEepromData(), socket)) {
+                Logging::getInstance().logger.info("Camera {} has no distortion refinement; its OpenCV model is used as it is", toString(socket));
+                continue;
+            }
+            hasRefinement = true;
             for(const auto& request : camera->properties.outputRequests) {
                 if(request.enableUndistortion.value_or(false)) refuse("the undistortion of " + toString(socket));
             }
@@ -834,6 +840,9 @@ void PipelineImpl::validateDistortionRefinement() const {
             if(stereo->properties.useHomographyRectification.value_or(false))
                 refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");
         }
+    }
+    if(hasCamera && !hasRefinement) {
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one, so it changes nothing");
     }
 }
 

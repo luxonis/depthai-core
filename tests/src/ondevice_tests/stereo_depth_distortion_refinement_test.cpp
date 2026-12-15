@@ -18,11 +18,13 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 
@@ -184,10 +186,12 @@ dai::CalibrationHandler calibrationWithRefinements(int nativeScale, float k1) {
     return calibration;
 }
 
-/** Depth of the synthetic pair */
-std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float k1) {
+/** Depth of the synthetic pair. Without refineRight, the right camera has no refinement and its OpenCV model is exact */
+std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float k1, bool refineRight = true) {
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationWithRefinements(nativeScale, k1));  // pipeline-local only, never the device's storage
+    auto calibration = calibrationWithRefinements(nativeScale, k1);
+    if(!refineRight) calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
+    pipeline.setCalibrationData(calibration);  // pipeline-local only, never the device's storage
     pipeline.enableDistortionRefinement(refinement);
 
     auto stereo = pipeline.create<dai::node::StereoDepth>();
@@ -202,7 +206,7 @@ std::shared_ptr<dai::ImgFrame> runStereo(bool refinement, int nativeScale, float
     pipeline.start();
     const auto images = stereoImages();
     leftQueue->send(frame(dai::CameraBoardSocket::CAM_B, rawImage(images[0], LEFT_SHIFT, k1)));
-    rightQueue->send(frame(dai::CameraBoardSocket::CAM_C, rawImage(images[1], RIGHT_SHIFT, k1)));
+    rightQueue->send(frame(dai::CameraBoardSocket::CAM_C, rawImage(images[1], refineRight ? RIGHT_SHIFT : 0, k1)));
     bool timedOut = false;
     auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
     pipeline.stop();
@@ -219,17 +223,36 @@ TEST_CASE("StereoDepth applies the distortion refinement on top of OpenCV, also 
     CHECK(squareMatch(*runStereo(false, nativeScale, k1)) < 0.5);   // 6 px of extra disparity puts the depth 16-27 % off
 }
 
+TEST_CASE("StereoDepth uses the OpenCV model of a camera without a distortion refinement", "[distortion_refinement]") {
+    CHECK(squareMatch(*runStereo(true, 1, -0.1f, false)) >= 0.80);
+    CHECK(squareMatch(*runStereo(false, 1, -0.1f, false)) < 0.5);
+}
+
+TEST_CASE("Only a camera without a distortion refinement may undistort while refinement is enabled", "[distortion_refinement]") {
+    const auto socket = GENERATE(dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C);
+    auto calibration = calibrationWithRefinements(1, -0.1f);
+    calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
+    dai::Pipeline pipeline;
+    pipeline.setCalibrationData(calibration);
+    pipeline.enableDistortionRefinement();
+    auto queue = pipeline.create<dai::node::Camera>()
+                     ->build(socket)
+                     ->requestOutput({640, 400}, std::nullopt, dai::ImgResizeMode::CROP, std::nullopt, true)
+                     ->createOutputQueue();
+    if(socket == dai::CameraBoardSocket::CAM_B) {
+        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("the undistortion of CAM_B"));
+    } else {
+        pipeline.start();
+        CHECK(queue->get<dai::ImgFrame>() != nullptr);
+    }
+}
+
 TEST_CASE("The pipeline refuses to start when distortion refinement cannot apply everywhere", "[distortion_refinement]") {
     dai::Pipeline pipeline;
-    auto calibration = calibrationWithRefinements(1, 0.0f);
+    const auto calibration = calibrationWithRefinements(1, 0.0f);
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
     pipeline.enableDistortionRefinement();
 
-    SECTION("a camera has no refinement") {
-        calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_C);
-        pipeline.setCalibrationData(calibration);
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("camera CAM_C has no distortion refinement"));
-    }
     SECTION("a node does not apply refinements") {
         pipeline.setCalibrationData(calibration);
         pipeline.create<dai::node::ImageAlign>();

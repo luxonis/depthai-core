@@ -1066,11 +1066,7 @@ TEST_CASE("DynamicCalibration: the device name is read once at start, not during
     auto commandInput = dynCalib->inputControl.createInputQueue();
 
     pipeline.start();
-    const auto deadline = std::chrono::steady_clock::now() + 30s;
-    while(dynCalib->nameReads == 0 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(10ms);
-    }
-    REQUIRE(dynCalib->nameReads == 1);
+    REQUIRE(dynCalib->nameReads == 1);  // Read inside start(): a stop can no longer close the device under it
 
     // A stop right after a calibrate command closes the device under the calibration (nightly py_script_all_cameras)
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));

@@ -338,6 +338,8 @@ std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Ca
 
     gate->initialConfig->open = false;
     gate->initialConfig->fps = GATE_FPS_DEFAULT;
+    left.setMaxSize(1);  // Sync holds frames from one camera while it waits for the other; keep it from draining that camera's ISP pool
+    right.setMaxSize(1);
     dynamicCalibration->syncInput.setMaxSize(1);
     return std::static_pointer_cast<AutoCalibration>(shared_from_this());
 #endif
