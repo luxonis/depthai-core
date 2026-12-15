@@ -730,14 +730,14 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
         }
     }
 }
-TEST_CASE("getFrameShared views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
+TEST_CASE("getFrame(false) views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
     auto frame = std::make_shared<dai::ImgFrame>();
     frame->setType(dai::ImgFrame::Type::GRAY8).setSize(5, 4).setStride(8);
     frame->setData(makeSequential(8 * 4));
     const cv::Mat expected = frame->getFrame(false).clone();
     std::weak_ptr<dai::Memory> memory = frame->data;
 
-    cv::Mat shared = frame->getFrameShared();
+    cv::Mat shared = frame->getFrame(false);
     REQUIRE(shared.data == frame->getData().data());
     REQUIRE(shared.size() == cv::Size(5, 4));
     REQUIRE(shared.step[0] == 8);
@@ -760,6 +760,47 @@ TEST_CASE("getFrameShared views the frame data and keeps it alive", "[ImgFrame][
     REQUIRE(cv::countNonZero(header != 7) == 0);
     REQUIRE(memory.expired());
     REQUIRE(cv::norm(cloned, expected, cv::NORM_INF) == 0);
+}
+TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", "[ImgFrame][OpenCV]") {
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8).setSize(32, 24).setStride(40);
+    frame.setData(makeSequential(32 * 24));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
+    REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+
+    constexpr size_t withoutLastPadding = 40 * 23 + 32;
+    frame.setData(makeSequential(withoutLastPadding - 1));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
+    frame.setData(makeSequential(withoutLastPadding));
+    const cv::Mat view = frame.getFrame(false);
+    REQUIRE(view.ptr(23) + 32 == frame.getData().data() + withoutLastPadding);
+    const cv::Mat copy = frame.getFrame(true);
+    REQUIRE(copy.isContinuous());
+    REQUIRE(copy.data != view.data);
+    REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
+}
+TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the chroma rows", "[ImgFrame][OpenCV]") {
+    constexpr int width = 32, height = 20, stride = 40, planeHeight = 24;
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(1).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+    const cv::Mat rows = packed.getFrame(false);
+
+    std::vector<uint8_t> data(stride * (planeHeight + height / 2 - 1) + width);
+    for(int y = 0; y < rows.rows; ++y) std::copy_n(rows.ptr(y), width, data.data() + stride * (y < height ? y : y - height + planeHeight));
+    dai::ImgFrame padded;
+    padded.setType(type).setSize(width, height).setStride(stride);
+    padded.fb.p1Offset = 0;
+    padded.fb.p2Offset = padded.fb.p3Offset = stride * planeHeight;
+    padded.setData(std::vector<uint8_t>(data));
+
+    REQUIRE(cv::norm(padded.getCvFrame(), packed.getCvFrame(), cv::NORM_INF) == 0);
+    REQUIRE_THROWS_AS(padded.getFrame(false), std::runtime_error);
+    data.pop_back();
+    padded.setData(std::move(data));
+    REQUIRE_THROWS_AS(padded.getCvFrame(), std::runtime_error);
 }
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;

@@ -84,7 +84,6 @@
   "dai::ImgDetectionsFilterConfig::getDatatype()const": "Already exposed through the inherited ADatatype.getDatatype binding with virtual dispatch; the checker does not resolve inheritance.",
   "dai::ImgDetectionsFilterConfig::serialize(std::vector<std::uint8_t>&,DatatypeEnum&)const": "Internal transport serialization hook; intentionally C++ only.",
   "dai::ImgTransformation::projectRectTo(constImgTransformation&,RotatedRect,float)const": "Already exposed through the existing ImgTransformation.projectRectTo binding; only rect changed from RotatedRect& to RotatedRect (by value), and the checker does not match the unchanged member-function binding to the new signature.",
-  "dai::ImgFrame::getFrameShared(T...)": "Stub for builds without OpenCV that fails to compile on use; the Python binding of the same name raises at runtime.",
   "dai::MarkerObservationSet::DEPTHAI_SERIALIZE(MarkerObservationSet,centers,outlines)": "Serialization macro; the struct and its fields are bound.",
   "dai::MarkerOutline::DEPTHAI_SERIALIZE(MarkerOutline,corners,outerEdge,innerEdge)": "Serialization macro; the struct and its fields are bound.",
   "dai::MonoCameraProperties": "Deprecated MonoCamera properties; use Camera.",

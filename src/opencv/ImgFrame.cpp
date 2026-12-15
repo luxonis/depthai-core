@@ -1,5 +1,6 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <opencv2/core/base.hpp>
@@ -25,8 +26,47 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
     return *this;
 }
 
+namespace {
+class FrameMemoryHolder : public cv::MatAllocator {  // keeps the frame Memory until the last cv::Mat header of the view is gone
+   public:
+    explicit FrameMemoryHolder(std::shared_ptr<Memory> memory) : memory(std::move(memory)) {}
+    cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+    }
+    bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
+    }
+    void deallocate(cv::UMatData* u) const override {
+        delete u;
+        delete this;
+    }
+
+   private:
+    std::shared_ptr<Memory> memory;
+};
+
+void holdMemory(cv::Mat& mat, const std::shared_ptr<Memory>& data) {
+    auto holder = std::make_unique<FrameMemoryHolder>(data);
+    mat.u = new cv::UMatData(holder.get());
+    holder.release();
+    mat.u->data = mat.u->origdata = mat.data;
+    mat.u->size = mat.dataend - mat.datastart;
+    mat.addref();
+}
+
+void requireData(const ImgFrame& frame, long requiredSize) {
+    const long actualSize = static_cast<long>(frame.data->getSize());
+    if(actualSize < requiredSize) {
+        throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
+                                 + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
+    }
+    if(frame.getWidth() <= 0 || frame.getHeight() <= 0) {
+        throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
+    }
+}
+}  // namespace
+
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
-    cv::Mat mat;
     cv::Size size = {0, 0};
     int type = 0;
     switch(getType()) {
@@ -97,61 +137,13 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
             break;
     }
 
-    long requiredSize = CV_ELEM_SIZE(type) * size.area();
+    const long rowBytes = static_cast<long>(CV_ELEM_SIZE(type)) * size.width;
+    const long step = fb.stride == 0 ? rowBytes : static_cast<long>(fb.stride);
+    requireData(*this, std::max(rowBytes * size.height, step * (size.height - 1) + rowBytes));  // the last row needs no padding
 
-    long actualSize = static_cast<long>(data->getSize());
-
-    if(actualSize < requiredSize) {
-        throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
-                                 + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
-    } else if(actualSize > requiredSize) {
-    }
-    if(getWidth() <= 0 || getHeight() <= 0) {
-        throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
-    }
-
-    if(deepCopy) {
-        mat.create(size, type);
-
-        std::memcpy(mat.data, data->getData().data(), std::min((long)(data->getSize()), (long)(mat.dataend - mat.datastart)));
-        // TODO stride handling
-    } else {
-        if(fb.stride == 0) {
-            mat = cv::Mat(size, type, data->getData().data());
-        } else {
-            mat = cv::Mat(size, type, data->getData().data(), getStride());
-        }
-    }
-
-    return mat;
-}
-
-namespace {
-class FrameMemoryAllocator : public cv::MatAllocator {  // a cv::Mat that holds the frame Memory, freed with its last header
-   public:
-    cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
-        return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
-    }
-    bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
-        return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
-    }
-    void deallocate(cv::UMatData* u) const override {
-        delete static_cast<std::shared_ptr<Memory>*>(u->userdata);
-        delete u;
-    }
-};
-}  // namespace
-
-cv::Mat ImgFrame::getFrameShared() {
-    static cv::MatAllocator* const allocator = new FrameMemoryAllocator();  // never freed, like cv::Mat::getStdAllocator, so a Mat may outlive statics
-    cv::Mat mat = getFrame(false);
-    auto memory = std::make_unique<std::shared_ptr<Memory>>(data);
-    mat.u = new cv::UMatData(allocator);
-    mat.u->data = mat.u->origdata = mat.data;
-    mat.u->size = mat.dataend - mat.datastart;
-    mat.u->userdata = memory.release();
-    mat.addref();
-    mat.allocator = allocator;
+    cv::Mat mat(size, type, data->getData().data(), step);
+    if(deepCopy) return mat.clone();
+    holdMemory(mat, data);
     return mat;
 }
 
@@ -164,7 +156,8 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
         channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset2, getStride()));
         cv::merge(channels, output);
     };
-    cv::Mat frame = getFrame();
+    const bool twoPlane = getType() == Type::NV12 || getType() == Type::NV21;
+    cv::Mat frame = twoPlane ? cv::Mat() : getFrame();
     cv::Mat output;
     if(allocator != nullptr) {
         output.allocator = allocator;
@@ -255,6 +248,7 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             cv::Size s(getWidth(), getHeight());
             int type = CV_8UC1;
             int step = getStride();
+            requireData(*this, static_cast<long>(getPlaneStride()) + static_cast<long>(step) * (s.height / 2 - 1) + s.width);
             cv::Mat frameY(s, type, getData().data(), step);
             cv::Mat frameUV(s / 2, type, getData().data() + getPlaneStride(), step);
             cv::cvtColorTwoPlane(frameY, frameUV, output, code);

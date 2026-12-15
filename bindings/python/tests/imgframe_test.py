@@ -1,5 +1,3 @@
-import gc
-
 import pytest
 cv2 = pytest.importorskip("cv2")
 import depthai as dai
@@ -133,48 +131,3 @@ def test_setcvframe_raw32():
     assert recovered.shape == image.shape
     assert recovered.dtype == np.int32
     assert_images_close(image, recovered, tolerance=0.0, msg="RAW32")
-
-
-@pytest.mark.parametrize("frame_type,image", [
-    (dai.ImgFrame.Type.BGR888i, generate_color_image(width=40, height=30)),
-    (dai.ImgFrame.Type.RGB888p, generate_color_image(width=40, height=30)),
-    (dai.ImgFrame.Type.NV12, generate_color_image(width=40, height=30)),
-    (dai.ImgFrame.Type.RAW16, generate_gray_image(width=40, height=30, dtype=np.uint16)),
-    (dai.ImgFrame.Type.GRAYF16, generate_gray_image(width=40, height=30, dtype=np.float16)),
-    (dai.ImgFrame.Type.RAW32, generate_gray_image(width=40, height=30, dtype=np.int32)),
-])
-def test_getframeshared_shares_data_and_outlives_frame(frame_type, image):
-    frame = dai.ImgFrame()
-    frame.setCvFrame(image, frame_type)
-    copied = frame.getFrame()
-    view = frame.getFrameShared()
-
-    assert view.dtype == copied.dtype
-    np.testing.assert_array_equal(view, copied)
-    assert np.shares_memory(view, frame.getData())
-    assert not np.shares_memory(copied, frame.getData())
-
-    view.reshape(-1)[0] = 1 if view.reshape(-1)[0] != 1 else 2
-    written = view.reshape(-1)[0]
-    assert frame.getFrame().reshape(-1)[0] == written
-    assert copied.reshape(-1)[0] != written
-
-    del frame
-    gc.collect()
-    assert view.reshape(-1)[0] == written
-    np.testing.assert_array_equal(view.reshape(-1)[1:], copied.reshape(-1)[1:])
-
-
-def test_getframeshared_follows_stride():
-    frame = dai.ImgFrame()
-    frame.setType(dai.ImgFrame.Type.GRAY8)
-    frame.setSize(32, 24)
-    frame.setStride(40)
-    frame.setData(np.arange(40 * 24, dtype=np.uint32).astype(np.uint8))
-
-    view = frame.getFrameShared()
-
-    assert view.shape == (24, 32)
-    assert view.strides == (40, 1)
-    np.testing.assert_array_equal(view, frame.getFrame())
-    np.testing.assert_array_equal(view, frame.getData().reshape(24, 40)[:, :32])
