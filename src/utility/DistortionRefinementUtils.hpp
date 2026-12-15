@@ -1,0 +1,18 @@
+#pragma once
+
+#include <array>
+
+#include "depthai/common/DistortionRefinement.hpp"
+#include "depthai/utility/ApplyDistortionRefinement.hpp"
+
+namespace dai {
+namespace utility {
+
+void validateDistortionRefinement(const DistortionRefinement& refinement);
+
+std::array<double, 2> refinePixel(const DistortionRefinement& refinement,
+                                  const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
+                                  const std::array<double, 2>& pixel);
+
+}  // namespace utility
+}  // namespace dai
