@@ -1623,7 +1623,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         markerObservations.clear();
         lastMarkerCoverage.reset();
 #ifdef __GLIBC__
-        malloc_trim(0);  // The library's worker threads leave ~130 MB of freed images in their glibc arenas, held until exit
+        malloc_trim(0);  // Keep: gives the OS back the ~130 MB the library's threads freed; glibc alone holds it until exit
 #endif
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         syncInput.tryGetAll<dai::MessageGroup>();  // Drop frames queued before the reset; a device AutoCalibration cannot reach this queue

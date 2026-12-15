@@ -531,6 +531,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
             if(metrics->dataConfidence > initialConfig->dataConfidenceThreshold) {
                 if(metrics->calibrationConfidence > initialConfig->calibrationConfidenceThreshold) {
                     dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*calibration, initialConfig->flashCalibration));
+                    if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Free the images: the next update comes after a sleep, or never
                     auto resultOutput = std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *calibration);
                     output.send(resultOutput);
                     recordAggregateOutput(true);
@@ -556,6 +557,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
     }
 
     if(mainLoop() && calibration) {
+        dynamicCalibrationCommandQueue.send(DCC::resetData());
         auto resultOutput = std::make_shared<AutoCalibrationResult>(0., 0., false, *calibration);
         output.send(resultOutput);
         recordAggregateOutput(false);
@@ -585,7 +587,6 @@ void AutoCalibration::runContinuousMode() {
 void AutoCalibration::runOnStartMode(std::shared_ptr<dai::CalibrationHandler> calibration) {
     auto startTime = std::chrono::steady_clock::now();
     const auto passed = updateCalibrationProcess(std::move(calibration));
-    if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Nothing reads the loaded images after the one run; frees them
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
     recordAggregateCycle(elapsed.count());

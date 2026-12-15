@@ -30,6 +30,10 @@ struct AutoCalibrationTestAccess {
         node.runOnStartMode(std::make_shared<CalibrationHandler>());
     }
 
+    static void update(AutoCalibration& node) {
+        node.updateCalibrationProcess(std::make_shared<CalibrationHandler>());
+    }
+
     static std::shared_ptr<MessageQueue> connect(AutoCalibration& node) {
         node.dynamicCalibration->calibrationOutput.link(node.dynamicCalibrationQueue);
         node.dynamicCalibration->coverageOutput.link(node.coverageQueue);
@@ -93,16 +97,22 @@ class RecalibrationConsumer : public dai::node::AutoCalibration {
     std::promise<Access::Result> completed;
 };
 
-class OnStartConsumer : public dai::node::AutoCalibration {
+class UpdateConsumer : public dai::node::AutoCalibration {
    public:
-    OnStartConsumer() {
+    UpdateConsumer() {
         initialConfig->dataConfidenceThreshold = 0.85f;
         initialConfig->validationSetSize = 2;
+        initialConfig->maxIterations = 1;
         buildInternal();
     }
 
     void run() override {
-        Access::runOnStart(*this);
+        if(initialConfig->mode == dai::AutoCalibrationConfig::ON_START) {
+            Access::runOnStart(*this);
+        } else {
+            // runContinuousMode() reads the calibration from a device before each update, so run the update it makes before it sleeps.
+            Access::update(*this);
+        }
     }
 };
 
@@ -182,10 +192,15 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     REQUIRE(result.coverages.front().second == Catch::Approx(0.9f));
 }
 
-TEST_CASE("AutoCalibration ON_START resets the calibration data after a passing validation", "[AutoCalibration]") {
+TEST_CASE("AutoCalibration resets the calibration data when an update finishes", "[AutoCalibration]") {
     using Commands = dai::DynamicCalibrationControl::Commands;
-    ConsumerFixture<OnStartConsumer> fixture;
+    const auto mode = GENERATE(dai::AutoCalibrationConfig::ON_START, dai::AutoCalibrationConfig::CONTINUOUS);
+    const bool passes = GENERATE(true, false);
+    CAPTURE(static_cast<int>(mode), passes);
+
+    ConsumerFixture<UpdateConsumer> fixture;
     auto& consumer = *fixture.consumer;
+    consumer.initialConfig->mode = mode;
     auto commands = Access::connect(consumer);
     const auto nextCommand = [&] {
         bool timedOut = false;
@@ -203,10 +218,12 @@ TEST_CASE("AutoCalibration ON_START resets the calibration data after a passing 
     }
     REQUIRE(std::holds_alternative<Commands::ComputeCalibrationMetrics>(nextCommand()));
     auto metrics = std::make_shared<dai::CalibrationMetrics>();
-    metrics->dataConfidence = 1.0f;
+    metrics->dataConfidence = passes ? 1.0f : 0.0f;
     metrics->calibrationConfidence = 1.0f;
     Access::sendMetrics(consumer, metrics);
-    REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
+    if(passes) {
+        REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
+    }
     REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
 }
 
