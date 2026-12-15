@@ -40,7 +40,6 @@ if(NOT DEPTHAI_SHARED_LIBS)
     find_dependency(lz4 CONFIG REQUIRED)
     find_dependency(LibArchive REQUIRED)
     find_dependency(ZLIB REQUIRED)
-    set_property(TARGET LibArchive::LibArchive APPEND PROPERTY INTERFACE_LINK_LIBRARIES ZLIB::ZLIB)  # FindLibArchive leaves out the zlib of a static libarchive; vcpkg's wrapper adds it only in the build
     find_dependency(liblzma CONFIG REQUIRED)
     find_dependency(httplib CONFIG REQUIRED)
     find_dependency(Eigen3 CONFIG REQUIRED)
@@ -89,6 +88,11 @@ endif()
 
 # Add the targets file
 include("${CMAKE_CURRENT_LIST_DIR}/@PROJECT_EXPORT_GROUP@.cmake")
+if(NOT DEPTHAI_SHARED_LIBS)
+    # FindLibArchive leaves out the zlib of a static libarchive (vcpkg's wrapper adds it only in the build). Added to
+    # depthai::core, not LibArchive::LibArchive, which may come from a parent directory where ZLIB::ZLIB is not visible.
+    set_property(TARGET depthai::core APPEND PROPERTY INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:ZLIB::ZLIB>")
+endif()
 
 # Cleanup
 set(_IMPORT_PREFIX)
