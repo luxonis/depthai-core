@@ -9,6 +9,7 @@
 #include <hardware/camera.h>
 #include <hardware/camera3.h>
 #include <hardware/camera_common.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -281,6 +282,36 @@ void CameraPool::returnBuffer(const camera3_stream_buffer_t* buffer) {
         }
     }
     DAI_CHECK_IN(false);
+}
+
+CameraPool::~CameraPool() {
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buf.mapping != nullptr) {
+            munmap(buf.mapping, buf.mappingSize);
+            buf.mapping = nullptr;
+        }
+    }
+}
+
+CameraPool::Mapping CameraPool::getMapping(const camera3_stream_buffer_t* buffer) {
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buffer->stream != buf.buffer.stream || buf.buffer.buffer != buffer->buffer) continue;
+        if(buf.mapping == nullptr) {
+            const auto* privHnd = static_cast<const private_handle_t*>(*buf.buffer.buffer);
+            void* mapped = mmap(nullptr, privHnd->size, PROT_READ | PROT_WRITE, MAP_SHARED, privHnd->fd, 0);
+            if(mapped == MAP_FAILED) {
+                DAI_ERROR("Unable to map camera buffer fd -> memory");
+                return {};
+            }
+            buf.mapping = static_cast<uint8_t*>(mapped);
+            buf.mappingSize = privHnd->size;
+        }
+        return {buf.mapping, buf.mappingSize};
+    }
+    DAI_ERROR("Camera buffer does not belong to the pool");
+    return {};
 }
 
 struct gbm_bo* CameraPool::getBo(const camera3_stream_buffer_t* buffer) {
