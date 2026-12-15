@@ -1603,6 +1603,9 @@ void PipelineImpl::start() {
     {
         std::lock_guard<std::mutex> transferLock(recordTransferMtx);
         pulledRecordings.clear();
+        // A later wait() may pack again. A second wait() without start() stays idempotent.
+        holisticRecordPacked = false;
+        recordTransferFailed = false;
     }
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
@@ -2170,9 +2173,11 @@ void PipelineImpl::transferRecordings(Device* onlyDevice) {
                     const auto tempRoot =
                         fs::temp_directory_path() / ("dai-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
                     std::filesystem::create_directories(tempRoot);
+                    bool videoMissing = false;
                     try {
                         group.device->downloadRecording(group.name, tempRoot);
                         const auto downloaded = tempRoot / group.name;
+                        std::unordered_set<std::string> placedVideos;
                         for(const auto& record : group.nodes) {
                             const auto video = record->getRecordVideoFile();
                             const auto metadata = record->getRecordMetadataFile();
@@ -2206,7 +2211,14 @@ void PipelineImpl::transferRecordings(Device* onlyDevice) {
                                 if(destination.empty()) continue;
                                 std::filesystem::create_directories(destination.parent_path());
                                 std::filesystem::copy_file(entry.path(), destination, std::filesystem::copy_options::overwrite_existing);
+                                if(!video.empty() && destination == pathWithSegment(video, segment)) placedVideos.insert(video.generic_string());
                             }
+                        }
+                        for(const auto& record : group.nodes) {
+                            const auto video = record->getRecordVideoFile();
+                            if(video.empty() || placedVideos.count(video.generic_string()) != 0) continue;
+                            videoMissing = true;
+                            Logging::getInstance().logger.error("Record download of {} failed: requested video {} was not copied", group.name, video.string());
                         }
                     } catch(...) {
                         std::error_code removeError;
@@ -2215,6 +2227,8 @@ void PipelineImpl::transferRecordings(Device* onlyDevice) {
                     }
                     std::error_code removeError;
                     std::filesystem::remove_all(tempRoot, removeError);
+                    // The device copy stays so a later transfer can retry. Do not mark it copied or delete it.
+                    if(videoMissing) continue;
                 } else {
                     group.device->downloadRecording(group.name, group.outputDirectory);
                 }

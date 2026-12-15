@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <magic_enum/magic_enum.hpp>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -467,16 +468,37 @@ struct RecordHostState {
         if(kind == FrameKind::IMAGE) {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             const auto image = std::dynamic_pointer_cast<ImgFrame>(message);
-            const cv::Mat source = utility::getCvFrameView(*image);
-            const bool grayscale = image->getType() == ImgFrame::Type::GRAY8 || image->getType() == ImgFrame::Type::GRAYF16
-                                   || (ImgFrame::Type::RAW16 <= image->getType() && image->getType() <= ImgFrame::Type::RAW8);
+            if(!image) fail("Record video frame is not an ImgFrame");
+            const auto width = image->getWidth();
+            const auto height = image->getHeight();
             cv::Mat converted;
-            if(grayscale) {
-                cv::cvtColor(source, converted, cv::COLOR_GRAY2BGR);
-            } else if(!source.isContinuous()) {
-                source.copyTo(converted);
+            cv::Mat frame;
+            if(image->getType() == ImgFrame::Type::YUV400p) {
+                const auto pixels = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+                if(width == 0 || height == 0 || static_cast<std::uint64_t>(image->getData().size()) < pixels) {
+                    fail("Record YUV400p frame is smaller than width * height");
+                }
+                const cv::Mat gray(static_cast<int>(height), static_cast<int>(width), CV_8UC1, image->getData().data());
+                cv::cvtColor(gray, converted, cv::COLOR_GRAY2BGR);
+                frame = converted;
+            } else {
+                const cv::Mat source = utility::getCvFrameView(*image);
+                const bool grayscale = image->getType() == ImgFrame::Type::GRAY8 || image->getType() == ImgFrame::Type::RAW8;
+                if(grayscale) {
+                    cv::cvtColor(source, converted, cv::COLOR_GRAY2BGR);
+                } else if(!source.isContinuous()) {
+                    source.copyTo(converted);
+                }
+                frame = converted.empty() ? source : converted;
             }
-            const cv::Mat frame = converted.empty() ? source : converted;
+            const auto area = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+            const auto have = static_cast<std::uint64_t>(frame.total()) * static_cast<std::uint64_t>(frame.elemSize());
+            const bool bgr = frame.type() == CV_8UC3 && frame.rows == static_cast<int>(height) && frame.cols == static_cast<int>(width);
+            if(!bgr || area > std::numeric_limits<std::uint64_t>::max() / 3 || have != area * 3) {
+                const auto typeName = magic_enum::enum_name(image->getType());
+                const std::string name = typeName.empty() ? std::to_string(static_cast<int>(image->getType())) : std::string(typeName);
+                fail("Record " + name + " cannot be written as video");
+            }
             span<uint8_t> view(frame.data, frame.total() * frame.elemSize());
             video->write(view, static_cast<std::uint32_t>(frame.step));
     #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -535,9 +557,9 @@ struct RecordHostState {
 #endif
     }
 
-    unsigned containerFps() const {
-        if(node.resolved.fpsExplicit) return static_cast<unsigned>(std::max<long>(1, std::lround(node.resolved.fps)));
-        return std::max(1u, measuredFps);
+    double containerFps() const {
+        if(node.resolved.fpsExplicit) return static_cast<double>(node.resolved.fps);
+        return static_cast<double>(std::max(1u, measuredFps));
     }
 
     bool needsMeasuredFps() const {
@@ -648,10 +670,14 @@ struct RecordHostState {
         logger->debug("Record dropped frame {} until the segment keyframe", held.message->getSequenceNum());
     }
 
-    void handoffIncoming() {
-        if(pretriggerRemaining != 0) return;
+    void moveIncoming() {
         for(auto& frame : incoming) pending.push_back(std::move(frame));
         incoming.clear();
+    }
+
+    void handoffIncoming() {
+        if(pretriggerRemaining != 0) return;
+        moveIncoming();
     }
 
     bool sizeReached() const {
@@ -793,7 +819,8 @@ struct RecordHostState {
     void writeOne() {
         HeldFrame held = std::move(pending.front());
         pending.pop_front();
-        if(pretriggerRemaining > 0) --pretriggerRemaining;
+        const bool counted = pretriggerRemaining > 0;
+        if(counted) --pretriggerRemaining;
         const bool avc = isAvc(held.message);
         const bool idr = avc && utility::EncodedVideoRecorder::containsIdr(held.message->getData());
         // A limit is an automatic stop. The frame that arrives after the
@@ -814,6 +841,7 @@ struct RecordHostState {
             waitingForIdr = false;
         }
         if(needsMeasuredFps()) {
+            if(counted) ++pretriggerRemaining;
             measuredHold.push_back(std::move(held));
             const bool enough = measuredHold.size() >= 10 || (maxFramesLimit > 0 && static_cast<std::int32_t>(measuredHold.size()) >= maxFramesLimit);
             if(!enough) return;
@@ -824,6 +852,7 @@ struct RecordHostState {
             if(pretriggerRemaining == 0) handoffIncoming();
             held = std::move(pending.front());
             pending.pop_front();
+            if(pretriggerRemaining > 0) --pretriggerRemaining;
         }
         writeFrame(held);
         segmentBytes += held.bytes;
@@ -928,7 +957,7 @@ struct RecordHostState {
             try {
                 drainControls();
                 if(phase == Phase::RECORDING && pretriggerRemaining > 0 && !stopRequested) pullIncoming();
-                if(pending.empty() && !measuredHold.empty() && needsMeasuredFps() && pretriggerRemaining == 0) handoffIncoming();
+                if(pending.empty() && !measuredHold.empty() && needsMeasuredFps()) moveIncoming();
                 if(!pending.empty()) {
                     writeOne();
                     continue;

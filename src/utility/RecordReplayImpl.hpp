@@ -21,7 +21,7 @@ class VideoRecorder {
     enum class VideoCodec { H264, MJPEG, RAW };
 
     ~VideoRecorder();
-    void init(const std::string& filePath, unsigned int width, unsigned int height, unsigned int fps, VideoCodec codec);
+    void init(const std::string& filePath, unsigned int width, unsigned int height, double fps, VideoCodec codec);
     // Installs cached SPS and PPS before the first sample. A segment that starts
     // on a later IDR does not always repeat them in the bitstream.
     void setH264ParameterSets(span<const std::uint8_t> sps, span<const std::uint8_t> pps);
@@ -33,7 +33,7 @@ class VideoRecorder {
 
    private:
     bool initialized = false;
-    unsigned int fps = 0;
+    double fps = 0;
     unsigned int width = 0;
     unsigned int height = 0;
     VideoCodec codec = VideoCodec::RAW;

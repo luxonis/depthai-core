@@ -9,7 +9,7 @@ namespace utility {
 
 VideoRecorder::~VideoRecorder() = default;
 
-void VideoRecorder::init(const std::string& filePath, unsigned int width, unsigned int height, unsigned int fps, VideoCodec codec) {
+void VideoRecorder::init(const std::string& filePath, unsigned int width, unsigned int height, double fps, VideoCodec codec) {
     if(initialized) throw std::runtime_error("VideoRecorder already initialized");
     if(codec == VideoCodec::RAW) throw std::runtime_error("Record raw video requires OpenCV support");
     encodedWriter = std::make_unique<EncodedVideoRecorder>();

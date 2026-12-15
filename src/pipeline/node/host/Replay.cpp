@@ -983,11 +983,12 @@ std::vector<std::shared_ptr<ImgFrame>> alignMetadata(const McapScan& scan, int f
                 break;
             }
         }
-        if(!allPresent) throw std::runtime_error("ReplayVideo metadata does not match the frames");
-        std::vector<std::int64_t> sequences;
-        sequences.reserve(frames.size());
-        for(const auto& frame : frames) sequences.push_back(frame.sequence);
-        return takeSequences(sequences);
+        if(allPresent) {
+            std::vector<std::int64_t> sequences;
+            sequences.reserve(frames.size());
+            for(const auto& frame : frames) sequences.push_back(frame.sequence);
+            return takeSequences(sequences);
+        }
     }
     if(frames.empty() && unique && anyNonZero) {
         bool indexed = true;

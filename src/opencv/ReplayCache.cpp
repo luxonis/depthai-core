@@ -669,6 +669,9 @@ void clearHostCache() {
     if(!std::filesystem::exists(dir)) return;
     IndexFileLock fileLock(dir);
     loadIndex(dir);
+    for(auto& entry : gIndex.entries) {
+        entry.holds.erase(std::remove_if(entry.holds.begin(), entry.holds.end(), [](const Hold& hold) { return !processAlive(hold.pid); }), entry.holds.end());
+    }
     std::vector<std::string> hashes;
     for(const auto& entry : gIndex.entries) {
         if(entry.holds.empty()) hashes.push_back(entry.sourceHash);

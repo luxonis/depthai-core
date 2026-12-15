@@ -1002,7 +1002,7 @@ TEST_CASE("C4 metadata one short errors at start", "[replay][host]") {
     requireStartError(fx);
 }
 
-TEST_CASE("C5 metadata one long errors at start", "[replay][host]") {
+TEST_CASE("C5 metadata one long plays the first frames", "[replay][host]") {
     HostReplay fx;
     const auto meta = fx.dir.path / "meta31.mcap";
     std::vector<record_test::McapEntry> entries;
@@ -1012,7 +1012,10 @@ TEST_CASE("C5 metadata one long errors at start", "[replay][host]") {
     setSource(*fx.node, videoOf(fx, "plain_h264.mp4"));
     setMetadataFile(*fx.node, meta);
     setFast(*fx.node);
-    requireStartError(fx);
+    fx.start();
+    auto frames = takeFrames(fx.out, 30);
+    REQUIRE(frames.size() == 30);
+    for(int index = 0; index < 30; ++index) checkC3(*frames[static_cast<std::size_t>(index)], index);
 }
 
 TEST_CASE("C6 metadata size mismatch errors at start", "[replay][host]") {
@@ -1664,7 +1667,7 @@ TEST_CASE("E11 stop at end stops the pipeline", "[replay][host]") {
     fx.pipeline.wait();
 }
 
-TEST_CASE("E12 the first finished node stops the pipeline", "[replay][host]") {
+TEST_CASE("E12 the last finished node stops the pipeline", "[replay][host]") {
     HostReplay fx;
     fx.frames(64, 48, 3);
     setStopPipelineAtEnd(*fx.node, true);
@@ -1680,10 +1683,10 @@ TEST_CASE("E12 the first finished node stops the pipeline", "[replay][host]") {
     fx.start();
     auto frames = takeFrames(fx.out, 3);
     REQUIRE(frames.size() == 3);
-    const auto marked = std::chrono::steady_clock::now();
-    CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::milliseconds(1500)));
-    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - marked).count();
-    CHECK(elapsed <= 1.5);
+    CHECK(fx.pipeline.isRunning());
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    CHECK(fx.pipeline.isRunning());
+    CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::seconds(15)));
 }
 
 TEST_CASE("G1 persistent predecode keeps one decoded entry", "[replay][host]") {
@@ -1705,7 +1708,7 @@ TEST_CASE("G1 persistent predecode keeps one decoded entry", "[replay][host]") {
     bool sawDecoded = false;
     for(const auto& entry : info.entries) {
         CHECK(entry.sourceHash == hashDir(source));
-        CHECK_FALSE(entry.inUse);
+        CHECK(entry.inUse);
         if(entry.kind == CacheKind::SOURCE) sawSource = true;
         if(entry.kind == CacheKind::DECODED) sawDecoded = true;
     }
@@ -1736,9 +1739,15 @@ TEST_CASE("G2 second run reuses the decoded entry", "[replay][host]") {
     setDecodeMode(*node, DecodeMode::PRE_DECODE);
     setPersistentUpload(*node, true);
     auto out = node->out.createOutputQueue(16, true);
-    (void)out;
     second.start();
-    REQUIRE(record_test::waitUntil([&] { return fx.log.countSubstring("Replay finished") > finished; }, std::chrono::seconds(30)));
+    // Nobody else reads. A blocking queue of 16 cannot hold the 100 frames, so drain it or the node never finishes.
+    REQUIRE(record_test::waitUntil(
+        [&] {
+            while(out->tryGet<dai::ImgFrame>() != nullptr) {
+            }
+            return fx.log.countSubstring("Replay finished") > finished;
+        },
+        std::chrono::seconds(30)));
     second.stop();
     CHECK(fx.log.countSubstring("Replay decode") == before);
     CHECK(getHostCacheInfo().entries.size() == 2);
@@ -1810,18 +1819,28 @@ TEST_CASE("G5 limit one byte short errors at start", "[replay][host]") {
 }
 
 TEST_CASE("G6 clear host cache removes the entry", "[replay][host]") {
-    HostReplay fx;
-    HostCacheGuard guard(&fx.pipeline);
-    const auto source = fx.dir.path / "src";
-    makeDaiDir(source, 64, 48, rangeSeq(100), rangeTs(100));
-    setSource(*fx.node, source);
-    setFast(*fx.node);
-    setDecodeMode(*fx.node, DecodeMode::PRE_DECODE);
-    setPersistentUpload(*fx.node, true);
-    fx.start();
-    REQUIRE(fx.log.waitFor("100/100", std::chrono::seconds(60)));
-    fx.pipeline.stop();
-    REQUIRE_FALSE(getHostCacheInfo().entries.empty());
+    {
+        HostReplay fx;
+        HostCacheGuard guard(&fx.pipeline);
+        const auto source = fx.dir.path / "src";
+        makeDaiDir(source, 64, 48, rangeSeq(100), rangeTs(100));
+        setSource(*fx.node, source);
+        setFast(*fx.node);
+        setDecodeMode(*fx.node, DecodeMode::PRE_DECODE);
+        setPersistentUpload(*fx.node, true);
+        fx.start();
+        REQUIRE(fx.log.waitFor("100/100", std::chrono::seconds(60)));
+        fx.pipeline.stop();
+        REQUIRE_FALSE(getHostCacheInfo().entries.empty());
+        for(const auto& entry : getHostCacheInfo().entries) CHECK(entry.inUse);
+        clearHostCache();
+        const auto held = getHostCacheInfo();
+        REQUIRE_FALSE(held.entries.empty());
+        for(const auto& entry : held.entries) CHECK(entry.inUse);
+    }
+    const auto released = getHostCacheInfo();
+    REQUIRE_FALSE(released.entries.empty());
+    for(const auto& entry : released.entries) CHECK_FALSE(entry.inUse);
     clearHostCache();
     CHECK(getHostCacheInfo().entries.empty());
 }
@@ -1845,7 +1864,7 @@ TEST_CASE("G7 default upload keeps the entry at stop", "[replay][host]") {
     bool sawSource = false;
     bool sawDecoded = false;
     for(const auto& entry : after.entries) {
-        CHECK_FALSE(entry.inUse);
+        CHECK(entry.inUse);
         if(entry.kind == CacheKind::SOURCE) sawSource = true;
         if(entry.kind == CacheKind::DECODED) sawDecoded = true;
     }

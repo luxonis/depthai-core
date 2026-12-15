@@ -275,7 +275,9 @@ bool takeReplayStop(State& state, bool natural) {
     if(!state.stopJoined) return natural && state.stopAtEnd && !state.loop;
     state.stopJoined = false;
     if(!state.loopSlot) return natural;
-    return natural && leaveReplayStop(*state.loopSlot);
+    // Release the vote even when this end does not stop the pipeline.
+    const bool noVotesLeft = leaveReplayStop(*state.loopSlot);
+    return natural && noVotesLeft;
 }
 
 SteadyTime::duration pacedDelta(SteadyTime::duration raw, SteadyTime::duration nominal) {
@@ -1038,17 +1040,69 @@ void requireReadablePayload(const std::filesystem::path& path, const std::string
 
 constexpr char kExtractMarkerText[] = "complete";
 
+using ArchiveClockRep = std::filesystem::file_time_type::duration::rep;
+
+struct ArchiveIdentity {
+    std::string path;
+    std::uintmax_t size = 0;
+    ArchiveClockRep ticks = 0;
+};
+
+std::filesystem::path canonicalArchivePath(const std::filesystem::path& archive) {
+    std::error_code error;
+    auto canonical = std::filesystem::weakly_canonical(archive, error);
+    if(!error) return canonical;
+    error.clear();
+    canonical = std::filesystem::absolute(archive, error);
+    if(!error) return canonical;
+    return archive;
+}
+
+ArchiveIdentity archiveIdentityOf(const std::filesystem::path& archive) {
+    ArchiveIdentity identity;
+    identity.path = canonicalArchivePath(archive).string();
+    identity.size = std::filesystem::file_size(archive);
+    identity.ticks = std::filesystem::last_write_time(archive).time_since_epoch().count();
+    return identity;
+}
+
+std::string archiveIdentityText(const ArchiveIdentity& identity) {
+    return identity.path + '\n' + std::to_string(identity.size) + '\n' + std::to_string(identity.ticks) + '\n';
+}
+
+// One field per line. A missing line, extra line, or non-canonical integer is not this archive.
+bool archiveMarkerMatches(const std::filesystem::path& marker, const ArchiveIdentity& identity) {
+    std::ifstream input(marker);
+    if(!input) return false;
+    std::string path;
+    std::string sizeLine;
+    std::string timeLine;
+    if(!std::getline(input, path) || !std::getline(input, sizeLine) || !std::getline(input, timeLine)) return false;
+    std::string extra;
+    if(std::getline(input, extra)) return false;
+    return path == identity.path && sizeLine == std::to_string(identity.size) && timeLine == std::to_string(identity.ticks);
+}
+
 std::filesystem::path extractArchive(const std::filesystem::path& archive, const std::string& hash) {
     const auto name = unpackScratchName(archive, hash);
     const auto root = std::filesystem::path("/data/depthai/replay_cache") / name;
     const auto marker = root / ".extracted-v2";
-    if(std::filesystem::exists(marker)) return root;
+    std::string markerText;
+    if(hash.empty()) {
+        // Basename scratch is shared. Reuse only when path, size, and mtime still match.
+        const auto identity = archiveIdentityOf(archive);
+        if(archiveMarkerMatches(marker, identity)) return root;
+        markerText = archiveIdentityText(identity);
+    } else {
+        if(std::filesystem::exists(marker)) return root;
+        markerText = kExtractMarkerText;
+    }
     if(replayCacheScratchHolders(name) > 1) throw std::runtime_error("Replay cache scratch is in use: " + name);
     // Replace partial extractions and the older extractor's cache entries.
     std::filesystem::remove_all(root);
     try {
         const auto payload = replay::archivePayloadBytes(archive);
-        constexpr std::uint64_t markerBytes = sizeof(kExtractMarkerText) - 1;
+        const auto markerBytes = static_cast<std::uint64_t>(markerText.size());
         if(payload > std::numeric_limits<std::uint64_t>::max() - markerBytes) throw std::runtime_error("ReplayVideo archive is too large");
         replayCacheEnsure(payload + markerBytes);
         const auto listing = replay::extractReplayArchive(archive, root);
@@ -1057,7 +1111,7 @@ std::filesystem::path extractArchive(const std::filesystem::path& archive, const
         std::ofstream output;
         output.exceptions(std::ios::failbit | std::ios::badbit);
         output.open(temporary);
-        output << kExtractMarkerText;
+        output << markerText;
         output.close();
         std::filesystem::rename(temporary, marker);
     } catch(...) {

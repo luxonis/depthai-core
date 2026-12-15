@@ -1,6 +1,8 @@
 #include <spdlog/spdlog.h>
 
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <optional>
@@ -19,7 +21,7 @@ VideoRecorder::~VideoRecorder() {
     }
 }
 
-void VideoRecorder::init(const std::string& filePath, unsigned int width, unsigned int height, unsigned int fps, VideoCodec codec) {
+void VideoRecorder::init(const std::string& filePath, unsigned int width, unsigned int height, double fps, VideoCodec codec) {
     if(initialized) {
         throw std::runtime_error("VideoRecorder already initialized");
     }
@@ -29,7 +31,7 @@ void VideoRecorder::init(const std::string& filePath, unsigned int width, unsign
     if(width <= 0 || height <= 0) {
         throw std::runtime_error("VideoRecorder width or height is invalid");
     }
-    if(fps <= 0) {
+    if(!(fps > 0.0)) {
         throw std::runtime_error("VideoRecorder fps is invalid");
     }
     std::filesystem::path pathObj(filePath);
@@ -72,6 +74,10 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
         case VideoCodec::RAW: {
             if(!cvWriter->isOpened()) {
                 throw std::runtime_error("VideoRecorder OpenCV writer is not initialized");
+            }
+            const auto area = static_cast<uint64_t>(height) * static_cast<uint64_t>(width);
+            if(area > std::numeric_limits<uint64_t>::max() / 3 || static_cast<uint64_t>(data.size()) < area * 3) {
+                throw std::runtime_error("VideoRecorder frame is smaller than width * height * 3");
             }
             if(stride > 0) {
                 cv::Mat img(height, width, CV_8UC3, (void*)data.data(), stride);

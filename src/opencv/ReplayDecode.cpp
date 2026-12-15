@@ -14,6 +14,7 @@
 
 #include "ReplayInternal.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "utility/RecordReplayImpl.hpp"
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -853,9 +854,22 @@ std::shared_ptr<ImgFrame> repack(const ImgFrame& frame) {
     } else if(type == ImgFrame::Type::YUV420p) {
         const int chromaWidth = width / 2 + width % 2;
         const int chromaHeight = height / 2 + height % 2;
-        const auto chromaStride = (rowStride + 1) / 2;
-        const auto second = explicitOffsets ? static_cast<std::size_t>(frame.fb.p2Offset) : rowStride * static_cast<std::size_t>(height);
-        const auto third = explicitOffsets ? static_cast<std::size_t>(frame.fb.p3Offset) : second + chromaStride * static_cast<std::size_t>(chromaHeight);
+        const auto halfLumaStride = (rowStride + 1) / 2;
+        const auto stackedSecond = first + rowStride * static_cast<std::size_t>(height);
+        const auto stackedThird = stackedSecond + halfLumaStride * static_cast<std::size_t>(chromaHeight);
+        const auto second = explicitOffsets ? static_cast<std::size_t>(frame.fb.p2Offset) : stackedSecond;
+        const auto third = explicitOffsets ? static_cast<std::size_t>(frame.fb.p3Offset) : stackedThird;
+        const auto deviceLumaStride = dai::impl::ALIGN_UP(static_cast<std::size_t>(width), static_cast<std::size_t>(DEPTHAI_STRIDE_ALIGNMENT));
+        const auto deviceChromaStride = dai::impl::ALIGN_UP(static_cast<std::size_t>(width) / 2, static_cast<std::size_t>(DEPTHAI_STRIDE_ALIGNMENT));
+        const auto alignedLumaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height), static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT));
+        const auto alignedChromaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height) / 2, static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT) / 2);
+        const auto deviceSecond = first + dai::impl::ALIGN_UP(deviceLumaStride * alignedLumaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
+        const auto deviceThird = deviceSecond
+                                 + dai::impl::ALIGN_UP(deviceChromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
+        const bool deviceLayout = rowStride == deviceLumaStride && second == deviceSecond && third == deviceThird;
+        const bool stackedLayout = second == stackedSecond && third == stackedThird;
+        if(!deviceLayout && !stackedLayout) fail("ReplayVideo YUV420p plane offsets do not match a supported layout");
+        const auto chromaStride = deviceLayout ? deviceChromaStride : halfLumaStride;
         copyRows(packed, data, size, height, width, first, rowStride);
         copyRows(packed, data, size, chromaHeight, chromaWidth, second, chromaStride);
         copyRows(packed, data, size, chromaHeight, chromaWidth, third, chromaStride);
