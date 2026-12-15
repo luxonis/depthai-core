@@ -126,7 +126,7 @@ int AcceleratorMemory::dmaBufFd(const Memory& data) {
     }
     if(auto* gst = dynamic_cast<const dai::gate::GstBufferMemory*>(&data); gst != nullptr) {
         GstMemory* memory = gst->map.memory;
-        return gst_is_fd_memory(memory) && memory->offset == 0 ? gst_fd_memory_get_fd(memory) : -1;
+        return memory != nullptr && gst_is_fd_memory(memory) && memory->offset == 0 ? gst_fd_memory_get_fd(memory) : -1;
     }
     return -1;
 }
