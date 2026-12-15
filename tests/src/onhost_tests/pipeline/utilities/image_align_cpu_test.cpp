@@ -40,3 +40,27 @@ TEST_CASE("Align remaps GRAYF16 with the set interpolation and NaN outside the s
     CHECK(bicubic.at<float>(0, 1) == 22.0f);
     CHECK(std::isnan(bicubic.at<float>(0, 2)));
 }
+
+TEST_CASE("Align gathers a depth group frame through one composed offset map", "[Align]") {
+    constexpr int kDepthStride = 5;
+    const cv::Size alignedSize(3, 2);
+    const std::vector<std::ptrdiff_t> alignedOffsets = {0, 1, 2, 3, -1, 5};
+    const cv::Mat shiftSources = (cv::Mat_<int>(2, 3) << 1, dai::detail::kNoShiftSource, 2, 5, 4, 3);
+    const std::vector<std::ptrdiff_t> rectifiedOffsets = {0, 3, kDepthStride + 2, -1, 1, 2 * kDepthStride + 3};
+    const dai::detail::ShiftedSourceMaps maps{alignedOffsets, shiftSources, rectifiedOffsets, kDepthStride};
+
+    for(const int frameStride : {kDepthStride, 8}) {
+        CAPTURE(frameStride);
+        std::vector<uint8_t> source(3 * frameStride, 255);
+        for(int y = 0; y < 3; ++y) {
+            for(int x = 0; x < 4; ++x) source[y * frameStride + x] = static_cast<uint8_t>(10 * (y + 1) + x);
+        }
+        std::vector<int32_t> offsets;
+        dai::detail::composeSourceOffsets(maps, alignedSize, frameStride, offsets);
+        cv::Mat aligned(alignedSize, CV_8UC1);
+        dai::detail::gatherPlane(source.data(), aligned, offsets);
+
+        const cv::Mat expected = (cv::Mat_<uint8_t>(2, 3) << 13, 0, 22, 33, 0, 0);
+        CHECK(cv::norm(aligned, expected, cv::NORM_INF) == 0);
+    }
+}

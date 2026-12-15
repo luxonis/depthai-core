@@ -709,36 +709,23 @@ const std::pair<cv::Mat, cv::Mat>& Align::groupShiftRemapMaps() {
     return groupShiftMaps;
 }
 
+const std::vector<int32_t>& Align::groupSourceOffsets(std::ptrdiff_t frameStride) {
+    if(groupSourceStride != frameStride) {
+        const auto [width, height] = alignOutputSize();
+        const detail::ShiftedSourceMaps maps{alignedOffsets, groupDepthShiftSources, rectifiedOffsets, static_cast<std::ptrdiff_t>(cachedInputStride)};
+        detail::composeSourceOffsets(maps, {width, height}, frameStride, groupOffsets, cpuExecutor);
+        groupSourceStride = frameStride;
+    }
+    return groupOffsets;
+}
+
 void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     const bool nv12 = input.getType() == ImgFrame::Type::NV12;
     const auto source = nv12 ? yuvPlaneView(input, 0) : planeView(input, input.fb.p1Offset, input.getHeight(), input.getWidth(), CV_8UC1, input.getStride());
     auto target = nv12 ? yuvPlaneView(output, 0) : output.getFrame();
-    CV_Assert(alignedOffsets.size() == target.total() && groupDepthShiftSources.isContinuous());
-    const auto* shiftSources = groupDepthShiftSources.ptr<int>();
-    const std::ptrdiff_t depthStride = cachedInputStride;
     const std::ptrdiff_t stride = input.getStride();
-    struct SourcePixel {
-        std::ptrdiff_t row, column;
-    };
-    const auto sourcePixel = [&](int x, int y) -> SourcePixel {
-        const auto shifted = alignedOffsets[static_cast<size_t>(y) * target.cols + x];
-        const auto rectified = shifted < 0 ? detail::kNoShiftSource : shiftSources[shifted];
-        const auto offset = rectified < 0 ? -1 : rectifiedOffsets[rectified];
-        return offset < 0 ? SourcePixel{-1, -1} : SourcePixel{offset / depthStride, offset % depthStride};
-    };
-    const double stripes = std::max(1.0, static_cast<double>(target.total()) / 16384.0);
-    cpuExecutor(
-        cv::Range(0, target.rows),
-        [&](const cv::Range& rows) {
-            for(int y = rows.start; y < rows.end; ++y) {
-                auto* aligned = target.ptr<uint8_t>(y);
-                for(int x = 0; x < target.cols; ++x) {
-                    const auto pixel = sourcePixel(x, y);
-                    aligned[x] = pixel.row < 0 ? 0 : source.data[pixel.row * stride + pixel.column];
-                }
-            }
-        },
-        stripes);
+    const auto& offsets = groupSourceOffsets(stride);
+    detail::gatherPlane(source.data, target, offsets, cpuExecutor);
     if(!nv12) return;
 
     constexpr uint8_t kNeutralChroma = 128;
@@ -749,14 +736,15 @@ void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
         [&](const cv::Range& rows) {
             for(int y = rows.start; y < rows.end; ++y) {
                 auto* aligned = targetChroma.ptr<cv::Vec2b>(y);
+                const auto* map = offsets.data() + static_cast<size_t>(2 * y) * target.cols;
                 for(int x = 0; x < targetChroma.cols; ++x) {
-                    const auto pixel = sourcePixel(2 * x, 2 * y);
-                    aligned[x] = pixel.row < 0 ? cv::Vec2b(kNeutralChroma, kNeutralChroma)
-                                               : sourceChroma.at<cv::Vec2b>(static_cast<int>(pixel.row / 2), static_cast<int>(pixel.column / 2));
+                    const auto offset = map[2 * x];
+                    aligned[x] = offset < 0 ? cv::Vec2b(kNeutralChroma, kNeutralChroma)
+                                            : sourceChroma.at<cv::Vec2b>(static_cast<int>(offset / stride / 2), static_cast<int>(offset % stride / 2));
                 }
             }
         },
-        stripes);
+        std::max(1.0, static_cast<double>(target.total()) / 16384.0));
 }
 
 std::shared_ptr<MessageGroup> Align::alignGroup(MessageGroup& group, const std::shared_ptr<ImgFrame>& depth, bool& warnedAboutDistortion) {
@@ -771,6 +759,7 @@ std::shared_ptr<MessageGroup> Align::alignGroup(MessageGroup& group, const std::
     output->setTimestampSource(group.getTimestampSource());
     output->add(detail::kAlignGroupDepthName, alignInputMsg(depth, warnedAboutDistortion));
     groupShiftMapsValid = false;
+    groupSourceStride.reset();
     for(const auto& entry : group.group) {
         if(entry.first == detail::kAlignGroupDepthName) continue;
         const auto frame = std::static_pointer_cast<ImgFrame>(entry.second);

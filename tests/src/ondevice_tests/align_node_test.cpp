@@ -524,7 +524,7 @@ void requireCameraMetadata(const dai::ImgFrame& expected, const dai::ImgFrame& a
 }
 
 // A "depth" frame with two depth levels and holes, and GRAY8, NV12 and RGB888p frames registered to it.
-shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation& transform) {
+shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation& transform, size_t stripeWidth = 40) {
     auto depth = createUniformDepthFrame(transform, kDepthMillimeters, 11);
     auto* depthPixels = reinterpret_cast<uint16_t*>(depth->getData().data());
     vector<uint8_t> gray(kPixels);
@@ -532,7 +532,7 @@ shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation
         for(size_t x = 0; x < kSourceWidth; ++x) {
             const size_t i = y * kSourceWidth + x;
             const bool hole = (x / 16 + y / 16) % 5 == 0;
-            depthPixels[i] = hole ? 0 : static_cast<uint16_t>(((x / 40) % 2 == 0) ? kDepthMillimeters : 3 * kDepthMillimeters);
+            depthPixels[i] = hole ? 0 : static_cast<uint16_t>(((x / stripeWidth) % 2 == 0) ? kDepthMillimeters : 3 * kDepthMillimeters);
             gray[i] = static_cast<uint8_t>(depthPixels[i] / kColorScale);
         }
     }
@@ -575,6 +575,26 @@ shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation
     group->add("bgr", makeFrame(dai::ImgFrame::Type::BGR888i, interleaved, 15));
     group->add("rgb", makeFrame(dai::ImgFrame::Type::RGB888p, planar, 14));
     return group;
+}
+
+shared_ptr<dai::ImgFrame> withPaddedPlanes(const dai::ImgFrame& tightNv12) {
+    constexpr size_t kStride = kSourceWidth + 32;
+    constexpr size_t kLumaOffset = 64;
+    constexpr size_t kChromaOffset = kLumaOffset + kStride * kSourceHeight + 32;
+    constexpr uint8_t kPadding = 7;
+    vector<uint8_t> padded(kChromaOffset + kStride * kSourceHeight / 2, kPadding);
+    const auto tight = tightNv12.getData();
+    for(size_t y = 0; y < kSourceHeight; ++y) copy_n(tight.begin() + y * kSourceWidth, kSourceWidth, padded.begin() + kLumaOffset + y * kStride);
+    for(size_t y = 0; y < kSourceHeight / 2; ++y) {
+        copy_n(tight.begin() + kPixels + y * kSourceWidth, kSourceWidth, padded.begin() + kChromaOffset + y * kStride);
+    }
+    auto frame = make_shared<dai::ImgFrame>();
+    frame->setMetadata(tightNv12);
+    frame->setData(std::move(padded));
+    frame->setStride(kStride);
+    frame->fb.p1Offset = kLumaOffset;
+    frame->fb.p2Offset = kChromaOffset;
+    return frame;
 }
 
 // Share of the values that differ by more than the tolerance.
@@ -1016,6 +1036,48 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
                 }
             }
         }
+    }
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Test Align images follow the depth of their own MessageGroup with mixed strides") {
+    const auto inputTransform = makeTransformWithTranslation(75.0F);
+    const auto alignToTransform = makeTransformWithTranslation(0.0F);
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::Align>();
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto inputQueue = align->input.createInputQueue();
+    auto alignToQueue = align->inputAlignTo.createInputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    vector<uint8_t> previousGray;
+    for(const size_t stripeWidth : {40, 24, 40}) {
+        CAPTURE(stripeWidth);
+        auto group = createDepthColorGroup(inputTransform, stripeWidth);
+        group->add("nv12_padded", withPaddedPlanes(*group->get<dai::ImgFrame>("nv12")));
+        inputQueue->send(group);
+        alignToQueue->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
+        auto aligned = getRequiredMessage<dai::MessageGroup>(alignedQueue);
+
+        const auto depth = aligned->get<dai::ImgFrame>("depth")->getData();
+        const auto gray = aligned->get<dai::ImgFrame>("gray")->getData();
+        const auto* depthPixels = reinterpret_cast<const uint16_t*>(depth.data());
+        size_t mismatches = 0;
+        for(size_t i = 0; i < kPixels; ++i) mismatches += gray[i] != depthPixels[i] / kColorScale;
+        REQUIRE(mismatches == 0);
+        REQUIRE(std::count(gray.begin(), gray.end(), 0) < static_cast<std::ptrdiff_t>(kPixels));
+        REQUIRE_FALSE(std::equal(gray.begin(), gray.end(), previousGray.begin(), previousGray.end()));
+        previousGray.assign(gray.begin(), gray.end());
+
+        const auto tight = aligned->get<dai::ImgFrame>("nv12")->getData();
+        const auto padded = aligned->get<dai::ImgFrame>("nv12_padded")->getData();
+        REQUIRE(tight.size() == kPixels * 3 / 2);
+        REQUIRE(std::equal(tight.begin(), tight.end(), padded.begin(), padded.end()));
+        REQUIRE(std::equal(gray.begin(), gray.end(), tight.begin()));
     }
 
     pipeline.stop();

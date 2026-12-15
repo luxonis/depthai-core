@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -169,6 +170,58 @@ inline void remapAndConvertDepth(const cv::Mat& input,
             }
         },
         std::max(1.0, static_cast<double>(output.cols) * output.rows / 16384.0));
+}
+
+struct ShiftedSourceMaps {
+    const std::vector<std::ptrdiff_t>& alignedOffsets;
+    const cv::Mat& shiftSources;
+    const std::vector<std::ptrdiff_t>& rectifiedOffsets;
+    std::ptrdiff_t depthStride;
+};
+
+template <typename ParallelFor = ImageAlignCpuParallelFor>
+inline void composeSourceOffsets(
+    const ShiftedSourceMaps& maps, cv::Size alignedSize, std::ptrdiff_t frameStride, std::vector<int32_t>& offsets, ParallelFor&& parallelFor = ParallelFor{}) {
+    CV_Assert(maps.shiftSources.type() == CV_32SC1 && maps.shiftSources.isContinuous());
+    CV_Assert(maps.alignedOffsets.size() == static_cast<size_t>(alignedSize.area()) && maps.rectifiedOffsets.size() == maps.shiftSources.total());
+    offsets.resize(maps.alignedOffsets.size());
+    const auto* shiftSources = maps.shiftSources.ptr<int>();
+    const auto depthStride = maps.depthStride;
+    const auto compose = [&](const cv::Range& rows, const auto& toFrameOffset) {
+        const size_t end = static_cast<size_t>(rows.end) * alignedSize.width;
+        for(size_t i = static_cast<size_t>(rows.start) * alignedSize.width; i < end; ++i) {
+            const auto shifted = maps.alignedOffsets[i];
+            const auto rectified = shifted < 0 ? kNoShiftSource : shiftSources[shifted];
+            const auto offset = rectified < 0 ? std::ptrdiff_t{-1} : maps.rectifiedOffsets[rectified];
+            offsets[i] = offset < 0 ? -1 : static_cast<int32_t>(toFrameOffset(offset));
+        }
+    };
+    parallelFor(
+        cv::Range(0, alignedSize.height),
+        [&](const cv::Range& rows) {
+            if(frameStride == depthStride) {
+                compose(rows, [](std::ptrdiff_t offset) { return offset; });
+            } else {
+                compose(rows, [&](std::ptrdiff_t offset) { return offset / depthStride * frameStride + offset % depthStride; });
+            }
+        },
+        std::max(1.0, static_cast<double>(alignedSize.area()) / 16384.0));
+}
+
+template <typename ParallelFor = ImageAlignCpuParallelFor>
+inline void gatherPlane(const uint8_t* source, cv::Mat& target, const std::vector<int32_t>& offsets, ParallelFor&& parallelFor = ParallelFor{}) {
+    CV_Assert(target.type() == CV_8UC1 && offsets.size() == target.total());
+    parallelFor(
+        cv::Range(0, target.rows),
+        [&](const cv::Range& rows) {
+            const int width = target.cols;
+            for(int y = rows.start; y < rows.end; ++y) {
+                auto* aligned = target.ptr<uint8_t>(y);
+                const auto* map = offsets.data() + static_cast<size_t>(y) * width;
+                for(int x = 0; x < width; ++x) aligned[x] = map[x] < 0 ? 0 : source[map[x]];
+            }
+        },
+        std::max(1.0, static_cast<double>(target.total()) / 16384.0));
 }
 
 }  // namespace dai::detail

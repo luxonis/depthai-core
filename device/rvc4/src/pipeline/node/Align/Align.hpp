@@ -5,6 +5,7 @@
 #include <memory>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -52,6 +53,7 @@ class Align : public ::dai::node::Align {
                                             FramePools* depthFollowerPools = nullptr);
     std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group, const std::shared_ptr<ImgFrame>& depth, bool& warnedAboutDistortion);
     FramePools& groupEntryPools(const std::string& name, ImgFrame::Type type);
+    const std::vector<int32_t>& groupSourceOffsets(std::ptrdiff_t frameStride);
     void gatherShiftedFrame(ImgFrame& input, ImgFrame& output);
     const std::pair<cv::Mat, cv::Mat>& groupShiftRemapMaps();
     cv::InterpolationFlags frameInterpolation(ImgFrame::Type type) const;
@@ -111,6 +113,8 @@ class Align : public ::dai::node::Align {
     cv::Mat groupDepthShiftSources;
     std::pair<cv::Mat, cv::Mat> groupShiftMaps;
     bool groupShiftMapsValid = false;
+    std::vector<int32_t> groupOffsets;
+    std::optional<std::ptrdiff_t> groupSourceStride;
     std::unordered_map<std::string, FramePools> groupPools;
 };
 
