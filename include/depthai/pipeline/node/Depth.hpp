@@ -288,7 +288,8 @@ class Depth : public DeviceNodeGroup {
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
                                      const std::optional<float>& fps);
 
-    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested, DeviceModelZoo model);  // >= model input, width % 128 == 0
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested,
+                                                       DeviceModelZoo model);  // >= model input, width % 128 == 0, height % 4 == 0
 
     void wireAlignment(Algorithm active, const std::shared_ptr<Device>& device);
 

@@ -23,6 +23,7 @@ constexpr DeviceModelZoo DEFAULT_NEURAL_DEPTH_MODEL = DeviceModelZoo::NEURAL_DEP
 constexpr DeviceModelZoo DEFAULT_NAS_NEURAL_MODEL = DeviceModelZoo::NEURAL_DEPTH_NANO;
 constexpr bool DEFAULT_NAS_RECTIFY = true;
 constexpr uint32_t NAS_STEREO_WIDTH_ALIGNMENT = 128;  // NAS StereoDepth EVA pyramid asserts (PYR: eStatus == EVA_SUCCESS) on other widths
+constexpr uint32_t NAS_STEREO_HEIGHT_ALIGNMENT = 4;   // odd heights fail at pipeline start, other even heights stream at a third of the FPS
 constexpr float DEFAULT_TARGET_FPS = 30.f;
 constexpr float SELECTION_FPS_SAFETY_MARGIN = 0.9f;
 constexpr float NEURAL_TENSOR_COVER_SCALE = 1.4142135f;
@@ -815,7 +816,7 @@ std::pair<uint32_t, uint32_t> Depth::nasCameraSize(std::pair<uint32_t, uint32_t>
         height = static_cast<uint32_t>((static_cast<uint64_t>(height) * alignedWidth + width - 1) / width);
         width = alignedWidth;
     }
-    return {width, (height + 1) / 2 * 2};  // the device rejects odd frame sizes at pipeline start
+    return {width, (height + NAS_STEREO_HEIGHT_ALIGNMENT - 1) / NAS_STEREO_HEIGHT_ALIGNMENT * NAS_STEREO_HEIGHT_ALIGNMENT};
 }
 
 Depth::StereoWiring Depth::ensureStereoOutputs(Pipeline& pipeline,
@@ -968,29 +969,27 @@ void Depth::buildInternal() {
             const float maxFps = *nasModelMaxFps(nasModel);
             const auto [left, right] = findCamerasForPair(pipeline, *stereoPair, device);
             const auto inputs = gatherWiringInputs(device, *stereoPair, left, right, stereoOutputFps_, sizeOverride_);
-            if(stereoOutputFps_ && *stereoOutputFps_ > 0.f) {
-                DAI_CHECK_V(*stereoOutputFps_ <= maxFps,
-                            "Depth: NAS with model {} runs at most {} FPS (requested {} FPS).",
+            const bool explicitFps = stereoOutputFps_ && *stereoOutputFps_ > 0.f;
+            DAI_CHECK_V(!explicitFps || *stereoOutputFps_ <= maxFps,
+                        "Depth: NAS with model {} runs at most {} FPS (requested {} FPS).",
+                        deviceModelZooName(nasModel),
+                        maxFps,
+                        inputs.targetFps);
+            const float cameraFpsLimit = explicitFps ? *stereoOutputFps_ : maxFps;
+            for(const auto& camera : {left, right}) {  // cameras drop frames independently, so faster left and right may never sync and NAS stalls
+                const float cameraFps = pinnedCameraFps(camera);
+                DAI_CHECK_V(cameraFps <= cameraFpsLimit,
+                            "Depth: NAS with model {} needs camera and output FPS of at most {} (the Depth FPS, or the model maximum when none is set), but "
+                            "camera {} or one of its outputs runs at {} FPS.",
                             deviceModelZooName(nasModel),
-                            maxFps,
-                            *stereoOutputFps_);
-            } else {
-                for(const auto& camera : {left, right}) {  // a slower model stops NAS without an error
-                    const float cameraFps = pinnedCameraFps(camera);
-                    DAI_CHECK_V(cameraFps <= maxFps,
-                                "Depth: NAS with model {} runs at most {} FPS, but camera {} or one of its outputs runs at {} FPS. Set the camera and output "
-                                "FPS to at most {} or pick a faster model.",
-                                deviceModelZooName(nasModel),
-                                maxFps,
-                                toString(camera->getBoardSocket()),
-                                cameraFps,
-                                maxFps);
-                }
-                if(inputs.targetFps > maxFps) {
-                    pimpl->logger->warn(
-                        "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
-                    wiredFps = maxFps;
-                }
+                            cameraFpsLimit,
+                            toString(camera->getBoardSocket()),
+                            cameraFps);
+            }
+            if(!explicitFps && inputs.targetFps > maxFps) {
+                pimpl->logger->warn(
+                    "Depth: NAS camera FPS lowered from {} to {}, the maximum for model {}.", inputs.targetFps, maxFps, deviceModelZooName(nasModel));
+                wiredFps = maxFps;
             }
             auto size = inputs.resolution;
             if(size) {
@@ -1007,12 +1006,13 @@ void Depth::buildInternal() {
                             maxH);
                 if(*size != requested) {
                     pimpl->logger->warn(
-                        "Depth: NAS camera size raised from {}x{} to {}x{} (at least the model input size, width a multiple of {}, even height).",
+                        "Depth: NAS camera size raised from {}x{} to {}x{} (at least the model input size, width a multiple of {}, height a multiple of {}).",
                         requested.first,
                         requested.second,
                         size->first,
                         size->second,
-                        NAS_STEREO_WIDTH_ALIGNMENT);
+                        NAS_STEREO_WIDTH_ALIGNMENT,
+                        NAS_STEREO_HEIGHT_ALIGNMENT);
                 }
             }
             nasBackend_ = std::make_shared<NeuralAssistedStereo>(device);

@@ -315,7 +315,7 @@ TEST_CASE("Depth rectified access forwards backend outputs and locks configurati
     REQUIRE_THROWS(depth->setAlgorithm(Depth::Algorithm::TOF));
 }
 
-TEST_CASE("Depth::nasCameraSize enlarges to the model size and aligns width to 128", "[Depth]") {
+TEST_CASE("Depth::nasCameraSize enlarges to the model size and aligns width to 128 and height to 4", "[Depth]") {
     using Size = std::pair<uint32_t, uint32_t>;
     using Access = dai::node::DepthTestAccess;
     REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_1248X780) == Size{1280, 800});
@@ -325,8 +325,8 @@ TEST_CASE("Depth::nasCameraSize enlarges to the model size and aligns width to 1
     REQUIRE(Access::nasCameraSize({960, 600}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 640});
     REQUIRE(Access::nasCameraSize({1280, 800}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1280, 800});
     REQUIRE(Access::nasCameraSize({640, 400}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 400});
-    REQUIRE(Access::nasCameraSize({1000, 563}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 578});
-    REQUIRE(Access::nasCameraSize({640, 401}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 402});
+    REQUIRE(Access::nasCameraSize({1000, 563}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{1024, 580});
+    REQUIRE(Access::nasCameraSize({640, 401}, DeviceModelZoo::NEURAL_DEPTH_NANO) == Size{640, 404});
 }
 
 TEST_CASE("Depth::nasCameraSize matches a brute-force reference for random sizes", "[Depth]") {
@@ -340,8 +340,8 @@ TEST_CASE("Depth::nasCameraSize matches a brute-force reference for random sizes
     const uint64_t h0 = std::max<uint64_t>(height, modelHeight);
     uint64_t expectedWidth = w0;
     while(expectedWidth % 128 != 0) ++expectedWidth;
-    uint64_t expectedHeight = 2;
-    while(expectedHeight * w0 < h0 * expectedWidth) expectedHeight += 2;
+    uint64_t expectedHeight = 4;
+    while(expectedHeight * w0 < h0 * expectedWidth) expectedHeight += 4;
     REQUIRE(Access::nasCameraSize({width, height}, model) == std::pair<uint32_t, uint32_t>{expectedWidth, expectedHeight});
 }
 
