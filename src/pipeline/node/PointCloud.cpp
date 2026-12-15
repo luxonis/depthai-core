@@ -277,7 +277,7 @@ size_t PointCloud::Impl::computeRows(const uint8_t* depthData, const uint8_t* co
     for(uint32_t t = 0; t < threadNum; ++t) {
         const size_t written = futures[t].get();
         const PointT* chunk = out + static_cast<size_t>(t * rowsPerThread) * width;
-        std::copy(chunk, chunk + written, out + count);  // Each chunk starts at its first row; close the gaps before it
+        if(out + count != chunk) std::copy(chunk, chunk + written, out + count);  // Each chunk starts at its first row; close the gaps before it
         count += written;
     }
     return count;
