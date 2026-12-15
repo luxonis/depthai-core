@@ -11,7 +11,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "opencv2/calib3d.hpp"
-#include "utility/BsplineUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace {
 constexpr int WIDTH = 1280;
@@ -20,9 +20,9 @@ constexpr float FOCAL = 800;
 const std::vector<float> DISTORTION = {-0.05f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 constexpr std::array<dai::CameraBoardSocket, 2> SOCKETS = {{dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}};
 
-/** Smooth correction of up to ~8 px: where the raw pixel sits relative to the OpenCV model */
-dai::BsplineCorrection smoothCorrection() {
-    dai::BsplineCorrection c;
+/** Smooth refinement of up to ~8 px: where the raw pixel sits relative to the OpenCV model */
+dai::DistortionRefinement smoothRefinement() {
+    dai::DistortionRefinement c;
     c.nx = 14;
     c.ny = 10;
     c.gridBounds = {-0.85, -0.55, 0.85, 0.55};
@@ -35,13 +35,14 @@ dai::BsplineCorrection smoothCorrection() {
     return c;
 }
 
-dai::CalibrationHandler calibration() {
+/** Both cameras have the OpenCV distortion; the second one has a refinement only if refineSecond */
+dai::CalibrationHandler calibration(bool refineSecond) {
     dai::CalibrationHandler result;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     for(const auto socket : SOCKETS) {
         result.setCameraIntrinsics(socket, {{FOCAL, 0, WIDTH / 2.0f}, {0, FOCAL, HEIGHT / 2.0f}, {0, 0, 1}}, WIDTH, HEIGHT);
         result.setDistortionCoefficients(socket, DISTORTION);
-        result.setBsplineCorrection(socket, smoothCorrection());
+        if(socket == SOCKETS[0] || refineSecond) result.setDistortionRefinement(socket, smoothRefinement());
     }
     result.setCameraExtrinsics(SOCKETS[0], SOCKETS[1], identity, {-7.5f, 0, 0}, {-7.5f, 0, 0});
     return result;
@@ -55,15 +56,15 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     const int width = WIDTH / scale, height = HEIGHT / scale;
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
-    const auto correction = *calib.getBsplineCorrection(socket);
+    const auto refinement = calib.getDistortionRefinement(socket);
     const cv::Matx33d cameraMatrix(f, 0, width / 2.0, 0, f, height / 2.0, 0, 0, 1);
     std::vector<std::uint8_t> pixels(width * height);
     for(int y = 0; y < height; ++y) {
         for(int x = 0; x < width; ++x) {
-            // OpenCV pixel p whose corrected pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
+            // OpenCV pixel p whose refined pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
             std::array<double, 2> p{{double(x), double(y)}};
-            for(int i = 0; i < 20; ++i) {
-                const auto raw = dai::utility::correctBspline(correction, k, p);
+            for(int i = 0; refinement && i < 20; ++i) {
+                const auto raw = dai::utility::refinePixel(*refinement, k, p);
                 p = {{p[0] + x - raw[0], p[1] + y - raw[1]}};
             }
             std::vector<cv::Point2d> distorted{{p[0], p[1]}}, ideal;
@@ -101,11 +102,11 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
     return error / count;
 }
 
-double rectifiedError(bool correction, int scale) {
+double rectifiedError(bool refinement, int scale, bool refineSecond = true) {
     dai::Pipeline pipeline(false);
-    const auto calib = calibration();
+    const auto calib = calibration(refineSecond);
     pipeline.setCalibrationData(calib);
-    pipeline.enableBsplineCorrection(correction);
+    pipeline.enableDistortionRefinement(refinement);
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
     auto input1 = rectification->input1.createInputQueue();
@@ -125,9 +126,13 @@ double rectifiedError(bool correction, int scale) {
 }
 }  // namespace
 
-TEST_CASE("Rectification with B-spline correction removes the OpenCV distortion and the correction, also for a scaled input") {
+TEST_CASE("Rectification with distortion refinement removes the OpenCV distortion and the refinement, also for a scaled input") {
     const int scale = GENERATE(1, 2);
     CAPTURE(scale);
     CHECK(rectifiedError(true, scale) < 2.0);
     CHECK(rectifiedError(false, scale) > 10.0);
+}
+
+TEST_CASE("Rectification uses the OpenCV model of a camera without a distortion refinement") {
+    CHECK(rectifiedError(true, 1, false) < 2.0);
 }

@@ -46,7 +46,7 @@
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
-#include "depthai/utility/BsplineProjection.hpp"
+#include "depthai/utility/ApplyDistortionRefinement.hpp"
 #include "depthai/utility/ProfilingData.hpp"
 #include "hedley/hedley.h"
 
@@ -78,7 +78,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<ChipTemperatureRVC4> chipTemperatureRVC4(m, "ChipTemperatureRVC4", DOC(dai, ChipTemperatureRVC4));
     py::class_<CpuUsage> cpuUsage(m, "CpuUsage", DOC(dai, CpuUsage));
     py::enum_<CameraModel> cameraModel(m, "CameraModel", DOC(dai, CameraModel));
-    py::class_<BsplineCorrection> bsplineCorrection(m, "BsplineCorrection", DOC(dai, BsplineCorrection));
+    py::class_<DistortionRefinement> distortionRefinement(m, "DistortionRefinement", DOC(dai, DistortionRefinement));
     py::class_<StereoRectification> stereoRectification(m, "StereoRectification", DOC(dai, StereoRectification));
     py::class_<Extrinsics> extrinsics(m, "Extrinsics", DOC(dai, Extrinsics));
     py::class_<MultiDeviceExtrinsics> multiDeviceExtrinsics(m, "MultiDeviceExtrinsics", DOC(dai, MultiDeviceExtrinsics));
@@ -714,18 +714,18 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("accelerometer", &ImuCalibrationParams::accelerometer)
         .def_readwrite("gyroscope", &ImuCalibrationParams::gyroscope);
 
-    bsplineCorrection.def(py::init<>())
-        .def_readwrite("nx", &BsplineCorrection::nx, DOC(dai, BsplineCorrection, nx))
-        .def_readwrite("ny", &BsplineCorrection::ny, DOC(dai, BsplineCorrection, ny))
-        .def_readwrite("gridBounds", &BsplineCorrection::gridBounds, DOC(dai, BsplineCorrection, gridBounds))
-        .def_readwrite("controlPoints", &BsplineCorrection::controlPoints, DOC(dai, BsplineCorrection, controlPoints));
+    distortionRefinement.def(py::init<>())
+        .def_readwrite("nx", &DistortionRefinement::nx, DOC(dai, DistortionRefinement, nx))
+        .def_readwrite("ny", &DistortionRefinement::ny, DOC(dai, DistortionRefinement, ny))
+        .def_readwrite("gridBounds", &DistortionRefinement::gridBounds, DOC(dai, DistortionRefinement, gridBounds))
+        .def_readwrite("controlPoints", &DistortionRefinement::controlPoints, DOC(dai, DistortionRefinement, controlPoints));
     auto utility = m.def_submodule("utility", "Utility functions");
-    utility.def("correctPointsBspline",
-                &dai::utility::correctPointsBspline,
+    utility.def("applyDistortionRefinement",
+                &dai::utility::applyDistortionRefinement,
                 py::arg("pixels"),
                 py::arg("intrinsicMatrix"),
-                py::arg("correction"),
-                DOC(dai, utility, correctPointsBspline));
+                py::arg("refinement"),
+                DOC(dai, utility, applyDistortionRefinement));
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)
         .def_readwrite("boardCustom", &EepromData::boardCustom)
@@ -747,7 +747,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("stereoEnableDistortionCorrection", &EepromData::stereoEnableDistortionCorrection)
         .def_readwrite("verticalCameraSocket", &EepromData::verticalCameraSocket)
         .def_readwrite("imuCalibrationParams", &EepromData::imuCalibrationParams)
-        .def_readwrite("bsplineCorrections", &EepromData::bsplineCorrections);
+        .def_readwrite("distortionRefinements", &EepromData::distortionRefinements);
 
     m.attr("ImuParameters") = m.attr("ImuCalibrationParams");
     m.attr("ImuModelParams") = m.attr("ImuNoiseParameters");

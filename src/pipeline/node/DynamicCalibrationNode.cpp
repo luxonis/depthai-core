@@ -438,7 +438,9 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        device->flashCalibration(handler);
+        auto eepromData = handler.getEepromData();
+        eepromData.distortionRefinements.clear();  // The EEPROM stores the OpenCV model only; the refinements stay active at runtime
+        device->flashCalibration(CalibrationHandler(eepromData));
     }
 }
 
@@ -1580,10 +1582,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             std::lock_guard<std::mutex> lock(pimplDCL->telemetryAggregateState->mutex);
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
-        }
-        if(c.flash && !c.calibration.getEepromData().bsplineCorrections.empty()) {
-            logger->error("DynamicCalibration: the EEPROM cannot store B-spline corrections; apply them with flash = false or Pipeline::setCalibrationData");
-            return ErrorCode::INVALID_COMMAND;
         }
         calibrationHandler = c.calibration;
         setCalibration(calibrationHandler, c.flash);
