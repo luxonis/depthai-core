@@ -83,6 +83,9 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
             auto expected = normal.at(key);
             if(flips & 1) expected.addFlipHorizontal();
             if(flips & 2) expected.addFlipVertical();
+            // addFlip* maps x to W - x, the reversed readout to W - 1 - x: one pixel of the ISP frame, before the output's resize
+            const float pixel = normal.at(key).getIntrinsicMatrix()[0][0] / normal.at({key.first, true}).getIntrinsicMatrix()[0][0];
+            expected.addTransformation({{{1, 0, flips & 1 ? -pixel : 0}, {0, 1, flips & 2 ? -pixel : 0}, {0, 0, 1}}});
             checkIntrinsics(oriented, expected);
         }
     }
