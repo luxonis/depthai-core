@@ -465,7 +465,7 @@ class DeviceBase {
     int64_t getEmmcMemorySize();
 
     /**
-     * Get the NOR flash capacity in bytes on RVC2.
+     * Get the NOR flash capacity in bytes on RVC2, or 0 if no chip answers.
      */
     uint64_t getFlashMemorySize();
 
@@ -482,13 +482,13 @@ class DeviceBase {
     void flashWrite(const std::vector<uint8_t>& data, uint32_t offset = 0);
 
     /**
-     * Write the header that boots the bootloader from NOR flash on RVC2. Erases the first 64 KiB, so flash the bootloader afterwards.
+     * Write the header that boots the bootloader from NOR flash on RVC2. Keeps a bootloader that is already there.
      * @throws std::runtime_error if flashing fails
      */
     void flashBootHeader();
 
     /**
-     * Write the header that makes an RVC2 device without a bootloader boot over USB. Erases the first 64 KiB.
+     * Write the header that makes an RVC2 device without a bootloader boot over USB.
      * @throws std::runtime_error if flashing fails
      */
     void flashUsbRecoveryBootHeader();
