@@ -77,7 +77,8 @@ class ThermalConfig : public Buffer {
 
     /// What to do with the stored flat scene correction.
     enum class ThermalFSCAction : int32_t {
-        /// Record it from the frames that follow
+        /// Record it from the frames that follow.
+        /// RVC4: the next pipeline start also copies it into the camera module's flash, so its first frames come about 60 seconds later.
         STORE,
         /// Delete it
         CLEAR
