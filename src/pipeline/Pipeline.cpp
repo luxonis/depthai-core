@@ -808,8 +808,11 @@ void PipelineImpl::validateDistortionRefinement() const {
                                                                            "ToFStereoFusion"};
     const auto refuse = [](const std::string& what) {
         throw std::runtime_error(fmt::format(
-            "Distortion refinement is enabled, but {} does not apply it. Remove it, or build the pipeline without Pipeline::enableDistortionRefinement", what));
+            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", what));
     };
+    if(const auto eeprom = getEepromData()) {
+        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
+    }
     bool hasCamera = false, hasRefinement = false;
     for(const auto& node : getAllNodes()) {
         if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
@@ -824,15 +827,17 @@ void PipelineImpl::validateDistortionRefinement() const {
             }
             hasRefinement = true;
             for(const auto& request : camera->properties.outputRequests) {
-                if(request.enableUndistortion.value_or(false)) refuse("the undistortion of " + toString(socket));
+                if(request.enableUndistortion.value_or(false)) {
+                    refuse("the undistortion of " + toString(socket) + " (enableUndistortion in requestOutput, which nodes like SpatialDetectionNetwork set)");
+                }
             }
         } else if(const auto manip = std::dynamic_pointer_cast<node::ImageManip>(node)) {
             if(manip->initialConfig->base.undistort) refuse("ImageManip undistortion");
         } else if(const auto stereo = std::dynamic_pointer_cast<node::StereoDepth>(node)) {
             using DepthAlign = StereoDepthConfig::AlgorithmControl::DepthAlign;
             const auto align = stereo->initialConfig->algorithmControl.depthAlign;
-            if(stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT || align == DepthAlign::RIGHT
-               || align == DepthAlign::CENTER) {
+            if(stereo->inputAlignTo.isConnected() || stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT
+               || align == DepthAlign::RIGHT || align == DepthAlign::CENTER) {
                 refuse("StereoDepth depth alignment to an unrectified image");
             }
             if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");

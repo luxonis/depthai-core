@@ -94,6 +94,8 @@ TEST_CASE("DynamicCalibration flashes a calibration with distortion refinements 
         auto eeprom = device->readCalibration().getEepromData();
         const float flashedX = eeprom.housingExtrinsics.specTranslation.x + 1.f;
         eeprom.housingExtrinsics.specTranslation.x = flashedX;
+        eeprom.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;  // Without a socket the parser drops the housing block
+        eeprom.housingExtrinsics.rotationMatrix = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
         dai::CalibrationHandler calibration(eeprom);
         dai::DistortionRefinement refinement;
         refinement.nx = refinement.ny = 4;
@@ -105,9 +107,10 @@ TEST_CASE("DynamicCalibration flashes a calibration with distortion refinements 
         commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration, true));
         const auto storedX = [&device]() { return device->readCalibration().getEepromData().housingExtrinsics.specTranslation.x; };
         const auto deadline = std::chrono::steady_clock::now() + 20s;
-        while(storedX() != Catch::Approx(flashedX) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
+        const auto refined = [&device]() { return device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value(); };
+        while((storedX() != Catch::Approx(flashedX) || !refined()) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
         CHECK(storedX() == Catch::Approx(flashedX));
-        CHECK(device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
+        CHECK(refined());
         CHECK(pipeline.isRunning());
     }
     pipeline.stop();

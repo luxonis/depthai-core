@@ -61,6 +61,16 @@ std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& e
     return it->second;
 }
 
+bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion) {
+    const auto it = eeprom.cameraData.find(socket);
+    if(it == eeprom.cameraData.end()) return false;
+    auto stored = it->second.distortionCoeff;
+    const auto size = std::max(stored.size(), imageDistortion.size());  // Missing coefficients are zero
+    stored.resize(size);
+    imageDistortion.resize(size);
+    return stored == imageDistortion;
+}
+
 std::array<double, 2> refinePixel(const DistortionRefinement& c,
                                   const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
                                   const std::array<double, 2>& pixel) {
