@@ -8,7 +8,7 @@
 #include "pipeline/datatype/StreamMessageParser.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
-#include "spdlog/spdlog.h"
+#include "utility/Logging.hpp"
 #include "utility/PipelineEventDispatcherInterface.hpp"
 
 namespace dai {
@@ -27,7 +27,7 @@ void MessageQueue::close() {
 
     notifyListeners();
 
-    if(!name.empty()) spdlog::debug("MessageQueue ({}) closed", name);
+    if(!name.empty()) logger::debug("MessageQueue ({}) closed", name);
 }
 
 MessageQueue::~MessageQueue() {

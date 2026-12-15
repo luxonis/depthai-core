@@ -13,6 +13,8 @@
 
 namespace dai::test {
 
+inline bool inForkedChild = false;
+
 enum class ChildExit {
     Normal,     // std::exit(): static destructors run, like sys.exit() after os.fork() in Python
     Immediate,  // _exit(): like a Python multiprocessing worker
@@ -25,6 +27,7 @@ int runInForkedChild(Body body, ChildExit how = ChildExit::Normal, std::chrono::
     const auto childPid = ::fork();
     REQUIRE(childPid >= 0);
     if(childPid == 0) {
+        inForkedChild = true;
         int code = EXIT_SUCCESS;
         try {
             body();
@@ -57,3 +60,7 @@ inline bool exitedCleanly(int status) {
 }
 
 }  // namespace dai::test
+
+extern "C" __attribute__((used, visibility("default"))) inline int __lsan_is_turned_off() {
+    return dai::test::inForkedChild ? 1 : 0;
+}

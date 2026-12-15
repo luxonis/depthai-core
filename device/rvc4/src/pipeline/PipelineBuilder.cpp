@@ -65,6 +65,7 @@
 #include "node/ImageAlign/ImageAlign.hpp"
 #include "node/Replay/Replay.hpp"
 #include "node/Record/Record.hpp"
+#include "node/Thermal/Thermal.hpp"
 #include "node/Warp/Warp.hpp"
 #include "node/VideoEncoder.hpp"
 #include "node/XLinkIn.hpp"
@@ -283,6 +284,7 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[RecordVideo::NAME] = nodeHelper<RecordVideo>;
     handler[ReplayVideo::NAME] = nodeHelper<ReplayVideo>;
     handler[ReplayMetadataOnly::NAME] = nodeHelper<ReplayMetadataOnly>;
+    handler[Thermal::NAME] = nodeHelper<Thermal>;
     handler[Stitching::NAME] = nodeHelper<Stitching>;
     handler[DynamicCalibration::NAME] = nodeHelper<DynamicCalibration>;
     handler[AutoCalibration::NAME] = nodeHelper<AutoCalibration>;

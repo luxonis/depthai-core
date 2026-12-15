@@ -17,10 +17,6 @@
     #include <opencv2/opencv.hpp>
 #endif
 
-#ifndef MCAP_COMPRESSION_NO_ZSTD
-    #define MCAP_COMPRESSION_NO_ZSTD
-#endif
-
 namespace dai {
 
 /**

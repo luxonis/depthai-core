@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -91,12 +92,15 @@ std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket,
     }
 
     auto cameraFeaturesVector = device->getConnectedCameraFeatures();
+    const auto isThermal = [](const CameraFeatures& cf) {
+        return std::find(cf.supportedTypes.begin(), cf.supportedTypes.end(), CameraSensorType::THERMAL) != cf.supportedTypes.end();
+    };
     if(boardSocket == CameraBoardSocket::AUTO) {
         auto defaultSockets = {CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_C};
         for(auto socket : defaultSockets) {
             bool found = false;
             for(const auto& cf : cameraFeaturesVector) {
-                if(cf.socket == socket) {
+                if(cf.socket == socket && !isThermal(cf)) {
                     found = true;
                     break;
                 }
@@ -149,6 +153,9 @@ std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket,
 
     if(!found) {
         throw std::runtime_error("Camera socket not found on the connected device");
+    }
+    if(device->getPlatform() == Platform::RVC4 && isThermal(cameraFeatures)) {
+        throw std::runtime_error("Camera on socket " + toString(boardSocket) + " is a thermal camera: use the Thermal node");
     }
 
     properties.boardSocket = boardSocket;

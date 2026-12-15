@@ -838,7 +838,8 @@ void segmentationDecode(const dai::NNData& nnData,
     int inputWidth = inputSize.first;
     int inputHeight = inputSize.second;
 
-    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(255));
+    constexpr uint8_t unassigned = 255;  // mask value of pixels without a detection, so at most 255 instances
+    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(unassigned));
 
     if(detectionCandidates.size() == 0) {
         outDetections.setCvSegmentationMask(indexMask);
@@ -872,9 +873,6 @@ void segmentationDecode(const dai::NNData& nnData,
         logger->error("Invalid proto tensor dimensions: channels {}, height {}, width {}.", protoChannels, protoHeight, protoWidth);
         return;
     }
-    int protoWidthScaleFactor = inputWidth / protoWidth;
-    int protoHeightScaleFactor = inputHeight / protoHeight;
-
     cv::Mat maskUp;
     cv::Mat maskLow(protoHeight, protoWidth, CV_32F);
 
@@ -910,9 +908,15 @@ void segmentationDecode(const dai::NNData& nnData,
         }
     }
 
-    for(size_t i = 0; i < detectionCandidates.size(); ++i) {  // loop over all detections
+    if(detectionCandidates.size() > unassigned) {
+        logger->warn("Segmentation mask holds at most {} instances; the {} lowest-scoring detections (index {} and later) get no mask pixels.",
+                     unassigned,
+                     detectionCandidates.size() - unassigned,
+                     unassigned);
+    }
+    const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
+    for(size_t i = 0; i < maskedCount; ++i) {  // mask value = index in outDetections list
         const auto& c = detectionCandidates[i];
-        const int detIdx = static_cast<int>(i);  // index in outDetections list
 
         NNDataViewer& mask = maskValues.at(c.headIndex);
         for(int ch = 0; ch < protoChannels; ++ch) {
@@ -923,18 +927,18 @@ void segmentationDecode(const dai::NNData& nnData,
 
         maskFromCoeffs(protoMatrix, coeffs);
 
-        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth - 1);
-        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight - 1);
+        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth);
+        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight);
         int x1 = std::clamp(static_cast<int>(std::ceil(c.xmax)), 0, inputWidth);
         int y1 = std::clamp(static_cast<int>(std::ceil(c.ymax)), 0, inputHeight);
 
         if(x1 <= x0 || y1 <= y0) continue;
         const cv::Rect roi(x0, y0, x1 - x0, y1 - y0);
 
-        int protoX0 = x0 / protoWidthScaleFactor;
-        int protoY0 = y0 / protoHeightScaleFactor;
-        int protoX1 = x1 / protoWidthScaleFactor;
-        int protoY1 = y1 / protoHeightScaleFactor;
+        int protoX0 = x0 * protoWidth / inputWidth;
+        int protoY0 = y0 * protoHeight / inputHeight;
+        int protoX1 = std::max(x1 * protoWidth / inputWidth, protoX0 + 1);  // a box inside one proto cell still reads that cell
+        int protoY1 = std::max(y1 * protoHeight / inputHeight, protoY0 + 1);
         const cv::Rect protoROI(protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0);
 
         cv::Mat roiProb;
@@ -943,13 +947,12 @@ void segmentationDecode(const dai::NNData& nnData,
         cv::Mat roiBin;
         cv::compare(roiProb, 0.0, roiBin, cv::CMP_GT);
         cv::Mat roiOut = indexMask(roi);
-        cv::Mat unassigned;
-        cv::compare(roiOut, 255, unassigned, cv::CMP_EQ);
+        cv::Mat unassignedPixels;
+        cv::compare(roiOut, unassigned, unassignedPixels, cv::CMP_EQ);
         cv::Mat paintMask;
-        cv::bitwise_and(roiBin, unassigned, paintMask);
+        cv::bitwise_and(roiBin, unassignedPixels, paintMask);
 
-        const uint8_t value = static_cast<uint8_t>(std::min(detIdx, 254));
-        roiOut.setTo(value, paintMask);
+        roiOut.setTo(static_cast<uint8_t>(i), paintMask);
     }
 
     outDetections.setCvSegmentationMask(indexMask);

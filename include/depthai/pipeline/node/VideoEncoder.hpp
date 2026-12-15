@@ -13,6 +13,7 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
    public:
     constexpr static const char* NAME = "VideoEncoder";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    ~VideoEncoder() override;
     std::shared_ptr<VideoEncoder> build(Node::Output& input);
 
     /**

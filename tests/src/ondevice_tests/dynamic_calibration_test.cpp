@@ -1019,6 +1019,20 @@ nlohmann::json dclThreadsOnDevice(const std::optional<dai::DynamicCalibrationThr
     p.wait();
     return threads;
 }
+
+class CountingNameReads : public dai::node::DynamicCalibration {
+   public:
+    explicit CountingNameReads(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+
+    std::atomic<int> nameReads{0};
+
+   protected:
+    std::pair<std::string, std::string> getProductAndBoardName() override {
+        auto names = DynamicCalibration::getProductAndBoardName();
+        ++nameReads;
+        return names;
+    }
+};
 }  // namespace
 
 TEST_CASE("DynamicCalibration: the RVC4 firmware keeps the calibration library off the prime core by default") {
@@ -1037,4 +1051,26 @@ TEST_CASE("DynamicCalibration: a host thread policy reaches the calibration libr
         REQUIRE(thread["cpus"] == "0-2");
         REQUIRE(thread["nice"] == 5);
     }
+}
+
+TEST_CASE("DynamicCalibration: the device name is read once at start, not during a calibration") {
+    auto device = std::make_shared<dai::Device>();
+    dai::Pipeline pipeline(device);
+    auto dynCalib = std::make_shared<CountingNameReads>(device);
+    dynCalib->buildInternal();
+    pipeline.add(dynCalib);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    camLeft->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->left);
+    camRight->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->right);
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+
+    pipeline.start();
+    REQUIRE(dynCalib->nameReads == 1);  // Read inside start(): a stop can no longer close the device under it
+
+    // A stop right after a calibrate command closes the device under the calibration (nightly py_script_all_cameras)
+    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(dynCalib->nameReads == 1);
 }

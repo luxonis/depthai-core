@@ -10,6 +10,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
+#include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 #include "utility/Resources.hpp"
@@ -75,22 +76,44 @@ void DeviceBootloader::createWatchdog() {
         std::unique_lock<std::mutex> lock(lastWatchdogPingTimeMtx);
         lastWatchdogPingTime = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     }
-    monitorThread = std::thread([this]() {
-        while(watchdogRunning) {
-            std::this_thread::sleep_for(bootloader::XLINK_WATCHDOG_TIMEOUT);
-            decltype(lastWatchdogPingTime) prevPingTime;
-            {
-                std::unique_lock<std::mutex> lock(lastWatchdogPingTimeMtx);
-                prevPingTime = lastWatchdogPingTime;
+
+    constexpr std::chrono::milliseconds defaultWatchdogTimeout{3000};  // Raised to avoid spurious warnings and closes
+    auto watchdogTimeout = defaultWatchdogTimeout;
+    auto watchdogMsStr = utility::getEnvAs<std::string>("DEPTHAI_WATCHDOG", "");
+    if(!watchdogMsStr.empty()) {
+        try {
+            const std::chrono::milliseconds requested{std::stoi(watchdogMsStr)};
+            if(requested.count() == 0) {
+                watchdogTimeout = requested;
+                logger::warn("Watchdog disabled! The connection to the bootloader is not closed when pings are missed");
+            } else if(requested > defaultWatchdogTimeout) {
+                watchdogTimeout = requested;
+                logger::warn("Using a custom bootloader watchdog value of {}", watchdogTimeout);
+            } else if(requested < defaultWatchdogTimeout) {
+                logger::debug("DEPTHAI_WATCHDOG {} is shorter than the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
             }
-            std::chrono::milliseconds watchdogTimeout = std::chrono::milliseconds(3000);  // Raised to avoid spurious warnings and closes
-            if(watchdogRunning && std::chrono::steady_clock::now() - prevPingTime > watchdogTimeout * 2) {
-                logger::warn("Monitor thread (device: {} [{}]) - ping was missed, closing the device connection", deviceInfo.deviceId, deviceInfo.name);
-                watchdogRunning = false;
-                connection->close();
-            }
+        } catch(const std::logic_error& e) {  // invalid_argument and out_of_range from std::stoi
+            logger::warn("DEPTHAI_WATCHDOG value invalid: {}", e.what());
         }
-    });
+    }
+
+    if(watchdogTimeout.count() > 0) {
+        monitorThread = std::thread([this, watchdogTimeout]() {
+            while(watchdogRunning) {
+                std::this_thread::sleep_for(bootloader::XLINK_WATCHDOG_TIMEOUT);
+                decltype(lastWatchdogPingTime) prevPingTime;
+                {
+                    std::unique_lock<std::mutex> lock(lastWatchdogPingTimeMtx);
+                    prevPingTime = lastWatchdogPingTime;
+                }
+                if(watchdogRunning && std::chrono::steady_clock::now() - prevPingTime > watchdogTimeout * 2) {
+                    logger::warn("Monitor thread (device: {} [{}]) - ping was missed, closing the device connection", deviceInfo.deviceId, deviceInfo.name);
+                    watchdogRunning = false;
+                    connection->close();
+                }
+            }
+        });
+    }
 
     watchdogThread = std::thread([this]() {
         try {
@@ -101,6 +124,7 @@ void DeviceBootloader::createWatchdog() {
                 try {
                     stream.write(watchdogKeepalive);
                 } catch(const std::exception&) {
+                    watchdogRunning = false;  // The link is down: isClosed() must report it also when the monitor thread is disabled
                     break;
                 }
                 {
