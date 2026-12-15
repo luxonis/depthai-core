@@ -13,6 +13,7 @@
 #include "depthai/properties/ImageManipProperties.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
+#include "depthai/utility/RectificationAlpha.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "fastcv/fastcv.h"
 #include "gpu/ImageManipGPUMat.hpp"
@@ -42,12 +43,7 @@ std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransfor
         return intrinsics;
     }
 
-    auto cameraMatrix = matrix::matrix3x3ToCvMat(intrinsics);
-    cv::Mat distCoeffs(1, static_cast<int>(distortionCoefficients.size()), CV_32FC1);
-    std::memcpy(distCoeffs.data, distortionCoefficients.data(), distortionCoefficients.size() * sizeof(float));
-    auto newCameraMatrix =
-        cv::getOptimalNewCameraMatrix(cameraMatrix, distCoeffs, cv::Size(static_cast<int>(width), static_cast<int>(height)), alpha.value());
-    return matrix::cvMatToMatrix3x3(newCameraMatrix);
+    return impl::undistortionAlphaCameraMatrix(intrinsics, distortionCoefficients, static_cast<int>(width), static_cast<int>(height), *alpha);
 }
 
 uint32_t getNumPlanes(ImgFrame::Type imgType) {

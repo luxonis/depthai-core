@@ -1699,7 +1699,8 @@ std::unordered_map<CameraBoardSocket, std::string> DeviceBase::getCameraSensorNa
 
 std::string DeviceBase::getConnectedIMU() {
     isClosed();
-    return pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    auto imu = pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    return imu == "NONE" ? std::string{} : imu;  // RVC4 firmware reports a missing IMU as "NONE"
 }
 
 void DeviceBase::crashDevice() {
@@ -1892,6 +1893,41 @@ int DeviceBase::getEthernetLinkDuplex() {
 
 int64_t DeviceBase::getEmmcMemorySize() {
     return pimpl->rpcCallChecked<int64_t>("getEmmcMemorySize");
+}
+
+uint64_t DeviceBase::getFlashMemorySize() {
+    return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
+}
+
+constexpr size_t FLASH_SECTOR_SIZE = 64 * 1024;
+
+std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
+    std::vector<uint8_t> data;
+    while(data.size() < size) {
+        const auto count = static_cast<uint32_t>(std::min(FLASH_SECTOR_SIZE, size - data.size()));
+        const auto chunk = pimpl->rpcCallChecked<std::vector<uint8_t>>("flashRead", count, static_cast<uint32_t>(offset + data.size()));
+        data.insert(data.end(), chunk.begin(), chunk.end());
+    }
+    return data;
+}
+
+void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
+    if(uint64_t{offset} + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
+    for(size_t written = 0; written < data.size();) {
+        const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
+        pimpl->rpcCallCheckedVoid(
+            "flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        written += count;
+    }
+}
+
+void DeviceBase::flashBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashBootHeader");
+}
+
+void DeviceBase::flashUsbRecoveryBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashUsbRecoveryBootHeader");
 }
 
 void DeviceBase::setSippBufferSize(int sizeBytes) {

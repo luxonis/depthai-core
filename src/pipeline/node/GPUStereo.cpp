@@ -1,6 +1,7 @@
 #include "depthai/pipeline/node/GPUStereo.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include "depthai/device/Device.hpp"
@@ -52,18 +53,26 @@ void GPUStereo::buildInternal() {
 
     sync->out.link(messageDemux->input);
 
+    for(auto* toGray : {&*leftToGray, &*rightToGray}) {
+        toGray->setRunOnHost(false);
+        toGray->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+        toGray->setMaxOutputFrameSize(std::numeric_limits<int>::max());  // The default of 1 MiB drops frames above 1280x800
+    }
+    messageDemux->outputs["left"].link(leftToGray->inputImage);
+    messageDemux->outputs["right"].link(rightToGray->inputImage);
+
     if(rectificationEnabled) {
         if(!rectification) rectification = std::make_unique<Subnode<Rectification>>(*this, "rectification");
         (*rectification)->setRunOnHost(false);
         (*rectification)->enableRectification(true);
 
-        messageDemux->outputs["left"].link((*rectification)->input1);
-        messageDemux->outputs["right"].link((*rectification)->input2);
+        leftToGray->out.link((*rectification)->input1);
+        rightToGray->out.link((*rectification)->input2);
         (*rectification)->output1.link(leftInternal);
         (*rectification)->output2.link(rightInternal);
     } else {
-        messageDemux->outputs["left"].link(leftInternal);
-        messageDemux->outputs["right"].link(rightInternal);
+        leftToGray->out.link(leftInternal);
+        rightToGray->out.link(rightInternal);
     }
 }
 

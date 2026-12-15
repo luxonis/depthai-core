@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 
 #include "depthai/depthai.hpp"
 
@@ -42,4 +44,30 @@ TEST_CASE("GPUStereo produces disparity on supported devices", "[GPUStereo][onde
         REQUIRE(frame->getHeight() > 0);
         REQUIRE_FALSE(frame->getData().empty());
     }
+}
+
+TEST_CASE("GPUStereo converts camera frames to gray", "[GPUStereo][ondevice]") {
+    const auto type = GENERATE(dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::BGR888i);
+    const bool rectify = GENERATE(true, false);
+    CAPTURE(type, rectify);
+
+    dai::Pipeline pipeline;
+    if(!pipeline.getDefaultDevice()->isGpuStereoSupported()) SKIP("Requires GPUStereo support");
+
+    auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto gpu = pipeline.create<dai::node::GPUStereo>();
+    gpu->setRectification(rectify).build(*left->requestOutput({1280, 800}, type), *right->requestOutput({1280, 800}, type));
+
+    auto rectifiedQ = (*gpu->rectification)->output1.createOutputQueue();
+    auto disparityQ = gpu->disparity.createOutputQueue();
+    pipeline.start();
+
+    bool timedOut = false;
+    const auto rectified = rectifiedQ->get<dai::ImgFrame>(std::chrono::seconds(20), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(rectified->getType() == dai::ImgFrame::Type::GRAY8);
+    const auto disparity = disparityQ->get<dai::ImgFrame>(std::chrono::seconds(20), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(disparity->getWidth() == 1280);
 }

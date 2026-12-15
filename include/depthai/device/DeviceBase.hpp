@@ -465,6 +465,35 @@ class DeviceBase {
     int64_t getEmmcMemorySize();
 
     /**
+     * Get the NOR flash capacity in bytes on RVC2, or 0 if no chip answers.
+     */
+    uint64_t getFlashMemorySize();
+
+    /**
+     * Read the NOR flash on RVC2.
+     * @throws std::runtime_error if the read fails
+     */
+    std::vector<uint8_t> flashRead(uint32_t size, uint32_t offset = 0);
+
+    /**
+     * Write the NOR flash on RVC2. The device keeps the bytes around the written range and verifies the result.
+     * @throws std::runtime_error if the write or the verification fails
+     */
+    void flashWrite(const std::vector<uint8_t>& data, uint32_t offset = 0);
+
+    /**
+     * Write the header that boots the bootloader from NOR flash on RVC2. Keeps a bootloader that is already there.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashBootHeader();
+
+    /**
+     * Write the header that makes an RVC2 device without a bootloader boot over USB.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashUsbRecoveryBootHeader();
+
+    /**
      * Sets the size of the SIPP buffer on the device.
      *
      * @param sizeBytes SIPP buffer size in bytes. Device default is 18 * 1024 bytes
@@ -695,7 +724,7 @@ class DeviceBase {
     /**
      * Get connected IMU type
      *
-     * @returns IMU type
+     * @returns IMU type, or an empty string if the device has no IMU
      */
     std::string getConnectedIMU();
 
@@ -1218,7 +1247,7 @@ class DeviceBase {
      * Sets connected camera features.
      * Used for holistic record and replay
      * @param features Vector of camera features to set
-     * @param imu IMU type to set (if any)
+     * @param imu IMU type to set. "NONE" sets no IMU. On RVC4 an empty string keeps the detected IMU; on RVC2 it sets no IMU
      */
     void overrideCameraFeatures(const std::vector<CameraFeatures>& features, const std::string& imu = "");
 

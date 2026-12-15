@@ -801,6 +801,10 @@ dai_set_test_labels(model_slug_test onhost ci)
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
 
+# Rectification node tests (the on-device ones are rectification_node_test)
+dai_add_test(rectification_host_test src/onhost_tests/pipeline/node/rectification_node_test.cpp)
+dai_set_test_labels(rectification_host_test onhost ci)
+
 # ImageManip colormap on the host node
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
@@ -1020,6 +1024,10 @@ dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4rgb ci)
 # MessageGroup tests
 dai_add_test(message_group_test src/ondevice_tests/message_group_test.cpp CXX_STANDARD 17)
 dai_set_test_labels(message_group_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
+
+# Standalone rectification on RVC2 and RVC4.
+dai_add_test(rectification_node_test src/ondevice_tests/rectification_node_test.cpp)
+dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
 
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
@@ -1325,6 +1333,11 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(connected_imu_test src/ondevice_tests/connected_imu_test.cpp)
+dai_set_test_labels(connected_imu_test ondevice rvc2_all rvc4 ci)
+if(DEPTHAI_FETCH_ARTIFACTS)
+    target_compile_definitions(connected_imu_test PRIVATE HOLISTIC_RECORDING_PATH="${holistic_recording}")
+endif()
 dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)
 dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
 set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
@@ -1436,6 +1449,8 @@ dai_set_test_labels(gate_node_test ondevice rvc4 rvc2_all ci noreplayci)
 # AutoCalibration test
 dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
 dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
+dai_add_test(auto_calibration_stall_test src/ondevice_tests/pipeline/node/auto_calibration_stall_test.cpp)
+dai_set_test_labels(auto_calibration_stall_test ondevice rvc4 rvc2_all ci noreplayci)  # replayed cameras bypass the ISP pool that this test drains
 
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)
