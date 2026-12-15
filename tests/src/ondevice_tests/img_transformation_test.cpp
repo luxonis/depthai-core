@@ -339,64 +339,6 @@ nlohmann::json processVideo(const std::filesystem::path& videoPath) {
     });
 }
 
-TEST_CASE("projectPoints test") {
-    const std::filesystem::path& baseFolder = getTransformationTestDataFolder();
-
-    if(!std::filesystem::exists(baseFolder)) {
-        WARN("Capture folder not found, skipping projectPoints test: " << baseFolder.string());
-        return;
-    }
-
-    nlohmann::json currentResults;
-    int testIterator = 0;
-    for(const auto& directory : std::filesystem::directory_iterator(baseFolder)) {
-        if(!directory.is_directory()) continue;
-        const auto capturePath = directory.path();
-        const std::filesystem::path folder = std::filesystem::path(capturePath);
-        const auto result = processVideo(folder);
-        INFO(result.dump(2));
-        const int errorCount = result.value("projection_error_count", 0);
-        const double meanProjectionErrorPx = result.value("mean_projection_error_px", std::numeric_limits<double>::quiet_NaN());
-        const double medianProjectionErrorPx = result.value("median_projection_error_px", std::numeric_limits<double>::quiet_NaN());
-        const double stdProjectionErrorPx = result.value("std_projection_error_px", std::numeric_limits<double>::quiet_NaN());
-
-        REQUIRE(errorCount > 0);
-        REQUIRE(std::isfinite(meanProjectionErrorPx));
-        REQUIRE(std::isfinite(medianProjectionErrorPx));
-        REQUIRE(std::isfinite(stdProjectionErrorPx));
-
-        currentResults[folder.stem().string()] = result;
-        testIterator++;
-    }
-
-    REQUIRE(testIterator > 0);
-
-    const std::filesystem::path outputPath = baseFolder / "aggregated_results.json";
-    std::ifstream inputFile(outputPath);
-    REQUIRE(inputFile.is_open());
-
-    const auto aggregatedResults = nlohmann::json::parse(inputFile);
-    REQUIRE(aggregatedResults.is_object());
-
-    for(const auto& [captureName, currentResult] : currentResults.items()) {
-        INFO("Comparing results for capture: " << captureName);
-        REQUIRE(aggregatedResults.contains(captureName));
-
-        const auto& aggregatedResult = aggregatedResults.at(captureName);
-        const double currentMeanProjectionErrorPx = currentResult.value("mean_projection_error_px", std::numeric_limits<double>::infinity());
-        const double aggregatedMeanProjectionErrorPx = aggregatedResult.value("mean_projection_error_px", std::numeric_limits<double>::quiet_NaN());
-        constexpr double meanProjectionErrorTolerancePx = 1e-4;
-
-        REQUIRE(std::isfinite(currentMeanProjectionErrorPx));
-        REQUIRE(std::isfinite(aggregatedMeanProjectionErrorPx));
-
-        INFO("capture=" << captureName << ", current=" << currentMeanProjectionErrorPx << ", baseline=" << aggregatedMeanProjectionErrorPx
-                        << ", tolerance=" << meanProjectionErrorTolerancePx);
-
-        REQUIRE(currentMeanProjectionErrorPx <= aggregatedMeanProjectionErrorPx + meanProjectionErrorTolerancePx);
-    }
-}
-
 #endif
 
 std::filesystem::path extractTransformationTestDataFolder() {
@@ -903,6 +845,68 @@ TEST_CASE("AlignmentUtilities undistort point") {
         const auto ray = pixelToRay(point, transformation);
         const auto recovered = rayToPixel(ray, transformation);
         REQUIRE(std::hypot(recovered.x - point.x, recovered.y - point.y) < 1e-3f);
+    }
+}
+
+#endif
+
+#ifdef DEPTHAI_MERGED_TARGET
+
+TEST_CASE("projectPoints test") {
+    const std::filesystem::path& baseFolder = getTransformationTestDataFolder();
+
+    if(!std::filesystem::exists(baseFolder)) {
+        WARN("Capture folder not found, skipping projectPoints test: " << baseFolder.string());
+        return;
+    }
+
+    nlohmann::json currentResults;
+    int testIterator = 0;
+    for(const auto& directory : std::filesystem::directory_iterator(baseFolder)) {
+        if(!directory.is_directory()) continue;
+        const auto capturePath = directory.path();
+        const std::filesystem::path folder = std::filesystem::path(capturePath);
+        const auto result = processVideo(folder);
+        INFO(result.dump(2));
+        const int errorCount = result.value("projection_error_count", 0);
+        const double meanProjectionErrorPx = result.value("mean_projection_error_px", std::numeric_limits<double>::quiet_NaN());
+        const double medianProjectionErrorPx = result.value("median_projection_error_px", std::numeric_limits<double>::quiet_NaN());
+        const double stdProjectionErrorPx = result.value("std_projection_error_px", std::numeric_limits<double>::quiet_NaN());
+
+        REQUIRE(errorCount > 0);
+        REQUIRE(std::isfinite(meanProjectionErrorPx));
+        REQUIRE(std::isfinite(medianProjectionErrorPx));
+        REQUIRE(std::isfinite(stdProjectionErrorPx));
+
+        currentResults[folder.stem().string()] = result;
+        testIterator++;
+    }
+
+    REQUIRE(testIterator > 0);
+
+    const std::filesystem::path outputPath = baseFolder / "aggregated_results.json";
+    std::ifstream inputFile(outputPath);
+    REQUIRE(inputFile.is_open());
+
+    const auto aggregatedResults = nlohmann::json::parse(inputFile);
+    REQUIRE(aggregatedResults.is_object());
+
+    for(const auto& [captureName, currentResult] : currentResults.items()) {
+        INFO("Comparing results for capture: " << captureName);
+        REQUIRE(aggregatedResults.contains(captureName));
+
+        const auto& aggregatedResult = aggregatedResults.at(captureName);
+        const double currentMeanProjectionErrorPx = currentResult.value("mean_projection_error_px", std::numeric_limits<double>::infinity());
+        const double aggregatedMeanProjectionErrorPx = aggregatedResult.value("mean_projection_error_px", std::numeric_limits<double>::quiet_NaN());
+        constexpr double meanProjectionErrorTolerancePx = 1e-4;
+
+        REQUIRE(std::isfinite(currentMeanProjectionErrorPx));
+        REQUIRE(std::isfinite(aggregatedMeanProjectionErrorPx));
+
+        INFO("capture=" << captureName << ", current=" << currentMeanProjectionErrorPx << ", baseline=" << aggregatedMeanProjectionErrorPx
+                        << ", tolerance=" << meanProjectionErrorTolerancePx);
+
+        REQUIRE(currentMeanProjectionErrorPx <= aggregatedMeanProjectionErrorPx + meanProjectionErrorTolerancePx);
     }
 }
 
