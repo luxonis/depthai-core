@@ -1916,7 +1916,8 @@ void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
     for(size_t written = 0; written < data.size();) {
         const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
         const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
-        pimpl->rpcCallCheckedVoid("flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        pimpl->rpcCallCheckedVoid(
+            "flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
         written += count;
     }
 }

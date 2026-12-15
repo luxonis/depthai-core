@@ -1053,6 +1053,10 @@ dai_set_test_labels(resolutions_test ondevice) # TODO(jakob) Make the test runna
 dai_add_test(production_network_config_test src/ondevice_tests/production_network_config_test.cpp)
 dai_set_test_labels(production_network_config_test ondevice rvc2 poe ci noreplayci nousb)
 
+# NOR flash test
+dai_add_test(nor_flash_test src/ondevice_tests/nor_flash_test.cpp)
+dai_set_test_labels(nor_flash_test ondevice rvc2_all ci noreplayci)
+
 dai_add_test(board_config_serialization_test src/onhost_tests/board_config_serialization_test.cpp)
 dai_set_test_labels(board_config_serialization_test onhost ci)
 
