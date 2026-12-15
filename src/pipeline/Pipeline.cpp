@@ -807,18 +807,18 @@ void PipelineImpl::validateDistortionRefinement() const {
                                                                            "Stitching",
                                                                            "ToF",
                                                                            "ToFStereoFusion"};
-    const auto refuse = [](const std::string& what) {
-        throw std::runtime_error(fmt::format(
-            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", what));
+    std::string conflict;
+    const auto refuse = [&conflict](const std::string& what) {
+        if(conflict.empty()) conflict = what;
     };
+    bool hasRefinement = false;
     if(const auto eeprom = getEepromData()) {
+        hasRefinement = !eeprom->distortionRefinements.empty();
         for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
     }
-    bool hasCamera = false, hasRefinement = false;
     for(const auto& node : getAllNodes()) {
         if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
         if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
-            hasCamera = true;
             const auto socket = camera->getBoardSocket();
             const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
             DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
@@ -846,8 +846,11 @@ void PipelineImpl::validateDistortionRefinement() const {
                 refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");
         }
     }
-    if(hasCamera && !hasRefinement) {
-        Logging::getInstance().logger.warn("Distortion refinement is enabled, but no camera of the pipeline has one: all use their OpenCV model");
+    if(!hasRefinement) {
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but the calibration has none: every camera uses its OpenCV model");
+    } else if(!conflict.empty()) {
+        throw std::runtime_error(fmt::format(
+            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", conflict));
     }
 }
 
