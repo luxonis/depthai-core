@@ -54,8 +54,8 @@ void holdMemory(cv::Mat& mat, const std::shared_ptr<Memory>& data) {
     mat.addref();
 }
 
-void requireData(const ImgFrame& frame, long requiredSize) {
-    const long actualSize = static_cast<long>(frame.data->getSize());
+void requireData(const ImgFrame& frame, int64_t requiredSize) {
+    const auto actualSize = static_cast<int64_t>(frame.data->getSize());
     if(actualSize < requiredSize) {
         throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
                                  + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
@@ -137,9 +137,10 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
             break;
     }
 
-    const long rowBytes = static_cast<long>(CV_ELEM_SIZE(type)) * size.width;
-    const long step = std::max(rowBytes, static_cast<long>(fb.stride));  // BITSTREAM frames keep the stride of the encoder input
-    requireData(*this, step * (size.height - 1) + rowBytes);             // the last row needs no padding
+    const int64_t rowBytes = static_cast<int64_t>(CV_ELEM_SIZE(type)) * size.width;
+    const bool ignoreShortStride = deepCopy || getType() == Type::BITSTREAM;  // BITSTREAM frames keep the stride of the encoder input
+    const int64_t step = fb.stride == 0 || (ignoreShortStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
+    requireData(*this, step * (size.height - 1) + rowBytes);  // the last row needs no padding
 
     cv::Mat mat(size, type, data->getData().data(), step);
     if(deepCopy) return mat.clone();
@@ -248,7 +249,7 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             cv::Size s(getWidth(), getHeight());
             int type = CV_8UC1;
             int step = getStride();
-            requireData(*this, static_cast<long>(getPlaneStride()) + static_cast<long>(step) * (s.height / 2 - 1) + s.width);
+            requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
             cv::Mat frameY(s, type, getData().data(), step);
             cv::Mat frameUV(s / 2, type, getData().data() + getPlaneStride(), step);
             cv::cvtColorTwoPlane(frameY, frameUV, output, code);

@@ -779,15 +779,29 @@ TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", 
     REQUIRE(copy.data != view.data);
     REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
 }
-TEST_CASE("getFrame reads a frame as packed when the stride is smaller than a row", "[ImgFrame][OpenCV]") {
+TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
     const auto data = makeSequential(8 * 3 * 4);
-    const bool copy = GENERATE(false, true);
+    const auto type = GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i);
     dai::ImgFrame frame;
-    frame.setType(GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i)).setSize(8, 4).setStride(8);
+    frame.setType(type).setSize(8, 4).setStride(8);
     frame.setData(std::vector<uint8_t>(data));
-    const cv::Mat mat = frame.getFrame(copy);
-    REQUIRE(mat.isContinuous());
-    REQUIRE(std::vector<uint8_t>(mat.datastart, mat.dataend) == data);
+    const auto requirePacked = [&](const cv::Mat& mat) {
+        REQUIRE(mat.isContinuous());
+        REQUIRE(std::vector<uint8_t>(mat.datastart, mat.dataend) == data);
+    };
+    requirePacked(frame.getFrame(true));
+    if(type == dai::ImgFrame::Type::BITSTREAM) {
+        requirePacked(frame.getFrame(false));
+    } else {
+        REQUIRE_THROWS_AS(frame.getFrame(false), cv::Exception);
+        REQUIRE_THROWS_AS(frame.getCvFrame(), cv::Exception);
+    }
+}
+TEST_CASE("getFrame rejects a strided size that does not fit in 32 bits", "[ImgFrame][OpenCV]") {
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8).setSize(1, 4097).setStride(1U << 20);
+    frame.setData(makeSequential(4097));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
 }
 TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the chroma rows", "[ImgFrame][OpenCV]") {
     constexpr int width = 32, height = 20, stride = 40, planeHeight = 24;
