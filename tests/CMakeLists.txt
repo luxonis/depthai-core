@@ -632,6 +632,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# ISP route allocation of the RVC4 firmware, built from its sources
+dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
+target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
+target_include_directories(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_isp_route_allocator_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -745,6 +751,10 @@ dai_set_test_labels(encoded_frame_type_test onhost ci)
 dai_add_test(tofconfig_device_test src/ondevice_tests/tofconfig_device_test.cpp)
 dai_set_test_labels(tofconfig_device_test ondevice rvc2_all rvc4 ci)
 
+# Thermal configuration transport tests; no thermal camera needed
+dai_add_test(thermalconfig_device_test src/ondevice_tests/thermalconfig_device_test.cpp)
+dai_set_test_labels(thermalconfig_device_test ondevice rvc2_all rvc4 ci)
+
 #ImageManipConfig tests
 dai_add_test(image_manip_config_test src/onhost_tests/pipeline/datatype/image_manip_config_test.cpp)
 dai_set_test_labels(image_manip_config_test onhost ci)
@@ -812,6 +822,11 @@ if(DEPTHAI_HAVE_OPENCV_STITCHING)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
     dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
     dai_set_test_labels(fixed_blender_test onhost ci)
+endif()
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
+    dai_set_test_labels(image_align_cpu_test onhost ci)
 endif()
 
 # Remote connection tests
@@ -925,9 +940,9 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     target_link_libraries(dynamic_calibration_utils_test PRIVATE dynamic_calibration_imported)
     dai_set_test_labels(dynamic_calibration_utils_test onhost ci)
 
-    dai_add_test(dynamic_calibration_bspline_test src/onhost_tests/dynamic_calibration_bspline_test.cpp)
-    target_link_libraries(dynamic_calibration_bspline_test PRIVATE dynamic_calibration_imported)
-    dai_set_test_labels(dynamic_calibration_bspline_test onhost ci)
+    dai_add_test(dynamic_calibration_distortion_refinement_test src/onhost_tests/dynamic_calibration_distortion_refinement_test.cpp)
+    target_link_libraries(dynamic_calibration_distortion_refinement_test PRIVATE dynamic_calibration_imported)
+    dai_set_test_labels(dynamic_calibration_distortion_refinement_test onhost ci)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
@@ -1104,6 +1119,10 @@ endif()
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(detection_parser_runtime_test src/onhost_tests/detection_parser_runtime_test.cpp)
     dai_set_test_labels(detection_parser_runtime_test onhost ci)
+    if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # segmentationDecode is compiled into depthai::core only when OpenCV is merged into it
+        dai_add_test(detection_parser_segmentation_test src/onhost_tests/detection_parser_segmentation_test.cpp)
+        dai_set_test_labels(detection_parser_segmentation_test onhost ci)
+    endif()
     dai_add_test(detection_parser_runtime_device_test src/onhost_tests/detection_parser_runtime_test.cpp)
     target_compile_definitions(detection_parser_runtime_device_test PRIVATE DETECTION_PARSER_TEST_DEVICE)
     dai_set_test_labels(detection_parser_runtime_device_test ondevice rvc2_all rvc4 rvc4ffc ci)
@@ -1239,6 +1258,10 @@ dai_add_test(warp_node_interpolation_test src/ondevice_tests/warp_node_interpola
 dai_set_test_labels(warp_node_interpolation_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # Align test
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(align_group_test src/onhost_tests/align_group_test.cpp)
+    dai_set_test_labels(align_group_test onhost ci)
+endif()
 dai_add_test(align_node_test src/ondevice_tests/align_node_test.cpp)
 dai_set_test_labels(align_node_test ondevice rvc4 ci)
 
@@ -1271,20 +1294,20 @@ dai_set_test_labels(stereo_depth_node_test ondevice rvc2_all rvc4 ci)
 dai_add_test(stereo_depth_alignment_test src/ondevice_tests/stereo_depth_alignment_test.cpp)
 dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
 
-# B-spline correction math and CalibrationHandler API
-dai_add_test(bspline_correction_test src/onhost_tests/bspline_correction_test.cpp)
-dai_set_test_labels(bspline_correction_test onhost ci)
-dai_add_test(bspline_correction_device_test src/ondevice_tests/bspline_correction_device_test.cpp)
-dai_set_test_labels(bspline_correction_device_test ondevice rvc2_all rvc4 ci)
+# Distortion refinement math and CalibrationHandler API
+dai_add_test(distortion_refinement_test src/onhost_tests/distortion_refinement_test.cpp)
+dai_set_test_labels(distortion_refinement_test onhost ci)
+dai_add_test(distortion_refinement_device_test src/ondevice_tests/distortion_refinement_device_test.cpp)
+dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rectification_bspline_test src/onhost_tests/rectification_bspline_test.cpp)
-    dai_set_test_labels(rectification_bspline_test onhost ci)
+    dai_add_test(rectification_distortion_refinement_test src/onhost_tests/rectification_distortion_refinement_test.cpp)
+    dai_set_test_labels(rectification_distortion_refinement_test onhost ci)
 endif()
 
-# Pipeline-wide B-spline correction in StereoDepth, and the start-up checks of the switch
-dai_add_test(stereo_depth_bspline_test src/ondevice_tests/stereo_depth_bspline_test.cpp)
-dai_set_test_labels(stereo_depth_bspline_test ondevice rvc2_all rvc4 ci)
+# Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
+dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_depth_distortion_refinement_test.cpp)
+dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
 
 # Shared color-conversion implementation, including RVC4's CPU fallback.
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
@@ -1321,6 +1344,11 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(connected_imu_test src/ondevice_tests/connected_imu_test.cpp)
+dai_set_test_labels(connected_imu_test ondevice rvc2_all rvc4 ci)
+if(DEPTHAI_FETCH_ARTIFACTS)
+    target_compile_definitions(connected_imu_test PRIVATE HOLISTIC_RECORDING_PATH="${holistic_recording}")
+endif()
 dai_add_test(imu_camera_startup_test src/ondevice_tests/pipeline/node/imu_camera_startup_test.cpp)
 dai_set_test_labels(imu_camera_startup_test ondevice rvc2_all ci noreplayci) # Skips on devices without an IMU; replay has no IMU startup
 set_tests_properties(imu_camera_startup_test PROPERTIES TIMEOUT 600)
@@ -1429,6 +1457,8 @@ dai_set_test_labels(gate_node_test ondevice rvc4 rvc2_all ci noreplayci)
 # AutoCalibration test
 dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
 dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
+dai_add_test(auto_calibration_stall_test src/ondevice_tests/pipeline/node/auto_calibration_stall_test.cpp)
+dai_set_test_labels(auto_calibration_stall_test ondevice rvc4 rvc2_all ci noreplayci)  # replayed cameras bypass the ISP pool that this test drains
 
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)

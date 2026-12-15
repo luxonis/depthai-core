@@ -58,13 +58,17 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
                     py::arg("validateExtrinsics") = std::nullopt,
                     DOC(dai, CalibrationHandler, fromJson))
 
-        .def("setBsplineCorrection",
-             &CalibrationHandler::setBsplineCorrection,
+        .def("setDistortionRefinement",
+             &CalibrationHandler::setDistortionRefinement,
              py::arg("cameraId"),
-             py::arg("correction"),
-             DOC(dai, CalibrationHandler, setBsplineCorrection))
-        .def("getBsplineCorrection", &CalibrationHandler::getBsplineCorrection, py::arg("cameraId"), DOC(dai, CalibrationHandler, getBsplineCorrection))
-        .def("clearBsplineCorrection", &CalibrationHandler::clearBsplineCorrection, py::arg("cameraId"), DOC(dai, CalibrationHandler, clearBsplineCorrection))
+             py::arg("refinement"),
+             DOC(dai, CalibrationHandler, setDistortionRefinement))
+        .def(
+            "getDistortionRefinement", &CalibrationHandler::getDistortionRefinement, py::arg("cameraId"), DOC(dai, CalibrationHandler, getDistortionRefinement))
+        .def("clearDistortionRefinement",
+             &CalibrationHandler::clearDistortionRefinement,
+             py::arg("cameraId"),
+             DOC(dai, CalibrationHandler, clearDistortionRefinement))
         .def("getEepromData", &CalibrationHandler::getEepromData, DOC(dai, CalibrationHandler, getEepromData))
         .def("hasCalibrationData", &CalibrationHandler::hasCalibrationData, DOC(dai, CalibrationHandler, hasCalibrationData))
         .def("hasCameraCalibration", &CalibrationHandler::hasCameraCalibration, py::arg("cameraId"), DOC(dai, CalibrationHandler, hasCameraCalibration))

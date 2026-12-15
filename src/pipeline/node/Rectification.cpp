@@ -8,7 +8,7 @@
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "utility/BsplineImage.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/matrixOps.hpp"
 
@@ -62,10 +62,10 @@ dai::ImgTransformation createRectifiedImgTransformation(const dai::Extrinsics& e
     return outputImgTransformation;
 }
 
-static void correctMap(const BsplineCorrection& correction, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
+static void refineMap(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
     for(int y = 0; y < mapX.rows; ++y) {
         for(int x = 0; x < mapX.cols; ++x) {
-            const auto raw = utility::correctBspline(correction, intrinsicMatrix, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            const auto raw = utility::refinePixel(refinement, intrinsicMatrix, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
             mapX.at<float>(y, x) = static_cast<float>(raw[0]);
             mapY.at<float>(y, x) = static_cast<float>(raw[1]);
         }
@@ -93,7 +93,7 @@ void Rectification::run() {
     dai::ImgTransformation output2ImgTransformation;
     dai::ImgTransformation previousInput1Transformation;
     dai::ImgTransformation previousInput2Transformation;
-    const bool bsplineCorrection = getParentPipeline().isBsplineCorrectionEnabled();
+    const bool distortionRefinement = getParentPipeline().isDistortionRefinementEnabled();
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
@@ -200,11 +200,15 @@ void Rectification::run() {
                                         CV_32FC1,
                                         cv_rectificationMap2X,
                                         cv_rectificationMap2Y);
-            if(bsplineCorrection && properties.enableRectification) {  // Inputs are raw: the pipeline refuses nodes that undistort without the correction
-                const auto calibration = device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData();
+            if(distortionRefinement && properties.enableRectification) {  // A refined input is raw: the pipeline refuses to undistort it
+                const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
                 const auto socket = [](const ImgFrame& frame) { return static_cast<CameraBoardSocket>(frame.getInstanceNum()); };
-                correctMap(utility::requireBsplineCorrection(calibration, socket(*input1Frame)), M1, cv_rectificationMap1X, cv_rectificationMap1Y);
-                correctMap(utility::requireBsplineCorrection(calibration, socket(*input2Frame)), M2, cv_rectificationMap2X, cv_rectificationMap2Y);
+                if(const auto refinement = utility::findDistortionRefinement(eeprom, socket(*input1Frame))) {
+                    refineMap(*refinement, M1, cv_rectificationMap1X, cv_rectificationMap1Y);
+                }
+                if(const auto refinement = utility::findDistortionRefinement(eeprom, socket(*input2Frame))) {
+                    refineMap(*refinement, M2, cv_rectificationMap2X, cv_rectificationMap2Y);
+                }
             }
 
             output1ImgTransformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, output1FrameWidth, output1FrameHeight);

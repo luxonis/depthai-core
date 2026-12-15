@@ -30,7 +30,7 @@ struct DclUtils {
                                                                                     const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                     const std::vector<float>& distortionOverride,
                                                                                     const CameraModel distortionModelOverride,
-                                                                                    bool bsplineCorrection);
+                                                                                    bool distortionRefinement);
 
     static void setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin);
 
@@ -46,7 +46,7 @@ struct DclUtils {
                                                                               const std::vector<std::vector<float>>& rotationMatrix,
                                                                               const std::vector<float>& translationVector,
                                                                               const CameraModel distortionModel,
-                                                                              const std::optional<BsplineCorrection>& correction = std::nullopt);
+                                                                              const std::optional<DistortionRefinement>& refinement = std::nullopt);
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     static dcl::ImageData cvMatToImageData(const cv::Mat& mat);

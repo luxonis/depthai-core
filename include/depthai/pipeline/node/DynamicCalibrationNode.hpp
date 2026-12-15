@@ -29,6 +29,7 @@ class async_logger;
 }
 namespace dcl {
 class CameraSensorHandle;
+class CameraCalibrationHandle;
 }
 namespace dai {
 namespace node {
@@ -242,6 +243,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
     };
 
+    void onStart() override;
     void run() override;
 
     ErrorCode runCalibration(const dai::CalibrationHandler& calibHandler, const bool force = false, const bool keepCameraCenters = true);
@@ -262,6 +264,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
+    std::shared_ptr<dcl::CameraCalibrationHandle> toDclCalibration(const CalibrationHandler& handler, const ConnectedSensor& sensor) const;
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
     void setCalibration(CalibrationHandler& handler, bool flash);
 

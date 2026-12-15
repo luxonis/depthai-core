@@ -1,6 +1,6 @@
 #include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 
-#include "utility/BsplineImage.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/Logging.hpp"
@@ -439,7 +439,9 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        device->flashCalibration(handler);
+        auto eepromData = handler.getEepromData();
+        eepromData.distortionRefinements.clear();  // The EEPROM stores the OpenCV model only; the refinements stay active at runtime
+        device->flashCalibration(CalibrationHandler(eepromData));
     }
 }
 
@@ -499,18 +501,17 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                    const std::vector<float>& distortionOverride,
                                                                                    const CameraModel distortionModelOverride,
-                                                                                   bool bsplineCorrection) {
+                                                                                   bool distortionRefinement) {
     const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
-    const auto intrinsics = matrix::vectorMatrixToMatrix3x3(intrinsicsOverride);
-    std::optional<BsplineCorrection> correction;
-    if(bsplineCorrection) correction = utility::requireBsplineCorrection(currentCalibration, boardSocket);
+    std::optional<DistortionRefinement> refinement;
+    if(distortionRefinement) refinement = utility::findDistortionRefinement(currentCalibration.getEepromData(), boardSocket);
 
-    return DclUtils::createDclCalibration(intrinsics,
+    return DclUtils::createDclCalibration(matrix::vectorMatrixToMatrix3x3(intrinsicsOverride),
                                           distortionOverride,
                                           matrix::extractRotationMatrix(baseToSocketTransform),
                                           matrix::extractTranslationVector(baseToSocketTransform),
                                           distortionModelOverride,
-                                          correction);
+                                          refinement);
 }
 
 void DclUtils::setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin) {
@@ -795,7 +796,7 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
                                                                              const std::vector<std::vector<float>>& rotationMatrix,
                                                                              const std::vector<float>& translationVector,
                                                                              const CameraModel distortionModel,
-                                                                             const std::optional<BsplineCorrection>& correction) {
+                                                                             const std::optional<DistortionRefinement>& refinement) {
     dcl::scalar_t cameraMatrixArr[9];
     dcl::scalar_t rvec[3];
     dcl::scalar_t tvec[3];
@@ -815,20 +816,20 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         tvec[i] = static_cast<dcl::scalar_t>(translationVector[i]);
     }
 
-    if(correction && distortionModel != dai::CameraModel::Perspective) {
-        throw std::runtime_error("B-spline correction is enabled, but DynamicCalibration applies it only to perspective cameras");
+    if(refinement && distortionModel != dai::CameraModel::Perspective) {
+        throw std::runtime_error("DynamicCalibration applies a distortion refinement only to perspective cameras");
     }
     dcl::distortion_t dclDistortion;
-    if(correction) {
-        dcl::BsplineDistortion bspline;
-        for(size_t i = 0; i < std::min(distortionCoefficients.size(), bspline.distortionCoefficients.size()); ++i) {
-            bspline.distortionCoefficients[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
+    if(refinement) {
+        dcl::RefinedPerspectiveDistortion refined;
+        for(size_t i = 0; i < std::min(distortionCoefficients.size(), refined.distortionCoefficients.size()); ++i) {
+            refined.distortionCoefficients[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
-        bspline.nx = correction->nx;
-        bspline.ny = correction->ny;
-        std::copy(correction->gridBounds.begin(), correction->gridBounds.end(), bspline.gridBounds.begin());
-        bspline.controlPoints.assign(correction->controlPoints.begin(), correction->controlPoints.end());
-        dclDistortion = bspline;
+        refined.nx = refinement->nx;
+        refined.ny = refinement->ny;
+        std::copy(refinement->gridBounds.begin(), refinement->gridBounds.end(), refined.gridBounds.begin());
+        refined.controlPoints.assign(refinement->controlPoints.begin(), refinement->controlPoints.end());
+        dclDistortion = refined;
     } else if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};
         for(size_t i = 0; i < std::min<size_t>(DCL_PERSPECTIVE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
@@ -887,21 +888,26 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
     return sampsonErrorNormalized * sampsonErrorScalePixels;
 }
 
+std::shared_ptr<dcl::CameraCalibrationHandle> DynamicCalibration::toDclCalibration(const CalibrationHandler& handler, const ConnectedSensor& sensor) const {
+    return DclUtils::convertDaiCalibrationToDcl(handler,
+                                                daiSocketBase,
+                                                sensor.socket,
+                                                sensor.intrinsics,
+                                                sensor.distortion,
+                                                sensor.distortionModel,
+                                                getParentPipeline().isDistortionRefinementEnabled());
+}
+
 void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
-    const bool bspline = getParentPipeline().isBsplineCorrectionEnabled();
     std::vector<std::pair<std::shared_ptr<dcl::CameraSensorHandle>, std::shared_ptr<dcl::CameraCalibrationHandle>>> calibrations;
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
-        const bool imageInput = sensors == &connectedSensors;  // Auxiliary sockets give only their pose
         for(const auto& sensor : *sensors) {
-            calibrations.emplace_back(
-                sensor.sensorDcl,
-                DclUtils::convertDaiCalibrationToDcl(
-                    handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, bspline && imageInput));
+            calibrations.emplace_back(sensor.sensorDcl, toDclCalibration(handler, sensor));
         }
     }
 
     logger->trace("Applying calibration to device");
-    applyCalibration(handler, flash);  // After every conversion, so a refused correction changes nothing
+    applyCalibration(handler, flash);  // After every conversion, so a refused refinement changes nothing
     calibrationHandler = handler;
     for(const auto& [sensor, calibration] : calibrations) pimplDCL->dynCalibImpl.setCalibration(sensor, calibration);
 
@@ -920,10 +926,8 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
 
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
-    const bool bspline = getParentPipeline().isBsplineCorrectionEnabled();
     for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(
-            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, bspline));
+        calibrations.push_back(toDclCalibration(handler, sensor));
     }
 
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
@@ -1354,6 +1358,31 @@ void DynamicCalibration::reportMarkersNotVisible() {
     calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(info));
 }
 
+void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): Pipeline::stop() closes the device without joining the node thread
+    ensureInitialized();
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!device) {
+        return;  // run() reports the missing device
+    }
+#endif
+    {  // Perpendicular optical axis keeps the rectified frame stable
+        std::string productName;
+        std::string boardName;
+        try {
+            std::tie(productName, boardName) = getProductAndBoardName();
+        } catch(const std::exception& ex) {
+            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
+        }
+        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
+                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
+                      productName,
+                      boardName);
+    }
+
+    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
+}
+
 DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     logger->trace("Initializing DynamicCalibration pipeline");
 
@@ -1382,22 +1411,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
     }
 
-    {  // Perpendicular optical axis keeps the rectified frame stable. Read at start: pipeline stop closes the device under a running calibration
-        std::string productName;
-        std::string boardName;
-        try {
-            std::tie(productName, boardName) = getProductAndBoardName();
-        } catch(const std::exception& ex) {
-            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
-        }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
-        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
-                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
-                      productName,
-                      boardName);
-    }
-
-    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
     auto eepromData = calibrationHandler.getEepromData();
 
     try {
@@ -1465,13 +1478,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     pimplDCL->device = pimplDCL->dynCalibImpl.addDevice();
     for(auto& sensor : connectedSensors) {
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(sensor.resolution.first), static_cast<unsigned>(sensor.resolution.second)};
-        auto calibration = DclUtils::convertDaiCalibrationToDcl(calibrationHandler,
-                                                                daiSocketBase,
-                                                                sensor.socket,
-                                                                sensor.intrinsics,
-                                                                sensor.distortion,
-                                                                sensor.distortionModel,
-                                                                getParentPipeline().isBsplineCorrectionEnabled());
+        auto calibration = toDclCalibration(calibrationHandler, sensor);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
     }
 
@@ -1520,8 +1527,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(con
                                nullptr};
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(std::max(1, sensor.resolution.first)),
                                         static_cast<unsigned>(std::max(1, sensor.resolution.second))};
-        auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel, false);  // Pose only
+        auto calibration = toDclCalibration(calibrationHandler, sensor);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
         auxiliarySensors.push_back(std::move(sensor));
         logger->debug("Marker constraints: socket {} is not an image input, using its current pose", toString(socket));
