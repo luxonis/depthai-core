@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 #include "depthai/utility/Memory.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
@@ -10,12 +12,25 @@
 
 namespace dai {
 
-class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_from_this<AcceleratorMemory> {
+class AcceleratorMemory final : public OffsetMemory {
     struct Private {};
+
+    struct Registration {
+        Registration(dai_device_mem* mem, std::shared_ptr<const void> keepAlive) : mem(mem), keepAlive(std::move(keepAlive)) {}
+        ~Registration() {
+            dai_device_mem_release(mem);
+        }
+        Registration(const Registration&) = delete;
+        Registration& operator=(const Registration&) = delete;
+
+        dai_device_mem* const mem;
+        const std::shared_ptr<const void> keepAlive;  // Must outlive mem: the zero-copy source, or the registration that mem is a clone of
+    };
 
    public:
     AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<const void> keepAlive);
-    ~AcceleratorMemory() override;
+    AcceleratorMemory(Private, const AcceleratorMemory& parent, std::size_t offset);
+    ~AcceleratorMemory() override = default;
     AcceleratorMemory(const AcceleratorMemory&) = delete;
     AcceleratorMemory& operator=(const AcceleratorMemory&) = delete;
 
@@ -26,9 +41,7 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
 
     int fd() const;
 
-    dai_device_mem* handle() const noexcept {
-        return mem;
-    }
+    dai_device_mem* handle() const;  // Valid for the lifetime of this object; the first call at a nonzero offset registers the buffer again
 
     static std::shared_ptr<AcceleratorMemory> create(std::size_t size);
 
@@ -47,8 +60,10 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
     std::shared_ptr<OffsetMemory> offset(std::size_t offset) override;
 
    private:
-    dai_device_mem* mem = nullptr;
-    std::shared_ptr<const void> keepAlive;  // Must stay valid while registered: the zero-copy source, or the buffer of an offset() view
+    std::shared_ptr<const Registration> whole;  // Shared by all views of the buffer, always at offset 0
+    mutable std::mutex shiftedMutex;
+    mutable std::unique_ptr<const Registration> shifted;  // Only of this view, at shiftedOffset
+    mutable std::size_t shiftedOffset = 0;
     std::uint8_t* base = nullptr;
     std::size_t total = 0;
     std::size_t logicalSize = 0;

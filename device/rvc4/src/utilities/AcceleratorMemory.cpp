@@ -17,23 +17,36 @@ constexpr const char* UNIT = "Accelerator memory";
 }
 
 AcceleratorMemory::AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<const void> keepAlive)
-    : mem(mem), keepAlive(std::move(keepAlive)), logicalSize(size) {
+    : whole(std::make_shared<const Registration>(mem, std::move(keepAlive))), logicalSize(size) {
     dai_device_buf buf{};
     std::size_t offset = 0;
-    const dai_status status = dai_device_mem_get(mem, &buf, &offset);
-    if(status != DAI_STATUS_OK) {
-        dai_device_mem_release(mem);
-        this->mem = nullptr;
-        device::throwDeviceError(status, UNIT, "dai_device_mem_get", nullptr);
-    }
+    DAI_CHECK_DEVICE(UNIT, dai_device_mem_get(mem, &buf, &offset));
     base = buf.data;
     total = buf.size;
-    currentOffset = offset;
     bufferFd = buf.fd;
 }
 
-AcceleratorMemory::~AcceleratorMemory() {
-    dai_device_mem_release(mem);
+AcceleratorMemory::AcceleratorMemory(Private, const AcceleratorMemory& parent, std::size_t offset)
+    : whole(parent.whole),
+      base(parent.base),
+      total(parent.total),
+      logicalSize(parent.logicalSize),
+      currentOffset(std::min(parent.currentOffset + offset, parent.total)),
+      bufferFd(parent.bufferFd) {}
+
+dai_device_mem* AcceleratorMemory::handle() const {
+    if(currentOffset == 0) return whole->mem;
+    std::lock_guard<std::mutex> lock(shiftedMutex);
+    if(shifted == nullptr) {
+        dai_device_mem* clone = nullptr;
+        DAI_CHECK_DEVICE(UNIT, dai_device_mem_clone(whole->mem, &clone));
+        shifted = std::make_unique<const Registration>(clone, whole);
+    }
+    if(shiftedOffset != currentOffset) {
+        DAI_CHECK_DEVICE(UNIT, dai_device_mem_add_offset(shifted->mem, currentOffset - shiftedOffset));
+        shiftedOffset = currentOffset;
+    }
+    return shifted->mem;
 }
 
 std::uint8_t* AcceleratorMemory::data() {
@@ -76,7 +89,6 @@ void AcceleratorMemory::setSize(std::size_t newSize) {
 }
 
 void AcceleratorMemory::setOffset(std::size_t offset) {
-    DAI_CHECK_DEVICE(UNIT, dai_device_mem_add_offset(mem, offset));
     currentOffset = std::min(currentOffset + offset, total);
 }
 
@@ -89,11 +101,7 @@ span<const std::uint8_t> AcceleratorMemory::getOffsetData() const {
 }
 
 std::shared_ptr<OffsetMemory> AcceleratorMemory::offset(std::size_t offset) {
-    dai_device_mem* clone = nullptr;
-    DAI_CHECK_DEVICE(UNIT, dai_device_mem_clone(mem, &clone));
-    auto view = std::make_shared<AcceleratorMemory>(Private{}, clone, logicalSize, shared_from_this());
-    view->setOffset(offset);
-    return view;
+    return std::make_shared<AcceleratorMemory>(Private{}, *this, offset);
 }
 
 std::shared_ptr<AcceleratorMemory> AcceleratorMemory::create(std::size_t size) {
