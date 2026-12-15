@@ -572,7 +572,6 @@ set(TARGET_OPENCV_SOURCES
     src/opencv/SegmentationMask.cpp
     src/opencv/DetectionNetwork.cpp
     src/opencv/NeuralNetwork.cpp
-    src/opencv/EventsManager.cpp
     src/opencv/Camera.cpp
     src/opencv/matrixOps.cpp
     src/pipeline/node/host/Display.cpp
@@ -583,6 +582,11 @@ set(TARGET_OPENCV_SOURCES
     src/opencv/RecordReplay.cpp
     src/opencv/HolisticRecordReplay.cpp
 )
+if(DEPTHAI_ENABLE_EVENTS_MANAGER)
+    list(APPEND TARGET_OPENCV_SOURCES
+        src/opencv/EventsManager.cpp
+    )
+endif()
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
         src/pipeline/utilities/Stitching/Stitching.cpp
