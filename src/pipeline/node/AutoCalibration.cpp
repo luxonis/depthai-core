@@ -582,9 +582,9 @@ void AutoCalibration::runContinuousMode() {
     }
 }
 
-void AutoCalibration::runOnStartMode() {
+void AutoCalibration::runOnStartMode(std::shared_ptr<dai::CalibrationHandler> calibration) {
     auto startTime = std::chrono::steady_clock::now();
-    const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
+    const auto passed = updateCalibrationProcess(std::move(calibration));
     if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Nothing reads the loaded images after the one run; frees them
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
@@ -663,7 +663,7 @@ void AutoCalibration::run() {
             break;
         case AutoCalibrationConfig::Mode::ON_START:
             logger->info("Running on-start mode.");
-            runOnStartMode();
+            runOnStartMode(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
             logger->info("On-start mode finished.");
             break;
         default:

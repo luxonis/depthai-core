@@ -26,9 +26,14 @@ struct AutoCalibrationTestAccess {
         return {std::move(calibration), std::move(report.coveragesAcquired)};
     }
 
+    static void runOnStart(AutoCalibration& node) {
+        node.runOnStartMode(std::make_shared<CalibrationHandler>());
+    }
+
     static std::shared_ptr<MessageQueue> connect(AutoCalibration& node) {
         node.dynamicCalibration->calibrationOutput.link(node.dynamicCalibrationQueue);
         node.dynamicCalibration->coverageOutput.link(node.coverageQueue);
+        node.dynamicCalibration->metricsOutput.link(node.metricsQueue);
         return node.dynamicCalibrationCommandQueue.createOutputQueue(4, false);
     }
 
@@ -38,6 +43,10 @@ struct AutoCalibrationTestAccess {
 
     static void sendCoverage(AutoCalibration& node, const std::shared_ptr<CoverageData>& coverage) {
         node.dynamicCalibration->coverageOutput.send(coverage);
+    }
+
+    static void sendMetrics(AutoCalibration& node, const std::shared_ptr<CalibrationMetrics>& metrics) {
+        node.dynamicCalibration->metricsOutput.send(metrics);
     }
 
     static bool hasPendingResult(AutoCalibration& node) {
@@ -84,9 +93,23 @@ class RecalibrationConsumer : public dai::node::AutoCalibration {
     std::promise<Access::Result> completed;
 };
 
+class OnStartConsumer : public dai::node::AutoCalibration {
+   public:
+    OnStartConsumer() {
+        initialConfig->dataConfidenceThreshold = 0.85f;
+        initialConfig->validationSetSize = 2;
+        buildInternal();
+    }
+
+    void run() override {
+        Access::runOnStart(*this);
+    }
+};
+
+template <typename Consumer>
 struct ConsumerFixture {
     dai::Pipeline pipeline{false};
-    std::shared_ptr<RecalibrationConsumer> consumer = std::make_shared<RecalibrationConsumer>();
+    std::shared_ptr<Consumer> consumer = std::make_shared<Consumer>();
 
     ConsumerFixture() {
         pipeline.add(consumer);
@@ -104,7 +127,7 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     const auto stale = GENERATE(std::make_pair(false, false), std::make_pair(true, false), std::make_pair(false, true), std::make_pair(true, true));
     CAPTURE(stale.first, stale.second);
 
-    ConsumerFixture fixture;
+    ConsumerFixture<RecalibrationConsumer> fixture;
     auto& consumer = *fixture.consumer;
     auto commands = Access::connect(consumer);
     if(stale.first) {
@@ -157,6 +180,34 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     REQUIRE(result.coverages.size() == 1);
     REQUIRE(result.coverages.front().first == Catch::Approx(0.75f));
     REQUIRE(result.coverages.front().second == Catch::Approx(0.9f));
+}
+
+TEST_CASE("AutoCalibration ON_START resets the calibration data after a passing validation", "[AutoCalibration]") {
+    using Commands = dai::DynamicCalibrationControl::Commands;
+    ConsumerFixture<OnStartConsumer> fixture;
+    auto& consumer = *fixture.consumer;
+    auto commands = Access::connect(consumer);
+    const auto nextCommand = [&] {
+        bool timedOut = false;
+        auto command = commands->get<dai::DynamicCalibrationControl>(5s, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(command != nullptr);
+        return command->command;
+    };
+    consumer.start();
+
+    REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+    for(int i = 0; i < consumer.initialConfig->validationSetSize; ++i) {
+        REQUIRE(std::holds_alternative<Commands::LoadImage>(nextCommand()));
+        Access::sendCoverage(consumer, std::make_shared<dai::CoverageData>());
+    }
+    REQUIRE(std::holds_alternative<Commands::ComputeCalibrationMetrics>(nextCommand()));
+    auto metrics = std::make_shared<dai::CalibrationMetrics>();
+    metrics->dataConfidence = 1.0f;
+    metrics->calibrationConfidence = 1.0f;
+    Access::sendMetrics(consumer, metrics);
+    REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
+    REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
 }
 
 // The RVC4 firmware constructs the node from these properties and starts from their config; the construction itself
