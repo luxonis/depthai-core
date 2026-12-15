@@ -1912,7 +1912,7 @@ std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
 }
 
 void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
-    if(offset + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
+    if(uint64_t{offset} + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
     for(size_t written = 0; written < data.size();) {
         const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
         const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
