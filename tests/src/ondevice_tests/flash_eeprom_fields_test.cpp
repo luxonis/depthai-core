@@ -79,7 +79,7 @@ TEST_CASE("EEPROM modify + round-trip") {
 }
 
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
-TEST_CASE("DynamicCalibration flashes a calibration with B-spline corrections as before and keeps them at runtime") {
+TEST_CASE("DynamicCalibration flashes a calibration with distortion refinements as before and keeps them at runtime") {
     using namespace std::chrono_literals;
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline pipeline(device);
@@ -95,11 +95,11 @@ TEST_CASE("DynamicCalibration flashes a calibration with B-spline corrections as
         const float flashedX = eeprom.housingExtrinsics.specTranslation.x + 1.f;
         eeprom.housingExtrinsics.specTranslation.x = flashedX;
         dai::CalibrationHandler calibration(eeprom);
-        dai::BsplineCorrection correction;
-        correction.nx = correction.ny = 4;
-        correction.gridBounds = {-1, -1, 1, 1};
-        correction.controlPoints.assign(32, 0.0);
-        calibration.setBsplineCorrection(dai::CameraBoardSocket::CAM_B, correction);
+        dai::DistortionRefinement refinement;
+        refinement.nx = refinement.ny = 4;
+        refinement.gridBounds = {-1, -1, 1, 1};
+        refinement.controlPoints.assign(32, 0.0);
+        calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
 
         pipeline.start();
         commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration, true));
@@ -107,7 +107,7 @@ TEST_CASE("DynamicCalibration flashes a calibration with B-spline corrections as
         const auto deadline = std::chrono::steady_clock::now() + 20s;
         while(storedX() != Catch::Approx(flashedX) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
         CHECK(storedX() == Catch::Approx(flashedX));
-        CHECK(device->getCalibration().getBsplineCorrection(dai::CameraBoardSocket::CAM_B).has_value());
+        CHECK(device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
         CHECK(pipeline.isRunning());
     }
     pipeline.stop();
