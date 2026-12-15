@@ -1,6 +1,6 @@
-#include "RecordReplayImpl.hpp"
-
 #include <stdexcept>
+
+#include "RecordReplayImpl.hpp"
 
 namespace dai {
 namespace utility {
