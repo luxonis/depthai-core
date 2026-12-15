@@ -53,7 +53,7 @@ class Depth : public DeviceNodeGroup {
     };
 
     /**
-     * Algorithm-specific configuration (DeviceModelZoo for NEURAL, StereoDepth::PresetMode for STEREO,
+     * Algorithm-specific configuration (DeviceModelZoo for NEURAL or NEURAL_ASSISTED_STEREO, StereoDepth::PresetMode for STEREO,
      * or std::monostate for backends without a selectable profile).
      */
     using Config = std::variant<std::monostate, DeviceModelZoo, StereoDepth::PresetMode>;
@@ -89,7 +89,9 @@ class Depth : public DeviceNodeGroup {
     /**
      * Set stereo camera FPS for stereo-based backends.
      * Must be called before first output access or hasRectifiedOutputs() call.
-     * @param fps Requested FPS; uses Camera default if not set
+     * @param fps Requested stereo camera FPS; uses Camera default if not set. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera
+     * FPS can serve it; an explicit StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime
+     * throughput may vary.
      */
     std::shared_ptr<Depth> build(std::optional<float> fps = std::nullopt);
 
@@ -97,7 +99,7 @@ class Depth : public DeviceNodeGroup {
      * Set algorithm and optional FPS before wiring.
      * @param algorithm Backend to use
      * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
-     * StereoDepth backend only warns. Runtime throughput may vary.
+     * StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime throughput may vary.
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps = std::nullopt);
 
@@ -105,7 +107,7 @@ class Depth : public DeviceNodeGroup {
      * Set algorithm, optional FPS, and preferred internal processing size before wiring.
      * @param algorithm Backend to use
      * @param fps Requested stereo camera FPS. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera FPS can serve it; an explicit
-     * StereoDepth backend only warns. Runtime throughput may vary.
+     * StereoDepth backend only warns. On Luxonis OS older than 1.47, AUTO accepts a backend rated up to 10 % below it. Runtime throughput may vary.
      * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps, std::optional<std::pair<uint32_t, uint32_t>> size);
@@ -282,10 +284,11 @@ class Depth : public DeviceNodeGroup {
     static Selection selectBackend(Platform platform,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
-                                   const std::vector<Algorithm>& supportedAlgorithms,
+                                   std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool fpsPinned = false,
-                                   bool allowAnyNeuralSize = false);
+                                   bool allowAnyNeuralSize = false,
+                                   bool keepFpsMargin = false);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 
@@ -293,6 +296,9 @@ class Depth : public DeviceNodeGroup {
                                      const StereoPair& pair,
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
                                      const std::optional<float>& fps);
+
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested,
+                                                       DeviceModelZoo model);  // >= model input, width % 128 == 0, height % 4 == 0
 
     void wireAlignment(Algorithm active, const std::shared_ptr<Device>& device);
 
