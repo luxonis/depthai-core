@@ -668,7 +668,12 @@ TEST_CASE("Camera discrete FPS uses the first value for sensor and output", "[Ca
     if(pairs.empty()) {
         SKIP("Requires a stereo camera");
     }
-    const auto rates = GENERATE(std::vector<float>{8.f, 30.f}, std::vector<float>{30.f, 8.f});
+    const auto rates = GENERATE(std::vector<float>{8.f, 30.f},
+                                std::vector<float>{30.f, 8.f},
+                                std::vector<float>{8.f, 15.f, 30.f},
+                                std::vector<float>{15.f, 30.f, 8.f},
+                                std::vector<float>{30.f, 8.f, 15.f});
+    CAPTURE(rates);
     auto camera = pipeline.create<dai::node::Camera>()->build(pairs.front().left);
     dai::ImgFrameCapability capability;
     capability.size.fixed({640, 400});
