@@ -30,7 +30,15 @@ on:
         options:
           - tcpip
           - usb
-        description: "Connect to the device over PoE (tcpip) or USB"
+        description: "Connect to the device over PoE (tcpip) or USB. Standalone mode needs tcpip (the device's loopback)"
+      mode:
+        required: false
+        type: choice
+        default: "peripheral"
+        options:
+          - peripheral
+          - standalone
+        description: "peripheral: the test runs on the testbed host. standalone: the test runs on the device as an OAK app"
       timeout:
         required: false
         type: string
@@ -39,6 +47,10 @@ on:
         required: false
         type: string
         description: "Workflow run containing the Python wheel artifact"
+      name_suffix:
+        required: false
+        type: string
+        description: "Appended to the HIL stability name (e.g. extended gives depthai-stability-standalone-extended), so the run does not clash with a run of the same name"
 
 permissions:
   actions: read
@@ -64,7 +76,8 @@ jobs:
       if: github.event.inputs.wheel_run_id != ''
       uses: actions/download-artifact@v8
       with:
-        name: audited-wheels-combined-linux-x86_64
+        # A standalone run uses the device's arm64 CPU, a peripheral run the x86_64 testbed host
+        name: audited-wheels-combined-linux-${{ github.event.inputs.mode == 'standalone' && 'arm64' || 'x86_64' }}
         path: stability-wheels
         github-token: ${{ github.token }}
         run-id: ${{ github.event.inputs.wheel_run_id }}
@@ -73,11 +86,29 @@ jobs:
       env:
         INPUT_DEPTHAI_VERSION: ${{ github.event.inputs.depthai }}
         INPUT_PROTOCOL: ${{ github.event.inputs.protocol }}
+        INPUT_MODE: ${{ github.event.inputs.mode || 'peripheral' }}
         INPUT_TIMEOUT: ${{ github.event.inputs.timeout }}
+        INPUT_NAME_SUFFIX: ${{ github.event.inputs.name_suffix }}
       run: |
           if [[ -n "$INPUT_TIMEOUT" ]] && ! python3 -c 'import math, sys; value = float(sys.argv[1]); raise SystemExit(0 if math.isfinite(value) and value > 0 else 1)' "$INPUT_TIMEOUT" 2>/dev/null; then
             echo "::error::timeout must be a positive finite number"
             exit 1
+          fi
+          if [[ "$INPUT_MODE" == standalone && "$INPUT_PROTOCOL" != tcpip ]]; then
+            echo "::error::standalone mode needs the tcpip protocol: the test reaches its device over the loopback"
+            exit 1
+          fi
+          # The name is also the tmux session of the run on the testbed host
+          if [[ -n "$INPUT_NAME_SUFFIX" && ! "$INPUT_NAME_SUFFIX" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::name_suffix may only contain letters, digits, - and _"
+            exit 1
+          fi
+
+          # The peripheral runs keep their stability names, so their history continues
+          if [[ "$INPUT_MODE" == standalone ]]; then
+            STABILITY_NAME="depthai-stability-standalone${INPUT_NAME_SUFFIX:+-$INPUT_NAME_SUFFIX}"
+          else
+            STABILITY_NAME="depthai-stability-$INPUT_PROTOCOL${INPUT_NAME_SUFFIX:+-$INPUT_NAME_SUFFIX}"
           fi
 
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
@@ -87,7 +118,7 @@ jobs:
           if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
             RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
           else
-            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-depthai-stability-$INPUT_PROTOCOL"
+            export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-$STABILITY_NAME"
             RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
           fi
           if [[ -n  "${{ github.event.inputs.luxonis_os }}" ]]; then
@@ -95,5 +126,5 @@ jobs:
           fi
 
           # HIL escapes quotes, so use a nonempty value for an unlimited timeout.
-          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels
-          exec hil $HOLD_RESERVATION --models "oak4_pro or oak4_d" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS --wait --sync-workspace --stability-test --stability-name "depthai-stability-$INPUT_PROTOCOL" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"
+          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels "$INPUT_MODE"
+          exec hil $HOLD_RESERVATION --models "oak4_pro or oak4_d" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS --wait --sync-workspace --stability-test --stability-name "$STABILITY_NAME" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"
