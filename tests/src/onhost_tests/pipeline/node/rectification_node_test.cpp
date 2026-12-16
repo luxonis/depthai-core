@@ -418,6 +418,62 @@ TEST_CASE("Rectification remaps RAW16 input without truncating it to RAW8", "[Re
     pipeline.stop();
 }
 
+TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedOutput", "[Rectification]") {
+    // With only syncedOutput linked, or with all three outputs linked
+    const auto linkSingleOutputs = GENERATE(false, true);
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    std::shared_ptr<dai::MessageQueue> outputLeft, outputRight;
+    if(linkSingleOutputs) {
+        outputLeft = rectify->output1.createOutputQueue();
+        outputRight = rectify->output2.createOutputQueue();
+    }
+    cv::Mat pixels(48, 64, CV_8UC1);
+    for(int y = 0; y < pixels.rows; ++y)
+        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>(x * 2 + y * 2);
+    const std::vector<float> distortion = {-0.1f, 0, 0, 0, 0};
+    pipeline.start();
+    for(int side = 0; side < 2; ++side) {
+        dai::ImgTransformation transformation(64, 48, {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}});
+        transformation.setDistortionCoefficients(distortion);
+        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+        frame->setTransformation(transformation);
+        frame->setSequenceNum(7);
+        (side == 0 ? left : right)->send(frame);
+    }
+    const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
+    cv::Mat mapX, mapY, expected;
+    cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
+    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+
+    bool timedOut = false;
+    auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(group);
+    REQUIRE(group->getSequenceNum() == 7);
+    for(const auto* name : {"output1", "output2"}) {
+        auto frame = group->get<dai::ImgFrame>(name);
+        REQUIRE(frame);
+        REQUIRE(cv::norm(frame->getFrame(), expected, cv::NORM_INF) == 0);
+    }
+    if(linkSingleOutputs) {
+        // The single outputs send the very frames that are in the group
+        auto single1 = outputLeft->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        auto single2 = outputRight->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(single1 == group->get<dai::ImgFrame>("output1"));
+        REQUIRE(single2 == group->get<dai::ImgFrame>("output2"));
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("Rectification forwards already rectified frames and resumes remapping when geometry changes", "[Rectification]") {
     const auto change = GENERATE(1, 2, 3);
     const auto resize = GENERATE(false, true);
