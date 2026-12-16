@@ -102,6 +102,11 @@ jobs:
             rvc2/tcpip) MODELS="oak_d_pro_poe or oak_d_poe or oak_d_s2_poe"; STABILITY_NAME="depthai-stability-rvc2-tcpip$SUFFIX" ;;
             *) echo "::error::unsupported platform/protocol: $INPUT_PLATFORM/$INPUT_PROTOCOL"; exit 1 ;;
           esac
+          # A USB run needs a USB 3 link: the sanity check skips a testbed with a USB 2.0 link. It is destructive, so it needs -d.
+          SANITY_OPTION=""
+          if [[ "$INPUT_PROTOCOL" == usb ]]; then
+            SANITY_OPTION="--sanity usb-link-speed -d"
+          fi
 
           source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
           if [[ -n "${{ github.event.inputs.testbed }}" ]]; then
@@ -123,4 +128,4 @@ jobs:
 
           # HIL escapes quotes, so use a nonempty value for an unlimited timeout.
           printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels "$INPUT_PLATFORM"
-          exec hil $HOLD_RESERVATION --models "$MODELS" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS --wait --sync-workspace --stability-test --stability-name "$STABILITY_NAME" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"
+          exec hil $HOLD_RESERVATION --models "$MODELS" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS $SANITY_OPTION --wait --sync-workspace --stability-test --stability-name "$STABILITY_NAME" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"

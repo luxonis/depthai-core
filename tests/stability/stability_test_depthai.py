@@ -65,6 +65,14 @@ class StabilityFailure(RuntimeError):
     pass
 
 
+def device_lost_failure(context: str, errors: List[str]) -> StabilityFailure:
+    # scripts/hil/run_hil_stability.sh disables the reconnection (DEPTHAI_RECONNECT_TIMEOUT=0), so a lost device ends the run
+    return StabilityFailure(
+        f"The device connection was lost {context}. A firmware crash logs 'FW crashed' and the path of its crash dump above. "
+        f"Device errors: {errors}"
+    )
+
+
 def calculate_latency_jitter(latencies: List[float]) -> float:
     """
     Returns jitter in seconds, defined as stddev of per-message latency.
@@ -534,12 +542,19 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         while deadline is None or time.monotonic() < deadline:
             logMetrics = time.monotonic() - lastLogTime >= LOG_INTERVAL_SECONDS
             for name, queue in benchmarkReportQueues.items():
-                report = queue.get(timeout=REPORT_TIMEOUT)
+                try:
+                    report = queue.get(timeout=REPORT_TIMEOUT)
+                except dai.MessageQueue.QueueException:
+                    # The pipeline closes its queues when its device is gone
+                    raise device_lost_failure(f"while waiting for the {name} benchmark report (the pipeline stopped)", logs.take()) from None
                 if report is None:
                     consecutiveTimeouts[name] += 1
                     silentStreams.append(name)
                     silentSeconds = time.monotonic() - lastReportTime[name]
                     print(f"Timeout reached for {name} benchmark report ({consecutiveTimeouts[name]} in a row, silent for {silentSeconds:.0f} s). Current time: {now_string()}", flush=True)
+                    # The device can be gone before the pipeline stops: depthai first waits for the crash dump
+                    if device.isClosed():
+                        raise device_lost_failure(f"while waiting for the {name} benchmark report", logs.take())
                     print(f"{memory.sample()[1]}. Current time: {now_string()}", flush=True)  # Is the device idle or busy while a stream is silent?
                     if consecutiveTimeouts[name] >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
                         raise StabilityFailure(f"No {name} benchmark report for {silentSeconds:.0f} s. Device errors: {logs.take()}")
