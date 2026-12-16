@@ -69,11 +69,10 @@ EncodedFrame::FrameType EncodedFrame::getFrameType() {
                 frameType = utility::SliceType::I;
                 break;
             case EncodedFrame::Profile::AVC:
-                // TODO(Morato) - change this to zero copy
-                types = utility::getTypesH264(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
+                types = utility::getTypesH264(data->getData(), true);
                 break;
             case EncodedFrame::Profile::HEVC:
-                types = utility::getTypesH265(std::vector<uint8_t>(data->getData().begin(), data->getData().end()), true);
+                types = utility::getTypesH265(data->getData(), true);
                 break;
         }
         if(!types.empty()) frameType = types[0];
