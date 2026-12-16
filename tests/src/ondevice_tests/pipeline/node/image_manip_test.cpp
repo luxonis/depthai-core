@@ -203,6 +203,9 @@ TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[i
         configQueue->send(config);
         inputQueue->send(input);
         const auto output = nextFrame(*outputQueue);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::NV12);
+        REQUIRE(output->getWidth() == size.width);
+        REQUIRE(output->getHeight() == size.height);
         const auto outputPlanes = fractionalCropPlanes(*output);
         for(size_t plane = 0; plane < outputPlanes.size(); ++plane) {
             CAPTURE(plane);
