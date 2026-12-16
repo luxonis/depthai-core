@@ -1,6 +1,7 @@
 #include "depthai/pipeline/node/Sync.hpp"
 
 #include <chrono>
+#include <string>
 #include <thread>
 #include <unordered_set>
 
@@ -279,15 +280,19 @@ void Sync::run() {
     auto applyConfigs = [&]() {
         for(const auto& config : inputConfig.tryGetAll<SyncConfig>()) {
             if(config == nullptr) continue;
-            if(config->syncThresholdNs <= 0 || config->syncAttempts < -1) {  // A threshold of 0 never matches: "in sync" is a difference below it
+            const auto& threshold = config->syncThresholdNs;
+            const auto& attempts = config->syncAttempts;
+            const bool thresholdValid = !threshold.has_value() || *threshold > 0;  // 0 never matches: "in sync" is a difference below it
+            const bool attemptsValid = !attempts.has_value() || *attempts >= -1;
+            if(!thresholdValid || !attemptsValid) {
                 logger->warn(
-                    "Ignoring SyncConfig with sync threshold {} ns and sync attempts {}: the threshold must be positive and the attempts must be -1 or more",
-                    config->syncThresholdNs,
-                    config->syncAttempts);
+                    "Ignoring SyncConfig with sync threshold {} and sync attempts {}: the threshold must be positive and the attempts must be -1 or more",
+                    threshold.has_value() ? std::to_string(*threshold) + " ns" : std::string("not set"),
+                    attempts.has_value() ? std::to_string(*attempts) : std::string("not set"));
                 continue;
             }
-            syncThresholdNs = config->syncThresholdNs;
-            syncAttempts = config->syncAttempts;
+            if(threshold.has_value()) syncThresholdNs = *threshold;  // A field that is not set keeps the value in use
+            if(attempts.has_value()) syncAttempts = *attempts;
             logger->debug("Applied SyncConfig: sync threshold {} ns, sync attempts {}", syncThresholdNs, syncAttempts);
         }
     };

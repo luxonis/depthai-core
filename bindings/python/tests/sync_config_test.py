@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 import depthai as dai
+import pytest
 
 
 def make_buffer(sequence_num, timestamp):
@@ -14,8 +15,11 @@ def make_buffer(sequence_num, timestamp):
 
 def test_sync_config_fields():
     config = dai.SyncConfig()
-    assert config.getSyncThreshold() == timedelta(milliseconds=10)
-    assert config.getSyncAttempts() == -1
+    # A field that is not set keeps the value that the node uses
+    assert config.getSyncThreshold() is None
+    assert config.getSyncAttempts() is None
+    assert config.syncThresholdNs is None
+    assert config.syncAttempts is None
 
     config.setSyncThreshold(timedelta(microseconds=2500))
     config.setSyncAttempts(3)
@@ -25,6 +29,8 @@ def test_sync_config_fields():
 
     config.syncThresholdNs = 7_000_000
     assert config.getSyncThreshold() == timedelta(milliseconds=7)
+    config.syncAttempts = None
+    assert config.getSyncAttempts() is None
     assert isinstance(config, dai.Buffer)
     assert dai.DatatypeEnum.SyncConfig != dai.DatatypeEnum.Buffer
 
@@ -36,6 +42,16 @@ def test_sync_node_setters():
         sync.setSyncAttempts(syncAttempts=2)  # The keyword is the name of the C++ parameter
         assert sync.getSyncThreshold() == timedelta(milliseconds=3)
         assert sync.getSyncAttempts() == 2
+        sync.setSyncAttempts(4)
+        assert sync.getSyncAttempts() == 4
+
+
+def test_sync_node_deprecated_sync_attempts_keyword():
+    with dai.Pipeline(False) as pipeline:
+        sync = pipeline.create(dai.node.Sync)
+        with pytest.warns(FutureWarning, match="maxDataSize"):
+            sync.setSyncAttempts(maxDataSize=3)  # The keyword of older releases
+        assert sync.getSyncAttempts() == 3
 
 
 def test_sync_applies_config_on_host():

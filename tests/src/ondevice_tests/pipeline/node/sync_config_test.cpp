@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -52,10 +53,11 @@ class SyncHarness {
         return nullptr;
     }
 
-    void sendConfig(std::chrono::nanoseconds threshold, int32_t attempts) {
+    // std::nullopt leaves the field of the config unset
+    void sendConfig(std::optional<std::chrono::nanoseconds> threshold, std::optional<int32_t> attempts) {
         auto msg = std::make_shared<dai::SyncConfig>();
-        msg->setSyncThreshold(threshold);
-        msg->setSyncAttempts(attempts);
+        if(threshold.has_value()) msg->setSyncThreshold(*threshold);
+        if(attempts.has_value()) msg->setSyncAttempts(*attempts);
         config->send(msg);
     }
 
@@ -105,9 +107,12 @@ bool isOnePair(dai::MessageGroup& group) {
 }  // namespace
 
 TEST_CASE("SyncConfig serialization roundtrip", "[sync-config]") {
+    // A field that is not set must stay unset: the node keeps its value then
+    const bool setAttempts = GENERATE(true, false);
+    CAPTURE(setAttempts);
     auto config = std::make_shared<dai::SyncConfig>();
     config->setSyncThreshold(std::chrono::microseconds(12345));
-    config->setSyncAttempts(7);
+    if(setAttempts) config->setSyncAttempts(7);
     config->setSequenceNum(42);
     config->setTimestamp(std::chrono::steady_clock::now());
     std::shared_ptr<dai::SyncConfig> result;
@@ -127,17 +132,19 @@ TEST_CASE("SyncConfig serialization roundtrip", "[sync-config]") {
     REQUIRE(result != nullptr);
     REQUIRE(result->getSyncThreshold() == std::chrono::microseconds(12345));
     REQUIRE(result->syncThresholdNs == 12345000);
-    REQUIRE(result->getSyncAttempts() == 7);
+    if(setAttempts) {
+        REQUIRE(result->getSyncAttempts() == 7);
+    } else {
+        REQUIRE_FALSE(result->getSyncAttempts().has_value());
+    }
     REQUIRE(result->getSequenceNum() == 42);
     REQUIRE(result->getTimestamp() == config->getTimestamp());
 }
 
-TEST_CASE("SyncConfig defaults match the Sync node defaults", "[sync-config]") {
-    dai::Pipeline pipeline(false);
-    auto sync = pipeline.create<dai::node::Sync>();
+TEST_CASE("A default SyncConfig sets no field", "[sync-config]") {
     dai::SyncConfig config;
-    REQUIRE(config.getSyncThreshold() == sync->getSyncThreshold());
-    REQUIRE(config.getSyncAttempts() == sync->getSyncAttempts());
+    REQUIRE_FALSE(config.getSyncThreshold().has_value());
+    REQUIRE_FALSE(config.getSyncAttempts().has_value());
     REQUIRE(config.getDatatype() == dai::DatatypeEnum::SyncConfig);
     REQUIRE(dai::isDatatypeSubclassOf(dai::DatatypeEnum::Buffer, dai::DatatypeEnum::SyncConfig));
 }
@@ -210,6 +217,36 @@ TEST_CASE("Sync applies SyncConfig while the pipeline runs", "[sync-config]") {
     group = harness.sendPairsUntilGroup(100ms, 10);
     REQUIRE(group != nullptr);
     REQUIRE(groupSpread(*group) == 100ms);
+}
+
+TEST_CASE("Sync keeps the value of a field that a SyncConfig does not set", "[sync-config]") {
+    dai::Pipeline pipeline(TEST_ON_DEVICE);
+    SyncHarness harness(pipeline);
+    harness.sync->setSyncThreshold(1ms);
+    harness.sync->setSyncAttempts(0);
+    pipeline.start();
+
+    // Only the threshold: the attempts stay 0, so 100 ms pairs, above the 60 ms threshold, still come out at once.
+    // Attempts reset to -1 would hold them back.
+    harness.sendConfig(60ms, std::nullopt);
+    harness.settle();
+    auto group = harness.sendPairsUntilGroup(100ms, 3);
+    REQUIRE(group != nullptr);
+    REQUIRE(groupSpread(*group) == 100ms);
+    harness.settle();
+
+    // Only the attempts: the 60 ms threshold stays. 100 ms pairs never synchronize, and 50 ms pairs do, which neither the
+    // 1 ms of the start nor the 10 ms default allows
+    harness.sendConfig(std::nullopt, -1);
+    harness.settle();
+    for(int i = 0; i < 3; ++i) harness.sendPair(100ms);
+    bool timedOut = false;
+    group = harness.out->get<dai::MessageGroup>(500ms, timedOut);
+    REQUIRE(timedOut);
+    group = harness.sendPairsUntilGroup(50ms, 10);
+    REQUIRE(group != nullptr);
+    REQUIRE(groupSpread(*group) == 50ms);
+    REQUIRE(isOnePair(*group));
 }
 
 TEST_CASE("Sync replaces at most syncAttempts messages", "[sync-config]") {

@@ -11,6 +11,9 @@ import depthai as dai
 
 THRESHOLDS = [timedelta(milliseconds=10), timedelta(milliseconds=1), timedelta(milliseconds=33)]
 SWITCH_PERIOD_S = 3.0
+# The groups that come out right after a config is sent can still be synchronized with the previous threshold:
+# they were already in the queues, or the config had not reached the node yet. The statistics skip them.
+SETTLE_TIME_S = 0.5
 
 
 def toMs(value: timedelta) -> float:
@@ -31,29 +34,28 @@ with dai.Pipeline() as pipeline:
     pipeline.start()
 
     thresholdIndex = 0
-    periodStart = time.monotonic()
+    periodStart = time.monotonic()  # When the current threshold was set
     groups = 0
     largestSpread = timedelta(0)
     while pipeline.isRunning():
         # A timeout, so that the example also switches the threshold when no group comes out
         messageGroup = outQueue.get(timeout=timedelta(milliseconds=100))
-        if messageGroup is not None:
+        now = time.monotonic()
+        if messageGroup is not None and now - periodStart >= SETTLE_TIME_S:
             spread = abs(messageGroup["left"].getTimestamp() - messageGroup["right"].getTimestamp())
             largestSpread = max(largestSpread, spread)
             groups += 1
 
-        now = time.monotonic()
         if now - periodStart < SWITCH_PERIOD_S:
             continue
         print(
-            f"Threshold {toMs(THRESHOLDS[thresholdIndex]):.0f} ms: {groups / (now - periodStart):.1f} groups/s, "
+            f"Threshold {toMs(THRESHOLDS[thresholdIndex]):.0f} ms: {groups / (now - periodStart - SETTLE_TIME_S):.1f} groups/s, "
             f"largest spread in a group {toMs(largestSpread):.3f} ms"
         )
 
         thresholdIndex = (thresholdIndex + 1) % len(THRESHOLDS)
         config = dai.SyncConfig()
-        config.setSyncThreshold(THRESHOLDS[thresholdIndex])
-        config.setSyncAttempts(sync.getSyncAttempts())  # The node applies every field of the config
+        config.setSyncThreshold(THRESHOLDS[thresholdIndex])  # The sync attempts are not set: the node keeps its value
         configQueue.send(config)
 
         periodStart = now

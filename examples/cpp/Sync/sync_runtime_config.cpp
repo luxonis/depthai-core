@@ -31,6 +31,9 @@ int main() {
 
     const std::array<nanoseconds, 3> thresholds{milliseconds(10), milliseconds(1), milliseconds(33)};
     const auto switchPeriod = seconds(3);
+    // The groups that come out right after a config is sent can still be synchronized with the previous threshold:
+    // they were already in the queues, or the config had not reached the node yet. The statistics skip them.
+    const auto settleTime = milliseconds(500);
 
     dai::Pipeline pipeline;
     auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
@@ -46,14 +49,15 @@ int main() {
     pipeline.start();
 
     size_t thresholdIndex = 0;
-    auto periodStart = steady_clock::now();
+    auto periodStart = steady_clock::now();  // When the current threshold was set
     int groups = 0;
     nanoseconds largestSpread{0};
     while(pipeline.isRunning() && !quitEvent) {
         // A timeout, so that the example also switches the threshold when no group comes out
         bool timedOut = false;
         auto messageGroup = outQueue->get<dai::MessageGroup>(milliseconds(100), timedOut);
-        if(messageGroup != nullptr) {
+        const auto now = steady_clock::now();
+        if(messageGroup != nullptr && now - periodStart >= settleTime) {
             auto leftFrame = messageGroup->get<dai::ImgFrame>("left");
             auto rightFrame = messageGroup->get<dai::ImgFrame>("right");
             const auto spread = duration_cast<nanoseconds>(leftFrame->getTimestamp() - rightFrame->getTimestamp());
@@ -61,16 +65,14 @@ int main() {
             ++groups;
         }
 
-        const auto now = steady_clock::now();
         if(now - periodStart < switchPeriod) continue;
-        const double elapsedS = duration<double>(now - periodStart).count();
+        const double elapsedS = duration<double>(now - periodStart - settleTime).count();
         std::cout << std::fixed << std::setprecision(0) << "Threshold " << toMs(thresholds[thresholdIndex]) << " ms: " << std::setprecision(1)
                   << groups / elapsedS << " groups/s, largest spread in a group " << std::setprecision(3) << toMs(largestSpread) << " ms" << std::endl;
 
         thresholdIndex = (thresholdIndex + 1) % thresholds.size();
         auto config = std::make_shared<dai::SyncConfig>();
-        config->setSyncThreshold(thresholds[thresholdIndex]);
-        config->setSyncAttempts(sync->getSyncAttempts());  // The node applies every field of the config
+        config->setSyncThreshold(thresholds[thresholdIndex]);  // The sync attempts are not set: the node keeps its value
         configQueue->send(config);
 
         periodStart = now;
