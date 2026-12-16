@@ -34,7 +34,6 @@ jobs:
       rvc2_protocol: "usb"
       luxonis_os_versions_to_test: "['1.44.0']"
     secrets:
-      CONTAINER_REGISTRY: ${{ secrets.CONTAINER_REGISTRY }}
       HIL_PAT_TOKEN: ${{ secrets.HIL_PAT_TOKEN }}
       CI_TELEMETRY_URL: ${{ secrets.CI_TELEMETRY_URL }}
       CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}

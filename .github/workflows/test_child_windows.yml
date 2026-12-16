@@ -10,8 +10,6 @@ on:
         type: string
         default: "[]"
     secrets:
-      CONTAINER_REGISTRY:
-        required: true
       HIL_PAT_TOKEN:
         required: true
       CI_TELEMETRY_URL:
