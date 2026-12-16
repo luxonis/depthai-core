@@ -1562,10 +1562,17 @@ TEST_CASE("Depth: AUTO skips NAS when a camera runs faster than the explicit FPS
     for(const auto socket : {pair.left, pair.right}) {
         pipeline.create<node::Camera>()->build(socket, std::nullopt, 60.f);
     }
-    auto depth = pipeline.create<node::Depth>()->build(50.f);  // NAS is the first match at 1280x800, but needs cameras at 50 FPS or less
-    REQUIRE_NOTHROW((void)depth->depth());
-    REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::NEURAL);
-    REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
+    auto depth = pipeline.create<node::Depth>();
+    SECTION("NEURAL serves the FPS at another size") {
+        depth->build(50.f);  // NAS is the first match at 1280x800, but needs cameras at 50 FPS or less
+        REQUIRE_NOTHROW((void)depth->depth());
+        REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::NEURAL);
+        REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
+    }
+    SECTION("the error names the camera FPS when nothing serves the size") {
+        depth->build(node::Depth::Algorithm::AUTO, 40.f, std::make_pair(1280u, 800u));
+        REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("requested 40 FPS") && Catch::Matchers::ContainsSubstring("one runs at 60 FPS"));
+    }
 }
 
 TEST_CASE("Depth: explicit stereo FPS selects a preset that can serve the exact request", "[Depth][ExplicitFps]") {

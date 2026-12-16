@@ -285,7 +285,8 @@ class Depth : public DeviceNodeGroup {
                                    std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool fpsPinned = false,
-                                   bool allowAnyNeuralSize = false);
+                                   bool allowAnyNeuralSize = false,
+                                   float cameraFps = 0.f);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 

@@ -699,7 +699,8 @@ Depth::Selection Depth::selectBackend(Platform platform,
                                       std::vector<Algorithm> supportedAlgorithms,
                                       const std::vector<DeviceModelZoo>& modelFilter,
                                       bool fpsPinned,
-                                      bool allowAnyNeuralSize) {
+                                      bool allowAnyNeuralSize,
+                                      float cameraFps) {
     if(supportsAlgorithm(supportedAlgorithms, Algorithm::TOF) && (platform != Platform::RVC4 || !supportsAlgorithm(supportedAlgorithms, Algorithm::STEREO))) {
         return {Algorithm::TOF, std::monostate{}};
     }
@@ -708,7 +709,8 @@ Depth::Selection Depth::selectBackend(Platform platform,
     }
 
     targetFps = targetFpsWithDefault(targetFps);
-    if(targetFps > DEFAULT_NAS_MAX_FPS) {  // NAS would reject this FPS in buildInternal; the margin must not pick it
+    const bool cameraTooFastForNas = fpsPinned && cameraFps > targetFps;
+    if(targetFps > DEFAULT_NAS_MAX_FPS || cameraTooFastForNas) {  // buildInternal rejects NAS in both cases
         supportedAlgorithms.erase(std::remove(supportedAlgorithms.begin(), supportedAlgorithms.end(), Algorithm::NEURAL_ASSISTED_STEREO),
                                   supportedAlgorithms.end());
     }
@@ -729,10 +731,11 @@ Depth::Selection Depth::selectBackend(Platform platform,
     }
 
     DAI_CHECK_V(!fpsPinned,
-                "Depth: no available algorithm can serve the requested {} FPS at processing size {}x{}.",
+                "Depth: no available algorithm can serve the requested {} FPS at processing size {}x{}.{}",
                 targetFps,
                 resolution.has_value() ? resolution->first : 0,
-                resolution.has_value() ? resolution->second : 0);
+                resolution.has_value() ? resolution->second : 0,
+                cameraTooFastForNas ? fmt::format(" NAS needs cameras at no more than that FPS, but one runs at {} FPS.", cameraFps) : "");
 
     if(resolution.has_value()) {
         if(const auto best = pickHighestFpsForResolution(*resolution, supportedAlgorithms, modelFilter)) {
@@ -801,11 +804,9 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
     if(!configOverride_ && (algorithmOverride_ == Algorithm::AUTO || (algorithmOverride_ == Algorithm::NEURAL && fpsPinned))) {
         const bool isAuto = algorithmOverride_ == Algorithm::AUTO;
         const bool allowAnyNeuralSize = fpsPinned && (!isAuto || !sizeOverride_);  // a NeuralDepth tensor does not depend on the camera size
-        auto candidates = isAuto ? supported : std::vector{Algorithm::NEURAL};
-        if(fpsPinned && std::max(pinnedCameraFps(left), pinnedCameraFps(right)) > targetFps) {  // buildInternal rejects NAS when the cameras outrun it
-            candidates.erase(std::remove(candidates.begin(), candidates.end(), Algorithm::NEURAL_ASSISTED_STEREO), candidates.end());
-        }
-        resolved_ = selectBackend(platform, resolution, targetFps, candidates, supportedModels, fpsPinned, allowAnyNeuralSize);
+        const float cameraFps = isAuto ? std::max(pinnedCameraFps(left), pinnedCameraFps(right)) : 0.f;
+        resolved_ = selectBackend(
+            platform, resolution, targetFps, isAuto ? supported : std::vector{Algorithm::NEURAL}, supportedModels, fpsPinned, allowAnyNeuralSize, cameraFps);
     } else if(!configOverride_) {
         resolved_ = {algorithmOverride_, std::monostate{}};
         const float marginFps = targetFps * SELECTION_FPS_SAFETY_MARGIN;
