@@ -378,7 +378,7 @@ class DeviceBase::Impl {
     Impl() = default;
 
     std::shared_ptr<spdlog::sinks::stdout_color_sink_mt> stdoutColorSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-    DeviceLogger logger{"host", stdoutColorSink};
+    DeviceLogger logger{"host", {Logging::getInstance().callbackSink, stdoutColorSink}};
 
     std::thread startupNotificationsThread;
 
@@ -981,6 +981,7 @@ bool DeviceBase::hasCrashed() const {
 
 DeviceBase::~DeviceBase() {
     DeviceBase::close();
+    if(monitorThread.joinable() && monitorThread.get_id() != std::this_thread::get_id()) monitorThread.join();
 }
 
 void DeviceBase::init(UsbSpeed maxUsbSpeed, const std::filesystem::path& pathToMvcmd) {
@@ -1154,9 +1155,9 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     } else if(deviceInfo.state == X_LINK_GATE || deviceInfo.state == X_LINK_GATE_BOOTED || deviceInfo.state == X_LINK_GATE_SETUP) {
         gate = std::make_unique<DeviceGate>(deviceInfo);
 
-        if(spdlog::get_level() <= spdlog::level::debug) {
+        if(logger::get_level() <= spdlog::level::debug) {
             auto info = gate->getAllVersion();
-            spdlog::debug("OS version: {}, Gate version: {}", info.os, info.gate);
+            logger::debug("OS version: {}, Gate version: {}", info.os, info.gate);
         }
 
         // Create and start session
@@ -1164,7 +1165,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         std::string createError;
         if(!gate->createSession()) {
             createError = gate->getLastError();
-            spdlog::error("Could not create the session on gate!");
+            logger::error("Could not create the session on gate!");
         }
 
         if(!gate->startSession()) {
@@ -1502,6 +1503,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             std::chrono::milliseconds reconnectTimeout(reconnectionTimeoutMs);
 
             pimpl->logger.warn("Closed connection\n");
+            const XLinkProtocol_t lostProtocol = getDeviceInfo().protocol;
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
             const XLinkPlatform_t lostPlatform = getDeviceInfo().platform;   // Same for the platform: DeviceInfo("<ip>") has X_LINK_ANY_PLATFORM
             auto restoreDeviceInfo = [this, &prev, &lostDeviceId, lostPlatform]() {
@@ -1593,6 +1595,13 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             if(!reconnected) {
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECT_FAILED);
                 pimpl->logger.warn("Reconnection unsuccessful, closing the device\n");
+                if(!gate && !isClosing && !crashDumpHandled.load()) {
+                    {
+                        std::lock_guard<std::mutex> lock(deviceInfoMtx);
+                        deviceInfo.protocol = lostProtocol;
+                    }
+                    waitForRebootAndCollectCrashDump();
+                }
                 break;
             }
             if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTED);
@@ -1690,7 +1699,8 @@ std::unordered_map<CameraBoardSocket, std::string> DeviceBase::getCameraSensorNa
 
 std::string DeviceBase::getConnectedIMU() {
     isClosed();
-    return pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    auto imu = pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    return imu == "NONE" ? std::string{} : imu;  // RVC4 firmware reports a missing IMU as "NONE"
 }
 
 void DeviceBase::crashDevice() {
@@ -1883,6 +1893,41 @@ int DeviceBase::getEthernetLinkDuplex() {
 
 int64_t DeviceBase::getEmmcMemorySize() {
     return pimpl->rpcCallChecked<int64_t>("getEmmcMemorySize");
+}
+
+uint64_t DeviceBase::getFlashMemorySize() {
+    return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
+}
+
+constexpr size_t FLASH_SECTOR_SIZE = 64 * 1024;
+
+std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
+    std::vector<uint8_t> data;
+    while(data.size() < size) {
+        const auto count = static_cast<uint32_t>(std::min(FLASH_SECTOR_SIZE, size - data.size()));
+        const auto chunk = pimpl->rpcCallChecked<std::vector<uint8_t>>("flashRead", count, static_cast<uint32_t>(offset + data.size()));
+        data.insert(data.end(), chunk.begin(), chunk.end());
+    }
+    return data;
+}
+
+void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
+    if(uint64_t{offset} + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
+    for(size_t written = 0; written < data.size();) {
+        const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
+        pimpl->rpcCallCheckedVoid(
+            "flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        written += count;
+    }
+}
+
+void DeviceBase::flashBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashBootHeader");
+}
+
+void DeviceBase::flashUsbRecoveryBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashUsbRecoveryBootHeader");
 }
 
 void DeviceBase::setSippBufferSize(int sizeBytes) {

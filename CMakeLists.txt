@@ -294,6 +294,7 @@ set(DEPTHAI_DEVICE_MANAGER_SOURCES
     src/utility/Initialization.cpp
     src/utility/XLinkGlobalProfilingLogger.cpp
     src/utility/Logging.cpp
+    src/utility/LogCallback.cpp
     src/utility/Environment.cpp
     src/utility/Platform.cpp
     src/utility/ArchiveUtil.cpp
@@ -369,6 +370,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/node/IMU.cpp
     src/pipeline/node/EdgeDetector.cpp
     src/pipeline/node/SPIIn.cpp
+    src/pipeline/node/SPIOut.cpp
     src/pipeline/node/FeatureTracker.cpp
     src/pipeline/node/Align.cpp
     src/pipeline/node/ImageAlign.cpp

@@ -338,3 +338,33 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
     pipeline.stop();
     pipeline.wait();
 }
+
+TEST_CASE("NeuralDepth converts camera frames to gray") {
+    const auto type = GENERATE(dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::BGR888i);
+    const bool rectify = GENERATE(true, false);
+    CAPTURE(type, rectify);
+
+    constexpr auto kModel = dai::DeviceModelZoo::NEURAL_DEPTH_576X360;
+    dai::Pipeline pipeline;
+    if(!isModelSupported(pipeline.getDefaultDevice(), kModel)) SKIP("Requires NeuralDepth support");
+
+    const auto [width, height] = dai::node::NeuralDepth::getInputSize(kModel);
+    const std::pair<uint32_t, uint32_t> size{width, height};
+    auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto neuralDepth = pipeline.create<dai::node::NeuralDepth>();
+    neuralDepth->setRectification(rectify);
+    neuralDepth->build(*left->requestOutput(size, type), *right->requestOutput(size, type), kModel);
+
+    auto rectifiedQ = neuralDepth->rectifiedLeft.createOutputQueue();
+    auto depthQ = neuralDepth->depth.createOutputQueue();
+    pipeline.start();
+
+    bool timedOut = false;
+    const auto rectified = rectifiedQ->get<dai::ImgFrame>(std::chrono::seconds(20), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(rectified->getType() == dai::ImgFrame::Type::GRAY8);
+    const auto depth = depthQ->get<dai::ImgFrame>(std::chrono::seconds(20), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(depth->getWidth() == size.first);
+}
