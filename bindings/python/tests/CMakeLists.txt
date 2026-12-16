@@ -12,6 +12,7 @@ set(PYBIND11_TEST_FILES
     "api_binding_coverage_test.py"
     # TODO: validate api_binding_device_test.py on RVC2/RVC4 in HIL before enabling.
     "queue_gil_test.py"
+    "log_callback_test.py"
     "xlink_exceptions_test.cpp"
     "xlink_protocol_test.py"
     "chrono_operator_lookup_test.cpp"
@@ -37,6 +38,7 @@ set(PYBIND11_TEST_FILES
     "dynamic_calibration_test.py"
     "auto_calibration_config_test.py"
     "host_node_threads_test.py"
+    "fork_safety_test.py"
     "pipeline_create_device_arg_test.py"
     "compiler_warning_bindings_roundtrip_test.py"
     "stitching_test.py"

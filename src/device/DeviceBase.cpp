@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -52,6 +53,7 @@
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
+#include "utility/ImuFailureTelemetry.hpp"
 #include "utility/Initialization.hpp"
 #include "utility/LogCollection.hpp"
 #include "utility/Logging.hpp"
@@ -61,6 +63,7 @@
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
 #include "utility/spdlog-fmt.hpp"
+#include "xlink/XLinkTimeouts.hpp"
 
 namespace {
 
@@ -173,6 +176,11 @@ const unsigned int DEFAULT_CRASHDUMP_TIMEOUT_MS = 9000;
 constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
 const unsigned int DEFAULT_RPC_READ_TIMEOUT = 10000;
 const unsigned int DEFAULT_RPC_WRITE_TIMEOUT = 0;  // 0 means blocking
+
+static bool isHeldByAHost(const deviceDesc_t& desc) {
+    if(desc.protocol == X_LINK_LOCAL_SHDMEM) return false;                   // Always booted: the firmware runs on the device itself
+    return desc.state == X_LINK_BOOTED || desc.state == X_LINK_GATE_BOOTED;  // Another process has it, or its host just died and it has not rebooted
+}
 
 static void getFlashingPermissions(bool& factoryPermissions, bool& protectedPermissions) {
     auto permissionEnv = utility::getEnvAs<std::string>("DEPTHAI_ALLOW_FACTORY_FLASHING", "");
@@ -376,16 +384,51 @@ class DeviceBase::Impl {
     Impl() = default;
 
     std::shared_ptr<spdlog::sinks::stdout_color_sink_mt> stdoutColorSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-    DeviceLogger logger{"host", stdoutColorSink};
+    DeviceLogger logger{"host", {Logging::getInstance().callbackSink, stdoutColorSink}};
 
     std::thread startupNotificationsThread;
 
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
+    nlohmann::json activeTelemetryImuNode = nlohmann::json::object();
+    std::set<std::string> sentImuFailures;  // One event per failure type: a failing driver can log in a loop
+
+    void reportImuFailure(const DeviceBase& device, const std::string& nodeIdName, const std::string& message) {
+        if(!utility::Telemetry::isTelemetryEnabled()) {
+            return;
+        }
+        auto imuFailure = utility::imuFailureTelemetry(nodeIdName, message);
+        if(imuFailure.is_null()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(activeTelemetryPipelineIdMtx);
+            if(!sentImuFailures.insert(imuFailure.at("error_type").get<std::string>()).second) {
+                return;
+            }
+            imuFailure.update(activeTelemetryImuNode);
+        }
+        try {
+            utility::Telemetry::getInstance().event(device, "depthai_imu_error", std::move(imuFailure));
+        } catch(const std::exception& ex) {
+            logger.debug("IMU failure telemetry exception caught: {}", ex.what());
+        }
+    }
+
+    std::mutex deviceIdMtx;
+    std::string deviceId;  // Cached: the ID cannot change while connected
+
+    mutable std::mutex osVersionMtx;
+    std::optional<std::string> osVersion;
 
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+
+    std::string getOSVersionString() const {
+        std::lock_guard<std::mutex> lock(osVersionMtx);
+        return osVersion.value_or("");
+    }
 
     void setLogLevel(LogLevel level);
     LogLevel getLogLevel();
@@ -652,7 +695,7 @@ void DeviceBase::startTelemetryLifecycle(bool reconnect) {
             {"protocol_speed", telemetryProtocolSpeed(deviceInfo.protocol, getUsbSpeed())},
             {"standalone", isLoopbackDeviceName(deviceInfo.name) || deviceInfo.protocol == X_LINK_LOCAL_SHDMEM},
         };
-        properties["device_os_version"] = getOSVersion();
+        if(auto osVersion = pimpl->getOSVersionString(); !osVersion.empty()) properties["device_os_version"] = std::move(osVersion);
         dai::utility::Telemetry::getInstance().event(*this, "depthai_device_constructor", std::move(properties));
     } catch(const std::exception& ex) {
         pimpl->logger.debug("Failed to emit device constructor telemetry: {}", ex.what());
@@ -827,10 +870,11 @@ void DeviceBase::closeImpl() {
     using namespace std::chrono;
     isClosing = true;
     auto t1 = steady_clock::now();
-    auto timeout = getCrashdumpTimeout(deviceInfo.protocol);
+    const DeviceInfo info = getDeviceInfo();  // Locked: the monitor thread rewrites deviceInfo until it is joined below
+    auto timeout = getCrashdumpTimeout(info.protocol);
     bool crashDumpCollectionEnabled = isCrashDumpCollectionEnabled();
     bool shouldGetCrashDump = false;
-    bool isRvc2 = deviceInfo.platform == X_LINK_MYRIAD_X;
+    bool isRvc2 = info.platform == X_LINK_MYRIAD_X;
     if(!dumpOnly && isRvc2 && crashDumpCollectionEnabled && !crashDumpHandled.load()) {
         pimpl->logger.debug("Crash dump collection enabled - first try to extract an existing crash dump");
         try {
@@ -853,7 +897,7 @@ void DeviceBase::closeImpl() {
     }
 
     bool waitForGate = true;
-    if(!isRvc2) {
+    if(!isRvc2 && gate) {
         try {
             auto gateState = gate->getState();
             crashed = (gateState == DeviceGate::SessionState::CRASHED || gateState == DeviceGate::SessionState::DESTROYED);
@@ -943,6 +987,7 @@ bool DeviceBase::hasCrashed() const {
 
 DeviceBase::~DeviceBase() {
     DeviceBase::close();
+    if(monitorThread.joinable() && monitorThread.get_id() != std::this_thread::get_id()) monitorThread.join();
 }
 
 void DeviceBase::init(UsbSpeed maxUsbSpeed, const std::filesystem::path& pathToMvcmd) {
@@ -989,25 +1034,42 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     if(deviceInfo.state == X_LINK_ANY_STATE || deviceInfo.protocol == X_LINK_ANY_PROTOCOL) {
         auto timeout = getDefaultSearchTime();
         auto startSearchTime = std::chrono::steady_clock::now();
+        auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
+        const auto bootupTimeout = xlink::getBootupTimeout();
 
-        deviceDesc_t foundDesc;
+        deviceDesc_t foundDesc = {};
         XLinkError_t ret = X_LINK_DEVICE_NOT_FOUND;
+        bool sawHeldDevice = false;
+        bool sawReboot = false;
         do {
+            if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // close() joins the monitor thread that runs this
             ret = XLinkConnection::findFirstSuitableDevice(deviceInfo, foundDesc);
             if(ret == X_LINK_SUCCESS) {
-                pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
-                break;
+                if(!(waitForHeldDevice && isHeldByAHost(foundDesc))) {
+                    pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
+                    break;
+                }
+                if(!sawHeldDevice) {
+                    sawHeldDevice = true;
+                    pimpl->logger.info("Device {} is held by a host, waiting up to {} for it to become available", DeviceInfo(foundDesc).toString(), timeout);
+                }
+            } else if(sawHeldDevice && !sawReboot) {
+                sawReboot = true;  // A held device that stops answering is rebooting: it gets the boot time on top of the search time
+                deadline += bootupTimeout;
+                pimpl->logger.info("Device {} stopped answering, it is rebooting: waiting up to {} more for it", deviceInfo.toString(), bootupTimeout);
             }
-            if(timeout < SEARCH_INTERVAL) {
-                std::this_thread::sleep_for(timeout);
-                break;
-            } else {
-                std::this_thread::sleep_for(SEARCH_INTERVAL);
-            }
-        } while(std::chrono::steady_clock::now() - startSearchTime < timeout);
+            const auto remaining = deadline - std::chrono::steady_clock::now();
+            if(remaining <= std::chrono::steady_clock::duration::zero()) break;
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(SEARCH_INTERVAL, remaining));
+        } while(std::chrono::steady_clock::now() < deadline);
+        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // Set during the last search or sleep
 
         if(ret == X_LINK_SUCCESS) {
+            if(sawHeldDevice && isHeldByAHost(foundDesc)) {
+                pimpl->logger.warn("Device {} is still held by a host after the search time of {}", DeviceInfo(foundDesc).toString(), timeout);
+            }
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo = DeviceInfo(foundDesc);
@@ -1017,6 +1079,14 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo.state = X_LINK_ANY_STATE;
+            }
+            if(sawReboot) {
+                pimpl->logger.warn(
+                    "Device {} was held by a host, then stopped answering and did not come back within the search time of {} plus the boot timeout of "
+                    "{}: retry, or raise DEPTHAI_BOOTUP_TIMEOUT",
+                    deviceInfo.toString(),
+                    timeout,
+                    bootupTimeout);
             }
             pimpl->logger.error("Searched, but no actual device found by given DeviceInfo: {}", deviceInfo.toString());
         }
@@ -1116,9 +1186,9 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     } else if(deviceInfo.state == X_LINK_GATE || deviceInfo.state == X_LINK_GATE_BOOTED || deviceInfo.state == X_LINK_GATE_SETUP) {
         gate = std::make_unique<DeviceGate>(deviceInfo);
 
-        if(spdlog::get_level() <= spdlog::level::debug) {
+        if(logger::get_level() <= spdlog::level::debug) {
             auto info = gate->getAllVersion();
-            spdlog::debug("OS version: {}, Gate version: {}", info.os, info.gate);
+            logger::debug("OS version: {}, Gate version: {}", info.os, info.gate);
         }
 
         // Create and start session
@@ -1126,7 +1196,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         std::string createError;
         if(!gate->createSession()) {
             createError = gate->getLastError();
-            spdlog::error("Could not create the session on gate!");
+            logger::error("Could not create the session on gate!");
         }
 
         if(!gate->startSession()) {
@@ -1141,9 +1211,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     }
 
     {
+        const DeviceInfo connectedDeviceInfo = connection->getDeviceInfo();
         std::lock_guard<std::mutex> lock(deviceInfoMtx);
         deviceInfo.state = expectedBootState;
-        deviceInfo.protocol = connection->getDeviceInfo().protocol;
+        deviceInfo.protocol = connectedDeviceInfo.protocol;
+        deviceInfo.deviceId = connectedDeviceInfo.deviceId;  // Without a search above, only the connection knows the id and the platform
+        if(connectedDeviceInfo.protocol != X_LINK_LOCAL_SHDMEM) deviceInfo.platform = connectedDeviceInfo.platform;  // XLink reports a local device as RVC2
     }
 
     pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
@@ -1273,6 +1346,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
 
                         for(const auto& msg : messages) {
                             pimpl->logger.logMessage(msg);
+                            pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
                         {
@@ -1352,6 +1426,15 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                     pimpl->logger.warn("Could not determine Ethernet link speed: {}", ex.what());
                 }
             }
+            {
+                std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+            }
+            try {
+                getOSVersion();
+            } catch(const std::exception& ex) {
+                pimpl->logger.debug("Could not read device OS version: {}", ex.what());
+            }
             startTelemetryLifecycle(reconnect);
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1363,20 +1446,19 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             try {
                 const auto disableNotificationsEnv = utility::getEnvAs<std::string>("DEPTHAI_DISABLE_STARTUP_NOTIFICATIONS", "");
                 if(disableNotificationsEnv != "1" && disableNotificationsEnv != "true") {
-                    pimpl->startupNotificationsThread = std::thread([this, platform = getPlatform(), protocol = getProtocol()]() {
-                        try {
-                            if(isClosing) return;
-                            const auto osVersion = pimpl->rpcCallChecked<std::string>("getOSVersion");  // Locks closedMtx; close() holds it while joining us
-                            if(isClosing) return;
-                            const auto deviceSKU = getProductName();
-                            if(isClosing) return;
-                            utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
-                        } catch(const std::exception& ex) {
-                            if(!isClosing) {
-                                pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                    pimpl->startupNotificationsThread =
+                        std::thread([this, platform = getPlatform(), protocol = getProtocol(), osVersion = pimpl->getOSVersionString()]() {
+                            try {
+                                if(isClosing) return;
+                                const auto deviceSKU = getProductName();
+                                if(isClosing) return;
+                                utility::printStartupNotifications(build::VERSION, platform, protocol, osVersion, deviceSKU, &isClosing);
+                            } catch(const std::exception& ex) {
+                                if(!isClosing) {
+                                    pimpl->logger.debug("Startup notification print failed: {}", ex.what());
+                                }
                             }
-                        }
-                    });
+                        });
                 }
             } catch(const std::exception& ex) {
                 pimpl->logger.debug("Startup notification print failed: {}", ex.what());
@@ -1452,11 +1534,14 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             std::chrono::milliseconds reconnectTimeout(reconnectionTimeoutMs);
 
             pimpl->logger.warn("Closed connection\n");
+            const XLinkProtocol_t lostProtocol = getDeviceInfo().protocol;
             const std::string lostDeviceId = getDeviceInfo().getDeviceId();  // prev.deviceInfo may have no id (init2 fills it): read the live one first
-            auto restoreDeviceInfo = [this, &prev, &lostDeviceId]() {        // init2 mutates deviceInfo; pin the id so the search cannot pick another device
+            const XLinkPlatform_t lostPlatform = getDeviceInfo().platform;   // Same for the platform: DeviceInfo("<ip>") has X_LINK_ANY_PLATFORM
+            auto restoreDeviceInfo = [this, &prev, &lostDeviceId, lostPlatform]() {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
-                deviceInfo = prev.deviceInfo;
+                deviceInfo = prev.deviceInfo;  // init2 mutates deviceInfo; pin the id so the search cannot pick another device
                 if(deviceInfo.deviceId.empty()) deviceInfo.deviceId = lostDeviceId;
+                if(deviceInfo.platform == X_LINK_ANY_PLATFORM) deviceInfo.platform = lostPlatform;  // closeImpl() tells RVC2 from gate devices by it
             };
             restoreDeviceInfo();
             watchdogRunning = true;
@@ -1506,6 +1591,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
+                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();
@@ -1541,6 +1627,13 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             if(!reconnected) {
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECT_FAILED);
                 pimpl->logger.warn("Reconnection unsuccessful, closing the device\n");
+                if(!gate && !isClosing && !crashDumpHandled.load()) {
+                    {
+                        std::lock_guard<std::mutex> lock(deviceInfoMtx);
+                        deviceInfo.protocol = lostProtocol;
+                    }
+                    waitForRebootAndCollectCrashDump();
+                }
                 break;
             }
             if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTED);
@@ -1562,11 +1655,15 @@ void DeviceBase::notifyPipelineDeviceState(DeviceState state) {
 }
 
 std::string DeviceBase::getMxId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    return getDeviceId();
 }
 
 std::string DeviceBase::getDeviceId() {
-    return pimpl->rpcCallChecked<std::string>("getMxId");
+    std::lock_guard<std::mutex> lock(pimpl->deviceIdMtx);
+    if(pimpl->deviceId.empty()) {
+        pimpl->deviceId = pimpl->rpcCallChecked<std::string>("getMxId");
+    }
+    return pimpl->deviceId;
 }
 
 std::string DeviceBase::getTemporaryTelemetryDeviceId() const {
@@ -1584,9 +1681,10 @@ std::optional<std::string> DeviceBase::getActiveTelemetryPipelineId() const {
     return pimpl->activeTelemetryPipelineId;
 }
 
-void DeviceBase::setActiveTelemetryPipelineId(std::string telemetryPipelineId) {
+void DeviceBase::setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode) {
     std::lock_guard<std::mutex> lock(pimpl->activeTelemetryPipelineIdMtx);
     pimpl->activeTelemetryPipelineId = std::move(telemetryPipelineId);
+    pimpl->activeTelemetryImuNode = std::move(imuNode);
 }
 
 std::vector<CameraBoardSocket> DeviceBase::getConnectedCameras() {
@@ -1633,7 +1731,8 @@ std::unordered_map<CameraBoardSocket, std::string> DeviceBase::getCameraSensorNa
 
 std::string DeviceBase::getConnectedIMU() {
     isClosed();
-    return pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    auto imu = pimpl->rpcCallChecked<std::string>("getConnectedIMU");
+    return imu == "NONE" ? std::string{} : imu;  // RVC4 firmware reports a missing IMU as "NONE"
 }
 
 void DeviceBase::crashDevice() {
@@ -1761,8 +1860,11 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 }
 
 std::string DeviceBase::getOSVersion() {
-    isClosed();
-    return pimpl->rpcCallChecked<std::string>("getOSVersion");
+    std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
+    if(!pimpl->osVersion) {
+        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    }
+    return *pimpl->osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {
@@ -1823,6 +1925,41 @@ int DeviceBase::getEthernetLinkDuplex() {
 
 int64_t DeviceBase::getEmmcMemorySize() {
     return pimpl->rpcCallChecked<int64_t>("getEmmcMemorySize");
+}
+
+uint64_t DeviceBase::getFlashMemorySize() {
+    return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
+}
+
+constexpr size_t FLASH_SECTOR_SIZE = 64 * 1024;
+
+std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
+    std::vector<uint8_t> data;
+    while(data.size() < size) {
+        const auto count = static_cast<uint32_t>(std::min(FLASH_SECTOR_SIZE, size - data.size()));
+        const auto chunk = pimpl->rpcCallChecked<std::vector<uint8_t>>("flashRead", count, static_cast<uint32_t>(offset + data.size()));
+        data.insert(data.end(), chunk.begin(), chunk.end());
+    }
+    return data;
+}
+
+void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
+    if(uint64_t{offset} + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
+    for(size_t written = 0; written < data.size();) {
+        const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
+        pimpl->rpcCallCheckedVoid(
+            "flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        written += count;
+    }
+}
+
+void DeviceBase::flashBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashBootHeader");
+}
+
+void DeviceBase::flashUsbRecoveryBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashUsbRecoveryBootHeader");
 }
 
 void DeviceBase::setSippBufferSize(int sizeBytes) {
@@ -2504,6 +2641,8 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
     if(success) {
         pimpl->rpcCallCheckedVoid("startPipeline");
     } else {
+        const auto buildErrorNodeIdName = errorMsg.substr(0, errorMsg.find(' '));
+        pimpl->reportImuFailure(*this, buildErrorNodeIdName, errorMsg);
         throw std::runtime_error("Device " + getDeviceId() + " error: " + errorMsg);
         return false;
     }

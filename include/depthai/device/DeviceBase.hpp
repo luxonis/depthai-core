@@ -56,7 +56,9 @@ class DeviceBase {
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
 
    public:
-    /// Default search time for constructors which discover devices
+    /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
+    /// for a moment after its previous host exited) is waited for within this time before it is used as found; one that then
+    /// stops answering is rebooting and gets the boot timeout (DEPTHAI_BOOTUP_TIMEOUT) on top.
     static constexpr std::chrono::seconds DEFAULT_SEARCH_TIME{10};
     /// Default rate at which system information is logged
     static constexpr float DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ{1.0f};
@@ -335,9 +337,11 @@ class DeviceBase {
     std::optional<Version> getBootloaderVersion();
 
     /**
-     * Gets device OS version if supported by the connected device.
+     * Gets the original OS version string cached when the connection was established.
+     * The cache is refreshed on reconnect and remains available after close.
+     * If the connection-time read failed, retries the read and propagates any error.
      *
-     * @returns OS version string, for example "1.32.0"
+     * @returns OS version string, or an empty string for unsupported devices
      */
     std::string getOSVersion();
 
@@ -463,6 +467,35 @@ class DeviceBase {
     int64_t getEmmcMemorySize();
 
     /**
+     * Get the NOR flash capacity in bytes on RVC2, or 0 if no chip answers.
+     */
+    uint64_t getFlashMemorySize();
+
+    /**
+     * Read the NOR flash on RVC2.
+     * @throws std::runtime_error if the read fails
+     */
+    std::vector<uint8_t> flashRead(uint32_t size, uint32_t offset = 0);
+
+    /**
+     * Write the NOR flash on RVC2. The device keeps the bytes around the written range and verifies the result.
+     * @throws std::runtime_error if the write or the verification fails
+     */
+    void flashWrite(const std::vector<uint8_t>& data, uint32_t offset = 0);
+
+    /**
+     * Write the header that boots the bootloader from NOR flash on RVC2. Keeps a bootloader that is already there.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashBootHeader();
+
+    /**
+     * Write the header that makes an RVC2 device without a bootloader boot over USB.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashUsbRecoveryBootHeader();
+
+    /**
      * Sets the size of the SIPP buffer on the device.
      *
      * @param sizeBytes SIPP buffer size in bytes. Device default is 18 * 1024 bytes
@@ -522,6 +555,9 @@ class DeviceBase {
 
     /**
      * Get DeviceId of device
+     *
+     * The ID is read from the device on the first call and cached. After close(), the cached ID is returned if it
+     * was read before; otherwise the call throws. Use getDeviceInfo().getDeviceId() for an ID that does not need a connection.
      *
      * @returns DeviceId of connected device
      */
@@ -690,7 +726,7 @@ class DeviceBase {
     /**
      * Get connected IMU type
      *
-     * @returns IMU type
+     * @returns IMU type, or an empty string if the device has no IMU
      */
     std::string getConnectedIMU();
 
@@ -1213,7 +1249,7 @@ class DeviceBase {
      * Sets connected camera features.
      * Used for holistic record and replay
      * @param features Vector of camera features to set
-     * @param imu IMU type to set (if any)
+     * @param imu IMU type to set. "NONE" sets no IMU. On RVC4 an empty string keeps the detected IMU; on RVC2 it sets no IMU
      */
     void overrideCameraFeatures(const std::vector<CameraFeatures>& features, const std::string& imu = "");
 
@@ -1422,7 +1458,7 @@ class DeviceBase {
 
     int maxReconnectionAttempts = 1;
     std::weak_ptr<PipelineImpl> pipelinePtr;
-    void setActiveTelemetryPipelineId(std::string telemetryPipelineId);
+    void setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode);
     std::atomic<DeviceState> pipelineDeviceState{DeviceState::RUNNING};
     std::atomic<bool> crashDumpHandled{false};
     std::atomic<bool> isClosing{false};  // if true, don't attempt to reconnect

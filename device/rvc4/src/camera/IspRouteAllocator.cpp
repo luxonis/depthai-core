@@ -11,7 +11,7 @@ namespace dai {
 
 namespace {
 
-constexpr double kPoolBudgetPixPerSec = 550e6;  // Pool: 785 MHz peak (~1 pix/clk) derated for the serving overhead between frames
+constexpr double kPoolBudgetPixPerSec = 650e6;  // Pool: one pool served 3x 2592x1944@60 (907 Mpx/s) without drops; two such sensors at 60 fps fit
 constexpr double kBpsBudgetPixPerSec = 650e6;
 constexpr uint32_t kMaxSingleIfeWidth = 5760;  // Widest frame one IFE processes inline; wider needs two front ends or the BPS
 
@@ -303,6 +303,7 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
     std::map<int, IspRouteDecision> decisions;
     FleetState state;
     std::vector<IspSensorRequest*> autos;
+    std::vector<const IspSensorRequest*> rawOnly;
     bool anyManual = false;
     bool anyWide = false;
 
@@ -332,12 +333,29 @@ std::map<int, IspRouteDecision> IspRouteAllocator::allocate(std::vector<IspSenso
                     state.bpsLoad += sensorLoad(req);
                 }
             }
+        } else if(req.rawOnly) {
+            rawOnly.push_back(&req);
         } else {
             autos.push_back(&req);
             if(req.width > kMaxSingleIfeWidth) {
                 anyWide = true;
             }
         }
+    }
+
+    for(const auto* req : rawOnly) {
+        IspRouteDecision decision;
+        decision.automatic = true;
+        decision.canonical = "realtime";
+        decision.error = "no IFE-lite is free for this raw-only camera";
+        for(const int slot : {1, 0}) {
+            if(!state.ingressUsed[slot]) {
+                state.ingressUsed[slot] = true;
+                decision.error.clear();
+                break;
+            }
+        }
+        decisions[req->socket] = decision;
     }
 
     std::sort(autos.begin(), autos.end(), [](const IspSensorRequest* a, const IspSensorRequest* b) {

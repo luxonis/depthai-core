@@ -3,6 +3,7 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/datatype/GPUStereoConfig.hpp>
+#include <depthai/pipeline/node/ImageManip.hpp>
 #include <depthai/pipeline/node/MessageDemux.hpp>
 #include <depthai/pipeline/node/Rectification.hpp>
 #include <depthai/pipeline/node/Sync.hpp>
@@ -84,6 +85,8 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
     std::shared_ptr<GPUStereoConfig> initialConfig = std::make_shared<GPUStereoConfig>();
 
    private:
+    Subnode<ImageManip> leftToGray{*this, "leftToGray"};
+    Subnode<ImageManip> rightToGray{*this, "rightToGray"};
     bool rectificationEnabled = true;
 };
 

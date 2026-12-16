@@ -3,9 +3,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -29,8 +31,9 @@ struct DepthTestAccess {
     static std::pair<Depth::Algorithm, Depth::Config> selectBackend(std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                                                     float targetFps,
                                                                     const std::vector<Depth::Algorithm>& supportedAlgorithms,
-                                                                    const std::vector<DeviceModelZoo>& modelFilter = {}) {
-        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter);
+                                                                    const std::vector<DeviceModelZoo>& modelFilter = {},
+                                                                    bool strict = false) {
+        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict);
         return {selection.algorithm, selection.config};
     }
 
@@ -962,12 +965,207 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO wires NeuralAssistedStereo on RVC4") {
 
     auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO);
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
+    REQUIRE(std::holds_alternative<std::monostate>(depth->getResolvedConfig()));
     requireDepthSingleBackendChild(*depth, "NeuralAssistedStereo");
     REQUIRE(depth->hasRectifiedOutputs());
     const auto rectifiedBackend = std::dynamic_pointer_cast<node::NeuralAssistedStereo>(depth->getNodeMap().front());
     REQUIRE(rectifiedBackend != nullptr);
     REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
     REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
+}
+
+namespace {
+constexpr DeviceModelZoo NAS_NEURAL_DEPTH_MODELS[] = {
+    DeviceModelZoo::NEURAL_DEPTH_1248X780,
+    DeviceModelZoo::NEURAL_DEPTH_1056X660,
+    DeviceModelZoo::NEURAL_DEPTH_960X600,
+    DeviceModelZoo::NEURAL_DEPTH_864X540,
+    DeviceModelZoo::NEURAL_DEPTH_768X480,
+    DeviceModelZoo::NEURAL_DEPTH_576X360,
+    DeviceModelZoo::NEURAL_DEPTH_480X300,
+    DeviceModelZoo::NEURAL_DEPTH_384X240,
+    DeviceModelZoo::NEURAL_DEPTH_288X180,
+    DeviceModelZoo::NEURAL_DEPTH_192X120,
+};
+
+bool isNasNeuralDepthModel(DeviceModelZoo model) {
+    return std::find(std::begin(NAS_NEURAL_DEPTH_MODELS), std::end(NAS_NEURAL_DEPTH_MODELS), model) != std::end(NAS_NEURAL_DEPTH_MODELS);
+}
+
+std::shared_ptr<Device> requireNasDevice(Pipeline& pipeline) {
+    auto device = requireDefaultDevice(pipeline);
+    if(device->getPlatform() != Platform::RVC4) {
+        SKIP("Skipping Depth test: NAS is RVC4-only.");
+    }
+    if(!device->isNeuralDepthSupported()) {
+        SKIP("Skipping Depth test: device does not support NeuralDepth.");
+    }
+    (void)requireFirstStereoPairForTest(device);
+    return device;
+}
+}  // namespace
+
+TEST_CASE("Depth: NEURAL_ASSISTED_STEREO streams each supported model at default FPS and default and small camera sizes") {
+    const auto model = GENERATE(Catch::Generators::from_range([] {
+        // Release the probe device before the streaming pipeline connects.
+        Pipeline probe;
+        auto device = requireNasDevice(probe);
+        const auto supportedModels = device->getSupportedDeviceModels();
+        std::vector<DeviceModelZoo> models;
+        std::copy_if(supportedModels.begin(), supportedModels.end(), std::back_inserter(models), isNasNeuralDepthModel);
+        if(models.empty()) {
+            SKIP("Skipping Depth test: device reports no NeuralDepth models.");
+        }
+        return models;
+    }()));
+    const bool requestSmallSize = GENERATE(false, true);
+    CAPTURE(static_cast<int>(model), requestSmallSize);
+    const auto size = requestSmallSize ? std::make_optional(std::pair<uint32_t, uint32_t>{640, 400}) : std::nullopt;
+
+    Pipeline pipeline;
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{model}, std::nullopt, size);
+    PipelineStopGuard guard(pipeline);
+    auto depthQueue = depth->depth().createOutputQueue();
+    requireDepthSingleBackendChild(*depth, "NeuralAssistedStereo");
+    REQUIRE(depth->getResolvedConfig() == node::Depth::Config{model});
+    pipeline.start();
+    auto frame = requireStreamFrame(depthQueue, std::chrono::seconds(60));
+    for(int i = 0; i < 10; ++i) {  // a model slower than the cameras stops NAS after the first frames
+        frame = requireStreamFrame(depthQueue, kStreamFrameTimeout);
+    }
+    const auto [modelWidth, modelHeight] = node::NeuralDepth::getInputSize(model);
+    REQUIRE(frame->getWidth() >= static_cast<uint32_t>(modelWidth));
+    REQUIRE(frame->getHeight() >= static_cast<uint32_t>(modelHeight));
+    REQUIRE(frame->getWidth() % 128 == 0);
+}
+
+TEST_CASE("Depth: NEURAL_ASSISTED_STEREO aligns requested and pre-existing camera widths to 128") {
+    const bool preexistingCameras = GENERATE(false, true);
+    CAPTURE(preexistingCameras);
+    Pipeline pipeline;
+    auto device = requireNasDevice(pipeline);
+    // 960x600 must become 1024x640, whether given to Depth or inherited from existing outputs.
+    constexpr std::pair<uint32_t, uint32_t> REQUESTED_SIZE{960, 600};
+    std::vector<std::shared_ptr<MessageQueue>> cameraQueues;
+    if(preexistingCameras) {
+        const auto pair = requireFirstStereoPairForTest(device);
+        for(const auto socket : {pair.left, pair.right}) {
+            auto camera = pipeline.create<node::Camera>()->build(socket, std::nullopt, kDepthStereoFps);
+            auto* output = camera->requestOutput(REQUESTED_SIZE, std::nullopt, ImgResizeMode::CROP, kDepthStereoFps);
+            REQUIRE(output != nullptr);
+            cameraQueues.push_back(output->createOutputQueue(1, false));
+        }
+    }
+    const auto size = preexistingCameras ? std::nullopt : std::make_optional(REQUESTED_SIZE);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, kDepthStereoFps, size);
+    PipelineStopGuard guard(pipeline);
+    auto depthQueue = depth->depth().createOutputQueue();
+    pipeline.start();
+    const auto frame = requireStreamFrame(depthQueue, kStreamFrameTimeout);
+    REQUIRE(frame->getWidth() == 1024);
+    REQUIRE(frame->getHeight() == 640);
+}
+
+TEST_CASE("Depth: NEURAL_ASSISTED_STEREO keeps the requested FPS for heights that are not a multiple of 4") {
+    Pipeline pipeline;
+    requireNasDevice(pipeline);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, 30.f, std::make_pair(640u, 401u));
+    PipelineStopGuard guard(pipeline);
+    auto depthQueue = depth->depth().createOutputQueue();
+    pipeline.start();
+    REQUIRE(requireStreamFrame(depthQueue, std::chrono::seconds(60))->getHeight() == 404);
+    requireReceiveFpsInRange(depthQueue, 20.f, 40.f);
+}
+
+TEST_CASE("Depth: NEURAL_ASSISTED_STEREO lowers user cameras without an FPS to the model limit") {
+    Pipeline pipeline;
+    auto device = requireNasDevice(pipeline);
+    const auto supportedModels = device->getSupportedDeviceModels();
+    if(std::find(supportedModels.begin(), supportedModels.end(), DeviceModelZoo::NEURAL_DEPTH_1248X780) == supportedModels.end()) {
+        SKIP("Skipping Depth test: device does not support NEURAL_DEPTH_1248X780.");
+    }
+    const auto pair = requireFirstStereoPairForTest(device);
+    std::vector<std::shared_ptr<MessageQueue>> cameraQueues;
+    for(const auto socket : {pair.left, pair.right}) {
+        auto* output = pipeline.create<node::Camera>()->build(socket)->requestOutput({640, 400});
+        REQUIRE(output != nullptr);
+        cameraQueues.push_back(output->createOutputQueue(1, false));
+    }
+    auto depth =
+        pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_1248X780});
+    PipelineStopGuard guard(pipeline);
+    auto depthQueue = depth->depth().createOutputQueue();
+    pipeline.start();
+    for(int i = 0; i < 10; ++i) {
+        requireStreamFrame(depthQueue, i == 0 ? std::chrono::seconds(60) : kStreamFrameTimeout);
+    }
+}
+
+TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejects invalid configs") {
+    Pipeline pipeline;
+    auto device = requireNasDevice(pipeline);
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+
+    SECTION("StereoDepth preset") {
+        depth->setConfig(node::StereoDepth::PresetMode::DEFAULT);
+        REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("Depth config for NAS must be a DeviceModelZoo"));
+    }
+    SECTION("non-NeuralDepth model") {
+        const auto supportedModels = device->getSupportedDeviceModels();
+        const auto it = std::find_if(supportedModels.begin(), supportedModels.end(), [](DeviceModelZoo m) { return !isNasNeuralDepthModel(m); });
+        if(it == supportedModels.end()) {
+            SKIP("Skipping Depth test: device reports only NeuralDepth models.");
+        }
+        depth->setConfig(*it);
+        REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("not a NeuralDepth model"));
+    }
+    SECTION("model not available on device") {
+        const auto supportedModels = device->getSupportedDeviceModels();
+        const auto* missing = std::find_if(std::begin(NAS_NEURAL_DEPTH_MODELS), std::end(NAS_NEURAL_DEPTH_MODELS), [&](DeviceModelZoo m) {
+            return std::find(supportedModels.begin(), supportedModels.end(), m) == supportedModels.end();
+        });
+        if(missing == std::end(NAS_NEURAL_DEPTH_MODELS)) {
+            SKIP("Skipping Depth test: device supports every NeuralDepth model.");
+        }
+        depth->setConfig(*missing);
+        REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("not available on this device"));
+    }
+    SECTION("explicit FPS above the model limit") {
+        const auto supportedModels = device->getSupportedDeviceModels();
+        if(std::find(supportedModels.begin(), supportedModels.end(), DeviceModelZoo::NEURAL_DEPTH_1248X780) == supportedModels.end()) {
+            SKIP("Skipping Depth test: device does not support NEURAL_DEPTH_1248X780.");
+        }
+        auto slow = pipeline.create<node::Depth>()->build(
+            node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_1248X780}, 30.f, std::nullopt);
+        REQUIRE_THROWS_WITH(slow->depth(), Catch::Matchers::ContainsSubstring("runs at most"));
+    }
+    SECTION("existing cameras or outputs faster than the model limit or the explicit FPS") {
+        const auto supportedModels = device->getSupportedDeviceModels();
+        if(std::find(supportedModels.begin(), supportedModels.end(), DeviceModelZoo::NEURAL_DEPTH_1248X780) == supportedModels.end()) {
+            SKIP("Skipping Depth test: device does not support NEURAL_DEPTH_1248X780.");
+        }
+        const bool pinOutput = GENERATE(false, true);
+        CAPTURE(pinOutput);
+        const auto pair = requireFirstStereoPairForTest(device);
+        for(const auto socket : {pair.left, pair.right}) {
+            auto camera = pipeline.create<node::Camera>()->build(socket, std::nullopt, pinOutput ? std::nullopt : std::make_optional(25.f));
+            if(pinOutput) {
+                camera->requestOutput({640, 400}, std::nullopt, ImgResizeMode::CROP, 25.f);
+            }
+        }
+        const auto explicitFps = GENERATE(std::optional<float>{}, std::optional<float>{8.f});
+        auto slow = pipeline.create<node::Depth>()->build(
+            node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_1248X780}, explicitFps);
+        REQUIRE_THROWS_WITH(
+            slow->depth(),
+            Catch::Matchers::ContainsSubstring(explicitFps ? "at most 8 (" : "at most 8.5 (") && Catch::Matchers::ContainsSubstring("runs at 25 FPS"));
+    }
+    SECTION("raised camera size above the NAS maximum") {
+        const auto requested = GENERATE(std::make_pair(1200u, 800u), std::make_pair(std::numeric_limits<uint32_t>::max(), 800u));
+        auto large = pipeline.create<node::Depth>()->build(
+            node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_NANO}, kDepthStereoFps, requested);
+        REQUIRE_THROWS_WITH(large->depth(), Catch::Matchers::ContainsSubstring("exceeds the NAS maximum"));
+    }
 }
 
 TEST_CASE("Depth: TOF algorithm wires ToF backend when ToF sensor present") {
@@ -1096,9 +1294,13 @@ TEST_CASE("Depth: RVC4 AUTO selects neural model from size and fps") {
 
     auto depth = pipeline.create<node::Depth>();
     const auto supported = node::Depth::getSupportedAlgorithms(device);
-    const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, supported, device->getSupportedDeviceModels());
+    const auto models = device->getSupportedDeviceModels();
+    const auto expected = node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 30.f, supported, models, true);
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
-    REQUIRE(std::get<DeviceModelZoo>(expected.second) == DeviceModelZoo::NEURAL_DEPTH_576X360);
+    const bool has864 = std::find(models.begin(), models.end(), DeviceModelZoo::NEURAL_DEPTH_864X540) != models.end();
+    // NeuralDepth support guarantees 768x480, but older catalogs may not contain 864x540.
+    const auto expectedModel = has864 ? DeviceModelZoo::NEURAL_DEPTH_864X540 : DeviceModelZoo::NEURAL_DEPTH_768X480;
+    REQUIRE(std::get<DeviceModelZoo>(expected.second) == expectedModel);
 
     depth->build(node::Depth::Algorithm::AUTO, 30.f, std::pair<uint32_t, uint32_t>{640, 400});
     REQUIRE_NOTHROW((void)&depth->depth());
@@ -1135,8 +1337,8 @@ TEST_CASE("Depth: RVC4 AUTO uses requested output size from existing stereo came
     (void)rightQueue;
 
     auto depth = pipeline.create<node::Depth>();
-    const auto expected =
-        node::DepthTestAccess::selectBackend(std::make_pair(640u, 400u), 20.f, node::Depth::getSupportedAlgorithms(device), device->getSupportedDeviceModels());
+    const auto expected = node::DepthTestAccess::selectBackend(
+        std::make_pair(640u, 400u), 20.f, node::Depth::getSupportedAlgorithms(device), device->getSupportedDeviceModels(), false);
     REQUIRE(expected.first == node::Depth::Algorithm::NEURAL);
 
     REQUIRE_NOTHROW((void)&depth->depth());
@@ -1170,4 +1372,69 @@ TEST_CASE("Depth STEREO rectified access wires and streams the backend pair", "[
     const auto right = requireStreamFrame(rightQueue, std::chrono::seconds(15));
     REQUIRE(left->getWidth() == 640);
     REQUIRE(right->getHeight() == 400);
+}
+
+TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][FpsProfileLive]") {
+    struct Case {
+        uint32_t width;
+        uint32_t height;
+        float fps;
+        node::Depth::Algorithm algorithm;
+    };
+    const auto c = GENERATE(Case{640, 400, 30.f, node::Depth::Algorithm::AUTO},
+                            Case{1280, 800, 30.f, node::Depth::Algorithm::AUTO},
+                            Case{640, 400, 60.f, node::Depth::Algorithm::AUTO},
+                            Case{640, 400, 30.f, node::Depth::Algorithm::NEURAL});
+    {
+        Pipeline pipeline;
+        const auto device = requireDefaultDevice(pipeline);
+        if(device->getPlatform() != Platform::RVC4) SKIP("Requires RVC4");
+        if(c.algorithm == node::Depth::Algorithm::NEURAL && !device->isNeuralDepthSupported()) SKIP("Requires NeuralDepth support");
+        (void)requireFirstStereoPairForTest(device);
+        const auto algorithms =
+            c.algorithm == node::Depth::Algorithm::AUTO ? node::Depth::getSupportedAlgorithms(device) : std::vector{node::Depth::Algorithm::NEURAL};
+        const auto models = device->getSupportedDeviceModels();
+        std::optional<std::pair<node::Depth::Algorithm, node::Depth::Config>> expected;
+        std::string selectionError;
+        try {
+            expected =
+                node::DepthTestAccess::selectBackend(std::make_pair(c.width, c.height), c.fps, algorithms, models, c.algorithm == node::Depth::Algorithm::AUTO);
+        } catch(const std::runtime_error& error) {
+            // Pinned AUTO requests must fail rather than silently accept a slower backend.
+            selectionError = error.what();
+        }
+        const auto depth = pipeline.create<node::Depth>()->build(c.algorithm, c.fps, std::make_pair(c.width, c.height));
+        if(!expected) {
+            REQUIRE(c.algorithm == node::Depth::Algorithm::AUTO);
+            REQUIRE_THROWS_WITH(depth->depth(), selectionError);
+            return;
+        }
+        const auto meter = pipeline.create<node::BenchmarkIn>();
+        meter->setRunOnHost(false);
+        meter->sendReportEveryNMessages(30);
+        depth->depth().link(meter->input);
+        REQUIRE(depth->getResolvedAlgorithm() == expected->first);
+        REQUIRE(depth->getResolvedConfig() == expected->second);
+        const auto queue = meter->report.createOutputQueue(32, false);
+        PipelineStopGuard guard(pipeline);
+        pipeline.start();
+        double seconds = 0;
+        int64_t frames = 0;
+        int warmupReports = 0;
+        // Functional streaming check only; throughput is not asserted here because host/USB jitter would make CI flaky.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while(seconds < 3.0 && std::chrono::steady_clock::now() < deadline) {
+            bool timedOut = false;
+            const auto report = queue->get<BenchmarkReport>(std::chrono::milliseconds(500), timedOut);
+            if(timedOut || !report) continue;
+            if(++warmupReports <= 2) continue;
+            seconds += report->timeTotal;
+            frames += report->numMessagesReceived;
+        }
+        REQUIRE(seconds >= 3.0);
+        const auto fps = static_cast<double>(frames) / seconds;
+        INFO("size=" << c.width << "x" << c.height << " target=" << c.fps << " fps=" << fps);
+        REQUIRE(fps > 0.0);
+        REQUIRE(fps <= static_cast<double>(c.fps) * 1.1);
+    }
 }

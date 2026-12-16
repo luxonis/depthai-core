@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <cstdint>
@@ -31,6 +32,7 @@
 #include "camera/HalUtil.hpp"
 #include "camera/IspRouteAllocator.hpp"
 #include "camera/LuxonisSidechannel.hpp"
+#include "camera/SeekEagle.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraSensorType.hpp"
 #include "depthai/common/Timestamp.hpp"
@@ -208,6 +210,7 @@ std::string telemetryFsyncModeName(lux_sc_camera_fsync_t fsyncMode) {
             return "none";
     }
 }
+
 }  // namespace
 
 constexpr float NEUTRAL_KELVINS = 6500.0f;  // D65
@@ -280,6 +283,7 @@ CameraSensor::CameraSensor(const CameraDescription cam,
                            std::shared_ptr<spdlog::async_logger> pLogger) {
     logger = pLogger;
     cameraDescription = cam;
+    isEagleSensor = isThermalSensor(cam.camera);
     ensureSensorTelemetryMetricsRegistered();
     numFramesPoolOutputs = properties.numFramesPoolOutputs;
     maxSizePoolOutputs = properties.maxSizePoolOutputs;
@@ -289,6 +293,7 @@ CameraSensor::CameraSensor(const CameraDescription cam,
         allocReq.socket = static_cast<int>(cam.camera.socket);
         allocReq.socketName = toString(cam.camera.socket);
         allocReq.fps = wantedFps;
+        allocReq.rawOnly = isEagleSensor;  // camx only captures its raw frames, the Seek SDK processes them
         const auto allocFeatures = CameraDiscovery::getInstance().getCameraFeatures("", cam.camera.socket);
         if(sensorModeIndex < allocFeatures.configs.size()) {
             allocReq.width = allocFeatures.configs[sensorModeIndex].width;
@@ -336,6 +341,7 @@ CameraSensor::~CameraSensor() {
     logger->trace("CameraSensor DESTRUCTOR called");
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
+    if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
 }
 
 void* CameraSensor::sensorErrorCbAdd(SensorErrorStateCallback cb) {
@@ -695,7 +701,37 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                     return;
                 }
                 auto stride = gbm_bo_get_stride(bo);
-                if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW16) {
+                if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE && isEagleSensor) {
+                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));  // the stride the camera writes rows with
+                    if(!eagleRawLayoutLogged) {
+                        eagleRawLayoutLogged = true;
+                        logger->info("Seek Eagle: raw buffer {}x{}, gbm stride {}, row stride {}, size {}",
+                                     buffer->stream->width,
+                                     buffer->stream->height,
+                                     stride,
+                                     rowStride,
+                                     halData->getSize());
+                        if(static_cast<int>(stride) != rowStride)
+                            logger->warn("Seek Eagle: the gbm stride differs from the row stride, the row stride is used");
+                    }
+                    if(static_cast<size_t>(rowStride) * buffer->stream->height > data->getData().size()) {
+                        logger->error("Seek Eagle: raw buffer of {} B is smaller than {} rows of {} B, frame dropped",
+                                      data->getData().size(),
+                                      buffer->stream->height,
+                                      rowStride);
+                        cameraPool->returnBuffer(buffer);
+                        return;
+                    }
+                    seek_eagle::submitWireFrame(cameraDescription.camera.socket,
+                                                data->getData().data(),
+                                                buffer->stream->width,
+                                                buffer->stream->height,
+                                                rowStride,
+                                                ts,
+                                                seqNum,
+                                                cam,
+                                                outputName);
+                } else if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW16) {
                     if(cameraDescription.camera.sensorName == "VD55H1") {
                         uint64_t exposureNs = 0;
                         if(readRawExposureTimeNs(halData->getData().data(),
@@ -823,7 +859,15 @@ void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper
 }  // namespace
 
 void CameraSensor::run() {
+    if(isEagleSensor && hasRaw) {
+        if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.flashSensorMode, cameraDescription.camera.socket)) return;
+        std::lock_guard<std::mutex> stopLock(stopMtx);  // a stop() from now on finds the callback attached and detaches it
+        if(stopRequested) return;
+        eagleAttached = true;
+        seek_eagle::attach(cameraDescription.camera.socket, handleBuffer);
+    }
     std::unique_lock<std::mutex> lock(buildMtx);
+    if(stopRequested) return;  // stop() while another camera or the Seek flash session held buildMtx: the camera is not opened
     DAI_CHECK_IN(curFps > 0.0f);
     if(!onlyOnce) {
         printf("ERROR: Why was \"void CameraSensor::run(bool runInThread)\" called more than once??? Ignoring second call.\n");
@@ -879,7 +923,7 @@ void CameraSensor::run() {
         auto features = CameraDiscovery::getInstance().getCameraFeatures("", cameraDescription.camera.socket);
         DAI_CHECK_IN(sensorMode < features.configs.size());
         auto config = features.configs[sensorMode];
-        int rawFormat = isToFSensor ? HAL_PIXEL_FORMAT_RAW16 : HAL_PIXEL_FORMAT_RAW10;
+        int rawFormat = isToFSensor ? HAL_PIXEL_FORMAT_RAW16 : (isEagleSensor ? HAL_PIXEL_FORMAT_RAW_OPAQUE : HAL_PIXEL_FORMAT_RAW10);
         addStream(curStreamsPtrs, "raw", rawFormat, config.width, config.height);
     }
     for(const auto& spec : outputSpecs) {
@@ -903,10 +947,6 @@ void CameraSensor::run() {
         logger->error("PTP frame sync requested but not enabled (or supported) in the OS. Please enable it first in the OS (see documentation) and then use it in DAI.");
         throw std::runtime_error("PTP frame sync requested but not enabled (supported) in the OS. Please enable it first in the OS (see documentation) and then use it in DAI.");
     }
-#define FORCE_SENSOR_MODE_MASK (0x00F00000)
-#define FORCE_SENSOR_MODE_DATA(idx) ((idx + 1) << 20)
-#define FORCE_SENSORMODE_ENABLE (1 << 24)
-    uint32_t forceSensorMode = 1 << 4;
     const bool fsyncEnabled = (fsyncMode == LUX_SC_CAMERA_FSYNC_SLAVE);
     const bool ptpEnabled = (fsyncMode == LUX_SC_CAMERA_FSYNC_TIME);
     DAI_INFO("Forcing sensor mode: {} ({}x{}) with fps: {}, HFR: {}, fsync enabled: {}, ptp enabled: {}",
@@ -929,8 +969,8 @@ void CameraSensor::run() {
                                          });
     activeArraySize = readActiveArraySize();
     hfrBatchSize = hfrModeEnabled ? readHfrBatchSize(curStreams.front().width, curStreams.front().height) : 1;
-    int cam_feature_flags = (FORCE_SENSOR_MODE_DATA(sensorMode) | forceSensorMode);
-    config->operation_mode |= ((FORCE_SENSOR_MODE_MASK & cam_feature_flags) | FORCE_SENSORMODE_ENABLE);
+    const size_t driverMode = sensorMode < cameraDescription.sensorModes.size() ? static_cast<size_t>(cameraDescription.sensorModes[sensorMode]) : sensorMode;
+    config->operation_mode |= HalUtil::forcedSensorMode(driverMode);
     config->num_streams = curStreamsPtrs.size();
     config->streams = curStreamsPtrs.data();
     int32_t fpsRange[2] = {static_cast<int32_t>(std::lround(curFps)), static_cast<int32_t>(std::lround(curFps))};  // Without it, 3A runs at the mode's max fps
@@ -952,11 +992,7 @@ void CameraSensor::run() {
                      useOfflineIFE,
                      useRealtimeBPS);
     }
-    res = sessionParameters.update(HalUtil::getVendorTag("org.codeaurora.qcamera3.sessionParameters.EnableOfflineIFE"), &enableOfflineIFE, 1);
-    DAI_CHECK_IN(res == 0);
-    uint8_t cameraRunningOnBPS[sizeof(int32_t)] = {static_cast<uint8_t>(useRealtimeBPS)};  // HAL tag is TYPE_BYTE with sizeof(BOOL) bytes
-    res = sessionParameters.update(HalUtil::getVendorTag("com.qti.chi.bpsrealtimecam.cameraRunningOnBPS"), cameraRunningOnBPS, sizeof(cameraRunningOnBPS));
-    DAI_CHECK_IN(res == 0);
+    HalUtil::setIspRouteParameters(sessionParameters, enableOfflineIFE, useRealtimeBPS);
     config->session_parameters = sessionParameters.getAndLock();
     res = mDevice->ops->configure_streams(mDevice, config);
     DAI_CHECK_IN(res == 0);
@@ -986,9 +1022,15 @@ void CameraSensor::run() {
 
 void CameraSensor::stop() {
     logger->trace("CameraSensor stop called");
+    {
+        std::lock_guard<std::mutex> stopLock(stopMtx);
+        stopRequested = true;
+    }
+    if(isEagleSensor) seek_eagle::cancelStart(cameraDescription.camera.socket);
     CameraSingleton::getInstance().setCameraActive(cameraDescription.camera.socket, false);
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
+    if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
 }
 
 enum sensor_register_control_command {

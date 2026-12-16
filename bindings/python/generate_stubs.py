@@ -104,14 +104,28 @@ try:
         stubs_import = textwrap.dedent('''
             from pathlib import Path
             from typing import Set
+            from typing_extensions import Self
         ''') + contents
 
         final_stubs = re.sub(r"import depthai\.\S*", "", stubs_import)
 
+        final_lines = []  # Else the stub of depthai.node gets all lines of the depthai stub too
+
+        link_args_doc = ''
+        if includeDocstrings:
+            link_args_doc = subprocess.check_output(
+                [sys.executable, '-c', 'import inspect, depthai; print(inspect.getdoc(depthai.node.HostNode.link_args))'],
+                cwd=stubgen_root, env=env, text=True).strip()
         for line in final_stubs.split('\n'):
+            if line.strip() == 'link_args: ClassVar[Callable] = ...':
+                continue  # stubgen writes a Python function of a pybind11 class as ClassVar; the def below replaces it
             final_lines.append(line)
             if "class HostNode(ThreadedHostNode):" in line:
-                final_lines.append('    def link_args(self, *args) -> None: ...')
+                if link_args_doc:
+                    final_lines.append('    def link_args(self, *args: depthai.Node.Output) -> Self:')
+                    final_lines.append(textwrap.indent(f'"""{link_args_doc}\n"""', ' ' * 8))
+                else:
+                    final_lines.append('    def link_args(self, *args: depthai.Node.Output) -> Self: ...')
                 final_lines.append('    def __init__(self, *args) -> None: ...')
 
         final_stubs = '\n'.join(final_lines)
