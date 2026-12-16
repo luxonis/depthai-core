@@ -24,10 +24,12 @@
 #include <unordered_set>
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
+#include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
@@ -1586,6 +1588,10 @@ void PipelineImpl::start() {
     //     }
     // }
 
+    for(const auto& node : getAllNodes()) {
+        if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
+    }
+
     build();
 
     for(const auto& node : getAllNodes()) {
@@ -1607,7 +1613,19 @@ void PipelineImpl::start() {
         const auto weak = std::weak_ptr<PipelineImpl>(shared_from_this());
         for(const auto& device : pipelineDevices) {
             device->pipelinePtr = weak;
-            device->setActiveTelemetryPipelineId(telemetryPipelineId);
+            auto imuNode = nlohmann::json::object();
+            for(const auto& node : getAllNodes()) {
+                const auto imu = std::dynamic_pointer_cast<node::IMU>(node);
+                if(imu && imu->getDevice() == device) {
+                    std::vector<int> sensorIds;
+                    for(const auto& sensor : imu->properties.imuSensors) {
+                        sensorIds.push_back(static_cast<int>(sensor.sensorId));
+                    }
+                    imuNode = {
+                        {"node_id", imu->id}, {"enable_firmware_update", imu->properties.enableFirmwareUpdate.value_or(false)}, {"sensor_ids", sensorIds}};
+                }
+            }
+            device->setActiveTelemetryPipeline(telemetryPipelineId, std::move(imuNode));
         }
     }
 

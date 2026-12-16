@@ -239,7 +239,16 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setDepthAlign(Properties::DepthAlign align);
 
     /**
-     * @param camera Set the camera from whose perspective the disparity/depth will be aligned
+     * Align disparity/depth to the perspective of the given camera socket.
+     *
+     * Sets StereoDepthProperties::depthAlignCamera. When not AUTO, it takes precedence over the
+     * StereoDepthConfig DepthAlign mode (set with the other setDepthAlign overload or initialConfig).
+     * Whether the output matches the raw or the rectified view of that camera is decided by the
+     * device firmware and is not set here. To choose explicitly between the rectified and the raw
+     * view of the left or right input, use setDepthAlign(Properties::DepthAlign) with RECTIFIED_LEFT /
+     * RECTIFIED_RIGHT or LEFT / RIGHT instead. The RVC4 firmware does not read this setting.
+     *
+     * @param camera Camera from whose perspective the disparity/depth will be aligned
      */
     void setDepthAlign(CameraBoardSocket camera);
 

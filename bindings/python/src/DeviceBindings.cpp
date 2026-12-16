@@ -852,6 +852,45 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBase, getEmmcMemorySize))
         .def(
+            "getFlashMemorySize",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.getFlashMemorySize();
+            },
+            DOC(dai, DeviceBase, getFlashMemorySize))
+        .def(
+            "flashRead",
+            [](DeviceBase& d, uint32_t size, uint32_t offset) {
+                py::gil_scoped_release release;
+                return d.flashRead(size, offset);
+            },
+            py::arg("size"),
+            py::arg("offset") = 0,
+            DOC(dai, DeviceBase, flashRead))
+        .def(
+            "flashWrite",
+            [](DeviceBase& d, const std::vector<uint8_t>& data, uint32_t offset) {
+                py::gil_scoped_release release;
+                return d.flashWrite(data, offset);
+            },
+            py::arg("data"),
+            py::arg("offset") = 0,
+            DOC(dai, DeviceBase, flashWrite))
+        .def(
+            "flashBootHeader",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.flashBootHeader();
+            },
+            DOC(dai, DeviceBase, flashBootHeader))
+        .def(
+            "flashUsbRecoveryBootHeader",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.flashUsbRecoveryBootHeader();
+            },
+            DOC(dai, DeviceBase, flashUsbRecoveryBootHeader))
+        .def(
             "setProperties",
             [](DeviceBase& d, const DeviceProperties& properties) {
                 py::gil_scoped_release release;

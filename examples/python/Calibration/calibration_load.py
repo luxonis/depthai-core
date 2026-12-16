@@ -2,7 +2,6 @@
 import cv2
 import depthai as dai
 import argparse
-import cv2
 
 parser = argparse.ArgumentParser()
 parser.add_argument("calibJsonFile", help="Path to calibration file in json")
@@ -12,6 +11,7 @@ calibData = dai.CalibrationHandler(args.calibJsonFile)
 
 with dai.Pipeline() as pipeline:
     pipeline.setCalibrationData(calibData)
+    pipeline.setAutoCalibrationMode(dai.Pipeline.AutoCalibrationMode.OFF)
     # Define sources and output
     resolution = (640, 480)
     depth = pipeline.create(dai.node.Depth).build(
