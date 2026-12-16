@@ -1,5 +1,7 @@
 #include <argparse/argparse.hpp>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -9,8 +11,16 @@
 
 #include "depthai/depthai.hpp"
 
+std::atomic<bool> quitEvent(false);
+
+void signalHandler(int) {
+    quitEvent = true;
+}
+
 // Rectify a live stereo pair on the device or host. Press q to quit.
 int main(int argc, char** argv) {
+    signal(SIGTERM, signalHandler);
+    signal(SIGINT, signalHandler);
     argparse::ArgumentParser program("rectification");
     program.add_argument("--device").default_value(std::string("")).help("Device IP address or ID; auto-discover by default");
     program.add_argument("--backend").default_value(std::string("auto")).choices("auto", "cpu", "gpu", "hw", "host");
@@ -48,7 +58,7 @@ int main(int argc, char** argv) {
 
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(3));
-    while(pipeline.isRunning()) {
+    while(pipeline.isRunning() && !quitEvent) {
         const auto leftFrame = leftQueue->get<dai::ImgFrame>();
         const auto rightFrame = rightQueue->get<dai::ImgFrame>();
         if(!leftFrame || !rightFrame) break;
