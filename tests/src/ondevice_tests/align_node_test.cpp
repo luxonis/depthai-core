@@ -1108,6 +1108,50 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
     pipeline.wait();
 }
 
+TEST_CASE("Test Align gives a single image of a MessageGroup the same output as in a group of several images") {
+    const auto inputTransform = makeTransformWithTranslation(75.0F);
+    const auto alignToTransform = makeTransformWithTranslation(0.0F);
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::Align>();
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto inputQueue = align->input.createInputQueue();
+    auto alignToQueue = align->inputAlignTo.createInputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    const auto alignGroup = [&](const shared_ptr<dai::MessageGroup>& group) {
+        inputQueue->send(group);
+        alignToQueue->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
+        return getRequiredMessage<dai::MessageGroup>(alignedQueue);
+    };
+
+    // RAW8 keeps its stride on the way to Align: "raw8" has the stride of the depth frame, "raw8_padded" does not.
+    auto several = createDepthColorGroup(inputTransform);
+    auto raw8 = make_shared<dai::ImgFrame>(*several->get<dai::ImgFrame>("gray"));
+    raw8->setType(dai::ImgFrame::Type::RAW8);
+    several->add("raw8", raw8);
+    several->add("raw8_padded", withPaddedRaw8Rows(*several->get<dai::ImgFrame>("gray")));
+    const auto alignedSeveral = alignGroup(several);
+
+    for(const string name : {"gray", "nv12", "raw8", "raw8_padded"}) {
+        CAPTURE(name);
+        auto single = make_shared<dai::MessageGroup>();
+        setCommonMetadata(*single, 99);
+        single->add("depth", several->get<dai::ImgFrame>("depth"));
+        single->add(name, several->get<dai::ImgFrame>(name));
+        const auto alignedSingle = alignGroup(single);
+
+        const auto expected = alignedSeveral->get<dai::ImgFrame>(name)->getData();
+        const auto actual = alignedSingle->get<dai::ImgFrame>(name)->getData();
+        REQUIRE(std::count(expected.begin(), expected.end(), 0) < static_cast<std::ptrdiff_t>(expected.size()));
+        REQUIRE(std::equal(expected.begin(), expected.end(), actual.begin(), actual.end()));
+    }
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
 TEST_CASE("Test Align gives the same MessageGroup output on the device and on the host") {
     const auto staticDepthPlane = GENERATE(uint16_t{0}, kDepthMillimeters);
     const bool generalGeometry = GENERATE(false, true);

@@ -41,13 +41,12 @@ TEST_CASE("Align remaps GRAYF16 with the set interpolation and NaN outside the s
     CHECK(std::isnan(bicubic.at<float>(0, 2)));
 }
 
-TEST_CASE("Align gathers a depth group frame through one composed offset map", "[Align]") {
+TEST_CASE("Align gathers a depth group frame through the composed offset map and directly through the maps", "[Align]") {
     constexpr int kDepthStride = 5;
     const cv::Size alignedSize(3, 2);
     const std::vector<std::ptrdiff_t> alignedOffsets = {0, 1, 2, 3, -1, 5};
     const cv::Mat shiftSources = (cv::Mat_<int>(2, 3) << 1, dai::detail::kNoShiftSource, 2, 5, 4, 3);
     const std::vector<std::ptrdiff_t> rectifiedOffsets = {0, 3, kDepthStride + 2, -1, 1, 2 * kDepthStride + 3};
-    const dai::detail::ShiftedSourceMaps maps{alignedOffsets, shiftSources, rectifiedOffsets, kDepthStride};
 
     for(const int frameStride : {kDepthStride, 8}) {
         CAPTURE(frameStride);
@@ -55,12 +54,19 @@ TEST_CASE("Align gathers a depth group frame through one composed offset map", "
         for(int y = 0; y < 3; ++y) {
             for(int x = 0; x < 4; ++x) source[y * frameStride + x] = static_cast<uint8_t>(10 * (y + 1) + x);
         }
-        std::vector<int32_t> offsets;
-        dai::detail::composeSourceOffsets(maps, alignedSize, frameStride, offsets);
-        cv::Mat aligned(alignedSize, CV_8UC1);
-        dai::detail::gatherPlane(source.data(), aligned, offsets);
-
+        const auto rectifiedFrameOffsets = dai::detail::restrideOffsets(rectifiedOffsets, kDepthStride, frameStride);
+        CHECK(rectifiedFrameOffsets == std::vector<int32_t>{0, 3, frameStride + 2, -1, 1, 2 * frameStride + 3});
+        const dai::detail::ShiftedSourceMaps maps{alignedOffsets, shiftSources, rectifiedFrameOffsets};
         const cv::Mat expected = (cv::Mat_<uint8_t>(2, 3) << 13, 0, 22, 33, 0, 0);
-        CHECK(cv::norm(aligned, expected, cv::NORM_INF) == 0);
+
+        std::vector<int32_t> offsets;
+        dai::detail::composeSourceOffsets(maps, alignedSize, offsets);
+        cv::Mat throughComposedMap(alignedSize, CV_8UC1);
+        dai::detail::gatherPlane(source.data(), throughComposedMap, offsets);
+        CHECK(cv::norm(throughComposedMap, expected, cv::NORM_INF) == 0);
+
+        cv::Mat throughMaps(alignedSize, CV_8UC1);
+        dai::detail::gatherPlaneThroughMaps(source.data(), throughMaps, maps);
+        CHECK(cv::norm(throughMaps, expected, cv::NORM_INF) == 0);
     }
 }

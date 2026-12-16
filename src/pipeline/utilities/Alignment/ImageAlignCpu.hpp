@@ -172,40 +172,74 @@ inline void remapAndConvertDepth(const cv::Mat& input,
         std::max(1.0, static_cast<double>(output.cols) * output.rows / 16384.0));
 }
 
+inline std::vector<int32_t> restrideOffsets(const std::vector<std::ptrdiff_t>& offsets, std::ptrdiff_t stride, std::ptrdiff_t newStride) {
+    std::vector<int32_t> restrided(offsets.size());
+    for(size_t i = 0; i < offsets.size(); ++i) {
+        const auto offset = offsets[i];
+        restrided[i] = offset < 0 ? -1 : static_cast<int32_t>(stride == newStride ? offset : offset / stride * newStride + offset % stride);
+    }
+    return restrided;
+}
+
 struct ShiftedSourceMaps {
     const std::vector<std::ptrdiff_t>& alignedOffsets;
     const cv::Mat& shiftSources;
-    const std::vector<std::ptrdiff_t>& rectifiedOffsets;
-    std::ptrdiff_t depthStride;
+    const std::vector<int32_t>& rectifiedFrameOffsets;
+
+    struct Lookup {
+        const std::ptrdiff_t* alignedOffsets;
+        const int* shiftSources;
+        const int32_t* rectifiedFrameOffsets;
+
+        int32_t operator()(size_t alignedIndex) const {
+            const auto shifted = alignedOffsets[alignedIndex];
+            const auto rectified = shifted < 0 ? kNoShiftSource : shiftSources[shifted];
+            return rectified < 0 ? -1 : rectifiedFrameOffsets[rectified];
+        }
+    };
+
+    Lookup lookup(size_t alignedPixels) const {
+        CV_Assert(shiftSources.type() == CV_32SC1 && shiftSources.isContinuous());
+        CV_Assert(alignedOffsets.size() == alignedPixels && rectifiedFrameOffsets.size() == shiftSources.total());
+        return {alignedOffsets.data(), shiftSources.ptr<int>(), rectifiedFrameOffsets.data()};
+    }
 };
 
 template <typename ParallelFor = ImageAlignCpuParallelFor>
-inline void composeSourceOffsets(
-    const ShiftedSourceMaps& maps, cv::Size alignedSize, std::ptrdiff_t frameStride, std::vector<int32_t>& offsets, ParallelFor&& parallelFor = ParallelFor{}) {
-    CV_Assert(maps.shiftSources.type() == CV_32SC1 && maps.shiftSources.isContinuous());
-    CV_Assert(maps.alignedOffsets.size() == static_cast<size_t>(alignedSize.area()) && maps.rectifiedOffsets.size() == maps.shiftSources.total());
+inline void composeSourceOffsets(const ShiftedSourceMaps& maps,
+                                 cv::Size alignedSize,
+                                 std::vector<int32_t>& offsets,
+                                 ParallelFor&& parallelFor = ParallelFor{}) {
+    const auto frameOffset = maps.lookup(static_cast<size_t>(alignedSize.area()));
     offsets.resize(maps.alignedOffsets.size());
-    const auto* shiftSources = maps.shiftSources.ptr<int>();
-    const auto depthStride = maps.depthStride;
-    const auto compose = [&](const cv::Range& rows, const auto& toFrameOffset) {
-        const size_t end = static_cast<size_t>(rows.end) * alignedSize.width;
-        for(size_t i = static_cast<size_t>(rows.start) * alignedSize.width; i < end; ++i) {
-            const auto shifted = maps.alignedOffsets[i];
-            const auto rectified = shifted < 0 ? kNoShiftSource : shiftSources[shifted];
-            const auto offset = rectified < 0 ? std::ptrdiff_t{-1} : maps.rectifiedOffsets[rectified];
-            offsets[i] = offset < 0 ? -1 : static_cast<int32_t>(toFrameOffset(offset));
-        }
-    };
+    auto* composed = offsets.data();
     parallelFor(
         cv::Range(0, alignedSize.height),
-        [&](const cv::Range& rows) {
-            if(frameStride == depthStride) {
-                compose(rows, [](std::ptrdiff_t offset) { return offset; });
-            } else {
-                compose(rows, [&](std::ptrdiff_t offset) { return offset / depthStride * frameStride + offset % depthStride; });
-            }
+        [&, frameOffset, composed](const cv::Range& rows) {
+            const size_t end = static_cast<size_t>(rows.end) * alignedSize.width;
+            for(size_t i = static_cast<size_t>(rows.start) * alignedSize.width; i < end; ++i) composed[i] = frameOffset(i);
         },
         std::max(1.0, static_cast<double>(alignedSize.area()) / 16384.0));
+}
+
+template <typename ParallelFor = ImageAlignCpuParallelFor>
+inline void gatherPlaneThroughMaps(const uint8_t* source, cv::Mat& target, const ShiftedSourceMaps& maps, ParallelFor&& parallelFor = ParallelFor{}) {
+    CV_Assert(target.type() == CV_8UC1);
+    const auto frameOffset = maps.lookup(target.total());
+    parallelFor(
+        cv::Range(0, target.rows),
+        [&, frameOffset](const cv::Range& rows) {
+            const auto width = static_cast<size_t>(target.cols);
+            for(int y = rows.start; y < rows.end; ++y) {
+                auto* aligned = target.ptr<uint8_t>(y);
+                const size_t row = static_cast<size_t>(y) * width;
+                for(size_t x = 0; x < width; ++x) {
+                    const auto offset = frameOffset(row + x);
+                    aligned[x] = offset < 0 ? 0 : source[offset];
+                }
+            }
+        },
+        std::max(1.0, static_cast<double>(target.total()) / 16384.0));
 }
 
 template <typename ParallelFor = ImageAlignCpuParallelFor>
