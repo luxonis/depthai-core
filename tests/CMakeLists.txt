@@ -842,6 +842,8 @@ endif()
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
     dai_set_test_labels(image_align_cpu_test onhost ci)
+    dai_add_test(tof_stereo_fusion_processing_test src/onhost_tests/pipeline/utilities/tof_stereo_fusion_processing_test.cpp)
+    dai_set_test_labels(tof_stereo_fusion_processing_test onhost ci)
 endif()
 
 # Remote connection tests

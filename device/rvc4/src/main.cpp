@@ -1342,7 +1342,7 @@ int main(int argc, char** args) {
                       dai::DeviceModelZoo::NEURAL_DEPTH_384X240,
                       dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
                       dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
-                      dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804,
+                      dai::DeviceModelZoo::TOF_NEURAL_FUSION_1280X800,
                     };
             std::vector<dai::DeviceModelZoo> supportedModels;
             supportedModels.reserve(modelOrder.size());

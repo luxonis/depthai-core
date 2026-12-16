@@ -52,6 +52,7 @@ std::pair<int, int> NeuralDepth::getInputSize(DeviceModelZoo model) {
         case DeviceModelZoo::NEURAL_DEPTH_192X120:
             return {192, 120};
         case DeviceModelZoo::TOF_NEURAL_FUSION_672X804:
+        case DeviceModelZoo::TOF_NEURAL_FUSION_1280X800:
         default:
             throw std::runtime_error("Unknown DeviceModelZoo model");
     }

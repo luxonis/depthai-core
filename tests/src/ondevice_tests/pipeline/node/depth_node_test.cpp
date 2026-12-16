@@ -332,7 +332,7 @@ void requireReceiveFpsInRange(const std::shared_ptr<MessageQueue>& queue, float 
     REQUIRE(fps <= maxFps);
 }
 
-TEST_CASE("ToFStereoFusion: FPS configures neural depth and ToF subnodes", "[fusion-control]") {
+TEST_CASE("ToFStereoFusion: FPS configures stereo and ToF subnodes", "[fusion-control]") {
     skipUnlessRvc4Device();
     Pipeline pipeline;
     auto device = requireDefaultDevice(pipeline);
@@ -352,15 +352,53 @@ TEST_CASE("ToFStereoFusion: FPS configures neural depth and ToF subnodes", "[fus
     fusion->build(left, right, 15.f);
     auto depthQueue = fusion->depth.createOutputQueue(4, false);
     auto confidenceQueue = fusion->confidence.createOutputQueue(4, false);
-    auto neuralQueue = fusion->neuralDepth->depth.createOutputQueue(4, false);
+    auto rectifiedQueue = fusion->rectification->output1.createOutputQueue(4, false);
     auto tofQueue = fusion->tof->depth.createOutputQueue(4, false);
     PipelineStopGuard guard(pipeline);
     pipeline.start();
     REQUIRE_FALSE(requireStreamFrame(depthQueue, kDepthFrameTimeout)->getData().empty());
     REQUIRE_FALSE(requireStreamFrame(confidenceQueue, kDepthFrameTimeout)->getData().empty());
-    requireReceiveFpsInRange(neuralQueue, 12.f, 18.f);
+    requireReceiveFpsInRange(rectifiedQueue, 12.f, 18.f);
     requireReceiveFpsInRange(tofQueue, 12.f, 18.f);
     requireReceiveFpsInRange(depthQueue, 12.f, 18.f);
+}
+
+TEST_CASE("ToFStereoFusion: depth and confidence are in the rectified left view", "[fusion]") {
+    Pipeline pipeline;
+    auto device = requireDefaultDevice(pipeline);
+    if(device->getPlatform() != Platform::RVC4 || !deviceReportsTofSensor(device) || device->getStereoPairs().empty()) {
+        SKIP("Requires RVC4 with stereo and ToF.");
+    }
+    const bool crop = GENERATE(false, true);
+    const auto pair = requireFirstStereoPairForTest(device);
+    auto left = pipeline.create<node::Camera>()->build(pair.left);
+    auto right = pipeline.create<node::Camera>()->build(pair.right);
+    auto fusion = pipeline.create<beta::node::ToFStereoFusion>()->build(left, right, 15.f);
+    fusion->initialConfig->setConfidenceThreshold(0.0f).setCropToOverlap(crop);
+    auto depthQueue = fusion->depth.createOutputQueue(4, false);
+    auto confidenceQueue = fusion->confidence.createOutputQueue(4, false);
+    auto rectifiedQueue = fusion->rectification->output1.createOutputQueue(4, false);
+    PipelineStopGuard guard(pipeline);
+    pipeline.start();
+
+    const auto depth = requireStreamFrame(depthQueue, kDepthFrameTimeout);
+    const auto confidence = requireStreamFrame(confidenceQueue, kDepthFrameTimeout);
+    const auto rectified = requireStreamFrame(rectifiedQueue, kDepthFrameTimeout);
+    REQUIRE(depth->getType() == ImgFrame::Type::RAW16);
+    REQUIRE(confidence->getType() == ImgFrame::Type::RAW8);
+    REQUIRE(confidence->transformation.isEqualTransformation(depth->transformation));
+    if(crop) {
+        REQUIRE(depth->getWidth() < 1280);
+        REQUIRE(depth->transformation.getExtrinsics().rotationMatrix == rectified->transformation.getExtrinsics().rotationMatrix);
+    } else {
+        REQUIRE(depth->getWidth() == 1280);
+        REQUIRE(depth->getHeight() == 800);
+        REQUIRE(depth->transformation.isEqualTransformation(rectified->transformation));
+    }
+    const auto* pixels = reinterpret_cast<const uint16_t*>(depth->getData().data());
+    const size_t pixelCount = static_cast<size_t>(depth->getWidth()) * depth->getHeight();
+    const auto valid = pixelCount - static_cast<size_t>(std::count(pixels, pixels + pixelCount, uint16_t{0}));
+    REQUIRE(valid > pixelCount / 2);  // Without a threshold the network gives depth almost everywhere
 }
 
 struct UserDepthCameraSetup {
@@ -527,8 +565,7 @@ TEST_CASE("Depth: available methods can be queried before creating a pipeline", 
     if(hasTof) {
         expected.push_back(node::Depth::Algorithm::TOF);
     }
-    if(isRvc4 && hasStereoPair && hasTof && std::find(models.begin(), models.end(), DeviceModelZoo::NEURAL_DEPTH_MEDIUM) != models.end()
-       && std::find(models.begin(), models.end(), DeviceModelZoo::TOF_NEURAL_FUSION_672X804) != models.end()) {
+    if(isRvc4 && hasStereoPair && hasTof && std::find(models.begin(), models.end(), DeviceModelZoo::TOF_NEURAL_FUSION_1280X800) != models.end()) {
         expected.push_back(node::Depth::Algorithm::TOF_STEREO_FUSION);
     }
 
@@ -785,8 +822,8 @@ TEST_CASE("Depth: fusion validates existing camera FPS before adding a backend",
     REQUIRE(depth->hasRectifiedOutputs());
     const auto rectifiedBackend = std::dynamic_pointer_cast<dai::beta::node::ToFStereoFusion>(depth->getNodeMap().front());
     REQUIRE(rectifiedBackend != nullptr);
-    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->neuralDepth->rectification->output1);
-    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->neuralDepth->rectification->output2);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
 TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]") {
@@ -819,8 +856,8 @@ TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]")
     REQUIRE(depth->hasRectifiedOutputs());
     const auto rectifiedBackend = std::dynamic_pointer_cast<dai::beta::node::ToFStereoFusion>(depth->getNodeMap().front());
     REQUIRE(rectifiedBackend != nullptr);
-    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->neuralDepth->rectification->output1);
-    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->neuralDepth->rectification->output2);
+    REQUIRE(&depth->rectifiedLeft() == &rectifiedBackend->rectification->output1);
+    REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
     PipelineStopGuard guard(pipeline);
     pipeline.start();
     auto previousDepth = requireStreamFrame(depthQueue, kDepthFrameTimeout);

@@ -3,10 +3,44 @@
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
+#include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai::beta::node {
+
+namespace {
+
+/**
+ * Raw frame size of the ToF sensor mode that the environment variable DEPTHAI_TOF_FUSION_SENSOR_MODE names.
+ * This is an internal switch, not a public API yet. Unset, it gives the default mode.
+ */
+std::pair<uint32_t, uint32_t> tofRawSizeFromEnvironment(std::pair<uint32_t, uint32_t> defaultSize) {
+    constexpr const char* variable = "DEPTHAI_TOF_FUSION_SENSOR_MODE";
+    const auto mode = utility::getEnvAs<std::string>(variable, "");
+    if(mode.empty()) return defaultSize;
+    std::pair<uint32_t, uint32_t> size;
+    if(mode == "FREQUENCY_3") {
+        size = {1344, 7244};
+    } else if(mode == "FREQUENCY_2") {
+        size = {1344, 4832};
+    } else if(mode == "FREQUENCY_1") {
+        size = {1344, 2420};
+    } else if(mode == "FREQUENCY_2_BINNED") {
+        size = {672, 2420};
+    } else if(mode == "FREQUENCY_3_BINNED") {
+        size = {672, 3626};
+    } else {
+        throw std::invalid_argument(std::string(variable) + " must be FREQUENCY_3, FREQUENCY_2, FREQUENCY_1, FREQUENCY_2_BINNED or FREQUENCY_3_BINNED, got '"
+                                    + mode + "'");
+    }
+    logger::warn("ToFStereoFusion: ToF sensor mode {} ({}x{} raw) from {}", mode, size.first, size.second, variable);
+    return size;
+}
+
+}  // namespace
 
 ToFStereoFusion::ToFStereoFusion(const std::shared_ptr<Device>& device)
     : DeviceNodeCRTP(device), initialConfig(std::make_shared<ToFStereoFusionConfig>(properties.initialConfig)) {
@@ -26,13 +60,24 @@ void ToFStereoFusion::buildInternal() {
     if(getDevice() && getDevice()->getPlatform() != Platform::RVC4) {
         throw std::runtime_error("ToFStereoFusion is only supported on RVC4 devices.");
     }
-    sync->out.link(syncedInputs);
+    tofSync->setRunOnHost(false);
+    tofSync->out.link(align->input);
+    align->setRunOnHost(false);
+    align->inputAlignTo.setWaitForMessage(false);  // Only its transformation is used
+    rectification->output1.link(alignReference);
+    alignTarget.link(align->inputAlignTo);  // The view of the rectified left image at the size the network takes the ToF data in
+
     sync->setRunOnHost(false);
     sync->setSyncThreshold(std::chrono::milliseconds(50));
+    rectification->output1.link(sync->inputs["left"]);
+    rectification->output2.link(sync->inputs["right"]);
+    align->outputAligned.link(sync->inputs["tof"]);
+    sync->out.link(syncedInputs);
+
     nnInput.link(neuralNetwork->input);
     neuralNetwork->out.link(nnDataInput);
-    nnDataInput.setBlocking(false);
-    neuralNetwork->setModelFromDeviceZoo(DeviceModelZoo::TOF_NEURAL_FUSION_672X804);
+    neuralNetwork->setModelFromDeviceZoo(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800);
+    neuralNetwork->setNumInferenceThreads(1);  // One network instance keeps the results in order
 }
 
 std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<dai::node::Camera>& left,
@@ -59,22 +104,19 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
         logger::warn("ToFStereoFusion camera FPS values differ (left: {}, right: {}); outputs may not synchronize", leftFps, rightFps);
     }
 
-    constexpr auto neuralDepthModel = DeviceModelZoo::NEURAL_DEPTH_MEDIUM;
-    const auto neuralDepthInputSize = dai::node::NeuralDepth::getInputSize(neuralDepthModel);
-    auto* leftOutput = left->requestOutput(neuralDepthInputSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, true, 0.0f);
-    auto* rightOutput = right->requestOutput(neuralDepthInputSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, true, 0.0f);
-    neuralDepth->build(*leftOutput, *rightOutput, neuralDepthModel);
-    neuralDepth->initialConfig->setConfidenceThreshold(209);
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    leftOutput->link(neuralDepth->left);
-    rightOutput->link(neuralDepth->right);
-#endif
-    tof->build(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps);
-    tof->setOutputUndistortion(true);
-    neuralDepth->depth.link(sync->inputs["neuralDepth"]);
-    neuralDepth->confidence.link(sync->inputs["neuralConfidence"]);
-    tof->tofBaseNode.depth.link(sync->inputs["tofDepth"]);
-    tof->tofBaseNode.confidence.link(sync->inputs["tofConfidence"]);
+    constexpr std::pair<uint32_t, uint32_t> networkSize{1280, 800};
+    auto* leftOutput = left->requestOutput(networkSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, false);
+    auto* rightOutput = right->requestOutput(networkSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, false);
+    rectification->setBackend(dai::node::Rectification::Backend::HW);
+    rectification->setAlphaScaling(0.0f);
+    rectification->setOutputSize(networkSize);
+    leftOutput->link(rectification->input1);
+    rightOutput->link(rectification->input2);
+
+    tof->buildWithRawSize(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps, tofRawSizeFromEnvironment(dai::node::ToF::DEFAULT_RAW_SIZE));
+    tof->tofBaseNode.depth.link(tofSync->inputs["depth"]);  // Align takes the depth of a group from the entry "depth"
+    tof->tofBaseNode.confidence.link(tofSync->inputs["confidence"]);
+    tof->tofBaseNode.depth.link(tofReference);
     return std::static_pointer_cast<ToFStereoFusion>(shared_from_this());
 }
 
