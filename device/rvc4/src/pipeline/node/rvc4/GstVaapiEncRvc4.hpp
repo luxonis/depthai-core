@@ -22,7 +22,6 @@ class GstVaapiEnc {
     GMainLoop* main_loop;
     GstElement* pipeline;
     GstElement* src;
-    GstElement* videoconvert;
     GstElement* encoder;
     GstElement* capsfilter;
     GstElement* appsink;
@@ -31,8 +30,6 @@ class GstVaapiEnc {
     std::shared_ptr<spdlog::async_logger> logger;
 
     GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger);
-
-    const char* get_encoder_name_by_video_prop(dai::VideoEncoderProperties::Profile profile);
 
     std::function<void(const uint8_t* buffer, const int size, const int width, const int height)> handle_buffer;
 

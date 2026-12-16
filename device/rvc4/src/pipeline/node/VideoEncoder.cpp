@@ -292,9 +292,7 @@ void VideoEncoder::run() {
         logger->warn("Both bitrate and maxBitrate are set, bitrate will be ignored.");
         properties.bitrate = properties.maxBitrate;
     }
-    const auto useGstreamer =
-        properties.profile
-        != VideoEncoderProperties::Profile::MJPEG;  // qtijpegenc blocks while the camera holds QMMF. The offline JPEG CHI postproc faults in DoEncode.
+    const auto useGstreamer = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
     if(useGstreamer) {
         auto pipeline = std::make_shared<GstVaapiEnc>(properties, logger);
         if(pipeline->encoder == nullptr || pipeline->src == nullptr || pipeline->appsink == nullptr) {

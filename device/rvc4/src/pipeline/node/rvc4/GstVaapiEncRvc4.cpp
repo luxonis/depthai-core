@@ -1,8 +1,6 @@
 #include "GstVaapiEncRvc4.hpp"
 // Temporary path, TODO install properly
 #include <gst/allocators/gstfdmemory.h>
-#include <gst/memory/gstmempool.h>
-#include <qmmf-sdk/qmmf_buffer.h>
 
 #include <algorithm>
 #include <array>
@@ -106,23 +104,6 @@ static GstFlowReturn on_new_sample(GstElement* elem, GstVaapiEnc* vaapiEncClass)
     }
     return GST_FLOW_ERROR;
 }
-const char* GstVaapiEnc::get_encoder_name_by_video_prop(dai::VideoEncoderProperties::Profile profile) {
-    switch(profile) {
-        case dai::VideoEncoderProperties::Profile::MJPEG: {
-            return "jpegenc";  // qtijpegenc opens QMMF and does not return while the camera already holds it
-        }
-        case dai::VideoEncoderProperties::Profile::H265_MAIN:
-        case dai::VideoEncoderProperties::Profile::H264_BASELINE:
-        case dai::VideoEncoderProperties::Profile::H264_HIGH:
-        case dai::VideoEncoderProperties::Profile::H264_MAIN:
-            return "qtic2venc";
-
-        default:
-            // TODO(themarpe) - error out instead
-            return "qtic2venc";
-            break;
-    }
-}
 
 GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger) : inputPts(props.frameRate) {
     this->logger = logger;
@@ -136,24 +117,19 @@ GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdl
     }
 
     gst_init(0, NULL);
-    const char* encoder_name = get_encoder_name_by_video_prop(props.profile);
 
     pipeline = gst_pipeline_new(NULL);
     src = gst_element_factory_make("appsrc", NULL);
-    encoder = gst_element_factory_make(encoder_name, NULL);
+    encoder = gst_element_factory_make("qtic2venc", NULL);  // H.264 and H.265 only: VideoEncoder encodes MJPEG with the hardware JPEG encoder
     capsfilter = gst_element_factory_make("capsfilter", NULL);
     appsink = gst_element_factory_make("appsink", NULL);
-    videoconvert = nullptr;
-    if(props.profile == dai::VideoEncoderProperties::Profile::MJPEG) {
-        videoconvert = gst_element_factory_make("videoconvert", NULL);
-    }
 
     if(!src) {
         logger->error("Failed to create appsrc");
         return;
     }
     if(!encoder) {
-        logger->error("Failed to create encoder {}", encoder_name);
+        logger->error("Failed to create encoder qtic2venc");
         return;
     }
     if(!capsfilter) {
@@ -164,26 +140,14 @@ GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdl
         logger->error("Failed to create appsink");
         return;
     }
-    if(props.profile == dai::VideoEncoderProperties::Profile::MJPEG && videoconvert == nullptr) {
-        logger->error("Failed to create videoconvert");
-        encoder = nullptr;
-        return;
-    }
 
     g_object_set(src, "block", TRUE, "max-buffers", static_cast<guint64>(1), "max-bytes", static_cast<guint64>(0), NULL);
     g_object_set(appsink, "emit-signals", TRUE, "sync", FALSE, "max-buffers", static_cast<guint>(1), "enable-last-sample", FALSE, NULL);
     g_signal_connect(appsink, "new-sample", G_CALLBACK(on_new_sample), this);
     set_encoder_props(props);
-    gboolean linked = FALSE;
-    if(videoconvert != nullptr) {
-        gst_bin_add_many(GST_BIN(pipeline), src, videoconvert, encoder, capsfilter, appsink, NULL);
-        linked = gst_element_link_many(src, videoconvert, encoder, capsfilter, appsink, NULL);
-    } else {
-        gst_bin_add_many(GST_BIN(pipeline), src, encoder, capsfilter, appsink, NULL);
-        linked = gst_element_link_many(src, encoder, capsfilter, appsink, NULL);
-    }
-    if(!linked) {
-        logger->error("VideoEncoder failed to link the {} pipeline", encoder_name);
+    gst_bin_add_many(GST_BIN(pipeline), src, encoder, capsfilter, appsink, NULL);
+    if(!gst_element_link_many(src, encoder, capsfilter, appsink, NULL)) {
+        logger->error("VideoEncoder failed to link the qtic2venc pipeline");
         encoder = nullptr;
         return;
     }
@@ -198,7 +162,6 @@ void GstVaapiEnc::set_encoder_props(dai::VideoEncoderProperties props) {
     this->props = props;
     uint32_t rateCtrlMode = 1;  // constant
     uint32_t bitrate = props.bitrate;
-    std::int32_t qualityClamped = std::clamp(props.quality, 0, 100);
     switch(props.profile) {
         case dai::VideoEncoderProperties::Profile::H264_BASELINE:
         case dai::VideoEncoderProperties::Profile::H264_HIGH:
@@ -229,13 +192,6 @@ void GstVaapiEnc::set_encoder_props(dai::VideoEncoderProperties props) {
             }
 
             break;
-        case dai::VideoEncoderProperties::Profile::MJPEG:
-            g_object_set(encoder, "quality", qualityClamped, NULL);
-            // TODO Lossless - it seems there is no option for it in GStreamer
-            if(props.lossless) {
-                logger->error("Lossless encoding is not supported for MJPEG encoder on RVC4");
-            }
-            break;
         default:
             break;
     }
@@ -254,9 +210,6 @@ void GstVaapiEnc::set_encoder_props(dai::VideoEncoderProperties props) {
         case dai::VideoEncoderProperties::Profile::H265_MAIN:
             caps = gst_caps_new_simple("video/x-h265", "profile", G_TYPE_STRING, "main", NULL);
             break;
-        case dai::VideoEncoderProperties::Profile::MJPEG:
-            caps = gst_caps_new_simple("image/jpeg", NULL);
-            break;
         default:
             break;
     }
@@ -271,7 +224,6 @@ void GstVaapiEnc::requestKeyframe() {
         logger->warn("VideoEncoder cannot force a keyframe before the encoder exists");
         return;
     }
-    if(props.profile == dai::VideoEncoderProperties::Profile::MJPEG) return;
     keyframeRequested.store(true, std::memory_order_release);  // Defer trigger-iframe: it null-dereferences the Codec2 engine before the first encoded picture.
     logger->debug("VideoEncoder queued an IDR request");
 }
@@ -300,7 +252,7 @@ void GstVaapiEnc::set_appsrc_caps(const int width, const int height, const int f
     this->width = width;
     this->height = height;
 
-    if(props.bitrate == 0 && props.maxBitrate == 0 && props.profile != dai::VideoEncoderProperties::Profile::MJPEG) {
+    if(props.bitrate == 0 && props.maxBitrate == 0) {
         const auto autoBitrate = get_auto_bitrate(width, height, fps);
         logger->info("VideoEncoder: automatic bitrate set to {} bit/s for {}x{}@{}", autoBitrate, width, height, fps);
         g_object_set(encoder, "target-bitrate", autoBitrate, NULL);
@@ -316,7 +268,7 @@ void GstVaapiEnc::set_appsrc_caps(const int width, const int height, const int f
     }
     printf("Setting the datatype: %s\n", formatName.c_str());
 
-    GstCaps* caps = gst_caps_from_string(props.profile == dai::VideoEncoderProperties::Profile::MJPEG ? "video/x-raw" : "video/x-raw(memory:GBM)");
+    GstCaps* caps = gst_caps_from_string("video/x-raw(memory:GBM)");
 
     gst_caps_set_simple(caps, "format", G_TYPE_STRING, formatName.c_str(), NULL);
     gst_caps_set_simple(caps, "width", G_TYPE_INT, width, NULL);
@@ -347,7 +299,7 @@ std::tuple<bool, std::string> GstVaapiEnc::push_to_encoder(std::shared_ptr<dai::
         int planeStride = frame->getPlaneStride();
 
         auto* halMem = dynamic_cast<dai::gate::HalBufferMemory*>(data.get());
-        if(props.profile != dai::VideoEncoderProperties::Profile::MJPEG && halMem != nullptr && halMem->privHnd != nullptr && halMem->privHnd->fd >= 0) {
+        if(halMem != nullptr && halMem->privHnd != nullptr && halMem->privHnd->fd >= 0) {
             if(inputFdAllocator == nullptr) {
                 inputFdAllocator = gst_fd_allocator_new();
                 if(inputFdAllocator == nullptr) {
