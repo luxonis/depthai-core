@@ -63,6 +63,7 @@
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
 #include "utility/spdlog-fmt.hpp"
+#include "xlink/XLinkTimeouts.hpp"
 
 namespace {
 
@@ -175,6 +176,11 @@ const unsigned int DEFAULT_CRASHDUMP_TIMEOUT_MS = 9000;
 constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
 const unsigned int DEFAULT_RPC_READ_TIMEOUT = 10000;
 const unsigned int DEFAULT_RPC_WRITE_TIMEOUT = 0;  // 0 means blocking
+
+static bool isHeldByAHost(const deviceDesc_t& desc) {
+    if(desc.protocol == X_LINK_LOCAL_SHDMEM) return false;                   // Always booted: the firmware runs on the device itself
+    return desc.state == X_LINK_BOOTED || desc.state == X_LINK_GATE_BOOTED;  // Another process has it, or its host just died and it has not rebooted
+}
 
 static void getFlashingPermissions(bool& factoryPermissions, bool& protectedPermissions) {
     auto permissionEnv = utility::getEnvAs<std::string>("DEPTHAI_ALLOW_FACTORY_FLASHING", "");
@@ -1028,25 +1034,42 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     if(deviceInfo.state == X_LINK_ANY_STATE || deviceInfo.protocol == X_LINK_ANY_PROTOCOL) {
         auto timeout = getDefaultSearchTime();
         auto startSearchTime = std::chrono::steady_clock::now();
+        auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
+        const auto bootupTimeout = xlink::getBootupTimeout();
 
-        deviceDesc_t foundDesc;
+        deviceDesc_t foundDesc = {};
         XLinkError_t ret = X_LINK_DEVICE_NOT_FOUND;
+        bool sawHeldDevice = false;
+        bool sawReboot = false;
         do {
+            if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // close() joins the monitor thread that runs this
             ret = XLinkConnection::findFirstSuitableDevice(deviceInfo, foundDesc);
             if(ret == X_LINK_SUCCESS) {
-                pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
-                break;
+                if(!(waitForHeldDevice && isHeldByAHost(foundDesc))) {
+                    pimpl->logger.trace("Found device by given DeviceInfo: {}", deviceInfo.toString());
+                    break;
+                }
+                if(!sawHeldDevice) {
+                    sawHeldDevice = true;
+                    pimpl->logger.info("Device {} is held by a host, waiting up to {} for it to become available", DeviceInfo(foundDesc).toString(), timeout);
+                }
+            } else if(sawHeldDevice && !sawReboot) {
+                sawReboot = true;  // A held device that stops answering is rebooting: it gets the boot time on top of the search time
+                deadline += bootupTimeout;
+                pimpl->logger.info("Device {} stopped answering, it is rebooting: waiting up to {} more for it", deviceInfo.toString(), bootupTimeout);
             }
-            if(timeout < SEARCH_INTERVAL) {
-                std::this_thread::sleep_for(timeout);
-                break;
-            } else {
-                std::this_thread::sleep_for(SEARCH_INTERVAL);
-            }
-        } while(std::chrono::steady_clock::now() - startSearchTime < timeout);
+            const auto remaining = deadline - std::chrono::steady_clock::now();
+            if(remaining <= std::chrono::steady_clock::duration::zero()) break;
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(SEARCH_INTERVAL, remaining));
+        } while(std::chrono::steady_clock::now() < deadline);
+        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // Set during the last search or sleep
 
         if(ret == X_LINK_SUCCESS) {
+            if(sawHeldDevice && isHeldByAHost(foundDesc)) {
+                pimpl->logger.warn("Device {} is still held by a host after the search time of {}", DeviceInfo(foundDesc).toString(), timeout);
+            }
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo = DeviceInfo(foundDesc);
@@ -1056,6 +1079,14 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             {
                 std::lock_guard<std::mutex> lock(deviceInfoMtx);
                 deviceInfo.state = X_LINK_ANY_STATE;
+            }
+            if(sawReboot) {
+                pimpl->logger.warn(
+                    "Device {} was held by a host, then stopped answering and did not come back within the search time of {} plus the boot timeout of "
+                    "{}: retry, or raise DEPTHAI_BOOTUP_TIMEOUT",
+                    deviceInfo.toString(),
+                    timeout,
+                    bootupTimeout);
             }
             pimpl->logger.error("Searched, but no actual device found by given DeviceInfo: {}", deviceInfo.toString());
         }
@@ -1560,6 +1591,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
+                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();
@@ -1893,6 +1925,41 @@ int DeviceBase::getEthernetLinkDuplex() {
 
 int64_t DeviceBase::getEmmcMemorySize() {
     return pimpl->rpcCallChecked<int64_t>("getEmmcMemorySize");
+}
+
+uint64_t DeviceBase::getFlashMemorySize() {
+    return pimpl->rpcCallChecked<uint64_t>("getFlashMemorySize");
+}
+
+constexpr size_t FLASH_SECTOR_SIZE = 64 * 1024;
+
+std::vector<uint8_t> DeviceBase::flashRead(uint32_t size, uint32_t offset) {
+    std::vector<uint8_t> data;
+    while(data.size() < size) {
+        const auto count = static_cast<uint32_t>(std::min(FLASH_SECTOR_SIZE, size - data.size()));
+        const auto chunk = pimpl->rpcCallChecked<std::vector<uint8_t>>("flashRead", count, static_cast<uint32_t>(offset + data.size()));
+        data.insert(data.end(), chunk.begin(), chunk.end());
+    }
+    return data;
+}
+
+void DeviceBase::flashWrite(const std::vector<uint8_t>& data, uint32_t offset) {
+    if(uint64_t{offset} + data.size() > getFlashMemorySize()) throw std::runtime_error("Write is past the end of the NOR flash");
+    for(size_t written = 0; written < data.size();) {
+        const size_t count = std::min(FLASH_SECTOR_SIZE - (offset + written) % FLASH_SECTOR_SIZE, data.size() - written);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(written);
+        pimpl->rpcCallCheckedVoid(
+            "flashWrite", std::vector<uint8_t>(begin, begin + static_cast<std::ptrdiff_t>(count)), static_cast<uint32_t>(offset + written));
+        written += count;
+    }
+}
+
+void DeviceBase::flashBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashBootHeader");
+}
+
+void DeviceBase::flashUsbRecoveryBootHeader() {
+    pimpl->rpcCallCheckedVoid("flashUsbRecoveryBootHeader");
 }
 
 void DeviceBase::setSippBufferSize(int sizeBytes) {

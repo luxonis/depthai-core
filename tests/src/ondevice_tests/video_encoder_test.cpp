@@ -513,6 +513,27 @@ void checkMatchesReference(const EncodedStream& stream, const EncodedStream& ref
     CHECK(static_cast<double>(stream.bytes) <= 1.25 * static_cast<double>(reference.bytes));
 }
 
+// Smooth, so that JPEG loses little, and different for every index
+cv::Mat uniqueImage(cv::Size size, int index) {
+    cv::Mat colors(6, 8, CV_8UC3), image;
+    cv::RNG(index + 1).fill(colors, cv::RNG::UNIFORM, 64, 192);
+    cv::resize(colors, image, size, 0, 0, cv::INTER_LINEAR);
+    return image;
+}
+
+// The BGR image that a JPEG decoder gives for these NV12 planes: it reads them as full range, unlike getCvFrame
+cv::Mat jpegColors(const std::shared_ptr<dai::ImgFrame>& nv12, cv::Rect crop) {
+    const int width = static_cast<int>(nv12->getWidth()), height = static_cast<int>(nv12->getHeight());
+    const cv::Mat planes = nv12->getFrame();
+    cv::Mat chroma, bgr;
+    cv::resize(planes.rowRange(height, height * 3 / 2).reshape(2), chroma, cv::Size(width, height), 0, 0, cv::INTER_LINEAR);
+    const std::vector<cv::Mat> inputs{planes.rowRange(0, height), chroma};
+    cv::Mat yCrCb(height, width, CV_8UC3);
+    cv::mixChannels(inputs, std::vector<cv::Mat>{yCrCb}, {0, 0, 2, 1, 1, 2});
+    cv::cvtColor(yCrCb(crop), bgr, cv::COLOR_YCrCb2BGR);
+    return bgr;
+}
+
 }  // namespace
 
 TEST_CASE("Test VideoEncoder H264 & H265 with missing or wrong input timestamps") {
@@ -537,6 +558,50 @@ TEST_CASE("Test VideoEncoder H264 & H265 with missing or wrong input timestamps"
     for(const auto timestamps : {InputTimestamps::HOST_ONLY, InputTimestamps::NONE, InputTimestamps::GO_BACK}) {
         CAPTURE(toString(timestamps));
         checkMatchesReference(encodeHostFrames(frames, profile, TIMESTAMP_TEST_FPS, timestamps, encodedPath), reference);
+    }
+}
+
+TEST_CASE("Test VideoEncoder MJPEG frames contain the input frame with the same sequence number") {
+    constexpr int numFrames = 30;
+    constexpr float fps = 30.0f;
+    const auto size = GENERATE(cv::Size(640, 480), cv::Size(1920, 1080));
+    const bool throughImageManip = GENERATE(false, true);
+    CAPTURE(size, throughImageManip);
+    const cv::Rect crop = throughImageManip ? cv::Rect(cv::Point(32, 32), size) : cv::Rect(cv::Point(0, 0), size);
+    const cv::Size inputSize(size.width + 2 * crop.x, size.height + 2 * crop.y);
+
+    std::vector<cv::Mat> images;
+    for(int i = 0; i < numFrames; ++i) images.push_back(uniqueImage(inputSize, i));
+
+    dai::Pipeline pipeline;
+    auto encoder = pipeline.create<dai::node::VideoEncoder>();
+    encoder->setDefaultProfilePreset(fps, dai::VideoEncoderProperties::Profile::MJPEG);
+    encoder->input.setBlocking(true);
+    auto* input = &encoder->input;
+    if(throughImageManip) {
+        auto manip = pipeline.create<dai::node::ImageManip>();
+        manip->initialConfig->addCrop(crop.x, crop.y, crop.width, crop.height);
+        manip->setMaxOutputFrameSize(size.area() * 3);
+        manip->inputImage.setBlocking(true);
+        manip->out.link(encoder->input);
+        input = &manip->inputImage;
+    }
+    auto inputQueue = input->createInputQueue(4, true);
+    auto outputQueue = encoder->out.createOutputQueue(numFrames, true);
+    pipeline.start();
+    REQUIRE(sendFrames(*inputQueue, images, fps, InputTimestamps::DEVICE_AND_HOST) == numFrames);
+
+    for(int i = 0; i < numFrames; ++i) {
+        CAPTURE(i);
+        bool timedOut = false;
+        const auto encoded = outputQueue->get<dai::EncodedFrame>(FRAME_TIMEOUT, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(encoded->getSequenceNum() == i);
+        const auto jpeg = encoded->getData();
+        const cv::Mat decoded = cv::imdecode(cv::Mat(1, static_cast<int>(jpeg.size()), CV_8UC1, jpeg.data()), cv::IMREAD_COLOR);
+        REQUIRE(decoded.size() == size);
+        const cv::Mat expected = jpegColors(makeHostFrame(images[i], i, {}, InputTimestamps::NONE), crop);
+        CHECK(cv::PSNR(decoded, expected) > 30.0);
     }
 }
 

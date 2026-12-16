@@ -53,7 +53,7 @@ class Depth : public DeviceNodeGroup {
     };
 
     /**
-     * Algorithm-specific configuration (DeviceModelZoo for NEURAL, StereoDepth::PresetMode for STEREO,
+     * Algorithm-specific configuration (DeviceModelZoo for NEURAL or NEURAL_ASSISTED_STEREO, StereoDepth::PresetMode for STEREO,
      * or std::monostate for backends without a selectable profile).
      */
     using Config = std::variant<std::monostate, DeviceModelZoo, StereoDepth::PresetMode>;
@@ -277,7 +277,7 @@ class Depth : public DeviceNodeGroup {
     static Selection selectBackend(Platform platform,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
-                                   const std::vector<Algorithm>& supportedAlgorithms,
+                                   std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool requireFpsAndResolutionMatch = false);
 
@@ -287,6 +287,9 @@ class Depth : public DeviceNodeGroup {
                                      const StereoPair& pair,
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
                                      const std::optional<float>& fps);
+
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested,
+                                                       DeviceModelZoo model);  // >= model input, width % 128 == 0, height % 4 == 0
 
     void wireAlignment(Algorithm active, const std::shared_ptr<Device>& device);
 
