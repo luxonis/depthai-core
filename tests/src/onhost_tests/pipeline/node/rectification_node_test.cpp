@@ -139,6 +139,36 @@ TEST_CASE("Rectification alpha one retains wide-lens corners after inverse disto
     }
 }
 
+TEST_CASE("Rectification alpha of a flipped image is the flipped projection of the upright one", "[Rectification]") {
+    using Matrix = std::array<std::array<float, 3>, 3>;
+    const Matrix left = {{{280, 0, 322}, {0, 278, 205}, {0, 0, 1}}};
+    const Matrix right = {{{290, 0, 315}, {0, 285, 198}, {0, 0, 1}}};
+    const std::vector<float> distortion = {-0.12f, 0.02f, 0.001f, -0.002f, 0, 0.01f, 0, 0, 0, 0, 0, 0, 0.002f, -0.003f};
+    const double angle = 8 * std::acos(-1.) / 180;
+    const Matrix rotation = {{{float(std::cos(angle)), 0, float(std::sin(angle))}, {0, 1, 0}, {float(-std::sin(angle)), 0, float(std::cos(angle))}}};
+    const Matrix identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    const bool mirror = GENERATE(false, true), flip = GENERATE(false, true);
+    const float alpha = GENERATE(0.f, 0.5f, 1.f);
+    CAPTURE(mirror, flip, alpha);
+    const auto flipped = [&](Matrix k) {  // A reversed sensor readout moves pixel x to 639 - x and pixel y to 399 - y
+        if(mirror) k[0] = {-k[0][0], 0, 639 - k[0][2]};
+        if(flip) k[1] = {0, -k[1][1], 399 - k[1][2]};
+        return k;
+    };
+    const auto checkEqual = [](const Matrix& actual, const Matrix& expected) {
+        for(int row = 0; row < 3; ++row)
+            for(int col = 0; col < 3; ++col) REQUIRE_THAT(actual[row][col], Catch::Matchers::WithinAbs(expected[row][col], 1e-2));
+    };
+    checkEqual(dai::impl::undistortionAlphaCameraMatrix(flipped(left), distortion, 640, 400, alpha),
+               flipped(dai::impl::undistortionAlphaCameraMatrix(left, distortion, 640, 400, alpha)));
+    const auto upright = dai::impl::rectificationAlphaCameraMatrix(left, distortion, rotation, 640, 400, right, distortion, identity, 640, 400, alpha);
+    // Both outputs use the left projection, so they follow the left flips whatever the right image has.
+    for(const auto& rightCamera : {right, flipped(right)}) {
+        checkEqual(dai::impl::rectificationAlphaCameraMatrix(flipped(left), distortion, rotation, 640, 400, rightCamera, distortion, identity, 640, 400, alpha),
+                   flipped(upright));
+    }
+}
+
 TEST_CASE("Rectification alpha gives a usable camera matrix when inverse distortion diverges", "[Rectification]") {
     const std::array<std::array<float, 3>, 3> camera = {{{282.95117f, 0, 320.87778f}, {0, 282.93619f, 207.48785f}, {0, 0, 1}}};
     const std::vector<float> distortion = {
