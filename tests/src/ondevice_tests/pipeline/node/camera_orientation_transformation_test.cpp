@@ -3,6 +3,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -29,7 +30,8 @@ std::pair<dai::DeviceInfo, std::vector<dai::CameraBoardSocket>> findCalibratedCa
 std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> capture(const dai::DeviceInfo& deviceInfo,
                                                                                   const std::vector<dai::CameraBoardSocket>& sockets,
                                                                                   dai::CameraImageOrientation orientation,
-                                                                                  const dai::Device::Config& config = {}) {
+                                                                                  const dai::Device::Config& config = {},
+                                                                                  std::optional<float> undistortAlpha = std::nullopt) {
     const auto start = std::chrono::steady_clock::now();
     auto rebooted = [&] {
         const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
@@ -43,7 +45,11 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
     for(const auto socket : sockets) {
         auto camera = pipeline.create<dai::node::Camera>()->build(socket);
         camera->setImageOrientation(orientation);
-        queues[{socket, false}] = camera->requestOutput({640, 400})->createOutputQueue();
+        queues[{socket, false}] =
+            camera
+                ->requestOutput(
+                    {640, 400}, std::nullopt, dai::ImgResizeMode::CROP, std::nullopt, undistortAlpha ? std::optional<bool>(true) : std::nullopt, undistortAlpha)
+                ->createOutputQueue();
         queues[{socket, true}] = camera->requestIspOutput()->createOutputQueue();
     }
     pipeline.start();
@@ -57,14 +63,14 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
     return captures;
 }
 
-void checkIntrinsics(const dai::ImgTransformation& actual, const dai::ImgTransformation& expected) {
+void checkIntrinsics(const dai::ImgTransformation& actual, const dai::ImgTransformation& expected, double tolerance = 1e-2) {
     CHECK(actual.getSize() == expected.getSize());
     const auto actualK = actual.getIntrinsicMatrix();
     const auto expectedK = expected.getIntrinsicMatrix();
     for(int row = 0; row < 3; ++row) {
         for(int col = 0; col < 3; ++col) {
             CAPTURE(row, col);
-            CHECK_THAT(actualK[row][col], Catch::Matchers::WithinAbs(expectedK[row][col], 1e-2));
+            CHECK_THAT(actualK[row][col], Catch::Matchers::WithinAbs(expectedK[row][col], tolerance));
         }
     }
 }
@@ -74,19 +80,23 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
     const auto [deviceInfo, sockets] = findCalibratedCameras();
     if(sockets.empty()) SKIP("No calibrated camera");
 
-    const auto normal = capture(deviceInfo, sockets, dai::CameraImageOrientation::NORMAL);
+    const auto undistortAlpha = GENERATE(std::optional<float>{}, std::optional<float>{0.5f});
+    CAPTURE(undistortAlpha.has_value());
+    const auto normal = capture(deviceInfo, sockets, dai::CameraImageOrientation::NORMAL, {}, undistortAlpha);
     for(const auto orientation :
         {dai::CameraImageOrientation::HORIZONTAL_MIRROR, dai::CameraImageOrientation::VERTICAL_FLIP, dai::CameraImageOrientation::ROTATE_180_DEG}) {
         const int flips = static_cast<int>(orientation);
-        for(const auto& [key, oriented] : capture(deviceInfo, sockets, orientation)) {
+        for(const auto& [key, oriented] : capture(deviceInfo, sockets, orientation, {}, undistortAlpha)) {
             CAPTURE(flips, static_cast<int>(key.first), key.second);
             auto expected = normal.at(key);
             if(flips & 1) expected.addFlipHorizontal();
             if(flips & 2) expected.addFlipVertical();
             // addFlip* maps x to W - x, the reversed readout to W - 1 - x: one pixel of the ISP frame, before the output's resize
-            const float pixel = normal.at(key).getIntrinsicMatrix()[0][0] / normal.at({key.first, true}).getIntrinsicMatrix()[0][0];
+            // Alpha scaling fits the view after that resize, so its principal point is only known to one pixel
+            const bool alphaScaled = undistortAlpha && !key.second;
+            const float pixel = alphaScaled ? 1 : normal.at(key).getIntrinsicMatrix()[0][0] / normal.at({key.first, true}).getIntrinsicMatrix()[0][0];
             expected.addTransformation({{{1, 0, flips & 1 ? -pixel : 0}, {0, 1, flips & 2 ? -pixel : 0}, {0, 0, 1}}});
-            checkIntrinsics(oriented, expected);
+            checkIntrinsics(oriented, expected, alphaScaled ? 1 : 1e-2);
         }
     }
 }

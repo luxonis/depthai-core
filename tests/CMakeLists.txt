@@ -1395,6 +1395,7 @@ set_property(TEST camera_sensor_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTH
 
 dai_add_test(camera_orientation_transformation_test src/ondevice_tests/pipeline/node/camera_orientation_transformation_test.cpp)
 dai_set_test_labels(camera_orientation_transformation_test ondevice rvc2_all ci noreplayci)
+set_property(TEST camera_orientation_transformation_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 
 # Extended sensor coverage is a nightly opt-in, sharing the same executable.
 add_test(NAME camera_sensor_geometry_extended_test COMMAND camera_sensor_geometry_test)
