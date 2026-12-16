@@ -8,9 +8,11 @@
 #include <cstring>
 #include <exception>
 #include <future>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 
@@ -1215,8 +1217,17 @@ void PointCloud::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
 
-    auto readEepromId = [&]() -> uint32_t { return device ? device->getProperties().eepromId : getParentPipeline().getEepromId(); };
-    uint32_t currentEepromId = readEepromId();
+    auto readEepromIdWhileRunning = [&]() -> std::optional<uint32_t> {
+        try {
+            return device ? device->getProperties().eepromId : getParentPipeline().getEepromId();
+        } catch(const std::system_error&) {
+            if(isRunning()) throw;
+            return std::nullopt;
+        }
+    };
+    const auto initialEepromId = readEepromIdWhileRunning();
+    if(!initialEepromId) return;
+    uint32_t currentEepromId = *initialEepromId;
     auto latestConfig = initialConfig;
 
     while(mainLoop()) {
@@ -1249,11 +1260,12 @@ void PointCloud::run() {
 
         const bool organized = latestConfig->getOrganized();
 
-        const uint32_t latestEepromId = readEepromId();
-        if(latestEepromId > currentEepromId) {
-            pimpl->logger->debug("Calibration data changed (ID: {} -> {}), reinitializing...", currentEepromId, latestEepromId);
+        const auto latestEepromId = readEepromIdWhileRunning();
+        if(!latestEepromId) return;
+        if(*latestEepromId > currentEepromId) {
+            pimpl->logger->debug("Calibration data changed (ID: {} -> {}), reinitializing...", currentEepromId, *latestEepromId);
             for(auto& entry : depthStreams) entry.second.initialized = false;
-            currentEepromId = latestEepromId;
+            currentEepromId = *latestEepromId;
         }
 
         bool skipGroup = false;
@@ -1264,6 +1276,7 @@ void PointCloud::run() {
                 try {
                     initialize(state, *stream.depth, *latestConfig);
                 } catch(const std::exception& ex) {  // Not fatal: retry with the next group, the calibration may be fixed at runtime
+                    if(!isRunning()) return;
                     if(!initializationFailedWarned) {
                         pimpl->logger->error(
                             "PointCloud: cannot initialize depth stream '{}': {} -- dropping synced groups until it succeeds", stream.name, ex.what());
