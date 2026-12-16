@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
+#include "utility/DevicePaths.hpp"
 #include "utility/RecordingStoreInternal.hpp"
 
 namespace dai {
@@ -222,7 +223,7 @@ void RecordingStoreDevice::remove(const std::string& name) {
 }
 
 std::shared_ptr<RecordingStoreDevice> recordingStore() {
-    static auto store = std::make_shared<RecordingStoreDevice>("/data/depthai/recordings");
+    static auto store = std::make_shared<RecordingStoreDevice>(devicepaths::kRecordings);
     return store;
 }
 

@@ -191,9 +191,10 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
     }
     auto device = openRvc4();
     REQUIRE(device);
-    REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(changed)));
+    REQUIRE(std::get<0>(device->replayCacheQuery(changed)));
     REQUIRE(std::get<0>(device->replayCacheQuery(hash)));
     device->clearReplayCache();
+    REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(changed)));
     REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(hash)));
 }
 

@@ -35,7 +35,10 @@ class RecordStatus : public Buffer {
     std::int64_t firstSequenceNum = -1;
     /** sequenceNum of the last written frame, or -1 when frameCount is 0. */
     std::int64_t lastSequenceNum = -1;
-    /** Frames skipped in this segment, from gaps in written sequence numbers. */
+    /**
+     * Frames of this segment that were not written: gaps in written sequence numbers, frames
+     * dropped from a full input queue, and H.264 frames before the first IDR.
+     */
     std::int32_t skippedFrames = 0;
     /** Processor path of the recording: host outputDirectory/name, or the device store path. */
     std::string path;

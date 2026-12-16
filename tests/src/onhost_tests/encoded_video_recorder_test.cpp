@@ -8,6 +8,14 @@
 
 #include "utility/EncodedVideoRecorder.hpp"
 
+#ifndef _WIN32
+    #include <sys/resource.h>
+    #include <sys/wait.h>
+    #include <unistd.h>
+
+    #include <csignal>
+#endif
+
 namespace {
 
 struct RecordingFile {
@@ -136,3 +144,39 @@ TEST_CASE("Encoded recorder installs cached H264 parameter sets on a later segme
     MP4FreeH264SeqPictHeaders(seq, seqSize, pict, pictSize);
     MP4Close(reader);
 }
+
+#ifndef _WIN32
+TEST_CASE("Encoded recorder close reports a file that it could not finish") {
+    RecordingFile file;
+    // A file size limit makes the index write at close fail with EFBIG, not ENOSPC. The limit would also hit
+    // this test process, so the recorder runs in a child.
+    const pid_t child = fork();
+    REQUIRE(child >= 0);
+    if(child == 0) {
+        int code = 3;
+        try {
+            std::signal(SIGXFSZ, SIG_IGN);
+            dai::utility::EncodedVideoRecorder writer;
+            writer.init(file.path.string(), 64, 48, 30, true);
+            const std::vector<std::uint8_t> jpeg(256 * 1024, 0xab);
+            for(int index = 0; index < 4; ++index) writer.write(jpeg);
+            const auto written = static_cast<rlim_t>(std::filesystem::file_size(file.path));
+            const rlimit limit{written, written};
+            if(setrlimit(RLIMIT_FSIZE, &limit) != 0) _exit(4);
+            try {
+                writer.close();
+                code = 0;
+            } catch(const std::runtime_error&) {
+                code = 1;
+            }
+        } catch(...) {
+            code = 2;
+        }
+        _exit(code);
+    }
+    int status = 0;
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(WIFEXITED(status));
+    REQUIRE(WEXITSTATUS(status) == 1);
+}
+#endif

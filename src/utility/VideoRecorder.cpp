@@ -20,10 +20,10 @@ void VideoRecorder::setH264ParameterSets(span<const std::uint8_t> sps, span<cons
     encodedWriter->setH264ParameterSets(sps, pps);
 }
 
-void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
+bool VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
     (void)stride;
     if(!initialized) throw std::runtime_error("VideoRecorder not initialized");
-    encodedWriter->write(data);
+    return encodedWriter->write(data);
 }
 
 void VideoRecorder::close() {

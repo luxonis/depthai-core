@@ -575,7 +575,9 @@ TEST_CASE("H2 a short status queue still delivers the last status", "[record][ho
         while(auto message = status->tryGet<dai::RecordStatus>()) queued = message;
     } catch(const std::exception&) {
     }
-    if(queued) CHECK(queued->state == dai::RecordStatus::State::STARTED);
+    REQUIRE(queued != nullptr);
+    CHECK(queued->state == dai::RecordStatus::State::STOPPED);
+    CHECK(queued->frameCount == 5);
     auto last = record_test::getStatus(*node);
     REQUIRE(last != nullptr);
     CHECK(last->state == dai::RecordStatus::State::STOPPED);
@@ -591,4 +593,89 @@ TEST_CASE("H2 a short status queue still delivers the last status", "[record][ho
     REQUIRE(started != nullptr);
     CHECK(started->state == dai::RecordStatus::State::STARTED);
     stoppedOf(blocking, 0, 5, 0, 4, 0);
+}
+
+TEST_CASE("pipeline stop returns after the files are closed and the final status is sent", "[record][host]") {
+    HostRecord fx;
+    record_test::setFormat(*fx.node, record_test::Format::VIDEO);
+    record_test::setFps(*fx.node, 30u);
+    std::mutex statesMtx;
+    std::vector<dai::RecordStatus::State> sent;
+    fx.status->addCallback([&](const std::shared_ptr<dai::ADatatype>& message) {
+        const auto status = std::dynamic_pointer_cast<dai::RecordStatus>(message);
+        std::lock_guard<std::mutex> lock(statesMtx);
+        if(status) sent.push_back(status->state);
+    });
+    fx.pipeline.start();
+    // No wait for the writes: stop() must still write what the input queue already accepted
+    for(int n = 0; n < 5; ++n) sendRaw(fx, n, n);
+    fx.pipeline.stop();
+
+    const auto last = record_test::getStatus(*fx.node);
+    REQUIRE(last != nullptr);
+    CHECK(last->state == dai::RecordStatus::State::STOPPED);
+    CHECK(last->frameCount == 5);
+    CHECK(last->firstSequenceNum == 0);
+    CHECK(last->lastSequenceNum == 4);
+    CHECK_FALSE(std::filesystem::exists(fx.recDir() / ".dai_closed_cam"));
+    CHECK(record_test::countVideoFrames(fx.recDir() / "cam.avi", fx.recDir() / "cam.mcap") == 5);
+    {
+        std::lock_guard<std::mutex> lock(statesMtx);
+        CHECK(sent == std::vector<dai::RecordStatus::State>{dai::RecordStatus::State::STARTED, dai::RecordStatus::State::STOPPED});
+    }
+    fx.pipeline.wait();
+}
+
+TEST_CASE("a recording name that is in use is refused and its files are kept", "[record][host]") {
+    {  // Interrupted: a killed recorder leaves the marker "open"
+        HostRecord fx;
+        std::filesystem::create_directories(fx.streamDir());
+        std::ofstream(fx.recDir() / ".dai_closed_cam") << "open";
+        const auto kept = fx.streamDir() / "cam_00000000.dai";
+        std::ofstream(kept) << "keep";
+        REQUIRE_THROWS_WITH(fx.pipeline.start(), ContainsSubstring("Record recording already exists: test"));
+        std::ifstream input(kept);
+        std::string text;
+        input >> text;
+        CHECK(text == "keep");
+    }
+    {  // Running: a second pipeline uses the same folder and name
+        HostRecord first;
+        first.pipeline.start();
+        expectStatus(first.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
+        dai::Pipeline second(false);
+        auto other = second.create<dai::node::RecordVideo>();
+        record_test::setFormat(*other, record_test::Format::RAW_FRAMES);
+        record_test::setRecordingName(*other, "test");
+        record_test::setOutputDirectory(*other, first.dir.path);
+        record_test::setStreamName(*other, "cam");
+        REQUIRE_THROWS_WITH(second.start(), ContainsSubstring("Record recording already exists: test"));
+        sendRawWrote(first, 0);
+        stoppedOf(first, 0, 1, 0, 0, 0);
+        expectFiles(first.streamDir(), {"cam_00000000.dai"});
+    }
+}
+
+TEST_CASE("VIDEO reports ERROR for a frame type that is not 8 bits", "[record][host]") {
+    for(const auto type : {dai::ImgFrame::Type::RAW16, dai::ImgFrame::Type::GRAYF16, dai::ImgFrame::Type::RGB161616}) {
+        CAPTURE(static_cast<int>(type));
+        HostRecord fx;
+        record_test::setFormat(*fx.node, record_test::Format::VIDEO);
+        record_test::setFps(*fx.node, 30u);
+        fx.pipeline.start();
+        auto frame = makeImg(64, 48, 0);
+        frame->setType(type);
+        const std::size_t channels = type == dai::ImgFrame::Type::RGB161616 ? 3 : 1;
+        frame->setData(std::vector<std::uint8_t>(64 * 48 * 2 * channels, 0x40));
+        sendFrame(fx.frames, frame);
+        REQUIRE(record_test::waitUntil(
+            [&] {
+                const auto status = record_test::getStatus(*fx.node);
+                return status != nullptr && status->state == dai::RecordStatus::State::ERROR;
+            },
+            kWait));
+        CHECK_THAT(record_test::getStatus(*fx.node)->error, ContainsSubstring("cannot be written as video"));
+        CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, kWait));
+        fx.pipeline.wait();
+    }
 }

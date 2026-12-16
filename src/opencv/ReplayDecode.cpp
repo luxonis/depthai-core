@@ -23,15 +23,6 @@
     #include "depthai/schemas/common.pb.h"
 #endif
 
-#ifdef DEPTHAI_HAVE_LIBAV
-extern "C" {
-    #include <libavcodec/avcodec.h>
-    #include <libavformat/avformat.h>
-    #include <libavutil/avutil.h>
-    #include <libavutil/imgutils.h>
-}
-#endif
-
 namespace dai {
 namespace replay {
 namespace {
@@ -429,6 +420,8 @@ void copyPlaybackInfo(ImgFrame& dst, const ImgFrame& src) {
     dst.setTimestampSystem(src.getTimestampSystem());
 }
 
+}  // namespace
+
 std::shared_ptr<ImgFrame> readDai(const std::filesystem::path& path) {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     (void)path;
@@ -565,127 +558,7 @@ ListedSource listFrameDirectory(const std::filesystem::path& directory) {
     return source;
 }
 
-#ifdef DEPTHAI_HAVE_LIBAV
-struct LibavVideo {
-    AVFormatContext* format = nullptr;
-    AVCodecContext* codec = nullptr;
-    AVPacket* packet = nullptr;
-    AVFrame* frame = nullptr;
-    int streamIndex = -1;
-    int next = 0;
-    ~LibavVideo() {
-        if(frame) av_frame_free(&frame);
-        if(packet) av_packet_free(&packet);
-        if(codec) avcodec_free_context(&codec);
-        if(format) avformat_close_input(&format);
-    }
-};
-
-std::string codecName(AVCodecID id) {
-    const char* name = avcodec_get_name(id);
-    return name ? name : "unknown";
-}
-
-void openLibav(LibavVideo& video, const std::filesystem::path& path) {
-    if(avformat_open_input(&video.format, path.string().c_str(), nullptr, nullptr) < 0) {
-        fail("ReplayVideo video file cannot be opened: " + path.string());
-    }
-    if(avformat_find_stream_info(video.format, nullptr) < 0) fail("ReplayVideo video file cannot be opened: " + path.string());
-    video.streamIndex = av_find_best_stream(video.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    if(video.streamIndex < 0) fail("ReplayVideo video file has no video track: " + path.string());
-    AVStream* stream = video.format->streams[video.streamIndex];
-    const AVCodec* decoder = avcodec_find_decoder(stream->codecpar->codec_id);
-    if(decoder == nullptr) fail("ReplayVideo missing decoder support for " + codecName(stream->codecpar->codec_id));
-    video.codec = avcodec_alloc_context3(decoder);
-    video.codec->thread_count = 0;
-    if(avcodec_parameters_to_context(video.codec, stream->codecpar) < 0 || avcodec_open2(video.codec, decoder, nullptr) < 0) {
-        fail("ReplayVideo missing decoder support for " + codecName(stream->codecpar->codec_id));
-    }
-    video.packet = av_packet_alloc();
-    video.frame = av_frame_alloc();
-}
-
-ListedSource probeLibav(const std::filesystem::path& path) {
-    LibavVideo video;
-    openLibav(video, path);
-    AVStream* stream = video.format->streams[video.streamIndex];
-    ListedSource source;
-    source.kind = ListedSource::Kind::VIDEO;
-    source.path = path;
-    source.stream = path.stem().string();
-    source.width = video.codec->width;
-    source.height = video.codec->height;
-    source.codec = codecName(stream->codecpar->codec_id);
-    if(const char* profile = avcodec_profile_name(stream->codecpar->codec_id, stream->codecpar->profile)) source.profile = profile;
-    if(stream->avg_frame_rate.den != 0) source.fps = av_q2d(stream->avg_frame_rate);
-    const auto format = video.codec->pix_fmt;
-    const auto* descriptor = av_pix_fmt_desc_get(format);
-    const int bitDepth = descriptor ? descriptor->comp[0].depth : 8;
-    const bool yuv420 = format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
-    if(source.codec != "h264" && source.codec != "hevc" && source.codec != "mjpeg" && source.codec != "ffv1") {
-        fail("ReplayVideo codec " + source.codec + " is not supported");
-    }
-    if(!yuv420 || bitDepth != 8) {
-        const auto name = source.profile.empty() ? source.codec : source.profile;
-        if(bitDepth != 8) fail("ReplayVideo bit depth " + std::to_string(bitDepth) + " is not supported: " + name);
-        fail("ReplayVideo profile " + name + " is not supported");
-    }
-    if(stream->nb_frames > 0)
-        source.frameCount = static_cast<int>(stream->nb_frames);
-    else {
-        int packets = 0;
-        while(av_read_frame(video.format, video.packet) >= 0) {
-            if(video.packet->stream_index == video.streamIndex) packets++;
-            av_packet_unref(video.packet);
-        }
-        source.frameCount = packets;
-    }
-    if(source.frameCount <= 0 || source.width <= 0 || source.height <= 0) fail("ReplayVideo source is empty: " + path.string());
-    source.sourceType = ImgFrame::Type::YUV420p;
-    source.bytes = fileSizeOf(path);
-    const auto metadata = path.parent_path() / (source.stream + ".mcap");
-    if(std::filesystem::exists(metadata)) source.autoMetadata = metadata;
-    return source;
-}
-
-std::shared_ptr<ImgFrame> readLibavFrame(LibavVideo& video) {
-    bool flushed = false;
-    while(true) {
-        const int received = avcodec_receive_frame(video.codec, video.frame);
-        if(received == 0) {
-            if(video.frame->format != AV_PIX_FMT_YUV420P && video.frame->format != AV_PIX_FMT_YUVJ420P) {
-                fail("ReplayVideo profile " + std::string(av_get_pix_fmt_name(static_cast<AVPixelFormat>(video.frame->format))) + " is not supported");
-            }
-            const int width = video.frame->width;
-            const int height = video.frame->height;
-            const int ySize = width * height;
-            const int cSize = ySize / 4;
-            std::vector<std::uint8_t> data(static_cast<std::size_t>(ySize + 2 * cSize));
-            for(int row = 0; row < height; row++) {
-                std::memcpy(data.data() + static_cast<std::size_t>(row * width), video.frame->data[0] + row * video.frame->linesize[0], width);
-            }
-            for(int row = 0; row < height / 2; row++) {
-                std::memcpy(
-                    data.data() + static_cast<std::size_t>(ySize + row * (width / 2)), video.frame->data[1] + row * video.frame->linesize[1], width / 2);
-                std::memcpy(data.data() + static_cast<std::size_t>(ySize + cSize + row * (width / 2)),
-                            video.frame->data[2] + row * video.frame->linesize[2],
-                            width / 2);
-            }
-            video.next++;
-            return frameFromPacked(ImgFrame::Type::YUV420p, width, height, std::move(data));
-        }
-        if(received != AVERROR(EAGAIN)) fail("ReplayVideo frame decode failed");
-        if(av_read_frame(video.format, video.packet) < 0) {
-            if(flushed) fail("ReplayVideo frame decode failed");
-            avcodec_send_packet(video.codec, nullptr);
-            flushed = true;
-            continue;
-        }
-        if(video.packet->stream_index == video.streamIndex) avcodec_send_packet(video.codec, video.packet);
-        av_packet_unref(video.packet);
-    }
-}
-#endif
+namespace {
 
 std::string lowerCodecTag(const std::string& tag) {
     std::string codec = tag;
@@ -786,20 +659,6 @@ std::size_t packedBytes(ImgFrame::Type type, int width, int height) {
     return 0;
 }
 
-void copyRows(std::vector<std::uint8_t>& out, const std::uint8_t* data, std::size_t size, int rows, int rowBytes, std::size_t offset, std::size_t stride) {
-    if(rows <= 0 || rowBytes <= 0 || stride < static_cast<std::size_t>(rowBytes) || offset > size || size - offset < static_cast<std::size_t>(rowBytes)
-       || static_cast<std::size_t>(rows - 1) > (size - offset - static_cast<std::size_t>(rowBytes)) / stride) {
-        fail("ReplayVideo frame payload is too small or has an invalid plane layout");
-    }
-    const auto start = out.size();
-    out.resize(start + static_cast<std::size_t>(rows) * static_cast<std::size_t>(rowBytes));
-    for(int row = 0; row < rows; row++) {
-        std::memcpy(out.data() + start + static_cast<std::size_t>(row) * static_cast<std::size_t>(rowBytes),
-                    data + offset + static_cast<std::size_t>(row) * stride,
-                    static_cast<std::size_t>(rowBytes));
-    }
-}
-
 bool canonicalLayout(const ImgFrame& frame) {
     const auto type = frame.getType();
     const int width = static_cast<int>(frame.getWidth());
@@ -825,33 +684,33 @@ bool canonicalLayout(const ImgFrame& frame) {
     return true;
 }
 
-std::shared_ptr<ImgFrame> repack(const ImgFrame& frame) {
+/// Rows of one plane in the payload of a frame.
+struct PlaneRows {
+    std::size_t offset = 0;
+    std::size_t stride = 0;
+    int rows = 0;
+    int rowBytes = 0;
+};
+
+/// The planes of a replay output type, from its stride and plane offsets. Empty for other types.
+std::vector<PlaneRows> planeRowsOf(const ImgFrame& frame) {
     const auto type = frame.getType();
     const int width = static_cast<int>(frame.getWidth());
     const int height = static_cast<int>(frame.getHeight());
-    const auto bytes = frame.getData();
-    const auto* data = bytes.data();
-    const auto size = bytes.size();
     const bool explicitOffsets = frame.fb.p1Offset != 0 || frame.fb.p2Offset != 0 || frame.fb.p3Offset != 0;
     const auto rowStride = frame.fb.stride != 0 ? static_cast<std::size_t>(frame.fb.stride) : static_cast<std::size_t>(rowBytesOf(type, width));
     const auto first = static_cast<std::size_t>(frame.fb.p1Offset);
-    std::vector<std::uint8_t> packed;
-    const auto need = packedBytes(type, width, height);
-    if(need != 0) packed.reserve(need);
-    if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) {
-        copyRows(packed, data, size, height, width, first, rowStride);
-    } else if(type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::RGB888i) {
-        copyRows(packed, data, size, height, width * 3, first, rowStride);
-    } else if(type == ImgFrame::Type::BGR888p || type == ImgFrame::Type::RGB888p) {
+    if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) return {{first, rowStride, height, width}};
+    if(type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::RGB888i) return {{first, rowStride, height, width * 3}};
+    if(type == ImgFrame::Type::BGR888p || type == ImgFrame::Type::RGB888p) {
         const auto area = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         const auto stride = frame.fb.stride != 0 ? static_cast<std::size_t>(frame.fb.stride) : static_cast<std::size_t>(width);
         const auto plane0 = explicitOffsets ? static_cast<std::size_t>(frame.fb.p1Offset) : 0;
         const auto plane1 = explicitOffsets ? static_cast<std::size_t>(frame.fb.p2Offset) : area;
         const auto plane2 = explicitOffsets ? static_cast<std::size_t>(frame.fb.p3Offset) : area * 2;
-        copyRows(packed, data, size, height, width, plane0, stride);
-        copyRows(packed, data, size, height, width, plane1, stride);
-        copyRows(packed, data, size, height, width, plane2, stride);
-    } else if(type == ImgFrame::Type::YUV420p) {
+        return {{plane0, stride, height, width}, {plane1, stride, height, width}, {plane2, stride, height, width}};
+    }
+    if(type == ImgFrame::Type::YUV420p) {
         const int chromaWidth = width / 2 + width % 2;
         const int chromaHeight = height / 2 + height % 2;
         const auto halfLumaStride = (rowStride + 1) / 2;
@@ -867,20 +726,41 @@ std::shared_ptr<ImgFrame> repack(const ImgFrame& frame) {
         const auto deviceThird =
             deviceSecond + dai::impl::ALIGN_UP(deviceChromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
         const bool deviceLayout = rowStride == deviceLumaStride && second == deviceSecond && third == deviceThird;
-        const bool stackedLayout = second == stackedSecond && third == stackedThird;
-        if(!deviceLayout && !stackedLayout) fail("ReplayVideo YUV420p plane offsets do not match a supported layout");
         const auto chromaStride = deviceLayout ? deviceChromaStride : halfLumaStride;
-        copyRows(packed, data, size, height, width, first, rowStride);
-        copyRows(packed, data, size, chromaHeight, chromaWidth, second, chromaStride);
-        copyRows(packed, data, size, chromaHeight, chromaWidth, third, chromaStride);
-    } else if(type == ImgFrame::Type::NV12) {
+        return {{first, rowStride, height, width}, {second, chromaStride, chromaHeight, chromaWidth}, {third, chromaStride, chromaHeight, chromaWidth}};
+    }
+    if(type == ImgFrame::Type::NV12) {
         const int chromaHeight = height / 2 + height % 2;
         const int chromaWidth = width / 2 + width % 2;
         const auto second = explicitOffsets ? static_cast<std::size_t>(frame.fb.p2Offset) : rowStride * static_cast<std::size_t>(height);
-        copyRows(packed, data, size, height, width, first, rowStride);
-        copyRows(packed, data, size, chromaHeight, chromaWidth * 2, second, rowStride);
-    } else {
-        fail(std::string("ReplayVideo output type is not supported: ") + frameTypeName(type));
+        return {{first, rowStride, height, width}, {second, rowStride, chromaHeight, chromaWidth * 2}};
+    }
+    return {};
+}
+
+bool planeFits(const PlaneRows& plane, std::size_t size) {
+    const auto rowBytes = static_cast<std::size_t>(plane.rowBytes);
+    return plane.rows > 0 && plane.rowBytes > 0 && plane.stride >= rowBytes && plane.offset <= size && size - plane.offset >= rowBytes
+           && static_cast<std::size_t>(plane.rows - 1) <= (size - plane.offset - rowBytes) / plane.stride;
+}
+
+constexpr const char* kBadPlaneLayout = "ReplayVideo frame payload is too small or has an invalid plane layout";
+
+std::shared_ptr<ImgFrame> repack(const ImgFrame& frame) {
+    const auto type = frame.getType();
+    const int width = static_cast<int>(frame.getWidth());
+    const int height = static_cast<int>(frame.getHeight());
+    const auto planes = planeRowsOf(frame);
+    if(planes.empty()) fail(std::string("ReplayVideo output type is not supported: ") + frameTypeName(type));
+    const auto bytes = frame.getData();
+    std::vector<std::uint8_t> packed;
+    packed.reserve(packedBytes(type, width, height));
+    for(const auto& plane : planes) {
+        if(!planeFits(plane, bytes.size())) fail(kBadPlaneLayout);
+        for(int row = 0; row < plane.rows; row++) {
+            const auto* begin = bytes.data() + plane.offset + static_cast<std::size_t>(row) * plane.stride;
+            packed.insert(packed.end(), begin, begin + plane.rowBytes);
+        }
     }
     auto out = frameFromPacked(type, width, height, std::move(packed));
     copyPlaybackInfo(*out, frame);
@@ -988,121 +868,15 @@ std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outT
     return finishPacked(outType, outW, outH, std::move(packed), frame);
 }
 
-cv::Mat bgrFromColor(const ImgFrame& frame) {
-    const auto bytes = frame.getData();
-    auto* data = const_cast<std::uint8_t*>(bytes.data());
-    const int width = static_cast<int>(frame.getWidth());
-    const int height = static_cast<int>(frame.getHeight());
-    const auto area = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    if(frame.getType() == ImgFrame::Type::BGR888i) return cv::Mat(height, width, CV_8UC3, data);
-    if(frame.getType() == ImgFrame::Type::RGB888i) {
-        cv::Mat bgr;
-        cv::cvtColor(cv::Mat(height, width, CV_8UC3, data), bgr, cv::COLOR_RGB2BGR);
-        return bgr;
-    }
-    cv::Mat first(height, width, CV_8UC1, data);
-    cv::Mat second(height, width, CV_8UC1, data + area);
-    cv::Mat third(height, width, CV_8UC1, data + area * 2);
-    cv::Mat bgr;
-    if(frame.getType() == ImgFrame::Type::BGR888p)
-        cv::merge(std::vector<cv::Mat>{first, second, third}, bgr);
-    else
-        cv::merge(std::vector<cv::Mat>{third, second, first}, bgr);
-    return bgr;
-}
-
-std::shared_ptr<ImgFrame> packFromBgr(const cv::Mat& bgr, ImgFrame::Type outType, const ImgFrame& source) {
-    const int width = bgr.cols;
-    const int height = bgr.rows;
-    if(outType == ImgFrame::Type::BGR888i) {
-        std::vector<std::uint8_t> packed(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3);
-        cv::Mat dst(height, width, CV_8UC3, packed.data());
-        bgr.copyTo(dst);
-        return finishPacked(outType, width, height, std::move(packed), source);
-    }
-    if(outType == ImgFrame::Type::RGB888i) {
-        std::vector<std::uint8_t> packed(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3);
-        cv::Mat dst(height, width, CV_8UC3, packed.data());
-        cv::cvtColor(bgr, dst, cv::COLOR_BGR2RGB);
-        return finishPacked(outType, width, height, std::move(packed), source);
-    }
-    if(outType == ImgFrame::Type::BGR888p || outType == ImgFrame::Type::RGB888p) {
-        const auto area = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-        std::vector<std::uint8_t> packed(area * 3);
-        cv::Mat channel0(height, width, CV_8UC1, packed.data());
-        cv::Mat channel1(height, width, CV_8UC1, packed.data() + area);
-        cv::Mat channel2(height, width, CV_8UC1, packed.data() + area * 2);
-        if(outType == ImgFrame::Type::BGR888p)
-            cv::split(bgr, std::vector<cv::Mat>{channel0, channel1, channel2});
-        else
-            cv::split(bgr, std::vector<cv::Mat>{channel2, channel1, channel0});
-        return finishPacked(outType, width, height, std::move(packed), source);
-    }
-    if(outType == ImgFrame::Type::GRAY8 || outType == ImgFrame::Type::RAW8) {
-        std::vector<std::uint8_t> packed(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-        cv::Mat dst(height, width, CV_8UC1, packed.data());
-        if(bgr.channels() == 1)
-            bgr.copyTo(dst);
-        else
-            cv::cvtColor(bgr, dst, cv::COLOR_BGR2GRAY);
-        return finishPacked(outType, width, height, std::move(packed), source);
-    }
-    const int ySize = width * height;
-    const int chroma = ySize / 4;
-    if(outType == ImgFrame::Type::YUV420p) {
-        std::vector<std::uint8_t> packed(static_cast<std::size_t>(ySize + 2 * chroma));
-        cv::Mat dst(height * 3 / 2, width, CV_8UC1, packed.data());
-        cv::cvtColor(bgr, dst, cv::COLOR_BGR2YUV_I420);
-        return finishPacked(outType, width, height, std::move(packed), source);
-    }
-    std::vector<std::uint8_t> i420(static_cast<std::size_t>(ySize + 2 * chroma));
-    cv::Mat dst(height * 3 / 2, width, CV_8UC1, i420.data());
-    cv::cvtColor(bgr, dst, cv::COLOR_BGR2YUV_I420);
-    std::vector<std::uint8_t> packed(i420.size());
-    std::memcpy(packed.data(), i420.data(), static_cast<std::size_t>(ySize));
-    interleaveChroma(packed.data() + ySize, i420.data() + ySize, i420.data() + ySize + chroma, chroma);
-    return finishPacked(outType, width, height, std::move(packed), source);
-}
-
-std::shared_ptr<ImgFrame> convertYuvToColor(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
-    const int width = static_cast<int>(frame.getWidth());
-    const int height = static_cast<int>(frame.getHeight());
-    const auto bytes = frame.getData();
-    cv::Mat yuv(height * 3 / 2, width, CV_8UC1, const_cast<std::uint8_t*>(bytes.data()));
-    const bool nv12 = frame.getType() == ImgFrame::Type::NV12;
-    if((outType == ImgFrame::Type::BGR888i || outType == ImgFrame::Type::RGB888i) && width == outW && height == outH) {
-        std::vector<std::uint8_t> packed(static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH) * 3);
-        cv::Mat dst(outH, outW, CV_8UC3, packed.data());
-        const bool rgb = outType == ImgFrame::Type::RGB888i;
-        const auto code = nv12 ? (rgb ? cv::COLOR_YUV2RGB_NV12 : cv::COLOR_YUV2BGR_NV12) : (rgb ? cv::COLOR_YUV2RGB_IYUV : cv::COLOR_YUV2BGR_IYUV);
-        cv::cvtColor(yuv, dst, code);
-        return finishPacked(outType, outW, outH, std::move(packed), frame);
-    }
-    cv::Mat bgr;
-    cv::cvtColor(yuv, bgr, nv12 ? cv::COLOR_YUV2BGR_NV12 : cv::COLOR_YUV2BGR_IYUV);
-    if(bgr.cols != outW || bgr.rows != outH) bgr = resizeMat(bgr, outW, outH);
-    return packFromBgr(bgr, outType, frame);
-}
-
+/// Any color conversion, the way ImgFrame::getCvFrame and setCvFrame do it: through BGR. frame is tightly packed.
 std::shared_ptr<ImgFrame> convertColor(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
-    if(frame.getType() == ImgFrame::Type::GRAY8 || frame.getType() == ImgFrame::Type::RAW8) {
-        const auto bytes = frame.getData();
-        cv::Mat gray(static_cast<int>(frame.getHeight()), static_cast<int>(frame.getWidth()), CV_8UC1, const_cast<std::uint8_t*>(bytes.data()));
-        if(gray.cols != outW || gray.rows != outH) gray = resizeMat(gray, outW, outH);
-        if(outType == ImgFrame::Type::BGR888i || outType == ImgFrame::Type::RGB888i) {
-            std::vector<std::uint8_t> packed(static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH) * 3);
-            cv::Mat dst(outH, outW, CV_8UC3, packed.data());
-            cv::cvtColor(gray, dst, cv::COLOR_GRAY2BGR);
-            return finishPacked(outType, outW, outH, std::move(packed), frame);
-        }
-        cv::Mat bgr;
-        cv::cvtColor(gray, bgr, cv::COLOR_GRAY2BGR);
-        return packFromBgr(bgr, outType, frame);
-    }
-    if(frame.getType() == ImgFrame::Type::YUV420p || frame.getType() == ImgFrame::Type::NV12) return convertYuvToColor(frame, outType, outW, outH);
-    cv::Mat bgr = bgrFromColor(frame);
-    if(bgr.cols != outW || bgr.rows != outH) bgr = resizeMat(bgr, outW, outH);
-    return packFromBgr(bgr, outType, frame);
+    ImgFrame packed = frame;  // Shares the payload; a packed frame may leave its plane offsets at 0
+    setPackedLayout(packed, frame.getType(), frame.getWidth(), frame.getHeight());
+    cv::Mat bgr = packed.getCvFrame();
+    if(bgr.channels() == 1) cv::cvtColor(bgr, bgr, cv::COLOR_GRAY2BGR);
+    auto out = frameFromMat(resizeMat(bgr, outW, outH), outType);
+    copyPlaybackInfo(*out, frame);
+    return out;
 }
 
 }  // namespace
@@ -1144,11 +918,7 @@ ListedSource inspectReplaySource(const std::filesystem::path& path) {
     }
     if(!isVideoName(path)) fail("ReplayVideo unknown extension: " + path.extension().string());
     if(fileSizeOf(path) == 0) fail("ReplayVideo source is empty: " + path.string());
-#ifdef DEPTHAI_HAVE_LIBAV
-    return probeLibav(path);
-#else
     return probeOpenCv(path);
-#endif
 }
 
 std::filesystem::path resolveArchiveEntry(const std::filesystem::path& root, const std::string& entry, bool metadataOnly) {
@@ -1181,9 +951,6 @@ std::tuple<int, int, double> probeMediaSize(const std::filesystem::path& path) {
 struct FrameReader::State {
     ListedSource source;
     int next = 0;
-#ifdef DEPTHAI_HAVE_LIBAV
-    std::unique_ptr<LibavVideo> libav;
-#endif
     cv::VideoCapture capture;
     bool opencv = false;
 };
@@ -1198,16 +965,9 @@ void FrameReader::open(const ListedSource& source) {
     state = std::make_unique<State>();
     state->source = std::move(kept);
     if(state->source.kind == ListedSource::Kind::VIDEO) {
-#ifdef DEPTHAI_HAVE_LIBAV
-        state->libav = std::make_unique<LibavVideo>();
-        openLibav(*state->libav, state->source.path);
-#else
         state->opencv = true;
-        std::string codec = state->source.codec;
-        std::transform(codec.begin(), codec.end(), codec.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
         state->capture.open(state->source.path.string(), cv::CAP_FFMPEG);
         if(!state->capture.isOpened()) fail("ReplayVideo missing decoder support for " + state->source.path.string());
-#endif
     }
 }
 
@@ -1238,17 +998,6 @@ std::shared_ptr<ImgFrame> FrameReader::read(int index) {
         if(!std::filesystem::exists(expected)) fail("ReplayVideo frame changed during replay: " + expected.string());
         return frame;
     }
-#ifdef DEPTHAI_HAVE_LIBAV
-    if(state->libav) {
-        while(state->libav->next <= index) {
-            auto decoded = readLibavFrame(*state->libav);
-            if(state->libav->next - 1 == index) {
-                state->next = index + 1;
-                return decoded;
-            }
-        }
-    }
-#endif
     if(state->opencv) {
         while(state->next <= index) {
             cv::Mat image;
@@ -1282,6 +1031,17 @@ std::shared_ptr<ImgFrame> convertPixels(const std::shared_ptr<ImgFrame>& frame, 
 
     if(isLuma(tight->getType()) && isLuma(outType)) return convertLuma(*tight, outType, outW, outH);
     return convertColor(*tight, outType, outW, outH);
+}
+
+void checkPlaneLayout(const ImgFrame& frame, const std::string& name) {
+    const auto bytes = frame.getData();
+    const int width = static_cast<int>(frame.getWidth());
+    const int height = static_cast<int>(frame.getHeight());
+    const auto planes = planeRowsOf(frame);
+    const bool fits = std::all_of(planes.begin(), planes.end(), [&](const PlaneRows& plane) { return planeFits(plane, bytes.size()); });
+    if(isReplayOutType(frame.getType()) && (bytes.data() == nullptr || width <= 0 || height <= 0 || !fits)) {
+        fail(std::string(kBadPlaneLayout) + (name.empty() ? "" : ": " + name));
+    }
 }
 
 }  // namespace replay

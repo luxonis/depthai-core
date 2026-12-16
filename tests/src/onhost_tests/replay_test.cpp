@@ -72,7 +72,15 @@ TEST_CASE("ReplayMetadataOnly node") {
         replayNode->setLoop(true);
 
         // The bundled IMU recording stores sequence number 0 on every packet.
-        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("sequence numbers do not increase"));
+        auto q = replayNode->out.createOutputQueue();
+
+        p.start();
+        for(auto i = 0U; i < NUM_MSGS; i++) {
+            auto data = q->get<dai::IMUData>();
+            REQUIRE(data != nullptr);
+            REQUIRE_FALSE(data->packets.empty());
+        }
+        p.stop();
     }
 }
 
@@ -171,7 +179,16 @@ TEST_CASE("ReplayVideo node") {
         replayNode->setReplayVideoFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mp4"));
         replayNode->setLoop(true);
 
-        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("does not match"));
+        auto q = replayNode->out.createOutputQueue();
+
+        p.start();
+        for(auto i = 0U; i < NUM_MSGS; i++) {
+            auto data = q->get<dai::ImgFrame>();
+            REQUIRE(data != nullptr);
+            REQUIRE(data->getWidth() > 0);
+            REQUIRE(data->getHeight() > 0);
+        }
+        p.stop();
     }
 }
 

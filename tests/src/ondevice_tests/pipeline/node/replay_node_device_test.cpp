@@ -5,6 +5,7 @@ extern "C" const char* __asan_default_options() {
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <opencv2/imgcodecs.hpp>
 #include <optional>
 #include <regex>
 #include <set>
@@ -16,6 +17,7 @@ extern "C" const char* __asan_default_options() {
 #include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 #include "depthai/utility/Compression.hpp"
+#include "utility/InterruptCheck.hpp"
 
 using Catch::Matchers::ContainsSubstring;
 using record_test::deleteRecording;
@@ -154,6 +156,7 @@ std::string cameraInfoFor(DeviceReplay& fx) {
     recording.start();
     std::this_thread::sleep_for(std::chrono::seconds(1));
     recording.stop();
+    recording.wait();
     std::regex name("^recording_.*\\.tar\\.gz$");
     std::filesystem::path tar;
     for(const auto& entry : std::filesystem::directory_iterator(scratch.path)) {
@@ -263,6 +266,28 @@ TEST_CASE("VA12 three directories evict down to the two that fit", "[replay][dev
     }
 }
 
+TEST_CASE("VA13 two new sources over the limit fail before an idle entry is evicted", "[replay][device]") {
+    DeviceReplay fx;
+    // One 640x480 directory fits the limit, two do not (VA12: two fit in 3 MB, three do not).
+    setReplayCacheLimit(*fx.device, 2000000);
+    const auto dirA = makeFrames(fx.dir.path / "A", 640, 480, 3, FrameFill::plainYuv(10, 128, 128));
+    const auto dirB = makeFrames(fx.dir.path / "B", 640, 480, 3, FrameFill::plainYuv(20, 128, 128));
+    const auto dirC = makeFrames(fx.dir.path / "C", 640, 480, 3, FrameFill::plainYuv(30, 128, 128));
+    {
+        auto& pipeline = fx.begin();
+        auto play = addPlay(pipeline, dirA, true);
+        pipeline.start();
+        CHECK(takeFrames(play.out, 3).size() == 3);
+        fx.stop();
+    }
+    REQUIRE(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA)}));
+    auto& pipeline = fx.nextPipeline();
+    addPlay(pipeline, dirB, true);
+    addPlay(pipeline, dirC, true);
+    requireStart(pipeline, fx, "Replay cache needs");
+    CHECK(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA)}));
+}
+
 TEST_CASE("VA20 clear removes the uploaded entry", "[replay][device]") {
     DeviceReplay fx;
     auto& pipeline = fx.begin();
@@ -348,6 +373,48 @@ TEST_CASE("VA31 device replay does not upload an open host recording", "[replay]
     CHECK(getReplayCacheInfo(*fx.device).entries.empty());
 }
 
+TEST_CASE("VA33 a device upload streams at least 15 MB/s", "[replay][device]") {
+    DeviceReplay fx;
+    const auto dir = fx.dir.path / "src";
+    const auto packed = makeDaiDir(dir, 1920, 1080, rangeSeq(30), rangeTs(30));
+    std::uint64_t bytes = 0;
+    for(const auto& entry : std::filesystem::directory_iterator(dir)) bytes += entry.file_size();
+    auto& pipeline = fx.begin();
+    auto play = addPlay(pipeline, dir, false);
+    const auto started = std::chrono::steady_clock::now();
+    pipeline.start();
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    const double megabytesPerSecond = static_cast<double>(bytes) / 1e6 / seconds;
+    UNSCOPED_INFO("uploaded " << bytes << " bytes in " << seconds << " s: " << megabytesPerSecond << " MB/s");
+    CHECK(megabytesPerSecond >= 15.0);
+    const auto frames = takeFrames(play.out, 3);
+    for(std::size_t index = 0; index < frames.size(); ++index) CHECK(pixelsEqual(*frames[index], packed[index], 1920, 1080, dai::ImgFrame::Type::NV12));
+    fx.stop();
+}
+
+TEST_CASE("VA34 an interrupt stops a device upload and leaves no entry", "[replay][device]") {
+    DeviceReplay fx;
+    const auto dir = makeFrames(fx.dir.path / "src", 1920, 1080, 30);
+    {
+        auto& pipeline = fx.begin();
+        auto play = addPlay(pipeline, dir, false);
+        (void)play;
+        int checks = 0;
+        dai::utility::ScopedInterruptCheck interrupt([&checks] {
+            if(++checks == 3) throw std::runtime_error("test interrupt");
+        });
+        REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("test interrupt"));
+        CHECK(checks == 3);
+    }
+    fx.reopenIfClosed();
+    CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 0);
+    auto& pipeline = fx.begin();
+    auto play = addPlay(pipeline, dir, false);
+    pipeline.start();
+    CHECK(takeFrames(play.out, 3).size() == 3);
+    fx.stop();
+}
+
 using record_test::loadImg;
 using replay_test::frameBytes;
 using replay_test::near;
@@ -355,14 +422,6 @@ using replay_test::pixelsWithin;
 using replay_test::writeMeta;
 
 namespace {
-
-int needleCount(const DeviceReplay& fx, const std::string& needle) {
-    const int onDevice = fx.devLog.countSubstring(needle);
-    const int onHost = fx.hostLog.countSubstring(needle);
-    if(onDevice == 0) return onHost;
-    if(onHost == 0) return onDevice;
-    return std::max(onDevice, onHost);
-}
 
 void dropPipeline(DeviceReplay& fx) {
     try {
@@ -398,13 +457,15 @@ std::shared_ptr<dai::ImgFrame> cloneFrame(const dai::ImgFrame& frame) {
     return copy;
 }
 
-std::vector<std::shared_ptr<dai::ImgFrame>> playSource(DeviceReplay& fx, const std::filesystem::path& source, bool onHost, int count, bool preDecode) {
+std::vector<std::shared_ptr<dai::ImgFrame>> playSource(
+    DeviceReplay& fx, const std::filesystem::path& source, bool onHost, int count, bool preDecode, std::optional<dai::ImgFrame::Type> outType = std::nullopt) {
     dropPipeline(fx);
     auto& pipeline = fx.begin();
     auto node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*node);
     setSource(*node, source);
     setFast(*node);
+    if(outType) setOutFrameType(*node, *outType);
     if(preDecode) setDecodeMode(*node, DecodeMode::PRE_DECODE);
     if(onHost) setRunOnHost(*node, true);
     auto out = node->out.createOutputQueue(16, true);
@@ -551,16 +612,40 @@ struct HolisticOptions {
     bool metadataOnDevice = false;
 };
 
+// The largest size, up to the 1920x1080 of the recording, that every sensor on CAM_A, CAM_B and CAM_C gives at 30 fps.
+std::pair<std::uint32_t, std::uint32_t> holisticOutputSize(dai::Device& device) {
+    std::int32_t width = 1920;
+    std::int32_t height = 1080;
+    for(const auto& features : device.getConnectedCameraFeatures()) {
+        if(features.socket != dai::CameraBoardSocket::CAM_A && features.socket != dai::CameraBoardSocket::CAM_B
+           && features.socket != dai::CameraBoardSocket::CAM_C) {
+            continue;
+        }
+        const dai::CameraSensorConfig* best = nullptr;
+        for(const auto& config : features.configs) {
+            if(config.maxFps < 30.f) continue;
+            if(best == nullptr || config.width * config.height > best->width * best->height) best = &config;
+        }
+        REQUIRE(best != nullptr);
+        width = std::min(width, best->width);
+        height = std::min(height, best->height);
+    }
+    return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+}
+
 void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const HolisticOptions& options) {
     dropPipeline(fx);
+    // exactB and sizeAndGapC compare against the full 1920x1080 frames of the recording.
+    const bool fullSize = options.exactB || options.sizeAndGapC;
+    const auto size = fullSize ? std::pair<std::uint32_t, std::uint32_t>{1920, 1080} : holisticOutputSize(*fx.device);
     auto& pipeline = fx.begin();
     std::shared_ptr<dai::MessageQueue> queueA;
     std::shared_ptr<dai::MessageQueue> queueB;
     std::shared_ptr<dai::MessageQueue> queueC;
     std::shared_ptr<dai::MessageQueue> queueImu;
-    if(options.camA) queueA = addCamera(pipeline, dai::CameraBoardSocket::CAM_A, {1920, 1080}, dai::ImgFrame::Type::NV12);
-    if(options.camB) queueB = addCamera(pipeline, dai::CameraBoardSocket::CAM_B, {1920, 1080}, dai::ImgFrame::Type::NV12);
-    if(options.camC) queueC = addCamera(pipeline, dai::CameraBoardSocket::CAM_C, {1920, 1080}, dai::ImgFrame::Type::NV12);
+    if(options.camA) queueA = addCamera(pipeline, dai::CameraBoardSocket::CAM_A, size, dai::ImgFrame::Type::NV12);
+    if(options.camB) queueB = addCamera(pipeline, dai::CameraBoardSocket::CAM_B, size, dai::ImgFrame::Type::NV12);
+    if(options.camC) queueC = addCamera(pipeline, dai::CameraBoardSocket::CAM_C, size, dai::ImgFrame::Type::NV12);
     if(options.imu) {
         auto imu = pipeline.create<dai::node::IMU>();
         imu->enableIMUSensor(dai::IMUSensor::ACCELEROMETER_RAW, 100);
@@ -606,12 +691,16 @@ void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const
         const auto during = getReplayCacheInfo(*fx.device);
         CHECK(countKind(during, CacheKind::SOURCE) == 1);
         CHECK(countKind(during, CacheKind::DECODED) == 0);
+        for(const auto& entry : during.entries) {
+            if(entry.kind != CacheKind::SOURCE) continue;
+            CHECK(entry.inUse);
+            CHECK(entry.sizeBytes > 0);
+        }
     }
     if(options.cachePredecode) CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::DECODED) == 2);
     fx.stop();
     if(options.cacheStream) CHECK(getReplayCacheInfo(*fx.device).entries.empty());
     if(options.cachePersistent) CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 1);
-    if(options.cacheStream || options.cachePersistent) CHECK(needleCount(fx, "Replay cache upload") == 1);
 }
 
 HolisticOptions vc1Options() {
@@ -651,6 +740,22 @@ TEST_CASE("VB5 predecode h264 matches stream", "[replay][device]") {
     }
 }
 
+TEST_CASE("VB23 device and host replay give the same BGR pixels for one .dai recording", "[replay][device]") {
+    // One converter for both: an NV12 or YUV420p .dai frame becomes the same BGR (limited range, as ImgFrame::getCvFrame).
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
+    DeviceReplay fx;
+    const auto dir = fx.dir.path / "src";
+    for(int index = 0; index < 3; ++index) makeDaiFrame(dir / ("cam_" + std::to_string(index) + ".dai"), 64, 48, index, index * 33, type);
+    const auto device = playSource(fx, dir, false, 3, false, dai::ImgFrame::Type::BGR888i);
+    const auto host = playSource(fx, dir, true, 3, false, dai::ImgFrame::Type::BGR888i);
+    REQUIRE(device.size() == 3);
+    REQUIRE(host.size() == 3);
+    for(std::size_t index = 0; index < 3; ++index) {
+        CHECK(device[index]->getType() == dai::ImgFrame::Type::BGR888i);
+        CHECK(pixelsWithin(*device[index], *host[index], 1));
+    }
+}
+
 TEST_CASE("VB11 a short payload stops after two frames", "[replay][device]") {
     DeviceReplay fx;
     const auto dir = defectiveFrames(fx.dir.path / "src", 2);
@@ -664,7 +769,9 @@ TEST_CASE("VB11 a short payload stops after two frames", "[replay][device]") {
 }
 
 TEST_CASE("VB19 unset fps keeps a 33.3 ms device interval", "[replay][device]") {
-    const auto source = videoFile("plain_h264.mp4");
+    // 64x48 frames: a 1080p stream at 30 fps needs more than a USB2 link gives, and the link would set the interval.
+    const auto source = videoFile("plain_h264_small.mp4");
+    constexpr int frameCount = 20;
     DeviceReplay fx;
     auto& pipeline = fx.begin();
     auto node = pipeline.create<dai::node::ReplayVideo>();
@@ -675,27 +782,135 @@ TEST_CASE("VB19 unset fps keeps a 33.3 ms device interval", "[replay][device]") 
     auto out = node->out.createOutputQueue(4, false);
     pipeline.start();
     std::vector<std::shared_ptr<dai::ImgFrame>> frames;
-    for(int index = 0; index < 30; ++index) {
+    for(int index = 0; index < frameCount; ++index) {
         auto frame = record_test::getFor<dai::ImgFrame>(*out, std::chrono::seconds(5));
         REQUIRE(frame != nullptr);
         frames.push_back(frame);
     }
     fx.stop();
     double sum = 0.0;
-    for(int index = 1; index < 30; ++index) {
+    for(int index = 1; index < frameCount; ++index) {
         sum += static_cast<double>(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice())
                                    - timestampMs(frames[static_cast<std::size_t>(index - 1)]->getTimestampDevice()));
     }
-    CHECK(std::fabs(sum / 29.0 - 33.3) <= 2.0);
+    CHECK(std::fabs(sum / (frameCount - 1) - 33.3) <= 2.0);
     double lowest = 0.0;
     double highest = 0.0;
-    for(int index = 0; index < 30; ++index) {
+    for(int index = 0; index < frameCount; ++index) {
         const double delta = static_cast<double>(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestamp())
                                                  - timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice()));
         if(index == 0 || delta < lowest) lowest = delta;
         if(index == 0 || delta > highest) highest = delta;
     }
     CHECK(highest - lowest <= 20.0);
+}
+
+TEST_CASE("VB20 an mcap sidecar paces a device replay at the recorded 10 fps", "[replay][device]") {
+    const auto video = videoFile("plain_h264.mp4");
+    DeviceReplay fx;
+    const auto dir = fx.dir.path / "rec";
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file(video, dir / "frames.mp4");
+    writeMeta(dir / "frames.mcap", 30, 0, 1000, 1920, 1080, 100);
+    auto& pipeline = fx.begin();
+    auto node = pipeline.create<dai::node::ReplayVideo>();
+    record_test::watchNode(*node);
+    setSource(*node, dir / "frames.mp4");
+    setLoop(*node, false);
+    setStopPipelineAtEnd(*node, false);
+    replay_test::setSize(*node, 640, 360);
+    auto out = node->out.createOutputQueue(30, true);
+    pipeline.start();
+    const auto taken = replay_test::takeTimedFrames(out, 30);
+    fx.stop();
+    std::vector<double> recordedMs;
+    for(int index = 0; index < 30; ++index) recordedMs.push_back(100.0 * index);
+    replay_test::checkArrivals(taken.arrivals, recordedMs);
+    CHECK(timestampMs(taken.frames.back()->getTimestampDevice()) - timestampMs(taken.frames.front()->getTimestampDevice()) == 2900);
+}
+
+TEST_CASE("VB21 more metadata messages than video frames plays every frame", "[replay][device]") {
+    const auto mode = GENERATE(DecodeMode::STREAM, DecodeMode::PRE_DECODE);
+    const auto video = videoFile("plain_h264.mp4");
+    DeviceReplay fx;
+    const auto dir = fx.dir.path / "rec";
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file(video, dir / "frames.mp4");
+    writeMeta(dir / "frames.mcap", 40, 0, 1000, 1920, 1080, 100);  // 30 frames, 40 messages: the recording stopped between them
+    auto& pipeline = fx.begin();
+    auto node = pipeline.create<dai::node::ReplayVideo>();
+    record_test::watchNode(*node);
+    setSource(*node, dir / "frames.mp4");
+    setLoop(*node, false);
+    setStopPipelineAtEnd(*node, false);
+    setFps(*node, 0.f);
+    setDecodeMode(*node, mode);
+    replay_test::setSize(*node, 640, 360);
+    auto out = node->out.createOutputQueue(40, true);
+    pipeline.start();
+    const auto frames = takeFrames(out, 30);
+    for(int index = 0; index < 30; ++index) {
+        CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index);
+        CHECK(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice()) == 1000 + 100 * index);
+    }
+    CHECK(record_test::getFor<dai::ImgFrame>(*out, std::chrono::seconds(2)) == nullptr);
+    fx.stop();
+}
+
+TEST_CASE("VB22 more metadata messages than image frames selects by file number", "[replay][device]") {
+    DeviceReplay fx;
+    const auto dir = fx.dir.path / "images";
+    std::filesystem::create_directories(dir);
+    for(const int number : {2, 3, 4}) {
+        REQUIRE(cv::imwrite((dir / ("cam_" + std::to_string(number) + ".png")).string(),
+                            cv::Mat(10, 18, CV_8UC3, cv::Scalar(number * 40, number * 40, number * 40))));
+    }
+    writeMeta(dir / "cam.mcap", 6, 0, 1000, 18, 10, 100);
+    auto& pipeline = fx.begin();
+    auto play = addPlay(pipeline, dir, false);
+    pipeline.start();
+    const auto frames = takeFrames(play.out, 3);
+    for(int index = 0; index < 3; ++index) {
+        CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index + 2);
+        CHECK(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice()) == 1200 + 100 * index);
+    }
+    CHECK(record_test::getFor<dai::ImgFrame>(*play.out, std::chrono::seconds(2)) == nullptr);
+    fx.stop();
+}
+
+TEST_CASE("VC20 predecode keeps two entries of one archive apart", "[replay][device]") {
+    const std::string extension = GENERATE(".png", ".dai");
+    DeviceReplay fx;
+    const auto staged = fx.dir.path / "streams";
+    for(const auto& stream : {std::string("left"), std::string("right")}) {
+        const int value = stream == "left" ? 40 : 180;
+        for(int index = 0; index < 2; ++index) {
+            const auto path = staged / stream / ("cam_" + std::to_string(index) + extension);
+            if(extension == ".png") {
+                std::filesystem::create_directories(path.parent_path());
+                REQUIRE(cv::imwrite(path.string(), cv::Mat(10, 18, CV_8UC3, cv::Scalar(value, value, value))));
+            } else {
+                makeDaiFrame(path, 18, 10, index, index * 100, dai::ImgFrame::Type::NV12, FrameFill::plainYuv(static_cast<std::uint8_t>(value), 128, 128));
+            }
+        }
+    }
+    const auto archive = makeTar(fx.dir.path / "streams.tar", staged, TarKind::FLAT);
+    auto& pipeline = fx.begin();
+    std::vector<Play> plays;
+    for(const auto& entry : {std::string("left"), std::string("right")}) {
+        auto play = addPlay(pipeline, archive, false);
+        setArchiveEntry(*play.node, entry);
+        setDecodeMode(*play.node, DecodeMode::PRE_DECODE);
+        setOutFrameType(*play.node, dai::ImgFrame::Type::NV12);
+        plays.push_back(play);
+    }
+    pipeline.start();
+    const auto left = takeFrames(plays[0].out, 2);
+    const auto right = takeFrames(plays[1].out, 2);
+    for(int index = 0; index < 2; ++index) {
+        CHECK(meanY(*right[static_cast<std::size_t>(index)]) > meanY(*left[static_cast<std::size_t>(index)]) + 80.0);
+    }
+    fx.stop();
 }
 
 TEST_CASE("VC1 holistic tar replays cameras and imu", "[replay][device]") {

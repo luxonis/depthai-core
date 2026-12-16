@@ -10,6 +10,7 @@
 #include <future>
 #include <limits>
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -23,6 +24,7 @@
 #ifdef _WIN32
     #include <process.h>
 #else
+    #include <sys/wait.h>
     #include <unistd.h>
 #endif
 
@@ -402,6 +404,33 @@ TEST_CASE("Replay conversion respects padded planes and rejects short payloads",
     REQUIRE_THROWS_WITH(dai::replay::convertPixels(padded, type, 4, 4), ContainsSubstring("payload"));
 }
 
+TEST_CASE("Replay color conversion of YUV frames matches ImgFrame::getCvFrame", "[spec-quick]") {
+    // The host and the RVC4 replay convert .dai frames with this one function, so a recording gives the same pixels on both.
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
+    const auto outType = GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::RGB888i);
+    constexpr int width = 64;
+    constexpr int height = 48;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width * height * 3 / 2));
+    for(std::size_t index = 0; index < bytes.size(); ++index) bytes[index] = static_cast<std::uint8_t>((index * 7 + index / width * 13) & 255);
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(type);
+    frame->setSize(width, height);
+    frame->fb.stride = width;
+    frame->fb.p2Offset = width * height;
+    frame->fb.p3Offset = type == dai::ImgFrame::Type::NV12 ? width * height : width * height * 5 / 4;
+    frame->setData(bytes);
+    cv::Mat expected = frame->getCvFrame();
+    if(outType == dai::ImgFrame::Type::RGB888i) cv::cvtColor(expected, expected, cv::COLOR_BGR2RGB);
+    const auto converted = dai::replay::convertPixels(frame, outType, width, height);
+    REQUIRE(converted->getType() == outType);
+    const auto data = converted->getData();
+    REQUIRE(data.size() == expected.total() * expected.elemSize());
+    int worst = 0;
+    for(std::size_t index = 0; index < data.size(); ++index)
+        worst = std::max(worst, std::abs(static_cast<int>(data[index]) - static_cast<int>(expected.data[index])));
+    CHECK(worst <= 1);
+}
+
 TEST_CASE("Resize without metadata keeps an output-sized identity", "[spec-quick]") {
     resetCache();
     const auto source = makeRoot("identity-resize");
@@ -447,8 +476,9 @@ TEST_CASE("A later false persistence setter removes this start's cache entries",
         auto queue = replay->out.createOutputQueue();
         pipeline.start();
         REQUIRE(queue->get<dai::ImgFrame>());
-        pipeline.stop();
         REQUIRE_FALSE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
+        pipeline.stop();
+        REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
     }
     REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
     dai::Pipeline metadataPipeline(false);
@@ -529,9 +559,7 @@ TEST_CASE("Interleaved pipeline preparation keeps separate cache leases", "[spec
         REQUIRE_FALSE(afterOneStop.entries.empty());
         for(const auto& entry : afterOneStop.entries) REQUIRE(entry.inUse);
         (creatorStopsFirst ? other : creator).stop();
-        const auto afterBothStops = dai::node::ReplayVideo::getReplayCacheInfo();
-        REQUIRE_FALSE(afterBothStops.entries.empty());
-        for(const auto& entry : afterBothStops.entries) REQUIRE(entry.inUse);
+        REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
     }
     REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
 }
@@ -564,6 +592,59 @@ TEST_CASE("A failed persistent cache commit does not leave a ghost cache hit", "
     REQUIRE_FALSE(info.entries[0].inUse);
     dai::node::ReplayVideo::clearReplayCache();
 }
+
+#ifndef _WIN32
+TEST_CASE("Cache holds of a process that died do not keep its entries in use", "[spec-quick]") {
+    resetCache();
+    // The child takes a hold and exits without a release, as a killed process does.
+    const auto holdInDeadProcess = [](const std::string& key) {
+        const pid_t child = fork();
+        REQUIRE(child >= 0);
+        if(child == 0) {
+            int code = 1;
+            try {
+                dai::replay::CacheSlotRequest request;
+                request.key = key;
+                request.sourceHash = key;
+                request.ownsFiles = true;
+                request.sizeBytes = 4;
+                request.diskBytes = 4;
+                const auto slot = dai::replay::beginCacheEntry(1, 1, true, request);
+                std::ofstream(slot.path / "data") << "test";
+                dai::replay::commitCacheEntry(1, 1, true, request);
+                code = 0;
+            } catch(...) {
+            }
+            _exit(code);
+        }
+        int status = 0;
+        REQUIRE(waitpid(child, &status, 0) == child);
+        REQUIRE(WIFEXITED(status));
+        REQUIRE(WEXITSTATUS(status) == 0);
+    };
+
+    holdInDeadProcess("dead-holder-clear");
+    const auto info = dai::node::ReplayVideo::getReplayCacheInfo();
+    REQUIRE(info.entries.size() == 1);
+    CHECK_FALSE(info.entries[0].inUse);
+    dai::node::ReplayVideo::clearReplayCache();
+    CHECK(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
+
+    holdInDeadProcess("dead-holder-evict");
+    dai::node::ReplayVideo::setReplayCacheLimit(4);
+    dai::replay::CacheSlotRequest request;
+    request.key = "after-dead-holder";
+    request.sourceHash = request.key;
+    request.ownsFiles = true;
+    request.sizeBytes = 4;
+    request.diskBytes = 4;
+    const auto slot = dai::replay::beginCacheEntry(2, 2, false, request);
+    dai::replay::abortCacheEntry(request.key);
+    CHECK_FALSE(slot.hit);
+    CHECK(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
+    dai::node::ReplayVideo::setReplayCacheLimit(32ull << 30);
+}
+#endif
 
 TEST_CASE("Archive selection uses root entries and metadata takes its mcap", "[spec-quick]") {
     resetCache();

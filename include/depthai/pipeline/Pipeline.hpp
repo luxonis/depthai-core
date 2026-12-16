@@ -70,6 +70,11 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     PipelineImpl& operator=(PipelineImpl&&) = delete;
     ~PipelineImpl();
 
+    /// Lets the next send to each blocking queue linked to the output go past its max size once.
+    static void allowOutputOverflow(Node::Output& output);
+    /// Removes what allowOutputOverflow allowed and did not use.
+    static void clearOutputOverflow(Node::Output& output);
+
    protected:
     RecordConfig recordConfig;
     /// Set when enableHolisticReplay is given an onEnd. Empty leaves the choice to record_config.json, then loop.
@@ -83,8 +88,16 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool holisticRecordPacked = false;
     /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Device replay nodes drop the cache holds from this start before the device closes.
-    /// Host replay nodes keep those holds until the node is destroyed, after wait() has joined them.
+    /// Host RecordVideo threads publish their final status before the output queues close.
+    void waitForHostRecordNodes();
+    /// Messages already given to a host InputQueue reach the linked input before that node stops.
+    void flushInputQueues();
+    /// True on the thread of a host node of this pipeline. stop() joins those threads.
+    bool onHostNodeThread() const;
+    /// Device replay nodes drop the cache holds from this start. stop() calls it while the host still reads the device
+    /// outputs: the device joins its replay threads first, and a thread that waits on a full XLink path never ends.
+    void releaseDeviceReplayNodes();
+    /// Host replay nodes drop the cache holds from this start after their threads end. A later start prepares them again.
     void waitForReplayNodes();
     /// Host stand-in for a replay node whose thread runs in the device process.
     /// The device object sets ThreadedNode::running itself. This updates the host object.

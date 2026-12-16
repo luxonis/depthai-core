@@ -1091,6 +1091,47 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "replayCacheWriteFile", [](std::string hash, std::string filename, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
             dai::gate::replayCacheWriteFile(hash, filename, offset, bytes);
         });
+        rpcHandle(
+            *mainRpc, "replayCacheWriteStream", [](std::string hash, std::string filename, std::uint64_t offset, std::uint64_t size, std::string streamName) {
+                if(size == 0) return;
+                static std::map<std::string, streamId_t> openStreams;  // The host keeps its end open for the session
+                auto opened = openStreams.find(streamName);
+                if(opened == openStreams.end()) {
+                    const auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+                    if(streamId == INVALID_STREAM_ID) throw std::runtime_error("Replay cache upload stream cannot be opened");
+                    opened = openStreams.emplace(streamName, streamId).first;
+                }
+                const auto streamId = opened->second;
+                std::exception_ptr writeError;  // Read every announced byte, also after a write error, so the next call starts in step
+                std::vector<std::uint8_t> bytes;
+                std::uint64_t received = 0;
+                while(received < size) {
+                    streamPacketDesc_t* packet = nullptr;
+                    const auto status = XLinkReadData(streamId, &packet);
+                    if(status != X_LINK_SUCCESS) {
+                        openStreams.erase(opened);
+                        throw std::runtime_error("Replay cache upload stream read failed");
+                    }
+                    watchdogKeepalive();
+                    const auto length = static_cast<std::uint64_t>(packet->length);
+                    if(!writeError) {
+                        try {
+                            if(length > size - received) throw std::runtime_error("Replay cache upload stream sent more bytes than announced");
+                            bytes.assign(packet->data, packet->data + length);
+                            if(filename.empty()) {
+                                dai::gate::replayCacheWrite(hash, offset + received, bytes);
+                            } else {
+                                dai::gate::replayCacheWriteFile(hash, filename, offset + received, bytes);
+                            }
+                        } catch(...) {
+                            writeError = std::current_exception();
+                        }
+                    }
+                    XLinkReleaseData(streamId);
+                    received += length;
+                }
+                if(writeError) std::rethrow_exception(writeError);
+            });
         rpcHandle(*mainRpc, "replayCacheCommit", [](std::string hash) { dai::gate::replayCacheCommit(hash); });
         rpcHandle(*mainRpc, "replayCacheAbort", [](std::string hash) { dai::gate::replayCacheAbort(hash); });
         rpcHandle(*mainRpc, "replayCacheRelease", [](std::vector<std::string> keys) {

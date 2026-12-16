@@ -47,6 +47,7 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "node/NodeBindings.hpp"
+#include "utility/InterruptCheck.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
     auto nodeCreateMap = NodeBindings::getNodeCreateMap();
@@ -103,6 +104,11 @@ static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destruct
         throw;
     }
     PyEval_RestoreThread(state);  // During finalization, CPython < 3.14 pthread_exits here; pybind11 rethrows the forced unwind
+}
+
+static void checkPythonSignals() {  // Long host work (a replay upload) calls it between steps, so Ctrl+C stops start()
+    py::gil_scoped_acquire acquire;
+    if(PyErr_CheckSignals() != 0) throw py::error_already_set();
 }
 
 static std::string pyQualifiedTypeName(py::handle type) {
@@ -583,7 +589,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("start",
              [](Pipeline& p) {
                  trackStartedPipeline(p);
-                 p.start();
+                 dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 // start() joins the threads of the last run and prepares replay sources. A Python node thread needs the GIL to end.
+                 callWithoutGil([&p] { p.start(); });
              })
         .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
@@ -591,6 +599,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              [](Pipeline& p) {
                  trackStartedPipeline(p);
                  {
+                     dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
                      py::gil_scoped_release release;
                      p.start();
                  }
@@ -599,9 +608,13 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
-                 p.stop();
+                 callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
              })
-        .def("build", &Pipeline::build)
+        .def("build",
+             [](Pipeline& p) {
+                 dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 p.build();
+             })
         .def("isBuilt", &Pipeline::isBuilt)
         .def("isRunning", &Pipeline::isRunning)
         .def("processTasks", &Pipeline::processTasks, py::arg("waitForTasks") = false, py::arg("timeoutSeconds") = -1.0)

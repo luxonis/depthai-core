@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -79,11 +81,53 @@ struct H26xNals {
     }
 };
 
+#ifdef DEPTHAI_ENABLE_MP4V2
+// Each box in [start, end) has a size that fits, and the boxes of a container fill it exactly. mp4v2 writes a size
+// after the box content: a close that failed leaves 0 or a size past the end of the file.
+bool boxesFit(std::ifstream& file, std::uint64_t start, std::uint64_t end, bool topLevel, bool& moov) {
+    static constexpr const char* containers[] = {"moov", "trak", "mdia", "minf", "stbl", "dinf", "edts", "udta"};
+    std::uint64_t offset = start;
+    while(offset < end) {
+        if(end - offset < 8) return false;
+        unsigned char header[16];
+        file.seekg(static_cast<std::streamoff>(offset));
+        if(!file.read(reinterpret_cast<char*>(header), 8)) return false;
+        std::uint64_t box = (std::uint64_t{header[0]} << 24) | (std::uint64_t{header[1]} << 16) | (std::uint64_t{header[2]} << 8) | header[3];
+        std::uint64_t headerSize = 8;
+        if(box == 1) {
+            if(end - offset < 16 || !file.read(reinterpret_cast<char*>(header + 8), 8)) return false;
+            box = 0;
+            for(int index = 8; index < 16; ++index) box = (box << 8) | header[index];
+            headerSize = 16;
+        }
+        if(box < headerSize || box > end - offset) return false;
+        if(topLevel && std::memcmp(header + 4, "moov", 4) == 0) moov = true;
+        for(const char* container : containers) {
+            if(std::memcmp(header + 4, container, 4) == 0 && !boxesFit(file, offset + headerSize, offset + box, false, moov)) return false;
+        }
+        offset += box;
+    }
+    return true;
+}
+
+// True when the file has a moov box and every box size is consistent. A close that could not write the index fails this.
+bool completeMp4(const std::string& path) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if(error) return false;
+    std::ifstream file(path, std::ios::binary);
+    if(!file) return false;
+    bool moov = false;
+    return boxesFit(file, 0, size, true, moov) && moov;
+}
+#endif
+
 }  // namespace
 
 struct EncodedVideoRecorder::State {
 #ifdef DEPTHAI_ENABLE_MP4V2
     MP4FileHandle mp4Writer = MP4_INVALID_FILE_HANDLE;
+    std::string path;
     MP4TrackId mp4Track = MP4_INVALID_TRACK_ID;
     unsigned int width = 0;
     unsigned int height = 0;
@@ -217,6 +261,7 @@ void EncodedVideoRecorder::init(const std::string& filePath, unsigned int width,
     opened->height = height;
     opened->duration = static_cast<MP4Duration>(std::llround(ticks));
     opened->mjpeg = mjpeg;
+    opened->path = filePath;
     opened->mp4Writer = MP4Create(filePath.c_str());
     if(opened->mp4Writer == MP4_INVALID_FILE_HANDLE) throw std::runtime_error("Failed to create MP4 file");
     state = std::move(opened);
@@ -293,10 +338,16 @@ void EncodedVideoRecorder::close() {
 #ifdef DEPTHAI_ENABLE_MP4V2
     if(!state) return;
     const auto handle = state->mp4Writer;
+    const auto path = state->path;
     state.reset();
     errno = 0;
     MP4Close(handle);
-    if(errno == ENOSPC) throw std::runtime_error("ENOSPC closing MP4 file");
+    const int closeError = errno;
+    if(closeError == ENOSPC) throw std::runtime_error("ENOSPC closing MP4 file");
+    // MP4Close returns no result, and errno alone is not reliable: check the file it left
+    if(!completeMp4(path)) {
+        throw std::runtime_error("Failed to close MP4 file " + path + (closeError != 0 ? std::string(": ") + std::strerror(closeError) : std::string()));
+    }
 #endif
 }
 

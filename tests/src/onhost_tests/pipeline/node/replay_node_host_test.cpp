@@ -4,6 +4,7 @@ extern "C" const char* __asan_default_options() {
 
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/videoio.hpp>
 
 #include "../../../helpers/replay_test_support.hpp"
@@ -323,23 +324,155 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         REQUIRE(frames.size() == 30);
         checkMeanY(frames, 2.0);
     }
-    {  // B50 ffv1 mean Y is exact
+    {  // B50 ffv1 yuv420p mean Y is within 1 (video files decode through BGR on every build)
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_ffv1.avi"));
         setFast(*fx.node);
         fx.start();
         auto frames = takeFrames(fx.out, 30);
         REQUIRE(frames.size() == 30);
-        checkMeanY(frames, 0.01);
+        checkMeanY(frames, 1.0);
     }
-    {  // B51 mjpeg mean Y follows 16 plus 7n
+    {  // B51 mjpeg full-range Y 16 plus 7n becomes limited-range Y
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_mjpeg.mp4"));
         setFast(*fx.node);
         fx.start();
         auto frames = takeFrames(fx.out, 30);
         REQUIRE(frames.size() == 30);
-        checkMeanY(frames, 2.0);
+        for(int index = 0; index < 30; ++index) {
+            const double fullRange = 16.0 + 7.0 * index;
+            CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + fullRange * 219.0 / 255.0, 2.0));
+        }
+    }
+}
+
+namespace {
+
+// Keep in sync with bgr_pattern() in tests/scripts/make_replay_test_data.py.
+std::vector<std::uint8_t> bgrPattern(int width, int height, int n) {
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3);
+    for(int y = 0; y < height; ++y) {
+        for(int x = 0; x < width; ++x) {
+            auto* pixel = bytes.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 3;
+            pixel[0] = static_cast<std::uint8_t>((x * 4 + n) & 255);
+            pixel[1] = static_cast<std::uint8_t>((y * 5 + 2 * n) & 255);
+            pixel[2] = static_cast<std::uint8_t>(((x + y) * 3 + 200 - 3 * n) & 255);
+        }
+    }
+    return bytes;
+}
+
+std::shared_ptr<dai::ImgFrame> bgrFrame(int width, int height, int n) {
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(dai::ImgFrame::Type::BGR888i);
+    frame->setWidth(static_cast<unsigned>(width));
+    frame->setHeight(static_cast<unsigned>(height));
+    frame->setData(bgrPattern(width, height, n));
+    frame->setSequenceNum(n);
+    const auto when = record_test::steadyAtMs(static_cast<std::int64_t>(n) * 100);
+    frame->setTimestamp(when);
+    frame->setTimestampDevice(when);
+    frame->sourceFb = frame->fb;
+    frame->transformation = dai::ImgTransformation(static_cast<std::size_t>(width), static_cast<std::size_t>(height), record_test::intrinsicsT(width, height));
+    return frame;
+}
+
+std::shared_ptr<dai::EncodedFrame> grayJpegFrame(int n, std::uint8_t value) {
+    const cv::Mat gray(48, 64, CV_8UC1, cv::Scalar(value));
+    std::vector<std::uint8_t> jpeg;
+    REQUIRE(cv::imencode(".jpg", gray, jpeg));
+    return record_test::makeEncoded(n, dai::EncodedFrame::Profile::JPEG, std::move(jpeg));
+}
+
+// Records the frames with a host RecordVideo in VIDEO format and returns the recording directory.
+std::filesystem::path recordVideo(record_test::HostRecord& rec, const std::vector<std::shared_ptr<dai::ADatatype>>& frames) {
+    record_test::setFormat(*rec.node, record_test::Format::VIDEO);
+    record_test::setFps(*rec.node, 30u);
+    rec.pipeline.start();
+    for(std::size_t n = 0; n < frames.size(); ++n) {
+        record_test::sendFrame(rec.frames, frames[n]);
+        REQUIRE(rec.log.waitFor("Record wrote frame " + std::to_string(n), std::chrono::seconds(10)));
+    }
+    auto stopped = record_test::stopAndStatus(rec.pipeline, rec.status, *rec.node);
+    REQUIRE(stopped != nullptr);
+    CHECK(stopped->state == dai::RecordStatus::State::STOPPED);
+    CHECK(stopped->frameCount == static_cast<std::int32_t>(frames.size()));
+    return rec.recDir();
+}
+
+}  // namespace
+
+TEST_CASE("B53 raw RecordVideo video (FFV1 .avi) replays the recorded BGR pixels exactly", "[replay][host]") {
+    {
+        record_test::HostRecord rec;
+        std::vector<std::shared_ptr<dai::ADatatype>> sent;
+        for(int n = 0; n < 5; ++n) sent.push_back(bgrFrame(64, 48, n));
+        const auto recording = recordVideo(rec, sent);
+        REQUIRE(std::filesystem::exists(recording / "cam.avi"));
+
+        HostReplay fx;
+        setSource(*fx.node, recording / "cam.avi");
+        setMetadataFile(*fx.node, recording / "cam.mcap");
+        setOutFrameType(*fx.node, dai::ImgFrame::Type::BGR888i);
+        setFast(*fx.node);
+        fx.start();
+        auto frames = takeFrames(fx.out, 5);
+        for(int n = 0; n < 5; ++n) {
+            const auto& frame = *frames[static_cast<std::size_t>(n)];
+            CHECK(frame.getSequenceNum() == n);
+            CHECK(frame.getType() == dai::ImgFrame::Type::BGR888i);
+            CHECK(pixelsEqual(frame, bgrPattern(64, 48, n), 64, 48, dai::ImgFrame::Type::BGR888i));
+        }
+        REQUIRE(fx.log.waitFor("Replay finished", std::chrono::seconds(10)));
+    }
+}
+
+TEST_CASE("B54 gray MJPEG RecordVideo video (.mp4) replays the recorded gray levels", "[replay][host]") {
+    {
+        record_test::HostRecord rec;
+        const std::uint8_t levels[] = {20, 60, 128, 200, 235};
+        std::vector<std::shared_ptr<dai::ADatatype>> sent;
+        for(int n = 0; n < 5; ++n) sent.push_back(grayJpegFrame(n, levels[n]));
+        const auto recording = recordVideo(rec, sent);
+        REQUIRE(std::filesystem::exists(recording / "cam.mp4"));
+
+        HostReplay fx;
+        setSource(*fx.node, recording / "cam.mp4");
+        setMetadataFile(*fx.node, recording / "cam.mcap");
+        setOutFrameType(*fx.node, dai::ImgFrame::Type::GRAY8);
+        setFast(*fx.node);
+        fx.start();
+        auto frames = takeFrames(fx.out, 5);
+        for(int n = 0; n < 5; ++n) {
+            const auto& frame = *frames[static_cast<std::size_t>(n)];
+            CHECK(frame.getSequenceNum() == n);
+            CHECK(frame.getType() == dai::ImgFrame::Type::GRAY8);
+            CHECK(bytesNear(frame, levels[n], 1));
+        }
+        REQUIRE(fx.log.waitFor("Replay finished", std::chrono::seconds(10)));
+    }
+}
+
+TEST_CASE("B55 develop raw recordings (FFV1 BGRA .avi and .mkv + .mcap) replay exactly", "[replay][host]") {
+    for(const char* name : {"develop_raw.avi", "develop_raw.mkv"}) {
+        INFO(name);
+        HostReplay fx;
+        requireReplayData();
+        const auto video = copyFile(replayDataRoot() / name, fx.dir.path / ("cam" + std::filesystem::path(name).extension().string()));
+        const auto meta = metaFile(fx.dir.path, "cam.mcap", 10, 9, 1000, 64, 48, 33);
+        setSource(*fx.node, video);
+        setMetadataFile(*fx.node, meta);
+        setOutFrameType(*fx.node, dai::ImgFrame::Type::BGR888i);
+        setFast(*fx.node);
+        fx.start();
+        auto frames = takeFrames(fx.out, 10);
+        for(int n = 0; n < 10; ++n) {
+            const auto& frame = *frames[static_cast<std::size_t>(n)];
+            CHECK(frame.getSequenceNum() == 9 + n);
+            CHECK(pixelsEqual(frame, bgrPattern(64, 48, n), 64, 48, dai::ImgFrame::Type::BGR888i));
+        }
+        REQUIRE(fx.log.waitFor("Replay finished", std::chrono::seconds(10)));
     }
 }
 
@@ -577,6 +710,52 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
     }
 }
 
+TEST_CASE("stop at end stops at once and loses no frame", "[replay][host]") {
+    {  // E11b the pipeline stops right after the last frame; RecordVideo has every frame when stop() returns
+        HostReplay fx;
+        fx.frames(64, 48, 30);
+        setStopPipelineAtEnd(*fx.node, true);
+        auto record = fx.pipeline.create<dai::node::RecordVideo>();
+        record_test::setFormat(*record, record_test::Format::RAW_FRAMES);
+        record_test::setOutputDirectory(*record, fx.dir.path / "out");
+        record_test::setRecordingName(*record, "rec");
+        record_test::setStreamName(*record, "cam");
+        record->input.setBlocking(true);
+        fx.node->out.link(record->input);
+        fx.start();
+        REQUIRE(takeFrames(fx.out, 30).size() == 30);
+        const auto lastFrame = std::chrono::steady_clock::now();
+        REQUIRE(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::seconds(10)));
+        CHECK(std::chrono::steady_clock::now() - lastFrame < std::chrono::seconds(2));
+        const auto status = record_test::getStatus(*record);
+        REQUIRE(status != nullptr);
+        CHECK(status->state == dai::RecordStatus::State::STOPPED);
+        CHECK(status->frameCount == 30);
+        fx.pipeline.wait();
+        CHECK(record_test::fileCount(fx.dir.path / "out" / "rec" / "cam") == 30);
+    }
+    {  // E15 a stream that ends with an exception leaves the stop count: the other stream still stops the pipeline
+        HostReplay fx;
+        fx.frames(64, 48, 30);
+        setStopPipelineAtEnd(*fx.node, true);
+        setFps(*fx.node, 10.f);
+        auto other = fx.pipeline.create<dai::node::ReplayVideo>();
+        record_test::watchNode(*other);
+        const auto source = fx.dir.path / "other";
+        makeDaiDir(source, 64, 48, rangeSeq(10), rangeTs(10));
+        setSource(*other, source);
+        setLoop(*other, false);
+        setFps(*other, 10.f);
+        setStopPipelineAtEnd(*other, true);
+        other->out.createOutputQueue(16, false);
+        fx.start();
+        REQUIRE(takeFrames(fx.out, 2).size() == 2);
+        fx.out->close();  // The next send of the first stream throws
+        CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::seconds(10)));
+        fx.pipeline.wait();
+    }
+}
+
 TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]") {
     {  // G1 persistent predecode keeps one decoded entry
         HostReplay fx;
@@ -597,7 +776,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         bool sawDecoded = false;
         for(const auto& entry : info.entries) {
             CHECK(entry.sourceHash == hashDir(source));
-            CHECK(entry.inUse);
+            CHECK_FALSE(entry.inUse);
             if(entry.kind == CacheKind::SOURCE) sawSource = true;
             if(entry.kind == CacheKind::DECODED) sawDecoded = true;
         }
@@ -659,11 +838,49 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         bool sawSource = false;
         bool sawDecoded = false;
         for(const auto& entry : after.entries) {
-            CHECK(entry.inUse);
+            CHECK_FALSE(entry.inUse);
             if(entry.kind == CacheKind::SOURCE) sawSource = true;
             if(entry.kind == CacheKind::DECODED) sawDecoded = true;
         }
         CHECK(sawSource);
         CHECK(sawDecoded);
+    }
+    {  // G6 clear after stop removes the entries while the pipeline object still exists
+        HostReplay fx;
+        HostCacheGuard guard(&fx.pipeline);
+        const auto source = fx.dir.path / "src";
+        makeDaiDir(source, 64, 48, rangeSeq(100), rangeTs(100));
+        setSource(*fx.node, source);
+        setFast(*fx.node);
+        setDecodeMode(*fx.node, DecodeMode::PRE_DECODE);
+        setPersistentUpload(*fx.node, true);
+        fx.start();
+        REQUIRE(fx.log.waitFor("100/100", std::chrono::seconds(60)));
+        fx.pipeline.stop();
+        REQUIRE_FALSE(getHostCacheInfo().entries.empty());
+        clearHostCache();
+        CHECK(getHostCacheInfo().entries.empty());
+    }
+    {  // G8 a stopped host replay starts again and plays from its cache
+        HostReplay fx;
+        HostCacheGuard guard(&fx.pipeline);
+        fx.frames(64, 48, 3);
+        setLoop(*fx.node, false);
+        setStopPipelineAtEnd(*fx.node, false);
+        setDecodeMode(*fx.node, DecodeMode::PRE_DECODE);
+        setPersistentUpload(*fx.node, false);
+        fx.pipeline.start();
+        REQUIRE(record_test::waitUntil([&] { return fx.log.countSubstring("Replay finished") >= 1; }, std::chrono::seconds(30)));
+        fx.pipeline.stop();
+        fx.pipeline.wait();
+        CHECK(getHostCacheInfo().entries.empty());
+        fx.pipeline.start();
+        REQUIRE(record_test::waitUntil([&] { return fx.log.countSubstring("Replay finished") >= 2; }, std::chrono::seconds(30)));
+        const auto during = getHostCacheInfo();
+        CHECK(during.entries.size() == 2);
+        for(const auto& entry : during.entries) CHECK(entry.inUse);
+        fx.pipeline.stop();
+        fx.pipeline.wait();
+        CHECK(getHostCacheInfo().entries.empty());
     }
 }

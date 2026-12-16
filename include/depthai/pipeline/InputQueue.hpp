@@ -1,12 +1,17 @@
 #pragma once
 
+#include <atomic>
+
 #include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 
 namespace dai {
 
+class PipelineImpl;
+
 class InputQueue {
     friend class Node::Input;
+    friend class PipelineImpl;
 
    public:
     /**
@@ -35,6 +40,7 @@ class InputQueue {
 
         bool trySend(const std::shared_ptr<ADatatype>& msg);
 
+        void onStart() override;
         void run() override;
         const char* getName() const override;
         bool isBuiltInNode() const override {
@@ -43,6 +49,8 @@ class InputQueue {
 
         Node::Input input{*this, {"input", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::Buffer, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
         Node::Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
+        /// False from start() until run() returns. Pipeline stop waits for it before it forwards the rest of the queue.
+        std::atomic<bool> finished{true};
     };
 
     inline Node::Output& getNodeOutput() {

@@ -468,7 +468,8 @@ struct EncodedRecording {
 static EncodedRecording recordEncoded(Store& store, const std::string& name, dai::VideoEncoderProperties::Profile profile, bool changeProfile) {
     auto& pipeline = store.begin();
     const auto source = store.dir.path / "src";
-    makeDaiDir(source, 1920, 1080, rangeSeq(50), rangeTs(50));
+    // 320x240: the host sends the frames over the link at 10 fps; 1080p needs 31 MB/s and can lose a frame on USB2.
+    makeDaiDir(source, 320, 240, rangeSeq(50), rangeTs(50));
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);
     replay_test::setRunOnHost(*replay, true);
@@ -607,9 +608,13 @@ TEST_CASE("VR26 a legacy image recording runs on the host", "[record][device]") 
     setRecordVideoFile(*record, store.dir.path / "v.avi");
     setRecordMetadataFile(*record, store.dir.path / "v.mcap");
     output->link(record->input);
+    // The record input gets every frame this queue gets. Counting them keeps the camera start time out of the check.
+    auto seen = output->createOutputQueue(32, false);
     pipeline.start();
     CHECK(record->runOnHost());
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+    int received = 0;
+    while(received < 15 && record_test::getFor<dai::ImgFrame>(*seen, std::chrono::seconds(5)) != nullptr) ++received;
+    REQUIRE(received == 15);
     store.stop();
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.avi"));
     CHECK(std::filesystem::is_regular_file(store.dir.path / "v.mcap"));

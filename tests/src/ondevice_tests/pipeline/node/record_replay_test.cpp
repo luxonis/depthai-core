@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -217,41 +218,56 @@ TEST_CASE("RecordVideo encoded mjpeg") {
 
 TEST_CASE("MockIn Camera") {
     TestHelper helper;
+    std::shared_ptr<dai::Device> device;
+    {
+        dai::Pipeline p;
+        device = p.getDefaultDevice();
 
-    dai::Pipeline p;
+        auto replayNode = p.create<dai::node::ReplayVideo>();
+        replayNode->setReplayMetadataFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mcap"));
+        replayNode->setReplayVideoFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mp4"));
+        replayNode->setLoop(false);
 
-    auto replayNode = p.create<dai::node::ReplayVideo>();
-    replayNode->setReplayMetadataFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mcap"));
-    replayNode->setReplayVideoFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mp4"));
-    replayNode->setLoop(false);
+        auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, *replayNode);
+        auto* camOut = cam->requestOutput({2016, 1520});
 
-    auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, *replayNode);
-    auto* camOut = cam->requestOutput({2016, 1520});
+        auto camQ = camOut->createOutputQueue();
+        auto replayQ = replayNode->out.createOutputQueue();
 
-    auto camQ = camOut->createOutputQueue();
-    auto replayQ = replayNode->out.createOutputQueue();
+        p.start();
+        auto camData = camQ->get<dai::ImgFrame>();
+        auto replayData = replayQ->get<dai::ImgFrame>();
 
-    p.start();
-    auto camData = camQ->get<dai::ImgFrame>();
-    auto replayData = replayQ->get<dai::ImgFrame>();
-
-    unsigned int i = 0;
-    while(p.isRunning()) {
-        if(i >= NUM_MSGS) break;
-        if(camData->getSequenceNum() > replayData->getSequenceNum()) {
-            replayData = replayQ->get<dai::ImgFrame>();
-        } else if(camData->getSequenceNum() < replayData->getSequenceNum()) {
-            camData = camQ->get<dai::ImgFrame>();
-        } else {
-            REQUIRE(camData->getTimestamp() == replayData->getTimestamp());
-            REQUIRE(camData->getTimestampDevice() == replayData->getTimestampDevice());
-            REQUIRE(camData->getWidth() == replayData->getWidth());
-            REQUIRE(camData->getHeight() == replayData->getHeight());
-            REQUIRE(camData->getData().size() == replayData->getData().size());
-            i++;
+        // The clip has 119 frames. The host queues drop frames on a slow link, so compare fewer pairs than that.
+        constexpr unsigned int kPairs = 50;
+        unsigned int pairs = 0;
+        std::int64_t lastSequence = -1;
+        while(p.isRunning() && pairs < kPairs) {
+            if(camData->getSequenceNum() > replayData->getSequenceNum()) {
+                replayData = replayQ->get<dai::ImgFrame>();
+            } else if(camData->getSequenceNum() < replayData->getSequenceNum()) {
+                camData = camQ->get<dai::ImgFrame>();
+            } else {
+                REQUIRE(static_cast<std::int64_t>(camData->getSequenceNum()) > lastSequence);
+                REQUIRE(camData->getTimestamp() == replayData->getTimestamp());
+                REQUIRE(camData->getTimestampDevice() == replayData->getTimestampDevice());
+                REQUIRE(camData->getWidth() == replayData->getWidth());
+                REQUIRE(camData->getHeight() == replayData->getHeight());
+                REQUIRE(camData->getData().size() == replayData->getData().size());
+                lastSequence = static_cast<std::int64_t>(camData->getSequenceNum());
+                pairs++;
+                if(pairs == kPairs) break;
+                camData = camQ->get<dai::ImgFrame>();
+                replayData = replayQ->get<dai::ImgFrame>();
+            }
         }
+        REQUIRE(pairs == kPairs);
+        p.stop();
     }
-    REQUIRE(i == NUM_MSGS);
+    // The pipeline stops while the device replay still sends frames. Its cache release must not wait on a full XLink path:
+    // a release that times out drops the link, and the device then reports a crash.
+    REQUIRE(device != nullptr);
+    CHECK_FALSE(device->hasCrashed());
 }
 
 TEST_CASE("MockIn IMU") {

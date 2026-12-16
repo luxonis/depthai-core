@@ -672,7 +672,7 @@ class DeviceBase {
     std::tuple<bool, std::string, std::uint64_t> replayCacheBeginDirectory(const std::string& hash, const std::map<std::string, std::uint64_t>& files);
 
     /**
-     * Writes one chunk of an upload. The chunk size used by the host is 1 MiB.
+     * Writes one chunk of an upload. The bytes go over one XLink stream; firmware without stream support gets 1 MiB calls.
      * @throws std::runtime_error when the device is not RVC4 or the call fails.
      */
     void replayCacheWrite(const std::string& hash, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
@@ -682,7 +682,7 @@ class DeviceBase {
      * @param hash Content hash of the pending directory upload.
      * @param filename Direct filename declared in its manifest.
      * @param offset Next byte offset in this file, starting at zero.
-     * @param bytes File bytes, with at most 1 MiB used per chunk by replay nodes.
+     * @param bytes File bytes. The bytes go over one XLink stream; firmware without stream support gets 1 MiB calls.
      * @throws std::runtime_error for an undeclared file, invalid offset, or a write failure.
      */
     void replayCacheWriteFile(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
@@ -1480,6 +1480,7 @@ class DeviceBase {
 
    private:
     std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> prepareRecordingDownloadWithStatus();
+    void writeReplayCacheChunk(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
     void startTelemetryLifecycle(bool reconnect);

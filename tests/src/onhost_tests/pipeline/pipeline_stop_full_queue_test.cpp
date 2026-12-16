@@ -413,3 +413,45 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
     REQUIRE(sink->input.getMaxSize() == 4u);
     REQUIRE(sink->input.getSize() > 4u);
 }
+
+TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue without a loss") {
+    TempDir dir;
+    dai::Pipeline pipeline(false);
+    auto record = pipeline.create<dai::node::RecordVideo>();
+    record->setRunOnHost(true);
+    record->setFormat(dai::RecordFormat::RAW_FRAMES);
+    record->setOutputDirectory(dir.path);
+    record->setRecordingName("rec");
+    record->setStreamName("cam");
+    record->setWaitForTrigger(true);
+    record->setPreTriggerFrames(0);
+    auto input = record->input.createInputQueue(64, true);
+    auto control = record->inputControl.createInputQueue(64, true);
+    auto status = record->status.createOutputQueue(2, true);
+    pipeline.start();
+
+    constexpr int segments = 6;
+    std::vector<std::int64_t> sequences;
+    std::thread reader([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while(static_cast<int>(sequences.size()) < 2 * segments && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));  // Slower than the node: the queue is full most of the time
+            bool timedOut = false;
+            auto message = status->get<dai::RecordStatus>(std::chrono::milliseconds(200), timedOut);
+            if(message) sequences.push_back(message->getSequenceNum());
+        }
+    });
+    bool written = true;
+    for(int segment = 0; segment < segments && written; ++segment) {
+        control->send(dai::RecordControl::start(1, -1));
+        input->send(makeFrame(segment));
+        written = waitForFile(framePath(dir.path, segment));
+    }
+    reader.join();
+    REQUIRE(written);
+    std::vector<std::int64_t> expected(2 * segments);
+    for(int index = 0; index < 2 * segments; ++index) expected[static_cast<std::size_t>(index)] = index;
+    REQUIRE(sequences == expected);
+    stopWithin(pipeline);
+    pipeline.wait();
+}

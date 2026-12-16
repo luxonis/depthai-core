@@ -51,7 +51,9 @@ class RecordVideo : public DeviceNodeCRTP<DeviceNode, RecordVideo, RecordVideoPr
     Input inputControl{*this, {"inputControl", DEFAULT_GROUP, true, 4, {{{DatatypeEnum::RecordControl, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
     /**
-     * RecordStatus output. One message for each state change. Sending it does not drop a message.
+     * RecordStatus output. One message for each state change. Sending it does not drop a message: while the
+     * pipeline runs, a full blocking queue makes the node wait for the reader. On the host, pipeline.stop() returns
+     * after the files are closed and the final status is sent; a status sent during the stop goes past a full max size.
      */
     Output status{*this, {"status", DEFAULT_GROUP, {{{DatatypeEnum::RecordStatus, false}}}}};
 
@@ -161,10 +163,13 @@ class RecordVideo : public DeviceNodeCRTP<DeviceNode, RecordVideo, RecordVideoPr
     std::atomic<bool> countInputDrops{false};
     std::atomic<std::uint64_t> inputQueueDrops{0};
     std::atomic<bool> controlDropWarned{false};
+    std::atomic<bool> statusOverflowAtStop{false};
     int inputDropCallback = -1;
     int controlDropCallback = -1;
 
     bool deviceIsRvc4() const;
+    void onStart() override;
+    void onStop() override;
     void publishStatus(const std::shared_ptr<RecordStatus>& message);
     void installDropWatchers();
     struct DropWatchInstall {

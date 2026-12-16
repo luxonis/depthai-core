@@ -1374,6 +1374,12 @@ void PipelineImpl::build() {
 #endif
 
     try {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+        {
+            Pipeline replayPipeline(shared_from_this());
+            node::checkDeviceReplayCacheFit(replayPipeline);
+        }
+#endif
         for(const auto& node : getAllNodes()) {
             node->buildStage1();
         }
@@ -2046,12 +2052,97 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
-void PipelineImpl::waitForReplayNodes() {
+void PipelineImpl::allowOutputOverflow(Node::Output& output) {
+    for(auto* queue : output.connectedInputs) {
+        if(queue != nullptr && queue->getBlocking()) queue->allowOneOverflow();
+    }
+}
+
+void PipelineImpl::clearOutputOverflow(Node::Output& output) {
+    for(auto* queue : output.connectedInputs) {
+        if(queue != nullptr) queue->clearOverflow();
+    }
+}
+
+void PipelineImpl::waitForHostRecordNodes() {
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+    for(const auto& node : getAllNodes()) {
+        if(!node->runOnHost()) continue;
+        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
+        if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        record->wait();
+        clearOutputOverflow(record->status);  // A slot that no status used must not let a later run go over the max size
+    }
+#endif
+}
+
+bool PipelineImpl::onHostNodeThread() const {
+    const ThreadedNode* current = ThreadedNode::Impl::current();
+    if(current == nullptr) return false;
+    for(const auto& node : getAllNodes()) {
+        if(node.get() == current) return true;
+    }
+    return false;
+}
+
+void PipelineImpl::flushInputQueues() {
+    std::vector<std::shared_ptr<InputQueue::InputQueueNode>> feeders;
+    for(const auto& node : getAllNodes()) {
+        if(auto feeder = std::dynamic_pointer_cast<InputQueue::InputQueueNode>(node)) feeders.push_back(std::move(feeder));
+    }
+    for(const auto& feeder : feeders) feeder->stop();  // Closes its own queue: a send() from now on throws
+    for(const auto& feeder : feeders) {
+        if(feeder.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        // The thread sends at most the message that it already took. If a full blocking input holds that send, it may go
+        // past the max size once. Another sender to the same input can take that slot, so give it again until the thread ends.
+        auto regrant = std::chrono::steady_clock::now();
+        allowOutputOverflow(feeder->output);
+        while(!feeder->finished) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(std::chrono::steady_clock::now() - regrant >= std::chrono::milliseconds(100)) {
+                regrant = std::chrono::steady_clock::now();
+                allowOutputOverflow(feeder->output);
+            }
+        }
+        feeder->wait();
+        // The rest of what the user sent, in order. The linked node has not stopped yet, so it still gets these messages.
+        // The own queue is closed: take the messages from it directly.
+        std::shared_ptr<ADatatype> message;
+        try {
+            while(feeder->input.queue.tryPop(message)) {
+                allowOutputOverflow(feeder->output);
+                feeder->output.trySend(message);
+            }
+        } catch(const MessageQueue::QueueException&) {
+            // A linked input was closed by its node: nothing more can be delivered
+        }
+        clearOutputOverflow(feeder->output);
+    }
+}
+
+void PipelineImpl::releaseDeviceReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) continue;
         if(auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node)) video->releaseAfterStop();
         if(auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node)) metadata->releaseAfterStop();
+    }
+#endif
+}
+
+void PipelineImpl::waitForReplayNodes() {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    for(const auto& node : getAllNodes()) {
+        if(!node->runOnHost()) continue;
+        auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node);
+        auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
+        if(!video && !metadata) continue;
+        auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
+        // The thread reads the cache files until it ends. A stop() on that thread leaves the release to the destructor.
+        if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
+        node->wait();
+        if(video) video->releaseAfterStop();
+        if(metadata) metadata->releaseAfterStop();
     }
 #endif
 }
@@ -2282,7 +2373,16 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 }
 
 void PipelineImpl::stop() {
-    std::lock_guard<std::mutex> lock(stateMtx);
+    std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
+    if(!lock.try_lock()) {
+        // A host node thread (for example a status callback) must not wait here: the holder can be a stop() that joins
+        // this thread. The stop thread runs stop() after the holder is done.
+        if(onHostNodeThread()) {
+            stopAsync();
+            return;
+        }
+        lock.lock();
+    }
     if(!running) {
         return;
     }
@@ -2308,9 +2408,13 @@ void PipelineImpl::stop() {
 
     transferRecordings();  // Device writers close while host status receivers still run. Also releases recordings that stay on the device.
 
+    releaseDeviceReplayNodes();
+
     disconnectXLinkHosts();  // Wakes parked XLink host nodes: stop joins node threads and a parked node never exits
 
     mirrorDeviceReplayRunning(false);
+
+    flushInputQueues();  // Before the linked nodes stop: a message sent before stop() is not lost
 
     for(const auto& node : getAllNodes()) {  // A failing node is logged and skipped, or run() and wait() never return
         if(node->runOnHost()) {
@@ -2323,6 +2427,10 @@ void PipelineImpl::stop() {
             }
         }
     }
+
+    // Host record threads publish the final status before the output queues close. A stopped
+    // RecordVideo never blocks on a full status queue, so this join ends.
+    waitForHostRecordNodes();
 
     for(auto& queue : outputQueues) {
         queue->close();

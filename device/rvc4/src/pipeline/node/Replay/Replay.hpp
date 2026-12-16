@@ -29,7 +29,7 @@ class ReplayVideo : public ::dai::node::ReplayVideo {
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
     struct State;
     friend void readMetadata(const std::filesystem::path& path, State& state, int frameCount);
-    friend void requireFrameCount(const State& state, int frameCount);
+    friend void alignToFrames(State& state, int frameCount);
     friend std::string decodedIdentity(const State& state);
     friend void ensureContentHash(State& state);
     friend std::filesystem::path commitDecodedDirectory(State& state,

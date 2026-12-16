@@ -59,15 +59,14 @@ void VideoRecorder::setH264ParameterSets(span<const std::uint8_t> sps, span<cons
     encodedWriter->setH264ParameterSets(sps, pps);
 }
 
-void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
+bool VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
     if(!initialized) {
         throw std::runtime_error("VideoRecorder not initialized");
     }
     switch(this->codec) {
         case VideoCodec::H264:
         case VideoCodec::MJPEG:
-            encodedWriter->write(data);
-            break;
+            return encodedWriter->write(data);
         case VideoCodec::RAW: {
             if(!cvWriter->isOpened()) {
                 throw std::runtime_error("VideoRecorder OpenCV writer is not initialized");
@@ -86,6 +85,7 @@ void VideoRecorder::write(span<uint8_t>& data, const uint32_t stride) {
             break;
         }
     }
+    return true;
 }
 
 void VideoRecorder::close() {

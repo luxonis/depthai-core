@@ -47,6 +47,45 @@ def encode(raw, out, width, height, rate, codec_args):
     )
 
 
+def bgr_pattern(width, height, n):
+    # Keep in sync with bgrPattern() in replay_node_host_test.cpp.
+    x = np.arange(width, dtype=np.int32)[None, :]
+    y = np.arange(height, dtype=np.int32)[:, None]
+    frame = np.empty((height, width, 3), dtype=np.uint8)
+    frame[:, :, 0] = (x * 4 + n) & 255
+    frame[:, :, 1] = (y * 5 + 2 * n) & 255
+    frame[:, :, 2] = ((x + y) * 3 + 200 - 3 * n) & 255
+    return frame
+
+
+def write_develop_raw(out, name, width, height, count):
+    # Develop RecordVideo wrote raw frames as FFV1 with pix_fmt bgra in .avi or .mkv.
+    raw = out / "develop_raw.bgr"
+    raw.write_bytes(b"".join(bgr_pattern(width, height, n).tobytes() for n in range(count)))
+    run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-s",
+            f"{width}x{height}",
+            "-r",
+            "30",
+            "-i",
+            str(raw),
+            "-c:v",
+            "ffv1",
+            "-pix_fmt",
+            "bgra",
+            str(out / name),
+        ]
+    )
+    raw.unlink()
+
+
 def mean_y(path, pix_fmt, width, height, count):
     proc = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", pix_fmt, "-"],
@@ -104,6 +143,14 @@ def main():
     raw60 = out / "plain60.yuv"
     raw60.write_bytes(yuv_bytes(1920, 1080, 60))
     encode(raw60, out / "plain60_h264.mp4", 1920, 1080, 30, ["-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-crf", "10", "-g", "10"])
+
+    # Small frames for pacing checks: a 1080p stream at 30 fps needs more than a USB2 link carries.
+    raw_small = out / "plain_small.yuv"
+    raw_small.write_bytes(yuv_bytes(64, 48, 20))
+    encode(raw_small, out / "plain_h264_small.mp4", 64, 48, 30, ["-c:v", "libx264", "-g", "1", "-pix_fmt", "yuv420p", "-crf", "10"])
+
+    write_develop_raw(out, "develop_raw.avi", 64, 48, 10)
+    write_develop_raw(out, "develop_raw.mkv", 64, 48, 10)
 
     gray = np.full((48, 64, 3), 98, dtype=np.uint8)
     cv2.imwrite(str(out / "gray100.jpg"), gray, [int(cv2.IMWRITE_JPEG_QUALITY), 95])

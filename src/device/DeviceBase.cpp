@@ -422,6 +422,11 @@ class DeviceBase::Impl {
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
 
+    std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
+    std::optional<bool> replayUploadStreamSupported;
+    std::shared_ptr<XLinkConnection> replayUploadConnection;
+    std::unique_ptr<XLinkStream> replayUploadStream;
+
     std::string getOSVersionString() const {
         std::lock_guard<std::mutex> lock(osVersionMtx);
         return osVersion.value_or("");
@@ -948,6 +953,11 @@ void DeviceBase::closeImpl() {
     }
 
     pimpl->rpcStream = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
+        pimpl->replayUploadStream.reset();
+        pimpl->replayUploadConnection.reset();
+    }
     std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
@@ -2575,7 +2585,14 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
 
     std::tie(success, errorMsg) = pimpl->rpcCallChecked<std::tuple<bool, std::string>>("buildPipeline");
     if(success) {
-        pimpl->rpcCallCheckedVoid("startPipeline");
+        const bool replayOnDevice = std::any_of(schema.nodes.begin(), schema.nodes.end(), [](const auto& node) {
+            return node.second.deviceNode && (node.second.name == "ReplayVideo" || node.second.name == "ReplayMetadataOnly");
+        });
+        if(replayOnDevice) {
+            pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0), "startPipeline");  // Unpacks and pre-decodes replay sources: no time limit
+        } else {
+            pimpl->rpcCallCheckedVoid("startPipeline");
+        }
     } else {
         const auto buildErrorNodeIdName = errorMsg.substr(0, errorMsg.find(' '));
         pimpl->reportImuFailure(*this, buildErrorNodeIdName, errorMsg);
@@ -2629,6 +2646,23 @@ void requireRecordingStore(const DeviceBase& device) {
 void requireReplayCache(const DeviceBase& device) {
     if(device.getDeviceInfo().platform != X_LINK_RVC4) {
         throw std::runtime_error("Replay cache is not supported");
+    }
+}
+
+constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
+constexpr std::size_t REPLAY_LEGACY_CHUNK = 1u << 20;  // Firmware without replayCacheWriteStream takes the bytes inside the RPC message
+
+bool isMissingRpc(const std::exception& error, const char* name) {
+    const std::string message = error.what();
+    return message.find("Function not found.") != std::string::npos && message.find(std::string("(") + name + ")") != std::string::npos;
+}
+
+void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& bytes) {
+    std::size_t offset = 0;
+    while(offset < bytes.size()) {
+        const auto count = std::min<std::size_t>(device::XLINK_USB_BUFFER_MAX_SIZE, bytes.size() - offset);
+        stream.write(bytes.data() + offset, count);
+        offset += count;
     }
 }
 
@@ -2791,12 +2825,72 @@ std::tuple<bool, std::string, std::uint64_t> DeviceBase::replayCacheBeginDirecto
 
 void DeviceBase::replayCacheWrite(const std::string& hash, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
     requireReplayCache(*this);
-    pimpl->rpcCallCheckedVoid("replayCacheWrite", hash, offset, bytes);
+    writeReplayCacheChunk(hash, "", offset, bytes);
 }
 
 void DeviceBase::replayCacheWriteFile(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
     requireReplayCache(*this);
-    pimpl->rpcCallCheckedVoid("replayCacheWriteFile", hash, filename, offset, bytes);
+    writeReplayCacheChunk(hash, filename, offset, bytes);
+}
+
+void DeviceBase::writeReplayCacheChunk(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+    std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
+    if(!pimpl->replayUploadStreamSupported.has_value()) {
+        try {
+            pimpl->rpcCallCheckedVoid(
+                "replayCacheWriteStream", std::string(), std::string(), std::uint64_t{0}, std::uint64_t{0}, std::string(REPLAY_UPLOAD_STREAM));
+            pimpl->replayUploadStreamSupported = true;
+        } catch(const nanorpc::core::exception::logic& error) {
+            if(!isMissingRpc(error, "replayCacheWriteStream")) throw;
+            pimpl->replayUploadStreamSupported = false;
+        }
+    }
+    if(!*pimpl->replayUploadStreamSupported) {
+        for(std::size_t done = 0; done < bytes.size(); done += REPLAY_LEGACY_CHUNK) {
+            const auto end = bytes.begin() + static_cast<std::ptrdiff_t>(std::min(bytes.size(), done + REPLAY_LEGACY_CHUNK));
+            const std::vector<std::uint8_t> chunk(bytes.begin() + static_cast<std::ptrdiff_t>(done), end);
+            if(filename.empty()) {
+                pimpl->rpcCallCheckedVoid("replayCacheWrite", hash, offset + done, chunk);
+            } else {
+                pimpl->rpcCallCheckedVoid("replayCacheWriteFile", hash, filename, offset + done, chunk);
+            }
+        }
+        return;
+    }
+    if(bytes.empty()) return;
+    if(pimpl->replayUploadConnection != connection) {
+        pimpl->replayUploadStream.reset();
+        pimpl->replayUploadConnection = connection;
+    }
+    std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
+    std::thread writer([this, &bytes, &writeError]() {
+        try {
+            if(!pimpl->replayUploadStream) {
+                pimpl->replayUploadStream = std::make_unique<XLinkStream>(connection, REPLAY_UPLOAD_STREAM, device::XLINK_USB_BUFFER_MAX_SIZE);
+            }
+            writeUploadStream(*pimpl->replayUploadStream, bytes);
+        } catch(...) {
+            writeError = std::current_exception();
+        }
+    });
+    try {  // The device reads exactly bytes.size() from the stream, also when its file write fails, so the writer always finishes
+        pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0),
+                                  "replayCacheWriteStream",
+                                  hash,
+                                  filename,
+                                  offset,
+                                  static_cast<std::uint64_t>(bytes.size()),
+                                  std::string(REPLAY_UPLOAD_STREAM));
+    } catch(...) {
+        writer.join();
+        if(writeError) pimpl->replayUploadStream.reset();
+        throw;
+    }
+    writer.join();
+    if(writeError) {
+        pimpl->replayUploadStream.reset();
+        std::rethrow_exception(writeError);
+    }
 }
 
 void DeviceBase::replayCacheCommit(const std::string& hash) {
