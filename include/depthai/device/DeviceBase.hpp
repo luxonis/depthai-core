@@ -56,7 +56,9 @@ class DeviceBase {
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
 
    public:
-    /// Default search time for constructors which discover devices
+    /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
+    /// for a moment after its previous host exited) is waited for within this time before it is used as found; one that then
+    /// stops answering is rebooting and gets the boot timeout (DEPTHAI_BOOTUP_TIMEOUT) on top.
     static constexpr std::chrono::seconds DEFAULT_SEARCH_TIME{10};
     /// Default rate at which system information is logged
     static constexpr float DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ{1.0f};
@@ -463,6 +465,35 @@ class DeviceBase {
      * @returns Capacity in bytes, or 0 if eMMC is unavailable or not initialized.
      */
     int64_t getEmmcMemorySize();
+
+    /**
+     * Get the NOR flash capacity in bytes on RVC2, or 0 if no chip answers.
+     */
+    uint64_t getFlashMemorySize();
+
+    /**
+     * Read the NOR flash on RVC2.
+     * @throws std::runtime_error if the read fails
+     */
+    std::vector<uint8_t> flashRead(uint32_t size, uint32_t offset = 0);
+
+    /**
+     * Write the NOR flash on RVC2. The device keeps the bytes around the written range and verifies the result.
+     * @throws std::runtime_error if the write or the verification fails
+     */
+    void flashWrite(const std::vector<uint8_t>& data, uint32_t offset = 0);
+
+    /**
+     * Write the header that boots the bootloader from NOR flash on RVC2. Keeps a bootloader that is already there.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashBootHeader();
+
+    /**
+     * Write the header that makes an RVC2 device without a bootloader boot over USB.
+     * @throws std::runtime_error if flashing fails
+     */
+    void flashUsbRecoveryBootHeader();
 
     /**
      * Sets the size of the SIPP buffer on the device.
