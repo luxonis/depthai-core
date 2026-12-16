@@ -90,9 +90,9 @@ class Depth : public DeviceNodeGroup {
      * Set stereo camera FPS for stereo-based backends.
      * Must be called before first output access or hasRectifiedOutputs() call.
      * @param fps Requested stereo camera FPS; uses Camera default if not set. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera
-     * FPS can serve it. Exceptions: an explicit StereoDepth backend only warns, ToF backends do not check their own limit, and on Luxonis OS older than 1.47
-     * AUTO accepts NEURAL_ASSISTED_STEREO rated up to 10 % below it. Without a size, existing camera outputs then do not set the processing size: it is the
-     * smaller of the two cameras' sensor modes, each fixed in Camera::build() or the default full-FOV mode. Runtime throughput may vary.
+     * FPS can serve it. Exceptions: an explicit StereoDepth backend only warns, and ToF backends do not check their own limit. Without a size, existing camera
+     * outputs then do not set the processing size: it is the smaller of the two cameras' sensor modes, each fixed in Camera::build() or the default full-FOV
+     * mode. Runtime throughput may vary.
      */
     std::shared_ptr<Depth> build(std::optional<float> fps = std::nullopt);
 
@@ -285,8 +285,7 @@ class Depth : public DeviceNodeGroup {
                                    std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool fpsPinned = false,
-                                   bool allowAnyNeuralSize = false,
-                                   bool nasFpsMargin = false);
+                                   bool allowAnyNeuralSize = false);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 

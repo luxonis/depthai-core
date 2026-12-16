@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -30,6 +31,28 @@ constexpr float DEFAULT_TARGET_FPS = 30.f;
 constexpr float SELECTION_FPS_SAFETY_MARGIN = 0.9f;
 constexpr float NEURAL_TENSOR_COVER_SCALE = 1.4142135f;
 constexpr uint32_t STEREO_DEPTH_WIDTH_ALIGNMENT = 16;
+
+constexpr std::array<std::pair<DeviceModelZoo, float>, 10> NAS_MODEL_MAX_FPS = {{
+    {DeviceModelZoo::NEURAL_DEPTH_1248X780, 8.5f},  // below the NEURAL rows: NAS stalls above these on OS 1.41 and 1.44
+    {DeviceModelZoo::NEURAL_DEPTH_1056X660, 12.5f},
+    {DeviceModelZoo::NEURAL_DEPTH_960X600, 14.f},
+    {DeviceModelZoo::NEURAL_DEPTH_864X540, 18.f},
+    {DeviceModelZoo::NEURAL_DEPTH_768X480, 22.f},
+    {DeviceModelZoo::NEURAL_DEPTH_576X360, 38.f},
+    {DeviceModelZoo::NEURAL_DEPTH_480X300, 56.f},
+    {DeviceModelZoo::NEURAL_DEPTH_384X240, 60.f},
+    {DeviceModelZoo::NEURAL_DEPTH_288X180, 60.f},
+    {DeviceModelZoo::NEURAL_DEPTH_192X120, 60.f},
+}};
+
+constexpr std::optional<float> nasModelMaxFps(DeviceModelZoo model) {
+    for(const auto& [nasModel, maxFps] : NAS_MODEL_MAX_FPS) {
+        if(nasModel == model) return maxFps;
+    }
+    return std::nullopt;
+}
+
+constexpr float DEFAULT_NAS_MAX_FPS = *nasModelMaxFps(DEFAULT_NAS_NEURAL_MODEL);  // AUTO and explicit NAS share this limit
 
 struct BackendProfile {  // Rows are in priority order. Neural FPS: https://docs.luxonis.com/overview/toplevel-features/depth/
     Depth::Algorithm algorithm;
@@ -62,7 +85,7 @@ inline constexpr std::array BACKEND_PROFILES = {
     neural(DeviceModelZoo::NEURAL_DEPTH_288X180, 288, 180, 60.f),
     neural(DeviceModelZoo::NEURAL_DEPTH_192X120, 192, 120, 60.f),
 
-    noConfig(Depth::Algorithm::NEURAL_ASSISTED_STEREO, 1280, 800, 55.f),
+    noConfig(Depth::Algorithm::NEURAL_ASSISTED_STEREO, 1280, 800, DEFAULT_NAS_MAX_FPS),
 
     stereo(StereoDepth::PresetMode::DEFAULT, 16.f),
     stereo(StereoDepth::PresetMode::FAST_ACCURACY, 30.f),
@@ -75,40 +98,12 @@ inline constexpr std::array BACKEND_PROFILES = {
 
 const Version MIN_FAST_NEURAL_OS{1, 47, 0};
 
-std::optional<Version> readOsVersion(const std::shared_ptr<Device>& device) {  // nullopt compares below every version
-    try {
-        return Version(device->getOSVersion());
-    } catch(const std::exception&) {
-        return std::nullopt;
-    }
-}
-
 bool modelPassesOptionalFilter(DeviceModelZoo model, const std::vector<DeviceModelZoo>& modelFilter) {
     return modelFilter.empty() || std::find(modelFilter.begin(), modelFilter.end(), model) != modelFilter.end();
 }
 
 bool isModelSupportedByDevice(DeviceModelZoo model, const std::vector<DeviceModelZoo>& supportedModels) {
     return std::find(supportedModels.begin(), supportedModels.end(), model) != supportedModels.end();
-}
-
-constexpr std::array<std::pair<DeviceModelZoo, float>, 10> NAS_MODEL_MAX_FPS = {{
-    {DeviceModelZoo::NEURAL_DEPTH_1248X780, 8.5f},  // below the NEURAL rows: NAS stalls above these on OS 1.41 and 1.44
-    {DeviceModelZoo::NEURAL_DEPTH_1056X660, 12.5f},
-    {DeviceModelZoo::NEURAL_DEPTH_960X600, 14.f},
-    {DeviceModelZoo::NEURAL_DEPTH_864X540, 18.f},
-    {DeviceModelZoo::NEURAL_DEPTH_768X480, 22.f},
-    {DeviceModelZoo::NEURAL_DEPTH_576X360, 38.f},
-    {DeviceModelZoo::NEURAL_DEPTH_480X300, 56.f},
-    {DeviceModelZoo::NEURAL_DEPTH_384X240, 60.f},
-    {DeviceModelZoo::NEURAL_DEPTH_288X180, 60.f},
-    {DeviceModelZoo::NEURAL_DEPTH_192X120, 60.f},
-}};
-
-std::optional<float> nasModelMaxFps(DeviceModelZoo model) {
-    for(const auto& [nasModel, maxFps] : NAS_MODEL_MAX_FPS) {
-        if(nasModel == model) return maxFps;
-    }
-    return std::nullopt;
 }
 
 bool supportsAlgorithm(const std::vector<Depth::Algorithm>& supported, Depth::Algorithm algorithm) {
@@ -468,12 +463,11 @@ WiringInputs gatherWiringInputs(const std::shared_ptr<Device>& device,
     inputs.targetFps = targetFpsWithDefault(inputs.targetFps);
 
     inputs.resolution = sizeOverride;
-    if(!inputs.resolution) {
-        const bool ignoreOtherOutputs = stereoOutputFps && isRvc4;  // previews must not set the processing size
-        inputs.resolution = ignoreOtherOutputs ? sizeFromDeviceFeatures(device, pair, left, right) : sizeFromExistingCameras(left, right);
-    }
-    if(!inputs.resolution) {
-        inputs.resolution = sizeFromDeviceFeatures(device, pair);
+    if(!inputs.resolution && stereoOutputFps && isRvc4) {  // previews must not set the processing size
+        inputs.resolution = sizeFromDeviceFeatures(device, pair, left, right);
+    } else if(!inputs.resolution) {
+        inputs.resolution = sizeFromExistingCameras(left, right);
+        if(!inputs.resolution) inputs.resolution = sizeFromDeviceFeatures(device, pair);
     }
     return inputs;
 }
@@ -692,9 +686,9 @@ bool Depth::exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height) {
 std::optional<float> Depth::profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution) {
     std::optional<float> limit;
     for(const auto& profile : BACKEND_PROFILES) {
-        if(profile.algorithm != algorithm) continue;
+        if(profile.algorithm != algorithm || !resolutionFits(profile, resolution)) continue;
         if(algorithm != Algorithm::STEREO && profile.config != config) continue;  // RVC4 maps every StereoDepth preset to profiled settings
-        limit = std::max(limit.value_or(0.f), resolutionFits(profile, resolution) ? profile.maxFps : 0.f);
+        limit = std::max(limit.value_or(0.f), profile.maxFps);
     }
     return limit;
 }
@@ -705,8 +699,7 @@ Depth::Selection Depth::selectBackend(Platform platform,
                                       std::vector<Algorithm> supportedAlgorithms,
                                       const std::vector<DeviceModelZoo>& modelFilter,
                                       bool fpsPinned,
-                                      bool allowAnyNeuralSize,
-                                      bool nasFpsMargin) {
+                                      bool allowAnyNeuralSize) {
     if(supportsAlgorithm(supportedAlgorithms, Algorithm::TOF) && (platform != Platform::RVC4 || !supportsAlgorithm(supportedAlgorithms, Algorithm::STEREO))) {
         return {Algorithm::TOF, std::monostate{}};
     }
@@ -715,16 +708,15 @@ Depth::Selection Depth::selectBackend(Platform platform,
     }
 
     targetFps = targetFpsWithDefault(targetFps);
-    if(targetFps > *nasModelMaxFps(DEFAULT_NAS_NEURAL_MODEL)) {  // NAS would reject this FPS in buildInternal; the margin must not pick it
+    if(targetFps > DEFAULT_NAS_MAX_FPS) {  // NAS would reject this FPS in buildInternal; the margin must not pick it
         supportedAlgorithms.erase(std::remove(supportedAlgorithms.begin(), supportedAlgorithms.end(), Algorithm::NEURAL_ASSISTED_STEREO),
                                   supportedAlgorithms.end());
     }
 
+    const float requiredFps = fpsPinned ? targetFps : targetFps * SELECTION_FPS_SAFETY_MARGIN;  // the margin applies only to inferred FPS
     const auto scan = [&](bool anyNeuralSize) {
         return findBackendProfile([&](const BackendProfile& profile) {
             const bool ignoreSize = anyNeuralSize && profile.algorithm == Algorithm::NEURAL;
-            const bool useMargin = !fpsPinned || (nasFpsMargin && profile.algorithm == Algorithm::NEURAL_ASSISTED_STEREO);
-            const float requiredFps = useMargin ? targetFps * SELECTION_FPS_SAFETY_MARGIN : targetFps;
             return profileMatches(profile, supportedAlgorithms, modelFilter, requiredFps, ignoreSize ? std::nullopt : resolution);
         });
     };
@@ -808,10 +800,12 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
 
     if(!configOverride_ && (algorithmOverride_ == Algorithm::AUTO || (algorithmOverride_ == Algorithm::NEURAL && fpsPinned))) {
         const bool isAuto = algorithmOverride_ == Algorithm::AUTO;
-        const bool allowAnyNeuralSize = fpsPinned && (!isAuto || !sizeOverride_);           // a NeuralDepth tensor does not depend on the camera size
-        const bool nasFpsMargin = fpsPinned && readOsVersion(device) < MIN_FAST_NEURAL_OS;  // the NEURAL rows do not hold there: prefer NAS within 10 %
-        resolved_ = selectBackend(
-            platform, resolution, targetFps, isAuto ? supported : std::vector{Algorithm::NEURAL}, supportedModels, fpsPinned, allowAnyNeuralSize, nasFpsMargin);
+        const bool allowAnyNeuralSize = fpsPinned && (!isAuto || !sizeOverride_);  // a NeuralDepth tensor does not depend on the camera size
+        auto candidates = isAuto ? supported : std::vector{Algorithm::NEURAL};
+        if(fpsPinned && std::max(pinnedCameraFps(left), pinnedCameraFps(right)) > targetFps) {  // buildInternal rejects NAS when the cameras outrun it
+            candidates.erase(std::remove(candidates.begin(), candidates.end(), Algorithm::NEURAL_ASSISTED_STEREO), candidates.end());
+        }
+        resolved_ = selectBackend(platform, resolution, targetFps, candidates, supportedModels, fpsPinned, allowAnyNeuralSize);
     } else if(!configOverride_) {
         resolved_ = {algorithmOverride_, std::monostate{}};
         const float marginFps = targetFps * SELECTION_FPS_SAFETY_MARGIN;
@@ -833,16 +827,18 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
         const auto [width, height] = *processingResolution;
         DAI_CHECK_V(width > 0 && height > 0, "Depth: processing width and height must be positive.");
         if(resolved_.algorithm == Algorithm::STEREO) validateStereoDepthResolution(width, height);
-        if(!configOverride_ && algorithmOverride_ != Algorithm::AUTO
-           && (resolved_.algorithm == Algorithm::STEREO || resolved_.algorithm == Algorithm::GPU_STEREO)) {  // buildInternal checks the NAS size
+        const bool checkSize = (resolved_.algorithm == Algorithm::STEREO || resolved_.algorithm == Algorithm::GPU_STEREO)
+                               && algorithmOverride_ != Algorithm::AUTO && (!configOverride_ || fpsPinned);  // buildInternal checks the NAS size
+        if(checkSize && !anyProfileFits(resolved_.algorithm, *processingResolution)) {
             const auto [maxW, maxH] = maxResolutionForAlgorithm(resolved_.algorithm);
-            DAI_CHECK_V(anyProfileFits(resolved_.algorithm, *processingResolution),
-                        "Depth: processing size {}x{} exceeds the maximum supported by the requested algorithm (largest profile: {}x{}); pass a smaller size "
-                        "to build().",
+            DAI_CHECK_V(resolved_.algorithm == Algorithm::STEREO && configOverride_,
+                        "Depth: processing size {}x{} is not supported by {} (largest profile: {}x{}); pass a smaller size to build().",
                         width,
                         height,
+                        algorithmName(resolved_.algorithm),
                         maxW,
                         maxH);
+            pimpl->logger->warn("Depth: STEREO is not verified at processing size {}x{} (largest profile: {}x{}).", width, height, maxW, maxH);
         }
     }
     if(fpsPinned) {
@@ -861,22 +857,21 @@ std::optional<std::pair<uint32_t, uint32_t>> Depth::resolveWiring(const std::sha
         const auto limit = profileFpsLimit(resolved_.algorithm, resolved_.config, *processingResolution);
         if(limit && *limit < *stereoOutputFps_) {
             const auto [width, height] = *processingResolution;
-            const char* config = configName(resolved_.config);
+            const bool hasConfig = !std::holds_alternative<std::monostate>(resolved_.config);
+            const auto backend = std::string(algorithmName(resolved_.algorithm)) + (hasConfig ? std::string(" ") + configName(resolved_.config) : "");
             DAI_CHECK_V(resolved_.algorithm == Algorithm::STEREO,
-                        "Depth: {} config {} cannot serve the requested {} FPS at {}x{}; its profile limit at that size is {} FPS.",
-                        algorithmName(resolved_.algorithm),
-                        config,
+                        "Depth: {} cannot serve the requested {} FPS at {}x{}; its profile limit at that size is {} FPS.",
+                        backend,
                         *stereoOutputFps_,
                         width,
                         height,
                         *limit);
-            pimpl->logger->warn(
-                "Depth: STEREO config {} is verified only up to {} FPS at {}x{} (0: unsupported size); the requested {} FPS may not be reached.",
-                config,
-                *limit,
-                width,
-                height,
-                *stereoOutputFps_);
+            pimpl->logger->warn("Depth: {} is verified only up to {} FPS at {}x{}; the requested {} FPS may not be reached.",
+                                backend,
+                                *limit,
+                                width,
+                                height,
+                                *stereoOutputFps_);
         }
     }
     return processingResolution;
@@ -974,8 +969,13 @@ void Depth::buildInternal() {
     const auto stereoPair = active == Algorithm::TOF ? std::nullopt : std::make_optional(selectStereoPair(device->getStereoPairs(), stereoPairOverride_));
 
     if(active == Algorithm::NEURAL) {
-        const auto osVersion = readOsVersion(device);
-        if(osVersion < MIN_FAST_NEURAL_OS) {
+        std::optional<Version> osVersion;
+        try {
+            osVersion = Version(device->getOSVersion());
+        } catch(const std::exception& ex) {
+            pimpl->logger->debug("Depth: Could not read device OS version: {}", ex.what());
+        }
+        if(!osVersion || *osVersion < MIN_FAST_NEURAL_OS) {
             pimpl->logger->warn("Depth: NeuralDepth FPS limits were verified on OS {} or newer; OS {} may not reach the requested FPS.",
                                 MIN_FAST_NEURAL_OS.toStringSemver(),
                                 osVersion ? osVersion->toStringSemver() : std::string("unknown"));

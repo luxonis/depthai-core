@@ -39,10 +39,8 @@ struct DepthTestAccess {
                                                                     const std::vector<Depth::Algorithm>& supportedAlgorithms,
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
-                                                                    bool allowAnyNeuralSize = false,
-                                                                    bool nasFpsMargin = false) {
-        const auto selection =
-            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, nasFpsMargin);
+                                                                    bool allowAnyNeuralSize = false) {
+        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize);
         return {selection.algorithm, selection.config};
     }
 
@@ -220,7 +218,7 @@ TEST_CASE("Depth::selectBackend selects the largest fitting model from the legac
 }
 
 TEST_CASE("Depth::selectBackend falls back to NAS when no NeuralDepth model meets FPS but resolution fits stereo", "[Depth]") {
-    // 1280x800 @60 FPS (required 54): the fastest fitting NEURAL model is 960x600 @38; NAS @55 FPS is the first match.
+    // 1280x800 @60 FPS (required 54): the fastest fitting NEURAL model is 960x600 @38; NAS @60 FPS is the first match.
     const auto sel = select(std::make_pair(1280u, 800u), 60.f);
     REQUIRE(sel.algorithm == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
     REQUIRE(std::holds_alternative<std::monostate>(sel.config));
@@ -466,26 +464,22 @@ TEST_CASE("Explicit FPS selects what the same inferred FPS selects at the camera
     REQUIRE(inferred.first == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
     REQUIRE(pinned == inferred);
     // Only when nothing serves the FPS at the camera size may NeuralDepth choose another tensor size.
-    const auto neural = dai::node::DepthTestAccess::selectBackend(camera, 60.f, kAllRvc4Backends, catalog, true, true);
+    const std::vector<Depth::Algorithm> noNas = {Depth::Algorithm::NEURAL, Depth::Algorithm::STEREO, Depth::Algorithm::GPU_STEREO};
+    const auto neural = dai::node::DepthTestAccess::selectBackend(camera, 60.f, noNas, catalog, true, true);
     REQUIRE(neural.first == Depth::Algorithm::NEURAL);
     REQUIRE(std::get<DeviceModelZoo>(neural.second) == DeviceModelZoo::NEURAL_DEPTH_768X480);
-    REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(camera, 60.f, kAllRvc4Backends, catalog, true, false),
+    REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(camera, 60.f, noNas, catalog, true, false),
                         Catch::Matchers::ContainsSubstring("no available algorithm"));
 }
 
-TEST_CASE("Explicit FPS keeps the margin only for NAS on an OS slower than the neural rows", "[Depth][ExplicitFps]") {
-    const std::vector<DeviceModelZoo> catalog = {DeviceModelZoo::NEURAL_DEPTH_768X480, DeviceModelZoo::NEURAL_DEPTH_576X360};
+TEST_CASE("AUTO accepts NAS up to the FPS limit of explicit NAS", "[Depth][ExplicitFps]") {
     const auto camera = std::make_pair(1280u, 800u);
-    // NAS is rated 55 FPS: within the margin of 60, and preferred over a NeuralDepth model at another size.
-    REQUIRE(dai::node::DepthTestAccess::selectBackend(camera, 60.f, kAllRvc4Backends, catalog, true, true, true).first
-            == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
-    REQUIRE(dai::node::DepthTestAccess::selectBackend(camera, 60.f, kAllRvc4Backends, catalog, true, false, true).first
-            == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
-    // The NEURAL and STEREO rows still need the exact FPS.
-    const auto neural = dai::node::DepthTestAccess::selectBackend(camera, 22.f, kAllRvc4Backends, {}, true, true, true);
-    REQUIRE(std::get<DeviceModelZoo>(neural.second) == DeviceModelZoo::NEURAL_DEPTH_1056X660);
-    REQUIRE_THROWS(dai::node::DepthTestAccess::selectBackend(camera, 33.f, kStereoOnly, {}, true, true, true));
-    REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(camera, 61.f, kAllRvc4Backends, {}, true, true, true),
+    for(const float fps : {56.f, 58.f, 60.f}) {
+        CAPTURE(fps);
+        REQUIRE(dai::node::DepthTestAccess::selectBackend(camera, fps, kAllRvc4Backends, {}, true).first == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+        REQUIRE(dai::node::DepthTestAccess::selectBackend(camera, fps, kAllRvc4Backends, {}, true, true).first == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+    }
+    REQUIRE_THROWS_WITH(dai::node::DepthTestAccess::selectBackend(camera, 61.f, kAllRvc4Backends, {}, true, true),
                         Catch::Matchers::ContainsSubstring("no available algorithm"));
 }
 
@@ -536,7 +530,7 @@ TEST_CASE("Profile FPS limits follow the config and processing size", "[Depth][E
     for(const auto preset : {StereoDepth::PresetMode::DEFAULT, StereoDepth::PresetMode::FACE, StereoDepth::PresetMode::FAST_ACCURACY}) {
         REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, preset, std::make_pair(640u, 400u)) == 30.f);
     }
-    REQUIRE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, StereoDepth::PresetMode::DEFAULT, std::make_pair(1920u, 1080u)) == 0.f);
+    REQUIRE_FALSE(dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::STEREO, StereoDepth::PresetMode::DEFAULT, std::make_pair(1920u, 1080u)));
 }
 
 TEST_CASE("AUTO skips stereo profiles whose width is not aligned", "[Depth][ExplicitFps]") {
