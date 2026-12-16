@@ -281,6 +281,52 @@ TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[st
     runAlignment(decimation, right, true, false, false, true);
 }
 
+// Cameras flipped by setImageOrientation deliver flipped pixels and flipped intrinsics, while the calibration stays unflipped.
+TEST_CASE("StereoDepth follows the flips of its input and target frames", "[stereo-alignment]") {
+    const bool rotated = GENERATE(false, true);  // 180 degrees, else a vertical flip
+    const bool targetFlipped = GENERATE(false, true);
+    const bool homography = GENERATE(false, true);
+    CAPTURE(rotated, targetFlipped, homography);
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("RVC2 only: RVC4 does not flip the sensors yet");
+    pipeline.setCalibrationData(calibration());
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    configureStereo(*stereo, 1);
+    stereo->useHomographyRectification(homography);
+    auto leftQueue = stereo->left.createInputQueue();
+    auto rightQueue = stereo->right.createInputQueue();
+    auto alignQueue = stereo->inputAlignTo.createInputQueue();
+    auto output = stereo->depth.createOutputQueue();
+    pipeline.start();
+
+    const int flipCode = rotated ? -1 : 0;
+    const auto flippedFrame = [&](dai::CameraBoardSocket socket, std::vector<std::uint8_t> pixels) {
+        cv::Mat image(HEIGHT, WIDTH, CV_8UC1, pixels.data());
+        cv::flip(image, image, flipCode);
+        auto k = intrinsics();
+        if(rotated) k[0] = {-FOCAL, 0, WIDTH - 1 - k[0][2]};
+        k[1] = {0, -FOCAL, HEIGHT - 1 - k[1][2]};
+        return frame(WIDTH, HEIGHT, socket, k, pixels);
+    };
+    const auto images = stereoImages();
+    const std::vector<std::uint8_t> blank(WIDTH * HEIGHT);
+    alignQueue->send(targetFlipped ? flippedFrame(dai::CameraBoardSocket::CAM_B, blank)
+                                   : frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), blank));
+    // A 180 degree turn puts the right camera on the left side of the image.
+    (rotated ? rightQueue : leftQueue)->send(flippedFrame(dai::CameraBoardSocket::CAM_B, images[0]));
+    (rotated ? leftQueue : rightQueue)->send(flippedFrame(dai::CameraBoardSocket::CAM_C, images[1]));
+    bool timedOut = false;
+    auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(depth != nullptr);
+    if(targetFlipped) {
+        cv::Mat image(HEIGHT, WIDTH, CV_16UC1, depth->getData().data(), depth->getStride());
+        cv::flip(image, image, flipCode);
+    }
+    checkSquarePixels(*depth, false, 1, 0, 0);
+}
+
 TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel positions", "[stereo-alignment]") {
     dai::Pipeline pipeline;
     const bool rvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;

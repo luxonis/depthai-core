@@ -68,10 +68,14 @@ inline std::optional<std::array<double, 2>> undistortNormalizedPoint(const std::
     return std::array<double, 2>{bestX, bestY};
 }
 
-/// Mirrors each axis with a negative focal length, so that the camera matrix of a flipped image becomes that of the upright one.
-inline std::array<std::array<float, 3>, 3> uprightCameraMatrix(std::array<std::array<float, 3>, 3> camera, int width, int height) {
-    if(camera[0][0] < 0) camera[0] = {-camera[0][0], -camera[0][1], float(width - 1) - camera[0][2]};
-    if(camera[1][1] < 0) camera[1] = {-camera[1][0], -camera[1][1], float(height - 1) - camera[1][2]};
+/// Mirrors each axis of a camera matrix for which the image has a negative focal length. Maps the matrix of a flipped image to the upright one and back.
+inline std::array<std::array<float, 3>, 3> flipCameraMatrix(std::array<std::array<float, 3>, 3> camera,
+                                                            const std::array<std::array<float, 3>, 3>& image,
+                                                            int width,
+                                                            int height) {
+    const bool mirror = image[0][0] < 0, flip = image[1][1] < 0;
+    if(mirror) camera[0] = {-camera[0][0], -camera[0][1], float(width - 1) - camera[0][2]};
+    if(flip) camera[1] = {-camera[1][0], -camera[1][1], float(height - 1) - camera[1][2]};
     return camera;
 }
 
@@ -82,7 +86,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
                                                     int width,
                                                     int height) {
     requireFiniteCalibration(imageCamera, distortion);
-    const auto camera = uprightCameraMatrix(imageCamera, width, height);
+    const auto camera = flipCameraMatrix(imageCamera, imageCamera, width, height);
     if(width < 2 || height < 2 || camera[0][0] <= 0 || camera[1][1] <= 0) throw std::invalid_argument("Invalid Rectification alpha geometry");
     std::array<double, 14> d{};
     if(distortion.size() > d.size()) throw std::invalid_argument("Invalid Rectification distortion coefficients");
@@ -131,9 +135,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
     return {{ix0, iy0, ix1, iy1}, {ox0, oy0, ox1, oy1}};
 }
 
-/// The projection keeps the flips of imageCamera.
-inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(
-    const RectificationBounds& bounds, const std::array<std::array<float, 3>, 3>& imageCamera, int width, int height, float alpha) {
+inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(const RectificationBounds& bounds, int width, int height, float alpha) {
     if(!std::isfinite(alpha)) throw std::invalid_argument("Invalid Rectification alpha geometry");
     const auto& inner = bounds.inner;
     const auto& outer = bounds.outer;
@@ -155,15 +157,14 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaProjection(
     if(!fitsFloat(fx) || !fitsFloat(fy) || !fitsFloat(cx) || !fitsFloat(cy) || float(fx) <= 0 || float(fy) <= 0) {
         throw std::invalid_argument("Rectification alpha extrapolation produces a degenerate projection");
     }
-    return {{{float(imageCamera[0][0] < 0 ? -fx : fx), 0, float(imageCamera[0][0] < 0 ? width - 1 - cx : cx)},
-             {0, float(imageCamera[1][1] < 0 ? -fy : fy), float(imageCamera[1][1] < 0 ? height - 1 - cy : cy)},
-             {0, 0, 1}}};
+    return {{{float(fx), 0, float(cx)}, {0, float(fy), float(cy)}, {0, 0, 1}}};
 }
 
 inline std::array<std::array<float, 3>, 3> undistortionAlphaCameraMatrix(
     const std::array<std::array<float, 3>, 3>& camera, const std::vector<float>& distortion, int width, int height, float alpha) {
     const std::array<std::array<float, 3>, 3> identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    return rectificationAlphaProjection(rectificationImageBounds(camera, distortion, identity, width, height), camera, width, height, alpha);
+    const auto upright = rectificationAlphaProjection(rectificationImageBounds(camera, distortion, identity, width, height), width, height, alpha);
+    return flipCameraMatrix(upright, camera, width, height);
 }
 
 inline std::array<std::array<float, 3>, 3> rectificationAlphaCameraMatrix(const std::array<std::array<float, 3>, 3>& leftCamera,
@@ -185,7 +186,7 @@ inline std::array<std::array<float, 3>, 3> rectificationAlphaCameraMatrix(const 
         inner[i] = i < 2 ? std::max(left.inner[i], right.inner[i]) : std::min(left.inner[i], right.inner[i]);
         outer[i] = i < 2 ? std::min(left.outer[i], right.outer[i]) : std::max(left.outer[i], right.outer[i]);
     }
-    return rectificationAlphaProjection({inner, outer}, leftCamera, leftWidth, leftHeight, alpha);
+    return flipCameraMatrix(rectificationAlphaProjection({inner, outer}, leftWidth, leftHeight, alpha), leftCamera, leftWidth, leftHeight);
 }
 
 }  // namespace impl
