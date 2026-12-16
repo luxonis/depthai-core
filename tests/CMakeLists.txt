@@ -803,6 +803,10 @@ dai_set_test_labels(model_slug_test onhost ci)
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
 
+# Rectification node tests (the on-device ones are rectification_node_test)
+dai_add_test(rectification_host_test src/onhost_tests/pipeline/node/rectification_node_test.cpp)
+dai_set_test_labels(rectification_host_test onhost ci)
+
 # ImageManip colormap on the host node
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
@@ -1023,6 +1027,10 @@ dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4rgb ci)
 dai_add_test(message_group_test src/ondevice_tests/message_group_test.cpp CXX_STANDARD 17)
 dai_set_test_labels(message_group_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
+# Standalone rectification on RVC2 and RVC4.
+dai_add_test(rectification_node_test src/ondevice_tests/rectification_node_test.cpp)
+dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
+
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
 dai_set_test_labels(pointcloud_test ondevice rvc2_all ci)
@@ -1200,13 +1208,25 @@ dai_set_test_labels(regression_camera_concurrency_test ondevice rvc4 ci noreplay
 dai_add_test(regression_message_group_test src/ondevice_tests/regression/message_group.cpp)
 dai_set_test_labels(regression_message_group_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
-# A killed PoE host must not leave queued system logs refreshing the watchdog.
+# A killed PoE host must not leave queued system logs refreshing the watchdog, and the device must open by name right
+# after the exit, while it still answers as booted.
 dai_add_test(tcp_host_disconnect_test src/ondevice_tests/regression/tcp_host_disconnect.cpp)
 target_include_directories(tcp_host_disconnect_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include/subprocess)
 target_compile_definitions(tcp_host_disconnect_test PRIVATE DEPTHAI_TCP_DISCONNECT_TEST_CHILD_PATH="$<TARGET_FILE:tcp_host_disconnect_test_child>")
 add_dependencies(tcp_host_disconnect_test tcp_host_disconnect_test_child)
 dai_set_test_labels(tcp_host_disconnect_test ondevice rvc2 poe ci noreplayci)
-set_tests_properties(tcp_host_disconnect_test PROPERTIES TIMEOUT 150)
+set_tests_properties(tcp_host_disconnect_test PROPERTIES TIMEOUT 240)
+# The default search time, not the 30 s of test_env: the reopen right after the host exit must work without configuration.
+set_property(TEST tcp_host_disconnect_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_SEARCH_TIMEOUT=10000")
+
+# The same for an RVC4, whose gate reports the old session for a few seconds after the host dies.
+dai_add_test(tcp_host_disconnect_rvc4_test src/ondevice_tests/regression/tcp_host_disconnect_rvc4.cpp)
+target_include_directories(tcp_host_disconnect_rvc4_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include/subprocess)
+target_compile_definitions(tcp_host_disconnect_rvc4_test PRIVATE DEPTHAI_TCP_DISCONNECT_TEST_CHILD_PATH="$<TARGET_FILE:tcp_host_disconnect_test_child>")
+add_dependencies(tcp_host_disconnect_rvc4_test tcp_host_disconnect_test_child)
+dai_set_test_labels(tcp_host_disconnect_rvc4_test ondevice rvc4 rvc4ffc ci noreplayci nousb)
+set_tests_properties(tcp_host_disconnect_rvc4_test PROPERTIES TIMEOUT 150)
+set_property(TEST tcp_host_disconnect_rvc4_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_SEARCH_TIMEOUT=10000")
 
 dai_add_test(regression_boot_test src/ondevice_tests/regression/boot.cpp)
 dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci noreplayci)
