@@ -1,0 +1,33 @@
+# The stability test in standalone mode, as an OAK app: the test runs on the OAK4 under oak-agent, next to the
+# firmware. oak-agent sets DEPTHAI_DEVICE_NAME_LIST=127.0.0.1 in apps, so the test opens the device it runs on.
+#
+# scripts/hil/run_hil_stability.sh (mode standalone) copies this file and stability_test_depthai.py to an app
+# directory, adds requirements.txt (the depthai to install) and the wheels it names, and runs the app with
+# `oakctl app run`. STABILITY_TIMEOUT (hours, `oakctl app run --env`) is the test's --timeout; without it the test
+# runs until it fails.
+identifier = "com.luxonis.depthai_stability_test"
+app_version = "1.0.0"
+
+prepare_container = []
+prepare_build_container = []
+
+# requirements.txt changes with each run, so depthai is installed after the app files are copied
+build_steps = ["python3.12 -m pip install --no-cache-dir --break-system-packages -r /app/requirements.txt"]
+
+# Not the image's /entrypoint.sh: it starts the web server and WebRTC services, which the test does not use
+entrypoint = ["bash", "-c", 'exec python3.12 -u /app/stability_test_depthai.py ${STABILITY_TIMEOUT:+--timeout "$STABILITY_TIMEOUT"}']
+
+# oak-agent sets DEPTHAI_HUB_API_KEY to a token of the device, which the model Hub can reject (HTTP 401). Without a key
+# the test downloads the public yolov6-nano model anonymously, as on the host. The values here override oak-agent's.
+[env]
+DEPTHAI_HUB_API_KEY = ""
+
+# The image of the Luxonis example apps (Debian with Python 3.12)
+[base_image]
+api_url = "https://quay.io"
+service = "quay.io"
+oauth_url = "https://quay.io/v2/auth"
+auth_type = "repository"
+auth_name = "luxonis/oakapp-base"
+image_name = "luxonis/oakapp-base"
+image_tag = "1.5.2"
