@@ -618,6 +618,60 @@ TEST_CASE("Test Align gives the same output for a turned source image on host") 
     runTurnedSourceTest(true);
 }
 
+// The splat order decides which depth wins where a near object covers the background, and a mirrored source reverses it.
+TEST_CASE("Test ImageAlign gives the same output for a mirrored depth source on host") {
+    constexpr int SIZE = 64;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 32.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    cv::Mat plain(SIZE, SIZE, CV_16UC1, cv::Scalar(4000)), mirrored;
+    plain(cv::Rect(24, 16, 16, 32)).setTo(1000);
+    cv::flip(plain, mirrored, 1);
+
+    for(const float baseline : {-100.0f, 100.0f}) {
+        CAPTURE(baseline);
+        const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation plainTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+        auto mirroredTransformation = plainTransformation;
+        mirroredTransformation.addFlipHorizontal().addTransformation({{{1, 0, -1}, {0, 1, 0}, {0, 0, 1}}});
+
+        std::array<cv::Mat, 2> outputs;
+        for(size_t i = 0; i < outputs.size(); ++i) {
+            dai::Pipeline pipeline(false);
+            auto align = pipeline.create<dai::node::ImageAlign>();
+            align->setRunOnHost(true);
+            auto inputQueue = align->input.createInputQueue();
+            auto targetQueue = align->inputAlignTo.createInputQueue();
+            auto outputQueue = align->outputAligned.createOutputQueue();
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(SIZE, SIZE);
+            target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+            target->setTransformation(dai::ImgTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, targetExtrinsics));
+            target->setData(std::vector<uint8_t>(SIZE * SIZE));
+            auto input = std::make_shared<dai::ImgFrame>();
+            input->setCvFrame(i == 0 ? plain : mirrored, dai::ImgFrame::Type::RAW16);
+            input->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+            input->setTransformation(i == 0 ? plainTransformation : mirroredTransformation);
+            pipeline.start();
+            targetQueue->send(target);
+            inputQueue->send(input);
+            bool timedOut = false;
+            auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            pipeline.stop();
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(output != nullptr);
+            outputs[i] = output->getFrame(true);
+        }
+        // The near object moves 100 * 48 / 1000 = 4.8 px, the background 1.2 px. Half pixels round the other way in a mirrored
+        // image, so the object's edge columns are not compared.
+        const int left = baseline > 0 ? 30 : 21;
+        const cv::Rect object(left, 18, 13, 28);
+        CHECK(cv::countNonZero(outputs[0](object) != 1000) == 0);
+        CHECK(cv::countNonZero(outputs[1](object) != 1000) == 0);
+    }
+}
+
 TEST_CASE("Test Align matches the camera model for a distorted non-square turned source on host") {
     runTurnedDistortedSourceTest(true);
 }

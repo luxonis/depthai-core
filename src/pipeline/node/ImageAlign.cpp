@@ -414,8 +414,13 @@ void ImageAlign::run() {
 
         if(inputIsDepth && staticDepthPlane == 0) {
             auto startProcessing = high_resolution_clock::now();
-            detail::remapAndShiftDepth(
-                inputFrame, shiftedOutput, map_x_1.size(), rectifiedOffsets, depthShiftLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ);
+            detail::remapAndShiftDepth(inputFrame,
+                                       shiftedOutput,
+                                       map_x_1.size(),
+                                       rectifiedOffsets,
+                                       depthShiftLut,
+                                       depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
+                                       rectifiedRayZ);
 
             auto stopProcessing = high_resolution_clock::now();
 
