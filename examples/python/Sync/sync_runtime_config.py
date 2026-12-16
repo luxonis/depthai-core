@@ -11,8 +11,9 @@ import depthai as dai
 
 THRESHOLDS = [timedelta(milliseconds=10), timedelta(milliseconds=1), timedelta(milliseconds=33)]
 SWITCH_PERIOD_S = 3.0
-# The groups that come out right after a config is sent can still be synchronized with the previous threshold:
-# they were already in the queues, or the config had not reached the node yet. The statistics skip them.
+# Nothing acknowledges a config: the groups that come out right after it is sent can still be synchronized with the
+# previous threshold (they were already in the queues, or the config had not reached the node yet). The statistics
+# skip the groups of this time, so they describe the groups after a threshold request, and a late one can remain.
 SETTLE_TIME_S = 0.5
 
 
@@ -49,7 +50,7 @@ with dai.Pipeline() as pipeline:
         if now - periodStart < SWITCH_PERIOD_S:
             continue
         print(
-            f"Threshold {toMs(THRESHOLDS[thresholdIndex]):.0f} ms: {groups / (now - periodStart - SETTLE_TIME_S):.1f} groups/s, "
+            f"After requesting threshold {toMs(THRESHOLDS[thresholdIndex]):.0f} ms: {groups / (now - periodStart - SETTLE_TIME_S):.1f} groups/s, "
             f"largest spread in a group {toMs(largestSpread):.3f} ms"
         )
 

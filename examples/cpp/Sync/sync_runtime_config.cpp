@@ -31,8 +31,9 @@ int main() {
 
     const std::array<nanoseconds, 3> thresholds{milliseconds(10), milliseconds(1), milliseconds(33)};
     const auto switchPeriod = seconds(3);
-    // The groups that come out right after a config is sent can still be synchronized with the previous threshold:
-    // they were already in the queues, or the config had not reached the node yet. The statistics skip them.
+    // Nothing acknowledges a config: the groups that come out right after it is sent can still be synchronized with the
+    // previous threshold (they were already in the queues, or the config had not reached the node yet). The statistics
+    // skip the groups of this time, so they describe the groups after a threshold request, and a late one can remain.
     const auto settleTime = milliseconds(500);
 
     dai::Pipeline pipeline;
@@ -67,7 +68,7 @@ int main() {
 
         if(now - periodStart < switchPeriod) continue;
         const double elapsedS = duration<double>(now - periodStart - settleTime).count();
-        std::cout << std::fixed << std::setprecision(0) << "Threshold " << toMs(thresholds[thresholdIndex]) << " ms: " << std::setprecision(1)
+        std::cout << std::fixed << std::setprecision(0) << "After requesting threshold " << toMs(thresholds[thresholdIndex]) << " ms: " << std::setprecision(1)
                   << groups / elapsedS << " groups/s, largest spread in a group " << std::setprecision(3) << toMs(largestSpread) << " ms" << std::endl;
 
         thresholdIndex = (thresholdIndex + 1) % thresholds.size();
