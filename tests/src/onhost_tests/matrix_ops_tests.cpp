@@ -208,8 +208,9 @@ TEST_CASE("initUndistortRectifyMap keeps directions past the lens view outside t
         const std::vector<float> folding = {-1.0F / 3, 0, 0, 0};
         const cv::Matx33f rotation(0.9961947F, 0, 0.0871557F, 0, 1, 0, -0.0871557F, 0, 0.9961947F);
         const cv::Matx33f wide(50, 0, 80, 0, 60, 70, 0, 0, 1);
+        const cv::Matx34f projection(50, 0, 80, 7, 0, 60, 70, 0, 0, 0, 1, 0);  // The form that cv::stereoRectify gives
         const cv::Size outputSize(160, 140);
-        dai::matrix::initUndistortRectifyMap(camera, folding, rotation, wide, outputSize, mapType, map1, map2);
+        dai::matrix::initUndistortRectifyMap(camera, folding, rotation, projection, outputSize, mapType, map1, map2);
         cv::Mat mapX, mapY;
         cv::convertMaps(map1, map2, mapX, mapY, CV_32FC1);
         const cv::Matx33d pixelToRay = cv::Matx33d(wide * rotation).inv();

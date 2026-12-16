@@ -764,7 +764,7 @@ void initUndistortRectifyMap(cv::InputArray cameraMatrix,
 
     cv::Matx33d camera, newCamera, rectification = cv::Matx33d::eye();
     cameraMatrix.getMat().convertTo(camera, CV_64F);
-    newCameraMatrix.getMat().convertTo(newCamera, CV_64F);
+    newCameraMatrix.getMat().colRange(0, 3).convertTo(newCamera, CV_64F);  // cv::stereoRectify gives 3x4 projections
     if(!rotation.empty()) rotation.getMat().convertTo(rectification, CV_64F);
     const cv::Matx33d pixelToRay = (newCamera * rectification).inv();
     const auto isInsideLimit = [&](double col, double row) {

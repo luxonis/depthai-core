@@ -59,9 +59,10 @@ int main(int argc, char** argv) {
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(3));
     while(pipeline.isRunning() && !quitEvent) {
-        const auto leftFrame = leftQueue->get<dai::ImgFrame>();
-        const auto rightFrame = rightQueue->get<dai::ImgFrame>();
-        if(!leftFrame || !rightFrame) break;
+        bool timedOut = false;
+        const auto leftFrame = leftQueue->get<dai::ImgFrame>(std::chrono::seconds(1), timedOut);
+        const auto rightFrame = rightQueue->get<dai::ImgFrame>(std::chrono::seconds(1), timedOut);
+        if(!leftFrame || !rightFrame) continue;  // Check quitEvent also when the frames stop
         cv::Mat view;
         cv::hconcat(leftFrame->getCvFrame(), rightFrame->getCvFrame(), view);
         cv::cvtColor(view, view, cv::COLOR_GRAY2BGR);
