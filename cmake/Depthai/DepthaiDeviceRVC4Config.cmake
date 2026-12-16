@@ -17,4 +17,4 @@ set(DEPTHAI_DEVICE_RVC4_VENDOR_VERSION "0.0.1+a864537a048b120e7810b1ad3f069766e8
 # tag with -dev.
 # device/rvc4/docker/sdk-images.sh builds and pushes it; a fixed tag is never moved. The OS release of its sysroot must
 # be the one of the vendor module above: the firmware build compares them.
-set(DEPTHAI_DEVICE_RVC4_SDK_IMAGE "ghcr.io/luxonis/depthai-device-sdk:os-1.50.0-d5fce2f37c37")
+set(DEPTHAI_DEVICE_RVC4_SDK_IMAGE "ghcr.io/luxonis/depthai-device-sdk:os-1.50.0-888212a32727")
