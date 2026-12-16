@@ -153,7 +153,13 @@ bool Rectification::gpuReady() {
     if(gpuUnavailable) return false;
     if(gpu.warp) return true;
     if(!utils::hasGPU()) {
-        markGpuUnavailable("Adreno GPU driver unavailable; check that KGSL is enabled in the device OS");
+        const std::string reason = "Adreno GPU driver unavailable; check that KGSL is enabled in the device OS";
+        if(properties.backend == Backend::GPU) {
+            markGpuUnavailable(reason);
+        } else {
+            gpuUnavailable = true;
+            logger->info("Rectification: GPU unavailable ({}), using CPU", reason);
+        }
         return false;
     }
     auto warp = std::make_unique<WarpGPUMesh>();

@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -652,6 +654,177 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
     ImgFrame empty;
     empty.setType(ImgFrame::Type::BGR888i);
     REQUIRE_THROWS_AS(empty.getFrame(), std::runtime_error);
+}
+TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgFrame][OpenCV]") {
+    using Type = dai::ImgFrame::Type;
+    auto to = [](const cv::Mat& m, int depth) {
+        cv::Mat out;
+        m.convertTo(out, depth);
+        return out;
+    };
+    auto cvt = [](const cv::Mat& m, int code) {
+        cv::Mat out;
+        cv::cvtColor(m, out, code);
+        return out;
+    };
+    auto semiPlanar = [&](const cv::Mat& bgr, bool vFirst) {
+        cv::Mat i420 = cvt(bgr, cv::COLOR_BGR2YUV_I420);
+        cv::Mat out = i420.clone();
+        const size_t ySize = bgr.total(), quarter = ySize / 4;
+        const uint8_t* u = i420.data + ySize;
+        const uint8_t* v = u + quarter;
+        for(size_t i = 0; i < quarter; ++i) {
+            out.data[ySize + 2 * i] = vFirst ? v[i] : u[i];
+            out.data[ySize + 2 * i + 1] = vFirst ? u[i] : v[i];
+        }
+        return out;
+    };
+    auto input = [](int cvType, cv::Size size, bool continuous) {
+        cv::Mat big(size.height + 3, size.width + 5, CV_MAKETYPE(CV_32F, CV_MAT_CN(cvType)));
+        cv::RNG(size.area() + cvType).fill(big, cv::RNG::UNIFORM, cv::Scalar::all(-20), cv::Scalar::all(300));  // out of range values exercise saturation
+        big.convertTo(big, cvType);
+        cv::Mat roi = big(cv::Rect(2, 1, size.width, size.height));
+        return continuous ? roi.clone() : roi;
+    };
+
+    struct Case {
+        Type type;
+        std::vector<int> inputTypes;
+        bool oddSizes;
+        std::function<cv::Mat(const cv::Mat&)> reference;
+    };
+    const std::vector<Case> cases = {
+        {Type::RGB888i, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_8U), cv::COLOR_BGR2RGB); }},
+        {Type::BGR888i, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return to(m, CV_8U); }},
+        {Type::RGB161616, {CV_8UC3, CV_16UC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_16U), cv::COLOR_BGR2RGB); }},
+        {Type::RGBF16F16F16i, {CV_8UC3, CV_16FC3}, true, [&](const cv::Mat& m) { return to(cvt(to(m, CV_32F), cv::COLOR_BGR2RGB), CV_16F); }},
+        {Type::BGRF16F16F16i, {CV_16FC3, CV_32FC3}, true, [&](const cv::Mat& m) { return to(m, CV_16F); }},
+        {Type::YUV420p, {CV_8UC3}, false, [&](const cv::Mat& m) { return cvt(m, cv::COLOR_BGR2YUV_I420); }},
+        {Type::NV12, {CV_8UC3}, false, [&](const cv::Mat& m) { return semiPlanar(m, false); }},
+        {Type::NV21, {CV_8UC3}, false, [&](const cv::Mat& m) { return semiPlanar(m, true); }},
+        {Type::GRAY8, {CV_8UC3, CV_32FC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_8U), cv::COLOR_BGR2GRAY); }},
+        {Type::GRAY8, {CV_8UC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_8U); }},
+        {Type::RAW16, {CV_8UC3, CV_16UC3}, true, [&](const cv::Mat& m) { return cvt(to(m, CV_16U), cv::COLOR_BGR2GRAY); }},
+        {Type::RAW16, {CV_16UC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_16U); }},
+        {Type::RAW32, {CV_32SC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_32S); }},
+        {Type::GRAYF16, {CV_16FC1, CV_32FC1}, true, [&](const cv::Mat& m) { return to(m, CV_16F); }},
+    };
+    for(const auto& c : cases) {
+        for(int inputType : c.inputTypes) {
+            for(auto size : {cv::Size(18, 12), cv::Size(17, 15)}) {
+                if(size.width % 2 != 0 && !c.oddSizes) continue;
+                for(bool continuous : {true, false}) {
+                    CAPTURE(c.type, inputType, size.width, size.height, continuous);
+                    const cv::Mat src = input(inputType, size, continuous);
+                    const cv::Mat expected = c.reference(src).clone();
+                    dai::ImgFrame frame;
+                    frame.setCvFrame(src, c.type);
+                    REQUIRE(frame.getType() == c.type);
+                    REQUIRE(frame.getWidth() == static_cast<unsigned>(size.width));
+                    REQUIRE(frame.getHeight() == static_cast<unsigned>(size.height));
+                    REQUIRE(frame.getStride() == expected.cols * expected.elemSize());
+                    const auto data = frame.getData();
+                    REQUIRE(std::vector<uint8_t>(data.begin(), data.end()) == std::vector<uint8_t>(expected.datastart, expected.dataend));
+                }
+            }
+        }
+    }
+}
+TEST_CASE("getFrame(false) views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(dai::ImgFrame::Type::GRAY8).setSize(5, 4).setStride(8);
+    frame->setData(makeSequential(8 * 4));
+    const cv::Mat expected = frame->getFrame(false).clone();
+    std::weak_ptr<dai::Memory> memory = frame->data;
+
+    cv::Mat shared = frame->getFrame(false);
+    REQUIRE(shared.data == frame->getData().data());
+    REQUIRE(shared.size() == cv::Size(5, 4));
+    REQUIRE(shared.step[0] == 8);
+    REQUIRE(cv::norm(shared, expected, cv::NORM_INF) == 0);
+    shared.at<uint8_t>(1, 2) = 200;
+    REQUIRE(frame->getData()[8 + 2] == 200);
+
+    cv::Mat header = shared;
+    frame.reset();
+    shared.release();
+    REQUIRE_FALSE(memory.expired());
+    REQUIRE(header.at<uint8_t>(1, 2) == 200);
+    header.at<uint8_t>(1, 2) = expected.at<uint8_t>(1, 2);
+    REQUIRE(cv::norm(header, expected, cv::NORM_INF) == 0);
+
+    const cv::Mat cloned = header.clone();
+    REQUIRE(cv::norm(cloned, expected, cv::NORM_INF) == 0);
+    header.create(3, 7, CV_16UC1);
+    header.setTo(7);
+    REQUIRE(cv::countNonZero(header != 7) == 0);
+    REQUIRE(memory.expired());
+    REQUIRE(cv::norm(cloned, expected, cv::NORM_INF) == 0);
+}
+TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", "[ImgFrame][OpenCV]") {
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8).setSize(32, 24).setStride(40);
+    frame.setData(makeSequential(32 * 24));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
+    REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+
+    constexpr size_t withoutLastPadding = 40 * 23 + 32;
+    frame.setData(makeSequential(withoutLastPadding - 1));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
+    frame.setData(makeSequential(withoutLastPadding));
+    const cv::Mat view = frame.getFrame(false);
+    REQUIRE(view.ptr(23) + 32 == frame.getData().data() + withoutLastPadding);
+    const cv::Mat copy = frame.getFrame(true);
+    REQUIRE(copy.isContinuous());
+    REQUIRE(copy.data != view.data);
+    REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
+}
+TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
+    const auto data = makeSequential(8 * 3 * 4);
+    const auto type = GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i);
+    dai::ImgFrame frame;
+    frame.setType(type).setSize(8, 4).setStride(8);
+    frame.setData(std::vector<uint8_t>(data));
+    const auto requirePacked = [&](const cv::Mat& mat) {
+        REQUIRE(mat.isContinuous());
+        REQUIRE(std::vector<uint8_t>(mat.datastart, mat.dataend) == data);
+    };
+    requirePacked(frame.getFrame(true));
+    if(type == dai::ImgFrame::Type::BITSTREAM) {
+        requirePacked(frame.getFrame(false));
+    } else {
+        REQUIRE_THROWS_AS(frame.getFrame(false), cv::Exception);
+        REQUIRE_THROWS_AS(frame.getCvFrame(), cv::Exception);
+    }
+}
+TEST_CASE("getFrame rejects a strided size that does not fit in 32 bits", "[ImgFrame][OpenCV]") {
+    dai::ImgFrame frame;
+    frame.setType(dai::ImgFrame::Type::GRAY8).setSize(1, 4097).setStride(1U << 20);
+    frame.setData(makeSequential(4097));
+    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
+}
+TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the chroma rows", "[ImgFrame][OpenCV]") {
+    constexpr int width = 32, height = 20, stride = 40, planeHeight = 24;
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(1).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+    const cv::Mat rows = packed.getFrame(false);
+
+    std::vector<uint8_t> data(stride * (planeHeight + height / 2 - 1) + width);
+    for(int y = 0; y < rows.rows; ++y) std::copy_n(rows.ptr(y), width, data.data() + stride * (y < height ? y : y - height + planeHeight));
+    dai::ImgFrame padded;
+    padded.setType(type).setSize(width, height).setStride(stride);
+    padded.fb.p1Offset = 0;
+    padded.fb.p2Offset = padded.fb.p3Offset = stride * planeHeight;
+    padded.setData(std::vector<uint8_t>(data));
+
+    REQUIRE(cv::norm(padded.getCvFrame(), packed.getCvFrame(), cv::NORM_INF) == 0);
+    REQUIRE_THROWS_AS(padded.getFrame(false), std::runtime_error);
+    data.pop_back();
+    padded.setData(std::move(data));
+    REQUIRE_THROWS_AS(padded.getCvFrame(), std::runtime_error);
 }
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
