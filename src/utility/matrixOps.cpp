@@ -774,34 +774,37 @@ void initUndistortRectifyMap(cv::InputArray cameraMatrix,
     const double right = size.width - 1, bottom = size.height - 1;
     if(isInsideLimit(0, 0) && isInsideLimit(right, 0) && isInsideLimit(0, bottom) && isInsideLimit(right, bottom)) return;
 
-    std::vector<cv::Point> pixels;
+    const cv::Point2d principalPoint(camera(0, 2), camera(1, 2));
+    std::vector<int> cols;
     std::vector<cv::Point3d> raysAtLimit;
     std::vector<double> scales;
+    std::vector<cv::Point2d> points;
+    cv::Mat source, source1, source2;
     for(int row = 0; row < size.height; ++row) {
+        cols.clear();
+        raysAtLimit.clear();
+        scales.clear();
         for(int col = 0; col < size.width; ++col) {
             const cv::Vec3d ray = pixelToRay * cv::Vec3d(col, row, 1);
-            const double x = ray[0] / ray[2], y = ray[1] / ray[2];
+            const double depth = std::max(ray[2], 1e-3);  // A ray beside or behind the camera is a very wide one, not a mirrored one
+            const double x = ray[0] / depth, y = ray[1] / depth;
             const double scale = std::sqrt(x * x + y * y) / limit;
             if(scale > 1) {
-                pixels.emplace_back(col, row);
+                cols.push_back(col);
                 raysAtLimit.emplace_back(x / scale, y / scale, 1);
                 scales.push_back(scale);
             }
         }
-    }
-    if(pixels.empty()) return;
+        if(cols.empty()) continue;
 
-    std::vector<cv::Point2d> points;
-    cv::projectPoints(raysAtLimit, cv::Vec3d(), cv::Vec3d(), cameraMatrix, distortion, points);
-    const cv::Point2d principalPoint(camera(0, 2), camera(1, 2));
-    for(size_t i = 0; i < points.size(); ++i) points[i] = principalPoint + (points[i] - principalPoint) * scales[i];
-
-    cv::Mat source, source1, source2;
-    cv::Mat(points).convertTo(source, CV_32F);
-    cv::convertMaps(source, cv::noArray(), source1, source2, mapType);
-    for(size_t i = 0; i < pixels.size(); ++i) {
-        std::memcpy(map1.ptr(pixels[i].y, pixels[i].x), source1.ptr(static_cast<int>(i)), map1.elemSize());
-        if(!map2.empty()) std::memcpy(map2.ptr(pixels[i].y, pixels[i].x), source2.ptr(static_cast<int>(i)), map2.elemSize());
+        cv::projectPoints(raysAtLimit, cv::Vec3d(), cv::Vec3d(), cameraMatrix, distortion, points);
+        for(size_t i = 0; i < points.size(); ++i) points[i] = principalPoint + (points[i] - principalPoint) * scales[i];
+        cv::Mat(points).convertTo(source, CV_32F);
+        cv::convertMaps(source, cv::noArray(), source1, source2, mapType);
+        for(size_t i = 0; i < cols.size(); ++i) {
+            std::memcpy(map1.ptr(row, cols[i]), source1.ptr(static_cast<int>(i)), map1.elemSize());
+            if(!map2.empty()) std::memcpy(map2.ptr(row, cols[i]), source2.ptr(static_cast<int>(i)), map2.elemSize());
+        }
     }
 }
 

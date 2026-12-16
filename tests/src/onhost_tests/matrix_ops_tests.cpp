@@ -226,6 +226,30 @@ TEST_CASE("initUndistortRectifyMap keeps directions past the lens view outside t
         }
         CHECK(maxError < 0.05);  // The fixed-point map has steps of 1/32 pixel
     }
+
+    SECTION("rays behind the camera sample nothing from the image") {
+        const cv::Matx33f rotation(0.5F, 0, 0.8660254F, 0, 1, 0, -0.8660254F, 0, 0.5F);
+        const cv::Matx33f wide(80, 0, 320, 0, 80, 200, 0, 0, 1);
+        const cv::Size outputSize(640, 400);
+        const auto imagePixelsBehindCamera = [&](const cv::Mat& sourceMap1, const cv::Mat& sourceMap2) {
+            cv::Mat mapX, mapY;
+            cv::convertMaps(sourceMap1, sourceMap2, mapX, mapY, CV_32FC1);
+            const cv::Matx33d pixelToRay = cv::Matx33d(wide * rotation).inv();
+            int count = 0;
+            for(int row = 0; row < outputSize.height; ++row) {
+                for(int col = 0; col < outputSize.width; ++col) {
+                    const cv::Point2f source(mapX.at<float>(row, col), mapY.at<float>(row, col));
+                    if((pixelToRay * cv::Vec3d(col, row, 1))[2] <= 0 && cv::Rect2f(-1, -1, 1282, 802).contains(source)) ++count;
+                }
+            }
+            return count;
+        };
+        const std::vector<float> folding = {-1.0F / 3, 0, 0, 0};
+        dai::matrix::initUndistortRectifyMap(camera, folding, rotation, wide, outputSize, mapType, map1, map2);
+        cv::initUndistortRectifyMap(camera, folding, rotation, wide, outputSize, mapType, cvMap1, cvMap2);
+        CHECK(imagePixelsBehindCamera(cvMap1, cvMap2) > 0);
+        CHECK(imagePixelsBehindCamera(map1, map2) == 0);
+    }
 }
 
 TEST_CASE("computeRectificationMatrices gives parallel rectified cameras with the baseline on the x axis") {
