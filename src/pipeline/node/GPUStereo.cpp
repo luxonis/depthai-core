@@ -66,8 +66,10 @@ void GPUStereo::buildInternal() {
         (*rectification)->setRunOnHost(false);
         (*rectification)->enableRectification(true);
 
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         leftToGray->out.link((*rectification)->input1);
         rightToGray->out.link((*rectification)->input2);
+#endif
         (*rectification)->output1.link(leftInternal);
         (*rectification)->output2.link(rightInternal);
     } else {

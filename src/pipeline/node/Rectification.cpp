@@ -1,3 +1,4 @@
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 
 #include <array>
@@ -40,8 +41,22 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
     return *this;
 }
 
+void Rectification::buildInternal() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->setRunOnHost(runOnHostVar);
+    // RVC2: Rectification runs on LEON_MSS, so the synced pair stays on that processor
+    sync->setProcessor(ProcessorType::LEON_MSS);
+
+    // The two inputs are paired by timestamp and the pair arrives as one MessageGroup
+    sync->out.link(inputSyncInternal);
+#endif
+}
+
 void Rectification::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->setRunOnHost(runOnHost);
+#endif
 }
 
 Rectification& Rectification::setBackend(Backend backend) {
@@ -271,14 +286,25 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    // 'input1' and 'input2' are the inputs of the Sync subnode; the synced pair arrives here
+    auto& pairInput = inputSyncInternal;
+#else
+    auto& pairInput = inputSync;
+#endif
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
         std::shared_ptr<dai::ImgFrame> input2Frame;
         {
             auto blockEvent = this->inputBlockEvent();
-            input1Frame = input1.get<dai::ImgFrame>();
-            input2Frame = input2.get<dai::ImgFrame>();
+            auto group = pairInput.get<dai::MessageGroup>();
+            if(group == nullptr) continue;  // The queue was closed; mainLoop() ends the loop
+            input1Frame = group->get<dai::ImgFrame>("input1");
+            input2Frame = group->get<dai::ImgFrame>("input2");
+        }
+        if(input1Frame == nullptr || input2Frame == nullptr) {
+            throw std::runtime_error("Rectification 'inputSync' needs a MessageGroup with the ImgFrames 'input1' and 'input2'");
         }
         requireRectifiableType(input1Frame->getType());
         requireRectifiableType(input2Frame->getType());

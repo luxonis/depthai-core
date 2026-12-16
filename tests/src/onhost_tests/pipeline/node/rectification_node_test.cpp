@@ -27,6 +27,25 @@ TEST_CASE("Rectification backend selection survives host-device serialization", 
     }
 }
 
+TEST_CASE("Rectification syncs its inputs before it rectifies them", "[Rectification]") {
+    auto rectification = dai::node::Rectification::create();
+
+    // input1/input2 are the inputs of the Sync subnode, so a frame lost on one side cannot shift the pairing
+    REQUIRE(&rectification->input1 == &rectification->sync->inputs["input1"]);
+    REQUIRE(&rectification->input2 == &rectification->sync->inputs["input2"]);
+
+    // The rectification reads the pair as one MessageGroup from the Sync subnode
+    const auto connections = rectification->sync->out.getConnections();
+    REQUIRE(connections.size() == 1);
+    REQUIRE(connections[0].inputNode.lock().get() == rectification.get());
+    REQUIRE(connections[0].inputName == "inputSync");
+
+    // The Sync subnode runs where the node runs
+    REQUIRE_FALSE(rectification->sync->runOnHost());
+    rectification->setRunOnHost(true);
+    REQUIRE(rectification->sync->runOnHost());
+}
+
 TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "[Rectification]") {
     auto node = dai::node::Rectification::create();
     REQUIRE_FALSE(node->getAlphaScaling());
