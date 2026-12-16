@@ -238,6 +238,7 @@ jobs:
     - name: Install dependencies
       if: matrix.os == 'macos-15'
       run: |
+        brew update # the runner image can pair opencv@4 with an ffmpeg it was not built for
         brew install opencv@4
 
     - name: Install dependencies
@@ -319,6 +320,7 @@ jobs:
     - name: Install dependencies
       if: matrix.os == 'macos-15'
       run: |
+        brew update # the runner image can pair opencv@4 with an ffmpeg it was not built for
         brew install opencv@4
 
     - name: Install dependencies
