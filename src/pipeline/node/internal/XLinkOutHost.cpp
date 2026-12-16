@@ -141,7 +141,7 @@ void XLinkOutHost::run() {
                     stream.write(metadata);
                 }
                 auto t2 = steady_clock::now();
-                if(spdlog::get_level() == spdlog::level::trace) {
+                if(logger::get_level() == spdlog::level::trace) {
                     logger::trace("Sent message to device ({}) - data size: {}, metadata: {}, sending time: {}",
                                   stream.getStreamName(),
                                   outgoing->data->getSize(),
