@@ -913,9 +913,8 @@ target_link_libraries(depthai-device-core
     hardware
     cutils
 
-    # qualcomm qmmf-sdk
+    # Android camera metadata (also the C++ helper::CameraMetadata)
     camera_metadata
-    qmmf_camera_metadata
 
     # string formatting (the fmt port of vcpkg; a plain "fmt" would link the libfmt of the OS sysroot)
     fmt::fmt
