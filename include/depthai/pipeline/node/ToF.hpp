@@ -12,6 +12,9 @@
 #include "depthai/pipeline/datatype/ToFConfig.hpp"
 
 namespace dai {
+namespace beta::node {
+class ToFStereoFusion;
+}  // namespace beta::node
 namespace node {
 
 /**
@@ -134,7 +137,17 @@ class ToF : public DeviceNodeGroup {
     void postBuildStage() override;
 
    private:
-    void buildAutoCamera();
+    friend class dai::beta::node::ToFStereoFusion;
+
+    /// Size of the raw frame of the default sensor mode: three frequencies at full resolution
+    static constexpr std::pair<uint32_t, uint32_t> DEFAULT_RAW_SIZE{1344, 7244};
+
+    /// As build(), with the raw frame size that selects the sensor mode on RVC4. Not a public API yet.
+    std::shared_ptr<ToF> buildWithRawSize(dai::CameraBoardSocket boardSocket,
+                                          dai::ToFConfig::Profile profile,
+                                          std::optional<float> fps,
+                                          std::pair<uint32_t, uint32_t> rawSize);
+    void buildAutoCamera(std::pair<uint32_t, uint32_t> rawSize);
 
     std::unique_ptr<Subnode<ImageFilters>> imageFilters = nullptr;
     std::unique_ptr<Subnode<Camera>> autoCamera = nullptr;

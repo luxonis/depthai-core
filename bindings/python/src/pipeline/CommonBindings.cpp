@@ -811,6 +811,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("numBytesRead", &ProfilingData::numBytesRead, DOC(dai, ProfilingData, numBytesRead));
 
     deviceModelZoo.value("TOF_NEURAL_FUSION_672X804", dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804)
+        .value("TOF_NEURAL_FUSION_1280X800", dai::DeviceModelZoo::TOF_NEURAL_FUSION_1280X800)
         .value("NEURAL_DEPTH_1248X780", DeviceModelZoo::NEURAL_DEPTH_1248X780)
         .value("NEURAL_DEPTH_1056X660", DeviceModelZoo::NEURAL_DEPTH_1056X660)
         .value("NEURAL_DEPTH_960X600", DeviceModelZoo::NEURAL_DEPTH_960X600)

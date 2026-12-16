@@ -1,26 +1,29 @@
 #pragma once
 
-#include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <depthai/beta/node/ToFStereoFusion.hpp>
+#include <depthai/pipeline/datatype/ImgFrame.hpp>
 #include <depthai/pipeline/datatype/MessageGroup.hpp>
+#include <depthai/pipeline/datatype/NNData.hpp>
+#include <deque>
+#include <exception>
 #include <memory>
+#include <mutex>
 #include <opencv2/core.hpp>
 #include <vector>
 
+#include "../ImageAlign/ImageAlignCpuExecutor.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ToFStereoFusion/ToFStereoFusionProcessing.hpp"
 
 namespace dai::gate {
 
 class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
    public:
     constexpr static const char* NAME = beta::node::ToFStereoFusion::NAME;
-
-    struct FusionOutputs {
-        std::shared_ptr<ImgFrame> depth;
-        std::shared_ptr<ImgFrame> tofNeuralConfidence;
-    };
 
     ToFStereoFusion() : ToFStereoFusion(std::make_unique<Properties>()) {}
     explicit ToFStereoFusion(std::unique_ptr<Properties> props) : dai::beta::node::ToFStereoFusion(std::move(props)) {}
@@ -31,28 +34,49 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
         return true;
     }
     void run() override;
-    FusionOutputs alphaNetwork(MessageGroup& group, bool confidenceConnected);
 
    private:
-    void ensureBuffers(uint32_t width, uint32_t height);
-    void alignNeural(const ImgFrame& tofImage, const ImgFrame& depthNeural, const ImgFrame& confidenceNeural);
+    using Processor = detail::ToFStereoFusionProcessor;
 
-    uint32_t bufferWidth = 0;
-    uint32_t bufferHeight = 0;
-    std::shared_ptr<NNData> nnData;
+    struct Geometry {                // Changes only with the calibration. A frame keeps its own reference, so both threads can use it
+        float focalBaseline = 0.0f;  // Pixels times millimeters
+        ImgTransformation left, right;
+        cv::Rect outputRegion;
+        ImgTransformation outputTransformation;
+    };
+    struct NetworkInput {
+        std::shared_ptr<NNData> data;
+        cv::Mat left, right;
+        Processor::NetworkInputs tof{};
+        Processor processor;  // Keeps ToF data from pack() until compose()
+    };
+    struct PendingFrame {
+        std::shared_ptr<NetworkInput> input;
+        std::shared_ptr<Geometry> geometry;
+        std::shared_ptr<ImgFrame> left;
+        std::chrono::steady_clock::time_point start;
+    };
+
+    static std::shared_ptr<NetworkInput> createNetworkInput();
+    PendingFrame prepare(MessageGroup& group, std::shared_ptr<NetworkInput> input);
+    void compose(const PendingFrame& frame, const NNData& result);
+    void composeLoop();
+    void alignTargetLoop();
+    void updateGeometry(const ImgFrame& left, const ImgFrame& right);
+    void setOutputRegion(Geometry& target);
+
+    ImageAlignCpuExecutor prepareExecutor, composeExecutor;
+    std::shared_ptr<Geometry> geometry;
     std::shared_ptr<Pool<ImgFrame>> depthFrames;
     std::shared_ptr<Pool<ImgFrame>> confidenceFrames;
-    cv::Mat neuralRectificationMapX, neuralRectificationMapY, tofRectificationMapX, tofRectificationMapY;
-    std::array<std::array<float, 3>, 3> neuralToTofRotation{};
-    std::array<float, 3> neuralToTofTranslation{};
-    cv::Size previousTofSize, previousNeuralSize;
-    cv::Rect overlapCrop;
-    ImgTransformation croppedTransformation;
-    bool alignmentInitialized = false;
-    ImgTransformation previousTofTransformation;
-    ImgTransformation previousNeuralTransformation;
-    std::vector<uint16_t> alignedNeuralDepth;
-    std::vector<uint8_t> alignedNeuralConfidence;
+
+    std::mutex mutex;  // Guards the members below, which the two threads share
+    std::condition_variable inputReturned;
+    std::vector<std::shared_ptr<NetworkInput>> freeInputs;
+    std::deque<PendingFrame> pendingFrames;  // Sent to the network, oldest first
+    bool composeStopped = false;
+    std::exception_ptr composeError;
+    std::exception_ptr alignTargetError;
 };
 
 }  // namespace dai::gate

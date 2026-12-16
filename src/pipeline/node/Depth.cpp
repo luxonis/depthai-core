@@ -176,6 +176,8 @@ const char* deviceModelZooName(DeviceModelZoo model) {
             return "NEURAL_DEPTH_192X120";
         case DeviceModelZoo::TOF_NEURAL_FUSION_672X804:
             return "TOF_NEURAL_FUSION_672X804";
+        case DeviceModelZoo::TOF_NEURAL_FUSION_1280X800:
+            return "TOF_NEURAL_FUSION_1280X800";
     }
     return "UNKNOWN";
 }
@@ -629,8 +631,7 @@ std::vector<Depth::Algorithm> Depth::getSupportedAlgorithms(const std::shared_pt
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
     auto supportedModels = isRvc4 && hasStereoPair ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
     const bool hasNasModel = isModelSupportedByDevice(DEFAULT_NAS_NEURAL_MODEL, supportedModels);
-    const bool hasFusionModels = isModelSupportedByDevice(DeviceModelZoo::NEURAL_DEPTH_MEDIUM, supportedModels)
-                                 && isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_672X804, supportedModels);
+    const bool hasFusionModel = isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800, supportedModels);
     supportedModels.erase(std::remove_if(supportedModels.begin(),  // Must run after the composite-backend checks above: keeps only NeuralDepth models
                                          supportedModels.end(),
                                          [](DeviceModelZoo model) {
@@ -658,7 +659,7 @@ std::vector<Depth::Algorithm> Depth::getSupportedAlgorithms(const std::shared_pt
     if(hasTof) {
         supported.push_back(Algorithm::TOF);
     }
-    if(isRvc4 && hasStereoPair && hasTof && hasFusionModels) {
+    if(isRvc4 && hasStereoPair && hasTof && hasFusionModel) {
         supported.push_back(Algorithm::TOF_STEREO_FUSION);
     }
 
@@ -1038,8 +1039,8 @@ void Depth::buildInternal() {
             tofStereoFusionBackend_->build(left, right, fps);
             depthOut_ = &tofStereoFusionBackend_->depth;
             confidenceOut_ = &tofStereoFusionBackend_->confidence;
-            rectifiedLeftOut_ = &tofStereoFusionBackend_->neuralDepth->rectification->output1;
-            rectifiedRightOut_ = &tofStereoFusionBackend_->neuralDepth->rectification->output2;
+            rectifiedLeftOut_ = &tofStereoFusionBackend_->rectification->output1;
+            rectifiedRightOut_ = &tofStereoFusionBackend_->rectification->output2;
             wiredResolution = {left->getMaxRequestedWidth(), left->getMaxRequestedHeight()};
             wiredFps = fps;
             break;

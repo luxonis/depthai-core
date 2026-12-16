@@ -28,7 +28,9 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
         .def_property_readonly(
             "tof", [](ToFStereoFusion& n) -> dai::node::ToF& { return *n.tof; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
-            "neuralDepth", [](ToFStereoFusion& n) -> dai::node::NeuralDepth& { return *n.neuralDepth; }, py::return_value_policy::reference_internal)
+            "rectification", [](ToFStereoFusion& n) -> dai::node::Rectification& { return *n.rectification; }, py::return_value_policy::reference_internal)
+        .def_property_readonly(
+            "align", [](ToFStereoFusion& n) -> dai::node::Align& { return *n.align; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
             "neuralNetwork", [](ToFStereoFusion& n) -> dai::node::NeuralNetwork& { return *n.neuralNetwork; }, py::return_value_policy::reference_internal)
         .def("build", &ToFStereoFusion::build, py::arg("left"), py::arg("right"), py::arg("fps") = 30.0f, DOC(dai, beta, node, ToFStereoFusion, build));

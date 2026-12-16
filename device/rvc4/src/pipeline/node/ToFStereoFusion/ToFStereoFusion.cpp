@@ -1,19 +1,18 @@
 #include "ToFStereoFusion.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <opencv2/calib3d.hpp>
-#include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
-
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
-#include "depthai/pipeline/datatype/NNData.hpp"
+#include <vector>
 
 namespace dai::gate {
 
@@ -39,89 +38,6 @@ cv::Rect largestOverlapRectangle(const cv::Mat& mask) {
     return best;
 }
 
-constexpr float kMinFusedInverse = 1.0f / 15.0f;
-constexpr float kInputQuantizationStep = 0.004764093086f;
-constexpr float kDisQuantizationStep = 0.011741727591f;
-constexpr float kDisInverseGain = 10.0f;
-constexpr float kDisClip = 3.0f;
-struct FusedDepthConfidence {
-    float depthMm;
-    float confidence;
-};
-const std::array<float, 65536>& depthInverseLut();
-
-FusedDepthConfidence fuseDepthAndConfidence(uint16_t tofMm, uint16_t lensMm, float alpha, float confidence) {
-    const auto tofValid = tofMm > 0;
-    const auto lensValid = lensMm > 0;
-    const auto& inverseDepth = depthInverseLut();
-    const auto tofInv = inverseDepth[tofMm];
-    const auto lensInv = inverseDepth[lensMm];
-    const auto alphaGated = tofValid * (1.0f - lensValid * (1.0f - alpha));
-    const auto fusedInv = alphaGated * tofInv + (1.0f - alphaGated) * lensInv;
-    return {static_cast<float>(tofValid || lensValid) * 1000.0f / std::max(fusedInv, kMinFusedInverse), confidence};
-}
-
-const std::array<float, 65536>& depthInverseLut() {
-    static const auto lut = [] {
-        std::array<float, 65536> values{};
-        for(size_t depthMm = 1; depthMm < values.size(); ++depthMm) {
-            values[depthMm] = 1000.0f / depthMm;
-        }
-        return values;
-    }();
-    return lut;
-}
-
-uint8_t quantizeInput(float value) {
-    return static_cast<uint8_t>(std::clamp(std::lround(value / kInputQuantizationStep), 0l, 255l));
-}
-
-uint8_t quantizeDisagreement(float value) {
-    return static_cast<uint8_t>(std::clamp(std::lround(value / kDisQuantizationStep), 0l, 255l));
-}
-
-const std::array<uint8_t, 65536>& depthInputLut() {
-    static const auto lut = [] {
-        std::array<uint8_t, 65536> values{};
-        for(size_t depthMm = 1; depthMm < values.size(); ++depthMm) {
-            values[depthMm] = quantizeInput((1000.0f / depthMm) / 5.0f);
-        }
-        return values;
-    }();
-    return lut;
-}
-
-const std::array<uint8_t, 256>& byteInputLut() {
-    static const auto lut = [] {
-        std::array<uint8_t, 256> values{};
-        for(size_t value = 0; value < values.size(); ++value) {
-            values[value] = quantizeInput(static_cast<float>(value) / 255.0f);
-        }
-        return values;
-    }();
-    return lut;
-}
-
-struct OutputLuts {
-    std::array<float, 256> alpha;
-    std::array<float, 256> spec;
-};
-
-OutputLuts makeOutputLuts(const TensorInfo& logitsA, const TensorInfo& logitsSpec) {
-    OutputLuts luts;
-    for(size_t value = 0; value < luts.alpha.size(); ++value) {
-        const auto alpha = (static_cast<float>(value) - logitsA.qpZp) * logitsA.qpScale;
-        const auto spec = (static_cast<float>(value) - logitsSpec.qpZp) * logitsSpec.qpScale;
-        luts.alpha[value] = 1.0f / (1.0f + std::exp(-std::clamp(alpha, -80.0f, 80.0f)));
-        luts.spec[value] = 1.0f / (1.0f + std::exp(-std::clamp(spec, -80.0f, 80.0f)));
-    }
-    return luts;
-}
-
-uint8_t quantizeConfidence(float confidence) {
-    return static_cast<uint8_t>(std::lround(std::clamp(confidence, 0.0f, 1.0f) * 255.0f));
-}
-
 std::string findTensorName(const NNData& data, const std::string& name) {
     for(const auto& candidate : data.getAllLayerNames()) {
         const auto suffix = '/' + name;
@@ -132,278 +48,326 @@ std::string findTensorName(const NNData& data, const std::string& name) {
     return {};
 }
 
-void prepareFrame(ImgFrame& frame, uint32_t width, uint32_t height, ImgFrame::Type type, const ImgFrame& metadataSource) {
-    frame.setMetadata(metadataSource);
-    frame.setWidth(width);
-    frame.setHeight(height);
+cv::Mat frameView(const std::shared_ptr<ImgFrame>& frame, const char* name, ImgFrame::Type type, const cv::Size& size) {
+    if(!frame) throw std::runtime_error(fmt::format("ToFStereoFusion: input '{}' has no frame", name));
+    if(frame->getType() != type || static_cast<int>(frame->getWidth()) != size.width || static_cast<int>(frame->getHeight()) != size.height) {
+        throw std::runtime_error(fmt::format("ToFStereoFusion: input '{}' must be {}x{} with frame type {}, it is {}x{} with type {}",
+                                             name,
+                                             size.width,
+                                             size.height,
+                                             static_cast<int>(type),
+                                             frame->getWidth(),
+                                             frame->getHeight(),
+                                             static_cast<int>(frame->getType())));
+    }
+    const int cvType = type == ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1;
+    const size_t rowBytes = static_cast<size_t>(size.width) * CV_ELEM_SIZE(cvType);
+    const size_t stride = frame->getStride();
+    const size_t offset = frame->fb.p1Offset;
+    auto data = frame->getData();
+    if(stride < rowBytes || data.size() < offset + stride * static_cast<size_t>(size.height - 1) + rowBytes) {
+        throw std::runtime_error(fmt::format("ToFStereoFusion: the buffer of input '{}' is smaller than its image", name));
+    }
+    return {size.height, size.width, cvType, data.data() + offset, stride};
+}
+
+detail::ToFStereoFusionProcessor::QuantizedTensor networkOutput(const NNData& result, const std::string& name, const std::vector<unsigned>& dims) {
+    const auto info = result.getTensorInfo(findTensorName(result, name));
+    if(!info || info->dataType != TensorInfo::DataType::U16F || info->dims != dims) {
+        throw std::runtime_error(fmt::format("ToFStereoFusion: the network has no 16-bit output '{}' with the expected size", name));
+    }
+    const auto data = result.getData();
+    size_t size = sizeof(uint16_t);
+    for(const auto dim : dims) size *= dim;
+    if(data.size() < info->offset + size) throw std::runtime_error(fmt::format("ToFStereoFusion: the network output '{}' is too small", name));
+    return {reinterpret_cast<const uint16_t*>(data.data() + info->offset), info->qpScale, info->qpZp};
+}
+
+void prepareFrame(ImgFrame& frame, const ImgFrame& left, const cv::Size& size, ImgFrame::Type type, const ImgTransformation& transformation) {
+    frame.setMetadata(left);
+    frame.setWidth(size.width);
+    frame.setHeight(size.height);
     frame.setType(type);
-    frame.setStride(width * frame.getBytesPerPixel());
-    frame.data->setSize(static_cast<size_t>(width) * height * frame.getBytesPerPixel());
+    frame.setStride(size.width * frame.getBytesPerPixel());
+    frame.fb.p1Offset = frame.fb.p2Offset = frame.fb.p3Offset = 0;
+    frame.data->setSize(static_cast<size_t>(size.area()) * frame.getBytesPerPixel());
+    frame.transformation = transformation;
+}
+
+cv::Mat tofCoverage(const ImgTransformation& left, const ImgTransformation& tof, const cv::Size& size) {
+    const auto leftK = left.getIntrinsicMatrix();
+    const auto tofK = tof.getIntrinsicMatrix();
+    const auto rotation = left.getRotationMatrixTo(tof);
+    const auto distortion = tof.getDistortionCoefficients();
+    const auto [tofWidth, tofHeight] = tof.getSize();
+    const cv::Matx33d cameraMatrix(tofK[0][0], tofK[0][1], tofK[0][2], tofK[1][0], tofK[1][1], tofK[1][2], tofK[2][0], tofK[2][1], tofK[2][2]);
+
+    const auto right = static_cast<float>(tofWidth - 1), bottom = static_cast<float>(tofHeight - 1);
+    std::vector<cv::Point2f> corners{{0, 0}, {right, 0}, {0, bottom}, {right, bottom}}, directions;
+    cv::undistortPoints(corners, directions, cameraMatrix, distortion);
+    double maxRadius = 0.0;  // The distortion polynomial can fold directions outside the image back into it
+    for(const auto& direction : directions) maxRadius = std::max(maxRadius, cv::norm(direction));
+
+    std::vector<cv::Point3f> rays;
+    std::vector<cv::Point> pixels;
+    for(int y = 0; y < size.height; ++y) {
+        for(int x = 0; x < size.width; ++x) {
+            const float rayX = (static_cast<float>(x) - leftK[0][2]) / leftK[0][0], rayY = (static_cast<float>(y) - leftK[1][2]) / leftK[1][1];
+            cv::Point3f ray;
+            ray.x = rotation[0][0] * rayX + rotation[0][1] * rayY + rotation[0][2];
+            ray.y = rotation[1][0] * rayX + rotation[1][1] * rayY + rotation[1][2];
+            ray.z = rotation[2][0] * rayX + rotation[2][1] * rayY + rotation[2][2];
+            if(ray.z <= 0.0f || std::hypot(ray.x / ray.z, ray.y / ray.z) > maxRadius) continue;
+            rays.push_back(ray);
+            pixels.emplace_back(x, y);
+        }
+    }
+    cv::Mat coverage = cv::Mat::zeros(size, CV_8UC1);  // Pixels whose viewing direction is in the ToF image: the projection at infinity
+    if(rays.empty()) return coverage;
+    std::vector<cv::Point2f> projected;
+    cv::projectPoints(rays, cv::Vec3d(), cv::Vec3d(), cameraMatrix, distortion, projected);
+    for(size_t i = 0; i < projected.size(); ++i) {
+        const auto& point = projected[i];
+        if(point.x >= 0 && point.x <= right && point.y >= 0 && point.y <= bottom) coverage.at<uint8_t>(pixels[i]) = 1;
+    }
+    return coverage;
+}
+
+double millisecondsSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
 }  // namespace
 
-void ToFStereoFusion::ensureBuffers(uint32_t width, uint32_t height) {
-    if(width == bufferWidth && height == bufferHeight) return;
-
-    const auto pixels = static_cast<size_t>(width) * height;
-    nnData = std::make_shared<NNData>(pixels * 7);
-    nnData->data->setSize(0);
-    depthFrames = std::make_shared<Pool<ImgFrame>>(4, pixels * sizeof(uint16_t));
-    confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, pixels);
-    bufferWidth = width;
-    bufferHeight = height;
+std::shared_ptr<ToFStereoFusion::NetworkInput> ToFStereoFusion::createNetworkInput() {
+    constexpr size_t kPixels = static_cast<size_t>(Processor::kWidth) * Processor::kHeight;
+    constexpr size_t kCells = static_cast<size_t>(Processor::kLowWidth) * Processor::kLowHeight;
+    constexpr size_t kPadding = 1024;  // Tensors start at aligned offsets
+    auto input = std::make_shared<NetworkInput>();
+    const auto networkInput =
+        std::make_shared<NNData>(2 * kPixels + kCells * (sizeof(uint16_t) + Processor::kGeometryChannels + 1 + 2 * Processor::kHistogramBins) + kPadding);
+    networkInput->data->setSize(0);
+    const auto addTensor = [&networkInput](const char* name, unsigned height, unsigned width, unsigned channels, TensorInfo::DataType type) {
+        TensorInfo info;
+        info.name = name;
+        info.dataType = type;
+        info.numDimensions = 4;
+        info.order = TensorInfo::StorageOrder::NHWC;
+        info.dims = {1, height, width, channels};
+        const unsigned element = info.getDataTypeSize();
+        info.strides = {height * width * channels * element, width * channels * element, channels * element, element};
+        return networkInput->emplaceTensor(info);
+    };
+    constexpr auto kU8 = TensorInfo::DataType::U8F;
+    const auto left = addTensor("left", Processor::kHeight, Processor::kWidth, 1, kU8);
+    const auto right = addTensor("right", Processor::kHeight, Processor::kWidth, 1, kU8);
+    const auto disparity = addTensor("tof_d4", Processor::kLowHeight, Processor::kLowWidth, 1, TensorInfo::DataType::U16F);
+    const auto geometry = addTensor("tof_gs4", Processor::kLowHeight, Processor::kLowWidth, Processor::kGeometryChannels, kU8);
+    const auto tofConfidence = addTensor("tof_cs4", Processor::kLowHeight, Processor::kLowWidth, 1, kU8);
+    const auto histogram = addTensor("tof_lh4", Processor::kLowHeight, Processor::kLowWidth, Processor::kHistogramBins, kU8);
+    const auto likelihood = addTensor("tof_lik4", Processor::kLowHeight, Processor::kLowWidth, Processor::kHistogramBins, kU8);
+    if(left.data() != networkInput->getData().data()) throw std::runtime_error("ToFStereoFusion: the network input buffer moved");
+    std::fill(likelihood.begin(), likelihood.end(), Processor::kNeutralLikelihood);
+    input->data = networkInput;
+    input->left = cv::Mat(Processor::kHeight, Processor::kWidth, CV_8UC1, left.data());
+    input->right = cv::Mat(Processor::kHeight, Processor::kWidth, CV_8UC1, right.data());
+    input->tof = {reinterpret_cast<uint16_t*>(disparity.data()), geometry.data(), tofConfidence.data(), histogram.data()};
+    return input;
 }
 
-void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& depthNeural, const ImgFrame& confidenceNeural) {
-    const auto width = depthNeural.getWidth();
-    const auto height = depthNeural.getHeight();
-    const auto tofWidth = tofImage.getWidth();
-    const auto tofHeight = tofImage.getHeight();
-    const cv::Size tofSize(tofWidth, tofHeight), neuralSize(width, height);
-    if(alignmentInitialized
-       && (tofSize != previousTofSize || neuralSize != previousNeuralSize || !tofImage.transformation.isEqualTransformation(previousTofTransformation)
-           || !depthNeural.transformation.isEqualTransformation(previousNeuralTransformation))) {
-        alignmentInitialized = false;
+void ToFStereoFusion::updateGeometry(const ImgFrame& left, const ImgFrame& right) {
+    if(geometry && left.transformation.isEqualTransformation(geometry->left) && right.transformation.isEqualTransformation(geometry->right)) return;
+    const auto translation = left.transformation.getTranslationVectorTo(right.transformation, false, LengthUnit::MILLIMETER);
+    const float focalBaseline = left.transformation.getIntrinsicMatrix()[0][0] * std::abs(translation[0]);
+    if(!std::isfinite(focalBaseline) || focalBaseline <= 0.0f) {
+        throw std::runtime_error("ToFStereoFusion: the rectified images have no horizontal baseline. The node needs a calibrated horizontal stereo pair");
     }
-    if(!alignmentInitialized) {
-        const auto neuralTransform = depthNeural.transformation;
-        auto tofTransform = tofImage.transformation;
-        auto [transformWidth, transformHeight] = tofTransform.getSize();
-        if(transformWidth != tofWidth || transformHeight != tofHeight) {
-            tofTransform.addScale(static_cast<float>(tofWidth) / transformWidth, static_cast<float>(tofHeight) / transformHeight);
-            tofTransform.setSize(tofWidth, tofHeight);
-        }
-        neuralToTofRotation = neuralTransform.getRotationMatrixTo(tofTransform);
-        neuralToTofTranslation = neuralTransform.getTranslationVectorTo(tofTransform, false, LengthUnit::MILLIMETER);
-        auto neuralIntrinsics = neuralTransform.getIntrinsicMatrix();
-        auto tofIntrinsics = tofTransform.getIntrinsicMatrix();
-        cv::Mat neuralK(3, 3, CV_32F, neuralIntrinsics[0].data());
-        cv::Mat tofK(3, 3, CV_32F, tofIntrinsics[0].data());
-        cv::Mat rotation(3, 3, CV_32F, neuralToTofRotation.data());
-        cv::Mat translation(1, 3, CV_32F, neuralToTofTranslation.data());
-        const auto neuralDistortion = neuralTransform.getDistortionCoefficients();
-        cv::Mat neuralDist = neuralDistortion.empty() ? cv::Mat{} : cv::Mat(1, neuralDistortion.size(), CV_32F, const_cast<float*>(neuralDistortion.data()));
-        cv::Mat tofDist;
-        neuralK.convertTo(neuralK, CV_64F);
-        tofK.convertTo(tofK, CV_64F);
-        rotation.convertTo(rotation, CV_64F);
-        translation.convertTo(translation, CV_64F);
-        neuralDist.convertTo(neuralDist, CV_64F);
-        cv::Mat r1, r2, p1, p2, q;
-        cv::stereoRectify(
-            neuralK, neuralDist, tofK, tofDist, {static_cast<int>(width), static_cast<int>(height)}, rotation, translation.t(), r1, r2, p1, p2, q);
-        cv::initUndistortRectifyMap(
-            neuralK, neuralDist, r1, neuralK, {static_cast<int>(width), static_cast<int>(height)}, CV_32FC1, neuralRectificationMapX, neuralRectificationMapY);
-        cv::Mat newRotation = r2 * (rotation * r1.t());
-        cv::Mat newTranslation = r2 * translation.t();
-        newRotation.convertTo(newRotation, CV_32F);
-        newTranslation.convertTo(newTranslation, CV_32F);
-        newRotation.copyTo(rotation);
-        newTranslation.copyTo(translation);
-        std::memcpy(neuralToTofRotation.data(), rotation.data, sizeof(neuralToTofRotation));
-        std::memcpy(neuralToTofTranslation.data(), translation.data, sizeof(neuralToTofTranslation));
-        cv::initUndistortRectifyMap(
-            neuralK, tofDist, r2.t(), tofK, {static_cast<int>(tofWidth), static_cast<int>(tofHeight)}, CV_32FC1, tofRectificationMapX, tofRectificationMapY);
-        if(initialConfig->cropToOverlap) {
-            cv::Mat support(neuralSize, CV_8UC1, cv::Scalar(255)), rectifiedSupport, overlap;
-            cv::remap(support, rectifiedSupport, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-            cv::remap(rectifiedSupport, overlap, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-            overlapCrop = largestOverlapRectangle(overlap);
-            if(overlapCrop.empty()) throw std::runtime_error("ToFStereoFusion: ToF and NeuralDepth images have no geometric overlap");
-            croppedTransformation = tofTransform;
-            croppedTransformation.addCrop(overlapCrop.x, overlapCrop.y, overlapCrop.width, overlapCrop.height);
-        }
-        previousTofSize = tofSize;
-        previousNeuralSize = neuralSize;
-        previousTofTransformation = tofImage.transformation;
-        previousNeuralTransformation = depthNeural.transformation;
-        alignmentInitialized = true;
-    }
-    cv::Mat rectifiedDepth, rectifiedConfidence;
-    const cv::Mat neuralDepthImage(height, width, CV_16UC1, const_cast<uint8_t*>(depthNeural.getData().data()));
-    const cv::Mat neuralConfidenceImage(height, width, CV_8UC1, const_cast<uint8_t*>(confidenceNeural.getData().data()));
-    cv::remap(neuralDepthImage, rectifiedDepth, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(neuralConfidenceImage, rectifiedConfidence, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::Mat shiftedDepth = cv::Mat::zeros(height, width, CV_16UC1);
-    cv::Mat shiftedConfidence = cv::Mat::zeros(height, width, CV_8UC1);
-    const auto shift = neuralToTofTranslation[0] * depthNeural.transformation.getIntrinsicMatrix()[0][0];
-    for(uint32_t y = 0; y < height; ++y)
-        for(int x = shift > 0 ? width - 1 : 0; x >= 0 && x < static_cast<int>(width); x += shift > 0 ? -1 : 1) {
-            const auto z = rectifiedDepth.at<uint16_t>(y, x);
-            if(!z) continue;
-            const auto u = x + static_cast<int>(shift / z + 0.5f);
-            for(const auto xx : {u, u + (shift > 0 ? 1 : -1)})
-                if(xx >= 0 && xx < static_cast<int>(width)) {
-                    shiftedDepth.at<uint16_t>(y, xx) = z;
-                    shiftedConfidence.at<uint8_t>(y, xx) = rectifiedConfidence.at<uint8_t>(y, x);
+    auto updated = std::make_shared<Geometry>();
+    updated->focalBaseline = focalBaseline;
+    updated->left = left.transformation;
+    updated->right = right.transformation;
+    setOutputRegion(*updated);
+    geometry = std::move(updated);
+    logger->debug("ToFStereoFusion: focal length x baseline = {} px mm", focalBaseline);
+}
+
+void ToFStereoFusion::setOutputRegion(Geometry& target) {
+    const cv::Size size(Processor::kWidth, Processor::kHeight);
+    target.outputRegion = cv::Rect({0, 0}, size);
+    target.outputTransformation = target.left;
+    if(!initialConfig->cropToOverlap) return;
+
+    const auto tofFrame = tofReference.get<ImgFrame>();
+    if(!tofFrame) throw std::runtime_error("ToFStereoFusion: no ToF frame to calculate the overlap");
+    const auto region = largestOverlapRectangle(tofCoverage(target.left, tofFrame->transformation, size));
+    if(region.empty()) throw std::runtime_error("ToFStereoFusion: ToF and stereo images have no geometric overlap");
+    target.outputRegion = region;
+    target.outputTransformation.addCrop(region.x, region.y, region.width, region.height);
+}
+
+ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std::shared_ptr<NetworkInput> input) {
+    PendingFrame frame;
+    frame.start = std::chrono::steady_clock::now();
+    frame.left = group.get<ImgFrame>("left");
+    const auto right = group.get<ImgFrame>("right");
+    const auto tofGroup = group.get<MessageGroup>("tof");
+    if(!tofGroup) throw std::runtime_error("ToFStereoFusion: the synchronized group has no aligned ToF frames");
+    const cv::Size imageSize(Processor::kWidth, Processor::kHeight), tofSize(Processor::kToFWidth, Processor::kToFHeight);
+    const auto leftView = frameView(frame.left, "left", ImgFrame::Type::GRAY8, imageSize);
+    const auto rightView = frameView(right, "right", ImgFrame::Type::GRAY8, imageSize);
+    const auto tofDepth = frameView(tofGroup->get<ImgFrame>("depth"), "tof depth", ImgFrame::Type::RAW16, tofSize);
+    const auto tofConfidence = frameView(tofGroup->get<ImgFrame>("confidence"), "tof confidence", ImgFrame::Type::RAW8, tofSize);
+
+    updateGeometry(*frame.left, *right);
+    leftView.copyTo(input->left);
+    rightView.copyTo(input->right);
+    input->processor.setFocalBaseline(geometry->focalBaseline);
+    input->processor.pack(tofDepth, tofConfidence, input->tof, prepareExecutor);
+    input->data->setBufferMetadataFrom(frame.left);
+    input->data->transformation = frame.left->transformation;
+    frame.geometry = geometry;
+    frame.input = std::move(input);
+    logger->trace("ToF stereo fusion preprocessing took {:.3f} ms", millisecondsSince(frame.start));
+    return frame;
+}
+
+void ToFStereoFusion::compose(const PendingFrame& frame, const NNData& result) {
+    const auto start = std::chrono::steady_clock::now();
+    const Processor::NetworkOutputs networkOutputs{
+        networkOutput(result, "disp_low", {1, Processor::kLowHeight, Processor::kLowWidth, 1}),
+        networkOutput(result, "head9", {1, Processor::kHalfHeight, Processor::kHalfWidth, Processor::kHeadChannels}),
+        networkOutput(result, "conf", {1, Processor::kHalfHeight, Processor::kHalfWidth, 1}),
+    };
+    const auto& region = frame.geometry->outputRegion;
+    const auto depthFrame = depthFrames->get();
+    const auto confidenceFrame = confidenceFrames->get();
+    prepareFrame(*depthFrame, *frame.left, region.size(), ImgFrame::Type::RAW16, frame.geometry->outputTransformation);
+    prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->outputTransformation);
+    cv::Mat fusedDepth(region.size(), CV_16UC1, depthFrame->getData().data());
+    cv::Mat fusedConfidence(region.size(), CV_8UC1, confidenceFrame->getData().data());
+    frame.input->processor.compose(
+        networkOutputs, Processor::confidenceThresholdToU8(initialConfig->confidenceThreshold), region, fusedDepth, fusedConfidence, composeExecutor);
+    logger->debug("ToF stereo fusion timings: postprocessing {:.3f} ms, total {:.3f} ms", millisecondsSince(start), millisecondsSince(frame.start));
+
+    auto blockEvent = outputBlockEvent();
+    depth.send(depthFrame);
+    confidence.send(confidenceFrame);
+}
+
+void ToFStereoFusion::composeLoop() {
+    try {
+        while(isRunning()) {
+            const auto result = nnDataInput.get<NNData>();
+            if(!result) continue;
+            PendingFrame frame;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                while(!pendingFrames.empty() && pendingFrames.front().left->getSequenceNum() != result->getSequenceNum()) {
+                    freeInputs.push_back(std::move(pendingFrames.front().input));  // The network gave no result for this frame
+                    pendingFrames.pop_front();
                 }
+                if(!pendingFrames.empty()) {
+                    frame = std::move(pendingFrames.front());
+                    pendingFrames.pop_front();
+                }
+            }
+            if(frame.input) {
+                compose(frame, *result);
+                std::lock_guard<std::mutex> lock(mutex);
+                freeInputs.push_back(std::move(frame.input));
+            }
+            inputReturned.notify_one();
         }
-    alignedNeuralDepth.resize(static_cast<size_t>(tofHeight) * tofWidth);
-    alignedNeuralConfidence.resize(static_cast<size_t>(tofHeight) * tofWidth);
-    cv::Mat outputDepth(tofHeight, tofWidth, CV_16UC1, alignedNeuralDepth.data());
-    cv::Mat outputConfidence(tofHeight, tofWidth, CV_8UC1, alignedNeuralConfidence.data());
-    cv::remap(shiftedDepth, outputDepth, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(shiftedConfidence, outputConfidence, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+    } catch(const MessageQueue::QueueException&) {
+        logger->debug("ToFStereoFusion: the network output queue was closed");
+    } catch(...) {
+        std::lock_guard<std::mutex> lock(mutex);
+        composeError = std::current_exception();
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        composeStopped = true;
+    }
+    inputReturned.notify_one();
 }
 
-ToFStereoFusion::FusionOutputs ToFStereoFusion::alphaNetwork(MessageGroup& group, bool confidenceConnected) {
-    const auto preprocessStart = std::chrono::steady_clock::now();
-    auto tofDepth = group.get<ImgFrame>("tofDepth");
-    auto neuralDepth = group.get<ImgFrame>("neuralDepth");
-    auto confidence = group.get<ImgFrame>("tofConfidence");
-    auto neuralConfidence = group.get<ImgFrame>("neuralConfidence");
-    if(!tofDepth || !neuralDepth || !confidence || !neuralConfidence) return {};
-    if(tofDepth->getType() != ImgFrame::Type::RAW16 || neuralDepth->getType() != ImgFrame::Type::RAW16 || confidence->getType() != ImgFrame::Type::RAW8
-       || neuralConfidence->getType() != ImgFrame::Type::RAW8) {
-        return {};
-    }
+void ToFStereoFusion::alignTargetLoop() {
+    try {
+        ImgTransformation current;
+        bool sent = false;
+        while(isRunning()) {
+            const auto left = alignReference.get<ImgFrame>();
+            if(!left) continue;
+            if(sent && left->transformation.isEqualTransformation(current)) continue;  // Align keeps the last target
+            current = left->transformation;
+            const auto [width, height] = current.getSize();
+            if(width == 0 || height == 0) throw std::runtime_error("ToFStereoFusion: the rectified left image has no transformation");
 
-    const auto width = tofDepth->getWidth();
-    const auto height = tofDepth->getHeight();
-    const auto pixels = static_cast<size_t>(width) * height;
-    if(confidence->getWidth() != width || confidence->getHeight() != height || neuralConfidence->getWidth() != neuralDepth->getWidth()
-       || neuralConfidence->getHeight() != neuralDepth->getHeight() || tofDepth->getData().size() < pixels * sizeof(uint16_t)
-       || neuralDepth->getData().size() < static_cast<size_t>(neuralDepth->getWidth()) * neuralDepth->getHeight() * sizeof(uint16_t)
-       || confidence->getData().size() < pixels
-       || neuralConfidence->getData().size() < static_cast<size_t>(neuralDepth->getWidth()) * neuralDepth->getHeight()) {
-        return {};
-    }
-
-    alignNeural(*tofDepth, *neuralDepth, *neuralConfidence);
-
-    const auto* tof = reinterpret_cast<const uint16_t*>(tofDepth->getData().data());
-    const auto* neural = alignedNeuralDepth.data();
-    const auto* tofConfidence = confidence->getData().data();
-    const auto* lensConfidence = alignedNeuralConfidence.data();
-
-    ensureBuffers(width, height);
-    nnData->tensors.clear();
-    nnData->data->setSize(0);
-    nnData->setBufferMetadataFrom(tofDepth);
-    nnData->transformation = tofDepth->transformation;
-    TensorInfo info;
-    info.name = "x";
-    info.dataType = TensorInfo::DataType::U8F;
-    info.numDimensions = 4;
-    info.order = TensorInfo::StorageOrder::NHWC;
-    info.dims = {1, height, width, 6};
-    info.strides = {height * width * 6, width * 6, 6, 1};
-    auto input = nnData->emplaceTensor(info);
-    info.name = "dis";
-    info.dims = {1, height, width, 1};
-    info.strides = {height * width, width, 1, 1};
-    auto disagreement = nnData->emplaceTensor(info);
-    const auto& depthLut = depthInputLut();
-    const auto& inverseDepthLut = depthInverseLut();
-    const auto& byteLut = byteInputLut();
-    const auto validInput = quantizeInput(1.0f);
-    for(size_t i = 0; i < pixels; ++i) {
-        auto* pixel = input.data() + i * 6;
-        pixel[0] = depthLut[tof[i]];
-        pixel[1] = depthLut[neural[i]];
-        pixel[2] = byteLut[tofConfidence[i]];
-        pixel[3] = tof[i] ? validInput : 0;
-        pixel[4] = neural[i] ? validInput : 0;
-        pixel[5] = neural[i] ? byteLut[lensConfidence[i]] : 0;
-        const auto dis = tof[i] && neural[i] ? std::min(std::abs(inverseDepthLut[tof[i]] - inverseDepthLut[neural[i]]) * kDisInverseGain, kDisClip) : 0.0f;
-        disagreement[i] = quantizeDisagreement(dis);
-    }
-
-    const auto inferenceStart = std::chrono::steady_clock::now();
-    nnInput.send(nnData);
-    auto result = nnDataInput.get<NNData>();
-    if(!result) return {};
-    const auto logitsAName = findTensorName(*result, "logits_a");
-    const auto logitsSpecName = findTensorName(*result, "logits_spec");
-    if(logitsAName.empty() || logitsSpecName.empty()) return {};
-    const auto postprocessStart = std::chrono::steady_clock::now();
-
-    const cv::Rect outputRegion = initialConfig->cropToOverlap ? overlapCrop : cv::Rect(0, 0, width, height);
-    FusionOutputs outputs;
-    outputs.depth = depthFrames->get();
-    prepareFrame(*outputs.depth, outputRegion.width, outputRegion.height, ImgFrame::Type::RAW16, *tofDepth);
-    if(initialConfig->cropToOverlap) outputs.depth->transformation = croppedTransformation;
-    auto* depth = reinterpret_cast<uint16_t*>(outputs.depth->getData().data());
-    uint8_t* tofNeuralConfidence = nullptr;
-    if(confidenceConnected) {
-        outputs.tofNeuralConfidence = confidenceFrames->get();
-        prepareFrame(*outputs.tofNeuralConfidence, outputRegion.width, outputRegion.height, ImgFrame::Type::RAW8, *tofDepth);
-        if(initialConfig->cropToOverlap) outputs.tofNeuralConfidence->transformation = croppedTransformation;
-        tofNeuralConfidence = outputs.tofNeuralConfidence->getData().data();
-    }
-
-    const auto logitsAInfo = result->getTensorInfo(logitsAName);
-    const auto logitsSpecInfo = result->getTensorInfo(logitsSpecName);
-    const auto& outputData = result->getData();
-    const auto directQuantizedOutput = logitsAInfo && logitsSpecInfo && logitsAInfo->dataType == TensorInfo::DataType::U8F
-                                       && logitsSpecInfo->dataType == TensorInfo::DataType::U8F && outputData.size() >= logitsAInfo->offset + pixels
-                                       && outputData.size() >= logitsSpecInfo->offset + pixels;
-    if(directQuantizedOutput) {
-        const auto luts = makeOutputLuts(*logitsAInfo, *logitsSpecInfo);
-        const auto* logitsA = outputData.data() + logitsAInfo->offset;
-        const auto* logitsSpec = outputData.data() + logitsSpecInfo->offset;
-        for(int y = 0; y < outputRegion.height; ++y) {
-            const size_t sourceRow = static_cast<size_t>(outputRegion.y + y) * width + outputRegion.x;
-            const size_t outputRow = static_cast<size_t>(y) * outputRegion.width;
-            for(int x = 0; x < outputRegion.width; ++x) {
-                const auto source = sourceRow + x;
-                const auto output = outputRow + x;
-                const auto fused = fuseDepthAndConfidence(tof[source], neural[source], luts.alpha[logitsA[source]], luts.spec[logitsSpec[source]]);
-                depth[output] = fused.confidence >= initialConfig->confidenceThreshold ? static_cast<uint16_t>(std::lround(fused.depthMm)) : 0;
-                if(tofNeuralConfidence) tofNeuralConfidence[output] = quantizeConfidence(fused.confidence);
-            }
+            auto target = std::make_shared<ImgFrame>();
+            target->setBufferMetadataFrom(left);
+            target->transformation = current;
+            target->transformation.addScale(static_cast<float>(Processor::kToFWidth) / static_cast<float>(width),
+                                            static_cast<float>(Processor::kToFHeight) / static_cast<float>(height));
+            target->transformation.setSize(Processor::kToFWidth, Processor::kToFHeight);
+            target->setSize(Processor::kToFWidth, Processor::kToFHeight);
+            alignTarget.send(target);
+            sent = true;
         }
-    } else {
-        auto logitsA = result->getTensor<float>(logitsAName, true);
-        auto logitsSpec = result->getTensor<float>(logitsSpecName, true);
-        if(logitsA.size() < pixels || logitsSpec.size() < pixels) return {};
-        for(int y = 0; y < outputRegion.height; ++y) {
-            const size_t sourceRow = static_cast<size_t>(outputRegion.y + y) * width + outputRegion.x;
-            const size_t outputRow = static_cast<size_t>(y) * outputRegion.width;
-            for(int x = 0; x < outputRegion.width; ++x) {
-                const auto source = sourceRow + x;
-                const auto output = outputRow + x;
-                const auto alpha = 1.0f / (1.0f + std::exp(-std::clamp(logitsA.data()[source], -80.0f, 80.0f)));
-                const auto spec = 1.0f / (1.0f + std::exp(-std::clamp(logitsSpec.data()[source], -80.0f, 80.0f)));
-                const auto fused = fuseDepthAndConfidence(tof[source], neural[source], alpha, spec);
-                depth[output] = fused.confidence >= initialConfig->confidenceThreshold ? static_cast<uint16_t>(std::lround(fused.depthMm)) : 0;
-                if(tofNeuralConfidence) tofNeuralConfidence[output] = quantizeConfidence(fused.confidence);
-            }
-        }
+    } catch(const MessageQueue::QueueException&) {
+        logger->debug("ToFStereoFusion: the align reference queue was closed");
+    } catch(...) {
+        std::lock_guard<std::mutex> lock(mutex);
+        alignTargetError = std::current_exception();
     }
-
-    const auto postprocessEnd = std::chrono::steady_clock::now();
-    const auto toMilliseconds = [](const auto duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
-    logger->debug("ToF stereo fusion timings: preprocessing {:.3f} ms, alpha network {:.3f} ms, postprocessing {:.3f} ms, total {:.3f} ms",
-                  toMilliseconds(inferenceStart - preprocessStart),
-                  toMilliseconds(postprocessStart - inferenceStart),
-                  toMilliseconds(postprocessEnd - postprocessStart),
-                  toMilliseconds(postprocessEnd - preprocessStart));
-
-    return outputs;
 }
 
 void ToFStereoFusion::run() {
-    const bool confidenceConnected = !confidence.getConnections().empty() || !confidence.getQueueConnections().empty();
+    constexpr size_t kNetworkInputs = 4;  // Preparation, waiting for the network, the network and composition
+    constexpr size_t kPixels = static_cast<size_t>(Processor::kWidth) * Processor::kHeight;
+    depthFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels * sizeof(uint16_t));
+    confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels);
+    for(size_t i = 0; i < kNetworkInputs; ++i) freeInputs.push_back(createNetworkInput());
 
-    while(mainLoop()) {
-        std::shared_ptr<MessageGroup> group;
-        {
-            auto blockEvent = inputBlockEvent();
-            group = syncedInputs.get<MessageGroup>();
+    std::thread composeThread([this] { composeLoop(); });
+    std::thread alignTargetThread([this] { alignTargetLoop(); });
+    const auto stopCompose = [&] {
+        nnDataInput.close();
+        alignReference.close();
+        composeThread.join();
+        alignTargetThread.join();
+    };
+    try {
+        while(mainLoop()) {
+            std::shared_ptr<MessageGroup> group;
+            {
+                auto blockEvent = inputBlockEvent();
+                group = syncedInputs.get<MessageGroup>();
+            }
+            if(!group) continue;
+
+            std::shared_ptr<NetworkInput> input;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                inputReturned.wait(lock, [this] { return composeStopped || !freeInputs.empty(); });
+                if(composeStopped) break;
+                input = std::move(freeInputs.back());
+                freeInputs.pop_back();
+            }
+            auto frame = prepare(*group, std::move(input));
+            const auto data = frame.input->data;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                pendingFrames.push_back(std::move(frame));
+            }
+            nnInput.send(data);
         }
-        if(!group) continue;
-
-        auto result = alphaNetwork(*group, confidenceConnected);
-        if(!result.depth) continue;
-
-        auto outputBlock = outputBlockEvent();
-        depth.send(result.depth);
-        if(result.tofNeuralConfidence) {
-            confidence.send(result.tofNeuralConfidence);
-        }
+    } catch(...) {
+        stopCompose();
+        throw;
     }
+    stopCompose();
+    if(composeError) std::rethrow_exception(composeError);
+    if(alignTargetError) std::rethrow_exception(alignTargetError);
 }
 
 }  // namespace dai::gate
