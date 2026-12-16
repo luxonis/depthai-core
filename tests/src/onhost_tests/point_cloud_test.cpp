@@ -1878,3 +1878,37 @@ TEST_CASE("PointCloudConfig overloads preserve useSpecTranslation behavior", "[P
     cfg.setTargetCoordinateSystem(dai::HousingCoordinateSystem::VESA_B, true);
     REQUIRE(cfg.getUseSpecTranslation());
 }
+
+TEST_CASE("computePoints gives the points of the dense, compact and transform steps", "[PointCloud][Impl]") {
+    const bool organized = GENERATE(true, false);
+    const bool transformed = GENERATE(true, false);
+    const uint32_t threads = GENERATE(0u, 1u, 3u, 7u);  // 0: single-threaded CPU; 7 does not divide the 24 rows
+    constexpr unsigned W = 32, H = 24;
+    dai::node::PointCloud::Impl staged;
+    dai::node::PointCloud::Impl fused;
+    for(auto* impl : {&staged, &fused}) {
+        impl->setIntrinsics(300.f, 300.f, 16.f, 12.f, W, H);
+        impl->setLengthUnit(dai::LengthUnit::METER);
+        if(transformed) impl->setExtrinsics({{0.995f, -0.0998f, 0, 0.5f}, {0.0998f, 0.995f, 0, -0.1f}, {0, 0, 1, 0.2f}, {0, 0, 0, 1}});
+    }
+    if(threads > 0) fused.useCPUMT(threads);
+    auto depth = makeDepthGradient(W, H, 500, 6000);
+    for(unsigned i = 0; i < W * H; i += 5) depth[i] = 0;
+    std::vector<uint8_t> color(W * H * 3);
+    for(size_t i = 0; i < color.size(); ++i) color[i] = static_cast<uint8_t>(i % 251);
+
+    auto requireSameBytes = [&](auto expected, const auto& actual) {
+        if(!organized) dai::node::PointCloud::Impl::compactValidPoints(expected);
+        staged.applyTransformation(expected);
+        REQUIRE(actual.size() == expected.size());
+        REQUIRE(std::memcmp(actual.data(), expected.data(), actual.size() * sizeof(actual[0])) == 0);
+    };
+    std::vector<dai::Point3f> dense, points;
+    staged.computePointCloudDense(asBytes(depth), dense);
+    fused.computePoints(asBytes(depth), organized, points);
+    requireSameBytes(dense, points);
+    std::vector<dai::Point3fRGBA> denseColored, coloredPoints;
+    staged.computePointCloudDenseColored(asBytes(depth), color.data(), denseColored);
+    fused.computePoints(asBytes(depth), color.data(), organized, coloredPoints);
+    requireSameBytes(denseColored, coloredPoints);
+}
