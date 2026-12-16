@@ -1072,12 +1072,16 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
     auto alignedQueue = align->outputAligned.createOutputQueue();
     pipeline.start();
 
+    // Align takes the images of a group in the order of their names. This name puts the only image with another stride
+    // between the two NV12 images, so the stride changes inside each group and each group starts and ends with the same
+    // stride. Then a firmware that keeps the source map of the previous group gives its depth pattern to "gray".
+    const string kPaddedRaw8 = "nv12_a_raw8_padded";
     vector<uint8_t> previousGray;
     for(const size_t stripeWidth : {40, 24, 40}) {
         CAPTURE(stripeWidth);
         auto group = createDepthColorGroup(inputTransform, stripeWidth);
         group->add("nv12_padded", withPaddedPlanes(*group->get<dai::ImgFrame>("nv12")));
-        group->add("raw8_padded", withPaddedRaw8Rows(*group->get<dai::ImgFrame>("gray")));
+        group->add(kPaddedRaw8, withPaddedRaw8Rows(*group->get<dai::ImgFrame>("gray")));
         inputQueue->send(group);
         alignToQueue->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
         auto aligned = getRequiredMessage<dai::MessageGroup>(alignedQueue);
@@ -1098,7 +1102,7 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
         REQUIRE(std::equal(tight.begin(), tight.end(), padded.begin(), padded.end()));
         REQUIRE(std::equal(gray.begin(), gray.end(), tight.begin()));
 
-        const auto raw8Padded = aligned->get<dai::ImgFrame>("raw8_padded");
+        const auto raw8Padded = aligned->get<dai::ImgFrame>(kPaddedRaw8);
         REQUIRE(raw8Padded->getType() == dai::ImgFrame::Type::RAW8);
         const auto raw8 = raw8Padded->getData();
         REQUIRE(std::equal(gray.begin(), gray.end(), raw8.begin(), raw8.end()));
