@@ -292,6 +292,24 @@ void Rectification::run() {
 #else
     auto& pairInput = inputSync;
 #endif
+    // Links do not change while the pipeline runs. An output that nobody reads is not sent.
+    const auto isLinked = [](Output& output) { return !output.getConnections().empty() || !output.getQueueConnections().empty(); };
+    const bool output1Linked = isLinked(output1);
+    const bool output2Linked = isLinked(output2);
+    const bool syncedOutputLinked = isLinked(syncedOutput);
+    const auto sendOutputs = [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2) {
+        if(output1Linked) output1.send(frame1);
+        if(output2Linked) output2.send(frame2);
+        if(syncedOutputLinked) {
+            auto group = std::make_shared<dai::MessageGroup>();
+            group->add("output1", frame1);
+            group->add("output2", frame2);
+            group->setTimestamp(frame1->getTimestamp());
+            group->setTimestampDevice(frame1->getTimestampDevice());
+            group->setSequenceNum(frame1->getSequenceNum());
+            syncedOutput.send(group);
+        }
+    };
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
@@ -309,6 +327,13 @@ void Rectification::run() {
         requireRectifiableType(input1Frame->getType());
         requireRectifiableType(input2Frame->getType());
         auto tGotInput = steady_clock::now();
+        if(!output1Linked && !output2Linked && !syncedOutputLinked) {
+            // Nobody reads the rectified frames, so there is nothing to rectify
+            auto blockEvent = this->outputBlockEvent();
+            passthrough1.send(input1Frame);
+            passthrough2.send(input2Frame);
+            continue;
+        }
         const auto size1 = outputSize(properties, *input1Frame);
         const auto size2 = outputSize(properties, *input2Frame);
 
@@ -322,8 +347,7 @@ void Rectification::run() {
 
         if(maps->bypass) {
             auto blockEvent = this->outputBlockEvent();
-            output1.send(input1Frame);
-            output2.send(input2Frame);
+            sendOutputs(input1Frame, input2Frame);
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);
             continue;
@@ -338,8 +362,7 @@ void Rectification::run() {
         auto tProcessed = steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            output1.send(rectifiedFrame1);
-            output2.send(rectifiedFrame2);
+            sendOutputs(rectifiedFrame1, rectifiedFrame2);
 
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);

@@ -62,6 +62,13 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Output output2{*this, {"output2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
+     * The rectified pair in one MessageGroup, with the ImgFrames 'output1' and 'output2' (the same frames that output1 and output2 send).
+     * A consumer that needs both frames of a pair should use this output: separate queues can drop one frame of a pair.
+     * Each of output1, output2 and syncedOutput is sent only if it is linked.
+     */
+    Output syncedOutput{*this, {"syncedOutput", DEFAULT_GROUP, {{{DatatypeEnum::MessageGroup, false}}}}};
+
+    /**
      * Specify whether to run on host or device. The Sync subnode runs where the node runs.
      * By default, the node will run on device.
      */
