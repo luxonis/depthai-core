@@ -1705,6 +1705,37 @@ TEST_CASE("Depth: pinned FPS processing geometry follows a fixed camera sensor m
     REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
 }
 
+TEST_CASE("Depth: pinned FPS processing geometry follows a fixed mode on only one stereo camera", "[Depth][ExplicitFps]") {
+    Pipeline pipeline;
+    const auto device = requireDefaultDevice(pipeline);
+    if(device->getPlatform() != Platform::RVC4 || !deviceSupportsGpuStereo(device)) SKIP("Requires GPUStereo on RVC4.");
+    const auto pair = requireFirstStereoPairForTest(device);
+    constexpr ProcessingSize FIXED_MODE{640, 400};
+    constexpr float FPS = 40.f;  // GPUStereo serves it at 640x400 but not at 1280x800
+    const bool leftFixed = GENERATE(true, false);
+    CAPTURE(leftFixed);
+    auto left = pipeline.create<node::Camera>()->build(pair.left, std::nullopt, FPS);
+    auto right = pipeline.create<node::Camera>()->build(pair.right, std::nullopt, FPS);
+    // Set the mode directly: Camera::build() rejects it on sensors without a 640x400 mode, and the size is chosen on the host.
+    const auto& fixed = leftFixed ? left : right;
+    fixed->properties.resolutionWidth = FIXED_MODE.first;
+    fixed->properties.resolutionHeight = FIXED_MODE.second;
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::GPU_STEREO, FPS);
+    REQUIRE_NOTHROW((void)depth->depth());
+    for(const auto& camera : {left, right}) {
+        const auto& size = camera->properties.outputRequests.back().size.value;
+        REQUIRE(size.has_value());
+        REQUIRE(std::get<ProcessingSize>(*size) == FIXED_MODE);
+    }
+    const auto features = device->getConnectedCameraFeatures();
+    const bool sensorHasMode = std::any_of(features.begin(), features.end(), [&](const CameraFeatures& feature) {
+        return feature.socket == fixed->getBoardSocket() && std::any_of(feature.configs.begin(), feature.configs.end(), [&](const CameraSensorConfig& config) {
+                   return config.width == fixed->properties.resolutionWidth && config.height == fixed->properties.resolutionHeight && config.maxFps >= FPS;
+               });
+    });
+    if(sensorHasMode) REQUIRE_NOTHROW(startPipelineAndRequireFirstFrames(pipeline, depth));
+}
+
 TEST_CASE("Depth: invalid dimensions leave cameras and backend untouched for retry", "[Depth][ExplicitFps]") {
     Pipeline pipeline;
     const auto device = requireDefaultDevice(pipeline);

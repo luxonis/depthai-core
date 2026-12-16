@@ -397,18 +397,16 @@ std::optional<std::pair<uint32_t, uint32_t>> sizeFromExistingCameras(const std::
     return std::nullopt;
 }
 
-std::optional<std::pair<uint32_t, uint32_t>> sizeFromFixedSensorModes(const std::shared_ptr<Camera>& left, const std::shared_ptr<Camera>& right) {
-    if(!left || !right || left->properties.resolutionWidth <= 0 || left->properties.resolutionHeight <= 0 || right->properties.resolutionWidth <= 0
-       || right->properties.resolutionHeight <= 0) {
-        return std::nullopt;
-    }
-    return std::make_pair(std::min(left->getMaxWidth(), right->getMaxWidth()), std::min(left->getMaxHeight(), right->getMaxHeight()));
-}
-
-std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::shared_ptr<Device>& device, const StereoPair& pair) {
+std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::shared_ptr<Device>& device,
+                                                                    const StereoPair& pair,
+                                                                    const std::shared_ptr<Camera>& left = nullptr,
+                                                                    const std::shared_ptr<Camera>& right = nullptr) {
     const auto features = device->getConnectedCameraFeatures();
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
-    auto findSocket = [&](CameraBoardSocket socket) -> std::optional<std::pair<uint32_t, uint32_t>> {
+    auto sensorSize = [&](CameraBoardSocket socket, const std::shared_ptr<Camera>& camera) -> std::optional<std::pair<uint32_t, uint32_t>> {
+        if(camera && camera->properties.resolutionWidth > 0 && camera->properties.resolutionHeight > 0) {  // the user fixed the sensor mode
+            return std::make_pair(camera->getMaxWidth(), camera->getMaxHeight());
+        }
         for(const auto& f : features) {
             if(f.socket == socket && f.width > 0 && f.height > 0) {
                 if(isRvc4) return utility::findDefaultFullResolutionSize(f);  // the mode Camera wires by default
@@ -417,8 +415,8 @@ std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::s
         }
         return std::nullopt;
     };
-    const auto leftSize = findSocket(pair.left);
-    const auto rightSize = findSocket(pair.right);
+    const auto leftSize = sensorSize(pair.left, left);
+    const auto rightSize = sensorSize(pair.right, right);
     if(!leftSize && !rightSize) return std::nullopt;
     if(leftSize && !rightSize) return leftSize;
     if(rightSize && !leftSize) return rightSize;
@@ -472,7 +470,7 @@ WiringInputs gatherWiringInputs(const std::shared_ptr<Device>& device,
     inputs.resolution = sizeOverride;
     if(!inputs.resolution) {
         const bool ignoreOtherOutputs = stereoOutputFps && isRvc4;  // previews must not set the processing size
-        inputs.resolution = ignoreOtherOutputs ? sizeFromFixedSensorModes(left, right) : sizeFromExistingCameras(left, right);
+        inputs.resolution = ignoreOtherOutputs ? sizeFromDeviceFeatures(device, pair, left, right) : sizeFromExistingCameras(left, right);
     }
     if(!inputs.resolution) {
         inputs.resolution = sizeFromDeviceFeatures(device, pair);
