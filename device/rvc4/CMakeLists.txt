@@ -554,8 +554,9 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Vpp/Vpp.cpp
     src/pipeline/node/Vpp/VppImpl.cpp
     src/pipeline/node/GPUStereo/GPUStereo.cpp
-    src/pipeline/node/GPUStereo/gpu_stereo/cl_kernels.cpp
-    src/pipeline/node/GPUStereo/gpu_stereo/PyramidStereo.cpp
+    src/pipeline/node/GPUStereo/classical/ClassicalStereo.cpp
+    src/pipeline/node/GPUStereo/classical/classical_kernels.cpp
+    src/pipeline/node/GPUStereo/classical/classical_native.cpp
     # StereoDepth
     src/pipeline/node/StereoDepth/rvc4/StereoDepthRvc4.cpp
     src/pipeline/node/StereoDepth/TemporalFilter/TemporalFilter.cpp
@@ -714,7 +715,6 @@ target_include_directories(depthai-device-core
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/external/cpp-subprocess>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/IMU/rvc4>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/gpu_stereo>"
 )
 
 # Add clang format after specifying include directories
@@ -740,15 +740,14 @@ if(FORCE_COLORED_OUTPUT)
 endif()
 
 target_compile_definitions(depthai-device-core PRIVATE CL_TARGET_OPENCL_VERSION=300)
-option(DEPTHAI_GPUStereo_TIMING "Enable GPUStereo OpenCL per-stage wall timing (TIMING macro)" OFF)
-if(DEPTHAI_GPUStereo_TIMING)
-    set_source_files_properties(
-        "${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/GPUStereo.cpp"
-        "${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/gpu_stereo/PyramidStereo.cpp"
-        PROPERTIES COMPILE_DEFINITIONS TIMING=1
-    )
-    message(STATUS "DEPTHAI_GPUStereo_TIMING=ON (GPUStereo pipeline compiled with TIMING)")
-endif()
+# Classical GPUStereo engine: flags it was validated with (bit-exact vs the reference). -ffp-contract=off keeps
+# float multiply-add rounding identical to the reference; armv8.2 dotprod/fp16 for the NEON row pass.
+set_source_files_properties(
+    "${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/classical/ClassicalStereo.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/classical/classical_kernels.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/classical/classical_native.cpp"
+    PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off;-march=armv8.2-a+dotprod+fp16"
+)
 
 # Find Git
 find_package(Git)

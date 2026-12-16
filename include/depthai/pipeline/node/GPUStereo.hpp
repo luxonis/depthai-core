@@ -16,9 +16,10 @@ namespace node {
 /**
  * @brief GPU-accelerated stereo depth node for RVC4.
  *
- * Computes disparity and depth maps from a synchronized stereo camera pair using
- * OpenCL on the Adreno GPU. Supports both rectified and unrectified inputs
- * (controlled via @ref setRectification).
+ * Computes disparity, depth and a confidence map from a synchronized stereo camera pair with a classical
+ * stereo method on the Adreno GPU (OpenCL) and optionally the CPU, see GPUStereoConfig::ComputeMode.
+ * Supports both rectified and unrectified inputs (controlled via @ref setRectification). Input sizes:
+ * any up to 3840x2160 (4K) in GPU_ONLY mode (default), 1280x800 and 640x400 in GPU_CPU mode.
  */
 class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperties> {
    protected:
@@ -68,9 +69,9 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
     Output depth{*this, {"depth", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Outputs ImgFrame message that carries RAW8 confidence map.
-     * Lower values mean lower confidence of the calculated disparity value.
-     * Note: postprocessing steps like LR-check/median filter are not applied to confidence map.
+     * Outputs ImgFrame message that carries RAW8 confidence map (0..255).
+     * Higher values mean higher confidence of the calculated disparity value; see
+     * GPUStereoConfig::confidenceThreshold.
      */
     Output confidenceMap{*this, {"confidenceMap", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -80,7 +81,7 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
      * Initial config to use for GPUStereo.
      *
      * Use this to configure startup parameters before the pipeline starts.
-     * Note: Only `confidenceThreshold` is supported/exposed for this node.
+     * Supported: `confidenceThreshold`, `computeMode`, `temporalFilter`, and `maxDisparity`.
      */
     std::shared_ptr<GPUStereoConfig> initialConfig = std::make_shared<GPUStereoConfig>();
 
