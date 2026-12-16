@@ -12,7 +12,7 @@
 
 namespace dai {
 
-class PipelineImpl;
+struct MessageQueueAccess;
 
 /**
  * Thread safe queue to send messages between nodes
@@ -43,9 +43,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId uniqueCallbackId{0};
 
    private:
-    friend class PipelineImpl;
-    void allowOneOverflow();
-    void clearOverflow();
+    friend struct MessageQueueAccess;
 
     void callCallbacks(const std::shared_ptr<ADatatype>& msg);
     void notifyListeners();
@@ -254,14 +252,11 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T>
     bool has() {
-        std::shared_ptr<ADatatype> val = nullptr;
-        if(!queue.front(val)) {
-            if(queue.isDestroyed() && queue.empty()) {
-                throw QueueException(CLOSED_QUEUE_MESSAGE);
-            }
-            return false;
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
         }
-        return dynamic_cast<T*>(val.get()) != nullptr;
+        std::shared_ptr<ADatatype> val = nullptr;
+        return queue.front(val) && dynamic_cast<T*>(val.get());
     }
 
     /**
@@ -269,11 +264,10 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      * @returns True if queue isn't empty, false otherwise
      */
     bool has() {
-        if(!queue.empty()) return true;
-        if(queue.isDestroyed() && queue.empty()) {
+        if(queue.isDestroyed()) {
             throw QueueException(CLOSED_QUEUE_MESSAGE);
         }
-        return false;
+        return !queue.empty();
     }
 
     /**
@@ -283,13 +277,13 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T>
     std::shared_ptr<T> tryGet() {
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
+        }
         auto getInput = [this]() -> std::shared_ptr<T> {
             std::shared_ptr<ADatatype> val = nullptr;
             if(!this->queue.tryPop(val)) {
-                if(this->queue.isDestroyed() && !this->queue.tryPop(val)) {
-                    throw QueueException(CLOSED_QUEUE_MESSAGE);
-                }
-                if(!val) return nullptr;
+                return nullptr;
             }
             return std::dynamic_pointer_cast<T>(val);
         };
@@ -354,13 +348,11 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T>
     std::shared_ptr<T> front() {
-        std::shared_ptr<ADatatype> val = nullptr;
-        if(!queue.front(val)) {
-            if(queue.isDestroyed() && queue.empty()) {
-                throw QueueException(CLOSED_QUEUE_MESSAGE);
-            }
-            return nullptr;
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
         }
+        std::shared_ptr<ADatatype> val = nullptr;
+        if(!queue.front(val)) return nullptr;
         return std::dynamic_pointer_cast<T>(val);
     }
 
@@ -382,6 +374,9 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T, typename Rep, typename Period>
     std::shared_ptr<T> get(std::chrono::duration<Rep, Period> timeout, bool& hasTimedout) {
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
+        }
         auto getInput = [&, this]() -> std::shared_ptr<T> {
             std::shared_ptr<ADatatype> val = nullptr;
             if(!this->queue.tryWaitAndPop(val, timeout)) {
@@ -426,16 +421,12 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T>
     std::vector<std::shared_ptr<T>> tryGetAll() {
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
+        }
         auto getInput = [this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
-            auto take = [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); };
-            this->queue.consumeAll(take);
-            if(messages.empty() && this->queue.isDestroyed()) {
-                this->queue.consumeAll(take);
-                if(messages.empty()) {
-                    throw QueueException(CLOSED_QUEUE_MESSAGE);
-                }
-            }
+            this->queue.consumeAll([&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); });
             return messages;
         };
         if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
@@ -505,13 +496,14 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
      */
     template <class T, typename Rep, typename Period>
     std::vector<std::shared_ptr<T>> getAll(std::chrono::duration<Rep, Period> timeout, bool& hasTimedout) {
+        if(queue.isDestroyed()) {
+            throw QueueException(CLOSED_QUEUE_MESSAGE);
+        }
         auto getInput = [&, this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
             hasTimedout = !this->queue.waitAndConsumeAll(
                 [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); }, timeout);
-            if(messages.empty() && this->queue.isDestroyed()) {
-                throw QueueException(CLOSED_QUEUE_MESSAGE);
-            }
+
             return messages;
         };
         if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {

@@ -112,76 +112,56 @@ std::filesystem::path writeTinyVideo(const std::filesystem::path& dir) {
     return {};
 }
 
-class OverflowLockingQueue : public dai::LockingQueue<int> {
-   public:
-    using dai::LockingQueue<int>::LockingQueue;
-    using dai::LockingQueue<int>::allowOneOverflow;
-    using dai::LockingQueue<int>::clearOverflow;
-};
-
+// Never reads its input
 class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
    public:
     constexpr static const char* NAME = "StatusSink";
     Input input{*this, {"input", "", true, 4, {{{dai::DatatypeEnum::RecordStatus, false}}}, false}};
-    std::atomic<bool> keepOpen{true};
-
-    void stop() override {
-        keepOpen = false;
-    }
 
     void run() override {
-        while(keepOpen.load() && mainLoop()) {
+        while(mainLoop()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
 };
 
-}  // namespace
+// Takes no message while it runs
+class IdleSink : public dai::node::CustomThreadedNode<IdleSink> {
+   public:
+    constexpr static const char* NAME = "IdleSink";
+    Input input{*this, {"input", "", true, 1, {{{dai::DatatypeEnum::Buffer, true}}}, false}};
 
-TEST_CASE("LockingQueue one-shot overflow leaves max size unchanged") {
-    OverflowLockingQueue queue(2, true);
-    REQUIRE(queue.push(1));
-    REQUIRE(queue.push(2));
-    REQUIRE_FALSE(queue.tryWaitAndPush(3, std::chrono::milliseconds(30)));
-    REQUIRE(queue.getSize() == 2u);
-    REQUIRE(queue.getMaxSize() == 2u);
-
-    std::atomic<bool> pushed{false};
-    std::thread blocked([&] {
-        if(queue.push(3)) pushed = true;
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    REQUIRE_FALSE(pushed.load());
-    queue.allowOneOverflow();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(!pushed.load() && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
     }
-    if(!pushed.load()) std::_Exit(1);
-    blocked.join();
-    REQUIRE(queue.getSize() == 3u);
-    REQUIRE(queue.getMaxSize() == 2u);
-    REQUIRE_FALSE(queue.tryWaitAndPush(4, std::chrono::milliseconds(30)));
-    queue.allowOneOverflow();
-    REQUIRE(queue.tryWaitAndPush(4, std::chrono::milliseconds(200)));
-    REQUIRE(queue.getSize() == 4u);
-    REQUIRE(queue.getMaxSize() == 2u);
-    queue.allowOneOverflow();
-    queue.clearOverflow();
-    REQUIRE_FALSE(queue.tryWaitAndPush(5, std::chrono::milliseconds(30)));
-    REQUIRE(queue.getSize() == 4u);
+};
 
-    OverflowLockingQueue dropping(1, false);
-    dropping.allowOneOverflow();
-    REQUIRE(dropping.push(1));
-    REQUIRE(dropping.push(2));
-    REQUIRE(dropping.getSize() == 1u);
-    dropping.setBlocking(true);
-    REQUIRE(dropping.tryWaitAndPush(3, std::chrono::milliseconds(200)));
-    REQUIRE(dropping.getSize() == 2u);
-    REQUIRE(dropping.getMaxSize() == 1u);
-    REQUIRE_FALSE(dropping.tryWaitAndPush(4, std::chrono::milliseconds(30)));
+template <typename T>
+void requireClosed(dai::MessageQueue& queue) {
+    REQUIRE_THROWS_WITH(queue.tryGet<T>(), "MessageQueue was closed");
 }
+
+// A frame that reaches the node before its START is an idle frame and is dropped: send the frame after this
+bool waitForStarted(const dai::node::RecordVideo& record, std::int32_t segment) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while(std::chrono::steady_clock::now() < deadline) {
+        const auto status = record.getStatus();
+        if(status && status->state == dai::RecordStatus::State::STARTED && status->segment == segment) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+void requireStopped(const dai::node::RecordVideo& record, std::int32_t segment) {
+    const auto stopped = record.getStatus();
+    REQUIRE(stopped.has_value());
+    CHECK(stopped->state == dai::RecordStatus::State::STOPPED);
+    CHECK(stopped->segment == segment);
+}
+
+}  // namespace
 
 TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is full") {
     TempDir dir;
@@ -202,6 +182,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
 
     for(int segment = 0; segment < 8; ++segment) {
         control->send(dai::RecordControl::start(1, -1));
+        REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
     }
@@ -213,7 +194,6 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getMaxSize() == 16u);
 
     control->send(dai::RecordControl::start(1, -1));
-    input->send(makeFrame(8));
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < blockDeadline) {
         const auto blocked = record->getStatus();
@@ -225,41 +205,17 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(blocked->state == dai::RecordStatus::State::STARTED);
     REQUIRE(blocked->segment == 8);
     REQUIRE(status->getSize() == 16u);
+    input->send(makeFrame(8));  // The node is held in the STARTED send: stop() must still write this frame
 
     stopWithin(pipeline);
     REQUIRE(status->getMaxSize() == 16u);
-
-    int messages = 0;
-    bool threw = false;
-    std::string error;
-    try {
-        while(true) {
-            auto message = status->tryGet<dai::RecordStatus>();
-            if(!message) break;
-            ++messages;
-        }
-    } catch(const dai::MessageQueue::QueueException& ex) {
-        threw = true;
-        error = ex.what();
-    }
-    REQUIRE(threw);
-    REQUIRE(error == "MessageQueue was closed");
+    requireStopped(*record, 8);
+    CHECK(std::filesystem::is_regular_file(framePath(dir.path, 8)));
+    requireClosed<dai::RecordStatus>(*status);
     pipeline.wait();
-    const auto stopped = record->getStatus();
-    REQUIRE(stopped.has_value());
-    REQUIRE(stopped->state == dai::RecordStatus::State::STOPPED);
 }
 
 TEST_CASE("pipeline stop returns when a full status queue has a queued stop then start") {
-    OverflowLockingQueue credits(2, true);
-    REQUIRE(credits.push(1));
-    REQUIRE(credits.push(2));
-    credits.allowOneOverflow();
-    credits.clearOverflow();
-    REQUIRE_FALSE(credits.tryWaitAndPush(3, std::chrono::milliseconds(50)));
-    REQUIRE(credits.getMaxSize() == 2u);
-    REQUIRE(credits.getSize() == 2u);
-
     TempDir dir;
     dai::Pipeline pipeline(false);
     auto record = pipeline.create<dai::node::RecordVideo>();
@@ -278,6 +234,7 @@ TEST_CASE("pipeline stop returns when a full status queue has a queued stop then
 
     for(int segment = 0; segment < 8; ++segment) {
         control->send(dai::RecordControl::start(1, -1));
+        REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
     }
@@ -290,6 +247,7 @@ TEST_CASE("pipeline stop returns when a full status queue has a queued stop then
     REQUIRE(status->getSize() == 15u);
 
     control->send(dai::RecordControl::start());
+    REQUIRE(waitForStarted(*record, 8));
     input->send(makeFrame(8));
     const auto openDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < openDeadline) {
@@ -320,6 +278,9 @@ TEST_CASE("pipeline stop returns when a full status queue has a queued stop then
 
     stopWithin(pipeline);
     REQUIRE(status->getMaxSize() == 16u);
+    requireStopped(*record, 8);
+    requireClosed<dai::RecordStatus>(*status);
+    pipeline.wait();
 }
 
 TEST_CASE("pipeline stop returns when a blocking ReplayVideo output queue is full") {
@@ -346,23 +307,8 @@ TEST_CASE("pipeline stop returns when a blocking ReplayVideo output queue is ful
 
     stopWithin(pipeline);
     REQUIRE(queue->getMaxSize() == 4u);
-
-    unsigned got = 0;
-    bool threw = false;
-    std::string error;
-    try {
-        while(true) {
-            auto frame = queue->tryGet<dai::ImgFrame>();
-            if(!frame) break;
-            ++got;
-        }
-    } catch(const dai::MessageQueue::QueueException& ex) {
-        threw = true;
-        error = ex.what();
-    }
-    REQUIRE(got == filled);
-    REQUIRE(threw);
-    REQUIRE(error == "MessageQueue was closed");
+    requireClosed<dai::ImgFrame>(*queue);
+    pipeline.wait();
 }
 
 TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status is full") {
@@ -385,6 +331,7 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
 
     for(int segment = 0; segment < 2; ++segment) {
         control->send(dai::RecordControl::start(1, -1));
+        REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
     }
@@ -395,7 +342,6 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
     REQUIRE(sink->input.getSize() == 4u);
 
     control->send(dai::RecordControl::start(1, -1));
-    input->send(makeFrame(2));
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < blockDeadline) {
         const auto blocked = record->getStatus();
@@ -408,10 +354,14 @@ TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status
     REQUIRE(blocked->segment == 2);
     REQUIRE(sink->input.getSize() == 4u);
     REQUIRE(sink->input.getMaxSize() == 4u);
+    input->send(makeFrame(2));
 
     stopWithin(pipeline);
     REQUIRE(sink->input.getMaxSize() == 4u);
-    REQUIRE(sink->input.getSize() > 4u);
+    requireStopped(*record, 2);
+    CHECK(std::filesystem::is_regular_file(framePath(dir.path, 2)));
+    requireClosed<dai::RecordStatus>(sink->input);
+    pipeline.wait();
 }
 
 TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue without a loss") {
@@ -444,6 +394,8 @@ TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue wi
     bool written = true;
     for(int segment = 0; segment < segments && written; ++segment) {
         control->send(dai::RecordControl::start(1, -1));
+        written = waitForStarted(*record, segment);
+        if(!written) break;
         input->send(makeFrame(segment));
         written = waitForFile(framePath(dir.path, segment));
     }
@@ -453,5 +405,25 @@ TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue wi
     for(int index = 0; index < 2 * segments; ++index) expected[static_cast<std::size_t>(index)] = index;
     REQUIRE(sequences == expected);
     stopWithin(pipeline);
+    pipeline.wait();
+}
+
+TEST_CASE("pipeline stop returns in time when the node linked to an input queue takes no message") {
+    dai::Pipeline pipeline(false);
+    auto sink = pipeline.create<IdleSink>();
+    auto queue = sink->input.createInputQueue(8, true);
+    pipeline.start();
+    for(int n = 0; n < 5; ++n) queue->send(std::make_shared<dai::Buffer>());
+    const auto fullDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while(std::chrono::steady_clock::now() < fullDeadline && sink->input.getSize() < 1u) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(sink->input.getSize() == 1u);
+
+    const auto start = std::chrono::steady_clock::now();
+    stopWithin(pipeline);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    CHECK(elapsed < std::chrono::seconds(3));  // About 1 s for the undelivered messages, then they are dropped
+    REQUIRE_THROWS_WITH(queue->send(std::make_shared<dai::Buffer>()), "MessageQueue was closed");
     pipeline.wait();
 }

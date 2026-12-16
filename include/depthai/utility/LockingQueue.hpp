@@ -17,16 +17,13 @@ class LockingQueue {
         this->maxSize = maxSize;
         this->blocking = blocking;
     }
-    LockingQueue(const LockingQueue& obj)
-        : maxSize(obj.maxSize), blocking(obj.blocking), queue(obj.queue), destructed(obj.destructed), overflowSlots(obj.overflowSlots){};
-    LockingQueue(LockingQueue&& obj) noexcept
-        : maxSize(obj.maxSize), blocking(obj.blocking), queue(std::move(obj.queue)), destructed(obj.destructed), overflowSlots(obj.overflowSlots){};
+    LockingQueue(const LockingQueue& obj) : maxSize(obj.maxSize), blocking(obj.blocking), queue(obj.queue), destructed(obj.destructed){};
+    LockingQueue(LockingQueue&& obj) noexcept : maxSize(obj.maxSize), blocking(obj.blocking), queue(std::move(obj.queue)), destructed(obj.destructed){};
     LockingQueue& operator=(const LockingQueue& obj) {
         maxSize = obj.maxSize;
         blocking = obj.blocking;
         queue = obj.queue;
         destructed = obj.destructed;
-        overflowSlots = obj.overflowSlots;
         return *this;
     }
     LockingQueue& operator=(LockingQueue&& obj) noexcept {
@@ -34,20 +31,17 @@ class LockingQueue {
         blocking = obj.blocking;
         queue = std::move(obj.queue);
         destructed = obj.destructed;
-        overflowSlots = obj.overflowSlots;
         return *this;
     }
 
     void setMaxSize(unsigned sz) {
         std::unique_lock<std::mutex> lock(guard);
         maxSize = sz;
-        signalPop.notify_all();
     }
 
     void setBlocking(bool bl) {
         std::unique_lock<std::mutex> lock(guard);
         blocking = bl;
-        signalPop.notify_all();
     }
 
     unsigned getMaxSize() const {
@@ -70,21 +64,6 @@ class LockingQueue {
         return blocking;
     }
 
-   protected:
-    friend class MessageQueue;
-
-    void allowOneOverflow() {
-        std::unique_lock<std::mutex> lock(guard);
-        ++overflowSlots;
-        signalPop.notify_all();
-    }
-
-    void clearOverflow() {
-        std::unique_lock<std::mutex> lock(guard);
-        overflowSlots = 0;
-    }
-
-   public:
     void destruct() {
         std::unique_lock<std::mutex> lock(guard);
         if(!destructed) {
@@ -106,8 +85,9 @@ class LockingQueue {
         {
             std::unique_lock<std::mutex> lock(guard);
 
-            signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
-            if(queue.empty()) return false;
+            bool pred = signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
+            if(!pred) return false;
+            if(destructed) return false;
 
             while(!queue.empty()) {
                 callback(queue.front());
@@ -125,6 +105,7 @@ class LockingQueue {
 
             signalPush.wait(lock, [this]() { return !queue.empty() || destructed; });
             if(queue.empty()) return false;
+            if(destructed) return false;
 
             while(!queue.empty()) {
                 callback(queue.front());
@@ -155,26 +136,22 @@ class LockingQueue {
     bool push(T const& data, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
         {
             std::unique_lock<std::mutex> lock(guard);
-            if(destructed) return false;
             if(maxSize == 0) {
                 while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
             }
-            if(blocking && queue.size() >= maxSize) {
-                callback(LockingQueueState::BLOCKED, queue.size());
-            }
-            bool cancelled = false;
-            if(!preparePush(
-                   lock,
-                   [this](std::unique_lock<std::mutex>& held) {
-                       signalPop.wait(held, [this]() { return queue.size() < maxSize || destructed || !blocking || overflowSlots > 0; });
-                       return true;
-                   },
-                   cancelled)) {
-                if(cancelled) callback(LockingQueueState::CANCELLED, queue.size());
-                return false;
+            if(!blocking) {
+                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
+                    queue.pop();
+                }
+            } else {
+                if(queue.size() >= maxSize) {
+                    callback(LockingQueueState::BLOCKED, queue.size());
+                }
+                signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
+                if(destructed) return false;
             }
 
             queue.push(data);
@@ -188,26 +165,22 @@ class LockingQueue {
     bool push(T&& data, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
         {
             std::unique_lock<std::mutex> lock(guard);
-            if(destructed) return false;
             if(maxSize == 0) {
                 while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
             }
-            if(blocking && queue.size() >= maxSize) {
-                callback(LockingQueueState::BLOCKED, queue.size());
-            }
-            bool cancelled = false;
-            if(!preparePush(
-                   lock,
-                   [this](std::unique_lock<std::mutex>& held) {
-                       signalPop.wait(held, [this]() { return queue.size() < maxSize || destructed || !blocking || overflowSlots > 0; });
-                       return true;
-                   },
-                   cancelled)) {
-                if(cancelled) callback(LockingQueueState::CANCELLED, queue.size());
-                return false;
+            if(!blocking) {
+                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
+                    queue.pop();
+                }
+            } else {
+                if(queue.size() >= maxSize) {
+                    callback(LockingQueueState::BLOCKED, queue.size());
+                }
+                signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
+                if(destructed) return false;
             }
 
             queue.push(std::move(data));
@@ -223,26 +196,26 @@ class LockingQueue {
         T const& data, std::chrono::duration<Rep, Period> timeout, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
         {
             std::unique_lock<std::mutex> lock(guard);
-            if(destructed) return false;
             if(maxSize == 0) {
                 while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
             }
-            if(blocking && queue.size() >= maxSize) {
-                callback(LockingQueueState::BLOCKED, queue.size());
-            }
-            bool cancelled = false;
-            const auto deadline = std::chrono::steady_clock::now() + timeout;
-            if(!preparePush(
-                   lock,
-                   [this, deadline](std::unique_lock<std::mutex>& held) {
-                       return signalPop.wait_until(held, deadline, [this]() { return queue.size() < maxSize || destructed || !blocking || overflowSlots > 0; });
-                   },
-                   cancelled)) {
-                if(cancelled) callback(LockingQueueState::CANCELLED, queue.size());
-                return false;
+            if(!blocking) {
+                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
+                    queue.pop();
+                }
+            } else {
+                if(queue.size() >= maxSize) {
+                    callback(LockingQueueState::BLOCKED, queue.size());
+                }
+                bool pred = signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
+                if(!pred) {
+                    callback(LockingQueueState::CANCELLED, queue.size());
+                }
+                if(!pred) return false;
+                if(destructed) return false;
             }
 
             queue.push(data);
@@ -258,26 +231,26 @@ class LockingQueue {
         T&& data, std::chrono::duration<Rep, Period> timeout, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
         {
             std::unique_lock<std::mutex> lock(guard);
-            if(destructed) return false;
             if(maxSize == 0) {
                 while(!queue.empty()) {  // maxSize can change after elements were queued
                     queue.pop();
                 }
                 return true;
             }
-            if(blocking && queue.size() >= maxSize) {
-                callback(LockingQueueState::BLOCKED, queue.size());
-            }
-            bool cancelled = false;
-            const auto deadline = std::chrono::steady_clock::now() + timeout;
-            if(!preparePush(
-                   lock,
-                   [this, deadline](std::unique_lock<std::mutex>& held) {
-                       return signalPop.wait_until(held, deadline, [this]() { return queue.size() < maxSize || destructed || !blocking || overflowSlots > 0; });
-                   },
-                   cancelled)) {
-                if(cancelled) callback(LockingQueueState::CANCELLED, queue.size());
-                return false;
+            if(!blocking) {
+                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
+                    queue.pop();
+                }
+            } else {
+                if(queue.size() >= maxSize) {
+                    callback(LockingQueueState::BLOCKED, queue.size());
+                }
+                bool pred = signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
+                if(!pred) {
+                    callback(LockingQueueState::CANCELLED, queue.size());
+                }
+                if(!pred) return false;
+                if(destructed) return false;
             }
 
             queue.push(std::move(data));
@@ -323,6 +296,7 @@ class LockingQueue {
 
             signalPush.wait(lock, [this]() { return (!queue.empty() || destructed); });
             if(queue.empty()) return false;
+            if(destructed) return false;
 
             value = std::move(queue.front());
             queue.pop();
@@ -336,8 +310,9 @@ class LockingQueue {
         {
             std::unique_lock<std::mutex> lock(guard);
 
-            signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
-            if(queue.empty()) return false;
+            bool pred = signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
+            if(!pred) return false;
+            if(destructed) return false;
 
             value = std::move(queue.front());
             queue.pop();
@@ -347,30 +322,6 @@ class LockingQueue {
     }
 
    private:
-    template <typename WaitFn>
-    bool preparePush(std::unique_lock<std::mutex>& lock, WaitFn waitFn, bool& cancelled) {
-        cancelled = false;
-        while(true) {
-            if(destructed) return false;
-            if(!blocking) {
-                while(queue.size() >= maxSize) {
-                    queue.pop();
-                }
-                return true;
-            }
-            if(queue.size() < maxSize) return true;
-            if(overflowSlots > 0) {
-                --overflowSlots;
-                return true;
-            }
-            if(!waitFn(lock)) {
-                if(destructed || !blocking || queue.size() < maxSize || overflowSlots > 0) continue;
-                cancelled = true;
-                return false;
-            }
-        }
-    }
-
     unsigned maxSize = std::numeric_limits<unsigned>::max();
     bool blocking = true;
     std::queue<T> queue;
@@ -378,7 +329,6 @@ class LockingQueue {
     bool destructed{false};
     std::condition_variable signalPop;
     std::condition_variable signalPush;
-    unsigned overflowSlots{0};
 };
 
 }  // namespace dai

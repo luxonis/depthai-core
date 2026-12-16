@@ -434,18 +434,6 @@ void RecordVideo::run() {
     } catch(const MessageQueue::QueueException&) {
         session.onPipelineStop();
     }
-    PipelineImpl::clearOutputOverflow(status);
-}
-
-void RecordVideo::onStart() {
-    statusOverflowAtStop = false;  // A restart waits for the reader again
-}
-
-void RecordVideo::onStop() {
-    if(!resolved.onHost) return;
-    // A status send blocked on a full queue must finish, or the thread never leaves run().
-    statusOverflowAtStop = true;
-    PipelineImpl::allowOutputOverflow(status);
 }
 
 void RecordVideo::publishStatus(const std::shared_ptr<RecordStatus>& message) {
@@ -455,8 +443,6 @@ void RecordVideo::publishStatus(const std::shared_ptr<RecordStatus>& message) {
     }
     try {
         auto block = outputBlockEvent();
-        // While running a full blocking queue holds the thread. After stop, a status goes over the max size instead.
-        if(statusOverflowAtStop) PipelineImpl::allowOutputOverflow(status);
         status.send(message);
     } catch(const std::exception&) {
     }

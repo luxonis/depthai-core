@@ -18,6 +18,7 @@
 #include "depthai/utility/span.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/EncodedVideoRecorder.hpp"
+#include "utility/MessageQueueAccess.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/RecordingStoreInternal.hpp"
 
@@ -816,11 +817,8 @@ void Session::onPipelineStop() {
     if(phase == Phase::RECORDING) {
         flushPending();
         if(phase == Phase::RECORDING) {
-            try {
-                while(auto message = input.tryGet<Buffer>()) {
-                    noteFrame(message, std::chrono::steady_clock::now());
-                }
-            } catch(const MessageQueue::QueueException&) {
+            while(auto message = std::dynamic_pointer_cast<Buffer>(MessageQueueAccess::popQueued(input))) {  // The input is closed: its getters throw
+                noteFrame(message, std::chrono::steady_clock::now());
             }
             flushPending();
             if(phase == Phase::RECORDING) closeSegment();

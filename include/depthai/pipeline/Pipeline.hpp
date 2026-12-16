@@ -70,11 +70,6 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     PipelineImpl& operator=(PipelineImpl&&) = delete;
     ~PipelineImpl();
 
-    /// Lets the next send to each blocking queue linked to the output go past its max size once.
-    static void allowOutputOverflow(Node::Output& output);
-    /// Removes what allowOutputOverflow allowed and did not use.
-    static void clearOutputOverflow(Node::Output& output);
-
    protected:
     RecordConfig recordConfig;
     /// Set when enableHolisticReplay is given an onEnd. Empty leaves the choice to record_config.json, then loop.
@@ -88,7 +83,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool holisticRecordPacked = false;
     /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Host RecordVideo threads publish their final status before the output queues close.
+    /// Joins the host RecordVideo threads: their files are closed and getStatus() holds the final status.
     void waitForHostRecordNodes();
     /// Messages already given to a host InputQueue reach the linked input before that node stops.
     void flushInputQueues();

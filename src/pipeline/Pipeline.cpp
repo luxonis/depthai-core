@@ -39,6 +39,7 @@
 #include "utility/ErrorMacros.hpp"
 #include "utility/HolisticRecordReplay.hpp"
 #include "utility/Logging.hpp"
+#include "utility/MessageQueueAccess.hpp"
 #include "utility/PipelineImplHelper.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
@@ -74,6 +75,8 @@ struct hash<::dai::NodeConnectionSchema> {
 namespace dai {
 
 namespace {
+
+constexpr auto INPUT_QUEUE_FLUSH_TIMEOUT = std::chrono::seconds(1);
 
 std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     if(node->runOnHost()) {  // A host-run device node has no device presence: its device is not started, monitored or counted for it
@@ -2052,18 +2055,6 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
-void PipelineImpl::allowOutputOverflow(Node::Output& output) {
-    for(auto* queue : output.connectedInputs) {
-        if(queue != nullptr && queue->getBlocking()) queue->allowOneOverflow();
-    }
-}
-
-void PipelineImpl::clearOutputOverflow(Node::Output& output) {
-    for(auto* queue : output.connectedInputs) {
-        if(queue != nullptr) queue->clearOverflow();
-    }
-}
-
 void PipelineImpl::waitForHostRecordNodes() {
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
     for(const auto& node : getAllNodes()) {
@@ -2071,7 +2062,6 @@ void PipelineImpl::waitForHostRecordNodes() {
         const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
         if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
         record->wait();
-        clearOutputOverflow(record->status);  // A slot that no status used must not let a later run go over the max size
     }
 #endif
 }
@@ -2091,32 +2081,37 @@ void PipelineImpl::flushInputQueues() {
         if(auto feeder = std::dynamic_pointer_cast<InputQueue::InputQueueNode>(node)) feeders.push_back(std::move(feeder));
     }
     for(const auto& feeder : feeders) feeder->stop();  // Closes its own queue: a send() from now on throws
+    const auto deadline = std::chrono::steady_clock::now() + INPUT_QUEUE_FLUSH_TIMEOUT;
+    size_t dropped = 0;
     for(const auto& feeder : feeders) {
         if(feeder.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
-        // The thread sends at most the message that it already took. If a full blocking input holds that send, it may go
-        // past the max size once. Another sender to the same input can take that slot, so give it again until the thread ends.
-        auto regrant = std::chrono::steady_clock::now();
-        allowOutputOverflow(feeder->output);
-        while(!feeder->finished) {
+        while(!feeder->finished && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            if(std::chrono::steady_clock::now() - regrant >= std::chrono::milliseconds(100)) {
-                regrant = std::chrono::steady_clock::now();
-                allowOutputOverflow(feeder->output);
+        }
+        if(!feeder->finished) {
+            dropped += 1 + feeder->input.getSize();
+            continue;
+        }
+        feeder->wait();  // Its in-flight message went first, so the rest keeps the order
+        while(auto message = MessageQueueAccess::popQueued(feeder->input)) {
+            bool delivered = true;
+            for(auto* target : feeder->output.connectedInputs) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+                try {
+                    delivered &= target->send(message, std::max(left, std::chrono::milliseconds(0)));
+                } catch(const MessageQueue::QueueException&) {
+                    delivered = false;  // Its node closed it
+                }
+            }
+            if(!delivered) {
+                dropped += 1 + feeder->input.getSize();
+                break;
             }
         }
-        feeder->wait();
-        // The rest of what the user sent, in order. The linked node has not stopped yet, so it still gets these messages.
-        // The own queue is closed: take the messages from it directly.
-        std::shared_ptr<ADatatype> message;
-        try {
-            while(feeder->input.queue.tryPop(message)) {
-                allowOutputOverflow(feeder->output);
-                feeder->output.trySend(message);
-            }
-        } catch(const MessageQueue::QueueException&) {
-            // A linked input was closed by its node: nothing more can be delivered
-        }
-        clearOutputOverflow(feeder->output);
+    }
+    if(dropped > 0) {
+        Logging::getInstance().logger.warn("Pipeline stop dropped {} message(s) sent through an input queue: the linked node did not take them in time",
+                                           dropped);
     }
 }
 
@@ -2428,13 +2423,11 @@ void PipelineImpl::stop() {
         }
     }
 
-    // Host record threads publish the final status before the output queues close. A stopped
-    // RecordVideo never blocks on a full status queue, so this join ends.
-    waitForHostRecordNodes();
-
     for(auto& queue : outputQueues) {
         queue->close();
     }
+
+    waitForHostRecordNodes();  // After the close: it wakes a record thread blocked on a full status queue
 
     waitForReplayNodes();
 
