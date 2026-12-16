@@ -33,6 +33,7 @@ TEST_CASE("EncodedFrame::getFrameType returns Unknown on malformed bitstreams") 
         {Profile::HEVC,
          {
              {0, 0, 0, 1, 0x26},                                                        // truncated NAL header
+             {0, 0, 0, 1, 0x42, 0x01},                                                  // SPS cut off after its NAL header
              {0, 0, 1, 0x02, 0x01, 0x60},                                               // non-first slice segment without an SPS
              {0, 0, 1, 0x42, 0x01, 0x00, 0xF7, 0x70, 0xF4, 0, 0, 1, 0x02, 0x01, 0x60},  // SPS with a 2^32 coding block, then a slice
          }},
@@ -56,4 +57,11 @@ TEST_CASE("EncodedFrame::getFrameType parses a minimal I slice") {
     CHECK(frameTypeOf(Profile::HEVC, {0, 0, 0, 1, 0x26, 0x01, 0xAC, 0x80}) == FrameType::I);
     // SPS for a 16x16 picture with 64x64 coding tree blocks (one CTB), then a non-first TRAIL_R slice segment, slice_type ue=2 ('011')
     CHECK(frameTypeOf(Profile::HEVC, {0, 0, 0, 1, 0x42, 0x01, 0x01, 0xC2, 0x21, 0x17, 0x79, 0x20, 0, 0, 0, 1, 0x02, 0x01, 0x5C}) == FrameType::I);
+}
+
+TEST_CASE("EncodedFrame::getFrameType parses a minimal P slice") {
+    // non-IDR NAL (type 1), first_mb_in_slice ue=0 ('1'), slice_type ue=5 ('00110')
+    CHECK(frameTypeOf(Profile::AVC, {0, 0, 0, 1, 0x41, 0x9A}) == FrameType::P);
+    // TRAIL_R NAL (type 1), first_slice=1, pps_id ue=0 ('1'), slice_type ue=1 ('010')
+    CHECK(frameTypeOf(Profile::HEVC, {0, 0, 0, 1, 0x02, 0x01, 0xD0}) == FrameType::P);
 }
