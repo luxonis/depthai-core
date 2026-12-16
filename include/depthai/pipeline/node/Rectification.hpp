@@ -10,17 +10,44 @@
 namespace dai {
 namespace node {
 
+/**
+ * @brief Rectification node. Rectifies a pair of images.
+ *
+ * The node pairs its two inputs by timestamp before it rectifies them. It creates and links these subnodes:
+ *   input1 -> Sync -> rectification
+ *   input2 ->
+ * The rectification reads each pair as one MessageGroup ('input1', 'input2') from the Sync subnode.
+ * A frame without a partner within the sync threshold of the Sync subnode (10 ms by default) is dropped.
+ */
 class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, RectificationProperties>, public HostRunnable {
    public:
     constexpr static const char* NAME = "Rectification";
     using DeviceNodeCRTP::DeviceNodeCRTP;
     using Backend = RectificationProperties::Backend;
 
+    void buildInternal() override;
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
-     * Input images to be rectified
+     * Pairs the two input images by timestamp. Without it, one frame lost on one side would pair every later frame with the wrong partner.
      */
-    Input input1{*this, {"input1", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
-    Input input2{*this, {"input2", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
+    Subnode<Sync> sync{*this, "sync"};
+
+    /**
+     * Input images to be rectified. These are the inputs of the Sync subnode.
+     */
+    Input& input1{sync->inputs["input1"]};
+    Input& input2{sync->inputs["input2"]};
+
+    /**
+     * Internal input for the synced pair: a MessageGroup with the ImgFrames 'input1' and 'input2'.
+     * Linked by the node itself; the device knows it as 'inputSync'.
+     */
+    Input inputSyncInternal{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
+#else
+    // On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host
+    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
+#endif
 
     /**
      * Passthrough for input messages (so the node can be placed between other nodes)
@@ -35,7 +62,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Output output2{*this, {"output2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Specify whether to run on host or device
+     * Specify whether to run on host or device. The Sync subnode runs where the node runs.
      * By default, the node will run on device.
      */
     void setRunOnHost(bool runOnHost);
