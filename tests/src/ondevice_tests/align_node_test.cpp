@@ -599,8 +599,8 @@ shared_ptr<dai::ImgFrame> withPaddedPlanes(const dai::ImgFrame& tightNv12) {
 
 // The RVC4 firmware re-lays GRAY8 and NV12 frames to 128-byte strides when it receives them, but it keeps RAW8 frames as
 // they are. So only a RAW8 frame reaches Align with this stride, its plane offset and its padding bytes.
-shared_ptr<dai::ImgFrame> withPaddedRaw8Rows(const dai::ImgFrame& tightGray) {
-    constexpr size_t kStride = kSourceWidth + 32;
+shared_ptr<dai::ImgFrame> withPaddedRaw8Rows(const dai::ImgFrame& tightGray, size_t rowPadding = 32) {
+    const size_t kStride = kSourceWidth + rowPadding;
     constexpr size_t kPlaneOffset = 64;
     constexpr uint8_t kPadding = 7;
     vector<uint8_t> padded(kPlaneOffset + kStride * kSourceHeight, kPadding);
@@ -1106,6 +1106,48 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
         REQUIRE(raw8Padded->getType() == dai::ImgFrame::Type::RAW8);
         const auto raw8 = raw8Padded->getData();
         REQUIRE(std::equal(gray.begin(), gray.end(), raw8.begin(), raw8.end()));
+    }
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("Test Align images follow the depth of their MessageGroup with more strides than it keeps offset tables for") {
+    const auto inputTransform = makeTransformWithTranslation(75.0F);
+    const auto alignToTransform = makeTransformWithTranslation(0.0F);
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::Align>();
+    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
+    auto inputQueue = align->input.createInputQueue();
+    auto alignToQueue = align->inputAlignTo.createInputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    // The RVC4 firmware keeps the offset tables of four strides. The second group needs again the strides that the first one pushed out.
+    const vector<size_t> rowPaddings = {16, 32, 48, 64, 80, 96};
+    for(const size_t stripeWidth : {40, 24}) {
+        CAPTURE(stripeWidth);
+        auto group = createDepthColorGroup(inputTransform, stripeWidth);
+        for(const size_t rowPadding : rowPaddings) {
+            group->add("raw8_padded_" + to_string(rowPadding), withPaddedRaw8Rows(*group->get<dai::ImgFrame>("gray"), rowPadding));
+        }
+        inputQueue->send(group);
+        alignToQueue->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
+        auto aligned = getRequiredMessage<dai::MessageGroup>(alignedQueue);
+
+        const auto depth = aligned->get<dai::ImgFrame>("depth")->getData();
+        const auto gray = aligned->get<dai::ImgFrame>("gray")->getData();
+        const auto* depthPixels = reinterpret_cast<const uint16_t*>(depth.data());
+        size_t mismatches = 0;
+        for(size_t i = 0; i < kPixels; ++i) mismatches += gray[i] != depthPixels[i] / kColorScale;
+        REQUIRE(mismatches == 0);
+        REQUIRE(std::count(gray.begin(), gray.end(), 0) < static_cast<std::ptrdiff_t>(kPixels));
+        for(const size_t rowPadding : rowPaddings) {
+            CAPTURE(rowPadding);
+            const auto raw8 = aligned->get<dai::ImgFrame>("raw8_padded_" + to_string(rowPadding))->getData();
+            REQUIRE(std::equal(gray.begin(), gray.end(), raw8.begin(), raw8.end()));
+        }
     }
 
     pipeline.stop();
