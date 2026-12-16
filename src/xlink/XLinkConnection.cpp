@@ -15,6 +15,7 @@
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
 #include "utility/spdlog-fmt.hpp"
+#include "xlink/XLinkTimeouts.hpp"
 extern "C" {
 #include <XLink/XLinkLog.h>
 }
@@ -137,12 +138,11 @@ static XLinkPlatform_t getDefaultPlatform() {
     return defaultPlatform;
 }
 
-constexpr std::chrono::milliseconds XLinkConnection::WAIT_FOR_BOOTUP_TIMEOUT;
 constexpr std::chrono::milliseconds XLinkConnection::WAIT_FOR_CONNECT_TIMEOUT;
 constexpr std::chrono::milliseconds XLinkConnection::POLLING_DELAY_TIME;
 
-std::chrono::milliseconds XLinkConnection::getBootupTimeout() {
-    std::chrono::milliseconds timeout = WAIT_FOR_BOOTUP_TIMEOUT;
+std::chrono::milliseconds xlink::getBootupTimeout() {
+    std::chrono::milliseconds timeout = DEFAULT_BOOTUP_TIMEOUT;
     const auto valstr = utility::getEnvAs<std::string>("DEPTHAI_BOOTUP_TIMEOUT", "");
     if(!valstr.empty()) {
         try {
@@ -370,7 +370,7 @@ DeviceInfo XLinkConnection::bootBootloader(const DeviceInfo& deviceInfo) {
     deviceDesc_t foundDeviceDesc = {};
 
     XLinkError_t rc;
-    const auto bootupTimeout = getBootupTimeout();
+    const auto bootupTimeout = xlink::getBootupTimeout();
 
     auto tstart = steady_clock::now();
     do {
@@ -488,7 +488,7 @@ void XLinkConnection::initDevice(const DeviceInfo& deviceToInit, XLinkDeviceStat
     DeviceInfo lastDeviceInfo = deviceToInit;
 
     std::chrono::milliseconds connectTimeout = WAIT_FOR_CONNECT_TIMEOUT;
-    const std::chrono::milliseconds bootupTimeout = getBootupTimeout();
+    const std::chrono::milliseconds bootupTimeout = xlink::getBootupTimeout();
 
     const std::vector<std::pair<std::string, std::chrono::milliseconds*>> evars = {
         {"DEPTHAI_CONNECT_TIMEOUT", &connectTimeout},

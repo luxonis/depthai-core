@@ -63,6 +63,7 @@
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
 #include "utility/spdlog-fmt.hpp"
+#include "xlink/XLinkTimeouts.hpp"
 
 namespace {
 
@@ -1035,7 +1036,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
         const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
-        const auto bootupTimeout = XLinkConnection::getBootupTimeout();
+        const auto bootupTimeout = xlink::getBootupTimeout();
 
         deviceDesc_t foundDesc = {};
         XLinkError_t ret = X_LINK_DEVICE_NOT_FOUND;

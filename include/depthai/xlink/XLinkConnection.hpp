@@ -100,13 +100,6 @@ class XLinkConnection {
     static XLinkError_t findFirstSuitableDevice(const DeviceInfo& deviceInfo, deviceDesc_t& foundDesc);
 
     /**
-     * Time a device gets to boot: DEPTHAI_BOOTUP_TIMEOUT in milliseconds, 15 s when not set. Used after the firmware
-     * is sent, and on top of the search time when a device that was held by a host stops answering (it is rebooting).
-     * @returns The boot timeout
-     */
-    static std::chrono::milliseconds getBootupTimeout();
-
-    /**
      * Tries booting the given device into bootloader state
      *
      * @param devInfo Information of device which it should boot into bootloader state
@@ -184,7 +177,6 @@ class XLinkConnection {
     mutable std::mutex closedMtx;
     bool closed{false};
 
-    constexpr static std::chrono::milliseconds WAIT_FOR_BOOTUP_TIMEOUT{15000};
     constexpr static std::chrono::milliseconds WAIT_FOR_CONNECT_TIMEOUT{5000};
     constexpr static std::chrono::milliseconds POLLING_DELAY_TIME{10};
 };
