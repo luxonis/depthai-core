@@ -93,8 +93,7 @@ struct Chain {
     const char* parser;
     const char* decoder;
     bool fullRange;
-    bool mmapOutput = false;
-    const char* linearizer = nullptr;
+    bool hardware = false;  // Codec2 decoder: gives NV12 itself, no videoconvert
 };
 
 std::string lowerCopy(std::string text) {
@@ -109,6 +108,12 @@ std::string fileNameOf(const std::filesystem::path& path) {
 void ensureGst() {
     static std::once_flag once;
     std::call_once(once, [] { gst_init(nullptr, nullptr); });
+}
+
+void linkPadToSink(GstElement*, GstPad* pad, gpointer user) {
+    GstPad* sink = gst_element_get_static_pad(static_cast<GstElement*>(user), "sink");
+    if(sink != nullptr && !gst_pad_is_linked(sink)) gst_pad_link(pad, sink);
+    if(sink != nullptr) gst_object_unref(sink);
 }
 
 bool capsAreLinearNv12(GstCaps* caps) {
@@ -133,12 +138,6 @@ bool capsAreLinearNv12(GstCaps* caps) {
     return true;
 }
 
-bool setIntIfPresent(GstElement* element, const char* name, int value) {
-    if(element == nullptr || g_object_class_find_property(G_OBJECT_GET_CLASS(element), name) == nullptr) return false;
-    g_object_set(element, name, value, nullptr);
-    return true;
-}
-
 class GstPlayer {
    public:
     ~GstPlayer() {
@@ -149,66 +148,10 @@ class GstPlayer {
         close();
         ensureGst();
         fullRange = chain.fullRange;
-        pipeline = gst_pipeline_new("depthai-replay");
-        if(pipeline == nullptr) return false;
-        GstElement* source = gst_element_factory_make("filesrc", "source");
-        GstElement* demux = chain.demux == nullptr ? nullptr : gst_element_factory_make(chain.demux, "demux");
-        GstElement* parser = chain.parser == nullptr ? nullptr : gst_element_factory_make(chain.parser, "parser");
-        GstElement* decoder = gst_element_factory_make(chain.decoder, "decoder");
-        GstElement* linearizer = chain.linearizer == nullptr ? nullptr : gst_element_factory_make(chain.linearizer, "linearizer");
-        GstElement* convert = chain.mmapOutput ? nullptr : gst_element_factory_make("videoconvert", "convert");
-        GstElement* filter = gst_element_factory_make("capsfilter", "filter");
-        appsink = gst_element_factory_make("appsink", "sink");
-        for(auto* element : {source, demux, parser, decoder, linearizer, convert, filter, appsink}) {
-            if(element != nullptr) gst_bin_add(GST_BIN(pipeline), element);
-        }
-        if(source == nullptr || decoder == nullptr || filter == nullptr || appsink == nullptr || (chain.demux != nullptr && demux == nullptr)
-           || (chain.parser != nullptr && parser == nullptr) || (chain.linearizer != nullptr && linearizer == nullptr)
-           || (!chain.mmapOutput && convert == nullptr)) {
-            close();
-            return false;
-        }
-        if(chain.mmapOutput && !setIntIfPresent(decoder, "output-io-mode", 2)) {
-            close();
-            return false;
-        }
-        if(chain.mmapOutput) setIntIfPresent(decoder, "capture-io-mode", 2);
-        g_object_set(source, "location", path.string().c_str(), nullptr);
-        GstCaps* caps = gst_caps_from_string("video/x-raw,format=NV12");
-        if(caps != nullptr && gst_caps_get_size(caps) > 0) {
-            gst_caps_set_features(caps, 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_SYSTEM_MEMORY, nullptr));
-        }
-        g_object_set(filter, "caps", caps, nullptr);
-        if(caps != nullptr) gst_caps_unref(caps);
-        g_object_set(appsink, "emit-signals", FALSE, "sync", FALSE, "max-buffers", 1, "drop", FALSE, nullptr);
-        GstElement* decodeHead = parser != nullptr ? parser : decoder;
-        if(demux != nullptr) {
-            if(!gst_element_link(source, demux)) {
-                close();
-                return false;
-            }
-            g_signal_connect(demux, "pad-added", G_CALLBACK(onPadAdded), decodeHead);
-        } else if(!gst_element_link(source, decodeHead)) {
-            close();
-            return false;
-        }
-        if(parser != nullptr && !gst_element_link(parser, decoder)) {
-            close();
-            return false;
-        }
-        GstElement* previous = decoder;
-        for(GstElement* next : {linearizer, convert, filter, appsink}) {
-            if(next == nullptr) continue;
-            if(!gst_element_link(previous, next)) {
-                close();
-                return false;
-            }
-            previous = next;
-        }
-        if(gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-            close();
-            return false;
-        }
+        location = path;
+        current = chain;
+        std::lock_guard<std::mutex> lock(mutex);
+        if(!startLocked()) return false;
         GstBus* bus = gst_element_get_bus(pipeline);
         GstMessage* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_ASYNC_DONE));
         const bool timedOut = message == nullptr;
@@ -234,16 +177,8 @@ class GstPlayer {
         gst_object_unref(bus);
         const bool linear = !failed && sample != nullptr && readGeometry(sample);
         if(sample != nullptr) gst_sample_unref(sample);
-        if(!linear) {
-            close();
-            return false;
-        }
-        gst_element_set_state(pipeline, GST_STATE_NULL);
-        if(gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-            close();
-            return false;
-        }
-        return true;
+        stopLocked();
+        return linear && startLocked();
     }
 
     GstSample* pull(bool& eos) {
@@ -265,18 +200,13 @@ class GstPlayer {
     void restart() {
         std::lock_guard<std::mutex> lock(mutex);
         if(pipeline == nullptr) return;
-        gst_element_set_state(pipeline, GST_STATE_NULL);
-        gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        stopLocked();
+        if(!startLocked()) throw std::runtime_error("ReplayVideo decoder restart failed: " + location.string());
     }
 
     void close() {
         std::lock_guard<std::mutex> lock(mutex);
-        if(pipeline != nullptr) {
-            gst_element_set_state(pipeline, GST_STATE_NULL);
-            gst_object_unref(pipeline);
-        }
-        pipeline = nullptr;
-        appsink = nullptr;
+        stopLocked();
     }
 
     int width = 0;
@@ -332,13 +262,74 @@ class GstPlayer {
     }
 
    private:
-    static void onPadAdded(GstElement*, GstPad* pad, gpointer user) {
-        auto* target = static_cast<GstElement*>(user);
-        GstPad* sink = gst_element_get_static_pad(target, "sink");
-        if(sink != nullptr && !gst_pad_is_linked(sink)) gst_pad_link(pad, sink);
-        if(sink != nullptr) gst_object_unref(sink);
+    bool startLocked() {  // New elements on every start: after NULL -> PLAYING qtic2vdec writes another buffer layout but keeps the NV12 caps and video meta
+        pipeline = gst_pipeline_new("depthai-replay");
+        if(pipeline == nullptr) return false;
+        GstElement* source = gst_element_factory_make("filesrc", "source");
+        GstElement* demux = current.demux == nullptr ? nullptr : gst_element_factory_make(current.demux, "demux");
+        GstElement* parser = current.parser == nullptr ? nullptr : gst_element_factory_make(current.parser, "parser");
+        GstElement* decoder = gst_element_factory_make(current.decoder, "decoder");
+        GstElement* convert = current.hardware ? nullptr : gst_element_factory_make("videoconvert", "convert");
+        GstElement* filter = gst_element_factory_make("capsfilter", "filter");
+        appsink = gst_element_factory_make("appsink", "sink");
+        for(auto* element : {source, demux, parser, decoder, convert, filter, appsink}) {
+            if(element != nullptr) gst_bin_add(GST_BIN(pipeline), element);
+        }
+        if(source == nullptr || decoder == nullptr || filter == nullptr || appsink == nullptr || (current.demux != nullptr && demux == nullptr)
+           || (current.parser != nullptr && parser == nullptr) || (!current.hardware && convert == nullptr)) {
+            stopLocked();
+            return false;
+        }
+        g_object_set(source, "location", location.string().c_str(), nullptr);
+        GstCaps* caps = gst_caps_from_string("video/x-raw,format=NV12");
+        if(caps != nullptr && gst_caps_get_size(caps) > 0) {
+            gst_caps_set_features(caps, 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_SYSTEM_MEMORY, nullptr));
+        }
+        g_object_set(filter, "caps", caps, nullptr);
+        if(caps != nullptr) gst_caps_unref(caps);
+        g_object_set(appsink, "emit-signals", FALSE, "sync", FALSE, "max-buffers", 1, "drop", FALSE, nullptr);
+        GstElement* decodeHead = parser != nullptr ? parser : decoder;
+        if(demux != nullptr) {
+            if(!gst_element_link(source, demux)) {
+                stopLocked();
+                return false;
+            }
+            g_signal_connect(demux, "pad-added", G_CALLBACK(linkPadToSink), decodeHead);
+        } else if(!gst_element_link(source, decodeHead)) {
+            stopLocked();
+            return false;
+        }
+        if(parser != nullptr && !gst_element_link(parser, decoder)) {
+            stopLocked();
+            return false;
+        }
+        GstElement* previous = decoder;
+        for(GstElement* next : {convert, filter, appsink}) {
+            if(next == nullptr) continue;
+            if(!gst_element_link(previous, next)) {
+                stopLocked();
+                return false;
+            }
+            previous = next;
+        }
+        if(gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+            stopLocked();
+            return false;
+        }
+        return true;
     }
 
+    void stopLocked() {
+        if(pipeline != nullptr) {
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+        }
+        pipeline = nullptr;
+        appsink = nullptr;
+    }
+
+    std::filesystem::path location;
+    Chain current{};
     GstElement* pipeline = nullptr;
     GstElement* appsink = nullptr;
     std::mutex mutex;
@@ -829,23 +820,85 @@ ReplayMetadataOnly::~ReplayMetadataOnly() {}
 
 namespace {
 
-std::unique_ptr<GstPlayer> openFirst(const std::filesystem::path& path, const std::vector<Chain>& chains) {
+constexpr int kMinHardwareFrames = 16;  // qtic2vdec does not finish a stream of 12 frames or fewer, and its NULL state change then blocks
+
+int containerFrameCount(const std::filesystem::path& path) {
+    ensureGst();
+    GstElement* pipeline = gst_pipeline_new("depthai-replay-count");
+    if(pipeline == nullptr) return 0;
+    GstElement* source = gst_element_factory_make("filesrc", nullptr);
+    GstElement* demux = gst_element_factory_make("qtdemux", nullptr);
+    GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+    for(auto* element : {source, demux, sink}) {
+        if(element != nullptr) gst_bin_add(GST_BIN(pipeline), element);
+    }
+    int frames = 0;
+    if(source != nullptr && demux != nullptr && sink != nullptr && gst_element_link(source, demux)) {
+        g_object_set(source, "location", path.string().c_str(), nullptr);
+        g_signal_connect(demux, "pad-added", G_CALLBACK(linkPadToSink), sink);
+        gst_element_set_state(pipeline, GST_STATE_PAUSED);
+        GstBus* bus = gst_element_get_bus(pipeline);
+        GstMessage* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_ASYNC_DONE));
+        if(message != nullptr && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_DONE) {
+            GstPad* pad = gst_element_get_static_pad(sink, "sink");
+            GstCaps* caps = pad != nullptr ? gst_pad_get_current_caps(pad) : nullptr;
+            int numerator = 0;
+            int denominator = 0;
+            if(caps != nullptr && gst_caps_get_size(caps) > 0) {
+                gst_structure_get_fraction(gst_caps_get_structure(caps, 0), "framerate", &numerator, &denominator);
+            }
+            gint64 duration = 0;
+            if(numerator > 0 && denominator > 0 && gst_element_query_duration(pipeline, GST_FORMAT_TIME, &duration) && duration > 0) {
+                frames = static_cast<int>(std::llround(static_cast<double>(duration) / static_cast<double>(GST_SECOND) * numerator / denominator));
+            }
+            if(caps != nullptr) gst_caps_unref(caps);
+            if(pad != nullptr) gst_object_unref(pad);
+        }
+        if(message != nullptr) gst_message_unref(message);
+        gst_object_unref(bus);
+    }
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+    return frames;
+}
+
+std::unique_ptr<GstPlayer> openFirst(const std::filesystem::path& path,
+                                     const std::vector<Chain>& chains,
+                                     const std::shared_ptr<spdlog::async_logger>& logger = nullptr) {
+    const bool hasHardware = std::any_of(chains.begin(), chains.end(), [](const Chain& chain) { return chain.hardware; });
+    const int frames = hasHardware ? containerFrameCount(path) : 0;
+    const bool skipHardware = hasHardware && frames < kMinHardwareFrames;
+    if(logger && skipHardware) {
+        logger->info(
+            "ReplayVideo does not use the hardware decoder for {}: {} frames, it needs {} or more", path.filename().string(), frames, kMinHardwareFrames);
+    }
+    std::vector<std::string> failedHardwareParsers;
     for(const auto& chain : chains) {
+        if(chain.hardware && skipHardware) continue;
         auto player = std::make_unique<GstPlayer>();
-        if(player->open(path, chain)) return player;
+        if(player->open(path, chain)) {
+            const bool hardwareFailed = !chain.hardware && chain.parser != nullptr
+                                        && std::find(failedHardwareParsers.begin(), failedHardwareParsers.end(), chain.parser) != failedHardwareParsers.end();
+            if(logger && hardwareFailed) {
+                logger->warn("ReplayVideo decodes {} with {} on the CPU: the hardware decoder did not open it", path.filename().string(), chain.decoder);
+            } else if(logger) {
+                logger->info("ReplayVideo decodes {} with {} ({})", path.filename().string(), chain.decoder, chain.hardware ? "hardware" : "CPU");
+            }
+            return player;
+        }
+        if(logger) logger->debug("ReplayVideo decoder chain {} {} did not open {}", chain.parser ? chain.parser : "-", chain.decoder, path.filename().string());
+        if(chain.hardware && chain.parser != nullptr) failedHardwareParsers.emplace_back(chain.parser);
     }
     throw std::runtime_error("ReplayVideo missing decoder support for " + path.string());
 }
 
 std::vector<Chain> chainsFor(const std::string& name) {
     if(name.size() >= 4 && (name.rfind(".mp4") != std::string::npos || name.rfind(".mov") != std::string::npos)) {
-        return {{"qtdemux", "h264parse", "avdec_h264", false},
+        return {{"qtdemux", "h264parse", "qtic2vdec", false, true},
+                {"qtdemux", "h265parse", "qtic2vdec", false, true},
+                {"qtdemux", "h264parse", "avdec_h264", false},
                 {"qtdemux", "h265parse", "avdec_h265", false},
-                {"qtdemux", "h264parse", "v4l2h264dec", false, true, nullptr},
-                {"qtdemux", "h265parse", "v4l2h265dec", false, true, nullptr},
-                {"qtdemux", "h264parse", "qtic2vdec", false, false, "qtivtransform"},
-                {"qtdemux", "h265parse", "qtic2vdec", false, false, "qtivtransform"},
-                {"qtdemux", nullptr, "avdec_mjpeg", true}};
+                {"qtdemux", nullptr, "avdec_mjpeg", true}};  // v4l2h26xdec fails buffer pool activation; qtivtransform (GLES) crashes without XDG_RUNTIME_DIR
     }
     if(name.size() >= 4 && name.rfind(".avi") != std::string::npos) {
         return {{"avidemux", nullptr, "avdec_ffv1", false}, {"avidemux", nullptr, "avdec_mjpeg", true}};
@@ -1116,7 +1169,7 @@ void ReplayVideo::buildStage1() {
             const auto chains = !fromMedia.empty() ? fromMedia : chainsFor(originalName);
             if(chains.empty()) throw std::runtime_error("ReplayVideo unknown extension");
             requireReadablePayload(media, !fromMedia.empty() ? mediaName : originalName);
-            state->player = openFirst(media, chains);
+            state->player = openFirst(media, chains, logger);
             bool eos = false;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             SamplePtr sample(pullSample(*state->player, eos, [&] { return std::chrono::steady_clock::now() < deadline && !state->stopping.load(); }),
