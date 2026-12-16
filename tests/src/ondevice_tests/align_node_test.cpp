@@ -597,6 +597,24 @@ shared_ptr<dai::ImgFrame> withPaddedPlanes(const dai::ImgFrame& tightNv12) {
     return frame;
 }
 
+// The RVC4 firmware re-lays GRAY8 and NV12 frames to 128-byte strides when it receives them, but it keeps RAW8 frames as
+// they are. So only a RAW8 frame reaches Align with this stride, its plane offset and its padding bytes.
+shared_ptr<dai::ImgFrame> withPaddedRaw8Rows(const dai::ImgFrame& tightGray) {
+    constexpr size_t kStride = kSourceWidth + 32;
+    constexpr size_t kPlaneOffset = 64;
+    constexpr uint8_t kPadding = 7;
+    vector<uint8_t> padded(kPlaneOffset + kStride * kSourceHeight, kPadding);
+    const auto tight = tightGray.getData();
+    for(size_t y = 0; y < kSourceHeight; ++y) copy_n(tight.begin() + y * kSourceWidth, kSourceWidth, padded.begin() + kPlaneOffset + y * kStride);
+    auto frame = make_shared<dai::ImgFrame>();
+    frame->setMetadata(tightGray);
+    frame->setType(dai::ImgFrame::Type::RAW8);
+    frame->setData(std::move(padded));
+    frame->setStride(kStride);
+    frame->fb.p1Offset = kPlaneOffset;
+    return frame;
+}
+
 // Share of the values that differ by more than the tolerance.
 template <typename Pixel>
 double mismatchShare(const dai::ImgFrame& first, const dai::ImgFrame& second, size_t count, int tolerance) {
@@ -1059,6 +1077,7 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
         CAPTURE(stripeWidth);
         auto group = createDepthColorGroup(inputTransform, stripeWidth);
         group->add("nv12_padded", withPaddedPlanes(*group->get<dai::ImgFrame>("nv12")));
+        group->add("raw8_padded", withPaddedRaw8Rows(*group->get<dai::ImgFrame>("gray")));
         inputQueue->send(group);
         alignToQueue->send(createSampleMessage<dai::ImgFrame>(alignToTransform, 27));
         auto aligned = getRequiredMessage<dai::MessageGroup>(alignedQueue);
@@ -1078,6 +1097,11 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
         REQUIRE(tight.size() == kPixels * 3 / 2);
         REQUIRE(std::equal(tight.begin(), tight.end(), padded.begin(), padded.end()));
         REQUIRE(std::equal(gray.begin(), gray.end(), tight.begin()));
+
+        const auto raw8Padded = aligned->get<dai::ImgFrame>("raw8_padded");
+        REQUIRE(raw8Padded->getType() == dai::ImgFrame::Type::RAW8);
+        const auto raw8 = raw8Padded->getData();
+        REQUIRE(std::equal(gray.begin(), gray.end(), raw8.begin(), raw8.end()));
     }
 
     pipeline.stop();
