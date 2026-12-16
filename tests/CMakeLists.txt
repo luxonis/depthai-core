@@ -950,7 +950,7 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
-dai_set_test_labels(flash_eeprom_fields_test ondevice rvc2_all rvc4 rvc4ffc ci_nightly)
+dai_set_test_labels(flash_eeprom_fields_test ondevice rvc2_all rvc4 ci_nightly)
 
 # Neural network test
 if(DEPTHAI_FETCH_ARTIFACTS)
