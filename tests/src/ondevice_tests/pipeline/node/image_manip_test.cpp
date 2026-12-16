@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <opencv2/imgproc.hpp>
 #include <utility>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -1054,4 +1055,37 @@ TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[ima
     CHECK_FALSE(output->transformation.getDstMaskPt(320, 470));
     CHECK(output->transformation.getDstMaskPt(320, 240));
     CHECK(output->transformation.getDstMaskPt(480, 360));
+}
+
+TEST_CASE("ImageManip undistorted letterbox padding stays empty when the distortion folds back", "[imagemanip][undistort-letterbox]") {
+    const bool runOnHost = GENERATE(false, true);
+    const int outputSize = GENERATE(300, 640);
+    CAPTURE(runOnHost, outputSize);
+    dai::Pipeline pipeline;
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(runOnHost);
+    manip->setMaxOutputFrameSize(640 * 640 * 3 / 2);
+    manip->initialConfig->setOutputSize(outputSize, outputSize, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+    manip->initialConfig->setFrameType(dai::ImgFrame::Type::NV12);
+    manip->initialConfig->setUndistort(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    auto input = std::make_shared<dai::ImgFrame>();
+    input->setCvFrame(cv::Mat(800, 1280, CV_8UC3, cv::Scalar::all(255)), dai::ImgFrame::Type::NV12);
+    // Real calibration: the distortion has a pole just past the image corner. RVC2 dropped every frame, RVC4 and the host drew image parts in the padding.
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{794.82147F, 0, 641.36786F}, {0, 794.94336F, 393.01129F}, {0, 0, 1}}};
+    const std::vector<float> distortion = {32.893223F, -52.78154F, -0.00222247F, 0.00082488F, 20.100363F, 32.060272F, -50.402F, 18.364277F, 0, 0, 0, 0, 0, 0};
+    input->transformation = dai::ImgTransformation(1280, 800, intrinsics, dai::CameraModel::Perspective, distortion);
+    inputQueue->send(input);
+    auto output = nextFrame(*outputQueue);
+
+    cv::Mat gray;
+    cv::cvtColor(output->getCvFrame(), gray, cv::COLOR_BGR2GRAY);
+    const int padding = outputSize * 3 / 16;
+    const int margin = 4;
+    CHECK(cv::countNonZero(gray.rowRange(0, padding - margin) > 40) == 0);
+    CHECK(cv::countNonZero(gray.rowRange(outputSize - padding + margin, outputSize) > 40) == 0);
+    CHECK(cv::mean(gray.rowRange(outputSize / 4, outputSize * 3 / 4))[0] > 240);
 }

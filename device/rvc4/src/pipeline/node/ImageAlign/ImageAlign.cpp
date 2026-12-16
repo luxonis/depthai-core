@@ -205,7 +205,7 @@ void ImageAlign::extractCalibrationData(int depthWidth, int depthHeight) {
     cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
     auto cv_meshSize = rectifiedSize;
 
-    cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+    dai::matrix::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
 
     cv::Mat cv_newR = cv_R2 * (cv_R * cv_R1.t());
     cv::Mat cv_newT = cv_R2 * cv_T.t();

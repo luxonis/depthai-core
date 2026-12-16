@@ -3,7 +3,6 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
-#include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <optional>
 #include <vector>
@@ -96,14 +95,14 @@ void ToFBase::run() {
                     const auto K = localTransform.getIntrinsicMatrix();
                     cv::Mat cameraMatrix(3, 3, CV_32F);
                     std::memcpy(cameraMatrix.data, K.data(), sizeof(K));
-                    cv::initUndistortRectifyMap(cameraMatrix,
-                                                cv::Mat(localTransform.getDistortionCoefficients()),
-                                                cv::noArray(),
-                                                cameraMatrix,
-                                                cv::Size(vd55h1->getDepthHeight(), vd55h1->getDepthWidth()),
-                                                CV_32FC1,
-                                                undistortMapX,
-                                                undistortMapY);
+                    dai::matrix::initUndistortRectifyMap(cameraMatrix,
+                                                         cv::Mat(localTransform.getDistortionCoefficients()),
+                                                         cv::noArray(),
+                                                         cameraMatrix,
+                                                         cv::Size(vd55h1->getDepthHeight(), vd55h1->getDepthWidth()),
+                                                         CV_32FC1,
+                                                         undistortMapX,
+                                                         undistortMapY);
                     localTransform.setDistortionCoefficients({});
                 }
                 initialized = true;

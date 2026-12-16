@@ -14,6 +14,7 @@
 
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
+#include "depthai/utility/matrixOps.hpp"
 
 namespace dai::gate {
 
@@ -193,7 +194,7 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         cv::Mat r1, r2, p1, p2, q;
         cv::stereoRectify(
             neuralK, neuralDist, tofK, tofDist, {static_cast<int>(width), static_cast<int>(height)}, rotation, translation.t(), r1, r2, p1, p2, q);
-        cv::initUndistortRectifyMap(
+        dai::matrix::initUndistortRectifyMap(
             neuralK, neuralDist, r1, neuralK, {static_cast<int>(width), static_cast<int>(height)}, CV_32FC1, neuralRectificationMapX, neuralRectificationMapY);
         cv::Mat newRotation = r2 * (rotation * r1.t());
         cv::Mat newTranslation = r2 * translation.t();

@@ -147,6 +147,7 @@
   "dai::markerTypeFromString(conststd::string&)": "Python has the MarkerType enum itself; string conversion is C++/JSON-only.",
   "dai::removeLogCallback(int)": "Bound in bindings/python/src/log/LogBindings.cpp as depthai.addLogCallback/removeLogCallback through a wrapper lambda (the Python log dispatcher), which the checker does not see for free functions.",
   "dai::matrix::computeRectificationMatrices(constcv::Mat&,constcv::Mat&,constcv::Mat&,constcv::Mat&,cv::Size,constcv::Mat&,constcv::Mat&)": "Internal OpenCV helper of the host Align, ImageAlign and Rectification nodes; cv2.stereoRectify covers this in Python.",
+  "dai::matrix::initUndistortRectifyMap(cv::InputArray,cv::InputArray,cv::InputArray,cv::InputArray,cv::Size,int,cv::Mat&,cv::Mat&)": "Internal OpenCV helper of the nodes that undistort or rectify images; the nodes are bound.",
   "dai::matrix::matToString(constcv::Mat&)": "Internal OpenCV debug-log helper of the host ImageAlign and Rectification nodes; str() of a numpy array covers this in Python.",
   "dai::matrix::rebaseTransformation(conststd::array<std::array<float,4>,4>&,conststd::array<std::array<float,4>,4>&)": "Internal 4x4 matrix helper behind ImgTransformation.rebaseExtrinsics, which is bound; numpy covers this in Python.",
   "dai::matrix::vecToCvMat(conststd::vector<float>&)": "Internal OpenCV helper of the host Align, ImageAlign and Rectification nodes; numpy covers this in Python.",
