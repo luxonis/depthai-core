@@ -157,11 +157,11 @@ set(DEPTHAI_DEVICE_KB_CORE_PATH "${_depthai_core_default_path}" CACHE PATH "Path
 set(DEPTHAI_PYTHON_EMBEDDED_MODULE ON CACHE BOOL "Set depthai python as embedded module" FORCE)
 set(DEPTHAI_BUILD_PYTHON ON CACHE BOOL "Build depthai python module" FORCE)
 set(DEPTHAI_ENABLE_CURL OFF CACHE BOOL "Enable curl" FORCE)
-# Optional. Default off, and -DDEPTHAI_ENABLE_PROTOBUF=ON or OFF overrides it.
-# The image provides libprotobuf.so.30, which the IMU node already links. A vcpkg
-# copy would collide with it. Turning this on also needs a 3.19.6 protoc so .dai
-# frames and .mcap metadata can be generated against that library.
-set(DEPTHAI_ENABLE_PROTOBUF OFF CACHE BOOL "Enable protobuf")
+# Default on: device RecordVideo and device replay of .dai frames and .mcap metadata need it.
+# -DDEPTHAI_ENABLE_PROTOBUF=OFF builds without them. The image provides libprotobuf.so.30, which
+# the IMU node already links (a vcpkg copy would collide with it), and protoc 3.19.6, which
+# generates the messages against that library.
+set(DEPTHAI_ENABLE_PROTOBUF ON CACHE BOOL "Enable protobuf")
 set(DEPTHAI_ENABLE_MP4V2 ON CACHE BOOL "Enable encoded recording" FORCE)
 if(DEPTHAI_ENABLE_PROTOBUF)
     set(_DEPTHAI_RVC4_PROTOC "/usr/local/oe-sdk-hardcoded-buildpath/sysroots/x86_64-qtisdk-linux/usr/bin/protoc")
