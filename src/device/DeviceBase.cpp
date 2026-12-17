@@ -2155,14 +2155,14 @@ namespace {
 void requireNoDistortionRefinements(const EepromData& eepromData) {
     if(!eepromData.distortionRefinements.empty()) {
         throw EepromError(
-            "This device cannot store distortion refinements. Remove them with CalibrationHandler::clearDistortionRefinement before flashing, and pass "
-            "them to the pipeline with Pipeline::setCalibrationData");
+            "Only an RVC4 device can store distortion refinements, not RVC2 or a camera module. Remove them with "
+            "CalibrationHandler::clearDistortionRefinement before flashing, and pass them to the pipeline with Pipeline::setCalibrationData");
     }
 }
 }  // namespace
 
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2297,7 +2297,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);

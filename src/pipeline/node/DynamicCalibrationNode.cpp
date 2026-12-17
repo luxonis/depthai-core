@@ -442,10 +442,10 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
     device->setCalibration(handler);
     if(flash) {
         auto eepromData = handler.getEepromData();
-        const bool refined = !eepromData.distortionRefinements.empty();
-        eepromData.distortionRefinements.clear();
+        const bool dropRefinements = getPlatform() != Platform::RVC4 && !eepromData.distortionRefinements.empty();
+        if(dropRefinements) eepromData.distortionRefinements.clear();
         device->flashCalibration(CalibrationHandler(eepromData));
-        if(refined) {
+        if(dropRefinements) {
             logger->info("The EEPROM stores the calibration without its distortion refinements; they stay active until the device restarts");
             device->setCalibration(handler);  // The flash replaced the runtime calibration with the stored one
         }

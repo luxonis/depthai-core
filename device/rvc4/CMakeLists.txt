@@ -450,6 +450,7 @@ set(DEPTHAI_COMMON_SOURCES
     src/eeprom.cpp
     src/ImuExtrinsicsData.cpp
     src/ImuModelData.cpp
+    src/DistortionRefinementStore.cpp
     src/Timesync.cpp
     src/utilities/GpuAvailability.cpp
     src/utilities/RectangleRemapUtils.cpp
