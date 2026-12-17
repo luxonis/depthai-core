@@ -68,6 +68,29 @@ inline std::optional<std::array<double, 2>> undistortNormalizedPoint(const std::
     return std::array<double, 2>{bestX, bestY};
 }
 
+/**
+ * Largest undistorted radius at which the radial distortion model is still usable.
+ * The model is a fitted ratio of polynomials. Past the view of the lens it can fold back or reach a pole, and then a
+ * direction that the lens never saw maps into the image. The limit is the radius where the distorted radius stops growing
+ * or becomes larger than 10.
+ * @param d OpenCV coefficients k1, k2, p1, p2, k3, k4, k5, k6, ...
+ * @return Radius on the normalized image plane, greater than 0 and at most 10 (84 degrees from the optical axis)
+ */
+inline double radialDistortionLimit(const std::array<double, 14>& d) {
+    constexpr double MAX_RADIUS = 10.0;
+    constexpr int STEPS = 10000;
+    double limit = MAX_RADIUS / STEPS, previous = 0;
+    for(int step = 1; step <= STEPS; ++step) {
+        const double r = MAX_RADIUS * step / STEPS;
+        const double r2 = r * r;
+        const double distorted = r * (1 + ((d[4] * r2 + d[1]) * r2 + d[0]) * r2) / (1 + ((d[7] * r2 + d[6]) * r2 + d[5]) * r2);
+        if(distorted <= previous || distorted > MAX_RADIUS) break;
+        previous = distorted;
+        limit = r;
+    }
+    return limit;
+}
+
 /// Mirrors each axis of a camera matrix for which the image has a negative focal length. Maps the matrix of a flipped image to the upright one and back.
 inline std::array<std::array<float, 3>, 3> flipCameraMatrix(std::array<std::array<float, 3>, 3> camera,
                                                             const std::array<std::array<float, 3>, 3>& image,

@@ -8,8 +8,12 @@
 #include <vector>
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include <cstring>
     #include <opencv2/calib3d.hpp>
+    #include <opencv2/imgproc.hpp>
     #include <sstream>
+
+    #include "depthai/utility/RectificationAlpha.hpp"
 #endif
 
 namespace dai {
@@ -741,6 +745,67 @@ std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(
     r1.convertTo(R1, CV_32FC1);
     r2.convertTo(R2, CV_32FC1);
     return {R1, R2};
+}
+
+void initUndistortRectifyMap(cv::InputArray cameraMatrix,
+                             cv::InputArray distortion,
+                             cv::InputArray rotation,
+                             cv::InputArray newCameraMatrix,
+                             cv::Size size,
+                             int mapType,
+                             cv::Mat& map1,
+                             cv::Mat& map2) {
+    cv::initUndistortRectifyMap(cameraMatrix, distortion, rotation, newCameraMatrix, size, mapType, map1, map2);
+    if(distortion.empty()) return;
+
+    std::array<double, 14> coefficients{};
+    distortion.getMat().reshape(1, 1).convertTo(cv::Mat(1, static_cast<int>(distortion.total()), CV_64F, coefficients.data()), CV_64F);
+    const double limit = impl::radialDistortionLimit(coefficients);
+
+    cv::Matx33d camera, newCamera, rectification = cv::Matx33d::eye();
+    cameraMatrix.getMat().convertTo(camera, CV_64F);
+    newCameraMatrix.getMat().colRange(0, 3).convertTo(newCamera, CV_64F);  // cv::stereoRectify gives 3x4 projections
+    if(!rotation.empty()) rotation.getMat().convertTo(rectification, CV_64F);
+    const cv::Matx33d pixelToRay = (newCamera * rectification).inv();
+    const auto isInsideLimit = [&](double col, double row) {
+        const cv::Vec3d ray = pixelToRay * cv::Vec3d(col, row, 1);
+        return ray[2] > 0 && std::hypot(ray[0], ray[1]) <= limit * ray[2];
+    };
+    const double right = size.width - 1, bottom = size.height - 1;
+    if(isInsideLimit(0, 0) && isInsideLimit(right, 0) && isInsideLimit(0, bottom) && isInsideLimit(right, bottom)) return;
+
+    const cv::Point2d principalPoint(camera(0, 2), camera(1, 2));
+    std::vector<int> cols;
+    std::vector<cv::Point3d> raysAtLimit;
+    std::vector<double> scales;
+    std::vector<cv::Point2d> points;
+    cv::Mat source, source1, source2;
+    for(int row = 0; row < size.height; ++row) {
+        cols.clear();
+        raysAtLimit.clear();
+        scales.clear();
+        for(int col = 0; col < size.width; ++col) {
+            const cv::Vec3d ray = pixelToRay * cv::Vec3d(col, row, 1);
+            const double depth = std::max(ray[2], 1e-3);  // A ray beside or behind the camera is a very wide one, not a mirrored one
+            const double x = ray[0] / depth, y = ray[1] / depth;
+            const double scale = std::sqrt(x * x + y * y) / limit;
+            if(scale > 1) {
+                cols.push_back(col);
+                raysAtLimit.emplace_back(x / scale, y / scale, 1);
+                scales.push_back(scale);
+            }
+        }
+        if(cols.empty()) continue;
+
+        cv::projectPoints(raysAtLimit, cv::Vec3d(), cv::Vec3d(), cameraMatrix, distortion, points);
+        for(size_t i = 0; i < points.size(); ++i) points[i] = principalPoint + (points[i] - principalPoint) * scales[i];
+        cv::Mat(points).convertTo(source, CV_32F);
+        cv::convertMaps(source, cv::noArray(), source1, source2, mapType);
+        for(size_t i = 0; i < cols.size(); ++i) {
+            std::memcpy(map1.ptr(row, cols[i]), source1.ptr(static_cast<int>(i)), map1.elemSize());
+            if(!map2.empty()) std::memcpy(map2.ptr(row, cols[i]), source2.ptr(static_cast<int>(i)), map2.elemSize());
+        }
+    }
 }
 
 std::string matToString(const cv::Mat& mat) {

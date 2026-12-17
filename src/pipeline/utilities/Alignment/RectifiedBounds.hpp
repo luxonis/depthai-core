@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "depthai/utility/matrixOps.hpp"
+
 namespace dai {
 namespace detail {
 
@@ -40,11 +42,11 @@ inline cv::Mat rectifiedCameraMatrix(const cv::Mat& sourceK) {  // No turn, no f
 inline void initRectifyMap(
     const cv::Mat& sourceK, const cv::Mat& sourceDistortion, const cv::Mat& rotation, const cv::Mat& newK, cv::Size size, cv::Mat& mapX, cv::Mat& mapY) {
     if(isPinholeCameraMatrix(sourceK)) {
-        cv::initUndistortRectifyMap(sourceK, sourceDistortion, rotation, newK, size, CV_32FC1, mapX, mapY);
+        dai::matrix::initUndistortRectifyMap(sourceK, sourceDistortion, rotation, newK, size, CV_32FC1, mapX, mapY);
         return;
     }
     cv::Mat normalized, unusedMap, pixels;  // A turned or sheared source: rectify to the normalized plane, then apply the full matrix
-    cv::initUndistortRectifyMap(cv::Mat::eye(3, 3, CV_64F), sourceDistortion, rotation, newK, size, CV_32FC2, normalized, unusedMap);
+    dai::matrix::initUndistortRectifyMap(cv::Mat::eye(3, 3, CV_64F), sourceDistortion, rotation, newK, size, CV_32FC2, normalized, unusedMap);
     cv::Mat k;
     sourceK.convertTo(k, CV_64F);
     cv::perspectiveTransform(normalized, pixels, k);

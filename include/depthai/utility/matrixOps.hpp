@@ -103,6 +103,21 @@ cv::Mat vecToCvMat(const std::vector<float>& v);
 std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(
     const cv::Mat& M1, const cv::Mat& d1, const cv::Mat& M2, const cv::Mat& d2, cv::Size imageSize, const cv::Mat& R, const cv::Mat& T);
 
+/**
+ * cv::initUndistortRectifyMap for output views that are wider than the lens view (letterbox padding, alpha scaling).
+ * Past impl::radialDistortionLimit the source point moves away from the principal point in a straight line. OpenCV
+ * evaluates the distortion polynomial there, which can fold directions that the lens never saw back into the image.
+ * All other map values are the ones from OpenCV.
+ */
+void initUndistortRectifyMap(cv::InputArray cameraMatrix,
+                             cv::InputArray distortion,
+                             cv::InputArray rotation,
+                             cv::InputArray newCameraMatrix,
+                             cv::Size size,
+                             int mapType,
+                             cv::Mat& map1,
+                             cv::Mat& map2);
+
 /** Print a cv::Mat the way its operator<< does, for log messages. */
 std::string matToString(const cv::Mat& mat);
 

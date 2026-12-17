@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/utility/RectificationAlpha.hpp"
 #include "pipeline/utilities/Alignment/AlignGroup.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 
@@ -840,23 +841,31 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
     REQUIRE(rectifiedK.at<float>(0, 0) > 0.0f);
     REQUIRE(rectifiedK.at<float>(1, 1) > 0.0f);
 
-    // Map: every rectified pixel samples the turned image where the camera model projects its ray
+    // Map: every rectified pixel samples the turned image where the camera model projects its ray, in a straight line past the limit of the model
     const cv::Size mapSize(41, 31);
     cv::Mat mapX, mapY;
     dai::detail::initRectifyMap(turnedK, distortionMat, identity, rectifiedK, mapSize, mapX, mapY);
     REQUIRE(mapX.size() == mapSize);
     REQUIRE(mapX.type() == CV_32FC1);
+    std::array<double, 14> coefficients{};
+    std::copy(distortion.begin(), distortion.end(), coefficients.begin());
+    const double limit = dai::impl::radialDistortionLimit(coefficients);
     std::vector<cv::Point3f> rays;
+    std::vector<float> scales;
     cv::Matx33d rectifiedKInv;
     cv::Mat(rectifiedK.inv()).convertTo(rectifiedKInv, CV_64F);
     for(int y = 0; y < mapSize.height; ++y) {
         for(int x = 0; x < mapSize.width; ++x) {
             const cv::Vec3d ray = rectifiedKInv * cv::Vec3d(x, y, 1.0);
-            rays.emplace_back(ray[0] / ray[2], ray[1] / ray[2], 1.0f);
+            const double scale = std::max(1.0, std::hypot(ray[0], ray[1]) / ray[2] / limit);
+            rays.emplace_back(ray[0] / ray[2] / scale, ray[1] / ray[2] / scale, 1.0f);
+            scales.push_back(scale);
         }
     }
     std::vector<cv::Point2f> plainPixels;
     cv::projectPoints(rays, cv::Vec3d(), cv::Vec3d(), plainK, distortionMat, plainPixels);
+    const cv::Point2f principalPoint(k[0][2], k[1][2]);
+    for(size_t i = 0; i < plainPixels.size(); ++i) plainPixels[i] = principalPoint + (plainPixels[i] - principalPoint) * scales[i];
     const auto expected = plainToTurned(plainPixels);
     double maxError = 0.0;
     for(int y = 0; y < mapSize.height; ++y) {

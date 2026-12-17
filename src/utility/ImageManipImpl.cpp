@@ -8,7 +8,7 @@
 #include "depthai/utility/matrixOps.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/calib3d.hpp>
+    #include <opencv2/imgproc.hpp>
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
@@ -914,7 +914,7 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
 
     cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
     cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-    cv::initUndistortRectifyMap(
+    dai::matrix::initUndistortRectifyMap(
         cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_16SC2, undistortMap1, undistortMap2);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
         cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
@@ -927,14 +927,14 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
         cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
         cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
         cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-        cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                    this->distCoeffs,
-                                    cv::Mat(),
-                                    cvNewCameraMatrixHalf,
-                                    cv::Size(dstWidth / 2, dstHeight / 2),
-                                    CV_16SC2,
-                                    undistortMap1Half,
-                                    undistortMap2Half);
+        dai::matrix::initUndistortRectifyMap(cvCameraMatrixHalf,
+                                             this->distCoeffs,
+                                             cv::Mat(),
+                                             cvNewCameraMatrixHalf,
+                                             cv::Size(dstWidth / 2, dstHeight / 2),
+                                             CV_16SC2,
+                                             undistortMap1Half,
+                                             undistortMap2Half);
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,

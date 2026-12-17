@@ -185,7 +185,8 @@ class UndistortWarpMeshImpl : public Undistort {
 
         cv::Mat mapX;
         cv::Mat mapY;
-        cv::initUndistortRectifyMap(cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
+        dai::matrix::initUndistortRectifyMap(
+            cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
 
         auto addPlaneConfig = [&](const cv::Mat& planeMapX,
                                   const cv::Mat& planeMapY,
@@ -242,14 +243,14 @@ class UndistortWarpMeshImpl : public Undistort {
 
                 cv::Mat mapXHalf;
                 cv::Mat mapYHalf;
-                cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                            this->distCoeffs,
-                                            cv::Mat(),
-                                            cvNewCameraMatrixHalf,
-                                            cv::Size(dstWidth / 2, dstHeight / 2),
-                                            CV_32FC1,
-                                            mapXHalf,
-                                            mapYHalf);
+                dai::matrix::initUndistortRectifyMap(cvCameraMatrixHalf,
+                                                     this->distCoeffs,
+                                                     cv::Mat(),
+                                                     cvNewCameraMatrixHalf,
+                                                     cv::Size(dstWidth / 2, dstHeight / 2),
+                                                     CV_32FC1,
+                                                     mapXHalf,
+                                                     mapYHalf);
                 if(type == ImgFrame::Type::NV12) {
                     addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
                 } else {
