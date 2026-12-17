@@ -20,8 +20,10 @@ fails. The last line of the log says which.
 import argparse
 import datetime
 import math
+import sys
 import threading
 import time
+import traceback
 from typing import Dict, List, Optional, Tuple
 
 import depthai as dai
@@ -53,6 +55,9 @@ SOAK_IMU_BATCH_REPORTS = 10
 IMU_MIN_RATE_FRACTION = 0.85
 IMU_MAX_GAP_SECONDS = 0.25
 IMU_MAX_BACKWARDS_STEPS_PER_MINUTE = 1.0
+# Device timestamp to host arrival, averaged over a log interval: about 17 ms over USB and 35 ms on a loaded PoE device.
+# A backlog on XLink or on the host shows as a multiple of that
+IMU_MAX_AVERAGE_LATENCY_SECONDS = 0.25
 
 BOOT_SCRIPT = """
 while True:
@@ -183,7 +188,15 @@ class ImuStats:
                 raise StabilityFailure(f"IMU {sensor} timestamps have a gap of {maxGap[sensor] * 1000.0:.0f} ms. {summary}")
             if backwards[sensor] > IMU_MAX_BACKWARDS_STEPS_PER_MINUTE * elapsed / 60.0:
                 raise StabilityFailure(f"IMU {sensor} timestamps went backwards {backwards[sensor]} times in {elapsed:.0f} s. {summary}")
+        if averageLatency > IMU_MAX_AVERAGE_LATENCY_SECONDS:
+            raise StabilityFailure(f"IMU average latency rose to {averageLatency * 1000.0:.0f} ms. {summary}")
         return summary
+
+
+def evaluate_imu_interval(imuStats: Optional[ImuStats], imuRateHz: int):
+    """Checks the IMU over the interval since the last check, once the interval is long enough for a rate"""
+    if imuStats is not None and imuStats.intervalSeconds() >= LOG_INTERVAL_SECONDS / 2:
+        print(f"{imuStats.evaluate(imuRateHz)}. Current time: {now_string()}", flush=True)
 
 
 class MemorySampler:
@@ -466,14 +479,16 @@ def boot_cycle_phase(deviceId: str, imuName: str, seconds: float) -> int:
             imuQueue, cameraQueues = build_boot_pipeline(pipeline, device)
             pipeline.start()
             tStart = time.monotonic()
+            firstMessageDeadline = tStart + BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds()
             imuData = imuQueue.get(timeout=BOOT_FIRST_MESSAGE_TIMEOUT)
             firstImu = time.monotonic() - tStart
             if not isinstance(imuData, dai.IMUData) or not imuData.packets:
                 errors = logs.take()
                 raise StabilityFailure(f"Boot {boot}: no IMU data within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {errors}")
-            # The cameras must keep running next to the IMU
+            # The cameras must keep running next to the IMU; their first frames are due by the same deadline as the IMU data
             for name, queue in cameraQueues.items():
-                if queue.get(timeout=BOOT_FIRST_MESSAGE_TIMEOUT) is None:
+                remaining = firstMessageDeadline - time.monotonic()
+                if remaining <= 0 or queue.get(timeout=datetime.timedelta(seconds=remaining)) is None:
                     raise StabilityFailure(f"Boot {boot}: no frame from {name} within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {logs.take()}")
             firstCameras = time.monotonic() - tStart
             # An IMU error fails the boot even when IMU data arrives
@@ -580,24 +595,27 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
 
             if logMetrics:
                 # The IMU is checked over whole intervals; the first log comes right after the start
-                if imuStats is not None and imuStats.intervalSeconds() >= LOG_INTERVAL_SECONDS / 2:
-                    print(f"{imuStats.evaluate(imuRateHz)}. Current time: {now_string()}")
+                evaluate_imu_interval(imuStats, imuRateHz)
+                sampledAfterWarmup = time.monotonic() >= warmupEnd
                 memoryUsage, memoryLine = memory.sample()
                 print(f"{memoryLine}. Current time: {now_string()}")
                 print(f"Running for {datetime.timedelta(seconds=time.time() - tStart)}", flush=True)
                 lastLogTime = time.monotonic()
+                if baselineMemoryUsage is None and sampledAfterWarmup:
+                    # The baseline holds the warm-up samples only: this first sample after the warm-up is checked against it
+                    baselineMemoryUsage = dict(warmupMaximum)
+                    print(f"Memory leak detection baseline frozen at the warm-up maximum: {baselineMemoryUsage} kB", flush=True)
                 if baselineMemoryUsage is None:
                     for key, value in memoryUsage.items():
                         warmupMaximum[key] = max(warmupMaximum.get(key, 0), value)
-                    if time.monotonic() >= warmupEnd:
-                        baselineMemoryUsage = dict(warmupMaximum)
-                        print(f"Memory leak detection baseline frozen at the warm-up maximum: {baselineMemoryUsage} kB", flush=True)
                 else:
                     for key, value in memoryUsage.items():
                         if value > MEMORY_LEAK_DETECTION_THRESHOLD * baselineMemoryUsage[key]:
                             raise StabilityFailure(
                                 f"{key} memory usage {value} kB is above {MEMORY_LEAK_DETECTION_THRESHOLD:.2f} x the warm-up maximum {baselineMemoryUsage[key]} kB - potential memory leak detected"
                             )
+        # The interval that ran into the timeout is checked too, so a short soak does not pass with an unchecked IMU
+        evaluate_imu_interval(imuStats, imuRateHz)
 
 
 def stability_test(fps: int, timeoutHours: Optional[float], bootCycleHours: Optional[float], memoryWarmupSeconds: float, deviceName: Optional[str]):
@@ -644,8 +662,15 @@ if __name__ == "__main__":
         parser.error("--boot-cycle-hours must be a finite non-negative number")
     if not math.isfinite(args.memory_warmup_hours) or args.memory_warmup_hours < 0:
         parser.error("--memory-warmup-hours must be a finite non-negative number")
+    started = time.monotonic()
     try:
         stability_test(30, args.timeout, args.boot_cycle_hours, args.memory_warmup_hours * 3600.0, args.device)
+    except KeyboardInterrupt:
+        # The HIL stability tool stops a run with Ctrl-C; that is not a failure of the device
+        print(f"STABILITY TEST STOPPED: interrupted after {datetime.timedelta(seconds=time.monotonic() - started)}", flush=True)
+        sys.exit(130)
     except BaseException as e:
+        # The traceback first: the last line of the log is the verdict
+        traceback.print_exc()
         print(f"STABILITY TEST FAILED: {type(e).__name__}: {e}", flush=True)
-        raise
+        sys.exit(1)
