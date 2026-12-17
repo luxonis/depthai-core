@@ -1112,7 +1112,7 @@ TEST_CASE("Test Align images follow the depth of their own MessageGroup with mix
     pipeline.wait();
 }
 
-TEST_CASE("Test Align images follow the depth of their MessageGroup with more strides than it keeps offset tables for") {
+TEST_CASE("Test Align images follow the depth of their MessageGroup when the number of strides in a group changes") {
     const auto inputTransform = makeTransformWithTranslation(75.0F);
     const auto alignToTransform = makeTransformWithTranslation(0.0F);
 
@@ -1124,9 +1124,15 @@ TEST_CASE("Test Align images follow the depth of their MessageGroup with more st
     auto alignedQueue = align->outputAligned.createOutputQueue();
     pipeline.start();
 
-    // The RVC4 firmware keeps the offset tables of four strides. The second group needs again the strides that the first one pushed out.
-    const vector<size_t> rowPaddings = {16, 32, 48, 64, 80, 96};
-    for(const size_t stripeWidth : {40, 24}) {
+    // The RVC4 firmware keeps the offset tables of at least four strides, and of every stride of the current group. The small
+    // group makes it drop tables that the last group needs again.
+    const vector<size_t> allRowPaddings = {16, 32, 48, 64, 80, 96};
+    const vector<size_t> fewRowPaddings = {96, 16};
+    struct GroupCase {
+        size_t stripeWidth;
+        const vector<size_t>& rowPaddings;
+    };
+    for(const auto& [stripeWidth, rowPaddings] : {GroupCase{40, allRowPaddings}, GroupCase{32, fewRowPaddings}, GroupCase{24, allRowPaddings}}) {
         CAPTURE(stripeWidth);
         auto group = createDepthColorGroup(inputTransform, stripeWidth);
         for(const size_t rowPadding : rowPaddings) {

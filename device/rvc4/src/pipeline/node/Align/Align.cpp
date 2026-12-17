@@ -717,8 +717,9 @@ bool Align::gathersThroughGroupDepth(ImgFrame::Type type, cv::InterpolationFlags
 const std::vector<int32_t>& Align::groupRectifiedFrameOffsets(std::ptrdiff_t frameStride) {
     const auto cached = rectifiedFrameOffsetsByStride.find(frameStride);
     if(cached != rectifiedFrameOffsetsByStride.end()) return cached->second;
-    constexpr size_t kMaxCachedStrides = 4;
-    if(rectifiedFrameOffsetsByStride.size() >= kMaxCachedStrides) rectifiedFrameOffsetsByStride.erase(rectifiedFrameOffsetsByStride.begin());
+    constexpr size_t kMinCachedStrides = 4;
+    const size_t maxCachedStrides = std::max(kMinCachedStrides, groupGatheredFrames);
+    while(rectifiedFrameOffsetsByStride.size() >= maxCachedStrides) rectifiedFrameOffsetsByStride.erase(rectifiedFrameOffsetsByStride.begin());
     auto frameOffsets = detail::restrideOffsets(rectifiedOffsets, static_cast<std::ptrdiff_t>(cachedInputStride), frameStride);
     return rectifiedFrameOffsetsByStride.emplace(frameStride, std::move(frameOffsets)).first->second;
 }
