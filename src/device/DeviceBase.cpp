@@ -1229,7 +1229,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         deviceInfo.state = expectedBootState;
         deviceInfo.protocol = connectedDeviceInfo.protocol;
         deviceInfo.deviceId = connectedDeviceInfo.deviceId;  // Without a search above, only the connection knows the id and the platform
-        if(connectedDeviceInfo.protocol != X_LINK_LOCAL_SHDMEM) deviceInfo.platform = connectedDeviceInfo.platform;  // XLink reports a local device as RVC2
+        deviceInfo.platform = connectedDeviceInfo.protocol == X_LINK_LOCAL_SHDMEM ? X_LINK_RVC4 : connectedDeviceInfo.platform;
     }
 
     pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
@@ -2704,16 +2704,8 @@ XLinkProtocol_t DeviceBase::getProtocol() const {
 
 namespace {
 
-void requireRecordingStore(const DeviceBase& device) {
-    if(device.getDeviceInfo().platform != X_LINK_RVC4) {
-        throw std::runtime_error("Recording store is not supported");
-    }
-}
-
-void requireReplayCache(const DeviceBase& device) {
-    if(device.getDeviceInfo().platform != X_LINK_RVC4) {
-        throw std::runtime_error("Replay cache is not supported");
-    }
+void requireRvc4(const DeviceBase& device, const char* feature) {
+    if(device.getDeviceInfo().platform != X_LINK_RVC4) throw std::runtime_error(std::string(feature) + " is not supported");
 }
 
 constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
@@ -2739,7 +2731,7 @@ bool rejectedStorePath(const std::string& relative) {
 }  // namespace
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
-    requireRecordingStore(*this);
+    requireRvc4(*this, "Recording store");
     using Row = std::tuple<std::string, std::uint64_t, std::int64_t, bool, std::string>;
     const auto rows = pimpl->rpcCallChecked<std::vector<Row>>("recordStoreList");
     std::vector<RecordingInfo> recordings;
@@ -2758,7 +2750,7 @@ std::vector<RecordingInfo> DeviceBase::listRecordings() {
 
 void DeviceBase::downloadRecording(const std::string& name, const std::filesystem::path& hostDir) {
     validateRecordingName(name);
-    requireRecordingStore(*this);
+    requireRvc4(*this, "Recording store");
     std::filesystem::create_directories(hostDir);
     const auto destination = hostDir / name;
     if(std::filesystem::exists(destination)) {
@@ -2821,17 +2813,17 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
 
 void DeviceBase::deleteRecording(const std::string& name) {
     validateRecordingName(name);
-    requireRecordingStore(*this);
+    requireRvc4(*this, "Recording store");
     pimpl->rpcCallCheckedVoid("recordStoreDelete", name);
 }
 
 std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> DeviceBase::prepareRecordingDownloadWithStatus() {
-    requireRecordingStore(*this);
+    requireRvc4(*this, "Recording store");
     return pimpl->rpcCallChecked<std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>>>("recordStorePrepareDownload");
 }
 
 ReplayCacheInfo DeviceBase::getReplayCacheInfo() {
-    requireReplayCache(*this);
+    requireRvc4(*this, "Replay cache");
     using Row = std::tuple<std::string, std::int32_t, std::string, std::uint64_t, std::int64_t, bool>;
     const auto reply = pimpl->rpcCallChecked<std::tuple<std::uint64_t, std::uint64_t, std::vector<Row>>>("replayCacheInfo");
     ReplayCacheInfo info;
@@ -2851,30 +2843,27 @@ ReplayCacheInfo DeviceBase::getReplayCacheInfo() {
 }
 
 void DeviceBase::setReplayCacheLimit(std::uint64_t bytes) {
-    requireReplayCache(*this);
+    requireRvc4(*this, "Replay cache");
     pimpl->rpcCallCheckedVoid("replayCacheSetLimit", bytes);
 }
 
 void DeviceBase::clearReplayCache() {
-    requireReplayCache(*this);
+    requireRvc4(*this, "Replay cache");
     pimpl->rpcCallCheckedVoid("replayCacheClear");
 }
 
 std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::prepareFile(DeviceBase& device, const std::string& hash, std::uint64_t totalBytes) {
-    requireReplayCache(device);
     return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCachePrepareFile", hash, totalBytes);
 }
 
 std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::beginDirectory(DeviceBase& device,
                                                                                const std::string& hash,
                                                                                const std::map<std::string, std::uint64_t>& files) {
-    requireReplayCache(device);
     return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCacheBeginDirectory", hash, files);
 }
 
 void DeviceReplayCache::write(
     DeviceBase& device, const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
-    requireReplayCache(device);
     auto& pimpl = device.pimpl;
     std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
     if(bytes.empty()) return;
@@ -2914,24 +2903,21 @@ void DeviceReplayCache::write(
 }
 
 void DeviceReplayCache::commit(DeviceBase& device, const std::string& hash) {
-    requireReplayCache(device);
     device.pimpl->rpcCallCheckedVoid("replayCacheCommit", hash);
 }
 
 void DeviceReplayCache::abort(DeviceBase& device, const std::string& hash) {
-    requireReplayCache(device);
     device.pimpl->rpcCallCheckedVoid("replayCacheAbort", hash);
 }
 
 void DeviceReplayCache::release(DeviceBase& device, const std::vector<std::string>& keys) {
-    requireReplayCache(device);
     for(const auto& key : keys) {  // NanoRPC treats a two-string vector as a JSON object, so each key is released alone.
         device.pimpl->rpcCallCheckedVoid("replayCacheRelease", std::vector<std::string>{key});
     }
 }
 
 std::tuple<int, int, double> DeviceReplayCache::sourceSize(DeviceBase& device, const std::string& absolutePath) {
-    requireReplayCache(device);
+    requireRvc4(device, "Replay cache");
     return device.pimpl->rpcCallChecked<std::tuple<int, int, double>>("replayCacheSourceSize", absolutePath);
 }
 
