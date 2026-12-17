@@ -70,7 +70,6 @@ std::uint64_t freeBytes() {
     return replay::freeBytes(cacheDir());
 }
 
-/// A hold of this firmware process. Holds of a process that ended are dropped when the index is read.
 void arm(CacheEntry& entry) {
     entry.holds.push_back(replay::CacheHold{0, 0, replay::currentPid()});
 }
@@ -174,7 +173,6 @@ std::uint64_t scratchBytes() {
     return sum;
 }
 
-// Decoded frame sets that are still being written. They are not evictable, and their bytes count against the limit.
 std::uint64_t decodingBytes(const std::filesystem::path& committing) {
     std::uint64_t sum = 0;
     std::error_code error;
@@ -208,8 +206,6 @@ void saveIndex() {
     gBook.index.save(cacheDir());
 }
 
-/// Reads the index. Entries whose files are gone are dropped; an index of an older firmware (no ownsFiles) owns its
-/// folders. The first read of this process removes uploads and decodes that a previous process left unfinished.
 void loadIndex() {
     std::filesystem::create_directories(cacheDir());
     if(!gBook.cleaned) {
@@ -235,8 +231,6 @@ void loadIndex() {
                   entries.end());
 }
 
-/// The index under the cache lock, read again on each call: a host program on the device that uses this folder
-/// (standalone) and the firmware see each other's entries.
 class IndexScope {
    public:
     IndexScope() {
@@ -276,7 +270,6 @@ std::string hashDirectory(const std::filesystem::path& path, const std::map<std:
     return hashNamed(path, names);
 }
 
-// committing: a .decoding folder that becomes the requested entry. Its bytes are the request, so they are not counted twice.
 void ensureSpace(std::uint64_t sizeBytes, const std::filesystem::path& committing = {}) {
     auto needed = sizeBytes;
     auto diskNeeded = sizeBytes;
@@ -333,7 +326,6 @@ void noteUpload(const std::string& hash, std::uint64_t done, std::uint64_t total
     spdlog::warn("Replay upload {} {}/{} bytes", hash, done, total);
 }
 
-/// Removes one entry and the files it owns.
 void eraseEntry(const std::string& key) {
     auto& entries = gBook.index.entries;
     for(const auto& entry : entries) {

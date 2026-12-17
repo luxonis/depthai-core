@@ -22,8 +22,6 @@ class VideoRecorder;
 class ByteRecorder;
 }  // namespace utility
 
-// The record segment logic of RecordVideo, shared by the host node and the RVC4 firmware node: the pre-trigger buffer,
-// START and STOP, the segment limits, the H.264 keyframe wait, the skipped-frame count, the status values and the files.
 namespace record {
 
 struct HeldFrame {
@@ -32,30 +30,21 @@ struct HeldFrame {
     std::uint64_t bytes = 0;
 };
 
-/// What a record node does differently on the host and on the device.
 class Platform {
    public:
     virtual ~Platform();
-    /// The frame to keep in the pre-trigger buffer. The device copies it out of the camera pool.
     virtual std::shared_ptr<Buffer> keep(const std::shared_ptr<Buffer>& frame) {
         return frame;
     }
-    /// CPU access to the payload of the frame while the returned object lives (device DMA memory).
     virtual std::shared_ptr<void> access(const Buffer&) {
         return nullptr;
     }
-    /// Throws std::runtime_error for a frame that this platform cannot record.
     virtual void check(const Buffer&) {}
-    /// The configured rate: the video rate when it is not measured, and the rate of the write-rate warning.
     virtual double fps() = 0;
-    /// Called before the files of a segment are created.
     virtual void claim(const std::vector<std::filesystem::path>&) {}
-    /// A START control began a VIDEO segment (the device asks the upstream encoder for a keyframe).
     virtual void manualStart() {}
     virtual void publish(const std::shared_ptr<RecordStatus>& status) = 0;
-    /// The text of the ERROR status for a failure; savedErrno is errno when the failure was seen.
     virtual std::string failure(const std::string& reason, int savedErrno, bool videoOpened, bool mp4Ok) = 0;
-    /// After the ERROR status, before the exception.
     virtual void failed() {}
 };
 
@@ -78,15 +67,12 @@ struct SessionConfig {
 
 class Session {
    public:
-    /// drops counts the frames that the non-blocking input dropped.
     Session(ThreadedNode& node, Node::Input& input, Node::Input& control, std::atomic<std::uint64_t>& drops, Platform& platform, SessionConfig config);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
-    /// Records until the pipeline stops, then closes the open segment.
     void run();
-    /// Writes what the node holds and closes the open segment (the pipeline stopped).
     void onPipelineStop();
 
    private:

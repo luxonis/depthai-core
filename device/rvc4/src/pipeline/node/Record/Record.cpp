@@ -99,8 +99,6 @@ std::optional<double> fpsFromInput(const Pipeline::NodeConnectionMap& connection
 
 }  // namespace
 
-/// The device side of the shared record logic (record::Session): the recording store, camera pool frames, the camera fps
-/// and the keyframe request to the upstream VideoEncoder.
 struct RecordVideo::State : record::Platform {
     std::shared_ptr<RecordingStoreDevice> store = recordingStore();
     RecordVideo& node;
@@ -117,7 +115,6 @@ struct RecordVideo::State : record::Platform {
 
     State(RecordVideo& self, const RecordVideoProperties& properties)
         : node(self), config(properties), videoFps(properties.fps), stream(resolveStream(properties)) {
-        // A non-blocking input that is full when a frame arrives drops its oldest frame.
         inputDropCallback = node.input.addCallback([this](const std::shared_ptr<ADatatype>&) {
             if(!node.input.getBlocking() && node.input.isFull()) inputDrops.fetch_add(1, std::memory_order_relaxed);
         });

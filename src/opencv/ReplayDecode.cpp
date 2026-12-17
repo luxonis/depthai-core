@@ -684,7 +684,6 @@ bool canonicalLayout(const ImgFrame& frame) {
     return true;
 }
 
-/// Rows of one plane in the payload of a frame.
 struct PlaneRows {
     std::size_t offset = 0;
     std::size_t stride = 0;
@@ -692,7 +691,6 @@ struct PlaneRows {
     int rowBytes = 0;
 };
 
-/// The planes of a replay output type, from its stride and plane offsets. Empty for other types.
 std::vector<PlaneRows> planeRowsOf(const ImgFrame& frame) {
     const auto type = frame.getType();
     const int width = static_cast<int>(frame.getWidth());
@@ -868,7 +866,6 @@ std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outT
     return finishPacked(outType, outW, outH, std::move(packed), frame);
 }
 
-/// Any color conversion, the way ImgFrame::getCvFrame and setCvFrame do it: through BGR. frame is tightly packed.
 std::shared_ptr<ImgFrame> convertColor(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
     ImgFrame packed = frame;  // Shares the payload; a packed frame may leave its plane offsets at 0
     setPackedLayout(packed, frame.getType(), frame.getWidth(), frame.getHeight());

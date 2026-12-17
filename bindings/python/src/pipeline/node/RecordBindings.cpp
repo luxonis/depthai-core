@@ -7,7 +7,7 @@
 
 void bind_record(pybind11::module& m, void* pCallstack) {
     using namespace dai;
-    using namespace node;
+    using namespace dai::node;
 
     auto recordVideo = ADD_NODE(RecordVideo);
     auto recordMessage = ADD_NODE_DERIVED(RecordMetadataOnly, ThreadedHostNode);

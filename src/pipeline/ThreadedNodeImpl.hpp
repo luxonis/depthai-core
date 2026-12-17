@@ -18,7 +18,6 @@ class ThreadedNode::Impl {
     std::shared_ptr<spdlog::async_logger> logger = makeLogger();
     std::uint64_t loggerProcessId = utility::currentProcessId();
     std::shared_ptr<std::mutex> waitMtx = std::make_shared<std::mutex>();
-    /// The node whose thread runs this code, or null on any other thread.
     static const ThreadedNode*& current() {
         thread_local const ThreadedNode* node = nullptr;
         return node;

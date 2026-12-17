@@ -386,7 +386,6 @@ void playToEnd(ThreadedNode& node, Node::Output& out, PlaybackStream& stream, co
         const bool running = node.mainLoop();
         const bool stopNow = vote.finish(ended && running, stopAtEnd);
         if(natural && running && node.pimpl->logger) node.pimpl->logger->info("Replay finished");
-        // No wait before the stop: output queues stay readable after it, and RecordVideo writes the frames it holds.
         if(stopNow) node.stopPipeline();
     };
     bool natural = false;

@@ -478,8 +478,6 @@ std::shared_ptr<ImgFrame> nativeFromNv12(const std::uint8_t* nv12,
     return frame;
 }
 
-/// A decoded NV12 picture as an output frame. NV12, YUV420p, GRAY8, RGB888i and BGR888i are made here (zero copy for NV12,
-/// full-range YUV of JPEG decoders); the other replay types go through BGR888i and replay::convertPixels.
 std::shared_ptr<ImgFrame> frameFromNv12(const std::uint8_t* nv12,
                                         int stride,
                                         int uvOffset,
@@ -583,7 +581,6 @@ void saveNv12Sample(GstPlayer& player, GstSample* sample, const std::filesystem:
     output.close();
 }
 
-/// The frames of a recording folder; a .dai recording must be closed.
 replay::ListedSource listClosedFrames(const std::filesystem::path& directory) {
     auto listed = replay::listFrameDirectory(directory);
     if(listed.dai) replay::rejectOpenDaiRecording(directory, listed.stream);
@@ -925,8 +922,6 @@ DecodedImage decodeImage(const std::filesystem::path& path, const std::function<
 
 }  // namespace
 
-/// Keeps the metadata message of each of frameCount frames, by the rule of the host (replay::alignMetadata): image frames
-/// select by the number in their file name. More messages than frames are accepted.
 void alignToFrames(ReplayVideo::State& state, int frameCount) {
     if(!state.recorded || frameCount <= 0) return;
     std::vector<std::int64_t> sequences;
@@ -1244,7 +1239,6 @@ void ReplayVideo::buildStage1() {
                 std::error_code removeError;
                 std::filesystem::remove_all(directory, removeError);
                 const int expected = state->count;
-                // The whole set before the first frame: a set over the limit fails before it evicts or fills /data
                 if(expected > 0) replayCacheEnsure(static_cast<std::uint64_t>(expected) * nv12StoredBytes(state->srcW, state->srcH));
                 std::filesystem::create_directories(directory);
                 try {
@@ -1342,7 +1336,6 @@ void ReplayVideo::run() {
         if(state->player != nullptr) state->player->restart();
     };
     stream.ended = [this, &stream](int sent) {
-        // Only a decoded video ends early: its frame count is an estimate until the first pass ends
         const int got = state->count <= 0 ? sent : ((sent % state->count) == 0 && sent > 0 ? state->count : sent % state->count);
         if(got <= 0) throw std::runtime_error("ReplayVideo frame decode failed");
         if(state->count <= 0) {

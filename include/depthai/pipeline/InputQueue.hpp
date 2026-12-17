@@ -49,7 +49,6 @@ class InputQueue {
 
         Node::Input input{*this, {"input", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::Buffer, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
         Node::Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
-        /// False from start() until run() returns. Pipeline stop waits for it before it forwards the rest of the queue.
         std::atomic<bool> finished{true};
     };
 

@@ -23,7 +23,6 @@ class VideoRecorder {
     ~VideoRecorder();
     void init(const std::string& filePath, unsigned int width, unsigned int height, double fps, VideoCodec codec);
     void setH264ParameterSets(span<const std::uint8_t> sps, span<const std::uint8_t> pps);
-    /// False when the H.264 writer skipped the frame (no keyframe yet).
     bool write(span<uint8_t>&, const uint32_t stride = 0);
     void close();
     bool isInitialized() const {

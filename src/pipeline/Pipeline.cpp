@@ -2133,7 +2133,6 @@ void PipelineImpl::waitForReplayNodes() {
         auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
         if(!video && !metadata) continue;
         auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
-        // The thread reads the cache files until it ends. A stop() on that thread leaves the release to the destructor.
         if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
         node->wait();
         if(video) video->releaseAfterStop();
@@ -2370,8 +2369,6 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 void PipelineImpl::stop() {
     std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
     if(!lock.try_lock()) {
-        // A host node thread (for example a status callback) must not wait here: the holder can be a stop() that joins
-        // this thread. The stop thread runs stop() after the holder is done.
         if(onHostNodeThread()) {
             stopAsync();
             return;

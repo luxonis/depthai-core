@@ -6,7 +6,7 @@
 
 void bind_replay(pybind11::module& m, void* pCallstack) {
     using namespace dai;
-    using namespace node;
+    using namespace dai::node;
 
     auto replayVideo = ADD_NODE(ReplayVideo);
     auto replayMessage = ADD_NODE(ReplayMetadataOnly);

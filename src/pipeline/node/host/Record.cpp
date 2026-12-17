@@ -93,7 +93,6 @@ std::filesystem::path canonicalPath(std::filesystem::path path) {
 
 }  // namespace
 
-/// The host side of the shared record logic (record::Session).
 struct RecordHostState : record::Platform {
     RecordVideo& node;
 
@@ -380,8 +379,6 @@ void RecordVideo::buildStage1() {
         const auto recordingDir = resolved.outputDirectory / resolved.recordingName;
         if(creator) {
             std::filesystem::create_directories(resolved.outputDirectory);
-            // Creating the folder claims the name, also against another process. A folder that exists holds another
-            // recording, running or interrupted: writing into it would truncate its files.
             if(!std::filesystem::create_directory(recordingDir)) throw std::runtime_error("Record recording already exists: " + resolved.recordingName);
         }
         std::ofstream marker(recordingDir / (".dai_closed_" + resolved.streamName), std::ios::trunc);

@@ -71,12 +71,8 @@ struct ListedSource {
 };
 
 ListedSource inspectReplaySource(const std::filesystem::path& path);
-/// The frames of a recording folder (<stream>_<n>.dai, .jpg or .png), sorted by number.
 ListedSource listFrameDirectory(const std::filesystem::path& directory);
-/// One .dai frame: an ImgFrame, or an MJPEG EncodedFrame decoded to BGR888i or GRAY8.
 std::shared_ptr<ImgFrame> readDai(const std::filesystem::path& path);
-/// Throws when the payload of a replay output type is smaller than its stride and plane offsets need. name, when set,
-/// ends the message.
 void checkPlaneLayout(const ImgFrame& frame, const std::string& name = {});
 std::filesystem::path resolveArchiveEntry(const std::filesystem::path& root, const std::string& entry, bool metadataOnly);
 

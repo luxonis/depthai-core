@@ -82,8 +82,6 @@ struct H26xNals {
 };
 
 #ifdef DEPTHAI_ENABLE_MP4V2
-// Each box in [start, end) has a size that fits, and the boxes of a container fill it exactly. mp4v2 writes a size
-// after the box content: a close that failed leaves 0 or a size past the end of the file.
 bool boxesFit(std::ifstream& file, std::uint64_t start, std::uint64_t end, bool topLevel, bool& moov) {
     static constexpr const char* containers[] = {"moov", "trak", "mdia", "minf", "stbl", "dinf", "edts", "udta"};
     std::uint64_t offset = start;
@@ -110,7 +108,6 @@ bool boxesFit(std::ifstream& file, std::uint64_t start, std::uint64_t end, bool 
     return true;
 }
 
-// True when the file has a moov box and every box size is consistent. A close that could not write the index fails this.
 bool completeMp4(const std::string& path) {
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
@@ -344,7 +341,6 @@ void EncodedVideoRecorder::close() {
     MP4Close(handle);
     const int closeError = errno;
     if(closeError == ENOSPC) throw std::runtime_error("ENOSPC closing MP4 file");
-    // MP4Close returns no result, and errno alone is not reliable: check the file it left
     if(!completeMp4(path)) {
         throw std::runtime_error("Failed to close MP4 file " + path + (closeError != 0 ? std::string(": ") + std::strerror(closeError) : std::string()));
     }

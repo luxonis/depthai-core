@@ -182,7 +182,6 @@ void readUploadChunks(const std::filesystem::path& path, std::uint64_t size, boo
     }
 }
 
-/// Uploads files under one cache key: a hit returns at once, a failure releases or aborts the key.
 std::string uploadToCache(Device& device,
                           const std::shared_ptr<spdlog::async_logger>& logger,
                           const std::string& hash,
@@ -228,7 +227,6 @@ std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logge
     });
 }
 
-/// Uploads a flat set of files (name -> local path) as one cache directory.
 std::string uploadFiles(Device& device,
                         const std::shared_ptr<spdlog::async_logger>& logger,
                         const std::string& hash,
@@ -323,7 +321,6 @@ replay::CacheSlot acquireSlot(ReplayRuntime& runtime,
     return slot;
 }
 
-/// Extracts a host archive into the host cache (or finds it there) and returns the extracted root.
 std::filesystem::path extractArchiveToCache(ReplayRuntime& runtime,
                                             const std::shared_ptr<spdlog::async_logger>& logger,
                                             const std::filesystem::path& archive,
@@ -356,7 +353,6 @@ std::filesystem::path extractArchiveToCache(ReplayRuntime& runtime,
     return slot.path;
 }
 
-/// Leaves the stop vote and releases the cache entries of a prepared source.
 void releaseRuntime(ReplayRuntime& runtime, const std::shared_ptr<spdlog::async_logger>& logger) {
     runtime.vote.abandon();
     try {
@@ -625,8 +621,6 @@ std::uint64_t uploadBytes(const std::filesystem::path& path) {
 }  // namespace
 
 void checkDeviceReplayCacheFit(Pipeline& pipeline) {
-    // One start holds all of its uploads together, and each upload may evict idle entries to make room for itself.
-    // Refuse the start before the first upload when its sources cannot be held together.
     std::map<const Device*, std::pair<std::shared_ptr<Device>, std::map<std::string, std::uint64_t>>> uploads;
     for(const auto& node : pipeline.getAllNodes()) {
         std::shared_ptr<Device> device;

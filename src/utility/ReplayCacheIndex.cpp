@@ -95,7 +95,6 @@ CacheIndex CacheIndex::load(const std::filesystem::path& dir, std::uint64_t defa
     if(root.contains("entries")) {
         for(const auto& item : root["entries"]) index.entries.push_back(entryFromJson(item));
     }
-    // A process that was killed never released its holds. Its entries are idle: eviction and clear may remove them.
     for(auto& entry : index.entries) {
         entry.holds.erase(std::remove_if(entry.holds.begin(), entry.holds.end(), [](const CacheHold& hold) { return !processAlive(hold.pid); }),
                           entry.holds.end());

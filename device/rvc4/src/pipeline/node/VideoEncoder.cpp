@@ -50,7 +50,6 @@ static GstBufferPool* createPool(GstCaps* caps, int width, int height) {
     const gint alignedw = (width + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
     const gint alignedh = (height + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
     const gsize pool_size = static_cast<gsize>(alignedw) * static_cast<gsize>(alignedh) * 4;
-    // The hardware JPEG encoder maps about 1.5 bytes per pixel plus 256 KiB of the output buffer; a smaller buffer aborts it.
     const gsize min_jpeg_size = static_cast<gsize>(width) * static_cast<gsize>(height) * 3 / 2 + 512 * 1024;
     const gsize aligned_size = pool_size > min_jpeg_size ? pool_size : min_jpeg_size;
 

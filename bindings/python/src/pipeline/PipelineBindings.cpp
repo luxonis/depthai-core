@@ -590,7 +590,6 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              [](Pipeline& p) {
                  trackStartedPipeline(p);
                  dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
-                 // start() joins the threads of the last run and prepares replay sources. A Python node thread needs the GIL to end.
                  callWithoutGil([&p] { p.start(); });
              })
         .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
@@ -620,7 +619,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("processTasks", &Pipeline::processTasks, py::arg("waitForTasks") = false, py::arg("timeoutSeconds") = -1.0)
         .def("enableHolisticRecord", &Pipeline::enableHolisticRecord, py::arg("recordConfig"), DOC(dai, Pipeline, enableHolisticRecord))
         .def("enableHolisticReplay",
-             &Pipeline::enableHolisticReplay,
+             py::overload_cast<const std::string&, std::optional<HolisticReplayOnEnd>>(&Pipeline::enableHolisticReplay),
              py::arg("recordingPath"),
              py::arg("onEnd") = std::nullopt,
              DOC(dai, Pipeline, enableHolisticReplay))
