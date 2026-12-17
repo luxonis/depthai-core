@@ -10,7 +10,7 @@
 
 namespace {
 
-enum class Field { ACCELEROMETER, GYROSCOPE, MAGNETOMETER };
+enum class Field { ACCELEROMETER, GYROSCOPE, MAGNETOMETER, ROTATION_VECTOR };
 
 const dai::IMUReport& reportOf(const dai::IMUPacket& packet, Field field) {
     switch(field) {
@@ -20,6 +20,8 @@ const dai::IMUReport& reportOf(const dai::IMUPacket& packet, Field field) {
             return packet.gyroscope;
         case Field::MAGNETOMETER:
             return packet.magneticField;
+        case Field::ROTATION_VECTOR:
+            return packet.rotationVector;
     }
     return packet.acceleroMeter;
 }
@@ -32,6 +34,8 @@ const char* nameOf(Field field) {
             return "gyroscope";
         case Field::MAGNETOMETER:
             return "magnetometer";
+        case Field::ROTATION_VECTOR:
+            return "rotation vector";
     }
     return "";
 }
@@ -127,6 +131,9 @@ void checkRates(const std::vector<std::pair<dai::IMUSensor, Field>>& sensors, co
         if(imuName == "BMI270" && sensor.second == Field::MAGNETOMETER) {
             SKIP("BMI270 has no magnetometer");
         }
+        if(imuName == "BMI270" && sensor.second == Field::ROTATION_VECTOR) {
+            SKIP("BMI270 has no rotation vector");
+        }
     }
     CAPTURE(imuName);
     const auto platform = p.getDefaultDevice()->getPlatform();
@@ -178,6 +185,10 @@ TEST_CASE("IMU accelerometer at 100 Hz and gyroscope at 400 Hz keep their rates"
 
 TEST_CASE("IMU accelerometer and gyroscope in the IMU frame at 480 Hz and 400 Hz keep their rates") {
     checkRates({{dai::IMUSensor::ACCELEROMETER_UNCALIBRATED, Field::ACCELEROMETER}, {dai::IMUSensor::GYROSCOPE_UNCALIBRATED, Field::GYROSCOPE}}, {480, 400});
+}
+
+TEST_CASE("IMU rotation vector at 100 Hz keeps its rate next to the accelerometer at 400 Hz") {
+    checkRates({{dai::IMUSensor::ACCELEROMETER_RAW, Field::ACCELEROMETER}, {dai::IMUSensor::ROTATION_VECTOR, Field::ROTATION_VECTOR}}, {400, 100});
 }
 
 TEST_CASE("IMU magnetometer at a lower rate does not slow down the accelerometer and gyroscope") {

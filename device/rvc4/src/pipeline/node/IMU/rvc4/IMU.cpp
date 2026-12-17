@@ -195,6 +195,23 @@ static void setTimestampFromPackets(std::shared_ptr<dai::IMUData>& imuData) {
     imuData->tsDevice = deviceTs;
     imuData->tsSystem = systemTs;
 }
+using ImuReport = dai::utility::ImuPacketAssembler::Report;
+static constexpr std::array<ImuReport, 4> ALL_REPORTS = {ImuReport::ACCELEROMETER, ImuReport::GYROSCOPE, ImuReport::MAGNETOMETER, ImuReport::ROTATION_VECTOR};
+
+static const char* reportName(ImuReport report) {
+    switch(report) {
+        case ImuReport::ACCELEROMETER:
+            return "accelerometer";
+        case ImuReport::GYROSCOPE:
+            return "gyroscope";
+        case ImuReport::MAGNETOMETER:
+            return "magnetometer";
+        case ImuReport::ROTATION_VECTOR:
+            return "rotation vector";
+    }
+    return "";
+}
+
 static useconds_t pollIntervalUs(uint32_t sampleRateHz) {  // A quarter period: the sensor can run faster than requested, and a late read gives a burst
     return 250000 / std::max<uint32_t>(sampleRateHz, 1);
 }
@@ -549,6 +566,7 @@ void IMU::run() {
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
     std::vector<std::thread> activeProducerThreads;
+    std::vector<std::pair<size_t, char*>> streamingReports;  // Index into initialReports and shared buffer of each stream that started
     auto imuDataOut = std::make_shared<dai::IMUData>();
     {
         std::lock_guard<std::mutex> dataLock(packetMtx);
@@ -619,12 +637,19 @@ void IMU::run() {
                 logger->warn("Max sample rate for {} sensor is: {} Hz. Configured to max sample rate available.",
                              initialReports.at(i).streamConfig.sensorDataType,
                              initialReports.at(i).sensorDirectChannel.supportedSampleRates().back());
+            } else if(initialReports.at(i).streamConfig.resampled) {  // The sensor hub rounds a rate up to one it supports and delivers that rate
+                const auto& rates = initialReports.at(i).sensorDirectChannel.supportedSampleRates();
+                const auto requested = static_cast<int>(initialReports.at(i).streamConfig.sampleRateHz);
+                const auto native = std::find_if(rates.begin(), rates.end(), [requested](int rate) { return rate >= requested; });
+                if(native != rates.end() && *native != requested) {
+                    const auto& sensor = initialReports.at(i).streamConfig.sensorDataType;
+                    logger->info("The {} sensor does not support {} Hz, it samples at {} Hz", sensor, requested, *native);
+                }
             }
         }
 
-        std::vector<std::pair<size_t, char*>> streamingReports;  // All start before the producers, so that the assembler has each report and rate first
         uint32_t maxRateHz = 0;
-        for(auto i = 0; i < initialReports.size(); i++) {
+        for(auto i = 0; i < initialReports.size(); i++) {  // All streams start before the producers, so that the assembler has each report and rate first
             auto& report = initialReports.at(i);
             char* shared_buff_ptr = report.sensorDirectChannel.startStreaming(report.streamConfig);
             if(NULL == shared_buff_ptr) {
@@ -664,10 +689,9 @@ void IMU::run() {
 
         if(streamingReports.empty()) {
             for(auto& report : initialReports) {
-                report.sensorDirectChannel.stopStreaming(report.streamConfig.calibrated, report.streamConfig.resampled);
                 report.sensorDirectChannel.cleanup();
             }
-            throw std::runtime_error("Failed to start the streaming of all requested IMU sensors.");
+            throw std::runtime_error("None of the requested IMU sensors started streaming.");
         }
         {
             std::lock_guard<std::mutex> dataLock(packetMtx);
@@ -688,6 +712,7 @@ void IMU::run() {
 
     auto lastDropWarning = steady_clock::now() - seconds(1);
     size_t droppedSinceWarning = 0;
+    std::array<bool, ALL_REPORTS.size()> absentWarned{};
     unsigned int sampleCnt = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
@@ -709,6 +734,7 @@ void IMU::run() {
             auto tAbsoluteEnd = steady_clock::now();
             dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
         } else {
+            std::array<bool, ALL_REPORTS.size()> absentNow{};
             {
                 std::unique_lock<std::mutex> dataLock(packetMtx);
                 cv.wait(dataLock, []() { return readerStopped || !completedPackets.empty(); });
@@ -719,6 +745,19 @@ void IMU::run() {
                 imuDataOut->packets.push_back(std::move(completedPackets.front()));
                 completedPackets.pop_front();
                 ++sampleCnt;
+                for(size_t r = 0; r < ALL_REPORTS.size(); r++) {
+                    if(!absentWarned[r] && packetAssembler.isAbsent(ALL_REPORTS[r])) {
+                        absentWarned[r] = true;
+                        absentNow[r] = true;
+                    }
+                }
+            }
+            for(size_t r = 0; r < ALL_REPORTS.size(); r++) {
+                if(absentNow[r]) {
+                    logger->warn("The {} report delivered no sample for {} s, the packets go on without it",
+                                 reportName(ALL_REPORTS[r]),
+                                 dai::utility::ImuPacketAssembler::ABSENT_AFTER_SECONDS);
+                }
             }
             if(droppedSinceWarning > 0 && steady_clock::now() - lastDropWarning >= seconds(1)) {
                 logger->warn("Dropped {} IMU packets because the host reads them too slowly", droppedSinceWarning);
@@ -769,9 +808,12 @@ void IMU::run() {
         for(auto& producerThread : activeProducerThreads) {
             producerThread.join();
         }
-        for(auto i = 0; i < initialReports.size(); i++) {
-            initialReports.at(i).sensorDirectChannel.stopStreaming(initialReports.at(i).streamConfig.calibrated, initialReports.at(i).streamConfig.resampled);
-            initialReports.at(i).sensorDirectChannel.cleanup();
+        for(const auto& [i, shared_buff_ptr] : streamingReports) {  // Only a stream that started is stopped
+            auto& report = initialReports.at(i);
+            report.sensorDirectChannel.stopStreaming(report.streamConfig.calibrated, report.streamConfig.resampled);
+        }
+        for(auto& report : initialReports) {
+            report.sensorDirectChannel.cleanup();
         }
     }
 }

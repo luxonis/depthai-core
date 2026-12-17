@@ -1,19 +1,36 @@
 #include "depthai/pipeline/node/IMU.hpp"
 
+#include <stdexcept>
+
 #include "spdlog/fmt/fmt.h"
 
 namespace dai {
 namespace node {
 
+namespace {
+
+void checkReportRate(uint32_t reportRate) {
+    if(reportRate == 0) {
+        throw std::invalid_argument("The IMU report rate must be above 0 Hz");
+    }
+}
+
+}  // namespace
+
 void IMU::enableIMUSensor(IMUSensorConfig sensorConfig) {
+    checkReportRate(sensorConfig.reportRate);
     properties.imuSensors.push_back(sensorConfig);
 }
 
 void IMU::enableIMUSensor(const std::vector<IMUSensorConfig>& sensorConfigs) {
+    for(const auto& sensorConfig : sensorConfigs) {
+        checkReportRate(sensorConfig.reportRate);
+    }
     properties.imuSensors = sensorConfigs;
 }
 
 void IMU::enableIMUSensor(IMUSensor sensor, uint32_t reportRate) {
+    checkReportRate(reportRate);
     IMUSensorConfig config;
     config.sensorId = sensor;
     config.reportRate = reportRate;
@@ -21,6 +38,7 @@ void IMU::enableIMUSensor(IMUSensor sensor, uint32_t reportRate) {
 }
 
 void IMU::enableIMUSensor(const std::vector<IMUSensor>& sensors, uint32_t reportRate) {
+    checkReportRate(reportRate);
     std::vector<IMUSensorConfig> configs;
     for(auto& sensor : sensors) {
         IMUSensorConfig config;

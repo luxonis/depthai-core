@@ -718,6 +718,9 @@ dai_set_test_labels(circular_buffer_test onhost ci)
 dai_add_test(imu_packet_assembler_test src/onhost_tests/utility/imu_packet_assembler_test.cpp)
 dai_set_test_labels(imu_packet_assembler_test onhost ci)
 
+dai_add_test(imu_node_host_test src/onhost_tests/pipeline/node/imu_node_host_test.cpp)
+dai_set_test_labels(imu_node_host_test onhost ci)
+
 # EventsManager test
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
     dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)

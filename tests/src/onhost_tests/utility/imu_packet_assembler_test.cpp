@@ -297,6 +297,53 @@ TEST_CASE("clear() forgets the reports and the samples") {
     CHECK(c.packets[0].acceleroMeter.sequence == 0);
 }
 
+TEST_CASE("A report that delivers nothing holds the packets back for 2 s, then they go on without it") {
+    Collector c;
+    c.assembler.enable(Report::ACCELEROMETER, 100);
+    c.assembler.enable(Report::GYROSCOPE, 100);
+
+    for(int i = 1; i < 200; i++) c.accel(i);
+    CHECK(c.packets.empty());
+    CHECK_FALSE(c.assembler.isAbsent(Report::GYROSCOPE));
+
+    c.accel(200);  // 2 s of accelerometer samples without a gyroscope sample
+    CHECK(c.assembler.isAbsent(Report::GYROSCOPE));
+    CHECK_FALSE(c.assembler.isAbsent(Report::ACCELEROMETER));
+    c.accel(201);
+    CHECK(c.accelSequences() == Sequences{200, 201});
+    CHECK(c.gyroSequences() == Sequences{0, 0});
+
+    // Its first sample brings it back into the packets
+    c.gyro(1);
+    CHECK_FALSE(c.assembler.isAbsent(Report::GYROSCOPE));
+    c.accel(202);
+    CHECK(c.accelSequences() == Sequences{200, 201, 202});
+    CHECK(c.gyroSequences() == Sequences{0, 0, 1});
+}
+
+TEST_CASE("A faster report that delivers nothing does not stop the slower ones") {
+    Collector c;
+    c.assembler.enable(Report::ACCELEROMETER, 100);
+    c.assembler.enable(Report::ROTATION_VECTOR, 400);  // RVC4 streams no rotation vector above 200 Hz
+
+    for(int i = 1; i <= 200; i++) c.accel(i);
+    CHECK(c.assembler.isAbsent(Report::ROTATION_VECTOR));
+    CHECK(c.accelSequences() == Sequences{200});
+    for(int i = 201; i <= 203; i++) c.accel(i);
+    CHECK(c.accelSequences() == Sequences{200, 201, 202, 203});
+}
+
+TEST_CASE("With unknown rates, a report that delivers nothing is absent after 8 samples of another") {
+    Collector c;
+    c.assembler.enable(Report::ACCELEROMETER, 0);
+    c.assembler.enable(Report::GYROSCOPE, 0);
+    for(int i = 1; i <= 7; i++) c.accel(i);
+    CHECK(c.packets.empty());
+    c.accel(8);
+    CHECK(c.assembler.isAbsent(Report::GYROSCOPE));
+    CHECK(c.accelSequences() == Sequences{8});
+}
+
 TEST_CASE("Each report keeps its rate over a long run with timing jitter") {
     struct Stream {
         Report report;

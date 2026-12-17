@@ -37,21 +37,27 @@ class IMU : public DeviceNodeCRTP<DeviceNode, IMU, IMUProperties>, public Source
 
     /**
      * Enable a new IMU sensor with explicit configuration
+     * @throws std::invalid_argument when the report rate is 0 Hz
      */
     void enableIMUSensor(IMUSensorConfig sensorConfig);
 
     /**
      * Enable a list of IMU sensors with explicit configuration
+     * @throws std::invalid_argument when a report rate is 0 Hz
      */
     void enableIMUSensor(const std::vector<IMUSensorConfig>& sensorConfigs);
 
     /**
      * Enable a new IMU sensor with default configuration
+     * @param reportRate Requested rate in Hz; the sensor rounds it to a rate it supports and each report is delivered at its own rate
+     * @throws std::invalid_argument when reportRate is 0
      */
     void enableIMUSensor(IMUSensor sensor, uint32_t reportRate);
 
     /**
      * Enable a list of IMU sensors with default configuration
+     * @param reportRate Requested rate in Hz of each sensor; the sensor rounds it to a rate it supports
+     * @throws std::invalid_argument when reportRate is 0
      */
     void enableIMUSensor(const std::vector<IMUSensor>& sensors, uint32_t reportRate);
 
