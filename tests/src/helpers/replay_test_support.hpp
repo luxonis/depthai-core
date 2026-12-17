@@ -137,6 +137,13 @@ inline bool near(double value, double expected, double tol) {
     return std::fabs(value - expected) <= tol;
 }
 
+inline void checkMeanY(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames, double tolerance) {
+    REQUIRE(frames.size() == 30);
+    for(int index = 0; index < 30; ++index) {
+        CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + 7.0 * index, tolerance));
+    }
+}
+
 inline void checkArrivals(const std::vector<std::chrono::steady_clock::time_point>& arrivals, const std::vector<double>& nominalMs) {
     REQUIRE(arrivals.size() == nominalMs.size());
     REQUIRE(arrivals.size() >= 2);
@@ -269,11 +276,13 @@ struct HostReplay {
     }
 };
 
-inline std::vector<std::shared_ptr<dai::ImgFrame>> takeFrames(const std::shared_ptr<dai::MessageQueue>& queue, int count) {
+inline std::vector<std::shared_ptr<dai::ImgFrame>> takeFrames(const std::shared_ptr<dai::MessageQueue>& queue,
+                                                              int count,
+                                                              std::chrono::milliseconds timeout = std::chrono::seconds(10)) {
     std::vector<std::shared_ptr<dai::ImgFrame>> frames;
     frames.reserve(static_cast<std::size_t>(count));
     for(int i = 0; i < count; ++i) {
-        auto frame = record_test::getFor<dai::ImgFrame>(*queue, std::chrono::seconds(10));
+        auto frame = record_test::getFor<dai::ImgFrame>(*queue, timeout);
         REQUIRE(frame != nullptr);
         frames.push_back(frame);
     }
@@ -360,10 +369,6 @@ struct DeviceReplay {
         cache.watch(*pipeline);
         recordings = std::make_unique<RecordingGuard>(*device, *pipeline);
         return *pipeline;
-    }
-
-    dai::Pipeline& nextPipeline() {
-        return begin();
     }
 };
 

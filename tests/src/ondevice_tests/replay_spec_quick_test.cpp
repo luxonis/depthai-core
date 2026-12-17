@@ -8,8 +8,11 @@
 #include <thread>
 
 #include "../ReplayArchiveFixture.hpp"
+#include "../helpers/record_test_api.hpp"
+#include "../helpers/replay_test_api.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
+#include "device/DeviceReplayCache.hpp"
 #include "opencv/ReplayInternal.hpp"
 #include "utility/RecordReplayImpl.hpp"
 
@@ -17,13 +20,6 @@ using namespace std::chrono_literals;
 using Catch::Matchers::ContainsSubstring;
 
 namespace {
-std::shared_ptr<dai::Device> openRvc4() {
-    for(const auto& info : dai::Device::getAllAvailableDevices()) {
-        if(info.platform == X_LINK_RVC4) return std::make_shared<dai::Device>(info);
-    }
-    return nullptr;
-}
-
 void image(const std::filesystem::path& path, int value) {
     REQUIRE(cv::imwrite(path.string(), cv::Mat(16, 28, CV_8UC3, cv::Scalar(value, value, value))));
 }
@@ -54,14 +50,14 @@ std::pair<std::string, std::string> upload(dai::Device& device, const std::files
     const auto hash = dai::replay::sha1OfDirectory(directory);
     std::map<std::string, std::uint64_t> files;
     for(const auto& entry : std::filesystem::directory_iterator(directory)) files.emplace(entry.path().filename().string(), entry.file_size());
-    const auto prepared = device.replayCacheBeginDirectory(hash, files);
+    const auto prepared = dai::DeviceReplayCache::beginDirectory(device, hash, files);
     if(!std::get<0>(prepared)) {
         for(const auto& file : files) {
             std::ifstream input(directory / file.first, std::ios::binary);
             const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-            device.replayCacheWriteFile(hash, file.first, 0, bytes);
+            dai::DeviceReplayCache::write(device, hash, file.first, 0, bytes);
         }
-        device.replayCacheCommit(hash);
+        dai::DeviceReplayCache::commit(device, hash);
     }
     return {hash, std::get<1>(prepared)};
 }
@@ -75,7 +71,7 @@ TEST_CASE("RVC4 quick fixes preserve metadata and strict numeric order", "[spec-
     image(files.path / "cam_3abc.png", 100);
     metadata(files.path / "cam.mcap", 2);
     const auto hash = dai::replay::sha1OfDirectory(files.path);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     {
         dai::Pipeline pipeline(device);
@@ -110,15 +106,15 @@ TEST_CASE("RVC4 quick fixes preserve metadata and strict numeric order", "[spec-
         }
         pipeline.stop();
     }
-    device = openRvc4();
+    device = record_test::openFirst(dai::Platform::RVC4);
     REQUIRE(device);
-    REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(hash)));
+    REQUIRE_FALSE(replay_test::hasSource(*device, hash));
 }
 
 TEST_CASE("RVC4 resize without metadata keeps an output-sized identity", "[spec-quick][rvc4]") {
     replaytest::Directory files;
     image(files.path / "cam_0.png", 80);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     dai::Pipeline pipeline(device);
     auto replay = pipeline.create<dai::node::ReplayVideo>();
@@ -139,7 +135,7 @@ TEST_CASE("RVC4 rejects missing explicit metadata and names every stream", "[spe
     replaytest::Directory files;
     image(files.path / "left_0.png", 80);
     if(!missingMetadata) image(files.path / "right_0.png", 140);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     const auto source = upload(*device, files.path);
     {
@@ -154,7 +150,7 @@ TEST_CASE("RVC4 rejects missing explicit metadata and names every stream", "[spe
             REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("left") && ContainsSubstring("right"));
     }
     if(!device->isClosed()) {
-        device->replayCacheRelease({source.first});
+        dai::DeviceReplayCache::release(*device, {source.first});
         device->clearReplayCache();
     }
 }
@@ -167,7 +163,7 @@ TEST_CASE("RVC4 metadata archive selection ignores a same-named directory", "[sp
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     const auto archive = files.path / "recording.tar";
     replaytest::writeArchive(archive, {{"cam/", {}, true}, {"cam.mcap", bytes}});
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     dai::Pipeline pipeline(device);
     auto replay = pipeline.create<dai::node::ReplayMetadataOnly>();
@@ -186,7 +182,7 @@ TEST_CASE("RVC4 metadata archive selection ignores a same-named directory", "[sp
 
 TEST_CASE("RVC4 duration limit retains frames received before START", "[spec-quick][rvc4]") {
     replaytest::Directory files;
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     dai::Pipeline pipeline(device);
     auto record = pipeline.create<dai::node::RecordVideo>();
@@ -226,7 +222,7 @@ TEST_CASE("RVC4 duration limit retains frames received before START", "[spec-qui
 TEST_CASE("RVC4 predecode progress includes the final frame for odd totals", "[spec-quick][rvc4]") {
     replaytest::Directory files;
     for(int index = 0; index < 25; ++index) image(files.path / ("cam_" + std::to_string(index) + ".png"), 80);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     std::atomic<bool> finalProgress{false};
     const auto callback = device->addLogCallback([&](dai::LogMessage message) {
@@ -248,7 +244,7 @@ TEST_CASE("RVC4 predecode progress includes the final frame for odd totals", "[s
 
 TEST_CASE("RVC4 does not duplicate the host's missing-trigger warning", "[spec-quick][rvc4]") {
     replaytest::Directory files;
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     std::atomic<int> deviceWarnings{0};
     const auto callback = device->addLogCallback([&](dai::LogMessage message) {

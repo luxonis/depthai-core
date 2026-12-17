@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -16,7 +17,6 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "depthai/utility/RecordReplay.hpp"
-#include "test_sha1.hpp"
 #include "utility/RecordReplayImpl.hpp"
 
 namespace record_test {
@@ -36,6 +36,14 @@ inline bool recordDataAvailable() {
     (void)recordDataRoot;
     return false;
 #endif
+}
+
+inline std::vector<std::uint8_t> readBytes(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if(!input) {
+        throw std::runtime_error("cannot read " + path.string());
+    }
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
 
 inline std::chrono::steady_clock::time_point steadyAtMs(std::int64_t ms) {
@@ -87,7 +95,7 @@ inline std::shared_ptr<dai::ImgFrame> makeImg(int width, int height, int n) {
 }
 
 inline std::vector<std::vector<std::uint8_t>> accessUnits(const std::filesystem::path& path) {
-    const auto bytes = test_hash::readBytes(path);
+    const auto bytes = readBytes(path);
     const std::uint8_t marker[5] = {0x00, 0x00, 0x00, 0x01, 0x67};
     std::vector<std::size_t> starts;
     if(bytes.size() >= 5) {

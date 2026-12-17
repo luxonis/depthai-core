@@ -1,9 +1,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
-#include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
-#include <optional>
 #include <stdexcept>
 
 #include "../utility/RecordReplayImpl.hpp"
@@ -97,72 +95,6 @@ void VideoRecorder::close() {
         cvWriter->release();
     }
     initialized = false;
-}
-
-VideoPlayer::~VideoPlayer() {
-    close();
-}
-
-void VideoPlayer::init(const std::string& filePath) {
-    if(initialized) {
-        throw std::runtime_error("VideoPlayer already initialized");
-    }
-    if(filePath.empty()) {
-        throw std::runtime_error("VideoPlayer file path is empty");
-    }
-    if(!std::filesystem::is_regular_file(filePath)) {
-        throw std::runtime_error("VideoPlayer file does not exist: " + filePath);
-    }
-    cvReader = std::make_unique<cv::VideoCapture>();
-    if(!cvReader->open(filePath, cv::CAP_FFMPEG) || !cvReader->isOpened()) {
-        throw std::runtime_error("Failed to open video with FFMPEG: " + filePath);
-    }
-    initialized = true;
-}
-
-void VideoPlayer::setSize(uint32_t width, uint32_t height) {
-    this->width = width;
-    this->height = height;
-}
-
-std::optional<std::vector<uint8_t>> VideoPlayer::next() {
-    if(!initialized) {
-        throw std::runtime_error("VideoPlayer not initialized");
-    }
-    cv::Mat frame;
-    if(!cvReader->read(frame)) {
-        return std::nullopt;
-    }
-    if(width > 0 && height > 0) {
-        cv::resize(frame, frame, cv::Size(width, height));
-    } else {
-        width = frame.cols;
-        height = frame.rows;
-    }
-    assert(frame.isContinuous());
-    std::vector<uint8_t> data;
-    data.assign(frame.data, frame.data + frame.total() * frame.elemSize());
-    return data;
-}
-
-std::tuple<uint32_t, uint32_t> VideoPlayer::size() {
-    if(!initialized) {
-        throw std::runtime_error("VideoPlayer not initialized");
-    }
-    return {width, height};
-}
-
-void VideoPlayer::restart() {
-    if(!initialized) {
-        throw std::runtime_error("VideoPlayer not initialized");
-    }
-    cvReader->set(cv::CAP_PROP_POS_FRAMES, 0);
-}
-
-void VideoPlayer::close() {
-    if(cvReader && cvReader->isOpened()) {
-        cvReader->release();
-    }
 }
 
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath) {

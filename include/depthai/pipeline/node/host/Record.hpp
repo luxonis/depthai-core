@@ -166,7 +166,6 @@ class RecordVideo : public DeviceNodeCRTP<DeviceNode, RecordVideo, RecordVideoPr
     int inputDropCallback = -1;
     int controlDropCallback = -1;
 
-    bool deviceIsRvc4() const;
     void publishStatus(const std::shared_ptr<RecordStatus>& message);
     void installDropWatchers();
     struct DropWatchInstall {

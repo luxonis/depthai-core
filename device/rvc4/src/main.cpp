@@ -1084,22 +1084,10 @@ int main(int argc, char** args) {
         });
         rpcHandle(*mainRpc, "replayCacheSetLimit", [](std::uint64_t bytes) { dai::replay::writeCacheLimit(bytes); });
         rpcHandle(*mainRpc, "replayCacheClear", []() { dai::replay::clearCache(); });
-        rpcHandle(*mainRpc, "replayCacheQuery", [](std::string hash) {
-            const auto found = dai::replay::lookupCacheEntry(hash);
-            return found ? std::make_tuple(true, found->first.string(), found->second) : std::make_tuple(false, std::string(), std::uint64_t{0});
-        });
-        rpcHandle(*mainRpc, "replayCacheBegin", [](std::string hash, std::uint64_t totalBytes) { dai::replay::prepareCacheUpload(hash, totalBytes, false); });
-        rpcHandle(*mainRpc, "replayCachePrepareFile", [](std::string hash, std::uint64_t totalBytes) {
-            return dai::replay::prepareCacheUpload(hash, totalBytes, true);
-        });
+        rpcHandle(
+            *mainRpc, "replayCachePrepareFile", [](std::string hash, std::uint64_t totalBytes) { return dai::replay::prepareCacheUpload(hash, totalBytes); });
         rpcHandle(*mainRpc, "replayCacheBeginDirectory", [](std::string hash, std::map<std::string, std::uint64_t> files) {
             return dai::replay::prepareCacheDirectoryUpload(hash, files);
-        });
-        rpcHandle(*mainRpc, "replayCacheWrite", [](std::string hash, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
-            dai::replay::writeCacheUpload(hash, {}, offset, bytes);
-        });
-        rpcHandle(*mainRpc, "replayCacheWriteFile", [](std::string hash, std::string filename, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
-            dai::replay::writeCacheUpload(hash, filename, offset, bytes);
         });
         rpcHandle(
             *mainRpc, "replayCacheWriteStream", [](std::string hash, std::string filename, std::uint64_t offset, std::uint64_t size, std::string streamName) {

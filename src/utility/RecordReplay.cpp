@@ -248,34 +248,6 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
     return true;
 }
 
-bool allMatch(const std::vector<std::string>& v1, const std::vector<std::string>& v2) {
-    for(const auto& el : v1) {
-        if(std::find(v2.begin(), v2.end(), el) == v2.end()) return false;
-    }
-    return true;
-}
-std::string matchTo(const std::vector<std::string>& deviceIds, const std::vector<std::string>& filenames, const std::vector<std::string>& nodenames) {
-    std::string deviceId = "";
-    for(const auto& id : deviceIds) {
-        std::vector<std::string> matches;
-        for(const auto& filename : filenames) {
-            if(filename.size() >= 4 && filename.substr(filename.size() - 4, filename.size()) != "meta" && filename.find(id) != std::string::npos) {
-                matches.push_back(filename.substr(id.size() + 1, filename.find_last_of('.') - id.size() - 1));
-            }
-        }
-        if(matches.size() == nodenames.size()) {
-            if(allMatch(matches, nodenames)) {
-                if(deviceId.empty()) {
-                    deviceId = id;
-                } else {
-                    throw std::runtime_error("Multiple recordings match the pipeline configuration - unsupported.");
-                }
-            }
-        }
-    }
-    return deviceId;
-}
-
 #ifndef DEPTHAI_HAVE_OPENCV_SUPPORT
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath) {
     (void)filePath;

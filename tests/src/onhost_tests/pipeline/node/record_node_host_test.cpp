@@ -13,6 +13,7 @@ extern "C" const char* __asan_default_options() {
 namespace {
 
 using Catch::Matchers::ContainsSubstring;
+using record_test::expectFiles;
 using record_test::expectStatus;
 using record_test::HostRecord;
 using record_test::makeEnc;
@@ -58,10 +59,6 @@ std::shared_ptr<dai::RecordStatus> readStopped(record_test::HostRecord& fx) {
     return stopped;
 }
 
-void expectFiles(const std::filesystem::path& dir, const std::vector<std::string>& names) {
-    CHECK(record_test::allFiles(dir) == names);
-}
-
 void beginRecord(record_test::HostRecord& fx) {
     record_test::setFps(*fx.node, 30u);
     fx.pipeline.start();
@@ -84,16 +81,6 @@ void sendControl(record_test::HostRecord& fx, const std::shared_ptr<dai::RecordC
 }
 
 }  // namespace
-
-using Catch::Matchers::ContainsSubstring;
-using record_test::expectStatus;
-using record_test::HostRecord;
-using record_test::makeEnc;
-using record_test::makeEnc265;
-using record_test::makeEncPad;
-using record_test::makeImg;
-using record_test::makeMcap;
-using record_test::sendFrame;
 
 TEST_CASE("data record helpers", "[record][data]") {
     if(!record_test::recordDataAvailable()) SKIP("needs the generated data");

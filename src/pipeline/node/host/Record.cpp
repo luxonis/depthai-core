@@ -159,21 +159,12 @@ void RecordVideo::installDropWatchers() {
     countInputDrops.store(true, std::memory_order_relaxed);
 }
 
-bool RecordVideo::deviceIsRvc4() const {
-    const auto device = getDevice();
-    if(!device) return false;
-    try {
-        return device->getPlatform() == Platform::RVC4;
-    } catch(const std::exception&) {
-        return false;
-    }
-}
-
 bool RecordVideo::runOnHost() const {
     if(properties.runOnHostMode == 1) return true;
     if(properties.runOnHostMode == 2) return false;
     if(resolved.ready) return resolved.onHost;
-    if(!deviceIsRvc4()) return true;
+    const auto device = getDevice();
+    if(!device || device->getPlatform() != Platform::RVC4) return true;
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
     if(!legacy) return false;
     bool linked = false;
@@ -202,7 +193,8 @@ void RecordVideo::buildStage1() {
     const bool legacy = properties.recordVideoFileSet || properties.recordMetadataFileSet;
     resolved.ready = false;
     const bool onHost = runOnHost();
-    if(properties.runOnHostMode == 2 && !deviceIsRvc4()) {
+    const auto device = getDevice();
+    if(properties.runOnHostMode == 2 && (!device || device->getPlatform() != Platform::RVC4)) {
         throw std::runtime_error("Record setRunOnHost(false) is not supported without an RVC4 device");
     }
     bool rawOnly = false;

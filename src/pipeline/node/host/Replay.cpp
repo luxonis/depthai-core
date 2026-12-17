@@ -21,6 +21,7 @@
 #include "depthai/pipeline/datatype/DatatypeEnum.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
+#include "device/DeviceReplayCache.hpp"
 #include "opencv/ReplayInternal.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
@@ -40,16 +41,6 @@ namespace {
 
 using Steady = std::chrono::steady_clock;
 using SteadyTime = Steady::time_point;
-
-bool deviceIsRvc4(const DeviceNode& node) {
-    const auto device = node.getDevice();
-    if(!device) return false;
-    try {
-        return device->getPlatform() == Platform::RVC4;
-    } catch(const std::exception&) {
-        return false;
-    }
-}
 
 struct FileSnap {
     std::filesystem::path path;
@@ -200,15 +191,15 @@ std::string uploadToCache(Device& device,
             done += bytes;
             logUploadBoundaries(logger, hash, done, total, lastBucket);
         });
-        device.replayCacheCommit(hash);
+        DeviceReplayCache::commit(device, hash);
         completed = true;
         logUploadBoundaries(logger, hash, total, total, lastBucket);
     } catch(...) {
         try {
             if(completed)
-                device.replayCacheRelease({hash});
+                DeviceReplayCache::release(device, {hash});
             else
-                device.replayCacheAbort(hash);
+                DeviceReplayCache::abort(device, hash);
         } catch(const std::exception&) {
         }
         throw;
@@ -219,12 +210,13 @@ std::string uploadToCache(Device& device,
 
 std::string uploadFile(Device& device, const std::shared_ptr<spdlog::async_logger>& logger, const std::filesystem::path& file, const std::string& hash) {
     const auto total = static_cast<std::uint64_t>(std::filesystem::file_size(file));
-    return uploadToCache(device, logger, hash, device.replayCachePrepareFile(hash, total), total, [&](const std::function<void(std::uint64_t)>& progress) {
-        readUploadChunks(file, total, true, [&](std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
-            device.replayCacheWrite(hash, offset, bytes);
-            progress(bytes.size());
+    return uploadToCache(
+        device, logger, hash, DeviceReplayCache::prepareFile(device, hash, total), total, [&](const std::function<void(std::uint64_t)>& progress) {
+            readUploadChunks(file, total, true, [&](std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+                DeviceReplayCache::write(device, hash, "", offset, bytes);
+                progress(bytes.size());
+            });
         });
-    });
 }
 
 std::string uploadFiles(Device& device,
@@ -240,14 +232,15 @@ std::string uploadFiles(Device& device,
         total += size;
         sizes.emplace(file.first, size);
     }
-    return uploadToCache(device, logger, hash, device.replayCacheBeginDirectory(hash, sizes), total, [&](const std::function<void(std::uint64_t)>& progress) {
-        for(const auto& file : files) {
-            readUploadChunks(file.second, sizes.at(file.first), rejectTrailing, [&](std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
-                device.replayCacheWriteFile(hash, file.first, offset, bytes);
-                progress(bytes.size());
-            });
-        }
-    });
+    return uploadToCache(
+        device, logger, hash, DeviceReplayCache::beginDirectory(device, hash, sizes), total, [&](const std::function<void(std::uint64_t)>& progress) {
+            for(const auto& file : files) {
+                readUploadChunks(file.second, sizes.at(file.first), rejectTrailing, [&](std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+                    DeviceReplayCache::write(device, hash, file.first, offset, bytes);
+                    progress(bytes.size());
+                });
+            }
+        });
 }
 
 void checkDirectoryClosed(const std::filesystem::path& directory) {
@@ -357,7 +350,7 @@ void releaseRuntime(ReplayRuntime& runtime, const std::shared_ptr<spdlog::async_
         if(runtime.onHost)
             replay::releaseReplayNode(runtime.nodeId, runtime.token);
         else if(runtime.device)
-            runtime.device->replayCacheRelease(runtime.cacheKeys);
+            DeviceReplayCache::release(*runtime.device, runtime.cacheKeys);
     } catch(const std::exception& ex) {
         if(logger) logger->warn("Replay cache release failed: {}", ex.what());
     }
@@ -834,7 +827,8 @@ ReplayVideo& ReplayVideo::setStopPipelineAtEnd(bool stopPipeline) {
 bool ReplayVideo::runOnHost() const {
     if(properties.runOnHostMode == 1) return true;
     if(properties.runOnHostMode == 2) return false;
-    return !deviceIsRvc4(*this);
+    const auto device = getDevice();
+    return !device || device->getPlatform() != Platform::RVC4;
 }
 
 void ReplayVideo::buildStage1() {
@@ -850,7 +844,8 @@ void ReplayVideo::buildStage1() {
                                      + replay::frameTypeName(static_cast<ImgFrame::Type>(properties.outFrameType)));
         }
         const bool onHost = runOnHost();
-        if(properties.runOnHostMode == 2 && !deviceIsRvc4(*this)) {
+        const auto device = getDevice();
+        if(properties.runOnHostMode == 2 && (!device || device->getPlatform() != Platform::RVC4)) {
             throw std::runtime_error("ReplayVideo setRunOnHost(false) is not supported without an RVC4 device");
         }
         if(!properties.sourcePathSet || properties.sourcePath.empty()) throw std::runtime_error("ReplayVideo source is not set");
@@ -880,7 +875,7 @@ void ReplayVideo::buildStage1() {
             properties.resolvedOnHost = false;
             properties.sourceHash.clear();
             if(!properties.sizeSet) {
-                const auto size = getDevice()->replayCacheSourceSize(sourcePath.string());
+                const auto size = DeviceReplayCache::sourceSize(*device, sourcePath.string());
                 properties.resolvedWidth = std::get<0>(size);
                 properties.resolvedHeight = std::get<1>(size);
                 properties.resolvedFps = static_cast<float>(std::get<2>(size));
@@ -1210,7 +1205,8 @@ ReplayMetadataOnly& ReplayMetadataOnly::setStopPipelineAtEnd(bool stopPipeline) 
 bool ReplayMetadataOnly::runOnHost() const {
     if(properties.runOnHostMode == 1) return true;
     if(properties.runOnHostMode == 2) return false;
-    return !deviceIsRvc4(*this);
+    const auto device = getDevice();
+    return !device || device->getPlatform() != Platform::RVC4;
 }
 
 void ReplayMetadataOnly::buildStage1() {
@@ -1219,7 +1215,8 @@ void ReplayMetadataOnly::buildStage1() {
         if(prepared) return;
         checkFps(properties.fps, properties.fpsSet, "ReplayMetadataOnly");
         const bool onHost = runOnHost();
-        if(properties.runOnHostMode == 2 && !deviceIsRvc4(*this)) {
+        const auto device = getDevice();
+        if(properties.runOnHostMode == 2 && (!device || device->getPlatform() != Platform::RVC4)) {
             throw std::runtime_error("ReplayMetadataOnly setRunOnHost(false) is not supported without an RVC4 device");
         }
         if(!properties.sourcePathSet || properties.sourcePath.empty()) throw std::runtime_error("ReplayMetadataOnly source is not set");

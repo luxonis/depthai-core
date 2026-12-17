@@ -110,6 +110,17 @@ inline void clearReplayCache(dai::Device& device) {
     device.clearReplayCache();
 }
 
+inline const dai::ReplayCacheEntry* entryWith(const dai::ReplayCacheInfo& info, CacheKind kind, const std::string& hash) {
+    for(const auto& entry : info.entries) {
+        if(entry.kind == kind && entry.sourceHash == hash) return &entry;
+    }
+    return nullptr;
+}
+
+inline bool hasSource(dai::Device& device, const std::string& hash) {
+    return entryWith(device.getReplayCacheInfo(), CacheKind::SOURCE, hash) != nullptr;
+}
+
 inline std::shared_ptr<dai::node::Camera> buildCamera(dai::Pipeline& pipeline, dai::CameraBoardSocket socket, dai::node::ReplayVideo& replay) {
     auto camera = pipeline.create<dai::node::Camera>();
     camera->build(socket, replay);

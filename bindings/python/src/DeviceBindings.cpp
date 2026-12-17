@@ -1011,13 +1011,6 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             py::arg("name"),
             DOC(dai, DeviceBase, deleteRecording))
         .def(
-            "prepareRecordingDownload",
-            [](DeviceBase& device) {
-                py::gil_scoped_release release;
-                device.prepareRecordingDownload();
-            },
-            DOC(dai, DeviceBase, prepareRecordingDownload))
-        .def(
             "isEepromAvailable",
             [](DeviceBase& d) {
                 py::gil_scoped_release release;
@@ -1367,65 +1360,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("bytes"),
              py::call_guard<py::gil_scoped_release>(),
              DOC(dai, DeviceBase, setReplayCacheLimit))
-        .def("clearReplayCache", &DeviceBase::clearReplayCache, py::call_guard<py::gil_scoped_release>(), DOC(dai, DeviceBase, clearReplayCache))
-        .def("replayCacheQuery",
-             &DeviceBase::replayCacheQuery,
-             py::arg("hash"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheQuery))
-        .def("replayCacheBegin",
-             &DeviceBase::replayCacheBegin,
-             py::arg("hash"),
-             py::arg("totalBytes"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheBegin))
-        .def("replayCacheWrite",
-             &DeviceBase::replayCacheWrite,
-             py::arg("hash"),
-             py::arg("offset"),
-             py::arg("bytes"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheWrite))
-        .def("replayCachePrepareFile",
-             &DeviceBase::replayCachePrepareFile,
-             py::arg("hash"),
-             py::arg("totalBytes"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCachePrepareFile))
-        .def("replayCacheBeginDirectory",
-             &DeviceBase::replayCacheBeginDirectory,
-             py::arg("hash"),
-             py::arg("files"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheBeginDirectory))
-        .def("replayCacheWriteFile",
-             &DeviceBase::replayCacheWriteFile,
-             py::arg("hash"),
-             py::arg("filename"),
-             py::arg("offset"),
-             py::arg("bytes"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheWriteFile))
-        .def("replayCacheCommit",
-             &DeviceBase::replayCacheCommit,
-             py::arg("hash"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheCommit))
-        .def("replayCacheAbort",
-             &DeviceBase::replayCacheAbort,
-             py::arg("hash"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheAbort))
-        .def("replayCacheRelease",
-             &DeviceBase::replayCacheRelease,
-             py::arg("keys"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheRelease))
-        .def("replayCacheSourceSize",
-             &DeviceBase::replayCacheSourceSize,
-             py::arg("absolutePath"),
-             py::call_guard<py::gil_scoped_release>(),
-             DOC(dai, DeviceBase, replayCacheSourceSize));
+        .def("clearReplayCache", &DeviceBase::clearReplayCache, py::call_guard<py::gil_scoped_release>(), DOC(dai, DeviceBase, clearReplayCache));
 
     bindConstructors<Device>(device);
 

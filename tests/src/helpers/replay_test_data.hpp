@@ -18,7 +18,6 @@
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "depthai/utility/Compression.hpp"
 #include "record_test_data.hpp"
-#include "test_sha1.hpp"
 
 namespace replay_test {
 
@@ -61,10 +60,6 @@ inline bool replayDataAvailable() {
 #else
     return false;
 #endif
-}
-
-inline std::string hashDir(const std::filesystem::path& dir) {
-    return test_hash::sha1Dir(dir);
 }
 
 inline int bytesPerPixel(dai::ImgFrame::Type type) {
@@ -169,10 +164,6 @@ inline std::vector<std::int64_t> rangeTs(int count, std::int64_t stepMs = 100) {
     return values;
 }
 
-inline void makeMcap(const std::filesystem::path& path, const std::vector<record_test::McapEntry>& entries) {
-    record_test::makeMcap(path, entries, dai::RecordConfig::CompressionLevel::DEFAULT);
-}
-
 inline void makeFullMcap(const std::filesystem::path& path, const std::vector<std::shared_ptr<dai::ImgFrame>>& frames) {
     dai::utility::ByteRecorder recorder;
     recorder.init<dai::proto::img_frame::ImgFrame>(path.string(), dai::RecordConfig::CompressionLevel::DEFAULT, "video");
@@ -259,7 +250,7 @@ inline std::filesystem::path makeTar(const std::filesystem::path& path, const st
     } else if(kind == TarKind::TRUNCATED) {
         const auto full = archive.string() + ".full";
         runTar("tar czf " + shellQuote(full) + " -C " + shellQuote(dir.string()) + " .");
-        const auto bytes = test_hash::readBytes(full);
+        const auto bytes = record_test::readBytes(full);
         const std::size_t keep = std::min<std::size_t>(bytes.size() / 2, 3500);
         std::ofstream output(archive, std::ios::binary);
         output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(keep == 0 ? bytes.size() : keep));

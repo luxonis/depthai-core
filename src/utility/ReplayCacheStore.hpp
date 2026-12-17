@@ -58,7 +58,7 @@ void acquireCacheScratch(const std::string& name);
 void releaseCacheScratch(const std::string& name);
 int cacheScratchHolders(const std::string& name);
 
-std::tuple<bool, std::string, std::uint64_t> prepareCacheUpload(const std::string& hash, std::uint64_t totalBytes, bool hold);
+std::tuple<bool, std::string, std::uint64_t> prepareCacheUpload(const std::string& hash, std::uint64_t totalBytes);
 std::tuple<bool, std::string, std::uint64_t> prepareCacheDirectoryUpload(const std::string& hash, const std::map<std::string, std::uint64_t>& files);
 void writeCacheUpload(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
 void commitCacheUpload(const std::string& hash);

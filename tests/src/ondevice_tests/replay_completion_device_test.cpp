@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "../ReplayArchiveFixture.hpp"
+#include "../helpers/record_test_api.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "utility/RecordReplayImpl.hpp"
@@ -12,13 +13,6 @@
 using namespace std::chrono_literals;
 
 namespace {
-
-std::shared_ptr<dai::Device> openRvc4() {
-    for(const auto& info : dai::Device::getAllAvailableDevices()) {
-        if(info.platform == X_LINK_RVC4) return std::make_shared<dai::Device>(info);
-    }
-    return nullptr;
-}
 
 std::filesystem::path writeSource(const std::filesystem::path& root, bool metadata, int count) {
     const auto frames = root / "frames";
@@ -82,7 +76,7 @@ class IdleHostNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, IdleHostN
 TEST_CASE("Device replay completion stops the host and releases wait", "[replay][completion][rvc4]") {
     const bool metadata = GENERATE(false, true);
     const int count = GENERATE(1, 5);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     replaytest::Directory files;
     const auto source = writeSource(files.path, metadata, count);
@@ -99,7 +93,7 @@ TEST_CASE("Device replay completion stops the host and releases wait", "[replay]
 
 TEST_CASE("Device replay isRunning is true while the pipeline runs", "[replay][completion][rvc4]") {
     const bool metadata = GENERATE(false, true);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     replaytest::Directory files;
     const auto source = writeSource(files.path, metadata, 3);
@@ -132,7 +126,7 @@ TEST_CASE("Device replay isRunning is true while the pipeline runs", "[replay][c
 TEST_CASE("Device replay honors loop and stop-at-end policies", "[replay][completion][rvc4]") {
     const bool metadata = GENERATE(false, true);
     const bool loop = GENERATE(false, true);
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     replaytest::Directory files;
     dai::Pipeline pipeline(device);

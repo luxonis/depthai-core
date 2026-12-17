@@ -11,6 +11,7 @@
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/utility/ReplayCache.hpp"
+#include "device/DeviceReplayCache.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -325,7 +326,7 @@ Camera& Camera::setMockIsp(ReplayVideo& replay) {
         double probedFps = 0.0;
         if(replay.getSourceLocation() == ReplaySourceLocation::DEVICE) {
             if(!mockDevice) throw std::runtime_error("ReplayVideo source size is not set");
-            const auto size = mockDevice->replayCacheSourceSize(source.string());
+            const auto size = DeviceReplayCache::sourceSize(*mockDevice, source.string());
             probedWidth = std::get<0>(size);
             probedHeight = std::get<1>(size);
             probedFps = std::get<2>(size);

@@ -5,7 +5,6 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -52,12 +51,14 @@ namespace dai {
 class Pipeline;
 class PipelineImpl;
 class CrashDumpManager;
+class DeviceReplayCache;
 /**
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
     friend class PipelineImpl;      // Needed for reconnections
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
+    friend class DeviceReplayCache;
 
    public:
     /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
@@ -642,13 +643,6 @@ class DeviceBase {
     void deleteRecording(const std::string& name);
 
     /**
-     * Asks the device to close record nodes and mark recordings as not in use before a download.
-     * Pipeline stop calls this once per device. A missing firmware method throws, and stop logs that error.
-     * @throws std::runtime_error when the device is not RVC4 or the device call fails.
-     */
-    void prepareRecordingDownload();
-
-    /**
      * Reads the RVC4 replay cache. Firmware implements the call. A missing method throws.
      * @throws std::runtime_error when the device is not RVC4 or the call fails.
      */
@@ -665,83 +659,6 @@ class DeviceBase {
      * @throws std::runtime_error when the device is not RVC4 or the call fails.
      */
     void clearReplayCache();
-
-    /**
-     * Looks up one source hash in the RVC4 replay cache.
-     * @return present, device path, and size in bytes.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    std::tuple<bool, std::string, std::uint64_t> replayCacheQuery(const std::string& hash);
-
-    /**
-     * Starts an upload of `totalBytes` for `hash`. An interrupted upload leaves no entry.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    void replayCacheBegin(const std::string& hash, std::uint64_t totalBytes);
-
-    /**
-     * Acquires a cached RVC4 file or reserves space for its upload.
-     * @param hash Lowercase SHA-1 of the file bytes.
-     * @param totalBytes Exact file size.
-     * @return Cache hit, destination device path, and file size.
-     * On a miss the path becomes usable after replayCacheCommit. A hit or
-     * successful commit owns one hold, released by replayCacheRelease after use.
-     * @throws std::runtime_error when the source cannot fit or the RPC is unavailable.
-     */
-    std::tuple<bool, std::string, std::uint64_t> replayCachePrepareFile(const std::string& hash, std::uint64_t totalBytes);
-
-    /**
-     * Acquires an RVC4 directory source or starts its upload using direct filenames and byte sizes.
-     * The content hash covers sorted filenames, a zero byte after each name, and file contents.
-     * @param hash Lowercase SHA-1 of the directory contents.
-     * @param files Filenames and exact file sizes; nested paths and links are not accepted.
-     * @return Cache hit, destination device path, and total file bytes.
-     * On a miss the path becomes usable after replayCacheCommit.
-     * A hit or successful commit owns one hold, released by replayCacheRelease after use.
-     * @throws std::runtime_error when the manifest is invalid or the upload cannot fit in the cache.
-     */
-    std::tuple<bool, std::string, std::uint64_t> replayCacheBeginDirectory(const std::string& hash, const std::map<std::string, std::uint64_t>& files);
-
-    /**
-     * Writes one chunk of an upload. The bytes go over one XLink stream; firmware without stream support gets 1 MiB calls.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    void replayCacheWrite(const std::string& hash, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
-
-    /**
-     * Writes an ordered chunk of a file declared by replayCacheBeginDirectory.
-     * @param hash Content hash of the pending directory upload.
-     * @param filename Direct filename declared in its manifest.
-     * @param offset Next byte offset in this file, starting at zero.
-     * @param bytes File bytes. The bytes go over one XLink stream; firmware without stream support gets 1 MiB calls.
-     * @throws std::runtime_error for an undeclared file, invalid offset, or a write failure.
-     */
-    void replayCacheWriteFile(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
-
-    /**
-     * Finishes an upload after the hash matches.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    void replayCacheCommit(const std::string& hash);
-
-    /**
-     * Drops an unfinished upload so it does not become a cache entry.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    void replayCacheAbort(const std::string& hash);
-
-    /**
-     * Drops cache holds for the given keys. New non-persistent entries are removed
-     * after playback stops; completed uploads are retained if preparation failed before playback.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    void replayCacheRelease(const std::vector<std::string>& keys);
-
-    /**
-     * Reads the width, height, and fps of a source that is already on the device.
-     * @throws std::runtime_error when the device is not RVC4 or the call fails.
-     */
-    std::tuple<int, int, double> replayCacheSourceSize(const std::string& absolutePath);
 
     /**
      * Retrieves current device state in a crash dump format.
@@ -1511,7 +1428,6 @@ class DeviceBase {
 
    private:
     std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> prepareRecordingDownloadWithStatus();
-    void writeReplayCacheChunk(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes);
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
     void startTelemetryLifecycle(bool reconnect);

@@ -103,30 +103,6 @@ class ByteRecorder {
     mcap::ChannelId channelId;
 };
 
-class VideoPlayer {
-   public:
-    ~VideoPlayer();
-    void init(const std::string& filePath);
-    void setSize(uint32_t width, uint32_t height);
-    std::optional<std::vector<uint8_t>> next();
-    std::tuple<uint32_t, uint32_t> size();
-    void restart();
-    void close();
-    bool isInitialized() const {
-        return initialized;
-    }
-
-   private:
-    uint32_t width = 0;
-    uint32_t height = 0;
-    bool initialized = false;
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    std::unique_ptr<cv::VideoCapture> cvReader;
-#else
-    std::unique_ptr<int> cvReader;
-#endif
-};
-
 class BytePlayer {
    public:
     ~BytePlayer();
@@ -167,10 +143,6 @@ class BytePlayer {
 bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure);
 
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config);
-
-bool allMatch(const std::vector<std::string>& v1, const std::vector<std::string>& v2);
-
-std::string matchTo(const std::vector<std::string>& deviceIds, const std::vector<std::string>& filenames, const std::vector<std::string>& nodenames);
 
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath);
 

@@ -17,11 +17,10 @@ extern "C" const char* __asan_default_options() {
 #include "nlohmann/json.hpp"
 
 using Catch::Matchers::ContainsSubstring;
-using record_test::allFiles;
 using record_test::deleteRecording;
 using record_test::DeviceLogCapture;
 using record_test::downloadRecording;
-using record_test::EnvGuard;
+using record_test::expectFiles;
 using record_test::fileCount;
 using record_test::getStatus;
 using record_test::isFrameFile;
@@ -30,7 +29,6 @@ using record_test::listRecordings;
 using record_test::loadImg;
 using record_test::LogCapture;
 using record_test::makeImg;
-using record_test::openRvc4OrSkip;
 using record_test::RecordingGuard;
 using record_test::sendFrame;
 using record_test::setFormat;
@@ -46,9 +44,9 @@ using record_test::setRunOnHost;
 using record_test::setStreamName;
 using record_test::setTransferToHost;
 using record_test::setWaitForTrigger;
+using record_test::skipUnlessThree;
 using record_test::startControl;
 using record_test::stopControl;
-using record_test::TempDir;
 using record_test::uniqueName;
 using record_test::waitUntil;
 using replay_test::makeDaiDir;
@@ -62,71 +60,27 @@ using replay_test::setStopPipelineAtEnd;
 
 namespace {
 
-struct Store {
-    std::shared_ptr<dai::Device> device;
-    EnvGuard unsetReplay;
-    EnvGuard unsetRecord;
-    TempDir dir;
-    DeviceLogCapture devLog;
-    LogCapture hostLog;
-    std::unique_ptr<dai::Pipeline> pipeline;
-    std::unique_ptr<RecordingGuard> guard;
-
-    Store() : device(openRvc4OrSkip()), unsetReplay("DEPTHAI_REPLAY"), unsetRecord("DEPTHAI_RECORD"), devLog(*device, dai::LogLevel::DEBUG) {
-        replay_test::resetReplayCacheLimit(*device);
+struct Store : replay_test::DeviceReplay {
+    Store() {
         try {
             deleteRecording(*device, "test");
         } catch(const std::exception&) {
         }
     }
 
-    ~Store() {
-        try {
-            if(pipeline && pipeline->isRunning()) pipeline->stop();
-            reopenIfClosed(false);
-            if(guard) guard->release();
-        } catch(...) {
-        }
-    }
-
-    void reopenIfClosed(bool skipIfMissing = true) {
-        if(device && !device->isClosed()) return;
-        auto fresh = skipIfMissing ? openRvc4OrSkip() : record_test::openFirst(dai::Platform::RVC4);
-        if(!fresh) return;
-        replay_test::resetReplayCacheLimit(*fresh);
-        devLog.rebind(*fresh);
-        if(guard) guard->rebind(*fresh);
-        device = std::move(fresh);
-    }
-
-    void stop() {
-        if(pipeline && pipeline->isRunning()) pipeline->stop();
-        if(pipeline) pipeline->wait();
-        reopenIfClosed();
-    }
-
-    dai::Pipeline& begin() {
-        if(pipeline && pipeline->isRunning()) pipeline->stop();
-        reopenIfClosed();
-        if(guard) guard->release();
-        guard.reset();
-        pipeline.reset();
-        pipeline = std::make_unique<dai::Pipeline>(device);
-        guard = std::make_unique<RecordingGuard>(*device, *pipeline);
-        return *pipeline;
-    }
-
     dai::Pipeline& replacePipeline() {
         if(pipeline && pipeline->isRunning()) pipeline->stop();
-        if(guard) guard->release();
+        if(recordings) recordings->release();
+        cache.unwatch();
         pipeline.reset();
         reopenIfClosed();
         pipeline = std::make_unique<dai::Pipeline>(device);
-        if(guard) {
-            guard->rebind(*device);
-            guard->retarget(*pipeline);
+        cache.watch(*pipeline);
+        if(recordings) {
+            recordings->rebind(*device);
+            recordings->retarget(*pipeline);
         } else {
-            guard = std::make_unique<RecordingGuard>(*device, *pipeline);
+            recordings = std::make_unique<RecordingGuard>(*device, *pipeline);
         }
         return *pipeline;
     }
@@ -201,14 +155,6 @@ bool downloadFinished(const LogCapture& log) {
     std::regex numbers("(\\d+)/(\\d+)");
     if(!std::regex_search(last, match, numbers)) return false;
     return match[1].str() == match[2].str();
-}
-
-void expectFiles(const std::filesystem::path& dir, const std::vector<std::string>& names) {
-    CHECK(allFiles(dir) == names);
-}
-
-void skipUnlessThree(dai::Device& device) {
-    if(device.getConnectedCameras().size() < 3) SKIP("fewer than three cameras");
 }
 
 struct CamOut {

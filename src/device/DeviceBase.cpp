@@ -42,6 +42,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
+#include "device/DeviceReplayCache.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
@@ -429,7 +430,6 @@ class DeviceBase::Impl {
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
 
     std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
-    std::optional<bool> replayUploadStreamSupported;
     std::shared_ptr<XLinkConnection> replayUploadConnection;
     std::unique_ptr<XLinkStream> replayUploadStream;
 
@@ -2717,12 +2717,6 @@ void requireReplayCache(const DeviceBase& device) {
 }
 
 constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
-constexpr std::size_t REPLAY_LEGACY_CHUNK = 1u << 20;  // Firmware without replayCacheWriteStream takes the bytes inside the RPC message
-
-bool isMissingRpc(const std::exception& error, const char* name) {
-    const std::string message = error.what();
-    return message.find("Function not found.") != std::string::npos && message.find(std::string("(") + name + ")") != std::string::npos;
-}
 
 void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& bytes) {
     std::size_t offset = 0;
@@ -2831,10 +2825,6 @@ void DeviceBase::deleteRecording(const std::string& name) {
     pimpl->rpcCallCheckedVoid("recordStoreDelete", name);
 }
 
-void DeviceBase::prepareRecordingDownload() {
-    prepareRecordingDownloadWithStatus();
-}
-
 std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> DeviceBase::prepareRecordingDownloadWithStatus() {
     requireRecordingStore(*this);
     return pimpl->rpcCallChecked<std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>>>("recordStorePrepareDownload");
@@ -2870,67 +2860,30 @@ void DeviceBase::clearReplayCache() {
     pimpl->rpcCallCheckedVoid("replayCacheClear");
 }
 
-std::tuple<bool, std::string, std::uint64_t> DeviceBase::replayCacheQuery(const std::string& hash) {
-    requireReplayCache(*this);
-    return pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCacheQuery", hash);
+std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::prepareFile(DeviceBase& device, const std::string& hash, std::uint64_t totalBytes) {
+    requireReplayCache(device);
+    return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCachePrepareFile", hash, totalBytes);
 }
 
-void DeviceBase::replayCacheBegin(const std::string& hash, std::uint64_t totalBytes) {
-    requireReplayCache(*this);
-    pimpl->rpcCallCheckedVoid("replayCacheBegin", hash, totalBytes);
+std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::beginDirectory(DeviceBase& device,
+                                                                               const std::string& hash,
+                                                                               const std::map<std::string, std::uint64_t>& files) {
+    requireReplayCache(device);
+    return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCacheBeginDirectory", hash, files);
 }
 
-std::tuple<bool, std::string, std::uint64_t> DeviceBase::replayCachePrepareFile(const std::string& hash, std::uint64_t totalBytes) {
-    requireReplayCache(*this);
-    return pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCachePrepareFile", hash, totalBytes);
-}
-
-std::tuple<bool, std::string, std::uint64_t> DeviceBase::replayCacheBeginDirectory(const std::string& hash, const std::map<std::string, std::uint64_t>& files) {
-    requireReplayCache(*this);
-    return pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCacheBeginDirectory", hash, files);
-}
-
-void DeviceBase::replayCacheWrite(const std::string& hash, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
-    requireReplayCache(*this);
-    writeReplayCacheChunk(hash, "", offset, bytes);
-}
-
-void DeviceBase::replayCacheWriteFile(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
-    requireReplayCache(*this);
-    writeReplayCacheChunk(hash, filename, offset, bytes);
-}
-
-void DeviceBase::writeReplayCacheChunk(const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+void DeviceReplayCache::write(
+    DeviceBase& device, const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+    requireReplayCache(device);
+    auto& pimpl = device.pimpl;
     std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
-    if(!pimpl->replayUploadStreamSupported.has_value()) {
-        try {
-            pimpl->rpcCallCheckedVoid(
-                "replayCacheWriteStream", std::string(), std::string(), std::uint64_t{0}, std::uint64_t{0}, std::string(REPLAY_UPLOAD_STREAM));
-            pimpl->replayUploadStreamSupported = true;
-        } catch(const nanorpc::core::exception::logic& error) {
-            if(!isMissingRpc(error, "replayCacheWriteStream")) throw;
-            pimpl->replayUploadStreamSupported = false;
-        }
-    }
-    if(!*pimpl->replayUploadStreamSupported) {
-        for(std::size_t done = 0; done < bytes.size(); done += REPLAY_LEGACY_CHUNK) {
-            const auto end = bytes.begin() + static_cast<std::ptrdiff_t>(std::min(bytes.size(), done + REPLAY_LEGACY_CHUNK));
-            const std::vector<std::uint8_t> chunk(bytes.begin() + static_cast<std::ptrdiff_t>(done), end);
-            if(filename.empty()) {
-                pimpl->rpcCallCheckedVoid("replayCacheWrite", hash, offset + done, chunk);
-            } else {
-                pimpl->rpcCallCheckedVoid("replayCacheWriteFile", hash, filename, offset + done, chunk);
-            }
-        }
-        return;
-    }
     if(bytes.empty()) return;
-    if(pimpl->replayUploadConnection != connection) {
+    if(pimpl->replayUploadConnection != device.connection) {
         pimpl->replayUploadStream.reset();
-        pimpl->replayUploadConnection = connection;
+        pimpl->replayUploadConnection = device.connection;
     }
     std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
-    std::thread writer([this, &bytes, &writeError]() {
+    std::thread writer([&pimpl, connection = device.connection, &bytes, &writeError]() {
         try {
             if(!pimpl->replayUploadStream) {
                 pimpl->replayUploadStream = std::make_unique<XLinkStream>(connection, REPLAY_UPLOAD_STREAM, device::XLINK_USB_BUFFER_MAX_SIZE);
@@ -2960,26 +2913,26 @@ void DeviceBase::writeReplayCacheChunk(const std::string& hash, const std::strin
     }
 }
 
-void DeviceBase::replayCacheCommit(const std::string& hash) {
-    requireReplayCache(*this);
-    pimpl->rpcCallCheckedVoid("replayCacheCommit", hash);
+void DeviceReplayCache::commit(DeviceBase& device, const std::string& hash) {
+    requireReplayCache(device);
+    device.pimpl->rpcCallCheckedVoid("replayCacheCommit", hash);
 }
 
-void DeviceBase::replayCacheAbort(const std::string& hash) {
-    requireReplayCache(*this);
-    pimpl->rpcCallCheckedVoid("replayCacheAbort", hash);
+void DeviceReplayCache::abort(DeviceBase& device, const std::string& hash) {
+    requireReplayCache(device);
+    device.pimpl->rpcCallCheckedVoid("replayCacheAbort", hash);
 }
 
-void DeviceBase::replayCacheRelease(const std::vector<std::string>& keys) {
-    requireReplayCache(*this);
+void DeviceReplayCache::release(DeviceBase& device, const std::vector<std::string>& keys) {
+    requireReplayCache(device);
     for(const auto& key : keys) {  // NanoRPC treats a two-string vector as a JSON object, so each key is released alone.
-        pimpl->rpcCallCheckedVoid("replayCacheRelease", std::vector<std::string>{key});
+        device.pimpl->rpcCallCheckedVoid("replayCacheRelease", std::vector<std::string>{key});
     }
 }
 
-std::tuple<int, int, double> DeviceBase::replayCacheSourceSize(const std::string& absolutePath) {
-    requireReplayCache(*this);
-    return pimpl->rpcCallChecked<std::tuple<int, int, double>>("replayCacheSourceSize", absolutePath);
+std::tuple<int, int, double> DeviceReplayCache::sourceSize(DeviceBase& device, const std::string& absolutePath) {
+    requireReplayCache(device);
+    return device.pimpl->rpcCallChecked<std::tuple<int, int, double>>("replayCacheSourceSize", absolutePath);
 }
 
 }  // namespace dai

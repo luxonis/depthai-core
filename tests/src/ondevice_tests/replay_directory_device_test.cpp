@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "../ReplayArchiveFixture.hpp"
+#include "../helpers/record_test_api.hpp"
+#include "../helpers/replay_test_api.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/schemas/ImgFrame.pb.h"
 #include "opencv/ReplayInternal.hpp"
@@ -16,30 +18,12 @@
 
 namespace {
 
-std::shared_ptr<dai::Device> openRvc4() {
-    for(const auto& info : dai::Device::getAllAvailableDevices()) {
-        if(info.platform == X_LINK_RVC4) return std::make_shared<dai::Device>(info);
-    }
-    return nullptr;
-}
-
 struct RestoreLimit {
     std::shared_ptr<dai::Device>& device;
     std::uint64_t limit;
     ~RestoreLimit() {
         try {
             if(device && !device->isClosed()) device->setReplayCacheLimit(limit);
-        } catch(const std::exception&) {
-        }
-    }
-};
-
-struct AbortUpload {
-    std::shared_ptr<dai::Device> device;
-    std::string hash;
-    ~AbortUpload() {
-        try {
-            device->replayCacheAbort(hash);
         } catch(const std::exception&) {
         }
     }
@@ -101,7 +85,7 @@ void receive(const std::shared_ptr<dai::MessageQueue>& queue, bool recorded) {
 }  // namespace
 
 TEST_CASE("RVC4 cache limit dispatches its uint64 argument and persists", "[directory][cache][rvc4]") {
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     if(!device) SKIP("No RVC4 connected");
     const auto before = device->getReplayCacheInfo();
     RestoreLimit restore{device, before.limitBytes};
@@ -113,7 +97,7 @@ TEST_CASE("RVC4 cache limit dispatches its uint64 argument and persists", "[dire
         REQUIRE(after.entries.size() == before.entries.size());
     }
     device->close();
-    device = openRvc4();
+    device = record_test::openFirst(dai::Platform::RVC4);
     REQUIRE(device);
     REQUIRE(device->getReplayCacheInfo().limitBytes == (std::uint64_t{16} << 30));
 }
@@ -128,7 +112,7 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
     const auto hash = dai::replay::sha1OfDirectory(frames);
     const auto bytes = directoryBytes(frames);
     {
-        auto device = openRvc4();
+        auto device = record_test::openFirst(dai::Platform::RVC4);
         if(!device) SKIP("No RVC4 connected");
         dai::Pipeline pipeline(device);
         std::vector<std::shared_ptr<dai::MessageQueue>> queues;
@@ -152,15 +136,16 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
         REQUIRE(entry->sizeBytes == bytes);
         REQUIRE(entry->inUse);
         device->clearReplayCache();
-        REQUIRE(std::get<0>(device->replayCacheQuery(hash)));
+        REQUIRE(replay_test::hasSource(*device, hash));
         pipeline.stop();
     }
     {
-        auto device = openRvc4();
+        auto device = record_test::openFirst(dai::Platform::RVC4);
         REQUIRE(device);
-        const auto present = device->replayCacheQuery(hash);
-        REQUIRE(std::get<0>(present));
-        REQUIRE(std::get<2>(present) == bytes);
+        const auto info = device->getReplayCacheInfo();
+        const auto* present = replay_test::entryWith(info, dai::ReplayCacheKind::SOURCE, hash);
+        REQUIRE(present != nullptr);
+        REQUIRE(present->sizeBytes == bytes);
         dai::Pipeline pipeline(device);
         auto replay = pipeline.create<dai::node::ReplayVideo>();
         replay->setSource(frames).setRunOnHost(false).setLoop(false).setStopPipelineAtEnd(false).setFps(30).setDecodeMode(mode);
@@ -174,7 +159,7 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
     const auto changed = dai::replay::sha1OfDirectory(frames);
     REQUIRE(changed != hash);
     {
-        auto device = openRvc4();
+        auto device = record_test::openFirst(dai::Platform::RVC4);
         REQUIRE(device);
         dai::Pipeline pipeline(device);
         std::vector<std::shared_ptr<dai::MessageQueue>> queues;
@@ -188,13 +173,13 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
         for(const auto& queue : queues) receive(queue, std::string(extension) == ".dai");
         pipeline.stop();
     }
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     REQUIRE(device);
-    REQUIRE(std::get<0>(device->replayCacheQuery(changed)));
-    REQUIRE(std::get<0>(device->replayCacheQuery(hash)));
+    REQUIRE(replay_test::hasSource(*device, changed));
+    REQUIRE(replay_test::hasSource(*device, hash));
     device->clearReplayCache();
-    REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(changed)));
-    REQUIRE_FALSE(std::get<0>(device->replayCacheQuery(hash)));
+    REQUIRE_FALSE(replay_test::hasSource(*device, changed));
+    REQUIRE_FALSE(replay_test::hasSource(*device, hash));
 }
 
 TEST_CASE("RVC4 directory replay uses automatic and explicit metadata sidecars", "[directory][metadata][rvc4]") {
@@ -224,7 +209,7 @@ TEST_CASE("RVC4 directory replay uses automatic and explicit metadata sidecars",
     const auto external = source.path / "external.mcap";
     if(explicitMetadata) writeMetadata(external, 200);
     {
-        auto device = openRvc4();
+        auto device = record_test::openFirst(dai::Platform::RVC4);
         if(!device) SKIP("No RVC4 connected");
         dai::Pipeline pipeline(device);
         auto replay = pipeline.create<dai::node::ReplayVideo>();
@@ -243,9 +228,9 @@ TEST_CASE("RVC4 directory replay uses automatic and explicit metadata sidecars",
         }
         pipeline.stop();
     }
-    auto device = openRvc4();
+    auto device = record_test::openFirst(dai::Platform::RVC4);
     REQUIRE(device);
-    REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha1OfDirectory(frames))) == persistent);
-    if(explicitMetadata) REQUIRE(std::get<0>(device->replayCacheQuery(dai::replay::sha1OfFile(external))) == persistent);
+    REQUIRE(replay_test::hasSource(*device, dai::replay::sha1OfDirectory(frames)) == persistent);
+    if(explicitMetadata) REQUIRE(replay_test::hasSource(*device, dai::replay::sha1OfFile(external)) == persistent);
     device->clearReplayCache();
 }

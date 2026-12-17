@@ -10,14 +10,12 @@ extern "C" const char* __asan_default_options() {
 #include "../../../helpers/replay_test_support.hpp"
 
 TEST_CASE("data replay helpers", "[replay][data]") {
-    const auto abc = test_hash::sha1Hex(std::vector<std::uint8_t>{'a', 'b', 'c'});
-    CHECK(abc == "a9993e364706816aba3e25717850c26c9cd0d89d");
-
     replay_test::TempDir dir;
     std::ofstream(dir.path / "a", std::ios::binary) << "1";
     std::ofstream(dir.path / "b", std::ios::binary) << "2";
-    const std::vector<std::uint8_t> blob{'a', 0, '1', 'b', 0, '2'};
-    CHECK(replay_test::hashDir(dir.path) == test_hash::sha1Hex(blob));
+    CHECK(dai::replay::sha1OfDirectory(dir.path) == "35b4a27e9529a132ff848b9376d06604e980ba5a");
+    std::ofstream(dir.path / "abc.txt", std::ios::binary) << "abc";
+    CHECK(dai::replay::sha1OfFile(dir.path / "abc.txt") == "a9993e364706816aba3e25717850c26c9cd0d89d");
 
     const auto bytes = replay_test::makeDaiFrame(dir.path / "cam_0.dai", 64, 48, 0, 0, dai::ImgFrame::Type::NV12);
     auto loaded = record_test::loadImg(dir.path / "cam_0.dai");
@@ -60,19 +58,18 @@ using record_test::loadImg;
 using record_test::timestampMs;
 using replay_test::CacheKind;
 using replay_test::checkArrivals;
+using replay_test::checkMeanY;
 using replay_test::checkNodeGaps;
 using replay_test::clearHostCache;
 using replay_test::copyFile;
 using replay_test::DecodeMode;
 using replay_test::FrameFill;
 using replay_test::getHostCacheInfo;
-using replay_test::hashDir;
 using replay_test::HostCacheGuard;
 using replay_test::HostReplay;
 using replay_test::Location;
 using replay_test::makeDaiDir;
 using replay_test::makeDaiFrame;
-using replay_test::makeMcap;
 using replay_test::makeS1;
 using replay_test::makeTar;
 using replay_test::meanY;
@@ -147,12 +144,6 @@ std::filesystem::path metaFile(
     const auto path = dir / name;
     writeMeta(path, count, seq0, ts0, width, height, step);
     return path;
-}
-
-void checkMeanY(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames, double tolerance) {
-    for(int index = 0; index < static_cast<int>(frames.size()); ++index) {
-        CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + 7.0 * index, tolerance));
-    }
 }
 
 void checkC3(const dai::ImgFrame& frame, int index) {
@@ -321,7 +312,6 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         setFast(*fx.node);
         fx.start();
         auto frames = takeFrames(fx.out, 30);
-        REQUIRE(frames.size() == 30);
         checkMeanY(frames, 2.0);
     }
     {
@@ -330,7 +320,6 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         setFast(*fx.node);
         fx.start();
         auto frames = takeFrames(fx.out, 30);
-        REQUIRE(frames.size() == 30);
         checkMeanY(frames, 1.0);
     }
     {
@@ -772,7 +761,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         bool sawSource = false;
         bool sawDecoded = false;
         for(const auto& entry : info.entries) {
-            CHECK(entry.sourceHash == hashDir(source));
+            CHECK(entry.sourceHash == dai::replay::sha1OfDirectory(source));
             CHECK_FALSE(entry.inUse);
             if(entry.kind == CacheKind::SOURCE) sawSource = true;
             if(entry.kind == CacheKind::DECODED) sawDecoded = true;

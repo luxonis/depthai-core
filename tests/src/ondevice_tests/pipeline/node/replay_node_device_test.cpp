@@ -20,18 +20,21 @@ extern "C" const char* __asan_default_options() {
 #include "utility/InterruptCheck.hpp"
 
 using Catch::Matchers::ContainsSubstring;
+using dai::replay::sha1OfDirectory;
 using record_test::deleteRecording;
 using record_test::LineLevel;
+using record_test::skipUnlessThree;
 using record_test::timestampMs;
 using replay_test::buildCamera;
 using replay_test::CacheKind;
+using replay_test::checkMeanY;
 using replay_test::clearReplayCache;
 using replay_test::countKind;
 using replay_test::DecodeMode;
 using replay_test::DeviceReplay;
+using replay_test::entryWith;
 using replay_test::FrameFill;
 using replay_test::getReplayCacheInfo;
-using replay_test::hashDir;
 using replay_test::HostReplay;
 using replay_test::Location;
 using replay_test::makeDaiDir;
@@ -43,13 +46,12 @@ using replay_test::meanY;
 using replay_test::pixelsEqual;
 using replay_test::rangeSeq;
 using replay_test::rangeTs;
-using replay_test::replayDataAvailable;
 using replay_test::replayDataRoot;
+using replay_test::requireReplayData;
 using replay_test::resetReplayCacheLimit;
 using replay_test::setArchiveEntry;
 using replay_test::setDecodeMode;
 using replay_test::setFast;
-using replay_test::setFps;
 using replay_test::setLoop;
 using replay_test::setMetadataFile;
 using replay_test::setOutFrameType;
@@ -75,10 +77,6 @@ struct Play {
     std::shared_ptr<dai::MessageQueue> out;
 };
 
-void requireData() {
-    if(!replayDataAvailable()) SKIP("needs the generated data");
-}
-
 void requireStart(dai::Pipeline& pipeline, DeviceReplay& fx, const char* text = nullptr) {
     if(text == nullptr) {
         REQUIRE_THROWS(pipeline.start());
@@ -93,9 +91,7 @@ Play addPlay(dai::Pipeline& pipeline, const std::filesystem::path& source, bool 
     play.node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*play.node);
     setSource(*play.node, source, location);
-    setLoop(*play.node, false);
-    setStopPipelineAtEnd(*play.node, false);
-    setFps(*play.node, 0.f);
+    setFast(*play.node);
     setPersistentUpload(*play.node, persistent);
     play.out = play.node->out.createOutputQueue(16, true);
     return play;
@@ -116,13 +112,6 @@ int replayLogCount(const DeviceReplay& fx, const std::string& needle) {
 
 int replayLogCount(const DeviceReplay& fx, LineLevel level, const std::string& needle) {
     return std::max(fx.devLog.count(level, needle), fx.hostLog.count(level, needle));
-}
-
-const dai::ReplayCacheEntry* entryWith(const dai::ReplayCacheInfo& info, CacheKind kind, const std::string& hash) {
-    for(const auto& entry : info.entries) {
-        if(entry.kind == kind && entry.sourceHash == hash) return &entry;
-    }
-    return nullptr;
 }
 
 void saveShortFrame(const std::filesystem::path& path, std::int64_t sequence) {
@@ -179,7 +168,7 @@ TEST_CASE("VA1 three frames upload one source entry", "[replay][device]") {
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
     fx.stop();
-    const auto hash = hashDir(dir);
+    const auto hash = sha1OfDirectory(dir);
     CHECK(replayLogCount(fx, LineLevel::INFO, "Replay cache upload " + hash) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>{hash});
 }
@@ -194,8 +183,8 @@ TEST_CASE("VA2 the second run hits the cache", "[replay][device]") {
         CHECK(takeFrames(play.out, 3).size() == 3);
         fx.stop();
     }
-    auto& pipeline = fx.nextPipeline();
-    const auto hash = hashDir(dir);
+    auto& pipeline = fx.begin();
+    const auto hash = sha1OfDirectory(dir);
     const auto beforeInfo = getReplayCacheInfo(*fx.device);
     const auto* before = entryWith(beforeInfo, CacheKind::SOURCE, hash);
     REQUIRE(before != nullptr);
@@ -224,7 +213,7 @@ TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
         CHECK(takeFrames(play.out, 3).size() == 3);
         fx.stop();
     }
-    const auto first = hashDir(dir);
+    const auto first = sha1OfDirectory(dir);
     auto loaded = record_test::loadImg(dir / "cam_0.dai");
     REQUIRE(loaded != nullptr);
     auto bytes = std::vector<std::uint8_t>(loaded->getData().begin(), loaded->getData().end());
@@ -232,11 +221,11 @@ TEST_CASE("VA3 a changed frame uploads a new hash", "[replay][device]") {
     bytes[0] = static_cast<std::uint8_t>(bytes[0] ^ 0x1u);
     loaded->setData(bytes);
     loaded->save(dir / "cam_0.dai");
-    auto& pipeline = fx.nextPipeline();
+    auto& pipeline = fx.begin();
     auto play = addPlay(pipeline, dir, true);
     pipeline.start();
     CHECK(takeFrames(play.out, 3).size() == 3);
-    const auto second = hashDir(dir);
+    const auto second = sha1OfDirectory(dir);
     CHECK(second != first);
     CHECK(replayLogCount(fx, LineLevel::INFO, "Replay cache upload " + second) >= 1);
     CHECK(sourceHashes(fx.device) == std::set<std::string>({first, second}));
@@ -250,8 +239,11 @@ TEST_CASE("VA12 three directories evict down to the two that fit", "[replay][dev
     const auto dirB = makeFrames(fx.dir.path / "B", 640, 480, 3, FrameFill::plainYuv(20, 128, 128));
     const auto dirC = makeFrames(fx.dir.path / "C", 640, 480, 3, FrameFill::plainYuv(30, 128, 128));
     const std::vector<std::filesystem::path> order{dirA, dirB, dirC, dirB, dirA};
-    const std::vector<std::set<std::string>> expected{
-        {hashDir(dirA)}, {hashDir(dirA), hashDir(dirB)}, {hashDir(dirB), hashDir(dirC)}, {hashDir(dirB), hashDir(dirC)}, {hashDir(dirA), hashDir(dirB)}};
+    const std::vector<std::set<std::string>> expected{{sha1OfDirectory(dirA)},
+                                                      {sha1OfDirectory(dirA), sha1OfDirectory(dirB)},
+                                                      {sha1OfDirectory(dirB), sha1OfDirectory(dirC)},
+                                                      {sha1OfDirectory(dirB), sha1OfDirectory(dirC)},
+                                                      {sha1OfDirectory(dirA), sha1OfDirectory(dirB)}};
     for(std::size_t step = 0; step < order.size(); ++step) {
         auto& pipeline = fx.begin();
         auto play = addPlay(pipeline, order[step], true);
@@ -279,12 +271,12 @@ TEST_CASE("VA13 two new sources over the limit fail before an idle entry is evic
         CHECK(takeFrames(play.out, 3).size() == 3);
         fx.stop();
     }
-    REQUIRE(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA)}));
-    auto& pipeline = fx.nextPipeline();
+    REQUIRE(sourceHashes(fx.device) == std::set<std::string>({sha1OfDirectory(dirA)}));
+    auto& pipeline = fx.begin();
     addPlay(pipeline, dirB, true);
     addPlay(pipeline, dirC, true);
     requireStart(pipeline, fx, "Replay cache needs");
-    CHECK(sourceHashes(fx.device) == std::set<std::string>({hashDir(dirA)}));
+    CHECK(sourceHashes(fx.device) == std::set<std::string>({sha1OfDirectory(dirA)}));
 }
 
 TEST_CASE("VA20 clear removes the uploaded entry", "[replay][device]") {
@@ -310,11 +302,11 @@ TEST_CASE("VA21 an entry in use survives clear", "[replay][device]") {
     pipeline.start();
     REQUIRE(takeFrames(play.out, 1).size() == 1);
     const auto during = getReplayCacheInfo(*fx.device);
-    const auto* live = entryWith(during, CacheKind::SOURCE, hashDir(dir));
+    const auto* live = entryWith(during, CacheKind::SOURCE, sha1OfDirectory(dir));
     REQUIRE(live != nullptr);
     CHECK(live->inUse);
     clearReplayCache(*fx.device);
-    CHECK(entryWith(getReplayCacheInfo(*fx.device), CacheKind::SOURCE, hashDir(dir)) != nullptr);
+    CHECK(entryWith(getReplayCacheInfo(*fx.device), CacheKind::SOURCE, sha1OfDirectory(dir)) != nullptr);
     fx.stop();
 }
 
@@ -345,18 +337,16 @@ TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]")
     play.node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*play.node);
     setSource(*play.node, dir, Location::HOST);
-    setLoop(*play.node, false);
-    setStopPipelineAtEnd(*play.node, false);
-    setFps(*play.node, 0.f);
+    setFast(*play.node);
     play.out = play.node->out.createOutputQueue(16, true);
     pipeline.start();
     REQUIRE(takeFrames(play.out, 1).size() == 1);
     const auto during = getReplayCacheInfo(*fx.device);
-    const auto* live = entryWith(during, CacheKind::SOURCE, hashDir(dir));
+    const auto* live = entryWith(during, CacheKind::SOURCE, sha1OfDirectory(dir));
     REQUIRE(live != nullptr);
     CHECK(live->inUse);
     fx.stop();
-    CHECK(sourceHashes(fx.device).count(hashDir(dir)) == 1);
+    CHECK(sourceHashes(fx.device).count(sha1OfDirectory(dir)) == 1);
     CHECK(replayLogCount(fx, "Replay cache upload") == 1);
 }
 
@@ -440,7 +430,7 @@ void dropPipeline(DeviceReplay& fx) {
 }
 
 std::filesystem::path videoFile(const char* name) {
-    requireData();
+    requireReplayData();
     return replayDataRoot() / name;
 }
 
@@ -477,13 +467,6 @@ std::vector<std::shared_ptr<dai::ImgFrame>> playSource(
     return clones;
 }
 
-void checkMeanY(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames, double tolerance) {
-    REQUIRE(frames.size() == 30);
-    for(int index = 0; index < 30; ++index) {
-        CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + 7.0 * index, tolerance));
-    }
-}
-
 std::filesystem::path defectiveFrames(const std::filesystem::path& dir, int which) {
     makeDaiDir(dir, 64, 48, rangeSeq(3), rangeTs(3));
     saveShortFrame(dir / ("cam_" + std::to_string(which) + ".dai"), which);
@@ -506,13 +489,9 @@ bool planeBytesAre(const dai::ImgFrame& frame, std::uint8_t value, bool chroma) 
     return true;
 }
 
-void skipUnlessThree(dai::Device& device) {
-    if(device.getConnectedCameras().size() < 3) SKIP("fewer than three cameras");
-}
-
 std::filesystem::path makeHolistic(DeviceReplay& fx, const std::string& config) {
     skipUnlessThree(*fx.device);
-    requireData();
+    requireReplayData();
     const auto info = cameraInfoFor(fx);
     if(info.empty()) SKIP("fewer than three cameras");
     const auto dir = fx.dir.path / "holistic";
@@ -527,17 +506,6 @@ std::shared_ptr<dai::MessageQueue> addCamera(dai::Pipeline& pipeline,
     auto camera = pipeline.create<dai::node::Camera>()->build(socket);
     auto* output = camera->requestOutput(size, type, dai::ImgResizeMode::CROP, 30.f);
     return output->createOutputQueue(100, true);
-}
-
-std::vector<std::shared_ptr<dai::ImgFrame>> takeFor(dai::MessageQueue& queue, int count, std::chrono::milliseconds timeout) {
-    std::vector<std::shared_ptr<dai::ImgFrame>> frames;
-    frames.reserve(static_cast<std::size_t>(count));
-    for(int index = 0; index < count; ++index) {
-        auto frame = record_test::getFor<dai::ImgFrame>(queue, timeout);
-        REQUIRE(frame != nullptr);
-        frames.push_back(frame);
-    }
-    return frames;
 }
 
 void checkMeta60(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames) {
@@ -650,9 +618,9 @@ void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const
     }
     pipeline.enableHolisticReplay(recording.string());
     pipeline.start();
-    if(queueA) checkMeta60(takeFor(*queueA, 60, std::chrono::seconds(60)));
+    if(queueA) checkMeta60(takeFrames(queueA, 60, std::chrono::seconds(60)));
     if(queueB) {
-        auto frames = takeFor(*queueB, 60, std::chrono::seconds(60));
+        auto frames = takeFrames(queueB, 60, std::chrono::seconds(60));
         checkMeta60(frames);
         if(options.meanB) {
             for(const auto& frame : frames) CHECK(near(meanY(*frame), 80.0, 1.0));
@@ -660,7 +628,7 @@ void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const
         if(options.exactB) checkExactB(frames);
     }
     if(queueC) {
-        auto frames = takeFor(*queueC, 60, std::chrono::seconds(60));
+        auto frames = takeFrames(queueC, 60, std::chrono::seconds(60));
         checkMeta60(frames);
         if(options.sizeAndGapC) checkSizeAndGap(frames);
     }
@@ -836,9 +804,7 @@ TEST_CASE("VB21 more metadata messages than video frames plays every frame", "[r
     auto node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*node);
     setSource(*node, dir / "frames.mp4");
-    setLoop(*node, false);
-    setStopPipelineAtEnd(*node, false);
-    setFps(*node, 0.f);
+    setFast(*node);
     setDecodeMode(*node, mode);
     replay_test::setSize(*node, 640, 360);
     auto out = node->out.createOutputQueue(40, true);
@@ -924,12 +890,10 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     record_test::watchNode(*node);
     setSource(*node, tar);
     setArchiveEntry(*node, "CameraCAM_A");
-    setLoop(*node, false);
-    setStopPipelineAtEnd(*node, false);
-    setFps(*node, 0.f);
+    setFast(*node);
     auto out = node->out.createOutputQueue(64, true);
     pipeline.start();
-    checkMeta60(takeFor(*out, 60, std::chrono::seconds(60)));
+    checkMeta60(takeFrames(out, 60, std::chrono::seconds(60)));
     fx.stop();
     dropPipeline(fx);
     auto& again = fx.begin();
@@ -937,9 +901,7 @@ TEST_CASE("VC17 an archive entry replays cam A metadata", "[replay][device]") {
     record_test::watchNode(*missing);
     setSource(*missing, tar);
     setArchiveEntry(*missing, "CameraCAM_X");
-    setLoop(*missing, false);
-    setStopPipelineAtEnd(*missing, false);
-    setFps(*missing, 0.f);
+    setFast(*missing);
     missing->out.createOutputQueue(4, true);
     requireStart(again, fx, "CameraCAM_X");
 }

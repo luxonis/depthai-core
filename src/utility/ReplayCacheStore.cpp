@@ -76,7 +76,6 @@ struct Holder {
 
 struct Upload {
     std::uint64_t total = 0;
-    bool hold = false;
     bool directory = false;
     std::map<std::string, std::uint64_t> files;
     std::map<std::string, std::uint64_t> written;
@@ -596,8 +595,7 @@ std::tuple<bool, std::string, std::uint64_t> prepareUpload(const std::string& ha
     request.sizeBytes = upload.total;
     request.ownsFiles = true;
     request.singleFile = !upload.directory;
-    const auto holder = upload.hold ? std::optional<Holder>(Holder{}) : std::nullopt;
-    const auto slot = beginEntry(holder, std::nullopt, request, false);
+    const auto slot = beginEntry(Holder{}, std::nullopt, request, false);
     if(slot.hit) {
         std::error_code error;
         const bool sameShape = upload.directory ? std::filesystem::is_directory(slot.path, error) : std::filesystem::is_regular_file(slot.path, error);
@@ -806,11 +804,10 @@ int cacheScratchHolders(const std::string& name) {
     return found == gScratchLeases.end() ? 0 : found->second;
 }
 
-std::tuple<bool, std::string, std::uint64_t> prepareCacheUpload(const std::string& hash, std::uint64_t totalBytes, bool hold) {
+std::tuple<bool, std::string, std::uint64_t> prepareCacheUpload(const std::string& hash, std::uint64_t totalBytes) {
     if(!validHash(hash)) throw std::runtime_error("Replay cache invalid source hash");
     Upload upload;
     upload.total = totalBytes;
-    upload.hold = hold;
     return prepareUpload(hash, std::move(upload));
 }
 
@@ -818,7 +815,6 @@ std::tuple<bool, std::string, std::uint64_t> prepareCacheDirectoryUpload(const s
     if(!validHash(hash)) throw std::runtime_error("Replay cache invalid directory hash");
     if(files.empty()) throw std::runtime_error("Replay cache directory manifest is empty");
     Upload upload;
-    upload.hold = true;
     upload.directory = true;
     upload.files = files;
     for(const auto& file : files) {
@@ -887,7 +883,7 @@ void commitCacheUpload(const std::string& hash) {
             if(sha1OfNamedFiles(reversed) == hash) actual = hash;
         }
         if(actual != hash) throw std::runtime_error("Replay cache hash mismatch: expected " + hash + ", got " + actual);
-        commitEntry(scope, upload.hold ? std::optional<Holder>(Holder{}) : std::nullopt, std::nullopt, request);
+        commitEntry(scope, Holder{}, std::nullopt, request);
     } catch(...) {
         abortEntry(hash);
         throw;

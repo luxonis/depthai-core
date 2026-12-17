@@ -108,6 +108,10 @@ inline std::vector<std::string> allFiles(const std::filesystem::path& dir) {
     return names;
 }
 
+inline void expectFiles(const std::filesystem::path& dir, const std::vector<std::string>& names) {
+    CHECK(allFiles(dir) == names);
+}
+
 inline int fileCount(const std::filesystem::path& dir, const std::string& stream = "cam") {
     int count = 0;
     for(const auto& name : allFiles(dir)) {
@@ -145,6 +149,35 @@ struct LogLine {
 struct LineSink {
     mutable std::mutex linesMutex;
     std::vector<LogLine> lines;
+
+    int count(LineLevel level, const std::string& substring = "") const {
+        std::lock_guard<std::mutex> lock(linesMutex);
+        int found = 0;
+        for(const auto& line : lines) {
+            if(line.level != level) continue;
+            if(!substring.empty() && line.text.find(substring) == std::string::npos) continue;
+            ++found;
+        }
+        return found;
+    }
+    int countSubstring(const std::string& substring) const {
+        std::lock_guard<std::mutex> lock(linesMutex);
+        int found = 0;
+        for(const auto& line : lines) {
+            if(line.text.find(substring) != std::string::npos) ++found;
+        }
+        return found;
+    }
+    bool waitFor(const std::string& substring, std::chrono::milliseconds timeout) const {
+        return waitUntil([&] { return countSubstring(substring) > 0; }, timeout);
+    }
+    std::vector<std::string> texts() const {
+        std::lock_guard<std::mutex> lock(linesMutex);
+        std::vector<std::string> out;
+        out.reserve(lines.size());
+        for(const auto& line : lines) out.push_back(line.text);
+        return out;
+    }
 };
 
 class StdoutTap {
@@ -301,53 +334,22 @@ class StdoutTap {
     int readFd = -1;
 };
 
-class LogCapture {
+class LogCapture : public LineSink {
    public:
     LogCapture() {
         auto& logger = dai::Logging::getInstance().logger;
         savedLevel = logger.level();
         logger.set_level(spdlog::level::debug);
-        sink = std::make_shared<LineSink>();
-        StdoutTap::instance().attach(sink.get());
+        StdoutTap::instance().attach(this);
     }
     ~LogCapture() {
-        StdoutTap::instance().detach(sink.get());
+        StdoutTap::instance().detach(this);
         dai::Logging::getInstance().logger.set_level(savedLevel);
     }
     LogCapture(const LogCapture&) = delete;
     LogCapture& operator=(const LogCapture&) = delete;
 
-    int count(LineLevel level, const std::string& substring = "") const {
-        std::lock_guard<std::mutex> lock(sink->linesMutex);
-        int found = 0;
-        for(const auto& line : sink->lines) {
-            if(line.level != level) continue;
-            if(!substring.empty() && line.text.find(substring) == std::string::npos) continue;
-            ++found;
-        }
-        return found;
-    }
-    int countSubstring(const std::string& substring) const {
-        std::lock_guard<std::mutex> lock(sink->linesMutex);
-        int found = 0;
-        for(const auto& line : sink->lines) {
-            if(line.text.find(substring) != std::string::npos) ++found;
-        }
-        return found;
-    }
-    bool waitFor(const std::string& substring, std::chrono::milliseconds timeout) const {
-        return waitUntil([&] { return countSubstring(substring) > 0; }, timeout);
-    }
-    std::vector<std::string> texts() const {
-        std::lock_guard<std::mutex> lock(sink->linesMutex);
-        std::vector<std::string> out;
-        out.reserve(sink->lines.size());
-        for(const auto& line : sink->lines) out.push_back(line.text);
-        return out;
-    }
-
    private:
-    std::shared_ptr<LineSink> sink;
     spdlog::level::level_enum savedLevel = spdlog::level::info;
 };
 
@@ -355,7 +357,7 @@ inline void watchNode(dai::ThreadedNode& node) {
     node.setLogLevel(dai::LogLevel::DEBUG);
 }
 
-class DeviceLogCapture {
+class DeviceLogCapture : public LineSink {
    public:
     DeviceLogCapture(dai::Device& deviceIn, dai::LogLevel levelIn) {
         attach(deviceIn, levelIn);
@@ -373,35 +375,6 @@ class DeviceLogCapture {
     DeviceLogCapture(const DeviceLogCapture&) = delete;
     DeviceLogCapture& operator=(const DeviceLogCapture&) = delete;
 
-    int count(LineLevel level, const std::string& substring = "") const {
-        std::lock_guard<std::mutex> lock(mutex);
-        int found = 0;
-        for(const auto& line : lines) {
-            if(line.level != level) continue;
-            if(!substring.empty() && line.text.find(substring) == std::string::npos) continue;
-            ++found;
-        }
-        return found;
-    }
-    int countSubstring(const std::string& substring) const {
-        std::lock_guard<std::mutex> lock(mutex);
-        int found = 0;
-        for(const auto& line : lines) {
-            if(line.text.find(substring) != std::string::npos) ++found;
-        }
-        return found;
-    }
-    bool waitFor(const std::string& substring, std::chrono::milliseconds timeout) const {
-        return waitUntil([&] { return countSubstring(substring) > 0; }, timeout);
-    }
-    std::vector<std::string> texts() const {
-        std::lock_guard<std::mutex> lock(mutex);
-        std::vector<std::string> out;
-        out.reserve(lines.size());
-        for(const auto& line : lines) out.push_back(line.text);
-        return out;
-    }
-
    private:
     void attach(dai::Device& next, dai::LogLevel levelIn) {
         if(device != nullptr && id >= 0) device->removeLogCallback(id);
@@ -410,7 +383,7 @@ class DeviceLogCapture {
         saved = device->getLogLevel();
         device->setLogLevel(level);
         id = device->addLogCallback([this](dai::LogMessage message) {
-            std::lock_guard<std::mutex> lock(mutex);
+            std::lock_guard<std::mutex> lock(linesMutex);
             lines.push_back(LogLine{fromDai(message.level), message.payload});
         });
     }
@@ -419,8 +392,6 @@ class DeviceLogCapture {
     dai::LogLevel level = dai::LogLevel::WARN;
     dai::LogLevel saved = dai::LogLevel::WARN;
     int id = -1;
-    mutable std::mutex mutex;
-    std::vector<LogLine> lines;
 };
 
 class EnvGuard {
@@ -667,6 +638,10 @@ struct HostRecord {
         return recDir() / stream;
     }
 };
+
+inline void skipUnlessThree(dai::Device& device) {
+    if(device.getConnectedCameras().size() < 3) SKIP("fewer than three cameras");
+}
 
 inline std::shared_ptr<dai::Device> openRvc4OrSkip() {
     auto device = openFirst(dai::Platform::RVC4);
