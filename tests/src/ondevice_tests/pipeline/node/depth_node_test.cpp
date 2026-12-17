@@ -1172,7 +1172,9 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejects invalid configs") {
         const auto requested = GENERATE(std::make_pair(1200u, 800u), std::make_pair(std::numeric_limits<uint32_t>::max(), 800u));
         auto large = pipeline.create<node::Depth>()->build(
             node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_NANO}, kDepthStereoFps, requested);
-        REQUIRE_THROWS_WITH(large->depth(), Catch::Matchers::ContainsSubstring("exceeds the NAS maximum"));
+        REQUIRE_THROWS_WITH(large->depth(),
+                            Catch::Matchers::ContainsSubstring("NAS does not support processing size")
+                                && Catch::Matchers::ContainsSubstring("maximum supported size is 1280x800"));
     }
 }
 
@@ -1571,7 +1573,8 @@ TEST_CASE("Depth: AUTO skips NAS when a camera runs faster than the explicit FPS
     }
     SECTION("the error names the camera FPS when nothing serves the size") {
         depth->build(node::Depth::Algorithm::AUTO, 40.f, std::make_pair(1280u, 800u));
-        REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("requested 40 FPS") && Catch::Matchers::ContainsSubstring("one runs at 60 FPS"));
+        REQUIRE_THROWS_WITH(depth->depth(),
+                            Catch::Matchers::ContainsSubstring("requested 40 FPS") && Catch::Matchers::ContainsSubstring("camera is configured at 60 FPS"));
     }
 }
 

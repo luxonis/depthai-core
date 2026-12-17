@@ -39,8 +39,10 @@ struct DepthTestAccess {
                                                                     const std::vector<Depth::Algorithm>& supportedAlgorithms,
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
-                                                                    bool allowAnyNeuralSize = false) {
-        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize);
+                                                                    bool allowAnyNeuralSize = false,
+                                                                    float cameraFps = 0.f) {
+        const auto selection =
+            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, cameraFps);
         return {selection.algorithm, selection.config};
     }
 
@@ -85,6 +87,23 @@ Selection select(std::optional<std::pair<uint32_t, uint32_t>> res,
 }
 
 }  // namespace
+
+TEST_CASE("Depth selection errors distinguish camera FPS, processing size and backend limits", "[Depth]") {
+    using Catch::Matchers::ContainsSubstring;
+    const auto selectPinned = [](std::pair<uint32_t, uint32_t> size, float fps, float cameraFps, const std::vector<Depth::Algorithm>& algorithms) {
+        return dai::node::DepthTestAccess::selectBackend(size, fps, algorithms, {}, true, false, cameraFps);
+    };
+    REQUIRE_THROWS_WITH(selectPinned({1280, 800}, 40.f, 60.f, kAllRvc4Backends),
+                        ContainsSubstring("NAS supports this size and FPS") && ContainsSubstring("Configure both cameras at 40 FPS"));
+    REQUIRE_THROWS_WITH(selectPinned({1920, 1200}, 40.f, 60.f, kAllRvc4Backends),
+                        ContainsSubstring("requested 40 FPS at processing size 1920x1200") && !ContainsSubstring("NAS supports"));
+    REQUIRE_THROWS_WITH(selectPinned({1280, 800}, 90.f, 120.f, kAllRvc4Backends), ContainsSubstring("requested 90 FPS") && !ContainsSubstring("NAS supports"));
+    REQUIRE_THROWS_WITH(selectPinned({1280, 800}, 40.f, 60.f, kStereoOnly), ContainsSubstring("requested 40 FPS") && !ContainsSubstring("NAS supports"));
+    REQUIRE_THROWS_WITH(selectPinned({3000, 2000}, 5.f, 60.f, kAllRvc4Backends),
+                        ContainsSubstring("no available algorithm supports processing size 3000x2000") && !ContainsSubstring("NAS supports"));
+    REQUIRE_THROWS_WITH(selectPinned({1280, 800}, 90.f, 120.f, {Depth::Algorithm::NEURAL_ASSISTED_STEREO}),
+                        ContainsSubstring("requested 90 FPS") && !ContainsSubstring("no available algorithm supports processing size"));
+}
 
 TEST_CASE("Depth::getSupportedAlgorithms requires a non-null device", "[Depth]") {
     REQUIRE_THROWS_WITH(Depth::getSupportedAlgorithms(nullptr), Catch::Matchers::ContainsSubstring("requires a device"));

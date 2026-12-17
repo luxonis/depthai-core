@@ -710,6 +710,15 @@ Depth::Selection Depth::selectBackend(Platform platform,
 
     targetFps = targetFpsWithDefault(targetFps);
     const bool cameraTooFastForNas = fpsPinned && cameraFps > targetFps;
+    const bool nasFitsRequest = cameraTooFastForNas && findBackendProfile([&](const BackendProfile& profile) {
+                                                           return profile.algorithm == Algorithm::NEURAL_ASSISTED_STEREO
+                                                                  && profileMatches(profile, supportedAlgorithms, modelFilter, targetFps, resolution);
+                                                       }).has_value();
+    const auto sizeProfile = fpsPinned ? findBackendProfile([&](const BackendProfile& profile) {
+        const bool ignoreSize = allowAnyNeuralSize && profile.algorithm == Algorithm::NEURAL;
+        return profileMatches(profile, supportedAlgorithms, modelFilter, 0.f, ignoreSize ? std::nullopt : resolution);
+    })
+                                       : std::nullopt;
     if(targetFps > DEFAULT_NAS_MAX_FPS || cameraTooFastForNas) {  // buildInternal rejects NAS in both cases
         supportedAlgorithms.erase(std::remove(supportedAlgorithms.begin(), supportedAlgorithms.end(), Algorithm::NEURAL_ASSISTED_STEREO),
                                   supportedAlgorithms.end());
@@ -730,12 +739,21 @@ Depth::Selection Depth::selectBackend(Platform platform,
         return {picked->algorithm, picked->config};
     }
 
-    DAI_CHECK_V(!fpsPinned,
-                "Depth: no available algorithm can serve the requested {} FPS at processing size {}x{}.{}",
-                targetFps,
-                resolution.has_value() ? resolution->first : 0,
-                resolution.has_value() ? resolution->second : 0,
-                cameraTooFastForNas ? fmt::format(" NAS needs cameras at no more than that FPS, but one runs at {} FPS.", cameraFps) : "");
+    DAI_CHECK_V(!fpsPinned || !resolution || sizeProfile,
+                "Depth: no available algorithm supports processing size {}x{} with the supported model catalog. Pass a supported processing size to build().",
+                resolution ? resolution->first : 0,
+                resolution ? resolution->second : 0);
+    DAI_CHECK_V(
+        !fpsPinned,
+        "Depth: no available algorithm can serve the requested {} FPS at processing size {}x{}.{}",
+        targetFps,
+        resolution.has_value() ? resolution->first : 0,
+        resolution.has_value() ? resolution->second : 0,
+        nasFitsRequest
+            ? fmt::format(" NAS supports this size and FPS, but an existing camera is configured at {} FPS. Configure both cameras at {} FPS to use NAS.",
+                          cameraFps,
+                          targetFps)
+            : " Try a lower FPS or a smaller processing size.");
 
     if(resolution.has_value()) {
         if(const auto best = pickHighestFpsForResolution(*resolution, supportedAlgorithms, modelFilter)) {
@@ -1059,11 +1077,12 @@ void Depth::buildInternal() {
                 size = nasCameraSize(requested, nasModel);
                 const auto [maxW, maxH] = maxResolutionForAlgorithm(Algorithm::NEURAL_ASSISTED_STEREO);
                 DAI_CHECK_V(anyProfileFits(Algorithm::NEURAL_ASSISTED_STEREO, requested) && anyProfileFits(Algorithm::NEURAL_ASSISTED_STEREO, *size),
-                            "Depth: NAS camera size {}x{} (requested {}x{}) exceeds the NAS maximum {}x{}.",
-                            size->first,
-                            size->second,
+                            "Depth: NAS does not support processing size {}x{} (required camera size {}x{}). Its maximum supported size is {}x{}. Pass a "
+                            "smaller processing size to build().",
                             requested.first,
                             requested.second,
+                            size->first,
+                            size->second,
                             maxW,
                             maxH);
                 if(*size != requested) {
