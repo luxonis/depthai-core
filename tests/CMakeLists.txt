@@ -792,6 +792,12 @@ dai_set_test_labels(point_cloud_multi_stream_test onhost ci)
 # Model zoo settings tests (also valid without libcurl)
 dai_add_test(model_zoo_settings_test src/onhost_tests/model_zoo_settings_test.cpp)
 dai_set_test_labels(model_zoo_settings_test onhost ci)
+if(DEPTHAI_ENABLE_CURL)
+    dai_add_test(model_zoo_download_test src/onhost_tests/model_zoo_download_test.cpp)
+    target_link_libraries(model_zoo_download_test PRIVATE httplib::httplib)
+    dai_set_test_labels(model_zoo_download_test onhost ci)
+    set_property(TEST model_zoo_download_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT=10000")
+endif()
 
 # Model description tests
 dai_add_test(model_slug_test src/onhost_tests/model_slug_test.cpp)
