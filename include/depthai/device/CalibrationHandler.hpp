@@ -44,7 +44,7 @@ class CalibrationHandler {
      * eeprom json file created from calibration procedure.
      *
      * @param eepromDataPath takes the full path to the json file containing the calibration and device info.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     explicit CalibrationHandler(std::filesystem::path eepromDataPath, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -54,7 +54,7 @@ class CalibrationHandler {
      *
      * @param calibrationDataPath Full Path to the .calib binary file from the gen1 calibration. (Supports only Version 5)
      * @param boardConfigPath Full Path to the board config json file containing device information.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     CalibrationHandler(std::filesystem::path calibrationDataPath,
                        std::filesystem::path boardConfigPath,
@@ -64,7 +64,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from EepromData object.
      *
      * @param eepromData EepromData data structure containing the calibration data.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     explicit CalibrationHandler(const EepromData& eepromData, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -72,7 +72,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from JSON EepromData.
      *
      * @param eepromDataJson EepromData as JSON
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     static CalibrationHandler fromJson(const nlohmann::json& eepromDataJson, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -469,6 +469,33 @@ class CalibrationHandler {
      * @return returns IMU parameters containing noise + calibration matrices
      */
     dai::ImuCalibrationParams getImuParameters() const;
+
+    /**
+     * Set the distortion refinement of a camera (experimental): the lens error that the camera's OpenCV model (intrinsic
+     * matrix and distortion) leaves over, fitted against that model. See DistortionRefinement. The OpenCV model and extrinsics
+     * stay the calibration. Fit the refinement again when the OpenCV model changes. flashCalibration refuses calibration with
+     * refinements; pass them with Pipeline::setCalibrationData.
+     *
+     * @param cameraId Camera the refinement belongs to
+     * @param refinement Validated before it is set
+     */
+    void setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement);
+
+    /**
+     * Get the distortion refinement of a camera. It applies to every scaled or cropped image of the camera: pass the
+     * image's intrinsic matrix to dai::utility::applyDistortionRefinement.
+     *
+     * @param cameraId Camera to look up
+     * @return The distortion refinement of the camera, if one is set
+     */
+    std::optional<DistortionRefinement> getDistortionRefinement(CameraBoardSocket cameraId) const;
+
+    /**
+     * Remove the distortion refinement of a camera. The other calibration data is unchanged.
+     *
+     * @param cameraId Camera whose refinement is removed
+     */
+    void clearDistortionRefinement(CameraBoardSocket cameraId);
 
     /**
      * Write raw calibration/board data to json file.
