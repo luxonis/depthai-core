@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <exception>
@@ -40,6 +41,29 @@
 namespace dai {
 namespace node {
 
+namespace {
+bool isValidDepth(float z) {
+    return z > 0.0f;
+}
+
+Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays) {
+    uint16_t depthValue = 0;
+    std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
+    const float z = static_cast<float>(depthValue) * scale;
+    return isValidDepth(z) ? Point3f{rays[i].x * z, rays[i].y * z, z} : Point3f{0.0f, 0.0f, z};
+}
+
+template <typename Matrix, typename PointT>
+void transformPoint(const Matrix& e, PointT& p) {
+    const float x = e[0][0] * p.x + e[0][1] * p.y + e[0][2] * p.z + e[0][3];
+    const float y = e[1][0] * p.x + e[1][1] * p.y + e[1][2] * p.z + e[1][3];
+    const float z = e[2][0] * p.x + e[2][1] * p.y + e[2][2] * p.z + e[2][3];
+    p.x = x;
+    p.y = y;
+    p.z = z;
+}
+}  // namespace
+
 void PointCloud::Impl::setLogger(const std::shared_ptr<::spdlog::logger>& log) {
     logger = log;
 }
@@ -57,10 +81,8 @@ void PointCloud::Impl::computePointCloudDense(const uint8_t* depthData, std::vec
 
     switch(computeMethod) {
         case ComputeMethod::CPU:
-            computePointCloudDenseCPU(depthData, points);
-            break;
         case ComputeMethod::CPU_MT:
-            computePointCloudDenseCPUMT(depthData, points);
+            computeRows(depthData, nullptr, true, false, points.data());
             break;
         case ComputeMethod::GPU:
             if(hasDistortion) {
@@ -68,14 +90,14 @@ void PointCloud::Impl::computePointCloudDense(const uint8_t* depthData, std::vec
                     if(logger) logger->warn("GPU compute does not support depth undistortion yet, falling back to CPU");
                     gpuDistortionFallbackWarned = true;
                 }
-                computePointCloudDenseCPU(depthData, points);
+                computeRows(depthData, nullptr, true, false, points.data());
                 break;
             }
             try {
                 computePointCloudDenseGPU(depthData, points);
             } catch(const std::exception& ex) {
                 dropGpuBackend(ex.what());
-                computePointCloudDenseCPU(depthData, points);
+                computeRows(depthData, nullptr, true, false, points.data());
             }
             break;
     }
@@ -90,14 +112,12 @@ void PointCloud::Impl::computePointCloudDenseColored(const uint8_t* depthData, c
 
     switch(computeMethod) {
         case ComputeMethod::CPU:
-            computePointCloudDenseColoredCPU(depthData, colorData, points);
-            break;
         case ComputeMethod::CPU_MT:
-            computePointCloudDenseColoredCPUMT(depthData, colorData, points);
+            computeRows(depthData, colorData, true, false, points.data());
             break;
         case ComputeMethod::GPU:
             if(logger) logger->warn("GPU compute does not support colorization yet, falling back to CPU");
-            computePointCloudDenseColoredCPU(depthData, colorData, points);
+            computeRows(depthData, colorData, true, false, points.data());
             break;
     }
 }
@@ -140,7 +160,7 @@ void PointCloud::Impl::gatherPoints(const PointT* dense, size_t count, bool orga
     }
     size_t kept = 0;
     for(size_t i = 0; i < count; ++i) {
-        if(dense[i].z > 0.0f) points[kept++] = dense[i];
+        if(isValidDepth(dense[i].z)) points[kept++] = dense[i];
     }
     points.resize(kept);
 }
@@ -178,7 +198,7 @@ template <typename PointT>
 void PointCloud::Impl::compactValidPoints(std::vector<PointT>& points) {
     size_t kept = 0;
     for(size_t i = 0; i < points.size(); ++i) {
-        if(points[i].z > 0.0f) {
+        if(isValidDepth(points[i].z)) {
             if(kept != i) points[kept] = points[i];
             ++kept;
         }
@@ -198,7 +218,7 @@ std::vector<PointT> PointCloud::Impl::filterValidPoints(const std::vector<PointT
     sparsePoints.reserve(densePoints.size() / 2);
 
     for(const auto& p : densePoints) {
-        if(p.z > 0.0f) {
+        if(isValidDepth(p.z)) {
             sparsePoints.push_back(p);
         }
     }
@@ -209,113 +229,75 @@ std::vector<PointT> PointCloud::Impl::filterValidPoints(const std::vector<PointT
 template std::vector<Point3f> PointCloud::Impl::filterValidPoints(const std::vector<Point3f>& densePoints);
 template std::vector<Point3fRGBA> PointCloud::Impl::filterValidPoints(const std::vector<Point3fRGBA>& densePoints);
 
-void PointCloud::Impl::calcPointsChunkDense(const uint8_t* depthData, std::vector<Point3f>& points, unsigned int startRow, unsigned int endRow) {
-    const float scale = scaleFactor;
-
-    for(unsigned int row = startRow; row < endRow; row++) {
-        unsigned int rowStart = row * width;
-        for(unsigned int col = 0; col < width; col++) {
-            size_t i = rowStart + col;
-
-            uint16_t depthValue;
-            std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
-            float z = static_cast<float>(depthValue) * scale;
-
-            float xCoord = 0.0f;
-            float yCoord = 0.0f;
-
-            if(z > 0.0f) {
-                const auto& ray = undistortedRays[i];
-                xCoord = ray.x * z;
-                yCoord = ray.y * z;
-            }
-
-            points[i] = Point3f{xCoord, yCoord, z};
+template <typename PointT>
+size_t PointCloud::Impl::writeRows(
+    const uint8_t* depthData, const uint8_t* colorData, unsigned int startRow, unsigned int endRow, bool organized, bool transform, PointT* out) const {
+    const bool applyExtrinsics = transform && hasExtrinsics;
+    std::array<std::array<float, 4>, 3> e{};  // Read in the loop: a flat copy, not the nested vectors
+    if(applyExtrinsics) {
+        for(int r = 0; r < 3; ++r)
+            for(int c = 0; c < 4; ++c) e[r][c] = extrinsics[r][c];
+    }
+    PointT* next = out;
+    for(size_t i = static_cast<size_t>(startRow) * width; i < static_cast<size_t>(endRow) * width; ++i) {
+        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays);
+        if(isValidDepth(p.z)) {
+            if(applyExtrinsics) transformPoint(e, p);
+        } else if(!organized) {
+            continue;
+        }
+        if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
+            *next++ = Point3fRGBA{p.x, p.y, p.z, colorData[i * 3 + 0], colorData[i * 3 + 1], colorData[i * 3 + 2]};
+        } else {
+            *next++ = p;
         }
     }
+    return static_cast<size_t>(next - out);
 }
 
-void PointCloud::Impl::computePointCloudDenseCPU(const uint8_t* depthData, std::vector<Point3f>& points) {
-    calcPointsChunkDense(depthData, points, 0, height);
+template <typename PointT>
+size_t PointCloud::Impl::computeRows(const uint8_t* depthData, const uint8_t* colorData, bool organized, bool transform, PointT* out) {
+    if(!intrinsicsSet) {
+        throw std::runtime_error("Intrinsics not set");
+    }
+    if(computeMethod != ComputeMethod::CPU_MT || threadNum == 0) {
+        if(computeMethod == ComputeMethod::CPU_MT && logger) logger->warn("threadNum is 0, falling back to single-threaded computation");
+        return writeRows(depthData, colorData, 0, height, organized, transform, out);
+    }
+    const unsigned int rowsPerThread = height / threadNum;
+    std::vector<std::future<size_t>> futures;
+    for(uint32_t t = 0; t < threadNum; ++t) {
+        const unsigned int startRow = t * rowsPerThread;
+        const unsigned int endRow = (t == threadNum - 1) ? height : (startRow + rowsPerThread);
+        futures.emplace_back(std::async(std::launch::async, [&, startRow, endRow] {
+            return writeRows(depthData, colorData, startRow, endRow, organized, transform, out + static_cast<size_t>(startRow) * width);
+        }));
+    }
+    size_t count = 0;
+    for(uint32_t t = 0; t < threadNum; ++t) {
+        const size_t written = futures[t].get();
+        const PointT* chunk = out + static_cast<size_t>(t * rowsPerThread) * width;
+        if(out + count != chunk) std::copy(chunk, chunk + written, out + count);  // Each chunk starts at its first row; close the gaps before it
+        count += written;
+    }
+    return count;
 }
 
-void PointCloud::Impl::computePointCloudDenseCPUMT(const uint8_t* depthData, std::vector<Point3f>& points) {
-    if(threadNum == 0) {
-        if(logger) logger->warn("threadNum is 0, falling back to single-threaded computation");
-        computePointCloudDenseCPU(depthData, points);
+void PointCloud::Impl::computePoints(const uint8_t* depthData, bool organized, std::vector<Point3f>& points) {
+    if(usesGPU()) {  // The GPU shader gives dense points without the extrinsics
+        computePointCloudDense(depthData, points);
+        if(!organized) compactValidPoints(points);
+        applyTransformation(points);
         return;
     }
-    unsigned int rowsPerThread = height / threadNum;
-    std::vector<std::future<void>> futures;
-
-    auto processRows = [&](unsigned int startRow, unsigned int endRow) { calcPointsChunkDense(depthData, points, startRow, endRow); };
-
-    for(uint32_t t = 0; t < threadNum; ++t) {
-        unsigned int startRow = t * rowsPerThread;
-        unsigned int endRow = (t == threadNum - 1) ? height : (startRow + rowsPerThread);
-        futures.emplace_back(std::async(std::launch::async, processRows, startRow, endRow));
-    }
-
-    for(auto& f : futures) {
-        f.get();
-    }
+    points.resize(size);
+    points.resize(computeRows(depthData, nullptr, organized, true, points.data()));
 }
 
-void PointCloud::Impl::calcPointsChunkDenseColored(
-    const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points, unsigned int startRow, unsigned int endRow) {
-    const float scale = scaleFactor;
-
-    for(unsigned int row = startRow; row < endRow; row++) {
-        unsigned int rowStart = row * width;
-        for(unsigned int col = 0; col < width; col++) {
-            size_t i = rowStart + col;
-
-            uint16_t depthValue;
-            std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
-            float z = static_cast<float>(depthValue) * scale;
-
-            float xCoord = 0.0f;
-            float yCoord = 0.0f;
-
-            if(z > 0.0f) {
-                const auto& ray = undistortedRays[i];
-                xCoord = ray.x * z;
-                yCoord = ray.y * z;
-            }
-
-            uint8_t r = colorData[i * 3 + 0];
-            uint8_t g = colorData[i * 3 + 1];
-            uint8_t b = colorData[i * 3 + 2];
-
-            points[i] = Point3fRGBA{xCoord, yCoord, z, r, g, b};
-        }
-    }
-}
-
-void PointCloud::Impl::computePointCloudDenseColoredCPU(const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points) {
-    calcPointsChunkDenseColored(depthData, colorData, points, 0, height);
-}
-
-void PointCloud::Impl::computePointCloudDenseColoredCPUMT(const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points) {
-    if(threadNum == 0) {
-        if(logger) logger->warn("threadNum is 0, falling back to single-threaded computation");
-        computePointCloudDenseColoredCPU(depthData, colorData, points);
-        return;
-    }
-    unsigned int rowsPerThread = height / threadNum;
-    std::vector<std::future<void>> futures;
-
-    auto processRows = [&](unsigned int startRow, unsigned int endRow) { calcPointsChunkDenseColored(depthData, colorData, points, startRow, endRow); };
-
-    for(uint32_t t = 0; t < threadNum; ++t) {
-        unsigned int startRow = t * rowsPerThread;
-        unsigned int endRow = (t == threadNum - 1) ? height : (startRow + rowsPerThread);
-        futures.emplace_back(std::async(std::launch::async, processRows, startRow, endRow));
-    }
-
-    for(auto& f : futures) {
-        f.get();
-    }
+void PointCloud::Impl::computePoints(const uint8_t* depthData, const uint8_t* colorData, bool organized, std::vector<Point3fRGBA>& points) {
+    if(usesGPU() && logger) logger->warn("GPU compute does not support colorization yet, falling back to CPU");
+    points.resize(size);
+    points.resize(computeRows(depthData, colorData, organized, true, points.data()));
 }
 
 template <typename PointT>
@@ -326,14 +308,8 @@ void PointCloud::Impl::transformPointsCPU(std::vector<PointT>& points) {  // Poi
 
     size_t transformedCount = 0;
     for(auto& p : points) {
-        if(p.z > 0.0f) {
-            float x = extrinsics[0][0] * p.x + extrinsics[0][1] * p.y + extrinsics[0][2] * p.z + extrinsics[0][3];
-            float y = extrinsics[1][0] * p.x + extrinsics[1][1] * p.y + extrinsics[1][2] * p.z + extrinsics[1][3];
-            float z = extrinsics[2][0] * p.x + extrinsics[2][1] * p.y + extrinsics[2][2] * p.z + extrinsics[2][3];
-
-            p.x = x;
-            p.y = y;
-            p.z = z;
+        if(isValidDepth(p.z)) {
+            transformPoint(extrinsics, p);
             transformedCount++;
         }
     }
@@ -1092,9 +1068,7 @@ void PointCloud::computeDepthOnly(Impl& impl, const ImgFrame& depthFrame, bool o
         Impl::gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
         return;
     }
-    impl.computePointCloudDense(depthFrame.getData().data(), points);
-    if(!organized) Impl::compactValidPoints(points);
-    impl.applyTransformation(points);
+    impl.computePoints(depthFrame.getData().data(), organized, points);
 }
 
 bool PointCloud::canColorize(const ImgFrame& depthFrame, const ImgFrame& colorFrame) {
@@ -1129,9 +1103,7 @@ void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const 
         Impl::gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
         return;
     }
-    impl.computePointCloudDenseColored(depthFrame.getData().data(), colorFrame.getData().data(), points);
-    if(!organized) Impl::compactValidPoints(points);
-    impl.applyTransformation(points);
+    impl.computePoints(depthFrame.getData().data(), colorFrame.getData().data(), organized, points);
 }
 
 template <typename PointT>

@@ -14,7 +14,7 @@ def test_pcldata_set_points():
     assert(np.array_equal(pointCloudData.getPoints(), points))
 
     # RGB Points
-    colors = np.random.rand(1000, 4).astype(np.uint8)
+    colors = np.random.randint(0, 256, (1000, 4), dtype=np.uint8)
     pointCloudData.setPointsRGB(points, colors)
 
     assert(pointCloudData.isColor() == True)
