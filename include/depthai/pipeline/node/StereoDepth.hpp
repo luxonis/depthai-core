@@ -8,7 +8,6 @@
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/MessageDemux.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
-#include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
@@ -19,8 +18,9 @@ namespace node {
  * @brief StereoDepth node. Compute stereo disparity and depth from left-right image pair.
  *
  * The node does not rectify or sync the images itself. It creates and links these subnodes, on RVC2 and on RVC4:
- *   left  -> ImageManip (GRAY8) -> Rectification -> Sync -> MessageDemux -> stereo matching
+ *   left  -> ImageManip (GRAY8) -> Rectification -> MessageDemux -> stereo matching
  *   right -> ImageManip (GRAY8) ->
+ * The Rectification subnode pairs the two frames by timestamp (with its own Sync subnode) and sends the rectified pair on its syncedOutput.
  */
 class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthProperties> {
    public:
@@ -124,17 +124,12 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     Subnode<ImageManip> manipRight{*this, "manipRight"};
 
     /**
-     * Rectifies the grayscale left-right pair
+     * Pairs the grayscale left and right frames by timestamp and rectifies the pair
      */
     Subnode<Rectification> rectification{*this, "rectification"};
 
     /**
-     * Pairs the rectified left and right frames by timestamp
-     */
-    Subnode<Sync> sync{*this, "sync"};
-
-    /**
-     * Splits the synced pair into the internal left and right inputs
+     * Splits the rectified pair (the syncedOutput of the Rectification subnode) into the internal left and right inputs
      */
     Subnode<MessageDemux> messageDemux{*this, "messageDemux"};
 
@@ -302,7 +297,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Set the distance between mesh points. Default: (16, 16)
      *
-     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     * Has no effect: the Rectification subnode pairs and rectifies the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -429,7 +424,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Fill color for missing data at frame edges
      * @param color Grayscale 0..255, or -1 to replicate pixels
      *
-     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     * Has no effect: the Rectification subnode pairs and rectifies the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -479,7 +474,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * distortion. Implementation for generating the mesh is same as opencv's initUndistortRectifyMap function. Only the first 8 distortion coefficients are
      * used from calibration data.
      *
-     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     * Has no effect: the Rectification subnode pairs and rectifies the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -489,7 +484,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Equivalent to useHomographyRectification(!enableDistortionCorrection)
      *
-     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     * Has no effect: the Rectification subnode pairs and rectifies the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */
@@ -499,7 +494,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     /**
      * Whether to enable frame syncing inside stereo node or not. Suitable if inputs are known to be synced.
      *
-     * Has no effect: the Rectification and Sync subnodes rectify and pair the frames.
+     * Has no effect: the Rectification subnode pairs and rectifies the frames.
      *
      * @deprecated This API is deprecated and will be removed in a future release.
      */

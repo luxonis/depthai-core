@@ -25,14 +25,16 @@ TEST_CASE("StereoDepth rectifies and syncs with subnodes") {
     REQUIRE(stereo->manipLeft->initialConfig->getFrameType() == dai::ImgFrame::Type::GRAY8);
     REQUIRE(stereo->manipRight->initialConfig->getFrameType() == dai::ImgFrame::Type::GRAY8);
 
-    // ImageManip -> Rectification -> Sync -> MessageDemux -> stereo matching
-    REQUIRE(linksOnlyTo(stereo->manipLeft->out, *stereo->rectification, "input1"));
-    REQUIRE(linksOnlyTo(stereo->manipRight->out, *stereo->rectification, "input2"));
-    REQUIRE(linksOnlyTo(stereo->rectification->output1, *stereo->sync, "left"));
-    REQUIRE(linksOnlyTo(stereo->rectification->output2, *stereo->sync, "right"));
-    REQUIRE(linksOnlyTo(stereo->sync->out, *stereo->messageDemux, "input"));
-    REQUIRE(linksOnlyTo(stereo->messageDemux->outputs["left"], *stereo, "left"));
-    REQUIRE(linksOnlyTo(stereo->messageDemux->outputs["right"], *stereo, "right"));
+    // ImageManip -> Rectification -> MessageDemux -> stereo matching
+    // input1/input2 of the Rectification are the inputs of its own Sync subnode
+    REQUIRE(linksOnlyTo(stereo->manipLeft->out, *stereo->rectification->sync, "input1"));
+    REQUIRE(linksOnlyTo(stereo->manipRight->out, *stereo->rectification->sync, "input2"));
+    // The rectified pair stays one MessageGroup up to the MessageDemux; StereoDepth has no Sync subnode of its own
+    REQUIRE(linksOnlyTo(stereo->rectification->syncedOutput, *stereo->messageDemux, "input"));
+    REQUIRE(stereo->rectification->output1.getConnections().empty());
+    REQUIRE(stereo->rectification->output2.getConnections().empty());
+    REQUIRE(linksOnlyTo(stereo->messageDemux->outputs["output1"], *stereo, "left"));
+    REQUIRE(linksOnlyTo(stereo->messageDemux->outputs["output2"], *stereo, "right"));
 
     // The stereo matching node itself neither rectifies nor syncs
     REQUIRE_FALSE(stereo->properties.enableRectification);

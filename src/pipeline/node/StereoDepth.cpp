@@ -58,19 +58,17 @@ void StereoDepth::buildInternal() {
     manipLeft->setRunOnHost(false);
     manipRight->setRunOnHost(false);
     rectification->setRunOnHost(false);
-    sync->setRunOnHost(false);
     messageDemux->setRunOnHost(false);
 
     manipLeft->out.link(rectification->input1);
     manipRight->out.link(rectification->input2);
 
-    // Rectification pairs frames in arrival order, so pair them by timestamp before matching
-    rectification->output1.link(sync->inputs["left"]);
-    rectification->output2.link(sync->inputs["right"]);
-    sync->out.link(messageDemux->input);
+    // Rectification pairs its inputs by timestamp and sends the rectified pair as one MessageGroup ('output1', 'output2'),
+    // so the two frames of a pair stay together up to the matching
+    rectification->syncedOutput.link(messageDemux->input);
 
-    messageDemux->outputs["left"].link(leftInternal);
-    messageDemux->outputs["right"].link(rightInternal);
+    messageDemux->outputs["output1"].link(leftInternal);
+    messageDemux->outputs["output2"].link(rightInternal);
 
     // The stereo matching node itself neither rectifies nor syncs
     properties.enableRectification = false;
@@ -497,7 +495,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
 }
 
 void StereoDepth::setFrameSync(bool /*enableFrameSync*/) {
-    // The Sync subnode pairs the frames
+    // The Rectification subnode pairs the frames
 }
 
 }  // namespace node
