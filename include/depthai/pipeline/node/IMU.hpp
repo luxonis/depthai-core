@@ -22,6 +22,11 @@ class IMU : public DeviceNodeCRTP<DeviceNode, IMU, IMUProperties>, public Source
 
     /**
      * Outputs IMUData message that carries IMU packets.
+     *
+     * Each packet has the newest sample of each enabled report, and each report keeps its own rate. A report without a
+     * new sample since the previous packet has its last sample again, with the same sequence number and timestamps:
+     * compare its device timestamp with the one in the previous packet to find its new samples. There is one packet for each
+     * sample of the fastest report, and one more when another report delivers two samples between two of them.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::IMUData, false}}}}};
 
@@ -32,21 +37,27 @@ class IMU : public DeviceNodeCRTP<DeviceNode, IMU, IMUProperties>, public Source
 
     /**
      * Enable a new IMU sensor with explicit configuration
+     * @throws std::invalid_argument when the report rate is 0 Hz
      */
     void enableIMUSensor(IMUSensorConfig sensorConfig);
 
     /**
      * Enable a list of IMU sensors with explicit configuration
+     * @throws std::invalid_argument when a report rate is 0 Hz
      */
     void enableIMUSensor(const std::vector<IMUSensorConfig>& sensorConfigs);
 
     /**
      * Enable a new IMU sensor with default configuration
+     * @param reportRate Requested rate in Hz; the sensor rounds it to a rate it supports and each report is delivered at its own rate
+     * @throws std::invalid_argument when reportRate is 0
      */
     void enableIMUSensor(IMUSensor sensor, uint32_t reportRate);
 
     /**
      * Enable a list of IMU sensors with default configuration
+     * @param reportRate Requested rate in Hz of each sensor; the sensor rounds it to a rate it supports
+     * @throws std::invalid_argument when reportRate is 0
      */
     void enableIMUSensor(const std::vector<IMUSensor>& sensors, uint32_t reportRate);
 

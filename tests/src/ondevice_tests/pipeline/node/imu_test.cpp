@@ -66,7 +66,10 @@ TEST_CASE("Test IMU, 100Hz, accelerometer and gyroscope in the unified IMU frame
 }
 
 TEST_CASE("Test IMU, all sensors") {
-    basicIMUTest(50.0f, {dai::IMUSensor::ACCELEROMETER_RAW, dai::IMUSensor::GYROSCOPE_RAW, dai::IMUSensor::MAGNETOMETER_RAW, dai::IMUSensor::ROTATION_VECTOR});
+    // A packet follows the fastest report: the sensor can run the accelerometer and gyroscope faster than requested (RVC4: 57 Hz), and a slower
+    // report that delivers two samples between two packets adds one
+    basicIMUTest(
+        50.0f, {dai::IMUSensor::ACCELEROMETER_RAW, dai::IMUSensor::GYROSCOPE_RAW, dai::IMUSensor::MAGNETOMETER_RAW, dai::IMUSensor::ROTATION_VECTOR}, 0.8f);
 }
 
 TEST_CASE("Test IMU, gyroscope 480 Hz") {

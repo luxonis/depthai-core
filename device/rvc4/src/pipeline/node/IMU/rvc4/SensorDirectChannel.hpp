@@ -94,6 +94,7 @@ class SensorEventReader {
     const char* buffer;
     size_t size;
     size_t offset = 0;
+    uint64_t lastTimestamp = 0;  // Of the last sample: a slot of the previous lap of the ring has an older one
 };
 
 }  // namespace gate
