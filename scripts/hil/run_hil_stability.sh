@@ -1,4 +1,6 @@
 #!/bin/bash
+# Runs the stability test on the testbed's device.
+# Usage: run_hil_stability.sh <depthai version or "latest"> <protocol: tcpip|usb> <timeout in hours or "unlimited"> <wheel dir> [platform: rvc4|rvc2]
 
 # Get depthai version from input argument or print message
 DEPTHAI_VERSION="$1"
@@ -24,7 +26,8 @@ else
     pip install --no-cache-dir --extra-index-url "$RELEASE_URL" --extra-index-url "$SNAPSHOT_URL" depthai=="$DEPTHAI_VERSION"
 fi
 
-export DEPTHAI_PLATFORM=rvc4
+# The platform and protocol select the device; the stability script picks its pipeline by the device's platform.
+export DEPTHAI_PLATFORM="${5:-rvc4}"
 export DEPTHAI_PROTOCOL="${2:-tcpip}"
 export DISPLAY=:99
 
@@ -33,4 +36,5 @@ if [[ -n "$3" && "$3" != unlimited ]]; then
     TIMEOUT_ARGS=(--timeout "$3")
 fi
 
-python tests/stability/stability_test_depthai.py "${TIMEOUT_ARGS[@]}"
+# -u: the log is read while the test runs
+python -u tests/stability/stability_test_depthai.py "${TIMEOUT_ARGS[@]}"
