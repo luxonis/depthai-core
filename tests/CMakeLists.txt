@@ -1036,6 +1036,9 @@ dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
 dai_set_test_labels(pointcloud_multi_stream_device_test ondevice rvc4 rvc4ffc ci)
+dai_add_test(pointcloud_stop_test src/ondevice_tests/pointcloud_stop_test.cpp)
+dai_set_test_labels(pointcloud_stop_test ondevice rvc2_all rvc4 ci)
+set_tests_properties(pointcloud_stop_test PROPERTIES FAIL_REGULAR_EXPRESSION "Node threw exception")
 
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
