@@ -77,6 +77,7 @@
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorData.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
+#include "depthai/pipeline/datatype/SyncConfig.hpp"
 #include "depthai/pipeline/datatype/SystemInformation.hpp"
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
@@ -247,6 +248,8 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
 
         case DatatypeEnum::DetectionParserConfig:
             return parseDatatype<DetectionParserConfig>(metadataStart, serializedObjectSize, data);
+        case DatatypeEnum::SyncConfig:
+            return parseDatatype<SyncConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SegmentationParserConfig:
             return parseDatatype<SegmentationParserConfig>(metadataStart, serializedObjectSize, data);
             break;
