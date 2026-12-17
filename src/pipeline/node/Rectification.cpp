@@ -59,6 +59,18 @@ void Rectification::buildInternal() {
 #endif
 }
 
+void Rectification::buildStage1() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    // With one input only, the Sync subnode would send groups of one frame
+    const bool input1Linked = input1.isConnected();
+    const bool input2Linked = input2.isConnected();
+    if(input1Linked != input2Linked) {
+        throw std::runtime_error(std::string("Rectification requires both 'input1' and 'input2' to be linked; '") + (input1Linked ? "input2" : "input1")
+                                 + "' is not");
+    }
+#endif
+}
+
 void Rectification::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
@@ -329,7 +341,8 @@ void Rectification::run() {
             input2Frame = group->get<dai::ImgFrame>("input2");
         }
         if(input1Frame == nullptr || input2Frame == nullptr) {
-            throw std::runtime_error("Rectification 'inputSync' needs a MessageGroup with the ImgFrames 'input1' and 'input2'");
+            throw std::runtime_error(std::string("Rectification needs a pair of ImgFrames, but the synced MessageGroup has no ImgFrame '")
+                                     + (input1Frame == nullptr ? "input1" : "input2") + "'");
         }
         requireRectifiableType(input1Frame->getType());
         requireRectifiableType(input2Frame->getType());

@@ -26,6 +26,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     using Backend = RectificationProperties::Backend;
 
     void buildInternal() override;
+    void buildStage1() override;
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**

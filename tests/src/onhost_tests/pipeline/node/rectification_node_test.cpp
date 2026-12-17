@@ -52,6 +52,27 @@ TEST_CASE("Rectification syncs its inputs before it rectifies them", "[Rectifica
     REQUIRE(rectification->sync->runOnHost());
 }
 
+TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto source = pipeline.create<dai::node::Rectification>();  // Its outputs stand for any ImgFrame outputs
+    source->setRunOnHost(true);
+    auto rectification = pipeline.create<dai::node::Rectification>();
+    rectification->setRunOnHost(true);
+
+    SECTION("one input only is an error that names the other input") {
+        const auto linkFirst = GENERATE(true, false);
+        source->output1.link(linkFirst ? rectification->input1 : rectification->input2);
+        REQUIRE_THROWS_WITH(pipeline.build(), Catch::Matchers::ContainsSubstring(linkFirst ? "'input2' is not" : "'input1' is not"));
+    }
+
+    SECTION("both inputs go through the Sync subnode") {
+        source->output1.link(rectification->input1);
+        source->output2.link(rectification->input2);
+        REQUIRE_NOTHROW(pipeline.build());
+        REQUIRE(rectification->sync->out.getConnections().size() == 1);
+    }
+}
+
 TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "[Rectification]") {
     auto node = dai::node::Rectification::create();
     REQUIRE_FALSE(node->getAlphaScaling());
