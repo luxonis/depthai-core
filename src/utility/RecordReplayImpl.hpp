@@ -1,19 +1,26 @@
 #pragma once
 
+#include "depthai/utility/ProtoSerializable.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "mcap/mcap.hpp"
 #ifdef DEPTHAI_ENABLE_MP4V2
     #include <mp4v2.h>
 #endif
-#ifdef DEPTHAI_ENABLE_PROTOBUF
-    #include <google/protobuf/descriptor.h>
-#endif
 #include "utility/span.hpp"
+
+#ifdef DEPTHAI_ENABLE_PROTOBUF
+namespace google {
+namespace protobuf {
+class Descriptor;
+}  // namespace protobuf
+}  // namespace google
+#endif
+
 namespace dai {
 namespace utility {
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-mcap::Schema createSchema(const google::protobuf::Descriptor* d);
+std::string fdSet(const google::protobuf::Descriptor* d);
 #endif
 
 class VideoRecorder {
@@ -52,26 +59,16 @@ class ByteRecorder {
     template <typename T>
     void init(const std::string& filePath, RecordConfig::CompressionLevel compressionLevel, const std::string& channelName) {
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-        if(initialized) {
-            throw std::runtime_error("ByteRecorder already initialized");
-        }
-        if(filePath.empty()) {
-            throw std::runtime_error("ByteRecorder file path is empty");
-        }
-        setWriter(filePath, compressionLevel);
-        {
-            mcap::Schema schema = createSchema(T::descriptor());
-            writer.addSchema(schema);
-            mcap::Channel channel(channelName, "protobuf", schema.id);
-            writer.addChannel(channel);
-            channelId = channel.id;
-        }
-
-        initialized = true;
+        const auto* descriptor = T::descriptor();
+        init(filePath, compressionLevel, channelName, ProtoSerializable::SchemaPair{std::string(descriptor->full_name()), fdSet(descriptor)});
 #else
         throw std::runtime_error("ByteRecorder not supported without protobuf support");
 #endif
     }
+    void init(const std::string& filePath,
+              RecordConfig::CompressionLevel compressionLevel,
+              const std::string& channelName,
+              const ProtoSerializable::SchemaPair& schema);
     void write(const std::vector<uint8_t>& data) {
         mcap::Timestamp writeTime = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         mcap::Message msg;

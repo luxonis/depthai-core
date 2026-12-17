@@ -14,16 +14,8 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/utility/Compression.hpp"
-#ifdef DEPTHAI_ENABLE_PROTOBUF
-    #include "depthai/schemas/RGBDData.pb.h"
-#endif
 
 constexpr unsigned int NUM_MSGS = 100;
-
-// Disable container overflow detection for this test binary (false positive from protobuf)
-extern "C" const char* __asan_default_options() {
-    return "detect_container_overflow=0";
-}
 
 namespace {
 
@@ -117,7 +109,7 @@ TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
     source.setDepthFrame(depthFrame);
 
     dai::utility::ByteRecorder recorder;
-    recorder.init<dai::proto::rgbd_data::RGBDData>(replayPath.string(), dai::RecordConfig::CompressionLevel::NONE, "rgbd");
+    recorder.init(replayPath.string(), dai::RecordConfig::CompressionLevel::NONE, "rgbd", source.serializeSchema());
     recorder.write(source.serializeProto(false));
     recorder.close();
 

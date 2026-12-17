@@ -43,6 +43,24 @@ if(DEPTHAI_BOOTSTRAP_VCPKG)
     message(STATUS "Including vcpkg.cmake")
     include(cmake/vcpkg.cmake)
     include(cmake/depthaiVcpkgFeatures.cmake)
+
+    # The ASan toolchains need the ports of the protobuf stack built with ASan as well, so that their
+    # container-overflow annotations match the ones of the library: cmake/triplets/x64-linux-asan.cmake
+    if(VCPKG_CHAINLOAD_TOOLCHAIN_FILE MATCHES "/(asan|asan-ubsan)\\.cmake$")
+        cmake_host_system_information(RESULT _host_platform QUERY OS_PLATFORM)
+        if(VCPKG_TARGET_TRIPLET)
+            if(NOT VCPKG_TARGET_TRIPLET MATCHES "-asan$")
+                message(WARNING "The vcpkg triplet ${VCPKG_TARGET_TRIPLET} builds the ports without ASan: ASan reports false "
+                                "container-overflow errors in protobuf, see cmake/triplets/x64-linux-asan.cmake")
+            endif()
+        elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND _host_platform STREQUAL "x86_64")
+            set(VCPKG_TARGET_TRIPLET "x64-linux-asan" CACHE STRING "Vcpkg target triplet (ex. x86-windows)" FORCE)
+            message(STATUS "Sanitizer toolchain: using vcpkg triplet ${VCPKG_TARGET_TRIPLET}")
+        else()
+            message(WARNING "No vcpkg triplet with ASan for this platform: ASan reports false container-overflow "
+                            "errors in protobuf, see cmake/triplets/x64-linux-asan.cmake")
+        endif()
+    endif()
 else()
     message(STATUS "DEPTHAI_BOOTSTRAP_VCPKG is OFF")
 endif()
