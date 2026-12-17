@@ -799,7 +799,6 @@ void PipelineImpl::validateDistortionRefinement() const {
     static const std::unordered_set<std::string> nodesWithoutRefinement = {"Align",  // A node leaves this list once it applies the refinement
                                                                            "AutoCalibration",
                                                                            "BasaltVIO",
-                                                                           "DynamicCalibration",
                                                                            "ImageAlign",
                                                                            "MultiDeviceCalibration",
                                                                            "RTABMapSLAM",
@@ -845,6 +844,11 @@ void PipelineImpl::validateDistortionRefinement() const {
             if(stereo->properties.useHomographyRectification.value_or(false))
                 refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");
         }
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+        if(const auto dynamicCalibration = std::dynamic_pointer_cast<node::DynamicCalibration>(node)) {
+            if(dynamicCalibration->properties.worldConstraints) refuse("DynamicCalibration world constraints");  // Marker checks use the OpenCV model
+        }
+#endif
     }
     if(!hasRefinement) {
         Logging::getInstance().logger.warn("Distortion refinement is enabled, but the calibration has none: every camera uses its OpenCV model");

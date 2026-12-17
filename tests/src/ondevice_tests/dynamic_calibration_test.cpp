@@ -783,14 +783,13 @@ TEST_CASE("DynamicCalibration: Get metrics with housing base.") {
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: Get metrics.") {
-    TestHelper helper;
-
+namespace {
+std::shared_ptr<dai::CalibrationMetrics> computeMetrics(TestHelper& helper, dai::CalibrationHandler calibration, bool distortionRefinement) {
     auto device = std::make_shared<dai::Device>();
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
 
-    auto calibration = getHandler();
+    p.enableDistortionRefinement(distortionRefinement);
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
     auto commandInput = dynCalib->inputControl.createInputQueue();
     auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
@@ -825,6 +824,45 @@ TEST_CASE("DynamicCalibration: Get metrics.") {
 
     p.stop();
     p.wait();
+    return metrics;
+}
+
+dai::CalibrationHandler getRefinedHandler() {
+    auto refined = getHandler();
+    dai::DistortionRefinement refinement;  // Moves every pixel of the right camera down by 1 % of its focal length
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    for(int i = 0; i < 16; ++i) refinement.controlPoints.insert(refinement.controlPoints.end(), {0.0, 0.01});
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
+    return refined;
+}
+}  // namespace
+
+TEST_CASE("DynamicCalibration: Get metrics.") {
+    TestHelper helper;
+    computeMetrics(helper, getHandler(), false);
+}
+
+TEST_CASE("DynamicCalibration: uses the distortion refinements only when the pipeline enables them") {
+    TestHelper helper;
+    const auto refined = getRefinedHandler();
+
+    const auto plain = computeMetrics(helper, getHandler(), true)->calibrationConfidence;
+    CAPTURE(plain);
+    CHECK(computeMetrics(helper, refined, false)->calibrationConfidence == Catch::Approx(plain));
+    CHECK(computeMetrics(helper, refined, true)->calibrationConfidence != Catch::Approx(plain).epsilon(0.2));
+}
+
+TEST_CASE("DynamicCalibration: world constraints refuse distortion refinements") {
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    dai::WorldConstraints constraints;
+    constraints.markerSizes.emplace_back(0, 0.1f);
+    dynCalib->setWorldConstraints(constraints);
+    p.setCalibrationData(getRefinedHandler());
+    p.enableDistortionRefinement();
+    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("DynamicCalibration world constraints"));
 }
 
 TEST_CASE("DynamicCalibration: runs on the host by default, on the device only on RVC4") {
