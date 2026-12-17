@@ -190,7 +190,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
         .def_readwrite("pipelineVersion", &GlobalProperties::pipelineVersion)
-        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration);
+        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration)
+        .def_readwrite("distortionRefinement", &GlobalProperties::distortionRefinement, DOC(dai, GlobalProperties, distortionRefinement));
 
     deviceProperties.def(py::init<>())
         .def_readwrite("calibData", &dai::DeviceProperties::calibData, DOC(dai, DeviceProperties, calibData))
@@ -316,6 +317,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("getSourceNodes", &dai::Pipeline::getSourceNodes, DOC(dai, Pipeline, getSourceNodes))
         .def("getConnections", &dai::Pipeline::getConnections, DOC(dai, Pipeline, getConnections))
         .def("setGlobalProperties", &dai::Pipeline::setGlobalProperties, py::arg("globalProperties"), DOC(dai, Pipeline, setGlobalProperties))
+        .def("enableDistortionRefinement", &dai::Pipeline::enableDistortionRefinement, py::arg("enable") = true, DOC(dai, Pipeline, enableDistortionRefinement))
+        .def("isDistortionRefinementEnabled", &dai::Pipeline::isDistortionRefinementEnabled, DOC(dai, Pipeline, isDistortionRefinementEnabled))
         .def("setOpenVINOVersion", &dai::Pipeline::setOpenVINOVersion, py::arg("version"), DOC(dai, Pipeline, setOpenVINOVersion))
         .def("isHolisticRecordEnabled", &dai::Pipeline::isHolisticRecordEnabled, DOC(dai, Pipeline, isHolisticRecordEnabled))
         .def("isHolisticReplayEnabled", &dai::Pipeline::isHolisticReplayEnabled, DOC(dai, Pipeline, isHolisticReplayEnabled))

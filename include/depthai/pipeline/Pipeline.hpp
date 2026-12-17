@@ -121,6 +121,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;  // Non-master devices only; the master uses 'board'
     GlobalProperties getGlobalProperties() const;
     void setGlobalProperties(const GlobalProperties& globalProperties);
+    void enableDistortionRefinement(bool enable);
+    void validateDistortionRefinement() const;
     void setDefaultDeviceProperties(const DeviceProperties& deviceProperties);
     void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
     std::optional<DeviceProperties> getDefaultDeviceProperties() const;
@@ -415,6 +417,23 @@ class Pipeline {
      */
     void setGlobalProperties(GlobalProperties globalProperties) {
         impl()->setGlobalProperties(globalProperties);
+    }
+
+    /**
+     * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) when
+     * StereoDepth and Rectification rectify images. Off by default. A camera without a refinement keeps using its OpenCV
+     * model. While on, the pipeline refuses to start when a refinement is invalid, or when the calibration has refinements
+     * and a node that undistorts or aligns images cannot apply them yet. ImgTransformation maps points with the OpenCV model alone.
+     */
+    void enableDistortionRefinement(bool enable = true) {
+        impl()->enableDistortionRefinement(enable);
+    }
+
+    /**
+     * Whether the pipeline applies distortion refinements, see enableDistortionRefinement
+     */
+    bool isDistortionRefinementEnabled() const {
+        return impl()->getGlobalProperties().distortionRefinement;
     }
 
     /**

@@ -25,6 +25,8 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
+#include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
@@ -33,6 +35,7 @@
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -786,6 +789,71 @@ void PipelineImpl::setAutoCalibrationMode(PipelineAutoCalibrationMode mode) {
     autoCalibrationModeSetByApi = true;
 }
 
+void PipelineImpl::enableDistortionRefinement(bool enable) {
+    DAI_CHECK_V(!isBuilt(), "Cannot change distortion refinement once the pipeline is built.");
+    globalProperties.distortionRefinement = enable;
+}
+
+void PipelineImpl::validateDistortionRefinement() const {
+    if(!globalProperties.distortionRefinement) return;
+    static const std::unordered_set<std::string> nodesWithoutRefinement = {"Align",  // A node leaves this list once it applies the refinement
+                                                                           "AutoCalibration",
+                                                                           "BasaltVIO",
+                                                                           "DynamicCalibration",
+                                                                           "ImageAlign",
+                                                                           "MultiDeviceCalibration",
+                                                                           "RTABMapSLAM",
+                                                                           "RTABMapVIO",
+                                                                           "Stitching",
+                                                                           "ToF",
+                                                                           "ToFStereoFusion"};
+    std::string conflict;
+    const auto refuse = [&conflict](const std::string& what) {
+        if(conflict.empty()) conflict = what;
+    };
+    bool hasRefinement = false;
+    if(const auto eeprom = getEepromData()) {
+        hasRefinement = !eeprom->distortionRefinements.empty();
+        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
+    }
+    for(const auto& node : getAllNodes()) {
+        if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
+        if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
+            const auto socket = camera->getBoardSocket();
+            const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
+            DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
+            if(!utility::findDistortionRefinement(device->getCalibration().getEepromData(), socket)) {
+                Logging::getInstance().logger.info("Camera {} has no distortion refinement; its OpenCV model is used as it is", toString(socket));
+                continue;
+            }
+            hasRefinement = true;
+            for(const auto& request : camera->properties.outputRequests) {
+                if(request.enableUndistortion.value_or(false)) {
+                    refuse("the undistortion of " + toString(socket) + " (enableUndistortion in requestOutput, which nodes like SpatialDetectionNetwork set)");
+                }
+            }
+        } else if(const auto manip = std::dynamic_pointer_cast<node::ImageManip>(node)) {
+            if(manip->initialConfig->base.undistort) refuse("ImageManip undistortion");
+        } else if(const auto stereo = std::dynamic_pointer_cast<node::StereoDepth>(node)) {
+            using DepthAlign = StereoDepthConfig::AlgorithmControl::DepthAlign;
+            const auto align = stereo->initialConfig->algorithmControl.depthAlign;
+            if(stereo->inputAlignTo.isConnected() || stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT
+               || align == DepthAlign::RIGHT || align == DepthAlign::CENTER) {
+                refuse("StereoDepth depth alignment to an unrectified image");
+            }
+            if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");
+            if(stereo->properties.useHomographyRectification.value_or(false))
+                refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");
+        }
+    }
+    if(!hasRefinement) {
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but the calibration has none: every camera uses its OpenCV model");
+    } else if(!conflict.empty()) {
+        throw std::runtime_error(fmt::format(
+            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", conflict));
+    }
+}
+
 PipelineAutoCalibrationMode PipelineImpl::getAutoCalibrationMode() const {
     return autoCalibrationMode;
 }
@@ -1270,6 +1338,11 @@ void PipelineImpl::build() {
         }
     }
     #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(globalProperties.distortionRefinement && autoCalibrationMode != PipelineAutoCalibrationMode::OFF) {
+        Logging::getInstance().logger.info(
+            "Distortion refinement is enabled and AutoCalibration does not apply it. Disabling implicit AutoCalibration at startup.");
+        autoCalibrationMode = PipelineAutoCalibrationMode::OFF;
+    }
     if((autoCalibrationMode == PipelineAutoCalibrationMode::CONTINUOUS || autoCalibrationMode == PipelineAutoCalibrationMode::ON_START)
        && hasDynamicCalibration()) {
         Logging::getInstance().logger.info("Pipeline contains DynamicCalibration/AutoCalibration node. Disabling implicit AutoCalibration at startup.");
@@ -1593,6 +1666,9 @@ void PipelineImpl::start() {
     }
 
     build();
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    validateDistortionRefinement();
+#endif
 
     for(const auto& node : getAllNodes()) {
         node->postBuildStage();

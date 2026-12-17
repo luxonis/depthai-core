@@ -50,6 +50,27 @@ void validateDistortionRefinement(const DistortionRefinement& c) {
     require(std::all_of(c.controlPoints.begin(), c.controlPoints.end(), finite), "Nonfinite distortion refinement control points");
 }
 
+std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket) {
+    const auto it = eeprom.distortionRefinements.find(socket);
+    if(it == eeprom.distortionRefinements.end()) return std::nullopt;
+    try {
+        validateDistortionRefinement(it->second);
+    } catch(const std::invalid_argument& e) {
+        throw std::runtime_error("Invalid distortion refinement of camera " + toString(socket) + ": " + e.what());
+    }
+    return it->second;
+}
+
+bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion) {
+    const auto it = eeprom.cameraData.find(socket);
+    if(it == eeprom.cameraData.end()) return false;
+    auto stored = it->second.distortionCoeff;
+    const auto size = std::max(stored.size(), imageDistortion.size());  // Missing coefficients are zero
+    stored.resize(size);
+    imageDistortion.resize(size);
+    return stored == imageDistortion;
+}
+
 std::array<double, 2> refinePixel(const DistortionRefinement& c,
                                   const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
                                   const std::array<double, 2>& pixel) {

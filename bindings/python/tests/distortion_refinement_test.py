@@ -51,5 +51,14 @@ class DistortionRefinementTests(unittest.TestCase):
             dai.CalibrationHandler().setDistortionRefinement(dai.CameraBoardSocket.CAM_B, refinement)
 
 
+    def test_pipeline_switch_is_off_by_default(self):
+        pipeline = dai.Pipeline(False)
+        self.assertFalse(pipeline.isDistortionRefinementEnabled())
+        pipeline.enableDistortionRefinement()
+        self.assertTrue(pipeline.getGlobalProperties().distortionRefinement)
+        pipeline.enableDistortionRefinement(False)
+        self.assertFalse(pipeline.isDistortionRefinementEnabled())
+
+
 if __name__ == '__main__':
     unittest.main()

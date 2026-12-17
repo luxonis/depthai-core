@@ -11,6 +11,7 @@
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/RectificationAlpha.hpp"
 #include "utility/matrixOps.hpp"
@@ -137,9 +138,26 @@ struct RectificationMaps {
     ImgTransformation output1Transformation, output2Transformation;
 };
 
+using Refinements = std::array<std::optional<DistortionRefinement>, 2>;
+
+void refineMap(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
+    for(int y = 0; y < mapX.rows; ++y) {
+        for(int x = 0; x < mapX.cols; ++x) {
+            const auto raw = utility::refinePixel(refinement, intrinsicMatrix, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
+            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
+        }
+    }
+}
+
 template <typename Logger>
-RectificationMaps computeMaps(
-    const ImgFrame& input1, const ImgFrame& input2, OutputSize size1, OutputSize size2, const RectificationProperties& properties, const Logger& logger) {
+RectificationMaps computeMaps(const ImgFrame& input1,
+                              const ImgFrame& input2,
+                              OutputSize size1,
+                              OutputSize size2,
+                              const RectificationProperties& properties,
+                              const Refinements& refinements,
+                              const Logger& logger) {
     RectificationMaps maps;
     ImgTransformation input1ImgTransformation = input1.transformation;
     ImgTransformation input2ImgTransformation = input2.transformation;
@@ -221,7 +239,7 @@ RectificationMaps computeMaps(
     output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, cv_R2);
 
     const auto identity = cv::Mat::eye(3, 3, CV_32FC1);
-    maps.bypass = input1.transformation.getDistortionModel() == dai::CameraModel::Perspective
+    maps.bypass = !refinements[0] && !refinements[1] && input1.transformation.getDistortionModel() == dai::CameraModel::Perspective
                   && input2.transformation.getDistortionModel() == dai::CameraModel::Perspective && size1.width == input1.getWidth()
                   && size1.height == input1.getHeight() && size2.width == input2.getWidth() && size2.height == input2.getHeight()
                   && cv::norm(cv_d1, cv::NORM_INF) == 0 && cv::norm(cv_d2, cv::NORM_INF) == 0 && cv::norm(cv_R1, identity, cv::NORM_INF) < 1e-6
@@ -231,6 +249,8 @@ RectificationMaps computeMaps(
     if(!maps.bypass) {
         cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
         cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
+        if(refinements[0]) refineMap(*refinements[0], M1, maps.map1X, maps.map1Y);
+        if(refinements[1]) refineMap(*refinements[1], M2, maps.map2X, maps.map2Y);
     }
 
     maps.output1Transformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, size1.width, size1.height);
@@ -271,6 +291,25 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled() && properties.enableRectification;
+    const auto readEepromId = [this]() { return device ? getParentPipeline().getEepromId(device) : getParentPipeline().getEepromId(); };
+    const auto readRefinements = [&](const ImgFrame& frame1, const ImgFrame& frame2) {
+        const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
+        Refinements refinements;
+        for(int side = 0; side < 2; ++side) {
+            const auto& frame = side == 0 ? frame1 : frame2;
+            const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
+            refinements[side] = utility::findDistortionRefinement(eeprom, socket);
+            if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, frame.transformation.getDistortionCoefficients())) {
+                logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
+                             side + 1,
+                             toString(socket));
+                refinements[side].reset();
+            }
+        }
+        return refinements;
+    };
+    uint32_t eepromId = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
@@ -286,10 +325,13 @@ void Rectification::run() {
         const auto size1 = outputSize(properties, *input1Frame);
         const auto size2 = outputSize(properties, *input2Frame);
 
-        const bool mapsChanged = !maps || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
+        const uint32_t latestEepromId = refine ? readEepromId() : 0;
+        const bool mapsChanged = !maps || latestEepromId != eepromId || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
                                  || !previousInput2Transformation.isEqualTransformation(input2Frame->transformation);
         if(mapsChanged) {
-            maps = computeMaps(*input1Frame, *input2Frame, size1, size2, properties, logger);
+            maps =
+                computeMaps(*input1Frame, *input2Frame, size1, size2, properties, refine ? readRefinements(*input1Frame, *input2Frame) : Refinements{}, logger);
+            eepromId = latestEepromId;
             previousInput1Transformation = input1Frame->transformation;
             previousInput2Transformation = input2Frame->transformation;
         }

@@ -13,6 +13,7 @@
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "pipeline/PipelineBuilder.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #include <chrono>
 #include <memory>
@@ -190,6 +191,14 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
     P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
     return rectification;
+}
+
+static void refineMesh(const dai::DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+    for(auto& p : mesh) {
+        const auto raw = dai::utility::refinePixel(refinement, intrinsicMatrix, {{p.x, p.y}});
+        p.x = static_cast<float>(raw[0]);
+        p.y = static_cast<float>(raw[1]);
+    }
 }
 
 template <typename T>
@@ -1523,6 +1532,14 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         outFrameHeight = tmp;
     }
 
+    std::optional<DistortionRefinement> leftRefinement, rightRefinement;
+    if(pipeline.isDistortionRefinementEnabled() && enableRectification) {
+        leftRefinement = utility::findDistortionRefinement(calib.getEepromData(), leftSocket);
+        rightRefinement = utility::findDistortionRefinement(calib.getEepromData(), rightSocket);
+        if((leftRefinement || rightRefinement) && (isVertical || properties.mesh.meshSize)) {
+            throw std::runtime_error("Distortion refinement in StereoDepth needs horizontal stereo and no custom mesh");
+        }
+    }
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
@@ -1720,6 +1737,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+
+            if(leftRefinement) refineMesh(*leftRefinement, M1, leftMesh);
+            if(rightRefinement) refineMesh(*rightRefinement, M2, rightMesh);
 
             for(auto& p : leftMesh) {
                 leftRawGridX.push_back(p.x);
