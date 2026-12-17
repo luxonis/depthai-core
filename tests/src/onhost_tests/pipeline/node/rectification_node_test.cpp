@@ -34,6 +34,12 @@ TEST_CASE("Rectification syncs its inputs before it rectifies them", "[Rectifica
     REQUIRE(&rectification->input1 == &rectification->sync->inputs["input1"]);
     REQUIRE(&rectification->input2 == &rectification->sync->inputs["input2"]);
 
+    // They keep the back-pressure they had before the Sync subnode, so a burst does not drop frames on one side only
+    for(auto* input : {&rectification->input1, &rectification->input2}) {
+        REQUIRE(input->getBlocking());
+        REQUIRE(input->getMaxSize() == 4);
+    }
+
     // The rectification reads the pair as one MessageGroup from the Sync subnode
     const auto connections = rectification->sync->out.getConnections();
     REQUIRE(connections.size() == 1);

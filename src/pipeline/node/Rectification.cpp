@@ -47,6 +47,13 @@ void Rectification::buildInternal() {
     // RVC2: Rectification runs on LEON_MSS, so the synced pair stays on that processor
     sync->setProcessor(ProcessorType::LEON_MSS);
 
+    // Sync inputs are non-blocking with 10 messages by default. Keep the back-pressure these inputs had before the Sync subnode:
+    // a full non-blocking queue would drop frames on each side on its own, and so lose pairs.
+    for(auto* input : {&input1, &input2}) {
+        input->setBlocking(true);
+        input->setMaxSize(4);
+    }
+
     // The two inputs are paired by timestamp and the pair arrives as one MessageGroup
     sync->out.link(inputSyncInternal);
 #endif
