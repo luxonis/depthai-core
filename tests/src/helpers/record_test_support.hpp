@@ -147,10 +147,6 @@ struct LineSink {
     std::vector<LogLine> lines;
 };
 
-// Node loggers are private stdout loggers (ThreadedNode), and a few lines use
-// spdlog::warn directly. Both show up on stdout once the node level is debug.
-// dai::Logging also writes to stdout, so one stdout tee sees every host line
-// once. A sink on dai::Logging alone misses the node lines.
 class StdoutTap {
    public:
     static StdoutTap& instance() {
@@ -489,7 +485,6 @@ class RecordingGuard {
     }
     RecordingGuard(const RecordingGuard&) = delete;
     RecordingGuard& operator=(const RecordingGuard&) = delete;
-    // A second pipeline on the same device must not destroy this guard: that would delete the recording under test.
     void retarget(dai::Pipeline& next) {
         pipeline = &next;
     }

@@ -47,8 +47,6 @@ TEST_CASE("Encoded recorder retains H264 samples before the next SPS") {
     RecordingFile file;
     dai::utility::EncodedVideoRecorder writer;
     writer.init(file.path.string(), 64, 48, 29.97, false);
-    // The first access unit of a triggered segment can be a P slice. Its sample
-    // must stay in the container even though decoding needs the later keyframe.
     writer.write(kPredicted);
     writer.write(kKeyframe);
     writer.write(kPredicted);
@@ -68,7 +66,6 @@ TEST_CASE("Encoded recorder writes every MJPEG sample and can reopen for a new s
     RecordingFile first;
     RecordingFile second;
     dai::utility::EncodedVideoRecorder writer;
-    // The muxer treats JPEG payload as opaque; decoding is tested with real camera input on RVC4.
     const std::vector<std::uint8_t> jpeg{0xff, 0xd8, 0xff, 0xd9};
     for(const auto& path : {first.path, second.path}) {
         writer.init(path.string(), 64, 48, 10, true);
@@ -117,8 +114,6 @@ TEST_CASE("Encoded recorder installs cached H264 parameter sets on a later segme
     RecordingFile second;
     writer.init(second.path.string(), 64, 48, 30, false);
     writer.setH264ParameterSets(sets.sps, sets.pps);
-    // Record drops slices until an IDR before they reach this writer. The new file
-    // starts on that IDR and still carries the parameter sets cached from the previous segment.
     REQUIRE(writer.write(kIdrOnly) == true);
     REQUIRE(writer.write(kPredicted) == true);
     const auto copied = writer.copyH264ParameterSets();
@@ -148,8 +143,6 @@ TEST_CASE("Encoded recorder installs cached H264 parameter sets on a later segme
 #ifndef _WIN32
 TEST_CASE("Encoded recorder close reports a file that it could not finish") {
     RecordingFile file;
-    // A file size limit makes the index write at close fail with EFBIG, not ENOSPC. The limit would also hit
-    // this test process, so the recorder runs in a child.
     const pid_t child = fork();
     REQUIRE(child >= 0);
     if(child == 0) {

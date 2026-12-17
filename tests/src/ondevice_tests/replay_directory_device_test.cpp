@@ -122,7 +122,6 @@ TEST_CASE("RVC4 replays unpacked host directories and reuses their content hash"
     const auto extension = GENERATE(".jpg", ".png", ".dai");
     const auto mode = GENERATE(dai::ReplayDecodeMode::STREAM, dai::ReplayDecodeMode::PRE_DECODE);
     replaytest::Directory source;
-    // A directory's name must not select archive decoding.
     const auto frames = source.path / "frames.tar";
     std::filesystem::create_directory(frames);
     writeImages(frames, extension);

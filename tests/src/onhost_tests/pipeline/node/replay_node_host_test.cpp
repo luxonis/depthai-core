@@ -218,13 +218,13 @@ std::filesystem::path customDir(HostReplay& fx,
 }  // namespace
 
 TEST_CASE("directory, archive, image, and generated video sources", "[replay][host]") {
-    {  // A15 replay without setRunOnHost
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         playDefault(fx);
         fx.pipeline.stop();
     }
-    {  // A23 legacy setters replay the directory
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         makeDaiDir(source, 64, 48, rangeSeq(3), rangeTs(3));
@@ -237,7 +237,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         playDefault(fx);
         CHECK(fx.log.count(LineLevel::WARN, "x.mcap") == 1);
     }
-    {  // B1 directory frames are ImgFrame
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         fx.start();
@@ -248,7 +248,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
             CHECK(frame->getSequenceNum() == index);
         }
     }
-    {  // B2 flat tar gives three frames
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         makeDaiDir(source, 64, 48, rangeSeq(3), rangeTs(3));
@@ -258,7 +258,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         fx.source = source;
         playDefault(fx);
     }
-    {  // B3 gzip tar gives three frames
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         makeDaiDir(source, 64, 48, rangeSeq(3), rangeTs(3));
@@ -268,7 +268,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         fx.source = source;
         playDefault(fx);
     }
-    {  // B52 S1 order timestamps and finished
+    {
         HostReplay fx;
         const auto source = makeS1(fx.dir.path / "s1");
         setSource(*fx.node, source);
@@ -288,7 +288,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         CHECK(fx.pipeline.isRunning());
         CHECK(fx.out->tryGet<dai::ImgFrame>() == nullptr);
     }
-    {  // B43 jpeg source is yuv420p near 98
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         std::filesystem::create_directories(source);
@@ -303,7 +303,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         CHECK(near(meanY(*frames[0]), 98.0, 2.0));
         checkUvNear(*frames[0], 128, 2);
     }
-    {  // B44 png source mean Y is near 100
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         std::filesystem::create_directories(source);
@@ -315,7 +315,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         CHECK(frames[0]->getType() == dai::ImgFrame::Type::YUV420p);
         CHECK(near(meanY(*frames[0]), 100.0, 2.0));
     }
-    {  // B49 h264 mean Y follows 16 plus 7n
+    {
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_h264.mp4"));
         setFast(*fx.node);
@@ -324,7 +324,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         REQUIRE(frames.size() == 30);
         checkMeanY(frames, 2.0);
     }
-    {  // B50 ffv1 yuv420p mean Y is within 1 (video files decode through BGR on every build)
+    {
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_ffv1.avi"));
         setFast(*fx.node);
@@ -333,7 +333,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         REQUIRE(frames.size() == 30);
         checkMeanY(frames, 1.0);
     }
-    {  // B51 mjpeg full-range Y 16 plus 7n becomes limited-range Y
+    {
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_mjpeg.mp4"));
         setFast(*fx.node);
@@ -349,7 +349,6 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
 
 namespace {
 
-// Keep in sync with bgr_pattern() in tests/scripts/make_replay_test_data.py.
 std::vector<std::uint8_t> bgrPattern(int width, int height, int n) {
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3);
     for(int y = 0; y < height; ++y) {
@@ -385,7 +384,6 @@ std::shared_ptr<dai::EncodedFrame> grayJpegFrame(int n, std::uint8_t value) {
     return record_test::makeEncoded(n, dai::EncodedFrame::Profile::JPEG, std::move(jpeg));
 }
 
-// Records the frames with a host RecordVideo in VIDEO format and returns the recording directory.
 std::filesystem::path recordVideo(record_test::HostRecord& rec, const std::vector<std::shared_ptr<dai::ADatatype>>& frames) {
     record_test::setFormat(*rec.node, record_test::Format::VIDEO);
     record_test::setFps(*rec.node, 30u);
@@ -477,7 +475,7 @@ TEST_CASE("B55 develop raw recordings (FFV1 BGRA .avi and .mkv + .mcap) replay e
 }
 
 TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]") {
-    {  // A9 size 2x2 yields three frames
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         setSize(*fx.node, 2, 2);
@@ -490,8 +488,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             CHECK(frames[static_cast<std::size_t>(index)]->getType() == dai::ImgFrame::Type::NV12);
         }
     }
-    {  // C15 loop extrapolates recorded intervals
-        // The listed tuples use the recorded mean interval. setFps(1000) would replace that interval, so fps stays unset.
+    {
         HostReplay fx;
         customDir(fx, 64, 48, {10, 11, 12}, {1000, 1100, 1300});
         setLoop(*fx.node, true);
@@ -501,7 +498,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         const std::pair<std::int64_t, std::int64_t> expected[] = {{10, 1000}, {11, 1100}, {12, 1300}, {13, 1450}, {14, 1550}, {15, 1750}, {16, 1900}};
         for(int index = 0; index < 7; ++index) checkTs(*frames[static_cast<std::size_t>(index)], expected[index].first, expected[index].second);
     }
-    {  // C23 resize updates the transformation
+    {
         HostReplay fx;
         customDir(fx, 640, 480, rangeSeq(2), rangeTs(2));
         setSize(*fx.node, 320, 240);
@@ -520,7 +517,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             CHECK(near(intrinsics[1][2], 120.0, 0.01));
         }
     }
-    {  // D2 gray output is the luma plane
+    {
         HostReplay fx;
         customDir(fx, 64, 48, {0}, {0}, FrameFill::plainYuv(100, 128, 128));
         setOutFrameType(*fx.node, dai::ImgFrame::Type::GRAY8);
@@ -529,7 +526,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         CHECK(frame->getType() == dai::ImgFrame::Type::GRAY8);
         CHECK(bytesNear(*frame, 100, 0));
     }
-    {  // D8 raw16 stays raw16
+    {
         HostReplay fx;
         const auto source = fx.dir.path / "src";
         std::filesystem::create_directories(source);
@@ -544,7 +541,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         CHECK(pixelsEqual(*frames[0], first, 64, 48, dai::ImgFrame::Type::RAW16));
         CHECK(pixelsEqual(*frames[1], second, 64, 48, dai::ImgFrame::Type::RAW16));
     }
-    {  // D13 half size keeps plain yuv within 1
+    {
         HostReplay fx;
         customDir(fx, 640, 480, rangeSeq(2), rangeTs(2), FrameFill::plainYuv(90, 100, 160));
         setSize(*fx.node, 320, 240);
@@ -556,7 +553,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             CHECK(near(meanY(*frame), 90.0, 1.0));
         }
     }
-    {  // C3 metadata overrides h264 timestamps
+    {
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_h264.mp4"));
         setMetadataFile(*fx.node, metaFile(fx.dir.path, "meta30.mcap", 30, 100, 2000, 1920, 1080, 100));
@@ -566,7 +563,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         REQUIRE(frames.size() == 30);
         for(int index = 0; index < 30; ++index) checkC3(*frames[static_cast<std::size_t>(index)], index);
     }
-    {  // C5 metadata one long plays the first frames
+    {
         HostReplay fx;
         const auto meta = fx.dir.path / "meta31.mcap";
         std::vector<record_test::McapEntry> entries;
@@ -581,7 +578,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         REQUIRE(frames.size() == 30);
         for(int index = 0; index < 30; ++index) checkC3(*frames[static_cast<std::size_t>(index)], index);
     }
-    {  // C12 video without metadata uses defaults
+    {
         HostReplay fx;
         setSource(*fx.node, videoOf(fx, "plain_h264.mp4"));
         setFast(*fx.node);
@@ -608,7 +605,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             CHECK_FALSE(frame.getTimestampSystem().has_value());
         }
     }
-    {  // D18 predecode matches stream pixels
+    {
         HostReplay fx;
         const auto video = videoOf(fx, "plain_h264.mp4");
         setSource(*fx.node, video);
@@ -631,7 +628,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
 }
 
 TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
-    {  // E1 ten frames at 10 fps
+    {
         HostReplay fx;
         fx.frames(64, 48, 10);
         setFps(*fx.node, 10.f);
@@ -642,7 +639,7 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
         checkNodeGaps(taken.frames, nominal);
         checkArrivals(taken.arrivals, nominal);
     }
-    {  // E2 queue of one catches up after a hold
+    {
         HostReplay fx;
         fx.frames(64, 48, 10);
         setFps(*fx.node, 10.f);
@@ -666,7 +663,7 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
         CHECK(gap(arrivals[7], arrivals[8]) >= 90.0);
         CHECK(gap(arrivals[8], arrivals[9]) >= 90.0);
     }
-    {  // ReplayVideo isRunning is true from start until stop
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         CHECK_FALSE(fx.node->isRunning());
@@ -678,7 +675,7 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
         fx.pipeline.wait();
         CHECK_FALSE(fx.node->isRunning());
     }
-    {  // E11 stop at end stops the pipeline
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         setStopPipelineAtEnd(*fx.node, true);
@@ -687,7 +684,7 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
         CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::seconds(10)));
         fx.pipeline.wait();
     }
-    {  // E12 the last finished node stops the pipeline
+    {
         HostReplay fx;
         fx.frames(64, 48, 3);
         setStopPipelineAtEnd(*fx.node, true);
@@ -711,7 +708,7 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
 }
 
 TEST_CASE("stop at end stops at once and loses no frame", "[replay][host]") {
-    {  // E11b the pipeline stops right after the last frame; RecordVideo has every frame when stop() returns
+    {
         HostReplay fx;
         fx.frames(64, 48, 30);
         setStopPipelineAtEnd(*fx.node, true);
@@ -734,7 +731,7 @@ TEST_CASE("stop at end stops at once and loses no frame", "[replay][host]") {
         fx.pipeline.wait();
         CHECK(record_test::fileCount(fx.dir.path / "out" / "rec" / "cam") == 30);
     }
-    {  // E15 a stream that ends with an exception leaves the stop count: the other stream still stops the pipeline
+    {
         HostReplay fx;
         fx.frames(64, 48, 30);
         setStopPipelineAtEnd(*fx.node, true);
@@ -750,14 +747,14 @@ TEST_CASE("stop at end stops at once and loses no frame", "[replay][host]") {
         other->out.createOutputQueue(16, false);
         fx.start();
         REQUIRE(takeFrames(fx.out, 2).size() == 2);
-        fx.out->close();  // The next send of the first stream throws
+        fx.out->close();
         CHECK(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, std::chrono::seconds(10)));
         fx.pipeline.wait();
     }
 }
 
 TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]") {
-    {  // G1 persistent predecode keeps one decoded entry
+    {
         HostReplay fx;
         HostCacheGuard guard(&fx.pipeline);
         const auto source = fx.dir.path / "src";
@@ -783,7 +780,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         CHECK(sawSource);
         CHECK(sawDecoded);
     }
-    {  // G2 second run reuses the decoded entry
+    {
         HostReplay fx;
         HostCacheGuard guard(&fx.pipeline);
         const auto source = fx.dir.path / "src";
@@ -807,7 +804,6 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         setPersistentUpload(*node, true);
         auto out = node->out.createOutputQueue(16, true);
         second.start();
-        // Nobody else reads. A blocking queue of 16 cannot hold the 100 frames, so drain it or the node never finishes.
         REQUIRE(record_test::waitUntil(
             [&] {
                 while(out->tryGet<dai::ImgFrame>() != nullptr) {
@@ -819,7 +815,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         CHECK(fx.log.countSubstring("Replay decode") == before);
         CHECK(getHostCacheInfo().entries.size() == 2);
     }
-    {  // G7 default upload keeps the entry at stop
+    {
         HostReplay fx;
         HostCacheGuard guard(&fx.pipeline);
         const auto source = fx.dir.path / "src";
@@ -845,7 +841,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         CHECK(sawSource);
         CHECK(sawDecoded);
     }
-    {  // G6 clear after stop removes the entries while the pipeline object still exists
+    {
         HostReplay fx;
         HostCacheGuard guard(&fx.pipeline);
         const auto source = fx.dir.path / "src";
@@ -861,7 +857,7 @@ TEST_CASE("host predecode cache is reused and kept after stop", "[replay][host]"
         clearHostCache();
         CHECK(getHostCacheInfo().entries.empty());
     }
-    {  // G8 a stopped host replay starts again and plays from its cache
+    {
         HostReplay fx;
         HostCacheGuard guard(&fx.pipeline);
         fx.frames(64, 48, 3);

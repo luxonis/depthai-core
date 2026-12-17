@@ -139,7 +139,7 @@ struct RecordVideo::State : record::Platform {
         return session;
     }
 
-    std::shared_ptr<Buffer> keep(const std::shared_ptr<Buffer>& source) override {  // Out of the camera pool
+    std::shared_ptr<Buffer> keep(const std::shared_ptr<Buffer>& source) override {
         const auto guard = access(*source);
         std::shared_ptr<Buffer> copy;
         if(auto image = std::dynamic_pointer_cast<ImgFrame>(source))
@@ -167,7 +167,7 @@ struct RecordVideo::State : record::Platform {
         }
     }
 
-    double fps() override {  // The upstream camera rate, unless set
+    double fps() override {
         if(videoFpsReady) return videoFps;
         videoFpsReady = true;
         if(config.fpsSet) return videoFps;

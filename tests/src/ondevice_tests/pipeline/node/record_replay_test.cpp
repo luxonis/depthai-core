@@ -162,7 +162,6 @@ TEST_CASE("RecordVideo encoded h264") {
     auto videoEncoder = p.create<dai::node::VideoEncoder>();
 
     auto recordNode = p.create<dai::node::RecordVideo>();
-    // Encoded frames would otherwise run the record node on RVC4, and that firmware is not in this repository.
     recordNode->setRunOnHost(true);
     recordNode->setRecordMetadataFile(std::filesystem::path(helper.testFolder).append("recording_video").append("metadata_h264.mcap"));
     recordNode->setRecordVideoFile(std::filesystem::path(helper.testFolder).append("recording_video").append("video_h264.mp4"));
@@ -194,7 +193,6 @@ TEST_CASE("RecordVideo encoded mjpeg") {
     auto videoEncoder = p.create<dai::node::VideoEncoder>();
 
     auto recordNode = p.create<dai::node::RecordVideo>();
-    // Encoded frames would otherwise run the record node on RVC4, and that firmware is not in this repository.
     recordNode->setRunOnHost(true);
     recordNode->setRecordMetadataFile(std::filesystem::path(helper.testFolder).append("recording_video").append("metadata_mjpeg.mcap"));
     recordNode->setRecordVideoFile(std::filesystem::path(helper.testFolder).append("recording_video").append("video_mjpeg.mp4"));
@@ -238,7 +236,6 @@ TEST_CASE("MockIn Camera") {
         auto camData = camQ->get<dai::ImgFrame>();
         auto replayData = replayQ->get<dai::ImgFrame>();
 
-        // The clip has 119 frames. The host queues drop frames on a slow link, so compare fewer pairs than that.
         constexpr unsigned int kPairs = 50;
         unsigned int pairs = 0;
         std::int64_t lastSequence = -1;
@@ -264,8 +261,6 @@ TEST_CASE("MockIn Camera") {
         REQUIRE(pairs == kPairs);
         p.stop();
     }
-    // The pipeline stops while the device replay still sends frames. Its cache release must not wait on a full XLink path:
-    // a release that times out drops the link, and the device then reports a crash.
     REQUIRE(device != nullptr);
     CHECK_FALSE(device->hasCrashed());
 }

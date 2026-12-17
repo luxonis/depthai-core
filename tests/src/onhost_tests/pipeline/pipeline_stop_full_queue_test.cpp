@@ -112,7 +112,6 @@ std::filesystem::path writeTinyVideo(const std::filesystem::path& dir) {
     return {};
 }
 
-// Never reads its input
 class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
    public:
     constexpr static const char* NAME = "StatusSink";
@@ -125,7 +124,6 @@ class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
     }
 };
 
-// Takes no message while it runs
 class IdleSink : public dai::node::CustomThreadedNode<IdleSink> {
    public:
     constexpr static const char* NAME = "IdleSink";
@@ -143,7 +141,6 @@ void requireClosed(dai::MessageQueue& queue) {
     REQUIRE_THROWS_WITH(queue.tryGet<T>(), "MessageQueue was closed");
 }
 
-// A frame that reaches the node before its START is an idle frame and is dropped: send the frame after this
 bool waitForStarted(const dai::node::RecordVideo& record, std::int32_t segment) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while(std::chrono::steady_clock::now() < deadline) {
@@ -205,7 +202,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(blocked->state == dai::RecordStatus::State::STARTED);
     REQUIRE(blocked->segment == 8);
     REQUIRE(status->getSize() == 16u);
-    input->send(makeFrame(8));  // The node is held in the STARTED send: stop() must still write this frame
+    input->send(makeFrame(8));
 
     stopWithin(pipeline);
     REQUIRE(status->getMaxSize() == 16u);
@@ -385,7 +382,7 @@ TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue wi
     std::thread reader([&] {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while(static_cast<int>(sequences.size()) < 2 * segments && std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));  // Slower than the node: the queue is full most of the time
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             bool timedOut = false;
             auto message = status->get<dai::RecordStatus>(std::chrono::milliseconds(200), timedOut);
             if(message) sequences.push_back(message->getSequenceNum());
@@ -423,7 +420,7 @@ TEST_CASE("pipeline stop returns in time when the node linked to an input queue 
     const auto start = std::chrono::steady_clock::now();
     stopWithin(pipeline);
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    CHECK(elapsed < std::chrono::seconds(3));  // About 1 s for the undelivered messages, then they are dropped
+    CHECK(elapsed < std::chrono::seconds(3));
     REQUIRE_THROWS_WITH(queue->send(std::make_shared<dai::Buffer>()), "MessageQueue was closed");
     pipeline.wait();
 }

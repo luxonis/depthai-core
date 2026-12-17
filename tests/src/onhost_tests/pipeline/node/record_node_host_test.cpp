@@ -44,7 +44,6 @@ void sendRawWrote(record_test::HostRecord& fx, int n) {
 void armTrigger(record_test::HostRecord& fx, std::int32_t preTriggerFrames) {
     record_test::setWaitForTrigger(*fx.node, true);
     record_test::setPreTriggerFrames(*fx.node, preTriggerFrames);
-    // inputControl must exist before start(); createInputQueue throws once the pipeline is built.
     fx.control();
 }
 
@@ -162,7 +161,7 @@ void sendAt(HostRecord& fx, int n, const std::chrono::steady_clock::time_point& 
 }
 
 TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
-    {  // T2 two triggered segments
+    {
         HostRecord fx;
         armTrigger(fx, 0);
         fx.pipeline.start();
@@ -186,7 +185,7 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
         stoppedOf(fx, 1, 2, 8, 9, 0);
         expectFiles(fx.streamDir(), {"cam_00000003.dai", "cam_00000004.dai", "cam_00000005.dai", "cam_00000008.dai", "cam_00000009.dai"});
     }
-    {  // T4 a frame limit closes the segment
+    {
         HostRecord fx;
         armTrigger(fx, 0);
         fx.pipeline.start();
@@ -210,7 +209,7 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
         fx.pipeline.stop();
         fx.pipeline.wait();
     }
-    {  // T7 a duration limit closes the segment
+    {
         HostRecord fx;
         armTrigger(fx, 0);
         fx.pipeline.start();
@@ -230,7 +229,7 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
         fx.pipeline.stop();
         fx.pipeline.wait();
     }
-    {  // P1 pre-trigger keeps the newest frames
+    {
         HostRecord fx;
         armTrigger(fx, 2);
         fx.pipeline.start();
@@ -258,7 +257,7 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
             fx.streamDir(),
             {"cam_00000003.dai", "cam_00000004.dai", "cam_00000005.dai", "cam_00000006.dai", "cam_00000008.dai", "cam_00000009.dai", "cam_00000010.dai"});
     }
-    {  // P10 the pre-trigger byte cap drops the oldest encoded frames
+    {
         record_test::requireRecordData();
         HostRecord fx;
         armTrigger(fx, 3);
@@ -284,7 +283,7 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
 }
 
 TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[record][host]") {
-    {  // R2 loaded raw frames keep the sent fields
+    {
         HostRecord fx;
         beginRecord(fx);
         for(int n = 0; n < 5; ++n) sendRawWrote(fx, n);
@@ -313,7 +312,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
             CHECK(loaded->getData().size() == sent->getData().size());
         }
     }
-    {  // R6 a repeated sequence stops the pipeline
+    {
         HostRecord fx;
         beginRecord(fx);
         sendRawWrote(fx, 0);
@@ -326,7 +325,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         CHECK(fx.log.countSubstring("Record sequence went back (1 -> 1)") == 1);
         (void)err;
     }
-    {  // R12 sequence going back still writes the files
+    {
         HostRecord fx;
         beginRecord(fx);
         sendRaw(fx, 0, 3);
@@ -340,7 +339,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         CHECK(warnCount(fx, "Record sequence went back (3 -> 1)") == 1);
         CHECK(fx.log.countSubstring("Record skipped") == 0);
     }
-    {  // A20 two streams in one recording
+    {
         HostRecord fx;
         auto right = fx.pipeline.create<dai::node::RecordVideo>();
         record_test::watchNode(*right);
@@ -379,7 +378,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         }
         CHECK(entries == 2);
     }
-    {  // K1 gaps warn and add to skippedFrames
+    {
         HostRecord fx;
         beginRecord(fx);
         for(int seq : {0, 1, 5, 6, 10}) {
@@ -391,7 +390,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         CHECK(warnCount(fx, "Record skipped 3 frames (6 -> 10)") == 1);
         CHECK(record_test::fileCount(fx.streamDir()) == 5);
     }
-    {  // K5 a 12 megapixel frame warns at 30 fps
+    {
         HostRecord fx;
         record_test::setFps(*fx.node, 30.f);
         fx.pipeline.start();
@@ -402,7 +401,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         fx.pipeline.stop();
         fx.pipeline.wait();
     }
-    {  // R3 encoded frames round trip in raw mode
+    {
         record_test::requireRecordData();
         HostRecord fx;
         beginRecord(fx);
@@ -435,7 +434,7 @@ void beginVideo(HostRecord& fx, float fps) {
 }
 
 TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][host]") {
-    {  // V6 raw frames in video mode become an avi
+    {
         HostRecord fx;
         beginVideo(fx, 30.f);
         sendFrame(fx.frames, makeImg(64, 48, 0));
@@ -446,7 +445,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         expectFiles(fx.recDir(), {"enc.avi", "enc.mcap"});
         CHECK(record_test::countVideoFrames(fx.recDir() / "enc.avi", fx.recDir() / "enc.mcap") == 2);
     }
-    {  // A24 legacy video and metadata files
+    {
         HostRecord fx(false);
         legacyFiles(fx);
         fx.pipeline.start();
@@ -457,7 +456,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         expectFiles(fx.dir.path, {"v.avi", "v.mcap"});
         CHECK(record_test::countVideoFrames(fx.dir.path / "v.avi", fx.dir.path / "v.mcap") == 2);
     }
-    {  // A26 legacy trigger writes one file per segment
+    {
         HostRecord fx(false);
         legacyFiles(fx);
         record_test::setWaitForTrigger(*fx.node, true);
@@ -480,7 +479,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         CHECK(record_test::countVideoFrames(fx.dir.path / "v.avi", fx.dir.path / "v.mcap") == 1);
         CHECK(record_test::countVideoFrames(fx.dir.path / "v_s1.avi", fx.dir.path / "v_s1.mcap") == 1);
     }
-    {  // V1 twenty encoded frames become one mp4
+    {
         record_test::requireRecordData();
         HostRecord fx;
         beginVideo(fx, 25.f);
@@ -499,7 +498,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         }
         CHECK(record_test::videoDurationS(fx.recDir() / "enc.mp4") == Catch::Approx(0.8).margin(0.04));
     }
-    {  // V2 video segments and an empty third segment
+    {
         record_test::requireRecordData();
         HostRecord fx;
         record_test::setFormat(*fx.node, record_test::Format::VIDEO);
@@ -539,7 +538,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         CHECK(record_test::countVideoFrames(fx.recDir() / "enc.mp4", fx.recDir() / "enc.mcap") == 4);
         CHECK(record_test::countVideoFrames(fx.recDir() / "enc_s1.mp4", fx.recDir() / "enc_s1.mcap") == 2);
     }
-    {  // V3 hevc is rejected in video mode
+    {
         record_test::requireRecordData();
         HostRecord fx;
         beginVideo(fx, 30.f);
@@ -599,7 +598,6 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
         if(status) sent.push_back(status->state);
     });
     fx.pipeline.start();
-    // No wait for the writes: stop() must still write what the input queue already accepted
     for(int n = 0; n < 5; ++n) sendRaw(fx, n, n);
     fx.pipeline.stop();
 
@@ -612,7 +610,6 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
     CHECK_FALSE(std::filesystem::exists(fx.recDir() / ".dai_closed_cam"));
     CHECK(record_test::countVideoFrames(fx.recDir() / "cam.avi", fx.recDir() / "cam.mcap") == 5);
     {
-        // STOPPED reaches the queue only when it is sent before stop() closes the queue
         std::lock_guard<std::mutex> lock(statesMtx);
         REQUIRE_FALSE(sent.empty());
         CHECK(sent.front() == dai::RecordStatus::State::STARTED);
@@ -623,7 +620,7 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
 }
 
 TEST_CASE("a recording name that is in use is refused and its files are kept", "[record][host]") {
-    {  // Interrupted: a killed recorder leaves the marker "open"
+    {
         HostRecord fx;
         std::filesystem::create_directories(fx.streamDir());
         std::ofstream(fx.recDir() / ".dai_closed_cam") << "open";
@@ -635,7 +632,7 @@ TEST_CASE("a recording name that is in use is refused and its files are kept", "
         input >> text;
         CHECK(text == "keep");
     }
-    {  // Running: a second pipeline uses the same folder and name
+    {
         HostRecord first;
         first.pipeline.start();
         expectStatus(first.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);

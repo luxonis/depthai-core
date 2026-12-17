@@ -268,7 +268,6 @@ TEST_CASE("VA12 three directories evict down to the two that fit", "[replay][dev
 
 TEST_CASE("VA13 two new sources over the limit fail before an idle entry is evicted", "[replay][device]") {
     DeviceReplay fx;
-    // One 640x480 directory fits the limit, two do not (VA12: two fit in 3 MB, three do not).
     setReplayCacheLimit(*fx.device, 2000000);
     const auto dirA = makeFrames(fx.dir.path / "A", 640, 480, 3, FrameFill::plainYuv(10, 128, 128));
     const auto dirB = makeFrames(fx.dir.path / "B", 640, 480, 3, FrameFill::plainYuv(20, 128, 128));
@@ -612,7 +611,6 @@ struct HolisticOptions {
     bool metadataOnDevice = false;
 };
 
-// The largest size, up to the 1920x1080 of the recording, that every sensor on CAM_A, CAM_B and CAM_C gives at 30 fps.
 std::pair<std::uint32_t, std::uint32_t> holisticOutputSize(dai::Device& device) {
     std::int32_t width = 1920;
     std::int32_t height = 1080;
@@ -635,7 +633,6 @@ std::pair<std::uint32_t, std::uint32_t> holisticOutputSize(dai::Device& device) 
 
 void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const HolisticOptions& options) {
     dropPipeline(fx);
-    // exactB and sizeAndGapC compare against the full 1920x1080 frames of the recording.
     const bool fullSize = options.exactB || options.sizeAndGapC;
     const auto size = fullSize ? std::pair<std::uint32_t, std::uint32_t>{1920, 1080} : holisticOutputSize(*fx.device);
     auto& pipeline = fx.begin();
@@ -741,7 +738,6 @@ TEST_CASE("VB5 predecode h264 matches stream", "[replay][device]") {
 }
 
 TEST_CASE("VB23 device and host replay give the same BGR pixels for one .dai recording", "[replay][device]") {
-    // One converter for both: an NV12 or YUV420p .dai frame becomes the same BGR (limited range, as ImgFrame::getCvFrame).
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
     DeviceReplay fx;
     const auto dir = fx.dir.path / "src";
@@ -769,7 +765,6 @@ TEST_CASE("VB11 a short payload stops after two frames", "[replay][device]") {
 }
 
 TEST_CASE("VB19 unset fps keeps a 33.3 ms device interval", "[replay][device]") {
-    // 64x48 frames: a 1080p stream at 30 fps needs more than a USB2 link gives, and the link would set the interval.
     const auto source = videoFile("plain_h264_small.mp4");
     constexpr int frameCount = 20;
     DeviceReplay fx;
@@ -836,7 +831,7 @@ TEST_CASE("VB21 more metadata messages than video frames plays every frame", "[r
     const auto dir = fx.dir.path / "rec";
     std::filesystem::create_directories(dir);
     std::filesystem::copy_file(video, dir / "frames.mp4");
-    writeMeta(dir / "frames.mcap", 40, 0, 1000, 1920, 1080, 100);  // 30 frames, 40 messages: the recording stopped between them
+    writeMeta(dir / "frames.mcap", 40, 0, 1000, 1920, 1080, 100);
     auto& pipeline = fx.begin();
     auto node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*node);

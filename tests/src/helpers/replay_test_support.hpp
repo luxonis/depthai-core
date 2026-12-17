@@ -377,7 +377,6 @@ inline std::string makeDeviceSource(DeviceReplay& fx, const std::filesystem::pat
     record_test::DeviceLogCapture log(*fx.device, dai::LogLevel::DEBUG);
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     setSource(*replay, hostDaiDir);
-    // The recording is the source under test. The default persistent upload would stay in the cache after this helper stops.
     setPersistentUpload(*replay, false);
     setFast(*replay);
     auto rec = pipeline.create<dai::node::RecordVideo>();

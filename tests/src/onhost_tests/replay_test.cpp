@@ -71,7 +71,6 @@ TEST_CASE("ReplayMetadataOnly node") {
         replayNode->setReplayFile(std::filesystem::path(helper.testFolder).append("extracted").append("IMU.mcap"));
         replayNode->setLoop(true);
 
-        // The bundled IMU recording stores sequence number 0 on every packet.
         auto q = replayNode->out.createOutputQueue();
 
         p.start();
@@ -199,8 +198,6 @@ TEST_CASE("ReplayVideo no metadata") {
         dai::Pipeline p(false);
 
         auto replayNode = p.create<dai::node::ReplayVideo>();
-        // The extracted recording keeps a sibling .mcap whose message count does not match the video.
-        // Copy the video alone so this case replays the file with no metadata.
         const auto video = std::filesystem::path(helper.testFolder) / "CameraCAM_A.mp4";
         std::filesystem::copy_file(std::filesystem::path(helper.testFolder) / "extracted" / "CameraCAM_A.mp4", video);
         replayNode->setReplayVideoFile(video);
@@ -226,7 +223,6 @@ TEST_CASE("ReplayVideo no metadata") {
 #if defined(__linux__) && defined(DEPTHAI_ENABLE_PROTOBUF)
 TEST_CASE("ByteRecorder reports a full metadata sink") {
     dai::utility::ByteRecorder recorder;
-    // A failure may occur when the header is written or when the final chunk is flushed.
     REQUIRE_THROWS([&] {
         recorder.init<dai::proto::rgbd_data::RGBDData>("/dev/full", dai::RecordConfig::CompressionLevel::NONE, "frames");
         recorder.write(std::vector<std::uint8_t>{1, 2, 3});

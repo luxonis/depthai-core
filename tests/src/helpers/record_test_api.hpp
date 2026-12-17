@@ -27,7 +27,6 @@ inline dai::node::RecordVideo& setOutputDirectory(dai::node::RecordVideo& rec, c
 inline dai::node::RecordVideo& setStreamName(dai::node::RecordVideo& rec, const std::string& name) {
     return rec.setStreamName(name);
 }
-// Spec setFps(float), including 0, negative, and NaN. The landed whole-number setter cannot express those.
 inline dai::node::RecordVideo& setFps(dai::node::RecordVideo& rec, float fps) {
     return rec.setStreamFps(fps);
 }
@@ -68,7 +67,6 @@ inline std::shared_ptr<dai::RecordStatus> getStatus(const dai::node::RecordVideo
 inline std::shared_ptr<dai::RecordControl> startControl() {
     return dai::RecordControl::start();
 }
-// Spec start(int64, int64). The message field is int32; every catalog value fits.
 inline std::shared_ptr<dai::RecordControl> startControl(std::int64_t maxFrames, std::int64_t maxDurationMs) {
     return dai::RecordControl::start(static_cast<std::int32_t>(maxFrames), static_cast<std::int32_t>(maxDurationMs));
 }
@@ -76,7 +74,6 @@ inline std::shared_ptr<dai::RecordControl> stopControl() {
     return dai::RecordControl::stop();
 }
 
-// Spec field creationTimeMs. The store struct names it createdMs.
 struct RecordingView {
     std::string name;
     std::uint64_t sizeBytes = 0;
@@ -99,7 +96,6 @@ inline void deleteRecording(dai::Device& device, const std::string& name) {
     device.deleteRecording(name);
 }
 
-// DeviceInfo.platform is XLinkPlatform_t. The spec comparison with dai::Platform does not compile.
 inline bool infoIsPlatform(const dai::DeviceInfo& info, dai::Platform platform) {
     if(platform == dai::Platform::RVC4) return info.platform == X_LINK_RVC4;
     if(platform == dai::Platform::RVC2) return info.platform == X_LINK_MYRIAD_X || info.platform == X_LINK_MYRIAD_2;

@@ -62,7 +62,6 @@ void requireCompleted(dai::Pipeline& pipeline,
                       std::future<void>& execution,
                       std::chrono::steady_clock::time_point deadline) {
     const bool completed = execution.wait_until(deadline) == std::future_status::ready;
-    // Release a blocked wait even when testing the original broken implementation.
     if(!completed) pipeline.stop();
     execution.get();
     REQUIRE(completed);

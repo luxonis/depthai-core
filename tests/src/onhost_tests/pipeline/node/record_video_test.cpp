@@ -461,7 +461,6 @@ TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
     auto control = record->inputControl.createInputQueue();
     auto status = record->status.createOutputQueue(8, true);
     pipeline.start();
-    // 16x16 NV12 is 384 bytes. 1024 bytes keeps the frame that crosses it: 3 frames.
     control->send(dai::RecordControl::start(-1, -1, 1));
     auto started = readStatuses(status, 1, std::chrono::seconds(2));
     REQUIRE(started.size() == 1);
@@ -477,8 +476,6 @@ TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
     REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000000.dai"));
     REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000002.dai"));
     REQUIRE_FALSE(std::filesystem::exists(frames / "frames_00000003.dai"));
-    // The node puts a frame in the segment that is open when it takes the frame from its input; the control input is a
-    // separate queue. Send START only after the node has taken frames 3 and 4 (dropped: no pre-trigger frames).
     const auto takenDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while(record->input.getSize() != 0 && std::chrono::steady_clock::now() < takenDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     REQUIRE(record->input.getSize() == 0);

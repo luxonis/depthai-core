@@ -100,7 +100,6 @@ inline void clearHostCache() {
 inline void setReplayCacheLimit(dai::Device& device, std::uint64_t bytes) {
     device.setReplayCacheLimit(bytes);
 }
-// The device keeps this quota in its cache index across sessions. Each case opens its own device.
 inline void resetReplayCacheLimit(dai::Device& device) {
     setReplayCacheLimit(device, dai::replay::kDefaultCacheLimit);
 }

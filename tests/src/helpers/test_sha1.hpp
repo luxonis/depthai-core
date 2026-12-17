@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-// Independent SHA-1. The replay node has its own hash; tests must not call it.
 namespace test_hash {
 
 inline std::uint32_t rotl(std::uint32_t value, std::uint32_t bits) {
@@ -109,7 +108,6 @@ inline bool nameBefore(const std::string& left, const std::string& right) {
                                         reinterpret_cast<const unsigned char*>(right.data() + right.size()));
 }
 
-// Directory hash: each non-dot regular file, ordered by unsigned-char UTF-8 name: name, 0x00, bytes.
 inline std::string sha1Dir(const std::filesystem::path& dir) {
     std::vector<std::string> names;
     for(const auto& entry : std::filesystem::directory_iterator(dir)) {

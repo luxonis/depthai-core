@@ -356,8 +356,6 @@ if(DEPTHAI_TESTS_PCH)
     endif()
 endif()
 
-# For a test that includes MCAP: core may keep its MCAP symbols local (cmake/depthai-core-hide-mcap.map), in which case
-# the test needs its own. The MCAP define comes from core.
 function(dai_test_uses_mcap test_name)
     if(DEPTHAI_HIDES_MCAP_SYMBOLS)
         target_sources(${test_name} PRIVATE ${PROJECT_SOURCE_DIR}/src/utility/McapImpl.cpp)
@@ -414,7 +412,6 @@ function(dai_add_test test_name test_src)
     # Catch2 returns 4 when every selected test case is skipped. Preserve that
     # result in CTest without hiding assertion failures or empty selections.
     set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 4)
-
 
     # Copy over required DLLs (Windows)
     if(WIN32)
@@ -1196,7 +1193,6 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(img_transformation_test ondevice rvc2_all rvc4 ci noreplayci)  # Replayed frames have no extrinsics device ID
 endif()
 
-
 # EEPROM undistortion test (RVC2 only)
 dai_add_test(eeprom_undistortion_test src/ondevice_tests/eeprom_undistortion_test.cpp)
 dai_set_test_labels(eeprom_undistortion_test ondevice rvc2_all ci)
@@ -1435,8 +1431,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     endif()
 endif()
 
-# Record and replay catalog.
-# DEPTHAI_HAVE_OPENCV_SUPPORT is the flag that means OpenCV is present.
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF)
     find_program(FFMPEG_EXECUTABLE ffmpeg)
     find_program(PYTHON3_EXECUTABLE python3)
@@ -1515,7 +1509,6 @@ dai_set_test_labels(camera_sensor_geometry_extended_test ondevice rvc2_all ci_ni
 set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
     ENVIRONMENT "${test_env};DEPTHAI_AUTOCALIBRATION=OFF;DEPTHAI_GEOMETRY_EXTENDED=1"
     SKIP_RETURN_CODE 4)
-
 
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
@@ -1626,8 +1619,6 @@ endif()
 dai_add_test(device_os_version_test src/ondevice_tests/device_os_version_test.cpp)
 dai_set_test_labels(device_os_version_test ondevice rvc2_all rvc4 ci noreplayci)
 
-# Each record/replay test binary has its own host replay cache. ctest -j runs the binaries at the same time, and with one
-# shared cache a binary sees, clears and evicts the entries of another.
 foreach(t replay_test replay_node_test replay_node_host_test record_node_host_test record_video_host_test record_replay_test
           replay_node_catalog_device_test record_node_catalog_device_test replay_prepare_timeout_device_test replay_directory_device_test
           replay_completion_device_test replay_spec_quick_test camera_replay_geometry_test)

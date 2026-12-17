@@ -47,7 +47,6 @@ TEST_CASE("A blocked send does not move the grid", "[pacing]") {
         const auto time = clock.send(pacer);
         REQUIRE(time);
         starts.push_back(millis(*time));
-        // The send of frame 5 waits for the consumer to take frame 4 at 650 ms.
         if(frame == 5) clock.current = Pacer::Time(650ms);
         pacer.sent(clock.current);
     }

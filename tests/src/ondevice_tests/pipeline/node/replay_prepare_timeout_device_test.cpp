@@ -7,7 +7,7 @@
 
 namespace {
 
-constexpr int kRpcReadTimeoutMs = 2000;  // Every RPC of this process: a device prepare that takes longer must still start
+constexpr int kRpcReadTimeoutMs = 2000;
 
 const bool kShortRpcTimeout = [] {
     ::setenv("DEPTHAI_RPC_READ_TIMEOUT", std::to_string(kRpcReadTimeoutMs).c_str(), 1);
@@ -49,7 +49,7 @@ TEST_CASE("VD2 a device prepare longer than the RPC read timeout still starts", 
     replay_test::DeviceReplay fx;
     const auto dir = noisyPngFrames(fx.dir.path / "src", 30);
     {
-        auto& pipeline = fx.begin();  // Uploads the source, so the timed start below is the device prepare alone
+        auto& pipeline = fx.begin();
         auto out = addReplay(pipeline, dir, replay_test::DecodeMode::STREAM);
         UNSCOPED_INFO("stream start " << startSeconds(pipeline) << " s");
         CHECK(replay_test::takeFrames(out, 30).size() == 30);

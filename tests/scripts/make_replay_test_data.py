@@ -10,21 +10,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-
 def run(cmd):
     subprocess.run(cmd, check=True)
-
 
 def yuv_bytes(width, height, count):
     blob = bytearray()
     for n in range(count):
-        # 16+7n exceeds a byte after frame 34. Later frames keep the low 8 bits.
-        # The 30-frame files stay inside 16..219, which the catalog checks.
         y = (16 + 7 * n) & 255
         blob += bytes([y]) * (width * height)
         blob += bytes([128]) * (width * height // 2)
     return bytes(blob)
-
 
 def encode(raw, out, width, height, rate, codec_args):
     run(
@@ -46,9 +41,7 @@ def encode(raw, out, width, height, rate, codec_args):
         ]
     )
 
-
 def bgr_pattern(width, height, n):
-    # Keep in sync with bgrPattern() in replay_node_host_test.cpp.
     x = np.arange(width, dtype=np.int32)[None, :]
     y = np.arange(height, dtype=np.int32)[:, None]
     frame = np.empty((height, width, 3), dtype=np.uint8)
@@ -57,9 +50,7 @@ def bgr_pattern(width, height, n):
     frame[:, :, 2] = ((x + y) * 3 + 200 - 3 * n) & 255
     return frame
 
-
 def write_develop_raw(out, name, width, height, count):
-    # Develop RecordVideo wrote raw frames as FFV1 with pix_fmt bgra in .avi or .mkv.
     raw = out / "develop_raw.bgr"
     raw.write_bytes(b"".join(bgr_pattern(width, height, n).tobytes() for n in range(count)))
     run(
@@ -85,7 +76,6 @@ def write_develop_raw(out, name, width, height, count):
     )
     raw.unlink()
 
-
 def mean_y(path, pix_fmt, width, height, count):
     proc = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", pix_fmt, "-"],
@@ -102,7 +92,6 @@ def mean_y(path, pix_fmt, width, height, count):
             raise SystemExit(f"short decode for {path}")
         values.append(sum(plane) / frame)
     return values
-
 
 def main():
     parser = argparse.ArgumentParser()
@@ -144,7 +133,6 @@ def main():
     raw60.write_bytes(yuv_bytes(1920, 1080, 60))
     encode(raw60, out / "plain60_h264.mp4", 1920, 1080, 30, ["-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-crf", "10", "-g", "10"])
 
-    # Small frames for pacing checks: a 1080p stream at 30 fps needs more than a USB2 link carries.
     raw_small = out / "plain_small.yuv"
     raw_small.write_bytes(yuv_bytes(64, 48, 20))
     encode(raw_small, out / "plain_h264_small.mp4", 64, 48, 30, ["-c:v", "libx264", "-g", "1", "-pix_fmt", "yuv420p", "-crf", "10"])
@@ -167,7 +155,6 @@ def main():
     (out / "expected_meanY.json").write_text(json.dumps(means))
 
     (out / ".done").write_text("ok\n")
-
 
 if __name__ == "__main__":
     main()

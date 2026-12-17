@@ -81,7 +81,7 @@ static GstFlowReturn on_new_sample(GstElement* elem, GstVaapiEnc* vaapiEncClass)
 
         gst_buffer_map(buffer, &map, GST_MAP_READ);
 
-        try {  // Codec2 calls this on its own thread. An exception leaving the callback crosses the GStreamer C boundary and aborts the process.
+        try {
             vaapiEncClass->handle_buffer(map.data, gst_buffer_get_size(buffer) * sizeof(uint8_t), sample_width, sample_height);
             vaapiEncClass->noteEncodedFrame();
         } catch(const dai::MessageQueue::QueueException& exception) {
@@ -120,7 +120,7 @@ GstVaapiEnc::GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdl
 
     pipeline = gst_pipeline_new(NULL);
     src = gst_element_factory_make("appsrc", NULL);
-    encoder = gst_element_factory_make("qtic2venc", NULL);  // H.264 and H.265 only: VideoEncoder encodes MJPEG with the hardware JPEG encoder
+    encoder = gst_element_factory_make("qtic2venc", NULL);
     capsfilter = gst_element_factory_make("capsfilter", NULL);
     appsink = gst_element_factory_make("appsink", NULL);
 
@@ -224,7 +224,7 @@ void GstVaapiEnc::requestKeyframe() {
         logger->warn("VideoEncoder cannot force a keyframe before the encoder exists");
         return;
     }
-    keyframeRequested.store(true, std::memory_order_release);  // Defer trigger-iframe: it null-dereferences the Codec2 engine before the first encoded picture.
+    keyframeRequested.store(true, std::memory_order_release);
     logger->debug("VideoEncoder queued an IDR request");
 }
 
@@ -242,7 +242,7 @@ void GstVaapiEnc::emitQueuedKeyframe() {
     }
     if(!keyframeRequested.exchange(false, std::memory_order_acq_rel)) return;
     logger->debug("VideoEncoder emitting trigger-iframe");
-    logger->flush();  // Flush first. A null Codec2 engine aborts with no dump. A false return is not a rejection.
+    logger->flush();
     gboolean triggered = FALSE;
     g_signal_emit_by_name(encoder, "trigger-iframe", &triggered);
     logger->debug("VideoEncoder requested an IDR frame");

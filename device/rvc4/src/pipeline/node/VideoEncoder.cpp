@@ -273,7 +273,7 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
 void VideoEncoder::initialize(const int width, const int height, const int fps, dai::ImgFrame::Type type) {
     GstCaps* outcaps = NULL;
 
-    outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);  // gst_video_info_from_caps rejects image/jpeg
+    outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
     outpool = createPool(outcaps, width, height);
     DAI_CHECK_IN(outpool);
 

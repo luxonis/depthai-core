@@ -1528,7 +1528,7 @@ void Camera::run() {
                 pControl = inputControl.get<CameraControl>(std::chrono::milliseconds(200), timedOut);
                 if(timedOut) continue;
 
-                auto control = *pControl;  // get raw
+                auto control = *pControl;
                 std::lock_guard lock(tofExposureMutex);
                 if(control.getCommand(CameraControl::Command::AE_MANUAL)) tofExposureEnabled = false;
                 if(control.getCommand(CameraControl::Command::AE_AUTO)) {
