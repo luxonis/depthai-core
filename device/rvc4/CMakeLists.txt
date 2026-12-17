@@ -79,7 +79,6 @@ message(STATUS "RVC4 sysroot: ${DEPTHAI_DEVICE_RVC4_SYSROOT}; QAIRT: ${SNPE_ROOT
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/SysrootOpenCV.cmake")
 depthai_device_fix_sysroot_opencv("${DEPTHAI_DEVICE_RVC4_SYSROOT}" "${CMAKE_CURRENT_BINARY_DIR}/sysroot-fixes")
 
-
 option(DEPTHAI_ASAN_UBSAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(DEPTHAI_TSAN "Enable ThreadSanitizer" OFF)
 
@@ -157,10 +156,6 @@ set(DEPTHAI_DEVICE_KB_CORE_PATH "${_depthai_core_default_path}" CACHE PATH "Path
 set(DEPTHAI_PYTHON_EMBEDDED_MODULE ON CACHE BOOL "Set depthai python as embedded module" FORCE)
 set(DEPTHAI_BUILD_PYTHON ON CACHE BOOL "Build depthai python module" FORCE)
 set(DEPTHAI_ENABLE_CURL OFF CACHE BOOL "Enable curl" FORCE)
-# Default on: device RecordVideo and device replay of .dai frames and .mcap metadata need it.
-# -DDEPTHAI_ENABLE_PROTOBUF=OFF builds without them. The image provides libprotobuf.so.30, which
-# the IMU node already links (a vcpkg copy would collide with it), and protoc 3.19.6, which
-# generates the messages against that library.
 set(DEPTHAI_ENABLE_PROTOBUF ON CACHE BOOL "Enable protobuf")
 set(DEPTHAI_ENABLE_MP4V2 ON CACHE BOOL "Enable encoded recording" FORCE)
 if(DEPTHAI_ENABLE_PROTOBUF)
@@ -560,7 +555,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
     src/pipeline/node/Replay/Replay.cpp
-    src/utilities/ReplayCacheDevice.cpp
     src/pipeline/node/Record/Record.cpp
     src/utilities/RecordingStoreDevice.cpp
     src/pipeline/node/Sync/Sync.cpp
@@ -914,7 +908,6 @@ target_link_libraries(depthai-device-core
     hardware
     cutils
 
-    # Android camera metadata (also the C++ helper::CameraMetadata)
     camera_metadata
 
     # string formatting (the fmt port of vcpkg; a plain "fmt" would link the libfmt of the OS sysroot)
@@ -1080,7 +1073,6 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
         ${GST_LIBRARIES}
 )
-
 
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
 

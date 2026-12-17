@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <tuple>
 
 #include "depthai/pipeline/node/host/Replay.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -32,12 +34,7 @@ class ReplayVideo : public ::dai::node::ReplayVideo {
     friend void alignToFrames(State& state, int frameCount);
     friend std::string decodedIdentity(const State& state);
     friend void ensureContentHash(State& state);
-    friend std::filesystem::path commitDecodedDirectory(State& state,
-                                                       const std::string& key,
-                                                       const std::filesystem::path& directory,
-                                                       std::uint64_t bytes,
-                                                       bool persistent);
-    friend void copyDaiFrames(State& state, bool persistent, const std::shared_ptr<spdlog::async_logger>& logger);
+    friend void copyDaiFrames(State& state, std::uint64_t nodeId, std::uint64_t token, bool persistent, const std::shared_ptr<spdlog::async_logger>& logger);
     std::unique_ptr<State> state;
 };
 
@@ -60,6 +57,8 @@ class ReplayMetadataOnly : public ::dai::node::ReplayMetadataOnly {
     struct State;
     std::unique_ptr<State> state;
 };
+
+std::tuple<int, int, double> replayCacheSourceSize(const std::string& absolutePath);
 
 }  // namespace gate
 }  // namespace dai

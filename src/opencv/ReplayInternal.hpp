@@ -9,41 +9,10 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/ReplayCache.hpp"
 #include "utility/ReplayArchive.hpp"
-#include "utility/ReplayCacheIndex.hpp"
+#include "utility/ReplayCacheStore.hpp"
 
 namespace dai {
 namespace replay {
-
-constexpr std::uint64_t kDefaultCacheLimit = 32ull << 30;
-constexpr std::uint64_t kUploadChunk = 1ull << 20;
-
-struct CacheSlotRequest {
-    std::string key;
-    ReplayCacheKind kind = ReplayCacheKind::SOURCE;
-    std::string sourceHash;
-    std::uint64_t sizeBytes = 0;
-    std::uint64_t diskBytes = 0;
-    bool ownsFiles = false;
-    std::filesystem::path externalPath;
-};
-
-struct CacheSlot {
-    bool hit = false;
-    std::filesystem::path path;
-    std::vector<std::string> logs;
-};
-
-std::filesystem::path hostCacheDirectory(bool standalone);
-void setReplayCacheStandalone(bool standalone);
-
-CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool persistent, const CacheSlotRequest& request);
-void commitCacheEntry(std::uint64_t nodeId, std::uint64_t pipelineToken, bool persistent, const CacheSlotRequest& request);
-void abortCacheEntry(const std::string& key);
-void releaseReplayNode(std::uint64_t nodeId, std::uint64_t pipelineToken);
-
-ReplayCacheInfo readHostCacheInfo();
-void writeHostCacheLimit(std::uint64_t bytes);
-void clearHostCache();
 
 struct ListedFrame {
     std::filesystem::path path;

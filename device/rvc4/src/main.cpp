@@ -63,8 +63,8 @@
 #include "vendor/dai_device_calibration.h"
 #include "pipeline/node/Record/Record.hpp"
 #include "pipeline/node/Replay/Replay.hpp"
+#include "utility/ReplayCacheStore.hpp"
 #include "utilities/RecordingStoreDevice.hpp"
-#include "utilities/ReplayCacheDevice.hpp"
 
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "pipeline/node/Measurements.hpp"
@@ -729,7 +729,6 @@ removed, allows for cleaner consecutive reconnects))
 (SDCard, ...)
     }
 
-
     printf("Graceful shutdown finished...\n");
 
     // if (xlink_allow_soft_reset) {
@@ -802,6 +801,7 @@ int main(int argc, char** args) {
     prctl(PR_SET_DUMPABLE, 1);  // A linked library drops PR_SET_DUMPABLE at startup; without it the kernel skips core dumps
 
     installCrashHandler();
+    dai::replay::useDeviceReplayCache(true);
 
     std::atomic<bool> isWatchdogRunning{true};
     std::thread watchdogThread;
@@ -1074,27 +1074,37 @@ int main(int argc, char** args) {
             for(const auto& writer : writers) statuses.emplace_back(writer->id, writer->statusMetadata());
             return statuses;
         });
-        rpcHandle(*mainRpc, "replayCacheInfo", []() { return dai::gate::replayCacheInfo(); });
-        rpcHandle(*mainRpc, "replayCacheSetLimit", [](std::uint64_t bytes) { dai::gate::replayCacheSetLimit(bytes); });
-        rpcHandle(*mainRpc, "replayCacheClear", []() { dai::gate::replayCacheClear(); });
-        rpcHandle(*mainRpc, "replayCacheQuery", [](std::string hash) { return dai::gate::replayCacheQuery(hash); });
-        rpcHandle(*mainRpc, "replayCacheBegin", [](std::string hash, std::uint64_t totalBytes) { dai::gate::replayCacheBegin(hash, totalBytes); });
+        rpcHandle(*mainRpc, "replayCacheInfo", []() {
+            const auto info = dai::replay::readCacheInfo();
+            std::vector<std::tuple<std::string, std::int32_t, std::string, std::uint64_t, std::int64_t, bool>> rows;
+            for(const auto& entry : info.entries) {
+                rows.emplace_back(entry.key, static_cast<std::int32_t>(entry.kind), entry.sourceHash, entry.sizeBytes, entry.lastUseMs, entry.inUse);
+            }
+            return std::make_tuple(info.limitBytes, info.usedBytes, std::move(rows));
+        });
+        rpcHandle(*mainRpc, "replayCacheSetLimit", [](std::uint64_t bytes) { dai::replay::writeCacheLimit(bytes); });
+        rpcHandle(*mainRpc, "replayCacheClear", []() { dai::replay::clearCache(); });
+        rpcHandle(*mainRpc, "replayCacheQuery", [](std::string hash) {
+            const auto found = dai::replay::lookupCacheEntry(hash);
+            return found ? std::make_tuple(true, found->first.string(), found->second) : std::make_tuple(false, std::string(), std::uint64_t{0});
+        });
+        rpcHandle(*mainRpc, "replayCacheBegin", [](std::string hash, std::uint64_t totalBytes) { dai::replay::prepareCacheUpload(hash, totalBytes, false); });
         rpcHandle(*mainRpc, "replayCachePrepareFile", [](std::string hash, std::uint64_t totalBytes) {
-            return dai::gate::replayCachePrepareFile(hash, totalBytes);
+            return dai::replay::prepareCacheUpload(hash, totalBytes, true);
         });
         rpcHandle(*mainRpc, "replayCacheBeginDirectory", [](std::string hash, std::map<std::string, std::uint64_t> files) {
-            return dai::gate::replayCacheBeginDirectory(hash, files);
+            return dai::replay::prepareCacheDirectoryUpload(hash, files);
         });
         rpcHandle(*mainRpc, "replayCacheWrite", [](std::string hash, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
-            dai::gate::replayCacheWrite(hash, offset, bytes);
+            dai::replay::writeCacheUpload(hash, {}, offset, bytes);
         });
         rpcHandle(*mainRpc, "replayCacheWriteFile", [](std::string hash, std::string filename, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
-            dai::gate::replayCacheWriteFile(hash, filename, offset, bytes);
+            dai::replay::writeCacheUpload(hash, filename, offset, bytes);
         });
         rpcHandle(
             *mainRpc, "replayCacheWriteStream", [](std::string hash, std::string filename, std::uint64_t offset, std::uint64_t size, std::string streamName) {
                 if(size == 0) return;
-                static std::map<std::string, streamId_t> openStreams;  // The host keeps its end open for the session
+                static std::map<std::string, streamId_t> openStreams;
                 auto opened = openStreams.find(streamName);
                 if(opened == openStreams.end()) {
                     const auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
@@ -1102,7 +1112,7 @@ int main(int argc, char** args) {
                     opened = openStreams.emplace(streamName, streamId).first;
                 }
                 const auto streamId = opened->second;
-                std::exception_ptr writeError;  // Read every announced byte, also after a write error, so the next call starts in step
+                std::exception_ptr writeError;
                 std::vector<std::uint8_t> bytes;
                 std::uint64_t received = 0;
                 while(received < size) {
@@ -1118,11 +1128,7 @@ int main(int argc, char** args) {
                         try {
                             if(length > size - received) throw std::runtime_error("Replay cache upload stream sent more bytes than announced");
                             bytes.assign(packet->data, packet->data + length);
-                            if(filename.empty()) {
-                                dai::gate::replayCacheWrite(hash, offset + received, bytes);
-                            } else {
-                                dai::gate::replayCacheWriteFile(hash, filename, offset + received, bytes);
-                            }
+                            dai::replay::writeCacheUpload(hash, filename, offset + received, bytes);
                         } catch(...) {
                             writeError = std::current_exception();
                         }
@@ -1132,8 +1138,8 @@ int main(int argc, char** args) {
                 }
                 if(writeError) std::rethrow_exception(writeError);
             });
-        rpcHandle(*mainRpc, "replayCacheCommit", [](std::string hash) { dai::gate::replayCacheCommit(hash); });
-        rpcHandle(*mainRpc, "replayCacheAbort", [](std::string hash) { dai::gate::replayCacheAbort(hash); });
+        rpcHandle(*mainRpc, "replayCacheCommit", [](std::string hash) { dai::replay::commitCacheUpload(hash); });
+        rpcHandle(*mainRpc, "replayCacheAbort", [](std::string hash) { dai::replay::abortCacheUpload(hash); });
         rpcHandle(*mainRpc, "replayCacheRelease", [](std::vector<std::string> keys) {
             std::vector<std::shared_ptr<dai::gate::ReplayVideo>> players;
             std::vector<std::shared_ptr<dai::gate::ReplayMetadataOnly>> metadataPlayers;
@@ -1145,7 +1151,7 @@ int main(int argc, char** args) {
             for(const auto& play : metadataPlayers) play->stop();
             for(const auto& play : players) play->wait();
             for(const auto& play : metadataPlayers) play->wait();
-            dai::gate::replayCacheRelease(keys);
+            dai::replay::releaseCacheEntries(keys, dai::replay::kRpcHolder, 0);
         });
         rpcHandle(*mainRpc, "replayCacheSourceSize", [](std::string absolutePath) { return dai::gate::replayCacheSourceSize(absolutePath); });
         rpcHandle(*mainRpc, "hasCrashDump", []() { return false; });
@@ -1642,7 +1648,6 @@ int main(int argc, char** args) {
                     }
                 });
 
-
                 // Add a warning and graceful shutdown when temperature goes beyond
            junction temperatureProtectionThread = std::thread([systemLogger](){
 
@@ -1782,7 +1787,6 @@ int main(int argc, char** args) {
         read_spi_flash(flashFd, assetsMsgpack.data(), assetsMsgpack.size(),
         sbrOffset + pAssetsSection->offset); watchdog_enable(true);
 
-
         // Allocate space for asset storage (if assets storage size > 0)
         std::uint8_t* assetStorage = nullptr;
         std::uint32_t assetStorageSize = pAssetStorageSection->size;
@@ -1866,7 +1870,6 @@ bool checkBootAndInitFlash(int& flashFd, uint32_t& sbrOffset){
             bootedByBootloader = false;
         }
     }
-
 
     return bootedByBootloader;
 

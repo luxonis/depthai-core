@@ -464,7 +464,7 @@ set(TARGET_CORE_SOURCES
     src/utility/RecordingStore.cpp
     src/utility/ReplayArchive.cpp
     src/utility/ReplayPlayback.cpp
-    src/utility/ReplayCacheIndex.cpp
+    src/utility/ReplayCacheStore.cpp
     src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
@@ -601,7 +601,6 @@ set(TARGET_OPENCV_SOURCES
     src/pipeline/node/host/Replay.cpp
     src/pipeline/node/ImageFilters.cpp
     src/opencv/RecordReplay.cpp
-    src/opencv/ReplayCache.cpp
     src/opencv/ReplayDecode.cpp
     src/opencv/HolisticRecordReplay.cpp
 )

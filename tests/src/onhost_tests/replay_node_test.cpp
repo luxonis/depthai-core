@@ -405,7 +405,6 @@ TEST_CASE("Replay conversion respects padded planes and rejects short payloads",
 }
 
 TEST_CASE("Replay color conversion of YUV frames matches ImgFrame::getCvFrame", "[spec-quick]") {
-    // The host and the RVC4 replay convert .dai frames with this one function, so a recording gives the same pixels on both.
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
     const auto outType = GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::RGB888i);
     constexpr int width = 64;
@@ -504,18 +503,14 @@ TEST_CASE("A fast fps waits for the shared span before the next pass", "[spec-qu
 
 TEST_CASE("A failed host cache begin can be retried", "[spec-quick]") {
     resetCache();
-    const bool indexFailure = GENERATE(false, true);
     dai::replay::CacheSlotRequest request;
     request.key = "begin-failure";
     request.sourceHash = request.key;
     request.ownsFiles = true;
-    const auto blocked = cacheDir() / (indexFailure ? "index.json.tmp" : request.key);
-    if(indexFailure)
-        std::filesystem::create_directory(blocked);
-    else
-        std::ofstream(blocked) << "blocks the cache directory";
-    REQUIRE_THROWS(dai::replay::beginCacheEntry(1, 1, false, request));
-    std::filesystem::remove_all(blocked);
+    request.sizeBytes = 8;
+    dai::node::ReplayVideo::setReplayCacheLimit(4);
+    REQUIRE_THROWS_WITH(dai::replay::beginCacheEntry(1, 1, false, request), ContainsSubstring("Replay cache needs"));
+    dai::node::ReplayVideo::setReplayCacheLimit(32ull << 30);
     auto retry = std::async(std::launch::async, [&] { return dai::replay::beginCacheEntry(1, 1, false, request); });
     const bool ready = retry.wait_for(1s) == std::future_status::ready;
     if(!ready) dai::replay::abortCacheEntry(request.key);
@@ -578,7 +573,7 @@ TEST_CASE("A failed persistent cache commit does not leave a ghost cache hit", "
     REQUIRE_THROWS(dai::replay::commitCacheEntry(1, 101, true, request));
     dai::replay::abortCacheEntry(request.key);
     std::filesystem::remove_all(blocked);
-    REQUIRE(dai::replay::readHostCacheInfo().entries.empty());
+    REQUIRE(dai::replay::readCacheInfo().entries.empty());
     const auto retry = dai::replay::beginCacheEntry(2, 102, true, request);
     REQUIRE_FALSE(retry.hit);
     std::ofstream(retry.path / "data") << "test";
@@ -587,7 +582,7 @@ TEST_CASE("A failed persistent cache commit does not leave a ghost cache hit", "
     std::filesystem::create_directory(blocked);
     REQUIRE_THROWS(dai::replay::beginCacheEntry(3, 103, false, request));
     std::filesystem::remove_all(blocked);
-    const auto info = dai::replay::readHostCacheInfo();
+    const auto info = dai::replay::readCacheInfo();
     REQUIRE(info.entries.size() == 1);
     REQUIRE_FALSE(info.entries[0].inUse);
     dai::node::ReplayVideo::clearReplayCache();
@@ -596,7 +591,6 @@ TEST_CASE("A failed persistent cache commit does not leave a ghost cache hit", "
 #ifndef _WIN32
 TEST_CASE("Cache holds of a process that died do not keep its entries in use", "[spec-quick]") {
     resetCache();
-    // The child takes a hold and exits without a release, as a killed process does.
     const auto holdInDeadProcess = [](const std::string& key) {
         const pid_t child = fork();
         REQUIRE(child >= 0);
@@ -608,7 +602,6 @@ TEST_CASE("Cache holds of a process that died do not keep its entries in use", "
                 request.sourceHash = key;
                 request.ownsFiles = true;
                 request.sizeBytes = 4;
-                request.diskBytes = 4;
                 const auto slot = dai::replay::beginCacheEntry(1, 1, true, request);
                 std::ofstream(slot.path / "data") << "test";
                 dai::replay::commitCacheEntry(1, 1, true, request);
@@ -637,12 +630,69 @@ TEST_CASE("Cache holds of a process that died do not keep its entries in use", "
     request.sourceHash = request.key;
     request.ownsFiles = true;
     request.sizeBytes = 4;
-    request.diskBytes = 4;
     const auto slot = dai::replay::beginCacheEntry(2, 2, false, request);
     dai::replay::abortCacheEntry(request.key);
     CHECK_FALSE(slot.hit);
     CHECK(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
     dai::node::ReplayVideo::setReplayCacheLimit(32ull << 30);
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("Two processes that create the same cache entry at once leave one entry", "[spec-quick]") {
+    resetCache();
+    dai::replay::CacheSlotRequest request;
+    request.key = "two-process-entry";
+    request.kind = dai::ReplayCacheKind::DECODED;
+    request.sourceHash = request.key;
+    request.ownsFiles = true;
+    request.sizeBytes = 4;
+    int begun[2];
+    int go[2];
+    REQUIRE(pipe(begun) == 0);
+    REQUIRE(pipe(go) == 0);
+    std::vector<pid_t> children;
+    for(int child = 0; child < 2; child++) {
+        const pid_t pid = fork();
+        REQUIRE(pid >= 0);
+        if(pid == 0) {
+            int code = 1;
+            try {
+                const auto slot = dai::replay::beginCacheEntry(1, 1, true, request);
+                std::ofstream(slot.path / "data") << "test";
+                char byte = 1;
+                if(write(begun[1], &byte, 1) == 1 && read(go[0], &byte, 1) == 1) {
+                    const auto stored = dai::replay::commitCacheEntry(1, 1, true, request);
+                    std::ifstream in(stored / "data");
+                    std::string text;
+                    in >> text;
+                    dai::replay::releaseReplayNode(1, 1);
+                    code = (!slot.hit && text == "test") ? 0 : 2;
+                }
+            } catch(...) {
+            }
+            _exit(code);
+        }
+        children.push_back(pid);
+    }
+    char byte = 0;
+    REQUIRE(read(begun[0], &byte, 1) == 1);
+    REQUIRE(read(begun[0], &byte, 1) == 1);
+    const char both[2] = {1, 1};
+    REQUIRE(write(go[1], both, 2) == 2);
+    for(const auto pid : children) {
+        int status = 0;
+        REQUIRE(waitpid(pid, &status, 0) == pid);
+        REQUIRE(WIFEXITED(status));
+        CHECK(WEXITSTATUS(status) == 0);
+    }
+    for(const int fd : {begun[0], begun[1], go[0], go[1]}) close(fd);
+    const auto info = dai::node::ReplayVideo::getReplayCacheInfo();
+    REQUIRE(info.entries.size() == 1);
+    CHECK(info.entries[0].key == request.key);
+    CHECK_FALSE(info.entries[0].inUse);
+    CHECK(info.usedBytes == 4);
+    for(const auto& item : std::filesystem::directory_iterator(cacheDir())) CHECK(item.path().extension() != ".partial");
 }
 #endif
 

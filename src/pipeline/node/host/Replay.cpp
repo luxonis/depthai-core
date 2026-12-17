@@ -311,7 +311,7 @@ replay::CacheSlot acquireSlot(ReplayRuntime& runtime,
         return slot;
     }
     try {
-        replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+        slot.path = replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
     } catch(...) {
         replay::abortCacheEntry(request.key);
         throw;
@@ -332,15 +332,13 @@ std::filesystem::path extractArchiveToCache(ReplayRuntime& runtime,
     request.kind = ReplayCacheKind::SOURCE;
     request.sourceHash = hash;
     request.sizeBytes = extracted;
-    request.diskBytes = extracted;
     request.ownsFiles = true;
     auto slot = replay::beginCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
     try {
         if(!slot.hit) {
             const auto listing = replay::extractReplayArchive(archive, slot.path);
             request.sizeBytes = listing.entryBytes;
-            request.diskBytes = listing.entryBytes;
-            replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+            slot.path = replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
             if(logger) logger->info("Replay cache upload {} {} bytes", hash, listing.entryBytes);
         } else {
             logLines(logger, slot.logs);
@@ -443,7 +441,7 @@ struct MeasuredDecode {
 
 bool takeDecodedHit(ReplayRuntime& runtime, const std::shared_ptr<spdlog::async_logger>& logger, const replay::CacheSlotRequest& request) {
     bool cached = false;
-    for(const auto& entry : replay::readHostCacheInfo().entries) {
+    for(const auto& entry : replay::readCacheInfo().entries) {
         if(entry.key == request.key) {
             cached = true;
             break;
@@ -498,7 +496,6 @@ void writeDecodedCache(ReplayRuntime& runtime,
                        replay::CacheSlotRequest& request,
                        MeasuredDecode& measured) {
     request.sizeBytes = measured.bytes;
-    request.diskBytes = measured.bytes;
     auto slot = replay::beginCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
     if(slot.hit) {
         logLines(logger, slot.logs);
@@ -518,7 +515,7 @@ void writeDecodedCache(ReplayRuntime& runtime,
                 logProgress(logger, "decode", hash, done, total);
             }
         }
-        replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
+        slot.path = replay::commitCacheEntry(runtime.nodeId, runtime.token, runtime.persistent, request);
     } catch(...) {
         replay::abortCacheEntry(request.key);
         throw;
@@ -693,15 +690,15 @@ bool ReplayVideo::isSupportedOutFrameType(ImgFrame::Type type) {
 }
 
 void ReplayVideo::setReplayCacheLimit(std::uint64_t bytes) {
-    replay::writeHostCacheLimit(bytes);
+    replay::writeCacheLimit(bytes);
 }
 
 ReplayCacheInfo ReplayVideo::getReplayCacheInfo() {
-    return replay::readHostCacheInfo();
+    return replay::readCacheInfo();
 }
 
 void ReplayVideo::clearReplayCache() {
-    replay::clearHostCache();
+    replay::clearCache();
 }
 
 std::filesystem::path ReplayVideo::getReplayMetadataFile() const {
@@ -892,7 +889,7 @@ void ReplayVideo::buildStage1() {
             return;
         }
 
-        if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::setReplayCacheStandalone(true);
+        if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::useDeviceReplayCache(false);
 
         std::filesystem::path local = sourcePath;
         std::string hash;
@@ -912,7 +909,6 @@ void ReplayVideo::buildStage1() {
             request.ownsFiles = false;
             request.externalPath = sourcePath;
             request.sizeBytes = 0;
-            request.diskBytes = 0;
             auto slot = acquireSlot(*runtime, logger, request, false);
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(sourcePath, properties.archiveEntry, false) : sourcePath;
             (void)slot;
@@ -925,7 +921,6 @@ void ReplayVideo::buildStage1() {
             request.kind = ReplayCacheKind::SOURCE;
             request.sourceHash = hash;
             request.sizeBytes = 0;
-            request.diskBytes = 0;
             request.ownsFiles = false;
             request.externalPath = sourcePath;
             acquireSlot(*runtime, logger, request, false);
@@ -1254,7 +1249,7 @@ void ReplayMetadataOnly::buildStage1() {
             return;
         }
         if(!std::filesystem::exists(sourcePath)) throw std::runtime_error("ReplayMetadataOnly source is missing: " + sourcePath.string());
-        if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::setReplayCacheStandalone(true);
+        if(onHost && getDevice() && getDevice()->getProtocol() == X_LINK_LOCAL_SHDMEM) replay::useDeviceReplayCache(false);
         std::filesystem::path local = sourcePath;
         if(onHost && std::filesystem::is_directory(sourcePath)) {
             const auto hash = replay::sha1OfDirectory(sourcePath);
@@ -1265,7 +1260,6 @@ void ReplayMetadataOnly::buildStage1() {
             request.ownsFiles = false;
             request.externalPath = sourcePath;
             request.sizeBytes = 0;
-            request.diskBytes = 0;
             acquireSlot(*runtime, logger, request, false);
             local = properties.archiveEntrySet ? replay::resolveArchiveEntry(sourcePath, properties.archiveEntry, true) : sourcePath;
         } else if(onHost) {
@@ -1282,7 +1276,6 @@ void ReplayMetadataOnly::buildStage1() {
                 request.ownsFiles = false;
                 request.externalPath = sourcePath;
                 request.sizeBytes = 0;
-                request.diskBytes = 0;
                 acquireSlot(*runtime, logger, request, false);
             }
         } else {
