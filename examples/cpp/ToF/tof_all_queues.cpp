@@ -12,6 +12,20 @@ cv::Mat normalizeFrame(const cv::Mat& frame) {
     return normalized;
 }
 
+// Sends the confidence threshold of the slider to the ToF node
+struct ConfidenceControl {
+    std::shared_ptr<dai::InputQueue> configInputQueue;
+    dai::ToFConfig::Profile profile;
+};
+
+void setConfidenceThreshold(int value, void* userdata) {
+    const auto* control = static_cast<const ConfidenceControl*>(userdata);
+    auto config = std::make_shared<dai::ToFConfig>();
+    config->setProfilePreset(control->profile);
+    config->setConfidenceThreshold(static_cast<uint8_t>(value));
+    control->configInputQueue->send(config);
+}
+
 int main() {
     dai::Pipeline pipeline;
 
@@ -37,7 +51,15 @@ int main() {
 
     std::cout << "Detected " << (isRVC2 ? "RVC2" : "RVC4") << std::endl;
 
+    ConfidenceControl confidenceControl{tof->inputConfig.createInputQueue(), profile};
+
     pipeline.start();
+
+    // Slider with the confidence threshold of the depth; it starts at the default of the platform.
+    // On RVC2 the confidence is the amplitude and the default is 0: no filtering.
+    cv::namedWindow("depth");
+    cv::createTrackbar("Confidence", "depth", nullptr, 255, setConfidenceThreshold, &confidenceControl);
+    cv::setTrackbarPos("Confidence", "depth", isRVC2 ? dai::ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC2 : dai::ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
     while(pipeline.isRunning()) {
         for(const auto& [name, queue] : outputQueues) {
             auto frame = queue->tryGet<dai::ImgFrame>();

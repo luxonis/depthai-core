@@ -42,6 +42,7 @@ void ToFBase::run() {
     bool wantAmplitude = false;
     bool wantConfidence = false;
     bool wantIntensity = false;
+    uint8_t confidenceThreshold = properties.initialConfig.confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
     std::optional<tofVD55H1::Float16ToUint8Lut> confidenceLut;
     std::optional<tofVD55H1::Float16ToUint8Lut> intensityLut;
     cv::Mat undistortMapX;
@@ -86,7 +87,7 @@ void ToFBase::run() {
                     logger->error("ToF: failed to initialize VD55H1 processor, stopping node");
                     break;
                 }
-                if(wantConfidence) confidenceLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(30.91f, 20.0f));
+                confidenceLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(30.91f, 20.0f));
                 if(wantIntensity) intensityLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(51.95f, 0.5f));
                 if(properties.enableUndistortion) {
                     const auto K = localTransform.getIntrinsicMatrix();
@@ -109,6 +110,7 @@ void ToFBase::run() {
             auto runtimeCfg = inputConfig.tryGet<ToFConfig>();
             if(runtimeCfg) {
                 vd55h1->applyConfig(*runtimeCfg);
+                confidenceThreshold = runtimeCfg->confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
                 logger->debug("ToF: runtime config applied");
             }
 
@@ -189,11 +191,15 @@ void ToFBase::run() {
                 auto* dst = reinterpret_cast<uint16_t*>(depthFrame->getData().data());
                 constexpr uint16_t DEPTH_MM_MASK = 0x1FFF;
                 const auto& r2pLut = vd55h1->radialToPerpLut();
+                // The threshold is on the scale of the confidence output: the same lookup table converts the plane
+                const auto* confidenceSrc = confidenceThreshold > 0 ? reinterpret_cast<const uint16_t*>(vd55h1->getConfidencePtr()) : nullptr;
                 for(uint32_t srcX = 0; srcX < ippW; ++srcX) {
                     uint32_t dstIdx = srcX * ippH;
                     for(uint32_t srcY = 0; srcY < ippH; ++srcY, ++dstIdx) {
-                        const uint16_t depthMm = src[srcX + srcY * ippW] & DEPTH_MM_MASK;
-                        dst[dstIdx] = (depthMm == 0 || depthMm >= 6500) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
+                        const uint32_t srcIdx = srcX + srcY * ippW;
+                        const uint16_t depthMm = src[srcIdx] & DEPTH_MM_MASK;
+                        const bool confident = confidenceSrc == nullptr || (*confidenceLut)[confidenceSrc[srcIdx]] >= confidenceThreshold;
+                        dst[dstIdx] = (depthMm == 0 || depthMm >= 6500 || !confident) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
                     }
                 }
                 undistortOutput(depthFrame);
@@ -255,7 +261,8 @@ bool ToFBase::initialize(const std::shared_ptr<ImgFrame>& inImage,
     logger->info("ToF: optional outputs — amplitude={} confidence={} intensity={}", wantAmplitude, wantConfidence, wantIntensity);
 
     try {
-        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, wantConfidence, wantIntensity, logger);
+        // The confidence plane is always made: the confidence threshold of the depth reads it, also without a confidence output
+        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, true, wantIntensity, logger);
     } catch(const std::exception& e) {
         logger->error("ToF: failed to initialise VD55H1 processor: {}", e.what());
         return false;
