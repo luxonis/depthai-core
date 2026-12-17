@@ -305,7 +305,7 @@ TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[r
         sendRawWrote(fx, 0);
         sendRawWrote(fx, 1);
         sendRaw(fx, 2, 1);
-        auto err = expectStatus(fx.status, dai::RecordStatus::State::ERROR, 0, 2, 0, 1, 0);
+        auto err = expectStatus(fx.status, dai::RecordStatus::State::FAILED, 0, 2, 0, 1, 0);
         CHECK(fx.status->tryGet<dai::RecordStatus>() == nullptr);
         REQUIRE(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, kWait));
         CHECK(record_test::fileCount(fx.streamDir()) == 2);
@@ -530,7 +530,7 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
         HostRecord fx;
         beginVideo(fx, 30.f);
         sendFrame(fx.frames, makeEnc265(0));
-        expectStatus(fx.status, dai::RecordStatus::State::ERROR, 0, 0, -1, -1, 0);
+        expectStatus(fx.status, dai::RecordStatus::State::FAILED, 0, 0, -1, -1, 0);
         REQUIRE(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, kWait));
         CHECK(record_test::allFiles(fx.recDir()).empty());
     }
@@ -651,7 +651,7 @@ TEST_CASE("VIDEO reports ERROR for a frame type that is not 8 bits", "[record][h
         REQUIRE(record_test::waitUntil(
             [&] {
                 const auto status = record_test::getStatus(*fx.node);
-                return status != nullptr && status->state == dai::RecordStatus::State::ERROR;
+                return status != nullptr && status->state == dai::RecordStatus::State::FAILED;
             },
             kWait));
         CHECK_THAT(record_test::getStatus(*fx.node)->error, ContainsSubstring("cannot be written as video"));

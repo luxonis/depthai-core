@@ -89,7 +89,7 @@ TEST_CASE("RecordControl and RecordStatus round-trip") {
     REQUIRE(restoredControl.getDatatype() == dai::DatatypeEnum::RecordControl);
 
     dai::RecordStatus status;
-    status.state = dai::RecordStatus::State::ERROR;
+    status.state = dai::RecordStatus::State::FAILED;
     status.segment = 2;
     status.frameCount = 3;
     status.firstSequenceNum = 8;
@@ -100,7 +100,7 @@ TEST_CASE("RecordControl and RecordStatus round-trip") {
     status.setSequenceNum(1);
     dai::RecordStatus restoredStatus;
     dai::utility::deserialize(dai::utility::serialize(status), restoredStatus);
-    REQUIRE(restoredStatus.state == dai::RecordStatus::State::ERROR);
+    REQUIRE(restoredStatus.state == dai::RecordStatus::State::FAILED);
     REQUIRE(restoredStatus.segment == 2);
     REQUIRE(restoredStatus.frameCount == 3);
     REQUIRE(restoredStatus.firstSequenceNum == 8);
@@ -331,9 +331,9 @@ TEST_CASE("RecordVideo publishes ERROR when metadata cannot flush at close", "[s
     REQUIRE(active);
     REQUIRE(active->state == dai::RecordStatus::State::STARTED);
     control->send(dai::RecordControl::stop());
-    const auto error = waitForState(*record, dai::RecordStatus::State::ERROR, std::chrono::seconds(2));
+    const auto error = waitForState(*record, dai::RecordStatus::State::FAILED, std::chrono::seconds(2));
     REQUIRE(error);
-    REQUIRE(error->state == dai::RecordStatus::State::ERROR);
+    REQUIRE(error->state == dai::RecordStatus::State::FAILED);
     REQUIRE_THAT(error->error, Catch::Matchers::ContainsSubstring("metadata close failed"));
     REQUIRE(error->frameCount == 1);
     pipeline.stop();

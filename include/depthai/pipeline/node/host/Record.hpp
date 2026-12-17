@@ -53,7 +53,7 @@ class RecordVideo : public DeviceNodeCRTP<DeviceNode, RecordVideo, RecordVideoPr
     /**
      * RecordStatus output. One message for each state change. While the pipeline runs, no status is dropped: a full
      * blocking queue makes the node wait for the reader. pipeline.stop() closes the queue: read the final status
-     * (STOPPED or ERROR) with getStatus().
+     * (STOPPED or FAILED) with getStatus().
      */
     Output status{*this, {"status", DEFAULT_GROUP, {{{DatatypeEnum::RecordStatus, false}}}}};
 

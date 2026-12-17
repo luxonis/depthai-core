@@ -15,17 +15,17 @@ namespace dai {
  */
 class RecordStatus : public Buffer {
    public:
-    /** STARTED while a segment is open, STOPPED after it closes, ERROR when recording failed. */
+    /** STARTED while a segment is open, STOPPED after it closes, FAILED when recording failed. */
     enum class State : std::int32_t {
         /// A segment is open.
         STARTED = 0,
         /// The segment has closed.
         STOPPED = 1,
         /// Recording failed. The error field is set.
-        ERROR = 2
+        FAILED = 2
     };
 
-    /** STARTED, STOPPED, or ERROR. */
+    /** STARTED, STOPPED, or FAILED. */
     State state = State::STOPPED;
     /** Segment index from 0, or -1 when no segment has been opened. */
     std::int32_t segment = -1;
@@ -42,7 +42,7 @@ class RecordStatus : public Buffer {
     std::int32_t skippedFrames = 0;
     /** Processor path of the recording: host outputDirectory/name, or the device store path. */
     std::string path;
-    /** Empty unless state is ERROR. */
+    /** Empty unless state is FAILED. */
     std::string error;
 
     RecordStatus() = default;

@@ -749,6 +749,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
         src/utility/ImageManipImpl.cpp
+        src/utility/ReplayCacheStore.cpp
         # These include large third-party headers (PCL, RTAB-Map, Basalt).
         src/basalt/BasaltVIO.cpp
         src/pcl/PointCloudData.cpp

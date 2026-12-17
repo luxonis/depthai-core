@@ -133,7 +133,7 @@ void Session::fail(const std::string& text) {
     const bool mp4Ok = closeFilesQuiet();
     const auto error = platform.failure(text, savedErrno, videoOpened, mp4Ok);
     removeMarker();
-    publish(RecordStatus::State::ERROR, error, phase != Phase::RECORDING, std::chrono::steady_clock::now());
+    publish(RecordStatus::State::FAILED, error, phase != Phase::RECORDING, std::chrono::steady_clock::now());
     node.pimpl->logger->error("{}", error);
     platform.failed();
     throw std::runtime_error(error);
@@ -865,7 +865,7 @@ void Session::run() {
         throw;
     } catch(const std::exception& error) {
         if(fatal) throw;
-        fail(error.what());  // An error outside the frame writes: still an ERROR status
+        fail(error.what());  // An error outside the frame writes: still a FAILED status
     }
 }
 
