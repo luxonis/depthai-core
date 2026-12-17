@@ -1125,9 +1125,9 @@ TEST_CASE("Test Align images follow the depth of their MessageGroup when the num
     pipeline.start();
 
     // The RVC4 firmware keeps the offset tables of at least four strides, and of every stride of the current group. The small
-    // group makes it drop tables that the last group needs again.
+    // group has strides that the firmware has no table for yet, so it drops tables that the last group needs again.
     const vector<size_t> allRowPaddings = {16, 32, 48, 64, 80, 96};
-    const vector<size_t> fewRowPaddings = {96, 16};
+    const vector<size_t> fewRowPaddings = {112, 128};
     struct GroupCase {
         size_t stripeWidth;
         const vector<size_t>& rowPaddings;
