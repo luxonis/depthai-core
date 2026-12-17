@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal ToF script showing the main output stream.
 
-Displays depth.
+Displays depth. The slider sets the confidence threshold of the depth (RVC4).
 For more streams, see tof_all_queues.py.
 
 Press 'q' to quit.
@@ -28,9 +28,18 @@ def main():
     )
 
     depthOutputQueue = tof.depth.createOutputQueue()
+    configInputQueue = tof.inputConfig.createInputQueue()
+
+    def setConfidenceThreshold(value):
+        config = dai.ToFConfig()
+        config.profile = profile
+        config.confidenceThreshold = value
+        configInputQueue.send(config)
 
     with pipeline as p:
         p.start()
+        cv2.namedWindow("depth")
+        cv2.createTrackbar("Confidence", "depth", dai.ToFConfig().confidenceThreshold, 255, setConfidenceThreshold)
         while p.isRunning():
             depth = depthOutputQueue.get()
             cv2.imshow("depth", dai.utility.colorizeDepthFrame(depth, minDepth, maxDepth, useLog=True).getCvFrame())

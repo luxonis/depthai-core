@@ -14,6 +14,11 @@ ToFConfig& ToFConfig::setMedianFilter(filters::params::MedianFilter median) {
     return *this;
 }
 
+ToFConfig& ToFConfig::setConfidenceThreshold(uint8_t threshold) {
+    confidenceThreshold = threshold;
+    return *this;
+}
+
 void ToFConfig::setProfilePreset(Profile prof) {
     profile = prof;
     switch(prof) {

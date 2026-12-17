@@ -44,8 +44,10 @@ void bind_tofconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("enableWiggleCorrection", &ToFConfig::enableWiggleCorrection, DOC(dai, ToFConfig, enableWiggleCorrection))
         .def_readwrite("enablePhaseUnwrapping", &ToFConfig::enablePhaseUnwrapping, DOC(dai, ToFConfig, enablePhaseUnwrapping))
         .def_readwrite("phaseUnwrapErrorThreshold", &ToFConfig::phaseUnwrapErrorThreshold, DOC(dai, ToFConfig, phaseUnwrapErrorThreshold))
+        .def_readwrite("confidenceThreshold", &ToFConfig::confidenceThreshold, DOC(dai, ToFConfig, confidenceThreshold))
 
         .def("setMedianFilter", &ToFConfig::setMedianFilter, DOC(dai, ToFConfig, setMedianFilter))
+        .def("setConfidenceThreshold", &ToFConfig::setConfidenceThreshold, DOC(dai, ToFConfig, setConfidenceThreshold))
         .def("setProfilePreset", &ToFConfig::setProfilePreset, DOC(dai, ToFConfig, setProfilePreset))
 
         ;
