@@ -57,6 +57,7 @@ void FpsRegulator::mainLoop() {
             frameCount++;
         }
     } catch(const MessageQueue::QueueException&) {
+        inQueue.close();
         return;
     }
 }
