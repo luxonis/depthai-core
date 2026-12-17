@@ -92,6 +92,11 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         template <typename PointT>
         std::vector<PointT> filterValidPoints(const std::vector<PointT>& densePoints);
 
+        /// Dense, compact and transform in one pass on the CPU (on the GPU method: those three steps). Organized: width*height points, invalid ones (z <= 0) at
+        /// the origin; else only the valid points
+        void computePoints(const uint8_t* depthData, bool organized, std::vector<Point3f>& points);
+        void computePoints(const uint8_t* depthData, const uint8_t* colorData, bool organized, std::vector<Point3fRGBA>& points);
+
         void setLengthUnit(dai::LengthUnit lengthUnit);
         void useCPU();
         void useCPUMT(uint32_t numThreads);
@@ -114,14 +119,12 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         void cacheUndistortedRays();
         template <typename PointT>
         void transformPointsCPU(std::vector<PointT>& points);
-        void calcPointsChunkDense(const uint8_t* depthData, std::vector<Point3f>& points, unsigned int startRow, unsigned int endRow);
-        void calcPointsChunkDenseColored(
-            const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points, unsigned int startRow, unsigned int endRow);
-        void computePointCloudDenseCPU(const uint8_t* depthData, std::vector<Point3f>& points);
-        void computePointCloudDenseCPUMT(const uint8_t* depthData, std::vector<Point3f>& points);
+        template <typename PointT>  // Returns the number of points written to out
+        size_t writeRows(
+            const uint8_t* depthData, const uint8_t* colorData, unsigned int startRow, unsigned int endRow, bool organized, bool transform, PointT* out) const;
+        template <typename PointT>  // writeRows over all rows, split across threads for CPU_MT
+        size_t computeRows(const uint8_t* depthData, const uint8_t* colorData, bool organized, bool transform, PointT* out);
         void computePointCloudDenseGPU(const uint8_t* depthData, std::vector<Point3f>& points);
-        void computePointCloudDenseColoredCPU(const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points);
-        void computePointCloudDenseColoredCPUMT(const uint8_t* depthData, const uint8_t* colorData, std::vector<Point3fRGBA>& points);
 
         using ComputeMethod = PointCloudProperties::ComputeMethod;
         ComputeMethod computeMethod = ComputeMethod::CPU;
