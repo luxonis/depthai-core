@@ -71,6 +71,12 @@ TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]"
         REQUIRE_NOTHROW(pipeline.build());
         REQUIRE(rectification->sync->out.getConnections().size() == 1);
     }
+
+    SECTION("only ImgFrame outputs can be linked") {
+        // syncedOutput sends a MessageGroup, which the Sync subnode's inputs would take
+        REQUIRE_THROWS(source->syncedOutput.link(rectification->input1));
+        REQUIRE_THROWS(source->syncedOutput.link(rectification->input2));
+    }
 }
 
 TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "[Rectification]") {
