@@ -1,4 +1,3 @@
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 
 #include <array>
@@ -11,6 +10,7 @@
 #include "common/Extrinsics.hpp"
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/RectificationAlpha.hpp"
@@ -44,26 +44,20 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
 void Rectification::buildInternal() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     sync->setRunOnHost(runOnHostVar);
-    // RVC2: Rectification runs on LEON_MSS, so the synced pair stays on that processor
-    sync->setProcessor(ProcessorType::LEON_MSS);
+    sync->setProcessor(ProcessorType::LEON_MSS);  // RVC2: the processor that Rectification runs on
 
-    // Sync inputs take any Buffer and are non-blocking with 10 messages by default. Keep what these inputs had before the
-    // Sync subnode: only ImgFrames can be linked, and the back-pressure, because a full non-blocking queue would drop
-    // frames on each side on its own, and so lose pairs.
     for(auto* input : {&input1, &input2}) {
         input->setPossibleDatatypes({{DatatypeEnum::ImgFrame, true}});
         input->setBlocking(true);
         input->setMaxSize(4);
     }
 
-    // The two inputs are paired by timestamp and the pair arrives as one MessageGroup
     sync->out.link(inputSyncInternal);
 #endif
 }
 
 void Rectification::buildStage1() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    // With one input only, the Sync subnode would send groups of one frame
     const bool input1Linked = input1.isConnected();
     const bool input2Linked = input2.isConnected();
     if(input1Linked != input2Linked) {
@@ -115,7 +109,7 @@ void Rectification::remapFrame(const RemapFrame&) {
 void Rectification::run() {
     throw std::runtime_error("Rectification node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
-#else   // DEPTHAI_HAVE_OPENCV_SUPPORT
+#else  // DEPTHAI_HAVE_OPENCV_SUPPORT
 
 std::vector<std::vector<float> > applyRectificationMatrix(const dai::Extrinsics& extrinsics, const cv::Mat& rectificationMatrix) {
     cv::Mat rectificationMatrixInv;
@@ -307,13 +301,11 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    // 'input1' and 'input2' are the inputs of the Sync subnode; the synced pair arrives here
+    #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     auto& pairInput = inputSyncInternal;
-#else
+    #else
     auto& pairInput = inputSync;
-#endif
-    // Links do not change while the pipeline runs. An output that nobody reads is not sent.
+    #endif
     const auto isLinked = [](Output& output) { return !output.getConnections().empty() || !output.getQueueConnections().empty(); };
     const bool output1Linked = isLinked(output1);
     const bool output2Linked = isLinked(output2);
@@ -350,7 +342,6 @@ void Rectification::run() {
         requireRectifiableType(input2Frame->getType());
         auto tGotInput = steady_clock::now();
         if(!output1Linked && !output2Linked && !syncedOutputLinked) {
-            // Nobody reads the rectified frames, so there is nothing to rectify
             auto blockEvent = this->outputBlockEvent();
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);

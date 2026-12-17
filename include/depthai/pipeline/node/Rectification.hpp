@@ -26,7 +26,6 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     using Backend = RectificationProperties::Backend;
 
     void buildInternal() override;
-    void buildStage1() override;
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
@@ -36,17 +35,15 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
 
     /**
      * Input images to be rectified. These are the inputs of the Sync subnode.
+     * Only ImgFrame outputs can be linked, and both inputs must be linked. The inputs are blocking with a queue of 4 messages, as they were before
+     * the Sync subnode: a full non-blocking queue would drop frames on each side on its own, and so lose pairs.
      */
     Input& input1{sync->inputs["input1"]};
     Input& input2{sync->inputs["input2"]};
-
-    /**
-     * Internal input for the synced pair: a MessageGroup with the ImgFrames 'input1' and 'input2'.
-     * Linked by the node itself; the device knows it as 'inputSync'.
-     */
-    Input inputSyncInternal{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
 #else
-    // On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host
+    /**
+     * Input for the synced pair. On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host.
+     */
     Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
 #endif
 
@@ -149,6 +146,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void remapFrame(const RemapFrame& frame);
 
    private:
+    void buildStage1() override;
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    Input inputSyncInternal{*this, { "inputSync", DEFAULT_GROUP, true, 4, { { DatatypeEnum::MessageGroup, false } } }};
+#endif
+
     bool runOnHostVar = false;
 };
 
