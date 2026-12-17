@@ -27,7 +27,7 @@ class VideoEncoder : public node::VideoEncoder {
     class PassthroughMessage {
        public:
         GstBufferPool* fdMemoryPool{nullptr};
-        std::shared_ptr<Memory> inputData;
+        std::shared_ptr<ImgFrame> input;
         GstBuffer* inputGst{nullptr};
         ImgFrame frame;
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::steady_clock::duration> tsBeforeVideoEncoder;

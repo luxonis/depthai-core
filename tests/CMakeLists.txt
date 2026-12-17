@@ -1332,6 +1332,11 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
 endif()
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(imgframe_host_frames_test src/ondevice_tests/imgframe_host_frames_test.cpp)
+    dai_set_test_labels(imgframe_host_frames_test ondevice rvc2_all rvc4 ci)
+endif()
+
 # Benchmark tests
 dai_add_test(benchmark_test src/ondevice_tests/pipeline/node/benchmark_test.cpp)
 dai_set_test_labels(benchmark_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci)
@@ -1499,6 +1504,10 @@ dai_set_test_labels(camera_test_rvc4 ondevice rvc4 ci noreplayci)
 dai_add_test(camera_sensor_geometry_test src/ondevice_tests/pipeline/node/camera_sensor_geometry_test.cpp)
 dai_set_test_labels(camera_sensor_geometry_test ondevice rvc2_all ci noreplayci)
 set_property(TEST camera_sensor_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
+
+dai_add_test(camera_orientation_transformation_test src/ondevice_tests/pipeline/node/camera_orientation_transformation_test.cpp)
+dai_set_test_labels(camera_orientation_transformation_test ondevice rvc2_all ci noreplayci)
+set_property(TEST camera_orientation_transformation_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 
 # Extended sensor coverage is a nightly opt-in, sharing the same executable.
 add_test(NAME camera_sensor_geometry_extended_test COMMAND camera_sensor_geometry_test)

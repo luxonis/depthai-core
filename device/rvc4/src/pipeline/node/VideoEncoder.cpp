@@ -13,6 +13,7 @@
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "utilities/AcceleratorMemory.hpp"
 #include "utilities/ErrorMacros.hpp"
 
 #undef DEBUG
@@ -346,9 +347,10 @@ void VideoEncoder::run() {
             const native_handle_t* inputHandle = nullptr;
             int inputFd = -1;
             auto inData = std::dynamic_pointer_cast<HalBufferMemory>(inputFrame->data);
-            if(inData) {
-                passthroughMessage.inputData = inData;  // Keeps inData alive until passthroughMessage is destroyed after postproc
-                inputHandle = inData->privHnd;
+            if(!inData) inputFd = AcceleratorMemory::dmaBufFd(*inputFrame->data);
+            if(inData || inputFd >= 0) {
+                passthroughMessage.input = inputFrame;  // the whole frame until postproc: a frame pool reuses the data once the frame is released
+                inputHandle = inData ? inData->privHnd : nullptr;
             } else {
                 GstBuffer* inputBuffer{nullptr};
                 bool error;
