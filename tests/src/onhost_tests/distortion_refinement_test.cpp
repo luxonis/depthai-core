@@ -97,6 +97,17 @@ TEST_CASE("One distortion refinement serves a scaled and cropped image through i
     }
 }
 
+TEST_CASE("One distortion refinement serves a flipped image, whose focal lengths are negative") {
+    const auto c = refinementOf(smoothField);
+    const std::array<double, 4> flippedK = {{-NATIVE_K[0], -NATIVE_K[1], 1279 - NATIVE_K[2], 799 - NATIVE_K[3]}};
+    for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {300, 600}}) {
+        const auto native = correct(c, NATIVE_K, p);
+        const auto flipped = correct(c, flippedK, {{1279 - p[0], 799 - p[1]}});
+        CHECK(flipped[0] == Catch::Approx(1279 - native[0]).margin(1e-9));
+        CHECK(flipped[1] == Catch::Approx(799 - native[1]).margin(1e-9));
+    }
+}
+
 TEST_CASE("Batched refinement takes the intrinsic matrix and validates the refinement") {
     auto c = refinementOf(smoothField);
     const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
