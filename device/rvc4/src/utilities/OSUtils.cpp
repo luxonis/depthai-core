@@ -150,16 +150,23 @@ std::optional<uint32_t> getLedBrightnessCeiling(const std::string& ledName) {
     return ceiling;
 }
 
-std::optional<M8ConnectorState> getM8State() {
-    std::ifstream stateFile("/run/agentconfd/m8_connector_state");
-    std::string content;
-    stateFile >> content;
-    if(content == "0") {
-        return M8ConnectorState::DISCONNECTED;
-    } else if(content == "1") {
-        return M8ConnectorState::CONNECTED;
+FileRead readFile(const fs::path& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if(fd < 0) {
+        return errno;
     }
-    return std::nullopt;
+    std::string content;
+    std::array<char, 256> buffer;
+    ssize_t count;
+    while((count = ::read(fd, buffer.data(), buffer.size())) > 0) {
+        content.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+    const int readErrno = errno;
+    ::close(fd);
+    if(count < 0) {
+        return readErrno;
+    }
+    return content;
 }
 
 std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property) {
