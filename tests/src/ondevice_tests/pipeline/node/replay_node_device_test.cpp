@@ -17,7 +17,7 @@ extern "C" const char* __asan_default_options() {
 #include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 #include "depthai/utility/Compression.hpp"
-#include "utility/InterruptCheck.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 
 using Catch::Matchers::ContainsSubstring;
 using dai::replay::sha1OfDirectory;
@@ -389,7 +389,7 @@ TEST_CASE("VA34 an interrupt stops a device upload and leaves no entry", "[repla
         auto play = addPlay(pipeline, dir, false);
         (void)play;
         int checks = 0;
-        dai::utility::ScopedInterruptCheck interrupt([&checks] {
+        dai::node::ScopedInterruptCheck interrupt([&checks] {
             if(++checks == 3) throw std::runtime_error("test interrupt");
         });
         REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("test interrupt"));

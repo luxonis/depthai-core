@@ -28,11 +28,9 @@
 #include "utility/ArchiveSession.hpp"
 #include "utility/DevicePaths.hpp"
 #include "utility/Environment.hpp"
-#include "utility/InterruptCheck.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/ReplayArchive.hpp"
-#include "utility/ReplayPacing.hpp"
 #include "utility/ReplayPlayback.hpp"
 
 namespace dai {
@@ -159,7 +157,7 @@ void readUploadChunks(const std::filesystem::path& path, std::uint64_t size, boo
     std::vector<std::uint8_t> chunk;
     std::uint64_t offset = 0;
     while(offset < size) {
-        utility::checkInterrupt();
+        checkInterrupt();
         const auto count = std::min<std::uint64_t>(kDeviceUploadChunk, size - offset);
         chunk.resize(static_cast<std::size_t>(count));
         input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(count));

@@ -19,7 +19,7 @@
 #include "depthai/utility/Compression.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "opencv/ReplayInternal.hpp"
-#include "utility/ReplayPacing.hpp"
+#include "utility/ReplayPlayback.hpp"
 
 #ifdef _WIN32
     #include <process.h>

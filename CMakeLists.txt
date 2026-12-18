@@ -296,7 +296,6 @@ set(DEPTHAI_DEVICE_MANAGER_SOURCES
     src/utility/Logging.cpp
     src/utility/LogCallback.cpp
     src/utility/Environment.cpp
-    src/utility/InterruptCheck.cpp
     src/utility/Platform.cpp
     src/utility/ArchiveUtil.cpp
     src/utility/Serialization.cpp

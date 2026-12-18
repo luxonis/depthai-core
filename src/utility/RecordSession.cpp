@@ -16,9 +16,9 @@
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/span.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/EncodedVideoRecorder.hpp"
-#include "utility/MessageQueueAccess.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/RecordingStoreInternal.hpp"
 

@@ -23,6 +23,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
@@ -31,7 +32,9 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
@@ -39,14 +42,12 @@
 #include "utility/ErrorMacros.hpp"
 #include "utility/HolisticRecordReplay.hpp"
 #include "utility/Logging.hpp"
-#include "utility/MessageQueueAccess.hpp"
 #include "utility/PipelineImplHelper.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/RecordingStoreInternal.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "depthai/pipeline/node/host/Replay.hpp"
-    #include "pipeline/node/host/ReplayPrepare.hpp"
 #endif
 #include "utility/Serialization.hpp"
 #include "utility/Telemetry.hpp"
@@ -2615,4 +2616,20 @@ PipelineStateApi Pipeline::getPipelineState() {
     return impl()->getPipelineState();
 }
 
+namespace node {
+namespace {
+thread_local std::function<void()> currentInterruptCheck;
+}
+
+ScopedInterruptCheck::ScopedInterruptCheck(std::function<void()> check) : previous(std::exchange(currentInterruptCheck, std::move(check))) {}
+
+ScopedInterruptCheck::~ScopedInterruptCheck() {
+    currentInterruptCheck = std::move(previous);
+}
+
+void checkInterrupt() {
+    if(currentInterruptCheck) currentInterruptCheck();
+}
+
+}  // namespace node
 }  // namespace dai

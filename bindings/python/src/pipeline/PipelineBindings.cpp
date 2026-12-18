@@ -47,7 +47,7 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "node/NodeBindings.hpp"
-#include "utility/InterruptCheck.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
     auto nodeCreateMap = NodeBindings::getNodeCreateMap();
@@ -589,7 +589,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("start",
              [](Pipeline& p) {
                  trackStartedPipeline(p);
-                 dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
                  callWithoutGil([&p] { p.start(); });
              })
         .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
@@ -598,7 +598,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              [](Pipeline& p) {
                  trackStartedPipeline(p);
                  {
-                     dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
+                     dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
                      py::gil_scoped_release release;
                      p.start();
                  }
@@ -611,7 +611,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              })
         .def("build",
              [](Pipeline& p) {
-                 dai::utility::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
                  p.build();
              })
         .def("isBuilt", &Pipeline::isBuilt)

@@ -33,7 +33,6 @@
 #include "utility/RecordReplayImpl.hpp"
 #include "utility/ReplayArchive.hpp"
 #include "utility/ReplayCacheStore.hpp"
-#include "utility/ReplayPacing.hpp"
 #include "utility/ReplayPlayback.hpp"
 
 namespace dai {

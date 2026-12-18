@@ -35,7 +35,6 @@ struct CacheSlot {
 
 void useDeviceReplayCache(bool firmware);
 std::filesystem::path replayCacheDirectory();
-std::filesystem::path cacheEntryPath(const std::string& key);
 std::string cacheKeyAtPath(const std::string& path);
 
 CacheSlot beginCacheEntry(std::uint64_t nodeId, std::uint64_t token, std::optional<bool> persistent, const CacheSlotRequest& request);
@@ -64,7 +63,6 @@ void writeCacheUpload(const std::string& hash, const std::string& filename, std:
 void commitCacheUpload(const std::string& hash);
 void abortCacheUpload(const std::string& hash);
 
-std::string sha1OfNamedFiles(const std::vector<std::pair<std::string, std::filesystem::path>>& files);
 std::string sha1OfFile(const std::filesystem::path& path);
 std::string sha1OfDirectory(const std::filesystem::path& directory);
 std::string sha1OfFileAndMetadata(const std::filesystem::path& file, const std::filesystem::path& metadata);

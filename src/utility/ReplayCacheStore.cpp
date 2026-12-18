@@ -36,6 +36,9 @@ namespace dai {
 namespace replay {
 namespace {
 
+std::filesystem::path cacheEntryPath(const std::string& key);
+std::string sha1OfNamedFiles(const std::vector<std::pair<std::string, std::filesystem::path>>& files);
+
 constexpr const char* kStagingSuffix = ".partial";
 constexpr const char* kScratchPrefix = "unpack_";
 
@@ -651,9 +654,11 @@ std::filesystem::path replayCacheDirectory() {
     return platform::getDaiCacheDir() / "replay-cache";
 }
 
+namespace {
 std::filesystem::path cacheEntryPath(const std::string& key) {
     return replayCacheDirectory() / sanitizeReplayCacheKey(key);
 }
+}  // namespace
 
 std::string cacheKeyAtPath(const std::string& path) {
     if(path.empty()) return {};
@@ -897,6 +902,7 @@ void abortCacheUpload(const std::string& hash) {
     abortEntry(hash);
 }
 
+namespace {
 std::string sha1OfNamedFiles(const std::vector<std::pair<std::string, std::filesystem::path>>& files) {
     SHA1 hash;
     const char zero = 0;
@@ -909,6 +915,7 @@ std::string sha1OfNamedFiles(const std::vector<std::pair<std::string, std::files
     }
     return hash.final();
 }
+}  // namespace
 
 std::string sha1OfFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
