@@ -1,0 +1,623 @@
+#include <algorithm>
+#include <array>
+#include <catch2/catch_all.hpp>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+#include "depthai/depthai.hpp"
+
+namespace {
+void runRotatedCoverageTest(bool runOnHost, bool distorted = false) {
+    const std::array<std::array<float, 3>, 3> depthK = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    auto imageK = depthK;
+    imageK[0][2] = 64.0f;
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation imageTransformation(128, 48, imageK, dai::CameraModel::Perspective, {}, imageExtrinsics);
+    const std::vector<float> distortion = distorted ? std::vector<float>{-8.0f / 27.0f, 0, 0, 0, 0} : std::vector<float>{};
+    for(const float sign : {-1.0f, 1.0f}) {
+        CAPTURE(sign);
+        const float angle = sign * 20.0f * 3.14159265f / 180.0f;
+        const std::vector<std::vector<float>> rotation = {
+            {std::cos(angle), 0.0f, std::sin(angle)}, {0.0f, 1.0f, 0.0f}, {-std::sin(angle), 0.0f, std::cos(angle)}};
+        const dai::Extrinsics depthExtrinsics(rotation, {sign * 70.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation depthTransformation(64, 48, depthK, dai::CameraModel::Perspective, distortion, depthExtrinsics);
+
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(runOnHost);
+        auto depthQueue = align->input.createInputQueue();
+        auto imageQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+
+        auto depth = std::make_shared<dai::ImgFrame>();
+        depth->setType(dai::ImgFrame::Type::RAW16);
+        depth->setSize(64, 48);
+        depth->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        depth->setTransformation(depthTransformation);
+        std::vector<uint8_t> pixels(64 * 48 * 2);
+        for(int y = 0; y < 48; ++y) {
+            for(int x = 0; x < 64; ++x) {
+                const uint16_t millimeters = 1000 + 7 * x + 11 * y;
+                const size_t offset = 2 * (64 * y + x);
+                pixels[offset] = static_cast<uint8_t>(millimeters);
+                pixels[offset + 1] = static_cast<uint8_t>(millimeters >> 8);
+            }
+        }
+        depth->setData(std::move(pixels));
+        auto image = std::make_shared<dai::ImgFrame>();
+        image->setType(dai::ImgFrame::Type::GRAY8);
+        image->setSize(128, 48);
+        image->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        image->setTransformation(imageTransformation);
+        image->setData(std::vector<uint8_t>(128 * 48));
+
+        pipeline.start();
+        imageQueue->send(image);
+        depthQueue->send(depth);
+        bool timedOut = false;
+        auto aligned = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        REQUIRE(aligned->getWidth() == 128);
+        REQUIRE(aligned->getHeight() == 48);
+        REQUIRE(aligned->getType() == dai::ImgFrame::Type::RAW16);
+
+        // Project an outer source point independently of the rectification maps.
+        const auto r = depthTransformation.getRotationMatrixTo(imageTransformation);
+        const auto t = depthTransformation.getTranslationVectorTo(imageTransformation, false, dai::LengthUnit::MILLIMETER);
+        // This known ray lands exactly on an integer source pixel, with or without radial distortion.
+        const float rayX = sign * 0.375f;
+        const float sourceX = 32.0f + 64.0f * rayX * (1.0f + (distorted ? distortion[0] * rayX * rayX : 0.0f));
+        REQUIRE(std::abs(sourceX - std::round(sourceX)) < 1e-4f);
+        const float z = 1000.0f + 7.0f * sourceX + 11.0f * 24.0f;
+        const float x = rayX * z;
+        const float targetX = r[0][0] * x + r[0][2] * z + t[0];
+        const float targetZ = r[2][0] * x + r[2][2] * z + t[2];
+        const int u = static_cast<int>(std::lround(64.0f * targetX / targetZ + 64.0f));
+        REQUIRE(u >= 2);
+        REQUIRE(u < 126);
+        const auto data = aligned->getData();
+        REQUIRE(data.size() >= 128 * 48 * 2);
+        for(int dx = -1; dx <= 1; ++dx) {
+            const size_t offset = 2 * (24 * 128 + u + dx);
+            const uint16_t millimeters = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
+            CAPTURE(u, dx, millimeters);
+            CHECK(millimeters > 1000);
+        }
+    }
+}
+void runDepthShiftTest(bool runOnHost) {
+    const std::array<std::array<float, 3>, 3> k = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(64, 48, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    constexpr uint16_t DEPTH = 2000;
+    // Round the projected coordinate, not the signed shift: round(32 - 0.5) = 32.
+    for(const auto& [baseline, displacement] : {std::pair<float, int>{0.0f, 0},
+                                                {1.0f, 0},
+                                                {-1.0f, 0},
+                                                {15.3125f, 0},
+                                                {-15.3125f, 0},
+                                                {15.625f, 1},
+                                                {-15.625f, 0},
+                                                {15.9375f, 1},
+                                                {-15.9375f, -1},
+                                                {31.25f, 1},
+                                                {-31.25f, -1},
+                                                {46.875f, 2},
+                                                {-46.875f, -1},
+                                                {140.0f, 4},
+                                                {-140.0f, -4},
+                                                {141.25f, 5},
+                                                {-141.25f, -5}}) {
+        CAPTURE(baseline, displacement);
+        const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation sourceTransformation(64, 48, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(runOnHost);
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::RAW16);
+        input->setSize(64, 48);
+        input->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        input->setTransformation(sourceTransformation);
+        std::vector<uint8_t> pixels(64 * 48 * 2, 0);
+        pixels[2 * (24 * 64 + 32)] = static_cast<uint8_t>(DEPTH);
+        pixels[2 * (24 * 64 + 32) + 1] = static_cast<uint8_t>(DEPTH >> 8);
+        input->setData(std::move(pixels));
+        auto target = std::make_shared<dai::ImgFrame>();
+        target->setType(dai::ImgFrame::Type::GRAY8);
+        target->setSize(64, 48);
+        target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        target->setTransformation(targetTransformation);
+        target->setData(std::vector<uint8_t>(64 * 48));
+        pipeline.start();
+        targetQueue->send(target);
+        inputQueue->send(input);
+        bool timedOut = false;
+        auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getWidth() == 64);
+        REQUIRE(output->getHeight() == 48);
+        const auto data = output->getData();
+        REQUIRE(data.size() == 64 * 48 * 2);
+        const int shiftedX = 32 + displacement;
+        const int adjacentX = shiftedX + (baseline > 0 ? 1 : -1);
+        for(int y = 0; y < 48; ++y) {
+            for(int x = 0; x < 64; ++x) {
+                CAPTURE(x, y);
+                const size_t offset = 2 * (y * 64 + x);
+                const uint16_t actual = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
+                const uint16_t expected = y == 24 && (x == shiftedX || (displacement != 0 && x == adjacentX)) ? DEPTH : 0;
+                CHECK(actual == expected);
+            }
+        }
+    }
+}
+template <typename Node>
+void runFourPixelProjectionTest(bool runOnHost) {
+    constexpr int width = 64, height = 64;
+    const std::array<std::array<float, 3>, 3> k = {{{32, 0, 32}, {0, 32, 32}, {0, 0, 1}}};
+    const cv::Matx33d cameraMatrix(32, 0, 32, 0, 32, 32, 0, 0, 1);
+    const std::vector<float> distortion = {0.5f, 0, 0, 0, 0};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(width, height, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    for(const float baseline : {-70.0f, 70.0f}) {
+        CAPTURE(baseline);
+        const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation sourceTransformation(width, height, k, dai::CameraModel::Perspective, distortion, sourceExtrinsics);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::RAW16);
+        input->setSize(width, height);
+        input->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        input->setTransformation(sourceTransformation);
+        std::vector<uint8_t> pixels(width * height * 2, 0);
+        const std::array<uint16_t, 4> depths = {1000, 2000, 4000, 8000};
+        size_t marker = 0;
+        for(const int y : {12, 52}) {
+            for(const int x : {12, 52}) {
+                const size_t offset = 2 * (y * width + x);
+                pixels[offset] = static_cast<uint8_t>(depths[marker]);
+                pixels[offset + 1] = static_cast<uint8_t>(depths[marker++] >> 8);
+            }
+        }
+        input->setData(std::move(pixels));
+
+        // Independently deproject the actual depth image; do not use the node's rectification maps.
+        std::vector<cv::Point2d> observed, rays;
+        std::vector<uint16_t> observedDepths;
+        const auto& sourceData = input->getData();
+        for(int y = 0; y < height; ++y) {
+            for(int x = 0; x < width; ++x) {
+                const size_t offset = 2 * (y * width + x);
+                const uint16_t depth = sourceData[offset] | (static_cast<uint16_t>(sourceData[offset + 1]) << 8);
+                if(depth == 0) continue;
+                observed.emplace_back(x, y);
+                observedDepths.push_back(depth);
+            }
+        }
+        REQUIRE(observed.size() == 4);
+        cv::undistortPoints(observed,
+                            rays,
+                            cameraMatrix,
+                            distortion,
+                            cv::noArray(),
+                            cv::noArray(),
+                            cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-12));
+        std::vector<cv::Point3d> points;
+        for(size_t i = 0; i < rays.size(); ++i) {
+            points.emplace_back(rays[i].x * observedDepths[i], rays[i].y * observedDepths[i], observedDepths[i]);
+        }
+        std::vector<cv::Point2d> projected;
+        cv::projectPoints(points, cv::Vec3d(0, 0, 0), cv::Vec3d(baseline, 0, 0), cameraMatrix, cv::noArray(), projected);
+
+        std::vector<uint16_t> expected(width * height, 0);
+        for(size_t i = 0; i < projected.size(); ++i) {
+            const int x = static_cast<int>(std::lround(projected[i].x));
+            const int y = static_cast<int>(std::lround(projected[i].y));
+            REQUIRE(x > 0);
+            REQUIRE(x < width - 1);
+            REQUIRE(y >= 0);
+            REQUIRE(y < height);
+            expected[y * width + x] = observedDepths[i];
+            // Nonzero integer depth shifts retain the node's existing adjacent-pixel splat.
+            const int sourceX = static_cast<int>(std::lround(32 * rays[i].x + 32));
+            if(x != sourceX) expected[y * width + x + (baseline > 0 ? 1 : -1)] = observedDepths[i];
+        }
+
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<Node>();
+        align->setRunOnHost(runOnHost);
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        std::shared_ptr<dai::MessageQueue> outputQueue = align->outputAligned.createOutputQueue();
+        auto target = std::make_shared<dai::ImgFrame>();
+        target->setType(dai::ImgFrame::Type::GRAY8);
+        target->setSize(width, height);
+        target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        target->setTransformation(targetTransformation);
+        target->setData(std::vector<uint8_t>(width * height));
+        pipeline.start();
+        targetQueue->send(target);
+        inputQueue->send(input);
+        bool timedOut = false;
+        auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(output->getWidth() == width);
+        REQUIRE(output->getHeight() == height);
+        const auto data = output->getData();
+        REQUIRE(data.size() == width * height * 2);
+        std::array<double, 4> nearest;
+        nearest.fill(std::numeric_limits<double>::infinity());
+        for(int y = 0; y < height; ++y) {
+            for(int x = 0; x < width; ++x) {
+                CAPTURE(x, y);
+                const size_t index = y * width + x;
+                const uint16_t actual = data[2 * index] | (static_cast<uint16_t>(data[2 * index + 1]) << 8);
+                CHECK(actual == expected[index]);
+                for(size_t i = 0; i < projected.size(); ++i) {
+                    if(actual == observedDepths[i]) nearest[i] = std::min(nearest[i], cv::norm(cv::Point2d(x, y) - projected[i]));
+                }
+            }
+        }
+        for(size_t i = 0; i < nearest.size(); ++i) {
+            CAPTURE(i, observedDepths[i], projected[i].x, projected[i].y, nearest[i]);
+            CHECK(nearest[i] <= std::sqrt(0.5) + 1e-6);
+        }
+    }
+}
+
+// A turned or flipped image (ImageManip) shows the same scene as the image before it, so Align must give the same output for both.
+void runTurnedSourceTest(bool runOnHost) {
+    constexpr int SIZE = 64;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 32.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    struct TurnCase {
+        float angle;
+        bool flip;
+        float baseline;
+        uint16_t staticDepthPlane;
+        dai::ImgFrame::Type type;
+    };
+    for(const auto& turn : {TurnCase{20.0f, false, 0.0f, 0, dai::ImgFrame::Type::GRAY8},
+                            TurnCase{20.0f, false, 50.0f, 1000, dai::ImgFrame::Type::GRAY8},
+                            TurnCase{90.0f, false, 50.0f, 1000, dai::ImgFrame::Type::GRAY8},
+                            TurnCase{90.0f, false, 50.0f, 0, dai::ImgFrame::Type::RAW16},
+                            TurnCase{0.0f, true, 50.0f, 1000, dai::ImgFrame::Type::GRAY8},
+                            TurnCase{0.0f, true, 50.0f, 0, dai::ImgFrame::Type::RAW16}}) {
+        const bool isDepth = turn.type == dai::ImgFrame::Type::RAW16;
+        CAPTURE(turn.angle, turn.flip, turn.baseline, turn.staticDepthPlane, isDepth);
+        const dai::Extrinsics sourceExtrinsics(identity, {turn.baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation plainTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+        auto turnedTransformation = plainTransformation;
+        if(turn.flip) turnedTransformation.addFlipHorizontal();
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(SIZE / 2, SIZE / 2, false));
+
+        cv::Mat plain(SIZE, SIZE, isDepth ? CV_16UC1 : CV_8UC1);
+        for(int y = 0; y < SIZE; ++y) {
+            for(int x = 0; x < SIZE; ++x) {
+                const double wave = std::sin(x / 6.0) * std::cos(y / 7.0);
+                if(isDepth) {
+                    plain.at<uint16_t>(y, x) = static_cast<uint16_t>(std::lround(1500.0 + 300.0 * wave));
+                } else {
+                    plain.at<uint8_t>(y, x) = static_cast<uint8_t>(std::lround(128.0 + 60.0 * wave));
+                }
+            }
+        }
+        cv::Mat turned;
+        cv::warpPerspective(
+            plain, turned, dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix()), plain.size(), isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(runOnHost);
+        align->setInterpolation(dai::Interpolation::BILINEAR);  // Depth and masks always use the nearest pixel
+        align->initialConfig->staticDepthPlane = turn.staticDepthPlane;
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+        auto target = std::make_shared<dai::ImgFrame>();
+        target->setType(dai::ImgFrame::Type::GRAY8);
+        target->setSize(SIZE, SIZE);
+        target->setTransformation(targetTransformation);
+        target->setData(std::vector<uint8_t>(SIZE * SIZE));
+        pipeline.start();
+        std::array<cv::Mat, 2> outputs;
+        for(size_t i = 0; i < outputs.size(); ++i) {
+            auto input = std::make_shared<dai::ImgFrame>();
+            input->setCvFrame(i == 0 ? plain : turned, turn.type);
+            input->setTransformation(i == 0 ? plainTransformation : turnedTransformation);
+            targetQueue->send(target);
+            inputQueue->send(input);
+            bool timedOut = false;
+            auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(output != nullptr);
+            REQUIRE(output->getType() == turn.type);
+            outputs[i] = output->getFrame(true);
+        }
+        pipeline.stop();
+
+        // The plain run moves the image to the right by the disparity of the static depth plane: baseline * fx / plane
+        cv::Mat expected = plain;
+        if(turn.staticDepthPlane != 0) {
+            const float shift = turn.baseline * k[0][0] / turn.staticDepthPlane;
+            cv::warpAffine(plain, expected, cv::Matx23f(1.0f, 0.0f, shift, 0.0f, 1.0f, 0.0f), plain.size(), cv::INTER_LINEAR);
+        }
+        // Compare the center of the image, which the turned image shows completely
+        const auto compare = [&](const cv::Mat& a, const cv::Mat& b) {
+            int checked = 0, same = 0;
+            double maxDifference = 0.0;
+            for(int y = 0; y < SIZE; ++y) {
+                for(int x = 0; x < SIZE; ++x) {
+                    if((x - SIZE / 2) * (x - SIZE / 2) + (y - SIZE / 2) * (y - SIZE / 2) > 20 * 20) continue;
+                    const double difference =
+                        isDepth ? std::abs(a.at<uint16_t>(y, x) - b.at<uint16_t>(y, x)) : std::abs(a.at<uint8_t>(y, x) - b.at<uint8_t>(y, x));
+                    ++checked;
+                    same += difference == 0.0;
+                    maxDifference = std::max(maxDifference, difference);
+                }
+            }
+            return std::make_tuple(checked, same, maxDifference);
+        };
+        if(!isDepth) {
+            const auto [checked, same, maxDifference] = compare(outputs[0], expected);
+            CAPTURE(checked, same, maxDifference);
+            CHECK(maxDifference <= 2.0);
+        }
+        const auto [checked, same, maxDifference] = compare(outputs[0], outputs[1]);
+        CAPTURE(checked, same, maxDifference);
+        if(isDepth) {
+            CHECK(same == checked);  // A 90 deg turn and a flip move whole pixels
+        } else {
+            CHECK(maxDifference <= 3.0);  // The turned image goes through one more bilinear resampling
+        }
+    }
+}
+
+// Non-square image, fx != fy, off-centre principal point and distortion: the plain, flipped and turned sources must all match values computed
+// from the camera model, for an image at two static depth planes (changed at run time) and for depth of a tilted plane.
+void runTurnedDistortedSourceTest(bool runOnHost) {
+    constexpr int W = 80, H = 56;
+    constexpr float BASELINE = 200.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;  // Depth plane in the target frame: Z = PLANE_Z + PLANE_TILT * X
+    const std::array<std::array<float, 3>, 3> sourceK = {{{60.0f, 0.0f, 37.0f}, {0.0f, 36.0f, 26.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::array<std::array<float, 3>, 3> targetK = {{{58.0f, 0.0f, 40.0f}, {0.0f, 44.0f, 28.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<float> distortion = {-0.12f, 0.03f, 0.002f, -0.001f, 0.0f};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics sourceExtrinsics(identity, {BASELINE, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(W, H, targetK, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    const dai::ImgTransformation plainTransformation(W, H, sourceK, dai::CameraModel::Perspective, distortion, sourceExtrinsics);
+    const cv::Mat sourceKMat = dai::matrix::matrix3x3ToCvMat(sourceK);
+    const cv::Mat distortionMat(distortion, true);
+
+    cv::Mat plainGray(H, W, CV_8UC1), plainDepth(H, W, CV_16UC1);
+    std::vector<cv::Point2f> sourcePixels;
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) sourcePixels.emplace_back(x, y);
+    }
+    std::vector<cv::Point2f> sourceRays;
+    cv::undistortPoints(sourcePixels, sourceRays, sourceKMat, distortionMat);
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) {
+            plainGray.at<uint8_t>(y, x) = static_cast<uint8_t>(std::lround(128.0 + 60.0 * std::sin(x / 8.0) * std::cos(y / 9.0)));
+            const float z = (PLANE_Z + PLANE_TILT * BASELINE) / (1.0f - PLANE_TILT * sourceRays[y * W + x].x);  // Source point X_s = X - BASELINE
+            plainDepth.at<uint16_t>(y, x) = static_cast<uint16_t>(std::lround(z));
+        }
+    }
+
+    // Plain source pixel seen by a target pixel at depth z, and whether the (turned) source image shows it with a 2 pixel margin
+    const auto sourcePixelOf = [&](const std::vector<float>& depths, std::vector<cv::Point2f>& pixels) {
+        std::vector<cv::Point3f> points;
+        for(int y = 0; y < H; ++y) {
+            for(int x = 0; x < W; ++x) {
+                const float z = depths[y * W + x];
+                points.emplace_back(((x - targetK[0][2]) / targetK[0][0]) * z - BASELINE, ((y - targetK[1][2]) / targetK[1][1]) * z, z);
+            }
+        }
+        cv::projectPoints(points, cv::Vec3d(), cv::Vec3d(), sourceKMat, distortionMat, pixels);
+    };
+    const auto shown = [&](const dai::ImgTransformation& transformation, const cv::Point2f& plainPixel) {
+        std::vector<cv::Point2f> turned;
+        cv::perspectiveTransform(std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(transformation.getMatrix()));
+        return turned[0].x >= 2.0f && turned[0].x <= W - 3.0f && turned[0].y >= 2.0f && turned[0].y <= H - 3.0f;
+    };
+
+    struct TurnCase {
+        float angle;
+        bool flip;
+    };
+    for(const auto& turn : {TurnCase{0.0f, false}, TurnCase{30.0f, true}, TurnCase{90.0f, true}}) {
+        CAPTURE(turn.angle, turn.flip);
+        auto turnedTransformation = plainTransformation;
+        if(turn.flip) turnedTransformation.addFlipHorizontal();
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2, H / 2, false));
+        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
+
+        for(const bool isDepth : {false, true}) {
+            CAPTURE(isDepth);
+            cv::Mat turned;
+            cv::warpPerspective(isDepth ? plainDepth : plainGray, turned, toTurned, {W, H}, isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+            const std::vector<uint16_t> planes = isDepth ? std::vector<uint16_t>{0} : std::vector<uint16_t>{1000, 600};
+
+            dai::Pipeline pipeline(!runOnHost);
+            auto align = pipeline.create<dai::node::Align>();
+            align->setRunOnHost(runOnHost);
+            align->setInterpolation(dai::Interpolation::BILINEAR);  // Depth always uses the nearest pixel
+            align->inputConfig.setWaitForMessage(true);
+            auto configQueue = align->inputConfig.createInputQueue();
+            auto inputQueue = align->input.createInputQueue();
+            auto targetQueue = align->inputAlignTo.createInputQueue();
+            auto outputQueue = align->outputAligned.createOutputQueue();
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(W, H);
+            target->setTransformation(targetTransformation);
+            target->setData(std::vector<uint8_t>(W * H));
+            pipeline.start();
+            for(const uint16_t plane : planes) {
+                CAPTURE(plane);
+                auto config = std::make_shared<dai::AlignConfig>();
+                config->staticDepthPlane = plane;
+                configQueue->send(config);
+                auto input = std::make_shared<dai::ImgFrame>();
+                input->setCvFrame(turned, isDepth ? dai::ImgFrame::Type::RAW16 : dai::ImgFrame::Type::GRAY8);
+                input->setTransformation(turnedTransformation);
+                targetQueue->send(target);
+                inputQueue->send(input);
+                bool timedOut = false;
+                auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+                REQUIRE_FALSE(timedOut);
+                REQUIRE(output != nullptr);
+                const cv::Mat aligned = output->getFrame(true);
+
+                std::vector<float> depths(W * H);
+                for(int y = 0; y < H; ++y) {
+                    for(int x = 0; x < W; ++x) {
+                        depths[y * W + x] = isDepth ? PLANE_Z / (1.0f - PLANE_TILT * (x - targetK[0][2]) / targetK[0][0]) : (plane == 0 ? 1e9f : plane);
+                    }
+                }
+                std::vector<cv::Point2f> plainPixels;
+                sourcePixelOf(depths, plainPixels);
+                int checked = 0, matched = 0;
+                double maxDifference = 0.0;
+                for(int y = 0; y < H; ++y) {
+                    for(int x = 0; x < W; ++x) {
+                        const auto& plainPixel = plainPixels[y * W + x];
+                        if(!shown(turnedTransformation, plainPixel)) continue;
+                        ++checked;
+                        if(isDepth) {
+                            const auto planeDepth = [&](float column) { return PLANE_Z / (1.0f - PLANE_TILT * (column - targetK[0][2]) / targetK[0][0]); };
+                            const float lowest = std::min(planeDepth(x - 2.0f), planeDepth(x + 2.0f));  // Nearest sampling and the splat to u + 1
+                            const float highest = std::max(planeDepth(x - 2.0f), planeDepth(x + 2.0f));
+                            const float depth = aligned.at<uint16_t>(y, x);
+                            matched += depth >= 0.995f * lowest && depth <= 1.005f * highest;
+                        } else {
+                            cv::Mat sample;
+                            cv::getRectSubPix(plainGray, {1, 1}, plainPixel, sample);
+                            const double difference = std::abs(aligned.at<uint8_t>(y, x) - sample.at<uint8_t>(0, 0));
+                            matched += difference <= 4.0;
+                            maxDifference = std::max(maxDifference, difference);
+                        }
+                    }
+                }
+                CAPTURE(checked, matched, maxDifference);
+                CHECK(checked > W * H / 3);
+                CHECK(matched >= 0.95 * checked);
+            }
+            pipeline.stop();
+        }
+    }
+}
+
+struct UnusableBoundsGeometry {
+    float focalLength;
+    float yawDegrees;
+    std::array<float, 3> translation;
+};
+
+// Each geometry makes the expanded rectified bounds unusable: a wide lens with a large rotation, a 90 deg rotation, or a wide lens
+// with the baseline turned 45 deg in depth (a broken stereo extrinsic in the EEPROM can turn the baseline like this).
+const std::array<UnusableBoundsGeometry, 3> unusableBoundsGeometries = {{
+    {20.0f, 40.0f, {70.0f, 0.0f, 0.0f}},
+    {64.0f, 90.0f, {70.0f, 0.0f, 0.0f}},
+    {20.0f, 0.0f, {50.0f, 0.0f, -50.0f}},
+}};
+
+void runAlignUnusableBoundsTest(bool runOnHost) {
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    for(const auto& geometry : unusableBoundsGeometries) {
+        CAPTURE(geometry.focalLength, geometry.yawDegrees, geometry.translation[0], geometry.translation[2]);
+        const float f = geometry.focalLength;
+        const std::array<std::array<float, 3>, 3> k = {{{f, 0.0f, 32.0f}, {0.0f, f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+        const float angle = geometry.yawDegrees * 3.14159265f / 180.0f;
+        const std::vector<std::vector<float>> rotation = {
+            {std::cos(angle), 0.0f, std::sin(angle)}, {0.0f, 1.0f, 0.0f}, {-std::sin(angle), 0.0f, std::cos(angle)}};
+        const dai::Point3f translation(geometry.translation[0], geometry.translation[1], geometry.translation[2]);
+        const dai::Extrinsics depthExtrinsics(rotation, translation, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::Extrinsics imageExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation depthTransformation(64, 48, k, dai::CameraModel::Perspective, {}, depthExtrinsics);
+        const dai::ImgTransformation imageTransformation(64, 48, k, dai::CameraModel::Perspective, {}, imageExtrinsics);
+
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(runOnHost);
+        auto depthQueue = align->input.createInputQueue();
+        auto imageQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+
+        auto depth = std::make_shared<dai::ImgFrame>();
+        depth->setType(dai::ImgFrame::Type::RAW16);
+        depth->setSize(64, 48);
+        depth->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        depth->setTransformation(depthTransformation);
+        std::vector<uint8_t> pixels(64 * 48 * 2);
+        for(size_t i = 0; i < pixels.size(); i += 2) {
+            pixels[i] = static_cast<uint8_t>(1000 & 0xff);
+            pixels[i + 1] = static_cast<uint8_t>(1000 >> 8);
+        }
+        depth->setData(std::move(pixels));
+        auto image = std::make_shared<dai::ImgFrame>();
+        image->setType(dai::ImgFrame::Type::GRAY8);
+        image->setSize(64, 48);
+        image->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        image->setTransformation(imageTransformation);
+        image->setData(std::vector<uint8_t>(64 * 48));
+
+        pipeline.start();
+        imageQueue->send(image);
+        depthQueue->send(depth);
+        // The node falls back to the input-size canvas and keeps running, instead of stopping the pipeline.
+        bool timedOut = false;
+        auto aligned = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        REQUIRE(aligned->getWidth() == 64);
+        REQUIRE(aligned->getHeight() == 48);
+    }
+}
+}  // namespace
+
+TEST_CASE("Test Align falls back to the input canvas for unusable rectified bounds on device") {
+    runAlignUnusableBoundsTest(false);
+}
+
+TEST_CASE("Test Align matches four distorted 3D projections on device") {
+    runFourPixelProjectionTest<dai::node::Align>(false);
+}
+
+TEST_CASE("Test Align preserves rotated depth coverage on device") {
+    runRotatedCoverageTest(false);
+}
+
+TEST_CASE("Test Align preserves distorted depth coverage on device") {
+    runRotatedCoverageTest(false, true);
+}
+
+TEST_CASE("Test Align gives the same output for a turned source image on device") {
+    runTurnedSourceTest(false);
+}
+
+TEST_CASE("Test Align matches the camera model for a distorted non-square turned source on device") {
+    runTurnedDistortedSourceTest(false);
+}
+
+TEST_CASE("Test Align rounds projected coordinates and only splats nonzero displacements on device") {
+    runDepthShiftTest(false);
+}

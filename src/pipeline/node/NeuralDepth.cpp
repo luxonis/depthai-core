@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/NeuralDepth.hpp"
 
+#include <limits>
+
 #include "pipeline/node/NeuralNetwork.hpp"
 
 namespace dai {
@@ -18,10 +20,11 @@ std::shared_ptr<NeuralDepth> NeuralDepth::build(Output& leftInput, Output& right
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftInput.link(left);
     rightInput.link(right);
+#else
+    (void)leftInput;
+    (void)rightInput;
 #endif
-    // Set model
     neuralNetwork->setModelFromDeviceZoo(model);
-    // Set rectification output size based on model
     rectification->setOutputSize(getInputSize(model));
     return std::static_pointer_cast<NeuralDepth>(shared_from_this());
 }
@@ -73,24 +76,27 @@ void NeuralDepth::buildInternal() {
     auto defaultModel = DeviceModelZoo::NEURAL_DEPTH_480X300;
     neuralNetwork->setModelFromDeviceZoo(defaultModel);
     rectification->setOutputSize(getInputSize(defaultModel));
-    // Link sync outputs to message demux inputs
     sync->out.link(messageDemux->input);
 
-    // Link message demux outputs to rectification inputs
-    messageDemux->outputs["left"].link(rectification->input1);
-    messageDemux->outputs["right"].link(rectification->input2);
+    for(auto* toGray : {&*leftToGray, &*rightToGray}) {
+        toGray->setRunOnHost(false);
+        toGray->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+        toGray->setMaxOutputFrameSize(std::numeric_limits<int>::max());  // The default of 1 MiB drops frames above 1280x800
+    }
+    messageDemux->outputs["left"].link(leftToGray->inputImage);
+    messageDemux->outputs["right"].link(rightToGray->inputImage);
 
-    // Link left and right inputs to internal inputs
+    leftToGray->out.link(rectification->input1);
+    rightToGray->out.link(rectification->input2);
+
     rectification->output1.link(leftInternal);
     rectification->output2.link(rightInternal);
 
-    // Link rectification outputs to neural network
     rectification->output1.link(neuralNetwork->inputs["left"]);
     rectification->output2.link(neuralNetwork->inputs["right"]);
     neuralNetwork->inputs["left"].setBlocking(true);
     neuralNetwork->inputs["right"].setBlocking(true);
 
-    // Link neural network outputs to nnDataInput
     neuralNetwork->out.link(nnDataInput);
 }
 

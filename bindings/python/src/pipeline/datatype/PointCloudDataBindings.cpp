@@ -1,84 +1,45 @@
+#include <cstddef>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-// depthai
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
-// pybind
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // py::class_<RawPointCloudData, RawBuffer, std::shared_ptr<RawPointCloudData>> rawPointCloudData(m, "RawPointCloudData", DOC(dai, RawPointCloudData));
-    py::class_<PointCloudData, Py<PointCloudData>, Buffer, ProtoSerializable, Transformable, std::shared_ptr<PointCloudData>> pointCloudData(
+    py::class_<PointCloudData, Py<PointCloudData>, Buffer, ProtoSerializable, Transformable, py::smart_holder> pointCloudData(
         m, "PointCloudData", DOC(dai, PointCloudData));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // // Metadata / raw
-    // rawPointCloudData
-    //     .def(py::init<>())
-    //     .def_readwrite("width", &RawPointCloudData::width)
-    //     .def_readwrite("height", &RawPointCloudData::height)
-    //     .def_readwrite("sparse", &RawPointCloudData::sparse)
-    //     .def_readwrite("instanceNum", &RawPointCloudData::instanceNum)
-    //     .def_readwrite("minx", &RawPointCloudData::minx)
-    //     .def_readwrite("miny", &RawPointCloudData::miny)
-    //     .def_readwrite("minz", &RawPointCloudData::minz)
-    //     .def_readwrite("maxx", &RawPointCloudData::maxx)
-    //     .def_readwrite("maxy", &RawPointCloudData::maxy)
-    //     .def_readwrite("maxz", &RawPointCloudData::maxz)
-    //     ;
-
-    // Message
     pointCloudData.def(py::init<>())
         .def("setColor", &dai::PointCloudData::setColor, py::arg("val"), py::return_value_policy::reference_internal, DOC(dai, PointCloudData, setColor))
         .def("transformTo", &dai::PointCloudData::transformTo, py::arg("target"), DOC(dai, PointCloudData, transformTo))
         .def("__repr__", &PointCloudData::str)
-        // .def_property("points", [](PointCloudData& data) { return &data.getPoints(); }, [](PointCloudData& data, std::vector<Point3f> points)
-        // {data.getPoints() = points;})
         .def("getPoints",
              [](py::object& obj) {
                  dai::PointCloudData& data = obj.cast<dai::PointCloudData&>();
-                 if(data.isColor()) {
-                     Point3fRGBA* points = (Point3fRGBA*)data.getData().data();
-                     unsigned long size = data.getData().size() / sizeof(Point3fRGBA);
-                     py::array_t<float> arr({size, 3UL});
-                     auto ra = arr.mutable_unchecked();
-                     for(int i = 0; i < size; i++) {
-                         ra(i, 0) = points[i].x;
-                         ra(i, 1) = points[i].y;
-                         ra(i, 2) = points[i].z;
-                     }
+                 const auto& bytes = data.getData();
+                 const size_t stride = data.isColor() ? sizeof(Point3fRGBA) : sizeof(Point3f);
+                 const size_t size = bytes.size() / stride;
+                 py::array_t<float> arr({size, size_t{3}});
+                 auto* xyz = reinterpret_cast<uint8_t*>(arr.mutable_data());
+                 static_assert(sizeof(Point3f) == 3 * sizeof(float));
+                 if(stride == sizeof(Point3f)) {
+                     if(size > 0) std::memcpy(xyz, bytes.data(), size * sizeof(Point3f));
                      return arr;
                  }
-                 Point3f* points = (Point3f*)data.getData().data();
-                 unsigned long size = data.getData().size() / sizeof(Point3f);
-                 py::array_t<float> arr({size, 3UL});
-                 auto ra = arr.mutable_unchecked();
-                 for(int i = 0; i < size; i++) {
-                     ra(i, 0) = points[i].x;
-                     ra(i, 1) = points[i].y;
-                     ra(i, 2) = points[i].z;
-                 }
+                 for(size_t i = 0; i < size; i++) std::memcpy(xyz + i * 3 * sizeof(float), bytes.data() + i * stride, 3 * sizeof(float));
                  return arr;
              })
         .def("getPointsRGB",
@@ -87,22 +48,17 @@ void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
                  if(!data.isColor()) {
                      throw std::runtime_error("PointCloudData does not contain color data");
                  }
-                 Point3fRGBA* points = (Point3fRGBA*)data.getData().data();
-                 unsigned long size = data.getData().size() / sizeof(Point3fRGBA);
-                 py::array_t<float> arr({size, 3UL});
-                 auto ra = arr.mutable_unchecked();
-                 for(int i = 0; i < size; i++) {
-                     ra(i, 0) = points[i].x;
-                     ra(i, 1) = points[i].y;
-                     ra(i, 2) = points[i].z;
-                 }
-                 py::array_t<uint8_t> arr2({size, 4UL});
-                 auto ra2 = arr2.mutable_unchecked();
-                 for(int i = 0; i < size; i++) {
-                     ra2(i, 0) = points[i].r;
-                     ra2(i, 1) = points[i].g;
-                     ra2(i, 2) = points[i].b;
-                     ra2(i, 3) = points[i].a;
+                 const auto& bytes = data.getData();
+                 const size_t size = bytes.size() / sizeof(Point3fRGBA);
+                 py::array_t<float> arr({size, size_t{3}});
+                 py::array_t<uint8_t> arr2({size, size_t{4}});
+                 auto* xyz = reinterpret_cast<uint8_t*>(arr.mutable_data());
+                 auto* rgba = arr2.mutable_data();
+                 static_assert(sizeof(Point3fRGBA) == 3 * sizeof(float) + 4 && offsetof(Point3fRGBA, r) == 3 * sizeof(float));
+                 for(size_t i = 0; i < size; i++) {
+                     const uint8_t* point = bytes.data() + i * sizeof(Point3fRGBA);
+                     std::memcpy(xyz + i * 3 * sizeof(float), point, 3 * sizeof(float));
+                     std::memcpy(rgba + i * 4, point + 3 * sizeof(float), 4);
                  }
                  return py::make_tuple(arr, arr2);
              })
@@ -117,7 +73,7 @@ void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
         .def(
             "isSparse",
             [](const PointCloudData& self) {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "isSparse() is deprecated, use isOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "isSparse() is deprecated, use isOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return !self.isOrganized();
             },

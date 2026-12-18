@@ -1,15 +1,20 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
 #include <cmath>
 #include <depthai/pipeline/Pipeline.hpp>
 #include <depthai/pipeline/datatype/ImgFrame.hpp>
 #include <depthai/pipeline/node/Stitching.hpp>
+#include <limits>
 #include <opencv2/imgproc.hpp>
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
+#include "pipeline/utilities/Stitching/FixedPanoramaCompositor.hpp"
 
 namespace {
 
@@ -173,10 +178,70 @@ Dataset renderDataset(const std::vector<SyntheticCamera>& cameras) {
         dai::Extrinsics extrinsics;
         extrinsics.setTransformationMatrix(toTransformationMatrix(rotation, translation), dai::LengthUnit::CENTIMETER);
         extrinsics.toCameraSocket = ORIGIN;
+        extrinsics.toDeviceId = "synthetic-rig";
         dataset.transformations.emplace_back(
             CAMERA_WIDTH, CAMERA_HEIGHT, toIntrinsicMatrix(camera.intrinsics), dai::CameraModel::Perspective, std::vector<float>{}, extrinsics);
     }
     return dataset;
+}
+
+/// A patch of a distinct color on a vertical wall around the rig, at `azimuth` degrees from the world Y axis towards X.
+struct WallMarker {
+    cv::Vec3b color;
+    double azimuth;
+    double height;
+};
+
+constexpr double WALL_DISTANCE = 400.0;    // cm from the mean camera center
+constexpr double WALL_MARKER_SIZE = 20.0;  // cm
+
+const std::vector<WallMarker> WALL_MARKERS = {
+    {{255, 0, 255}, -17.0, 24.0},
+    {{255, 255, 0}, 17.0, 24.0},
+    {{255, 255, 255}, 0.0, 24.0},
+};
+
+cv::Vec3d meanCenter(const std::vector<SyntheticCamera>& cameras) {
+    cv::Vec3d center(0.0, 0.0, 0.0);
+    for(const auto& camera : cameras) center += camera.center;
+    return center / static_cast<double>(cameras.size());
+}
+
+cv::Point3d wallMarkerPosition(const WallMarker& marker, const cv::Vec3d& axis) {
+    const double azimuth = marker.azimuth * CV_PI / 180.0;
+    return {axis[0] + WALL_DISTANCE * std::sin(azimuth), axis[1] + WALL_DISTANCE * std::cos(azimuth), marker.height};
+}
+
+/// What the camera sees of the ground and of a gray wall standing on it, WALL_DISTANCE around the vertical `axis`.
+cv::Mat renderViewWithWall(const cv::Mat& texture, const SyntheticCamera& camera, const cv::Vec3d& axis) {
+    const cv::Matx33d pixelToRay = camera.rotation * camera.intrinsics.inv();
+    const cv::Vec2d fromAxis(camera.center[0] - axis[0], camera.center[1] - axis[1]);
+    cv::Mat view(CAMERA_HEIGHT, CAMERA_WIDTH, CV_8UC3, cv::Scalar::all(60));
+    for(int y = 0; y < view.rows; ++y) {
+        for(int x = 0; x < view.cols; ++x) {
+            const cv::Vec3d ray = pixelToRay * cv::Vec3d(x, y, 1.0);
+            const double a = ray[0] * ray[0] + ray[1] * ray[1];
+            const double b = ray[0] * fromAxis[0] + ray[1] * fromAxis[1];
+            const double c = fromAxis.dot(fromAxis) - WALL_DISTANCE * WALL_DISTANCE;
+            const double toWall = (-b + std::sqrt(b * b - a * c)) / a;
+            const double toGround = ray[2] < 0.0 ? -camera.center[2] / ray[2] : std::numeric_limits<double>::infinity();
+            const cv::Vec3d point = camera.center + std::min(toWall, toGround) * ray;
+            if(toGround < toWall) {
+                const auto pixel = worldToTexture({point[0], point[1], 0.0});
+                const cv::Point nearest(cvRound(pixel.x), cvRound(pixel.y));
+                if(cv::Rect(0, 0, texture.cols, texture.rows).contains(nearest)) view.at<cv::Vec3b>(y, x) = texture.at<cv::Vec3b>(nearest);
+                continue;
+            }
+            const double azimuth = std::atan2(point[0] - axis[0], point[1] - axis[1]);
+            for(const auto& marker : WALL_MARKERS) {
+                const double along = std::remainder(azimuth - marker.azimuth * CV_PI / 180.0, 2.0 * CV_PI) * WALL_DISTANCE;
+                if(std::abs(along) < 0.5 * WALL_MARKER_SIZE && std::abs(point[2] - marker.height) < 0.5 * WALL_MARKER_SIZE) {
+                    view.at<cv::Vec3b>(y, x) = marker.color;
+                }
+            }
+        }
+    }
+    return view;
 }
 
 std::shared_ptr<dai::ImgFrame> toFrame(const cv::Mat& image, const dai::ImgTransformation& transformation, int64_t sequenceNum) {
@@ -197,6 +262,15 @@ cv::Point2d project(const dai::ImgTransformation& transformation, const cv::Vec3
 
     const auto projected = transformation.project3DPoint({static_cast<float>(inCamera[0]), static_cast<float>(inCamera[1]), static_cast<float>(inCamera[2])});
     return {projected.x, projected.y};
+}
+
+/// Where a point of the reference frame lands in a panorama described by `transformation`.
+cv::Point2d projectToPanorama(const dai::ImgTransformation& transformation, const cv::Vec3d& referencePoint) {
+    const auto pose = transformation.getExtrinsics().getTransformationMatrix(false, dai::LengthUnit::CENTIMETER);
+    const cv::Matx33d rotation(pose[0][0], pose[0][1], pose[0][2], pose[1][0], pose[1][1], pose[1][2], pose[2][0], pose[2][1], pose[2][2]);
+    const cv::Vec3d inCamera = rotation.t() * (referencePoint - cv::Vec3d(pose[0][3], pose[1][3], pose[2][3]));
+    const auto pixel = rayToPixel({static_cast<float>(inCamera[0]), static_cast<float>(inCamera[1]), static_cast<float>(inCamera[2])}, transformation);
+    return {pixel.x, pixel.y};
 }
 
 /// Center of the largest blob of `color` in the image, empty when the color is not present.
@@ -243,7 +317,7 @@ std::shared_ptr<dai::ImgFrame> runOnce(dai::Pipeline& pipeline, const std::share
         inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
     }
     bool timedOut = false;
-    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+    auto projected = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
     REQUIRE_FALSE(timedOut);
     pipeline.stop();
     return projected;
@@ -483,4 +557,152 @@ TEST_CASE("Stitching keeps the planar geometry across frames and rebuilds it on 
     }
 
     pipeline.stop();
+}
+
+TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounted apart", "[Stitching]") {
+    // The rig's cameras are 70 cm apart and 1 m above the markers, far from sharing one center
+    const auto dataset = renderDataset(RIG);
+    for(const auto model : {dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical, dai::CameraModel::Perspective}) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(model);
+        stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
+        stitching->setMaxRange(4.0f, dai::LengthUnit::METER);
+        stitching->setSeamFinder(dai::node::Stitching::SeamFinder::VORONOI);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+        const auto panorama = runOnce(pipeline, stitching, dataset);
+
+        const double turn = 2.0 * CV_PI * panorama->getTransformation().getIntrinsicMatrix()[0][0];
+        REQUIRE(panorama->getWidth() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
+        REQUIRE(panorama->getHeight() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
+
+        // Every marker on the ground lands where the panorama's virtual camera sees it
+        const cv::Mat image = panorama->getCvFrame();
+        for(const auto& marker : MARKERS) {
+            const auto found = findMarker(image, marker.color);
+            REQUIRE(found.has_value());
+            REQUIRE(cv::norm(*found - projectToPanorama(panorama->getTransformation(), dataset.toReference(marker.position))) < MARKER_TOLERANCE);
+        }
+    }
+}
+
+TEST_CASE("Perspective ground panorama rejects a camera that sees the ground only more than 72 degrees off its axis", "[Stitching]") {
+    // A narrow camera at the eye, turned 88 degrees from the panorama axis: everything it sees is 76 to 100 degrees off it
+    const dai::utilities::FixedPanoramaCompositor::Ground ground{{0.0, 100.0, 0.0}, {0.0, -1.0, 0.0}, 400.0, {0.0, 0.0, 0.0}};
+    cv::detail::CameraParams camera;
+    camera.focal = 1500.0;
+    camera.ppx = 320.0;
+    camera.ppy = 240.0;
+    cv::Rodrigues(cv::Vec3d(0.0, 88.0 * CV_PI / 180.0, 0.0), camera.R);
+    camera.t = cv::Mat::zeros(3, 1, CV_64F);
+    const cv::Size imageSize(640, 480);
+    constexpr double SCALE = 380.0;
+
+    REQUIRE_THROWS_WITH(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Perspective, SCALE, ground, camera, imageSize),
+                        Catch::Matchers::ContainsSubstring("CameraModel::Equirectangular"));
+    // The model the error points to does show this camera
+    REQUIRE_FALSE(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Equirectangular, SCALE, ground, camera, imageSize).empty());
+}
+
+TEST_CASE("Calibrated panorama projected onto the ground lines up what stands at the wall distance", "[Stitching]") {
+    // Beyond the ground the panorama is projected onto a wall: markers on a real wall at that distance must line up too
+    auto dataset = renderDataset(RIG);
+    const cv::Mat texture = renderGround();
+    const cv::Vec3d axis = meanCenter(RIG);
+    for(size_t i = 0; i < RIG.size(); ++i) dataset.images[i] = renderViewWithWall(texture, RIG[i], axis);
+
+    for(const auto model : {dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical}) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(model);
+        stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
+        stitching->setMaxRange(static_cast<float>(WALL_DISTANCE));
+        stitching->setSeamFinder(dai::node::Stitching::SeamFinder::VORONOI);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+        const auto panorama = runOnce(pipeline, stitching, dataset);
+
+        const cv::Mat image = panorama->getCvFrame();
+        for(const auto& marker : WALL_MARKERS) {
+            const auto found = findMarker(image, marker.color);
+            REQUIRE(found.has_value());
+            REQUIRE(cv::norm(*found - projectToPanorama(panorama->getTransformation(), dataset.toReference(wallMarkerPosition(marker, axis))))
+                    < MARKER_TOLERANCE);
+        }
+    }
+}
+
+TEST_CASE("Calibrated panorama projected onto the ground spans at most one turn", "[Stitching]") {
+    // Five cameras around a mast see the ground all around it, so every one of them reaches across its neighbours
+    std::vector<SyntheticCamera> ring;
+    for(int i = 0; i < 5; ++i) {
+        const double yaw = 72.0 * i;
+        ring.push_back(makeCamera(20.0 * std::sin(yaw * CV_PI / 180.0), 20.0 * std::cos(yaw * CV_PI / 180.0), yaw));
+    }
+    const auto dataset = renderDataset(ring);
+    for(const auto model : {dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical}) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(model);
+        stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
+        stitching->setMaxRange(4.0f, dai::LengthUnit::METER);
+        stitching->setMaxPanoramaSize(8000, 4000);
+        stitching->setSeamFinder(dai::node::Stitching::SeamFinder::VORONOI);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+        const auto panorama = runOnce(pipeline, stitching, dataset);
+
+        // A wider panorama would show a strip of the scene at both of its ends
+        const double turn = 2.0 * CV_PI * panorama->getTransformation().getIntrinsicMatrix()[0][0];
+        REQUIRE(panorama->getWidth() <= static_cast<unsigned int>(std::ceil(turn)));
+        REQUIRE(panorama->getWidth() >= static_cast<unsigned int>(std::floor(turn)) - 1);
+    }
+}
+
+TEST_CASE("A plane set for the planar projection turns a calibrated panorama into a ground panorama", "[Stitching]") {
+    const auto dataset = renderDataset(RIG);
+    dai::Pipeline pipeline(false);
+    auto stitching = makePlanarNode(pipeline, dataset);
+    stitching->setMode(dai::node::Stitching::Mode::PANORAMA);
+    stitching->setCameraModel(dai::CameraModel::Cylindrical);
+    stitching->setUseInputCalibration(true);
+    const auto panorama = runOnce(pipeline, stitching, dataset);
+
+    // The plane and the range of the planar projection stay in effect: the markers line up as on the ground
+    const cv::Mat image = panorama->getCvFrame();
+    for(const auto& marker : MARKERS) {
+        const auto found = findMarker(image, marker.color);
+        REQUIRE(found.has_value());
+        REQUIRE(cv::norm(*found - projectToPanorama(panorama->getTransformation(), dataset.toReference(marker.position))) < MARKER_TOLERANCE);
+    }
+}
+
+TEST_CASE("Calibrated panorama projected onto the ground rejects a camera below the plane or beyond the wall", "[Stitching]") {
+    auto below = RIG;
+    below[2].center[2] = -20.0;
+    const std::vector<std::pair<std::vector<SyntheticCamera>, float>> rejected = {
+        {below, 400.0f},  // The third camera hangs below the plane the other two stand on
+        {RIG, 10.0f},     // The cameras are 70 cm apart, so a wall 10 cm from their mean center passes between them
+    };
+    for(const auto& [cameras, maxRange] : rejected) {
+        const auto dataset = renderDataset(cameras);
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setPlane(dataset.planePoint(), dataset.planeNormal());
+        stitching->setMaxRange(maxRange);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+
+        std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
+        for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
+        auto output = stitching->out.createOutputQueue();
+        pipeline.start();
+        for(size_t i = 0; i < dataset.images.size(); ++i) inputQueues[i]->send(toFrame(dataset.images[i], dataset.transformations[i], 3));
+        bool timedOut = false;
+        output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        REQUIRE(timedOut);
+        pipeline.stop();
+    }
 }

@@ -4,19 +4,15 @@
 #include <unordered_map>
 #include <vector>
 
-// project
 #include "depthai/common/CameraExposureOffset.hpp"
-#include "depthai/common/optional.hpp"
-#include "depthai/config/config.hpp"
-#include "depthai/pipeline/datatype/Buffer.hpp"
-
-// shared
 #include "depthai/common/FrameEvent.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Rect.hpp"
+#include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
+#include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
-// optional
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/core/mat.hpp>
     #include <opencv2/opencv.hpp>
@@ -108,7 +104,6 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    // getters
     /**
      * Retrieves image timestamp (at the specified offset of exposure) related to dai::Clock::now()
      */
@@ -424,7 +419,6 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      */
     static Rect remapRectBetweenFrames(const Rect& originRect, const ImgFrame& originFrame, const ImgFrame& destFrame);
 
-// Optional - OpenCV support
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     /**
      * @note This API only available if OpenCV support is enabled
@@ -440,7 +434,13 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      *
      * Retrieves data as cv::Mat with specified width, height and type
      *
-     * @param copy If false only a reference to data is made, otherwise a copy
+     * Without a copy, the result shares ownership of the data, so it stays valid after the ImgFrame is destroyed.
+     * The bytes can still change:
+     * - A message goes to every connected queue without a copy, so a write through the result changes the frame of all receivers.
+     * - setData(const std::vector<std::uint8_t>&) writes into the same memory when the new data fits, so the result then shows the new bytes.
+     * - In a node on an RVC4 device, a frame pool can reuse the memory after the ImgFrame is released.
+     *
+     * @param copy If false only a reference to data is made, otherwise a copy. Python always copies; use getData() there for a view.
      * @returns cv::Mat with corresponding to ImgFrame parameters
      */
     cv::Mat getFrame(bool copy = false);
@@ -748,7 +748,7 @@ class ImgFrame : public Buffer, public ProtoSerializable {
         unsigned int p2Offset;  // Offset to second plane
         unsigned int p3Offset;  // Offset to third plane
 
-        DEPTHAI_SERIALIZE(Specs, type, width, height, stride, bytesPP, p1Offset, p2Offset, p3Offset);
+        DEPTHAI_SERIALIZE_DECL(Specs, type, width, height, stride, bytesPP, p1Offset, p2Offset, p3Offset);
     };
     struct CameraSettings {
         int32_t exposureTimeUs = 0;
@@ -761,7 +761,7 @@ class ImgFrame : public Buffer, public ProtoSerializable {
         float fps = -1.0f;
         std::optional<float> sensorTemperatureC = std::nullopt;
 
-        DEPTHAI_SERIALIZE(
+        DEPTHAI_SERIALIZE_DECL(
             CameraSettings, exposureTimeUs, sensitivityIso, lensPosition, wbColorTemp, lensPositionRaw, fsync, sensorMode, fps, sensorTemperatureC);
     };
 
@@ -774,7 +774,8 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     ImgTransformation transformation;
 
    public:
-    DEPTHAI_SERIALIZE(ImgFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, fb, sourceFb, cam, category, instanceNum, transformation);
+    DEPTHAI_SERIALIZE_DECL(
+        ImgFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, fb, sourceFb, cam, category, instanceNum, transformation);
 };
 
 }  // namespace dai

@@ -5,13 +5,10 @@
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/node/Camera.hpp>
 #include <depthai/pipeline/node/ImageFilters.hpp>
-
-// standard
+#include <depthai/properties/ToFProperties.hpp>
 #include <fstream>
 
-// shared
-#include <depthai/properties/ToFProperties.hpp>
-
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/ToFConfig.hpp"
 
 namespace dai {

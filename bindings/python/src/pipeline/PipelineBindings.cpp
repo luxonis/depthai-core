@@ -2,15 +2,19 @@
 
 #include <pybind11/attr.h>
 #include <pybind11/gil.h>
+#ifdef __GLIBCXX__
+    #include <cxxabi.h>
+#endif
+#include <pybind11/stl/filesystem.h>
+
+#include <algorithm>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 #include "DeviceBindings.hpp"
-#include "node/NodeBindings.hpp"
-
-// depthai
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
-
-// depthai - nodes
 #include "depthai/pipeline/node/AprilTag.hpp"
 #include "depthai/pipeline/node/BenchmarkIn.hpp"
 #include "depthai/pipeline/node/BenchmarkOut.hpp"
@@ -40,12 +44,10 @@
 #include "depthai/pipeline/node/Warp.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
-
-// depthai/
-#include <memory>
-
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
+#include "node/NodeBindings.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
     auto nodeCreateMap = NodeBindings::getNodeCreateMap();
@@ -59,7 +61,56 @@ std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const
     return nullptr;
 }
 
-// Fully qualified Python name of a type object, e.g. "depthai.node.Camera", "depthai.DeviceInfo" or "str"
+static std::mutex startedPipelinesMtx;
+static std::vector<std::weak_ptr<dai::PipelineImpl>> startedPipelines;
+
+static void trackStartedPipeline(dai::Pipeline& pipeline) {
+    std::shared_ptr<dai::PipelineImpl> impl = pipeline.impl()->shared_from_this();
+    std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+    const auto isStaleOrSame = [&](const std::weak_ptr<dai::PipelineImpl>& tracked) {
+        return tracked.expired() || (!tracked.owner_before(impl) && !impl.owner_before(tracked));
+    };
+    startedPipelines.erase(std::remove_if(startedPipelines.begin(), startedPipelines.end(), isStaleOrSame), startedPipelines.end());
+    startedPipelines.push_back(impl);
+}
+
+static void stopStartedPipelines() {
+    std::vector<std::weak_ptr<dai::PipelineImpl>> pipelines;
+    {
+        std::lock_guard<std::mutex> lock(startedPipelinesMtx);
+        pipelines.swap(startedPipelines);
+    }
+    py::gil_scoped_release release;
+    for(const auto& tracked : pipelines) {
+        if(auto impl = tracked.lock()) {
+            dai::Pipeline pipeline(std::move(impl));
+            pipeline.stop();
+            pipeline.wait();
+        }
+    }
+}
+
+template <typename F>
+static void callWithoutGil(F&& f) {  // Not py::gil_scoped_release: its destructor is noexcept
+    PyThreadState* state = PyEval_SaveThread();
+    try {
+        f();
+#ifdef __GLIBCXX__
+    } catch(abi::__forced_unwind&) {  // A Python task in f() hit pthread_exit during finalization: taking the GIL again would exit twice
+        throw;
+#endif
+    } catch(...) {
+        PyEval_RestoreThread(state);
+        throw;
+    }
+    PyEval_RestoreThread(state);  // During finalization, CPython < 3.14 pthread_exits here; pybind11 rethrows the forced unwind
+}
+
+static void checkPythonSignals() {  // Long host work (a replay upload) calls it between steps, so Ctrl+C stops start()
+    py::gil_scoped_acquire acquire;
+    if(PyErr_CheckSignals() != 0) throw py::error_already_set();
+}
+
 static std::string pyQualifiedTypeName(py::handle type) {
     const auto attrAsString = [&](const char* name, const char* fallback) {
         return static_cast<std::string>(py::str(py::getattr(type, name, py::str(fallback))));
@@ -70,10 +121,6 @@ static std::string pyQualifiedTypeName(py::handle type) {
     return module + "." + qualname;
 }
 
-// Parses the arguments pipeline.create(NodeClass, ...) accepts for bound (C++) node classes: a single optional explicit device, either as
-// the positional argument after the node class or as the 'device' keyword argument. Only a depthai.Device instance (as returned by
-// pipeline.addDevice(...)) or None (no explicit device) is accepted. Anything else - a wrong type, extra positional arguments or unknown
-// keyword arguments - raises TypeError, so a mistake can never silently fall back to creating the node on the default device.
 static std::shared_ptr<dai::Device> parseBoundNodeCreateArgs(py::handle class_, const py::args& args, const py::kwargs& kwargs) {
     const std::string context = "pipeline.create(" + pyQualifiedTypeName(class_) + ", ...)";
     const std::string expected = "a depthai.Device (as returned by pipeline.addDevice(...), or a depthai.Device instance) or None";
@@ -116,13 +163,15 @@ static std::shared_ptr<dai::Device> parseBoundNodeCreateArgs(py::handle class_, 
 void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // Type definitions
     py::class_<GlobalProperties> globalProperties(m, "GlobalProperties", DOC(dai, GlobalProperties));
     py::class_<DeviceProperties> deviceProperties(m, "DeviceProperties", DOC(dai, DeviceProperties));
     py::class_<RecordConfig> recordConfig(m, "RecordConfig", DOC(dai, RecordConfig));
+    py::enum_<RecordFormat> recordFormat(m, "RecordFormat", DOC(dai, RecordFormat));
+    py::enum_<HolisticReplayOnEnd> holisticReplayOnEnd(m, "HolisticReplayOnEnd", DOC(dai, HolisticReplayOnEnd));
     py::enum_<RecordConfig::RecordReplayState> recordState(recordConfig, "RecordReplayState", DOC(dai, RecordConfig, RecordReplayState));
     py::enum_<RecordConfig::CompressionLevel> recordCompression(recordConfig, "CompressionLevel", DOC(dai, RecordConfig, CompressionLevel));
     py::class_<RecordConfig::VideoEncoding> recordVideoConfig(recordConfig, "VideoEncoding", DOC(dai, RecordConfig, VideoEncoding));
+    py::class_<RecordConfig::StreamConfig> recordStreamConfig(recordConfig, "StreamConfig", DOC(dai, RecordConfig, StreamConfig));
     py::class_<PipelineStateApi> pipelineStateApi(m, "PipelineStateApi", DOC(dai, PipelineStateApi));
     py::enum_<DeviceState>(m, "DeviceState", DOC(dai, DeviceState))
         .value("RUNNING", DeviceState::RUNNING)
@@ -131,27 +180,19 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("FAILED", DeviceState::FAILED);
     py::class_<NodesStateApi> nodesStateApi(m, "NodesStateApi", DOC(dai, NodesStateApi));
     py::class_<NodeStateApi> nodeStateApi(m, "NodeStateApi", DOC(dai, NodeStateApi));
-    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2));
+    py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2), py::release_gil_before_calling_cpp_dtor());
+    py::module_::import("atexit").attr("register")(py::cpp_function(&stopStartedPipelines));
     py::enum_<Pipeline::AutoCalibrationMode> pipelineAutoCalibrationMode(pipeline, "AutoCalibrationMode");
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
     pipelineAutoCalibrationMode.value("OFF", Pipeline::AutoCalibrationMode::OFF)
         .value("ON_START", Pipeline::AutoCalibrationMode::ON_START)
         .value("CONTINUOUS", Pipeline::AutoCalibrationMode::CONTINUOUS);
 
-    // Bind global properties
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
         .def_readwrite("pipelineVersion", &GlobalProperties::pipelineVersion)
@@ -188,12 +229,25 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("SLOW", RecordConfig::CompressionLevel::SLOW)
         .value("SLOWEST", RecordConfig::CompressionLevel::SLOWEST);
 
+    recordFormat.value("VIDEO", RecordFormat::VIDEO, DOC(dai, RecordFormat, VIDEO))
+        .value("RAW_FRAMES", RecordFormat::RAW_FRAMES, DOC(dai, RecordFormat, RAW_FRAMES));
+    holisticReplayOnEnd.value("LOOP", HolisticReplayOnEnd::LOOP, DOC(dai, HolisticReplayOnEnd, LOOP))
+        .value("STOP", HolisticReplayOnEnd::STOP, DOC(dai, HolisticReplayOnEnd, STOP))
+        .value("NOTHING", HolisticReplayOnEnd::NOTHING, DOC(dai, HolisticReplayOnEnd, NOTHING));
+    m.def("holisticReplayOnEndName", &holisticReplayOnEndName, py::arg("onEnd"), DOC(dai, holisticReplayOnEndName));
+    m.def("holisticReplayOnEndFromString", &holisticReplayOnEndFromString, py::arg("text"), DOC(dai, holisticReplayOnEndFromString));
+    recordStreamConfig.def(py::init<>()).def_readwrite("fps", &RecordConfig::StreamConfig::fps, DOC(dai, RecordConfig, StreamConfig, fps));
+
     recordConfig.def(py::init<>())
         .def_readwrite("state", &RecordConfig::state, DOC(dai, RecordConfig, state))
         .def_readwrite("outputDir", &RecordConfig::outputDir, DOC(dai, RecordConfig, outputDir))
         .def_readwrite("videoEncoding", &RecordConfig::videoEncoding, DOC(dai, RecordConfig, videoEncoding))
         .def_readwrite("compressionLevel", &RecordConfig::compressionLevel, DOC(dai, RecordConfig, compressionLevel))
-        .def_readwrite("syncCameraOutputs", &RecordConfig::syncCameraOutputs, DOC(dai, RecordConfig, syncCameraOutputs));
+        .def_readwrite("syncCameraOutputs", &RecordConfig::syncCameraOutputs, DOC(dai, RecordConfig, syncCameraOutputs))
+        .def_readwrite("format", &RecordConfig::format, DOC(dai, RecordConfig, format))
+        .def_readwrite("keepOnDevice", &RecordConfig::keepOnDevice, DOC(dai, RecordConfig, keepOnDevice))
+        .def_readwrite("streams", &RecordConfig::streams, DOC(dai, RecordConfig, streams))
+        .def_readwrite("replayOnEnd", &RecordConfig::replayOnEnd, DOC(dai, RecordConfig, replayOnEnd));
 
     pipelineStateApi.def("nodes", static_cast<NodesStateApi (PipelineStateApi::*)()>(&PipelineStateApi::nodes), DOC(dai, PipelineStateApi, nodes))
         .def("stateAsync",
@@ -264,12 +318,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              DOC(dai, NodeStateApi, otherTimings),
              py::call_guard<py::gil_scoped_release>());
 
-    // bind pipeline
     pipeline
         .def(py::init([](bool createImplicitDevice) {
-                 // If createImplicitDevice is true, use deviceSearchHelper to find a device
-                 // as it periodically checks for python interrupts
-                 if(createImplicitDevice) {
+                 if(createImplicitDevice) {  // deviceSearchHelper: it checks for Python interrupts while it searches
                      dai::DeviceInfo deviceInfo = deviceSearchHelper<dai::Device>();
                      auto device = std::make_shared<dai::Device>(deviceInfo);
                      return new Pipeline(device);
@@ -290,20 +341,13 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("isPipelineDebuggingEnabled", &dai::Pipeline::isPipelineDebuggingEnabled, DOC(dai, Pipeline, isPipelineDebuggingEnabled))
         .def("getPipelineStateOut", &dai::Pipeline::getPipelineStateOut, DOC(dai, Pipeline, getPipelineStateOut))
         .def("getPipelineStateRequest", &dai::Pipeline::getPipelineStateRequest, DOC(dai, Pipeline, getPipelineStateRequest))
-        // Python only methods
-        .def("__enter__",
-             [](Pipeline& p) -> Pipeline& {
-                 setImplicitPipeline(&p);
-                 return p;
-             })
+        .def("__enter__", [](Pipeline& p) -> Pipeline& { return p; })
         .def("__exit__",
              [](Pipeline& d, py::object type, py::object value, py::object traceback) {
                  py::gil_scoped_release release;
-                 delImplicitPipeline();
                  d.stop();
                  d.wait();
              })
-        //.def(py::init<const Pipeline&>())
         .def("getGlobalProperties", &Pipeline::getGlobalProperties, DOC(dai, Pipeline, getGlobalProperties))
         .def(
             "setMultiDeviceCalibration",
@@ -330,19 +374,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              &Pipeline::getDefaultDeviceProperties,
              py::call_guard<py::gil_scoped_release>(),
              DOC(dai, Pipeline, getDefaultDeviceProperties))
-        //.def("create", &Pipeline::create<node::XLinkIn>)
         .def("remove", &Pipeline::remove, py::arg("node"), DOC(dai, Pipeline, remove))
         .def("getAllNodes", static_cast<std::vector<std::shared_ptr<Node>> (Pipeline::*)() const>(&Pipeline::getAllNodes), DOC(dai, Pipeline, getAllNodes))
-        // .def("getAllNodes", static_cast<std::vector<std::shared_ptr< Node>> (Pipeline::*)()>(&Pipeline::getAllNodes),
-        // py::return_value_policy::reference_internal, DOC(dai, Pipeline, getAllNodes))
         .def("getNode", static_cast<std::shared_ptr<Node> (Pipeline::*)(Node::Id)>(&Pipeline::getNode), DOC(dai, Pipeline, getNode))
-        // .def("getNode", static_cast<std::shared_ptr<Node> (Pipeline::*)(Node::Id) const>(&Pipeline::getNode), DOC(dai, Pipeline, getNode))
-        // .def("getNode", static_cast<std::shared_ptr<Node> (Pipeline::*)(Node::Id)>(&Pipeline::getNode), py::return_value_policy::reference_internal, DOC(dai,
-        // Pipeline, getNode)) .def("getConnections", &Pipeline::getConnections, DOC(dai, Pipeline, getConnections), DOC(dai, Pipeline, getConnections))
-        // .def("getConnectionMap", &Pipeline::getConnectionMap, DOC(dai, Pipeline, getConnectionMap), py::return_value_policy::reference_internal, DOC(dai,
-        // Pipeline, getConnectionMap)) .def("getNodeMap", &Pipeline::getNodeMap, DOC(dai, Pipeline, getNodeMap), py::return_value_policy::reference_internal,
-        // DOC(dai, Pipeline, getNodeMap)) .def("link", &Pipeline::link, DOC(dai, Pipeline, link), DOC(dai, Pipeline, link)) .def("unlink", &Pipeline::unlink,
-        // DOC(dai, Pipeline, unlink), DOC(dai, Pipeline, unlink))
         .def("getAssetManager",
              static_cast<const AssetManager& (Pipeline::*)() const>(&Pipeline::getAssetManager),
              py::return_value_policy::reference_internal,
@@ -462,6 +496,20 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              DOC(dai, Pipeline, getBoardConfig, 2))
         .def("setAutoCalibrationMode", &Pipeline::setAutoCalibrationMode, py::arg("mode"))
         .def("getAutoCalibrationMode", &Pipeline::getAutoCalibrationMode)
+        .def("setAutoCalibrationWorldConstraints",
+             &Pipeline::setAutoCalibrationWorldConstraints,
+             py::arg("constraints"),
+             DOC(dai, Pipeline, setAutoCalibrationWorldConstraints))
+        .def("setAutoCalibrationWorldConstraintsFromJson",
+             &Pipeline::setAutoCalibrationWorldConstraintsFromJson,
+             py::arg("json"),
+             DOC(dai, Pipeline, setAutoCalibrationWorldConstraintsFromJson))
+        .def("setAutoCalibrationWorldConstraintsFromFile",
+             &Pipeline::setAutoCalibrationWorldConstraintsFromFile,
+             py::arg("path"),
+             DOC(dai, Pipeline, setAutoCalibrationWorldConstraintsFromFile))
+        .def("clearAutoCalibrationWorldConstraints", &Pipeline::clearAutoCalibrationWorldConstraints, DOC(dai, Pipeline, clearAutoCalibrationWorldConstraints))
+        .def("getAutoCalibrationWorldConstraints", &Pipeline::getAutoCalibrationWorldConstraints, DOC(dai, Pipeline, getAutoCalibrationWorldConstraints))
         .def("getDefaultDevice", static_cast<std::shared_ptr<Device> (Pipeline::*)()>(&Pipeline::getDefaultDevice), DOC(dai, Pipeline, getDefaultDevice))
         .def("addDevice", py::overload_cast<std::shared_ptr<Device>>(&Pipeline::addDevice), py::arg("device"), DOC(dai, Pipeline, addDevice))
         .def("addDevice",
@@ -479,7 +527,6 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("setDeviceStateCallback", &Pipeline::setDeviceStateCallback, py::arg("callback"), DOC(dai, Pipeline, setDeviceStateCallback))
         .def("setStopOnDeviceLoss", &Pipeline::setStopOnDeviceLoss, py::arg("stop"), DOC(dai, Pipeline, setStopOnDeviceLoss))
         .def("getStopOnDeviceLoss", &Pipeline::getStopOnDeviceLoss, DOC(dai, Pipeline, getStopOnDeviceLoss))
-        // 'Template' create function
         .def(
             "add",
             [](Pipeline& p, std::shared_ptr<Node> hostNode) {
@@ -487,48 +534,37 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 return hostNode;
             },
             py::keep_alive<1, 2>())
-        // 'Template' create function
         .def(
             "create",
             [](dai::Pipeline& p, py::object class_, const py::args& args, const py::kwargs& kwargs) {
-                // Check if class_ is a subclass of HostNode
                 py::object issubclass = py::module::import("builtins").attr("issubclass");
                 py::object nodeClass = py::module::import("depthai").attr("node").attr("ThreadedHostNode");
                 auto isSubclass = issubclass(class_, nodeClass).cast<bool>();
 
-                // Check if the class is directly from stable or beta bindings. If so, the node comes from bindings,
-                // so we create in the same manner as device nodes.
                 const auto nodeModule = class_.attr("__module__").cast<std::string>();
                 auto isFromBindings = nodeModule == "depthai.node" || nodeModule == "depthai.beta.node";
-                // Create a copy from kwargs and add autoAddToPipeline to false
 
-                // Check if the node is a ColorCamera or a MonoCamera node and issue a deprecation warning
                 py::object colorCameraClass = py::module::import("depthai").attr("node").attr("ColorCamera");
                 py::object monoCameraClass = py::module::import("depthai").attr("node").attr("MonoCamera");
                 if(class_.is(colorCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "ColorCamera node is deprecated. Use Camera node instead.", 1);
                 }
 
                 if(class_.is(monoCameraClass)) {
-                    PyErr_WarnEx(PyExc_DeprecationWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
+                    PyErr_WarnEx(PyExc_FutureWarning, "MonoCamera node is deprecated. Use Camera node instead.", 1);
                 }
                 if(isSubclass && !isFromBindings) {
                     setImplicitPipeline(&p);
-                    setCreatingNodeFromPipelineCreate();
                     std::shared_ptr<Node> hostNode;
                     try {
                         auto nodeObject = class_(*args, **kwargs);
                         nodeObject.attr("_setPythonNodeName")(class_.attr("__name__").cast<std::string>());
                         hostNode = py::cast<std::shared_ptr<node::ThreadedHostNode>>(nodeObject);
                     } catch(...) {
-                        delCreatingNodeFromPipelineCreate();
                         delImplicitPipeline();
                         throw;
                     }
-                    delCreatingNodeFromPipelineCreate();
                     delImplicitPipeline();
-                    // Node already adds itself to the pipeline in the constructor
-                    // To be sure - check if it is already added
                     auto allNodes = p.getAllNodes();
                     auto found = false;
                     for(auto& n : allNodes) {
@@ -542,10 +578,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                     }
                     return hostNode;
                 }
-                // Bound (C++) node classes: the only argument accepted after the class is an optional explicit device (positional or
-                // 'device='), validated strictly so that a DeviceInfo, a string or any other mistake raises instead of being dropped
-                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);
-                // Otherwise create the node with `pipeline.create()` method
+                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);  // Strict: a wrong argument raises, never a silent default device
                 auto node = createNode(p, class_, explicitDevice);
                 if(node == nullptr) {
                     throw std::invalid_argument(std::string(py::str(class_)) + " is not a subclass of depthai.node");
@@ -553,36 +586,43 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                 return node;
             },
             py::keep_alive<1, 0>())
-        .def("start", &Pipeline::start)
-        .def("wait",
+        .def("start",
              [](Pipeline& p) {
-                 py::gil_scoped_release release;
-                 p.wait();
+                 trackStartedPipeline(p);
+                 dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 callWithoutGil([&p] { p.start(); });
              })
+        .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
         .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
+                 trackStartedPipeline(p);
                  {
+                     dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
                      py::gil_scoped_release release;
                      p.start();
                  }
-                 constexpr double timeoutSeconds = 0.1;
+                 static constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
-                     {
-                         // Process tasks
-                         py::gil_scoped_release release;
-                         p.processTasks(false, timeoutSeconds);
-                     }
+                     callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
-                 p.stop();
+                 callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
              })
-        .def("build", &Pipeline::build)
+        .def("build",
+             [](Pipeline& p) {
+                 dai::node::ScopedInterruptCheck interrupt(checkPythonSignals);
+                 p.build();
+             })
         .def("isBuilt", &Pipeline::isBuilt)
         .def("isRunning", &Pipeline::isRunning)
         .def("processTasks", &Pipeline::processTasks, py::arg("waitForTasks") = false, py::arg("timeoutSeconds") = -1.0)
         .def("enableHolisticRecord", &Pipeline::enableHolisticRecord, py::arg("recordConfig"), DOC(dai, Pipeline, enableHolisticRecord))
-        .def("enableHolisticReplay", &Pipeline::enableHolisticReplay, py::arg("recordingPath"), DOC(dai, Pipeline, enableHolisticReplay))
+        .def("enableHolisticReplay",
+             py::overload_cast<const std::string&, std::optional<HolisticReplayOnEnd>>(&Pipeline::enableHolisticReplay),
+             py::arg("recordingPath"),
+             py::arg("onEnd") = std::nullopt,
+             DOC(dai, Pipeline, enableHolisticReplay))
         .def("enablePipelineDebugging", &Pipeline::enablePipelineDebugging, py::arg("enable") = true, DOC(dai, Pipeline, enablePipelineDebugging))
         .def("getPipelineState", &Pipeline::getPipelineState, DOC(dai, Pipeline, getPipelineState));
     ;

@@ -187,6 +187,24 @@ TEST_CASE("MessageQueue - Close", "[MessageQueue]") {
     queue.close();
     REQUIRE(queue.isClosed());
     REQUIRE_THROWS_AS(queue.get(), MessageQueue::QueueException);
+
+    SECTION("Getters throw also when messages are still queued") {
+        MessageQueue held(10);
+        held.send(std::make_shared<ADatatype>());
+        held.send(std::make_shared<ADatatype>());
+        held.close();
+        REQUIRE(held.getSize() == 2);
+        bool timedOut = false;
+        REQUIRE_THROWS_AS(held.get(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.get(std::chrono::milliseconds(10), timedOut), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.tryGet(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.front(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.has(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.tryGetAll(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.getAll(), MessageQueue::QueueException);
+        REQUIRE_THROWS_AS(held.getAll(std::chrono::milliseconds(10), timedOut), MessageQueue::QueueException);
+        REQUIRE(held.getSize() == 2);
+    }
 }
 
 TEST_CASE("MessageQueue - Name and properties", "[MessageQueue]") {

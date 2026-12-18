@@ -1,8 +1,6 @@
 #pragma once
 
 #include <depthai/pipeline/DeviceNode.hpp>
-
-// shared
 #include <depthai/properties/SPIOutProperties.hpp>
 
 namespace dai {
@@ -15,6 +13,7 @@ class SPIOut : public DeviceNodeCRTP<DeviceNode, SPIOut, SPIOutProperties> {
    public:
     constexpr static const char* NAME = "SPIOut";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    ~SPIOut() override;
 
     /**
      * Input for any type of messages to be transferred over SPI stream

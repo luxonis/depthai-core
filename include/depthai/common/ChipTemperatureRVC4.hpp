@@ -13,33 +13,33 @@ struct ChipTemperatureRVC4 {
     /**
      *  CPU Subsystem
      */
-    float cpuss;
+    float cpuss = 0.f;
     /**
      *  GPU Subsystem
      */
-    float gpuss;
+    float gpuss = 0.f;
     /**
      *  Modem Subsystem
      */
-    float mdmss;
+    float mdmss = 0.f;
     /**
      *  Video
      */
-    float video;
+    float video = 0.f;
     /**
      *  DDR Memory
      */
-    float ddr;
+    float ddr = 0.f;
     /**
      *  Camera
      */
-    float camera;
+    float camera = 0.f;
     /**
      *  Average of measurements
      */
-    float average;
+    float average = 0.f;
 };
 
-DEPTHAI_SERIALIZE_EXT(ChipTemperatureRVC4, cpuss, gpuss, mdmss, video, ddr, camera, average);
+DEPTHAI_SERIALIZE_EXT_DECL(ChipTemperatureRVC4, cpuss, gpuss, mdmss, video, ddr, camera, average);
 
 }  // namespace dai

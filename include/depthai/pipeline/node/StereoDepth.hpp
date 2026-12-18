@@ -3,7 +3,6 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <memory>
 
-// shared
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
 
@@ -65,7 +64,6 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     Properties& getProperties();
 
    private:
-    // Platform specific profile presets
     void setRvc2ProfilePreset(PresetMode mode);
     void setRvc4ProfilePreset(PresetMode mode);
 
@@ -241,7 +239,16 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setDepthAlign(Properties::DepthAlign align);
 
     /**
-     * @param camera Set the camera from whose perspective the disparity/depth will be aligned
+     * Align disparity/depth to the perspective of the given camera socket.
+     *
+     * Sets StereoDepthProperties::depthAlignCamera. When not AUTO, it takes precedence over the
+     * StereoDepthConfig DepthAlign mode (set with the other setDepthAlign overload or initialConfig).
+     * Whether the output matches the raw or the rectified view of that camera is decided by the
+     * device firmware and is not set here. To choose explicitly between the rectified and the raw
+     * view of the left or right input, use setDepthAlign(Properties::DepthAlign) with RECTIFIED_LEFT /
+     * RECTIFIED_RIGHT or LEFT / RIGHT instead. The RVC4 firmware does not read this setting.
+     *
+     * @param camera Camera from whose perspective the disparity/depth will be aligned
      */
     void setDepthAlign(CameraBoardSocket camera);
 
@@ -258,15 +265,18 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setLeftRightCheck(bool enable);
 
     /**
-     * Computes disparity with sub-pixel interpolation (3 fractional bits by default).
+     * Computes disparity with sub-pixel interpolation (by default 3 fractional bits on RVC2, 4 on RVC4).
+     * On RVC2, set the number of fractional bits with setSubpixelFractionalBits.
      *
-     * Suitable for long range. Currently incompatible with extended disparity
+     * Suitable for long range.
+     * On RVC4, subpixel is always enabled with 4 fractional bits.
      */
     void setSubpixel(bool enable);
 
     /**
      * Number of fractional bits for subpixel mode.
-     * Default value: 3.
+     * Default value: 5. On RVC2, the DEFAULT and ROBOTICS presets set 3
+     * (StereoDepth::build() uses the DEFAULT preset by default).
      * Valid values: 3,4,5.
      * Defines the number of fractional disparities: 2^x.
      * Median filter postprocessing is supported only for 3 fractional bits.
@@ -274,9 +284,10 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setSubpixelFractionalBits(int subpixelFractionalBits);
 
     /**
-     * Disparity range increased from 0-95 to 0-190, combined from full resolution and downscaled images.
+     * Doubles the disparity range, combined from full resolution and downscaled images.
+     * The range increases from 0-95 to 0-190 pixels on RVC2 (default disparity search) and from 0-63 to 0-126 pixels on RVC4.
      *
-     * Suitable for short range objects. Currently incompatible with sub-pixel disparity
+     * Suitable for short range objects.
      */
     void setExtendedDisparity(bool enable);
 

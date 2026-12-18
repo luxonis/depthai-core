@@ -21,17 +21,14 @@ constexpr size_t MAX_AUTO_WIDTH = 4000;
 
 constexpr size_t MAX_AUTO_HEIGHT = 3000;
 
-// helper type for the visitor #4
 template <class... Ts>
 struct overloaded : Ts... {
     using Ts::operator()...;
 };
-// explicit deduction guide (not needed as of C++20)
 template <class... Ts>
 overloaded(Ts...) -> overloaded<Ts...>;
 
 static inline int clampi(int val, int minv, int maxv) {
-    // return val < minv ? minv : (val > maxv ? maxv : val);
     return std::clamp(val, minv, maxv);
 }
 inline bool floatEq(float a, float b) {
@@ -101,7 +98,6 @@ void transformOpenCV(const uint8_t* src,
     int ssF = srcImgSpecs.width / srcWidth;
     assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
     if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
-        // Affine transform
         float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
         cv::Rect roi(sourceMinX / ssF, sourceMinY / ssF, (sourceMaxX - sourceMinX) / ssF, (sourceMaxY - sourceMinY) / ssF);
         if(sourceMinX != 0 || sourceMinY != 0) {
@@ -109,7 +105,6 @@ void transformOpenCV(const uint8_t* src,
             affine[5] = affine[3] * ((float)sourceMinX / ssF) + affine[4] * ((float)sourceMinY / ssF) + affine[5];
         }
         if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f) && floatEq(affine[5], 0.f)) {
-            // Crop only
             cvSrc(roi).copyTo(cvDst);
         } else {
             cv::Mat cvAffine(2, 3, CV_32F, affine);
@@ -122,7 +117,6 @@ void transformOpenCV(const uint8_t* src,
                            bg);  // TODO(asahtik): Add support for different border types
         }
     } else {
-        // Perspective transform
         float projection[9] = {
             matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
         cv::Rect roi(sourceMinX / ssF, sourceMinY / ssF, (sourceMaxX - sourceMinX) / ssF, (sourceMaxY - sourceMinY) / ssF);
@@ -187,7 +181,6 @@ bool transformFastCV(const uint8_t* src,
     int ssF = srcImgSpecs.width / srcWidth;
     assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
     if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
-        // Affine transform
         float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
         if(isSingleChannelu8(src)) {
             fcvTransformAffineClippedu8_v3(src,
@@ -207,7 +200,6 @@ bool transformFastCV(const uint8_t* src,
             fcv3ChannelTransformAffineClippedBCu8(src, srcWidth, srcHeight, srcStride, affine, dst, dstWidth, dstHeight, dstStride, fastCvBorder);
         }
     } else {
-        // Perspective transform
         float projection[9] = {
             matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
         fcvStatus status = fcvStatus::FASTCV_SUCCESS;
@@ -424,7 +416,6 @@ bool dai::impl::isTypeSupported(dai::ImgFrame::Type type) {
 bool dai::impl::getFrameTypeInfo(dai::ImgFrame::Type outFrameType, int& outNumPlanes, float& outBpp) {
     using ImgFrame = dai::ImgFrame;
 
-    // Set output Bpp and planes by PixelFormat and interleaved options
     outNumPlanes = 3;
 
     switch(outFrameType) {
@@ -578,7 +569,6 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
     auto [srcInnerMinx, srcInnerMaxx, srcInnerMiny, srcInnerMaxy] = dai::impl::getOuterRect(std::vector(srcInnerCorners.begin(), srcInnerCorners.end()));
     auto [srcOuterMinx, srcOuterMaxx, srcOuterMiny, srcOuterMaxy] = dai::impl::getOuterRect(std::vector(srcOuterCorners.begin(), srcOuterCorners.end()));
 
-    // If outer bb is outside of the image, but inner is inside, use inner bb, otherwise use outer bb
     float rminx = srcOuterMinx < 0 && srcInnerMinx >= 0 ? innerMinx : outerMinx;
     float rmaxx = srcOuterMaxx >= srcWidth && srcInnerMaxx < srcWidth ? innerMaxx : outerMaxx;
     float rminy = srcOuterMiny < 0 && srcInnerMiny >= 0 ? innerMiny : outerMiny;
@@ -1013,10 +1003,6 @@ void dai::impl::UndistortOpenCvImpl::undistort(const UndistortInput& srcI, const
 
 namespace dai::impl {
 
-//--------------------------------------------------
-//------------------ Color Conversion --------------
-//--------------------------------------------------
-
 static inline void YUVfromRGB(float& Y, float& U, float& V, const float R, const float G, const float B) {
     Y = 0.257f * R + 0.504f * G + 0.098f * B + 16;
     U = -0.148f * R - 0.291f * G + 0.439f * B + 128;
@@ -1031,8 +1017,48 @@ static inline void RGBfromYUV(float& R, float& G, float& B, float Y, float U, fl
     B = 1.164f * Y + 2.017f * U;
 }
 
+static bool colorConvertMono8ToColor(const ColorChangeArgs& args, bool planar) {  // Full-range mono, not limited YUV; no OpenCV/FastCV so it also runs on RVC4
+    const auto& srcSpecs = args.srcSpecs;
+    const auto& dstSpecs = args.dstSpecs;
+    const auto srcView = args.inputFrame->getOffsetData();
+    const size_t stride = srcSpecs.p1Stride;
+    if(srcSpecs.width == 0 || srcSpecs.height == 0 || stride < srcSpecs.width || srcSpecs.p1Offset > srcView.size()) {
+        throw std::runtime_error("ImageManip mono-to-color conversion received invalid source image specs");
+    }
+    const size_t available = srcView.size() - srcSpecs.p1Offset;
+    if(srcSpecs.width > available || srcSpecs.height - 1 > (available - srcSpecs.width) / stride) {  // Last-row check, written to avoid integer overflow
+        throw std::runtime_error("ImageManip mono-to-color conversion source view is too small for the image specs");
+    }
+    const auto* src = srcView.data() + srcSpecs.p1Offset;
+    auto* dst = args.outputFrame->getOffsetData().data();
+    if(planar) {
+        const std::array<uint32_t, 3> offsets{dstSpecs.p1Offset, dstSpecs.p2Offset, dstSpecs.p3Offset};
+        const std::array<uint32_t, 3> strides{dstSpecs.p1Stride, dstSpecs.p2Stride, dstSpecs.p3Stride};
+        for(size_t channel = 0; channel < offsets.size(); ++channel) {
+            auto* plane = dst + offsets[channel];
+            if(srcSpecs.p1Stride == srcSpecs.width && strides[channel] == srcSpecs.width) {
+                std::copy_n(src, static_cast<size_t>(srcSpecs.width) * srcSpecs.height, plane);
+            } else {
+                for(uint32_t y = 0; y < srcSpecs.height; ++y) {
+                    std::copy_n(src + static_cast<size_t>(y) * stride, srcSpecs.width, plane + static_cast<size_t>(y) * strides[channel]);
+                }
+            }
+        }
+    } else {
+        for(uint32_t y = 0; y < srcSpecs.height; ++y) {
+            const auto* row = src + static_cast<size_t>(y) * stride;
+            auto* out = dst + dstSpecs.p1Offset + static_cast<size_t>(y) * dstSpecs.p1Stride;
+            for(uint32_t x = 0; x < srcSpecs.width; ++x) {
+                *out++ = row[x];
+                *out++ = row[x];
+                *out++ = row[x];
+            }
+        }
+    }
+    return true;
+}
+
 bool colorConvertToRGB888p(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::RGB888p;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -1046,6 +1072,9 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
 
     bool done = false;
     switch(from) {
+        case ImgFrame::Type::RAW8:
+        case ImgFrame::Type::GRAY8:
+            return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
             std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
             done = true;
@@ -1329,7 +1358,6 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::RAW14:
         case ImgFrame::Type::RAW12:
         case ImgFrame::Type::RAW10:
-        case ImgFrame::Type::RAW8:
         case ImgFrame::Type::PACK10:
         case ImgFrame::Type::PACK12:
         case ImgFrame::Type::YUV444i:
@@ -1340,7 +1368,6 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::BGRF16F16F16p:
         case ImgFrame::Type::RGBF16F16F16i:
         case ImgFrame::Type::BGRF16F16F16i:
-        case ImgFrame::Type::GRAY8:
         case ImgFrame::Type::GRAYF16:
         case ImgFrame::Type::RAW32:
         case ImgFrame::Type::NONE:
@@ -1351,7 +1378,6 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToBGR888p(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::BGR888p;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -1365,6 +1391,9 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
 
     bool done = false;
     switch(from) {
+        case ImgFrame::Type::RAW8:
+        case ImgFrame::Type::GRAY8:
+            return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
             std::copy(src + srcSpecs.p1Offset, src + srcSpecs.p2Offset, outputFrame->getOffsetData().data() + dstSpecs.p3Offset);
             std::copy(src + srcSpecs.p2Offset, src + srcSpecs.p3Offset, outputFrame->getOffsetData().data() + dstSpecs.p2Offset);
@@ -1648,7 +1677,6 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::RAW14:
         case ImgFrame::Type::RAW12:
         case ImgFrame::Type::RAW10:
-        case ImgFrame::Type::RAW8:
         case ImgFrame::Type::PACK10:
         case ImgFrame::Type::PACK12:
         case ImgFrame::Type::YUV444i:
@@ -1659,7 +1687,6 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::BGRF16F16F16p:
         case ImgFrame::Type::RGBF16F16F16i:
         case ImgFrame::Type::BGRF16F16F16i:
-        case ImgFrame::Type::GRAY8:
         case ImgFrame::Type::GRAYF16:
         case ImgFrame::Type::RAW32:
         case ImgFrame::Type::NONE:
@@ -1670,7 +1697,6 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToRGB888i(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::RGB888i;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -1684,6 +1710,9 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
 
     bool done = false;
     switch(from) {
+        case ImgFrame::Type::RAW8:
+        case ImgFrame::Type::GRAY8:
+            return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
@@ -1859,7 +1888,6 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::RAW14:
         case ImgFrame::Type::RAW12:
         case ImgFrame::Type::RAW10:
-        case ImgFrame::Type::RAW8:
         case ImgFrame::Type::PACK10:
         case ImgFrame::Type::PACK12:
         case ImgFrame::Type::YUV444i:
@@ -1870,7 +1898,6 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::BGRF16F16F16p:
         case ImgFrame::Type::RGBF16F16F16i:
         case ImgFrame::Type::BGRF16F16F16i:
-        case ImgFrame::Type::GRAY8:
         case ImgFrame::Type::GRAYF16:
         case ImgFrame::Type::RAW32:
         case ImgFrame::Type::NONE:
@@ -1881,7 +1908,6 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToBGR888i(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::BGR888i;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -1897,6 +1923,9 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
 
     bool done = false;
     switch(from) {
+        case ImgFrame::Type::RAW8:
+        case ImgFrame::Type::GRAY8:
+            return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
@@ -2082,7 +2111,6 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::RAW14:
         case ImgFrame::Type::RAW12:
         case ImgFrame::Type::RAW10:
-        case ImgFrame::Type::RAW8:
         case ImgFrame::Type::PACK10:
         case ImgFrame::Type::PACK12:
         case ImgFrame::Type::YUV444i:
@@ -2093,7 +2121,6 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::BGRF16F16F16p:
         case ImgFrame::Type::RGBF16F16F16i:
         case ImgFrame::Type::BGRF16F16F16i:
-        case ImgFrame::Type::GRAY8:
         case ImgFrame::Type::GRAYF16:
         case ImgFrame::Type::RAW32:
         case ImgFrame::Type::NONE:
@@ -2104,7 +2131,6 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToNV12(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::NV12;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -2360,7 +2386,6 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToYUV420p(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::YUV420p;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -2636,7 +2661,6 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
 }
 
 bool colorConvertToGRAY8(const ColorChangeArgs& args) {
-    // dai::ImgFrame::Type to = dai::ImgFrame::Type::GRAY8;
     const std::shared_ptr<OffsetMemory>& inputFrame = args.inputFrame;
     std::shared_ptr<OffsetMemory> outputFrame = args.outputFrame;
     FrameSpecs srcSpecs = args.srcSpecs;
@@ -2676,7 +2700,6 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
             channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
             cv::Mat auxRGB(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
             cv::merge(channels, auxRGB);
-            // Convert to grayscale
             cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
             cv::cvtColor(auxRGB, gray, cv::COLOR_RGB2GRAY);
 #else
@@ -2945,10 +2968,6 @@ void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
     }
 }
 
-//--------------------------------------------------
-//----------------------- Warp ---------------------
-//--------------------------------------------------
-
 bool Warp::isIdentityWarp() const {
     return (matrix[0][0] == 1.0f && matrix[0][1] == 0.0f && matrix[0][2] == 0.0f && matrix[1][0] == 0.0f && matrix[1][1] == 1.0f && matrix[1][2] == 0.0f
             && matrix[2][0] == 0.0f && matrix[2][1] == 0.0f && matrix[2][2] == 1.0f)
@@ -2981,7 +3000,6 @@ Warp& Warp::setBackgroundColor(const uint32_t r, const uint32_t g, const uint32_
             break;
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8:
-            // backgroundColor[0] = 0.299f * r + 0.587f * g + 0.114f * b;
             backgroundColor[0] = b;
             break;
         case ImgFrame::Type::RAW16:
@@ -3082,7 +3100,6 @@ void WarpH::buildUndistort(bool enable,
         if(this->enableUndistort && !this->undistortOneShot) {
             auto frameSize = getAlignedOutputFrameSize(type, srcWidth, srcHeight);
             if(!auxFrame || auxFrame->getOffsetSize() < frameSize) {
-                // When undistort is needed but cannot one shot - undistorted frame must be written to an aux buffer
                 auxFrame = std::make_shared<_ImageManipMemory>(frameSize);
             }
         }
@@ -3161,7 +3178,6 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
         this->isIdentityWarp() || this->undistortOneShot ? this->dstSpecs : getDstFrameSpecs(this->srcSpecs.width, this->srcSpecs.height, this->type);
     auto warpSrc = this->enableUndistort ? auxFrame : src;
     auto warpSrcSpecs = this->enableUndistort ? undistortSpecs : this->srcSpecs;
-    // Apply transformation multiple times depending on the image format
     switch(this->type) {
         case ImgFrame::Type::RGB888i:
         case ImgFrame::Type::BGR888i:

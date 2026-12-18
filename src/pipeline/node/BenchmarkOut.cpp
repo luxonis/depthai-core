@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/BenchmarkOut.hpp"
 
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
 namespace dai {
@@ -46,7 +47,6 @@ void BenchmarkOut::run() {
         if(imgMessage != nullptr) {
             logger->trace("Sending img message with id {}", i);
 
-            // Copying metadata and pointing to same data
             auto newMessage = std::make_shared<dai::ImgFrame>();
             newMessage->setMetadata(imgMessage);
             newMessage->data = imgMessage->data;
