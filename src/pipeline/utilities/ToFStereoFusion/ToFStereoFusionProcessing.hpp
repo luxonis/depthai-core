@@ -108,12 +108,13 @@ class ToFStereoFusionProcessor {
             kStripes);
     }
 
-    /// Uses the ToF data of the last pack() call
+    /// Uses the ToF data of the last pack() call. An empty fusedConfidence gives the depth only
     template <typename Executor>
     void compose(
         const NetworkOutputs& outputs, uint8_t confidenceThreshold, const cv::Rect& region, cv::Mat& fusedDepth, cv::Mat& fusedConfidence, Executor& executor) {
-        CV_Assert(fusedDepth.type() == CV_16UC1 && fusedConfidence.type() == CV_8UC1 && fusedDepth.size() == region.size()
-                  && fusedConfidence.size() == region.size());
+        const bool writeConfidence = !fusedConfidence.empty();
+        CV_Assert(fusedDepth.type() == CV_16UC1 && fusedDepth.size() == region.size());
+        CV_Assert(!writeConfidence || (fusedConfidence.type() == CV_8UC1 && fusedConfidence.size() == region.size()));
         CV_Assert(!region.empty() && (region & cv::Rect(0, 0, kWidth, kHeight)) == region);
         CV_Assert(tofDisparity.size() == static_cast<size_t>(kToFWidth) * kToFHeight);
         updateToFWeight(outputs.head);
@@ -130,7 +131,12 @@ class ToFStereoFusionProcessor {
             cv::Range(0, region.height),
             [&](const cv::Range& rows) {
                 for(int row = rows.start; row < rows.end; ++row) {
-                    composeRow(region.y + row, region, outputs, confidenceThreshold, fusedDepth.ptr<uint16_t>(row), fusedConfidence.ptr<uint8_t>(row));
+                    composeRow(region.y + row,
+                               region,
+                               outputs,
+                               confidenceThreshold,
+                               fusedDepth.ptr<uint16_t>(row),
+                               writeConfidence ? fusedConfidence.ptr<uint8_t>(row) : nullptr);
                 }
             },
             kStripes);
@@ -335,33 +341,38 @@ class ToFStereoFusionProcessor {
         float residualScale, residualZeroPoint;
         float minDisparity;
         uint8_t confidenceThreshold;
+        bool hasConfidence;  // False: nothing uses the confidence, and all pixels count as confident
     };
 
+    /// A null fusedConfidence writes the depth only
     void composeRow(
         int y, const cv::Rect& region, const NetworkOutputs& outputs, uint8_t confidenceThreshold, uint16_t* fusedDepth, uint8_t* fusedConfidence) const {
+        const bool hasConfidence = fusedConfidence != nullptr || confidenceThreshold > 0;
         const auto halfRows = bilinear(y, kHeight, kHalfHeight);
         const auto correctionAt = [this](size_t index) { return correction[index]; };
         const auto* residual = outputs.head.data + static_cast<size_t>(y / 2) * kHalfWidth * kHeadChannels + static_cast<size_t>(y & 1) * 2 + kResidualChannel;
         const ComposeSources sources{interpolateRows<kLowWidth>(outputs.disparity, bilinear(y, kHeight, kLowHeight)),
                                      interpolateRows<kHalfWidth>(correctionAt, halfRows),
-                                     interpolateRows<kHalfWidth>(outputs.confidence, halfRows),
+                                     hasConfidence ? interpolateRows<kHalfWidth>(outputs.confidence, halfRows) : PaddedRow<kHalfWidth>{},
                                      residual,
                                      outputs.head.scale,
                                      outputs.head.zeroPoint,
                                      focalBaseline / 65535.0f,
-                                     confidenceThreshold};
+                                     confidenceThreshold,
+                                     hasConfidence};
 
         const int end = region.x + region.width;
         int x = region.x;
+        const auto confidenceAt = [&](int column) { return fusedConfidence != nullptr ? fusedConfidence + (column - region.x) : nullptr; };
 #if CV_SIMD128
         const int blocksStart = std::min((region.x + kBlock - 1) / kBlock * kBlock, end);
-        for(; x < blocksStart; ++x) composePixel(sources, x, fusedDepth[x - region.x], fusedConfidence[x - region.x]);
-        for(; x + kBlock <= end; x += kBlock) composeBlock(sources, x, fusedDepth + (x - region.x), fusedConfidence + (x - region.x));
+        for(; x < blocksStart; ++x) composePixel(sources, x, fusedDepth[x - region.x], confidenceAt(x));
+        for(; x + kBlock <= end; x += kBlock) composeBlock(sources, x, fusedDepth + (x - region.x), confidenceAt(x));
 #endif
-        for(; x < end; ++x) composePixel(sources, x, fusedDepth[x - region.x], fusedConfidence[x - region.x]);
+        for(; x < end; ++x) composePixel(sources, x, fusedDepth[x - region.x], confidenceAt(x));
     }
 
-    void composePixel(const ComposeSources& sources, int x, uint16_t& fusedDepth, uint8_t& fusedConfidence) const {
+    void composePixel(const ComposeSources& sources, int x, uint16_t& fusedDepth, uint8_t* fusedConfidence) const {
         const auto interpolate = [](const auto& row, const Bilinear& column) {
             const float first = row[column.first + 1], second = row[column.second + 1];
             return first + (second - first) * column.weight;
@@ -370,10 +381,11 @@ class ToFStereoFusionProcessor {
         const float residual = (static_cast<float>(sources.residual[head]) - sources.residualZeroPoint) * sources.residualScale;
         const float disparity =
             interpolate(sources.disparity, lowColumns[x]) + std::clamp(residual, -kMaxResidual, kMaxResidual) + interpolate(sources.correction, halfColumns[x]);
-        const float confidence = interpolate(sources.confidence, halfColumns[x]);
+        const float confidence = sources.hasConfidence ? interpolate(sources.confidence, halfColumns[x]) : 1.0f;
         const uint16_t depthMm = disparity >= sources.minDisparity ? static_cast<uint16_t>(std::min(focalBaseline / disparity + 0.5f, 65535.0f)) : 0;
-        fusedConfidence = depthMm != 0 ? quantizeUnit(confidence) : 0;
-        fusedDepth = fusedConfidence >= sources.confidenceThreshold ? depthMm : 0;
+        const uint8_t confidenceU8 = depthMm != 0 ? quantizeUnit(confidence) : 0;
+        if(fusedConfidence != nullptr) *fusedConfidence = confidenceU8;
+        fusedDepth = confidenceU8 >= sources.confidenceThreshold ? depthMm : 0;
     }
 
 #if CV_SIMD128
@@ -425,22 +437,17 @@ class ToFStereoFusionProcessor {
             cv::v_zip(values, values, left, right);
             return interpolate(cv::v_extract<1>(left, right), cv::v_extract<3>(left, right), cv::v_float32x4(0.75f, 0.25f, 0.75f, 0.25f));
         };
+        const auto confidenceOf = [&](int half) { return sources.hasConfidence ? interpolateHalf(sources.confidence, half) : cv::v_setall_f32(1.0f); };
 
         const int half = x / 2;
-        const auto left = composeHalfBlock(sources,
-                                           interpolate(cellsLeft, cellsMiddle, cellWeights),
-                                           interpolateHalf(sources.correction, half),
-                                           interpolateHalf(sources.confidence, half),
-                                           residualLeft);
-        const auto right = composeHalfBlock(sources,
-                                            interpolate(cellsMiddle, cellsRight, cellWeights),
-                                            interpolateHalf(sources.correction, half + 2),
-                                            interpolateHalf(sources.confidence, half + 2),
-                                            residualRight);
+        const auto left = composeHalfBlock(
+            sources, interpolate(cellsLeft, cellsMiddle, cellWeights), interpolateHalf(sources.correction, half), confidenceOf(half), residualLeft);
+        const auto right = composeHalfBlock(
+            sources, interpolate(cellsMiddle, cellsRight, cellWeights), interpolateHalf(sources.correction, half + 2), confidenceOf(half + 2), residualRight);
         const auto confidence = cv::v_pack(left.confidence, right.confidence);
         const auto isConfident = confidence >= cv::v_setall_u16(sources.confidenceThreshold);
         cv::v_store(fusedDepth, cv::v_pack(left.depth, right.depth) & isConfident);
-        cv::v_pack_store(fusedConfidence, confidence);
+        if(fusedConfidence != nullptr) cv::v_pack_store(fusedConfidence, confidence);
     }
 #endif
 
@@ -448,9 +455,9 @@ class ToFStereoFusionProcessor {
     std::vector<float> disparityOfDepth;  // 0 for depth that the network must not use
     std::array<float, 256> pixelWeight{};
     std::vector<Bilinear> lowColumns, halfColumns, lowColumnsOfHalf;
-    cv::Mat valid, support;          // ToF pixels with depth, and the ones near them
-    std::vector<float> cellSum;      // Sum of the ToF disparities of each cell of the network inputs
-    std::vector<uint8_t> cellCount;  // ToF pixels with depth in each cell
+    cv::Mat valid, support;                     // ToF pixels with depth, and the ones near them
+    std::vector<float> cellSum;                 // Sum of the ToF disparities of each cell of the network inputs
+    std::vector<uint8_t> cellCount;             // ToF pixels with depth in each cell
     std::vector<uint8_t> histogramBin;          // First histogram bin that the last pack() set in each cell, or kNoHistogramBin
     const uint8_t* clearedHistogram = nullptr;  // Histogram buffer that histogramBin describes
     std::vector<float> blocks, previousBlocks;

@@ -75,15 +75,35 @@ TEST_CASE("ToF-stereo fusion leaves no histogram bins of the last frame in a reu
     Fixture reused, fresh;
     reused.pack();  // 30 px: bins 7 and 8
     for(auto* f : {&reused, &fresh}) {
-        f->depth.setTo(1000);                                    // 60 px: bin 15
-        f->depth(cv::Rect(0, 0, 64, 64)).setTo(0);               // No ToF depth
-        f->depth(cv::Rect(100, 100, 64, 64)).setTo(319);         // 188 px, the maximum: the last bin
+        f->depth.setTo(1000);                             // 60 px: bin 15
+        f->depth(cv::Rect(0, 0, 64, 64)).setTo(0);        // No ToF depth
+        f->depth(cv::Rect(100, 100, 64, 64)).setTo(319);  // 188 px, the maximum: the last bin
         f->pack();
     }
     CHECK(reused.histogram == fresh.histogram);
     CHECK(reused.histogram[7] == 0);
     reused.pack();
     CHECK(reused.histogram == fresh.histogram);
+}
+
+TEST_CASE("ToF-stereo fusion composes the same depth without the confidence image") {
+    const auto threshold = GENERATE(uint8_t{0}, uint8_t{100}, uint8_t{200});  // The confidence of the fixture is 128
+    const cv::Rect region(3, 5, 1001, 301);                                   // Pixels before and after the blocks of 8
+    Fixture with, without;
+    with.pack();
+    without.pack();
+    with.compose(threshold, region);
+    without.fusedDepth.create(region.size(), CV_16UC1);
+    without.processor.compose(
+        {{without.low.data(), kDisparityScale, 0.0f}, {without.head.data(), 0.001f, 32768.0f}, {without.halfConfidence.data(), 1.0f / 65535.0f, 0.0f}},
+        threshold,
+        region,
+        without.fusedDepth,
+        without.fusedConfidence,
+        without.executor);
+    CHECK(without.fusedConfidence.empty());
+    CHECK(cv::norm(with.fusedDepth, without.fusedDepth, cv::NORM_INF) == 0);
+    CHECK((cv::countNonZero(with.fusedDepth) > 0) == (threshold <= 128));
 }
 
 TEST_CASE("ToF-stereo fusion gives a low-confidence outlier almost no weight") {

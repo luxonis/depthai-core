@@ -240,18 +240,22 @@ void ToFStereoFusion::compose(const PendingFrame& frame, const NNData& result) {
     };
     const auto& region = frame.geometry->outputRegion;
     const auto depthFrame = depthFrames->get();
-    const auto confidenceFrame = confidenceFrames->get();
     prepareFrame(*depthFrame, *frame.left, region.size(), ImgFrame::Type::RAW16, frame.geometry->outputTransformation);
-    prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->outputTransformation);
     cv::Mat fusedDepth(region.size(), CV_16UC1, depthFrame->getData().data());
-    cv::Mat fusedConfidence(region.size(), CV_8UC1, confidenceFrame->getData().data());
+    std::shared_ptr<ImgFrame> confidenceFrame;
+    cv::Mat fusedConfidence;  // Empty when nothing reads the confidence output
+    if(confidenceLinked) {
+        confidenceFrame = confidenceFrames->get();
+        prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->outputTransformation);
+        fusedConfidence = cv::Mat(region.size(), CV_8UC1, confidenceFrame->getData().data());
+    }
     frame.input->processor.compose(
         networkOutputs, Processor::confidenceThresholdToU8(initialConfig->confidenceThreshold), region, fusedDepth, fusedConfidence, composeExecutor);
     logger->debug("ToF stereo fusion timings: postprocessing {:.3f} ms, total {:.3f} ms", millisecondsSince(start), millisecondsSince(frame.start));
 
     auto blockEvent = outputBlockEvent();
     depth.send(depthFrame);
-    confidence.send(confidenceFrame);
+    if(confidenceFrame) confidence.send(confidenceFrame);
 }
 
 void ToFStereoFusion::composeLoop() {
@@ -325,7 +329,8 @@ void ToFStereoFusion::run() {
     constexpr size_t kNetworkInputs = 4;  // Preparation, waiting for the network, the network and composition
     constexpr size_t kPixels = static_cast<size_t>(Processor::kWidth) * Processor::kHeight;
     depthFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels * sizeof(uint16_t));
-    confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels);
+    confidenceLinked = !confidence.getConnections().empty();
+    if(confidenceLinked) confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels);
     for(size_t i = 0; i < kNetworkInputs; ++i) freeInputs.push_back(createNetworkInput());
 
     std::thread composeThread([this] { composeLoop(); });
