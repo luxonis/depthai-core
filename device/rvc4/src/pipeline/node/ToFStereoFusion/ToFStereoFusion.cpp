@@ -208,8 +208,10 @@ void ToFStereoFusion::setOutputRegion(Geometry& target) {
 ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std::shared_ptr<NetworkInput> input) {
     PendingFrame frame;
     frame.start = std::chrono::steady_clock::now();
-    frame.left = group.get<ImgFrame>("left");
-    const auto right = group.get<ImgFrame>("right");
+    const auto stereoGroup = group.get<MessageGroup>("stereo");
+    if(!stereoGroup) throw std::runtime_error("ToFStereoFusion: the synchronized group has no rectified stereo pair");
+    frame.left = stereoGroup->get<ImgFrame>("output1");
+    const auto right = stereoGroup->get<ImgFrame>("output2");
     const auto tofGroup = group.get<MessageGroup>("tof");
     if(!tofGroup) throw std::runtime_error("ToFStereoFusion: the synchronized group has no aligned ToF frames");
     const cv::Size imageSize(Processor::kWidth, Processor::kHeight), tofSize(Processor::kToFWidth, Processor::kToFHeight);
