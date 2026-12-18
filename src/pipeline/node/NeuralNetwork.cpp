@@ -235,11 +235,12 @@ void NeuralNetwork::setBlob(const std::filesystem::path& path) {
 
 void NeuralNetwork::setBlob(OpenVINO::Blob blob) {
     if(device) {
-        if(blob.device == OpenVINO::Device::VPUX && device->getPlatform() != Platform::RVC3) {
+        const auto platform = device->getPlatform();
+        if(blob.device == OpenVINO::Device::VPUX && platform != Platform::RVC3) {
             throw std::runtime_error(fmt::format("Loaded model is for RVC3, but the device is {}", device->getPlatformAsString()));
         }
-        if(blob.device == OpenVINO::Device::VPU && device->getPlatform() != Platform::RVC2) {
-            throw std::runtime_error(fmt::format("Loaded model is for RVC2, but the device is {}", device->getPlatformAsString()));
+        if(blob.device == OpenVINO::Device::VPU && platform != Platform::RVC2 && platform != Platform::RVC2NG) {
+            throw std::runtime_error(fmt::format("Loaded model is for RVC2 or RVC2NG, but the device is {}", device->getPlatformAsString()));
         }
     }
     auto asset = assetManager.set("__blob", std::move(blob.data));

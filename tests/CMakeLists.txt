@@ -1019,6 +1019,13 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(neural_network_node_test src/ondevice_tests/pipeline/node/neural_network_node_test.cpp)
     target_compile_definitions(neural_network_node_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
+
+    dai_add_test(neural_network_blob_test src/ondevice_tests/pipeline/node/neural_network_blob_test.cpp)
+    target_compile_definitions(neural_network_blob_test PRIVATE
+        BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
+        SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
+    )
+    dai_set_test_labels(neural_network_blob_test ondevice)
 endif()
 
 # ImgTransformations tests
@@ -1391,6 +1398,9 @@ set(rvc2ng_tests
 )
 if(DEPTHAI_XTENSOR_SUPPORT)
     list(APPEND rvc2ng_tests detection_parser_runtime_device_test)
+endif()
+if(TEST neural_network_blob_test)
+    list(APPEND rvc2ng_tests neural_network_blob_test)
 endif()
 if(TEST object_tracker_test)
     list(APPEND rvc2ng_tests object_tracker_test)
