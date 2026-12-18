@@ -34,6 +34,7 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
         .def_readonly("output1", &Rectification::output1, DOC(dai, node, Rectification, output1))
         .def_readonly("output2", &Rectification::output2, DOC(dai, node, Rectification, output2))
         .def_readonly("syncedOutput", &Rectification::syncedOutput, DOC(dai, node, Rectification, syncedOutput))
+        .def_readonly("inputSync", &Rectification::inputSync, DOC(dai, node, Rectification, inputSync))
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         .def_property_readonly(
             "input1", [](const Rectification& n) { return &n.sync->inputs["input1"]; }, py::return_value_policy::reference_internal, DOC(dai, node, Rectification, input1))

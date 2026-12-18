@@ -52,14 +52,21 @@ void Rectification::buildInternal() {
         input->setMaxSize(4);
     }
 
-    sync->out.link(inputSyncInternal);
+    sync->out.link(inputSync);
 #endif
 }
 
 void Rectification::buildStage1() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->out.unlink(inputSync);
+    const bool pairLinked = inputSync.isConnected();
     const bool input1Linked = input1.isConnected();
     const bool input2Linked = input2.isConnected();
+    if(pairLinked) {
+        if(input1Linked || input2Linked) throw std::runtime_error("Rectification: link either 'input1' and 'input2', or 'inputSync', not both");
+        return;
+    }
+    sync->out.link(inputSync);
     if(input1Linked != input2Linked) {
         throw std::runtime_error(std::string("Rectification requires both 'input1' and 'input2' to be linked; '") + (input1Linked ? "input2" : "input1")
                                  + "' is not");
@@ -301,11 +308,6 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
-    #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    auto& pairInput = inputSyncInternal;
-    #else
-    auto& pairInput = inputSync;
-    #endif
     const auto isLinked = [](Output& output) { return !output.getConnections().empty() || !output.getQueueConnections().empty(); };
     const bool output1Linked = isLinked(output1);
     const bool output2Linked = isLinked(output2);
@@ -330,7 +332,7 @@ void Rectification::run() {
         SyncProperties::TimestampSource pairTimestampSource;
         {
             auto blockEvent = this->inputBlockEvent();
-            auto group = pairInput.get<dai::MessageGroup>();
+            auto group = inputSync.get<dai::MessageGroup>();
             if(group == nullptr) continue;  // The queue was closed; mainLoop() ends the loop
             input1Frame = group->get<dai::ImgFrame>("input1");
             input2Frame = group->get<dai::ImgFrame>("input2");

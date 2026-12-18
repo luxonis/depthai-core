@@ -72,6 +72,19 @@ TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]"
         REQUIRE(rectification->sync->out.getConnections().size() == 1);
     }
 
+    SECTION("a synced pair on inputSync bypasses the Sync subnode") {
+        source->syncedOutput.link(rectification->inputSync);
+        REQUIRE_NOTHROW(pipeline.build());
+        REQUIRE(rectification->sync->out.getConnections().empty());
+    }
+
+    SECTION("input1 and input2 cannot be linked together with inputSync") {
+        source->syncedOutput.link(rectification->inputSync);
+        source->output1.link(rectification->input1);
+        source->output2.link(rectification->input2);
+        REQUIRE_THROWS_WITH(pipeline.build(), Catch::Matchers::ContainsSubstring("not both"));
+    }
+
     SECTION("only ImgFrame outputs can be linked") {
         // syncedOutput sends a MessageGroup, which the Sync subnode's inputs would take
         REQUIRE_THROWS(source->syncedOutput.link(rectification->input1));
@@ -478,6 +491,45 @@ TEST_CASE("Rectification remaps RAW16 input without truncating it to RAW8", "[Re
         REQUIRE(output->getData().size() == static_cast<size_t>(64 * 48 * 2));
         REQUIRE(cv::norm(output->getFrame(), expected, cv::NORM_INF) == 0);
     }
+    pipeline.stop();
+}
+
+namespace {
+std::shared_ptr<dai::ImgFrame> pairFrame(bool right, int sequenceNum, std::chrono::steady_clock::time_point timestamp) {
+    dai::ImgTransformation transformation(64, 48, {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}});
+    transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {right ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setCvFrame(cv::Mat(48, 64, CV_8UC1, cv::Scalar(right ? 200 : 100)), dai::ImgFrame::Type::GRAY8);
+    frame->setTransformation(transformation);
+    frame->setSequenceNum(sequenceNum);
+    frame->setTimestamp(timestamp);
+    return frame;
+}
+}  // namespace
+
+TEST_CASE("Rectification takes a pair that is already synced on inputSync", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    sync->setRunOnHost(true);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = sync->inputs["input1"].createInputQueue();
+    auto right = sync->inputs["input2"].createInputQueue();
+    sync->out.link(rectify->inputSync);
+    auto output1 = rectify->output1.createOutputQueue();
+    auto output2 = rectify->output2.createOutputQueue();
+    pipeline.start();
+    const auto timestamp = std::chrono::steady_clock::now();
+    left->send(pairFrame(false, 3, timestamp));
+    right->send(pairFrame(true, 3, timestamp));
+    bool timedOut = false;
+    auto frame1 = output1->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    auto frame2 = output2->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(frame1->getSequenceNum() == 3);
+    REQUIRE(frame2->getSequenceNum() == 3);
+    REQUIRE(rectify->sync->out.getConnections().empty());
     pipeline.stop();
 }
 
