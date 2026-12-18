@@ -224,6 +224,8 @@ void validateSmokeKeypoints(const std::vector<dai::Keypoint>& keypoints, std::si
     }
 }
 
+#ifdef DEPTHAI_MERGED_TARGET
+
 void runDetectionParserReplayTest(const std::string& modelName, const std::filesystem::path& groundTruthPath, const std::filesystem::path& testVideoPath) {
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
@@ -352,6 +354,8 @@ void runDetectionParserReplaySmokeTest(const std::string& modelName,
     REQUIRE(foundDetections);
     REQUIRE(foundExpectedExtraOutput);
 }
+
+#endif
 
 TEST_CASE("DetectionParser can set properties") {
     dai::node::DetectionParser parser;
@@ -515,12 +519,14 @@ TEST_CASE("DetectionParser can be build using a specific head") {
     REQUIRE(parser->properties.parser.classes == 1);
 }
 
+#ifdef DEPTHAI_MERGED_TARGET
+
 TEST_CASE("DetectionParser replay test") {
-#if !(defined(__x86_64__) || defined(_M_X64))
+    #if !(defined(__x86_64__) || defined(_M_X64))
     // The host decodes the replay video. Other host CPUs (for example arm64 macOS) give pixels that differ by a few
     // LSB from x86_64, so the detections move more than the tolerance from the x86_64 ground truth.
     SKIP("The ground truth is valid only for replay video decoded on an x86_64 host");
-#endif
+    #endif
     const std::filesystem::path yoloV6R2Coco512x288GroundTruth{YOLO_V6_R2_COCO_512x288_GROUND_TRUTH};
     const std::filesystem::path yoloV6R2Coco512x384GroundTruth{YOLO_V6_R2_COCO_512x384_GROUND_TRUTH};
     const std::filesystem::path yoloV8InstanceSegmentationNanoCoco512x288GroundTruth{YOLO_V8_INSTANCE_SEGMENTATION_NANO_COCO_512x288_GROUND_TRUTH};
@@ -567,6 +573,8 @@ TEST_CASE("DetectionParser YOLO26 smoke test") {
         }
     }
 }
+
+#endif
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 TEST_CASE("DetectionParser segmentation mask test") {

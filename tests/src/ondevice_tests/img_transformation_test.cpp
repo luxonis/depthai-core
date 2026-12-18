@@ -16,14 +16,17 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numeric>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/core/mat.hpp>
-#include <opencv2/core/types.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include <opencv2/calib3d.hpp>
+    #include <opencv2/core/mat.hpp>
+    #include <opencv2/core/types.hpp>
+#endif
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/Extrinsics.hpp"
@@ -241,6 +244,8 @@ float calculateStdDev(const std::vector<float>& errors, float mean) {
     return std::sqrt(variance);
 }
 
+#ifdef DEPTHAI_MERGED_TARGET
+
 std::tuple<dai::ImgTransformation, dai::ImgTransformation> parseTransformations(const std::filesystem::path& refMetadataPath,
                                                                                 const std::filesystem::path& targetMetadataPath) {
     dai::Pipeline pipeline{false};
@@ -333,6 +338,8 @@ nlohmann::json processVideo(const std::filesystem::path& videoPath) {
         {"processed_frames", static_cast<int>(referencePoints.size())},
     });
 }
+
+#endif
 
 std::filesystem::path extractTransformationTestDataFolder() {
     const std::filesystem::path archivePath{TRANSFORMATION_TEST_DATA};
@@ -651,6 +658,8 @@ TEST_CASE("ImgTransformation isAlignedTo distortion coefficients handling") {
     REQUIRE_FALSE(base.isAlignedTo(nonZero));
 }
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+
 TEST_CASE("AlignmentUtilities distort point") {
     dai::Point3f point3D{40, 75, 150.0f};
     cv::Point3f point3Dcv(point3D.x, point3D.y, point3D.z);
@@ -839,6 +848,10 @@ TEST_CASE("AlignmentUtilities undistort point") {
     }
 }
 
+#endif
+
+#ifdef DEPTHAI_MERGED_TARGET
+
 TEST_CASE("projectPoints test") {
     const std::filesystem::path& baseFolder = getTransformationTestDataFolder();
 
@@ -896,3 +909,5 @@ TEST_CASE("projectPoints test") {
         REQUIRE(currentMeanProjectionErrorPx <= aggregatedMeanProjectionErrorPx + meanProjectionErrorTolerancePx);
     }
 }
+
+#endif

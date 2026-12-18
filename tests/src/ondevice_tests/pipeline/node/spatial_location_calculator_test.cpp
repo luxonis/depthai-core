@@ -27,6 +27,8 @@ using Catch::Approx;
 
 namespace {
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+
 void setDepthValue(cv::Mat& depth, int xStart, int yStart, int xEnd, int yEnd, std::uint16_t value) {
     for(int y = yStart; y < yEnd; ++y) {
         for(int x = xStart; x < xEnd; ++x) {
@@ -51,6 +53,8 @@ std::shared_ptr<dai::ImgFrame> createDepthFrame(const cv::Mat& depthMat, const s
     REQUIRE(depthFrame->validateTransformations());
     return depthFrame;
 }
+
+#endif
 
 std::shared_ptr<dai::ImgFrame> createDetectionFrameWithManipulation(const std::shared_ptr<dai::ImgFrame>& depthFrame,
                                                                     unsigned width,
@@ -210,6 +214,8 @@ TEST_CASE("SpatialLocationCalculatorConfig tracks ROI updates") {
     CHECK(rois[1].roi.width == Approx(overrideB.roi.width));
     CHECK(rois[1].roi.height == Approx(overrideB.roi.height));
 }
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 
 TEST_CASE("SpatialLocationCalculator synthetic depth data test") {
     constexpr unsigned width = 640;
@@ -1148,3 +1154,4 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
     CHECK(empty.depthMin == 0);
     CHECK(empty.depthMax == 0);
 }
+#endif

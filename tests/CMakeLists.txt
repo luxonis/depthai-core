@@ -902,8 +902,10 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 # Vpp node tests
-dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
-dai_set_test_labels(vpp_test ondevice rvc4 ci)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
+    dai_set_test_labels(vpp_test ondevice rvc4 ci)
+endif()
 
 # VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
 # Run them by hand: ctest -L vio
@@ -919,20 +921,28 @@ endif()
 dai_add_test(gpu_stereo_device_test src/ondevice_tests/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_device_test ondevice rvc4 ci)
 
-# Dynamic calibration tests
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(dynamic_calibration_test src/ondevice_tests/dynamic_calibration_test.cpp)
-    dai_set_test_labels(dynamic_calibration_test ondevice rvc2_all rvc4 ci)
-    set_tests_properties(dynamic_calibration_test PROPERTIES FAIL_REGULAR_EXPRESSION "could not read the device name")
-    target_compile_definitions(
-        dynamic_calibration_test
-        PRIVATE RECORDING_PATH="${dynamic_calibration_test_data}"
-                HOLISTIC_RECORDING_PATH="${holistic_recording}"
-    )
-endif()
+# Dynamic calibration and AutoCalibration tests
+if(DEPTHAI_MERGED_TARGET)
+    if(DEPTHAI_FETCH_ARTIFACTS)
+        dai_add_test(dynamic_calibration_test src/ondevice_tests/dynamic_calibration_test.cpp)
+        dai_set_test_labels(dynamic_calibration_test ondevice rvc2_all rvc4 ci)
+        set_tests_properties(dynamic_calibration_test PROPERTIES FAIL_REGULAR_EXPRESSION "could not read the device name")
+        target_compile_definitions(
+            dynamic_calibration_test
+            PRIVATE RECORDING_PATH="${dynamic_calibration_test_data}"
+                    HOLISTIC_RECORDING_PATH="${holistic_recording}"
+        )
+    endif()
 
-dai_add_test(dynamic_calibration_onhost_test src/onhost_tests/dynamic_calibration_test.cpp)
-dai_set_test_labels(dynamic_calibration_onhost_test onhost)
+    dai_add_test(dynamic_calibration_onhost_test src/onhost_tests/dynamic_calibration_test.cpp)
+    dai_set_test_labels(dynamic_calibration_onhost_test onhost)
+
+    # AutoCalibration test
+    dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
+    dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
+    dai_add_test(auto_calibration_stall_test src/ondevice_tests/pipeline/node/auto_calibration_stall_test.cpp)
+    dai_set_test_labels(auto_calibration_stall_test ondevice rvc4 rvc2_all ci noreplayci)  # replayed cameras bypass the ISP pool that this test drains
+endif()
 
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(auto_calibration_queue_test src/onhost_tests/auto_calibration_queue_test.cpp)
@@ -1060,9 +1070,11 @@ dai_set_test_labels(rgbd_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 dai_add_test(input_output_naming_test src/ondevice_tests/input_output_naming_test.cpp)
 dai_set_test_labels(input_output_naming_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
-# Resolutions test
-dai_add_test(resolutions_test src/ondevice_tests/resolutions_test.cpp)
-dai_set_test_labels(resolutions_test ondevice) # TODO(jakob) Make the test runnable in CI
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    # Resolutions test
+    dai_add_test(resolutions_test src/ondevice_tests/resolutions_test.cpp)
+    dai_set_test_labels(resolutions_test ondevice) # TODO(jakob) Make the test runnable in CI
+endif()
 
 # Production network config test
 dai_add_test(production_network_config_test src/ondevice_tests/production_network_config_test.cpp)
@@ -1342,7 +1354,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 endif()
 
 # ImageManip test
-if(DEPTHAI_FETCH_ARTIFACTS)
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_node_test src/ondevice_tests/pipeline/node/image_manip_test.cpp)
     target_compile_definitions(image_manip_node_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(image_manip_node_test ondevice rvc2_all rvc4 rvc4rgb ci)
@@ -1394,7 +1406,7 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 # Record & Replay tests
-if(DEPTHAI_FETCH_ARTIFACTS)
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_MERGED_TARGET)
     dai_add_test(record_replay_test src/ondevice_tests/pipeline/node/record_replay_test.cpp)
     dai_set_test_labels(record_replay_test ondevice rvc2_all rvc4 rvc4ffc) # TODO(Morato) add to CI once the test is stable
     target_compile_definitions(record_replay_test PRIVATE RECORDING_PATH="${recording_path}")
@@ -1446,7 +1458,7 @@ dai_set_test_labels(camera_fps_config_test ondevice rvc2_all rvc4 ci_nightly nor
 set_property(TEST camera_fps_config_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 
 # VideoEncoder test
-if(DEPTHAI_FETCH_ARTIFACTS)
+if(DEPTHAI_FETCH_ARTIFACTS AND DEPTHAI_MERGED_TARGET)
     dai_add_test(video_encoder_test src/ondevice_tests/video_encoder_test.cpp)
     dai_set_test_labels(video_encoder_test ondevice rvc2 usb rvc4 rvc4ffc rvc4rgb ci)
     target_compile_definitions(video_encoder_test PRIVATE VIDEO_PATH="${construction_vest}")
@@ -1485,12 +1497,6 @@ dai_set_test_labels(neural_assisted_stereo_node_test ondevice rvc4 ci)
 # Gate tests
 dai_add_test(gate_node_test src/ondevice_tests/pipeline/node/gate_node_tests.cpp)
 dai_set_test_labels(gate_node_test ondevice rvc4 rvc2_all ci noreplayci)
-
-# AutoCalibration test
-dai_add_test(auto_calibration_test src/ondevice_tests/pipeline/node/auto_calibration_test.cpp)
-dai_set_test_labels(auto_calibration_test ondevice rvc4 rvc2_all ci)
-dai_add_test(auto_calibration_stall_test src/ondevice_tests/pipeline/node/auto_calibration_stall_test.cpp)
-dai_set_test_labels(auto_calibration_stall_test ondevice rvc4 rvc2_all ci noreplayci)  # replayed cameras bypass the ISP pool that this test drains
 
 # Crashdump test
 dai_add_test(crashdump_test src/ondevice_tests/crashdump_test.cpp)

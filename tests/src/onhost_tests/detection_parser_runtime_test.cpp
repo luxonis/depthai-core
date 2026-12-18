@@ -6,6 +6,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
+#include "depthai/pipeline/node/Gate.hpp"
 
 namespace {
 #ifdef DETECTION_PARSER_TEST_DEVICE

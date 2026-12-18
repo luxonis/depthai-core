@@ -223,7 +223,7 @@ if(DEPTHAI_OPENCV_SUPPORT)
     if(OPENCV_SUPPORT_AVAILABLE)
         # Add public compile definition indicating that OpenCV support is available
         set(DEPTHAI_HAVE_OPENCV_SUPPORT ON)
-        if("opencv_stitching" IN_LIST OpenCV_LIBS)
+        if("opencv_stitching" IN_LIST OpenCV_LIBS AND DEPTHAI_MERGED_TARGET)  # the Stitching node lives in depthai-core, so its OpenCV host path needs the merged target
             set(DEPTHAI_HAVE_OPENCV_STITCHING ON)
             set(OPTIONAL_OPENCV_LIBRARIES "opencv_stitching")
         endif()
@@ -566,7 +566,38 @@ if(DEPTHAI_ENABLE_PROTOBUF)
     )
 endif()
 
-if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+set(TARGET_OPENCV_SOURCES
+    src/opencv/ColorizeDepthFrame.cpp
+    src/opencv/ImgFrame.cpp
+    src/opencv/ImgDetectionsT.cpp
+    src/opencv/SegmentationMask.cpp
+    src/opencv/DetectionNetwork.cpp
+    src/opencv/NeuralNetwork.cpp
+    src/opencv/Camera.cpp
+    src/opencv/matrixOps.cpp
+    src/pipeline/node/host/Display.cpp
+    src/pipeline/node/host/HostCamera.cpp
+    src/pipeline/node/host/Record.cpp
+    src/pipeline/node/host/Replay.cpp
+    src/pipeline/node/ImageFilters.cpp
+    src/opencv/RecordReplay.cpp
+    src/opencv/HolisticRecordReplay.cpp
+)
+if(DEPTHAI_ENABLE_EVENTS_MANAGER)
+    list(APPEND TARGET_OPENCV_SOURCES
+        src/opencv/EventsManager.cpp
+    )
+endif()
+if(DEPTHAI_HAVE_OPENCV_STITCHING)
+    list(APPEND TARGET_OPENCV_SOURCES
+        src/pipeline/utilities/Stitching/Stitching.cpp
+        src/pipeline/utilities/Stitching/FixedBlender.cpp
+        src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
+        src/pipeline/utilities/Stitching/PlanarStitcher.cpp
+    )
+endif()
+
+if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT AND DEPTHAI_MERGED_TARGET)
     list(APPEND TARGET_CORE_SOURCES
         src/pipeline/node/DynamicCalibrationNode.cpp
         src/pipeline/node/WorldConstraintsValidation.cpp
@@ -581,26 +612,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
             src/beta/node/MultiDeviceCalibration.cpp
         )
     endif()
-endif()
-
-set(TARGET_OPENCV_SOURCES
-    src/opencv/ColorizeDepthFrame.cpp
-    src/opencv/ImgFrame.cpp
-    src/pipeline/node/host/Display.cpp
-    src/pipeline/node/host/HostCamera.cpp
-    src/pipeline/node/host/Record.cpp
-    src/pipeline/node/host/Replay.cpp
-    src/pipeline/node/ImageFilters.cpp
-    src/opencv/RecordReplay.cpp
-    src/opencv/HolisticRecordReplay.cpp
-)
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
-    list(APPEND TARGET_OPENCV_SOURCES
-        src/pipeline/utilities/Stitching/Stitching.cpp
-        src/pipeline/utilities/Stitching/FixedBlender.cpp
-        src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
-        src/pipeline/utilities/Stitching/PlanarStitcher.cpp
-    )
 endif()
 
 set(TARGET_PCL_SOURCES src/pcl/PointCloudData.cpp)
@@ -882,7 +893,7 @@ endif()
 # McapWriter has another layout without zstd, so every file that includes MCAP needs it, not only McapImpl.cpp
 target_compile_definitions(${TARGET_CORE_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
 
-if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT AND DEPTHAI_MERGED_TARGET)
     # Link the dynamic calibration target
     target_link_libraries(${TARGET_CORE_NAME} PRIVATE dynamic_calibration_imported)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
@@ -1260,7 +1271,7 @@ if(DEPTHAI_ENABLE_LIBUSB AND NOT XLINK_LIBUSB_SYSTEM)
     add_runtime_dependencies(${TARGET_CORE_NAME} usb-1.0)
 endif()
 # Add dynamic calibration dll in build time
-if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT AND DEPTHAI_MERGED_TARGET)
     add_runtime_dependencies(${TARGET_CORE_NAME} dynamic_calibration_imported)
 endif()
 
@@ -1378,6 +1389,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 
     # Link to OpenCV (publicly)
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
+    target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE spdlog::spdlog)
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
@@ -1388,6 +1400,14 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     endif()
     # Add public dependency to depthai::core library
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${TARGET_CORE_NAME})
+    target_include_directories(${TARGET_OPENCV_NAME}
+        PRIVATE
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include/depthai>"
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include/depthai>"
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>"
+            "$<BUILD_INTERFACE:${DEPTHAI_SHARED_INCLUDE}>"
+            "$<BUILD_INTERFACE:${DEPTHAI_BOOTLOADER_SHARED_INCLUDE}>"
+    )
 
     # Add to clangformat target
     if(COMMAND target_clangformat_setup)

@@ -617,6 +617,8 @@ TEST_CASE("flipRotateFlip") {
     REQUIRE_THAT(p2.y, Catch::Matchers::WithinAbs(p.y, 0.01));
 }
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+
 // -----------------------------------------------------------------------------
 // Purpose:
 //  Compares the custom getOuterRotatedRect implementation against OpenCV's
@@ -883,7 +885,7 @@ TEST_CASE("Frame transport preserves calibration after crop and binning", "[cali
         REQUIRE(receivedPixels.size() == pixels.size());
         CHECK(std::equal(receivedPixels.begin(), receivedPixels.end(), pixels.begin()));
     }
-#ifdef DEPTHAI_ENABLE_PROTOBUF
+    #ifdef DEPTHAI_ENABLE_PROTOBUF
     SECTION("Protobuf metadata") {
         const auto serialized = frame.serializeProto();
         dai::proto::img_frame::ImgFrame message;
@@ -892,5 +894,6 @@ TEST_CASE("Frame transport preserves calibration after crop and binning", "[cali
         dai::utility::setProtoMessage(received, &message, false);
         checkReceived(received);
     }
-#endif
+    #endif
 }
+#endif
