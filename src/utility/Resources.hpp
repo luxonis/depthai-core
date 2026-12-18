@@ -6,7 +6,6 @@
 #include <depthai/openvino/OpenVINO.hpp>
 #include <filesystem>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "archive.h"
