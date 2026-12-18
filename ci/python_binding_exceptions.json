@@ -278,6 +278,8 @@
   "dai::node::MonoCamera::setRawOutputPacked(bool)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::MonoCamera::setResolution(Properties::SensorResolution)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::PointCloud::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
+  "dai::node::Rectification::buildInternal()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
+  "dai::node::Rectification::inputSync": "Internal input of the device build for the synced pair, linked by the node itself; users link input1 and input2.",
   "dai::node::Stitching::NAME": "C++ node registration identifier; Python exposes the inherited Node.getName().",
   "dai::node::Stitching::Stitching()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::Stitching::Stitching(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",

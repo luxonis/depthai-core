@@ -87,8 +87,10 @@ void NeuralDepth::buildInternal() {
     messageDemux->outputs["left"].link(leftToGray->inputImage);
     messageDemux->outputs["right"].link(rightToGray->inputImage);
 
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftToGray->out.link(rectification->input1);
     rightToGray->out.link(rectification->input2);
+#endif
 
     rectification->output1.link(leftInternal);
     rectification->output2.link(rightInternal);

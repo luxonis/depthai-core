@@ -10,17 +10,42 @@
 namespace dai {
 namespace node {
 
+/**
+ * @brief Rectification node. Rectifies a pair of images.
+ *
+ * The node pairs its two inputs by timestamp before it rectifies them. It creates and links these subnodes:
+ *   input1 -> Sync -> rectification
+ *   input2 ->
+ * The rectification reads each pair as one MessageGroup ('input1', 'input2') from the Sync subnode.
+ * A frame without a partner within the sync threshold of the Sync subnode (10 ms by default) is dropped.
+ */
 class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, RectificationProperties>, public HostRunnable {
    public:
     constexpr static const char* NAME = "Rectification";
     using DeviceNodeCRTP::DeviceNodeCRTP;
     using Backend = RectificationProperties::Backend;
 
+    void buildInternal() override;
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
-     * Input images to be rectified
+     * Pairs the two input images by timestamp. Without it, one frame lost on one side would pair every later frame with the wrong partner.
      */
-    Input input1{*this, {"input1", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
-    Input input2{*this, {"input2", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
+    Subnode<Sync> sync{*this, "sync"};
+
+    /**
+     * Input images to be rectified. These are the inputs of the Sync subnode.
+     * Only ImgFrame outputs can be linked, and both inputs must be linked. The inputs are blocking with a queue of 4 messages, as they were before
+     * the Sync subnode: a full non-blocking queue would drop frames on each side on its own, and so lose pairs.
+     */
+    Input& input1{sync->inputs["input1"]};
+    Input& input2{sync->inputs["input2"]};
+#else
+    /**
+     * Input for the synced pair. On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host.
+     */
+    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
+#endif
 
     /**
      * Passthrough for input messages (so the node can be placed between other nodes)
@@ -35,7 +60,14 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Output output2{*this, {"output2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Specify whether to run on host or device
+     * The rectified pair in one MessageGroup, with the ImgFrames 'output1' and 'output2' (the same frames that output1 and output2 send).
+     * A consumer that needs both frames of a pair should use this output: separate queues can drop one frame of a pair.
+     * Each of output1, output2 and syncedOutput is sent only if it is linked.
+     */
+    Output syncedOutput{*this, {"syncedOutput", DEFAULT_GROUP, {{{DatatypeEnum::MessageGroup, false}}}}};
+
+    /**
+     * Specify whether to run on host or device. The Sync subnode runs where the node runs.
      * By default, the node will run on device.
      */
     void setRunOnHost(bool runOnHost);
@@ -114,6 +146,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void remapFrame(const RemapFrame& frame);
 
    private:
+    void buildStage1() override;
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    Input inputSyncInternal{*this, { "inputSync", DEFAULT_GROUP, true, 4, { { DatatypeEnum::MessageGroup, false } } }};
+#endif
+
     bool runOnHostVar = false;
 };
 
