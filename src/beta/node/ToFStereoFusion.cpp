@@ -74,7 +74,7 @@ void ToFStereoFusion::buildInternal() {
     alignTarget.link(align->inputAlignTo);  // The view of the rectified left image at the size the network takes the ToF data in
 
     sync->setRunOnHost(false);
-    sync->setSyncThreshold(std::chrono::milliseconds(50));
+    sync->setSyncThreshold(std::chrono::milliseconds(15));  // Less than half a frame period at 30 FPS: a pair is of the same moment
     rectification->syncedOutput.link(sync->inputs["stereo"]);  // One message for the pair: a pair that Rectification matched cannot be split again
     align->outputAligned.link(sync->inputs["tof"]);
     sync->out.link(syncedInputs);
