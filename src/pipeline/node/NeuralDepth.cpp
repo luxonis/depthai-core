@@ -102,5 +102,13 @@ void NeuralDepth::buildInternal() {
     neuralNetwork->out.link(nnDataInput);
 }
 
+void NeuralDepth::buildStage1() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    rectification->sync->setSyncThreshold(sync->getSyncThreshold());
+    rectification->sync->setSyncAttempts(sync->getSyncAttempts());
+    rectification->sync->setTimestampSource(sync->getTimestampSource());
+#endif
+}
+
 }  // namespace node
 }  // namespace dai

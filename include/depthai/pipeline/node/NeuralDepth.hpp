@@ -109,6 +109,8 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
     void buildInternal() override;
 
    private:
+    void buildStage1() override;
+
     Subnode<ImageManip> leftToGray{*this, "leftToGray"};
     Subnode<ImageManip> rightToGray{*this, "rightToGray"};
 };

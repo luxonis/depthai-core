@@ -85,6 +85,8 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
     std::shared_ptr<GPUStereoConfig> initialConfig = std::make_shared<GPUStereoConfig>();
 
    private:
+    void buildStage1() override;
+
     Subnode<ImageManip> leftToGray{*this, "leftToGray"};
     Subnode<ImageManip> rightToGray{*this, "rightToGray"};
     bool rectificationEnabled = true;

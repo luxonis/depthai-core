@@ -78,5 +78,15 @@ void GPUStereo::buildInternal() {
     }
 }
 
+void GPUStereo::buildStage1() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!rectification) return;
+    auto& innerSync = (*rectification)->sync;
+    innerSync->setSyncThreshold(sync->getSyncThreshold());
+    innerSync->setSyncAttempts(sync->getSyncAttempts());
+    innerSync->setTimestampSource(sync->getTimestampSource());
+#endif
+}
+
 }  // namespace node
 }  // namespace dai

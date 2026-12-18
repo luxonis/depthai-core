@@ -1,6 +1,8 @@
 #include <catch2/catch_all.hpp>
 #include <depthai/pipeline/Pipeline.hpp>
 #include <depthai/pipeline/datatype/MessageGroup.hpp>
+#include <depthai/pipeline/node/GPUStereo.hpp>
+#include <depthai/pipeline/node/NeuralDepth.hpp>
 #include <depthai/pipeline/node/Rectification.hpp>
 #include <depthai/properties/RectificationProperties.hpp>
 #include <depthai/utility/RectificationAlpha.hpp>
@@ -50,6 +52,26 @@ TEST_CASE("Rectification syncs its inputs before it rectifies them", "[Rectifica
     REQUIRE_FALSE(rectification->sync->runOnHost());
     rectification->setRunOnHost(true);
     REQUIRE(rectification->sync->runOnHost());
+}
+
+TEST_CASE("Stereo nodes pair in Rectification with the rules of their own Sync", "[Rectification]") {
+    const auto check = [](dai::Node& node, dai::node::Sync& outer, dai::node::Sync& inner) {
+        outer.setSyncThreshold(std::chrono::milliseconds(20));
+        outer.setSyncAttempts(3);
+        outer.setTimestampSource(dai::node::Sync::TimestampSource::HOST);
+        node.buildStage1();
+        REQUIRE(inner.getSyncThreshold() == std::chrono::milliseconds(20));
+        REQUIRE(inner.getSyncAttempts() == 3);
+        REQUIRE(inner.getTimestampSource() == dai::node::Sync::TimestampSource::HOST);
+    };
+    SECTION("GPUStereo") {
+        auto node = dai::node::GPUStereo::create();
+        check(*node, *node->sync, *(*node->rectification)->sync);
+    }
+    SECTION("NeuralDepth") {
+        auto node = dai::node::NeuralDepth::create();
+        check(*node, *node->sync, *node->rectification->sync);
+    }
 }
 
 TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]") {
