@@ -607,7 +607,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
-                 callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
+                 callWithoutGil([&p] { p.stop(); });  // stop() joins the host node threads, and a Python node or callback needs the GIL
              })
         .def("build",
              [](Pipeline& p) {

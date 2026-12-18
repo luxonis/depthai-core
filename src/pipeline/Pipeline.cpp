@@ -2056,15 +2056,14 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
-void PipelineImpl::waitForHostRecordNodes() {
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+void PipelineImpl::waitForHostNodes() {
     for(const auto& node : getAllNodes()) {
-        if(!node->runOnHost()) continue;
-        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
-        if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
-        record->wait();
+        if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)) {
+            continue;  // Blocked in an XLink read or write that only the device close ends; wait() joins them
+        }
+        node->wait();
     }
-#endif
 }
 
 bool PipelineImpl::onHostNodeThread() const {
@@ -2126,16 +2125,13 @@ void PipelineImpl::releaseDeviceReplayNodes() {
 #endif
 }
 
-void PipelineImpl::waitForReplayNodes() {
+void PipelineImpl::releaseHostReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     for(const auto& node : getAllNodes()) {
-        if(!node->runOnHost()) continue;
+        if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // The calling node thread still runs
         auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node);
         auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
         if(!video && !metadata) continue;
-        auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
-        if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
-        node->wait();
         if(video) video->releaseAfterStop();
         if(metadata) metadata->releaseAfterStop();
     }
@@ -2425,9 +2421,9 @@ void PipelineImpl::stop() {
         queue->close();
     }
 
-    waitForHostRecordNodes();  // After the close: it wakes a record thread blocked on a full status queue
+    waitForHostNodes();  // After the queue close, which wakes a thread blocked on a full queue. Before the device close: a node may still call its device
 
-    waitForReplayNodes();
+    releaseHostReplayNodes();
 
     tasks.destruct();
 

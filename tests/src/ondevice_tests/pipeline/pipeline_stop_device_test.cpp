@@ -1,4 +1,3 @@
-#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <memory>
