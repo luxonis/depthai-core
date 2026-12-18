@@ -289,21 +289,10 @@ std::string vectorToString(const std::set<float>& vec) {
 }  // namespace
 
 static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inFrame) {
-    auto outFrame = std::make_shared<ImgFrame>();
-    outFrame->setMetadata(*inFrame);
-    outFrame->setSize(inFrame->getWidth(), inFrame->getHeight());
-    outFrame->setType(inFrame->getType());
-    outFrame->fb = inFrame->fb;
-    outFrame->sourceFb = inFrame->sourceFb;
-    outFrame->cam = inFrame->cam;
-    outFrame->instanceNum = inFrame->instanceNum;
-    outFrame->category = inFrame->category;
-    outFrame->transformation = inFrame->transformation;
+    auto outFrame = std::make_shared<ImgFrame>(*inFrame);
     const auto src = inFrame->getData();
     outFrame->data = dai::AcceleratorMemory::create(src.size());
-    if(src.size() > 0) {
-        std::memcpy(outFrame->data->getData().data(), src.data(), src.size());
-    }
+    if(src.size() > 0) std::memcpy(outFrame->data->getData().data(), src.data(), src.size());
     return outFrame;
 }
 
