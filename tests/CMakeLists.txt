@@ -792,6 +792,12 @@ dai_set_test_labels(point_cloud_multi_stream_test onhost ci)
 # Model zoo settings tests (also valid without libcurl)
 dai_add_test(model_zoo_settings_test src/onhost_tests/model_zoo_settings_test.cpp)
 dai_set_test_labels(model_zoo_settings_test onhost ci)
+if(DEPTHAI_ENABLE_CURL)
+    dai_add_test(model_zoo_download_test src/onhost_tests/model_zoo_download_test.cpp)
+    target_link_libraries(model_zoo_download_test PRIVATE httplib::httplib)
+    dai_set_test_labels(model_zoo_download_test onhost ci)
+    set_property(TEST model_zoo_download_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT=10000")
+endif()
 
 # Model description tests
 dai_add_test(model_slug_test src/onhost_tests/model_slug_test.cpp)
@@ -1036,6 +1042,9 @@ dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
 dai_set_test_labels(pointcloud_multi_stream_device_test ondevice rvc4 rvc4ffc ci)
+dai_add_test(pointcloud_stop_test src/ondevice_tests/pointcloud_stop_test.cpp)
+dai_set_test_labels(pointcloud_stop_test ondevice rvc2_all rvc4 ci)
+set_tests_properties(pointcloud_stop_test PROPERTIES FAIL_REGULAR_EXPRESSION "Node threw exception")
 
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
@@ -1232,6 +1241,13 @@ dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci norep
 # Sync test
 dai_add_test(sync_test src/ondevice_tests/pipeline/node/sync_test.cpp)
 dai_set_test_labels(sync_test ondevice rvc2_all rvc4 ci)
+
+# Sync runtime config (SyncConfig on inputConfig): the same source runs the node on the host and on the device
+dai_add_test(sync_config_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+dai_set_test_labels(sync_config_test onhost ci)
+dai_add_test(sync_config_device_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+target_compile_definitions(sync_config_device_test PRIVATE SYNC_CONFIG_TEST_DEVICE)
+dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)  # No cameras: synthetic buffers only
 
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)

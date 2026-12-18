@@ -153,7 +153,7 @@ std::string generateErrorMessageHub(const cpr::Response& response) {
 }
 
 bool checkIsErrorModelDownload(const cpr::Response& response) {
-    bool isError = response.status_code != cpr::status::HTTP_OK;
+    bool isError = response.error || response.status_code != cpr::status::HTTP_OK;
     return isError;
 }
 
@@ -162,7 +162,10 @@ std::string generateErrorMessageModelDownload(const cpr::Response& response) {
     errorMessage += "There was an error while downloading the model\n";
     errorMessage += "HTTP status code: " + std::to_string(response.status_code) + "\n";
     errorMessage += "CPR error code: " + std::to_string(static_cast<int>(response.error.code)) + "\n";
-    errorMessage += "Response text: " + response.text + "\n";
+    errorMessage += "CPR error message: " + response.error.message + "\n";
+    if(response.status_code != cpr::status::HTTP_OK) {
+        errorMessage += "Response text: " + response.text + "\n";
+    }
     return errorMessage;
 }
 
@@ -370,6 +373,10 @@ void ZooManager::downloadModel(const nlohmann::json& responseJson, std::unique_p
         std::ofstream file(filepath, std::ios::binary);
         file.write(downloadResponse.text.c_str(), downloadResponse.text.size());
         file.close();
+        if(!file) {
+            removeModelCacheFolder();
+            throw std::runtime_error(fmt::format("Failed to write the downloaded model to {}", filepath));
+        }
 
         metadata["downloaded_files"].push_back(filename);
     }
