@@ -189,9 +189,9 @@ class ZooManager {
     /**
      * @brief Fetch model download links from Hub
      *
-     * @return nlohmann::json: JSON with download links
+     * @return Download links, or nullopt when the Hub reports a missing RVC2NG export.
      */
-    nlohmann::json fetchModelDownloadLinks();
+    std::optional<nlohmann::json> fetchModelDownloadLinks();
 
     /**
      * @brief Fetch model details from Hub
@@ -392,7 +392,7 @@ bool ZooManager::isModelCached() const {
     return std::filesystem::exists(getModelCacheFolderPath(cacheDirectory));
 }
 
-nlohmann::json ZooManager::fetchModelDownloadLinks() {
+std::optional<nlohmann::json> ZooManager::fetchModelDownloadLinks() {
     // Add request parameters
     cpr::Parameters params;
 
@@ -428,6 +428,15 @@ nlohmann::json ZooManager::fetchModelDownloadLinks() {
     // Send HTTP GET request to REST endpoint
     cpr::Response response = cpr::Get(cpr::Url{dai::modelzoo::getDownloadEndpoint()}, headers, params);
     if(checkIsErrorHub(response)) {
+        // The Hub also returns 404 for unknown slugs. Only a missing platform export permits a retry.
+        if(modelDescription.platform == "RVC2NG" && response.status_code == cpr::status::HTTP_NOT_FOUND) {
+            const auto body = nlohmann::json::parse(response.text, nullptr, false);
+            const auto detail = body.find("detail");
+            if(detail != body.end() && detail->is_string()
+               && detail->get_ref<const std::string&>().find("is not available for platform 'RVC2NG'") != std::string::npos) {
+                return std::nullopt;
+            }
+        }
         removeModelCacheFolder();
         throw std::runtime_error(generateErrorMessageHub(response));
     }
@@ -674,14 +683,8 @@ std::unique_ptr<CprCallback> getCprCallback(const std::string& format, const std
     throw std::runtime_error("Invalid format: " + format);
 }
 
-fs::path getModelFromZoo(
-    const NNModelDescription& modelDescription, bool useCached, const fs::path& cacheDirectory, const std::string& apiKey, const std::string& progressFormat) {
-    // Check if model description is valid
-    if(!modelDescription.check()) throw std::runtime_error("Invalid model description:\n" + modelDescription.toString());
-
-    // Initialize ZooManager
-    ZooManager zooManager(modelDescription, cacheDirectory, apiKey);
-
+static std::optional<fs::path> getModelForPlatform(ZooManager zooManager, bool useCached, const std::string& progressFormat, bool alreadyConnected = false) {
+    const auto& modelDescription = zooManager.modelDescription;
     // Check if model is cached
     bool hasLock = (zooManager.cacheFolderLock != nullptr);
     bool modelIsCached = zooManager.isModelCached();
@@ -705,7 +708,7 @@ fs::path getModelFromZoo(
     bool performInternetCheck = utility::getEnvAs<bool>("DEPTHAI_ZOO_INTERNET_CHECK", true);  // default is true
 
     // Check if internet is available
-    bool internetIsAvailable = performInternetCheck && ZooManager::connectionToZooAvailable();
+    const bool internetIsAvailable = alreadyConnected || (performInternetCheck && ZooManager::connectionToZooAvailable());
     nlohmann::json responseJson;
     std::optional<nlohmann::json> modelLoadedTelemetryProperties;
 
@@ -721,7 +724,9 @@ fs::path getModelFromZoo(
         hasLock);
 
     if(internetIsAvailable) {
-        responseJson = zooManager.fetchModelDownloadLinks();
+        auto links = zooManager.fetchModelDownloadLinks();
+        if(!links) return std::nullopt;
+        responseJson = std::move(*links);
         if(utility::Telemetry::isTelemetryEnabled()) {
             modelLoadedTelemetryProperties = zooManager.getModelLoadedTelemetryProperties(responseJson);
         }
@@ -778,13 +783,28 @@ fs::path getModelFromZoo(
     zooManager.downloadModel(responseJson, cprCallback->getCprProgressCallback());
 
     // Store model as yaml in the cache folder
-    fs::path yamlPath = zooManager.getModelCacheFolderPath(cacheDirectory) / "model.yaml";
+    fs::path yamlPath = zooManager.getModelCacheFolderPath(zooManager.cacheDirectory) / "model.yaml";
     modelDescription.saveToYamlFile(yamlPath);
 
     // Find path to model in cache
     fs::path modelPath = zooManager.loadModelFromCache();
     emitZooModelLoadedTelemetry(std::move(modelLoadedTelemetryProperties), false);
     return modelPath;
+}
+
+fs::path getModelFromZoo(
+    const NNModelDescription& modelDescription, bool useCached, const fs::path& cacheDirectory, const std::string& apiKey, const std::string& progressFormat) {
+    if(!modelDescription.check()) throw std::runtime_error("Invalid model description:\n" + modelDescription.toString());
+
+    auto path = getModelForPlatform(ZooManager(modelDescription, cacheDirectory, apiKey), useCached, progressFormat);
+    if(!path) {
+        auto fallback = modelDescription;
+        fallback.platform = "RVC2";
+        logger::warn("Model Zoo has no RVC2NG export for '{}', falling back to RVC2 for on-device compilation.", fallback.model);
+        path = getModelForPlatform(ZooManager(fallback, cacheDirectory, apiKey), useCached, progressFormat, true);
+    }
+    if(!path) throw std::runtime_error(fmt::format("No RVC2NG or RVC2 export available for '{}'", modelDescription.model));
+    return *path;
 }
 
 bool downloadModelsFromZoo(const fs::path& path, const fs::path& cacheDirectory, const std::string& apiKey, const std::string& progressFormat) {
