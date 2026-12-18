@@ -69,6 +69,7 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     std::shared_ptr<Geometry> geometry;
     std::shared_ptr<Pool<ImgFrame>> depthFrames;
     std::shared_ptr<Pool<ImgFrame>> confidenceFrames;
+    bool confidenceLinked = true;  // Set before the threads start
 
     std::mutex mutex;  // Guards the members below, which the two threads share
     std::condition_variable inputReturned;
