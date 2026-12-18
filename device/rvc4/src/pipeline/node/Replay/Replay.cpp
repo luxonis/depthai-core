@@ -879,6 +879,42 @@ int containerFrameCount(const std::filesystem::path& path) {
     return frames;
 }
 
+bool parsedCapsHaveFormat(const std::filesystem::path& path, const Chain& chain) {
+    ensureGst();
+    GstElement* pipeline = gst_pipeline_new("depthai-replay-caps");
+    if(pipeline == nullptr) return false;
+    GstElement* source = gst_element_factory_make("filesrc", nullptr);
+    GstElement* demux = gst_element_factory_make(chain.demux, nullptr);
+    GstElement* parser = gst_element_factory_make(chain.parser, nullptr);
+    GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+    for(auto* element : {source, demux, parser, sink}) {
+        if(element != nullptr) gst_bin_add(GST_BIN(pipeline), element);
+    }
+    bool hasFormat = false;
+    if(source != nullptr && demux != nullptr && parser != nullptr && sink != nullptr && gst_element_link(source, demux) && gst_element_link(parser, sink)) {
+        g_object_set(source, "location", path.string().c_str(), nullptr);
+        g_signal_connect(demux, "pad-added", G_CALLBACK(linkPadToSink), parser);
+        gst_element_set_state(pipeline, GST_STATE_PAUSED);
+        GstBus* bus = gst_element_get_bus(pipeline);
+        GstMessage* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_ASYNC_DONE));
+        if(message != nullptr && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_DONE) {
+            GstPad* pad = gst_element_get_static_pad(sink, "sink");
+            GstCaps* caps = pad != nullptr ? gst_pad_get_current_caps(pad) : nullptr;
+            if(caps != nullptr && gst_caps_get_size(caps) > 0) {
+                const GstStructure* structure = gst_caps_get_structure(caps, 0);
+                hasFormat = gst_structure_has_field(structure, "chroma-format") && gst_structure_has_field(structure, "bit-depth-luma");
+            }
+            if(caps != nullptr) gst_caps_unref(caps);
+            if(pad != nullptr) gst_object_unref(pad);
+        }
+        if(message != nullptr) gst_message_unref(message);
+        gst_object_unref(bus);
+    }
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+    return hasFormat;
+}
+
 std::unique_ptr<GstPlayer> openFirst(const std::filesystem::path& path,
                                      const std::vector<Chain>& chains,
                                      const std::shared_ptr<spdlog::async_logger>& logger = nullptr) {
@@ -892,6 +928,15 @@ std::unique_ptr<GstPlayer> openFirst(const std::filesystem::path& path,
     std::vector<std::string> failedHardwareParsers;
     for(const auto& chain : chains) {
         if(chain.hardware && skipHardware) continue;
+        if(chain.hardware && chain.parser != nullptr && !parsedCapsHaveFormat(path, chain)) {
+            if(logger)
+                logger->debug("ReplayVideo decoder chain {} {} skipped for {}: the stream caps have no chroma-format or bit-depth-luma",
+                              chain.parser,
+                              chain.decoder,
+                              path.filename().string());
+            failedHardwareParsers.emplace_back(chain.parser);
+            continue;
+        }
         auto player = std::make_unique<GstPlayer>();
         if(player->open(path, chain)) {
             const bool hardwareFailed = !chain.hardware && chain.parser != nullptr
