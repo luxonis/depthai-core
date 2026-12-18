@@ -1788,7 +1788,7 @@ void PipelineImpl::start() {
                                                  });
 
     if(buildingOnHost && utility::getEnvAs<bool>("DEPTHAI_PIPELINE_DEBUGGING", false)) {
-        if(pipelineStateTraceOut) {
+        if(pipelineStateTraceOut && !pipelineStateTraceOut->isClosed()) {
             PipelineEventAggregationConfig cfg;
             cfg.repeatIntervalSeconds = 1;
             cfg.setTimestamp(std::chrono::steady_clock::now());
