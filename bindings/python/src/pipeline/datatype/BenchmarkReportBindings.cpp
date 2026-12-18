@@ -1,9 +1,8 @@
 #include <memory>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/BenchmarkReport.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 void bind_benchmarkreport(pybind11::module& m, void* pCallstack) {
     using namespace dai;

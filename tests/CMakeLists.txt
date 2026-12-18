@@ -356,10 +356,7 @@ if(DEPTHAI_TESTS_PCH)
     endif()
 endif()
 
-# For a test that includes MCAP: core builds MCAP without zstd, and may keep its MCAP symbols local
-# (cmake/depthai-core-hide-mcap.map), in which case the test needs its own
 function(dai_test_uses_mcap test_name)
-    target_compile_definitions(${test_name} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
     if(DEPTHAI_HIDES_MCAP_SYMBOLS)
         target_sources(${test_name} PRIVATE ${PROJECT_SOURCE_DIR}/src/utility/McapImpl.cpp)
         target_link_libraries(${test_name} PRIVATE lz4::lz4)
@@ -415,7 +412,6 @@ function(dai_add_test test_name test_src)
     # Catch2 returns 4 when every selected test case is skipped. Preserve that
     # result in CTest without hiding assertion failures or empty selections.
     set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 4)
-
 
     # Copy over required DLLs (Windows)
     if(WIN32)
@@ -595,6 +591,9 @@ dai_set_test_labels(depth_unit_test onhost ci)
 # MessageQueue tests
 dai_add_test(message_queue_test src/onhost_tests/message_queue_test.cpp)
 dai_set_test_labels(message_queue_test onhost ci)
+
+dai_add_test(pipeline_stop_full_queue_test src/onhost_tests/pipeline/pipeline_stop_full_queue_test.cpp)
+dai_set_test_labels(pipeline_stop_full_queue_test onhost ci)
 
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
@@ -1209,7 +1208,6 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(img_transformation_test ondevice rvc2_all rvc4 ci noreplayci)  # Replayed frames have no extrinsics device ID
 endif()
 
-
 # EEPROM undistortion test (RVC2 only)
 dai_add_test(eeprom_undistortion_test src/ondevice_tests/eeprom_undistortion_test.cpp)
 dai_set_test_labels(eeprom_undistortion_test ondevice rvc2_all ci)
@@ -1386,6 +1384,9 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(object_tracker_host_test src/onhost_tests/pipeline/node/object_tracker_test.cpp)
     target_include_directories(object_tracker_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     dai_set_test_labels(object_tracker_host_test onhost ci)
+
+    dai_add_test(record_video_host_test src/onhost_tests/pipeline/node/record_video_test.cpp)
+    dai_set_test_labels(record_video_host_test onhost ci)
 endif()
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
@@ -1394,6 +1395,15 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 # Record & Replay tests
+dai_add_test(device_rpc_test src/onhost_tests/device_rpc_test.cpp)
+dai_set_test_labels(device_rpc_test onhost ci)
+target_include_directories(device_rpc_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+if(DEPTHAI_ENABLE_MP4V2)
+    dai_add_test(encoded_video_recorder_test src/onhost_tests/encoded_video_recorder_test.cpp)
+    dai_set_test_labels(encoded_video_recorder_test onhost ci)
+    target_include_directories(encoded_video_recorder_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(encoded_video_recorder_test PRIVATE mp4v2::mp4v2)
+endif()
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(record_replay_test src/ondevice_tests/pipeline/node/record_replay_test.cpp)
     dai_set_test_labels(record_replay_test ondevice rvc2_all rvc4 rvc4ffc) # TODO(Morato) add to CI once the test is stable
@@ -1407,6 +1417,97 @@ if(DEPTHAI_FETCH_ARTIFACTS)
         # The RGBD replay case directly instantiates a generated protobuf message.
         target_link_libraries(replay_test PRIVATE messages)
     endif()
+endif()
+
+dai_add_test(replay_node_test src/onhost_tests/replay_node_test.cpp)
+dai_set_test_labels(replay_node_test onhost ci)
+target_include_directories(replay_node_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+dai_add_test(replay_pacing_test src/onhost_tests/replay_pacing_test.cpp)
+dai_set_test_labels(replay_pacing_test onhost ci)
+target_include_directories(replay_pacing_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(replay_node_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+dai_add_test(replay_archive_test src/onhost_tests/replay_archive_test.cpp)
+dai_set_test_labels(replay_archive_test onhost ci)
+target_include_directories(replay_archive_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(replay_archive_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    if(DEPTHAI_ENABLE_PROTOBUF)
+        dai_add_test(replay_directory_device_test src/ondevice_tests/replay_directory_device_test.cpp)
+        dai_set_test_labels(replay_directory_device_test ondevice rvc4)
+        set_tests_properties(replay_directory_device_test PROPERTIES RESOURCE_LOCK device)
+        target_include_directories(replay_directory_device_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        dai_test_uses_mcap(replay_directory_device_test)
+        target_link_libraries(replay_directory_device_test PRIVATE messages)
+        dai_add_test(replay_completion_device_test src/ondevice_tests/replay_completion_device_test.cpp)
+        dai_set_test_labels(replay_completion_device_test ondevice rvc4)
+        set_tests_properties(replay_completion_device_test PROPERTIES RESOURCE_LOCK device)
+        target_include_directories(replay_completion_device_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        dai_test_uses_mcap(replay_completion_device_test)
+        target_link_libraries(replay_completion_device_test PRIVATE messages)
+        dai_add_test(replay_spec_quick_test src/ondevice_tests/replay_spec_quick_test.cpp)
+        dai_set_test_labels(replay_spec_quick_test ondevice rvc4)
+        set_tests_properties(replay_spec_quick_test PROPERTIES RESOURCE_LOCK device)
+        target_include_directories(replay_spec_quick_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        dai_test_uses_mcap(replay_spec_quick_test)
+        target_link_libraries(replay_spec_quick_test PRIVATE messages LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+    endif()
+endif()
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF)
+    find_program(FFMPEG_EXECUTABLE ffmpeg)
+    find_program(PYTHON3_EXECUTABLE python3)
+    set(record_test_data "${CMAKE_CURRENT_BINARY_DIR}/record_test_data")
+    set(replay_test_data "${CMAKE_CURRENT_BINARY_DIR}/replay_test_data")
+    if(FFMPEG_EXECUTABLE AND PYTHON3_EXECUTABLE)
+        execute_process(
+            COMMAND ${PYTHON3_EXECUTABLE} -I -c "import cv2, numpy"
+            RESULT_VARIABLE record_replay_python_deps
+            OUTPUT_QUIET
+            ERROR_QUIET)
+        if(record_replay_python_deps EQUAL 0)
+            add_custom_command(OUTPUT "${record_test_data}/.done"
+                COMMAND ${PYTHON3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_record_test_data.py "${record_test_data}"
+                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_record_test_data.py)
+            add_custom_target(record_test_data_gen DEPENDS "${record_test_data}/.done")
+            add_custom_command(OUTPUT "${replay_test_data}/.done"
+                COMMAND ${PYTHON3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_replay_test_data.py "${replay_test_data}"
+                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_replay_test_data.py)
+            add_custom_target(replay_test_data_gen DEPENDS "${replay_test_data}/.done")
+        endif()
+    endif()
+
+    dai_add_test(record_node_host_test src/onhost_tests/pipeline/node/record_node_host_test.cpp)
+    dai_add_test(record_node_catalog_device_test src/ondevice_tests/pipeline/node/record_node_device_test.cpp)
+    dai_add_test(replay_node_host_test src/onhost_tests/pipeline/node/replay_node_host_test.cpp)
+    dai_add_test(replay_node_catalog_device_test src/ondevice_tests/pipeline/node/replay_node_device_test.cpp)
+    dai_add_test(replay_prepare_timeout_device_test src/ondevice_tests/pipeline/node/replay_prepare_timeout_device_test.cpp)
+
+    foreach(t record_node_host_test record_node_catalog_device_test)
+        target_include_directories(${t} PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include/depthai ${CMAKE_CURRENT_SOURCE_DIR}/src/helpers)
+        target_link_libraries(${t} PRIVATE messages)
+        dai_test_uses_mcap(${t})
+        target_compile_definitions(${t} PRIVATE RECORD_TEST_DATA="${record_test_data}")
+        if(TARGET record_test_data_gen)
+            add_dependencies(${t} record_test_data_gen)
+            target_compile_definitions(${t} PRIVATE RECORD_TEST_DATA_AVAILABLE=1)
+        endif()
+    endforeach()
+    foreach(t replay_node_host_test replay_node_catalog_device_test replay_prepare_timeout_device_test)
+        target_include_directories(${t} PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include/depthai ${CMAKE_CURRENT_SOURCE_DIR}/src/helpers)
+        target_link_libraries(${t} PRIVATE messages LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+        dai_test_uses_mcap(${t})
+        target_compile_definitions(${t} PRIVATE REPLAY_TEST_DATA="${replay_test_data}")
+        if(TARGET replay_test_data_gen)
+            add_dependencies(${t} replay_test_data_gen)
+            target_compile_definitions(${t} PRIVATE REPLAY_TEST_DATA_AVAILABLE=1)
+        endif()
+    endforeach()
+    dai_set_test_labels(record_node_host_test onhost ci)
+    dai_set_test_labels(record_node_catalog_device_test ondevice rvc4 ci noreplayci)
+    dai_set_test_labels(replay_node_host_test onhost ci)
+    dai_set_test_labels(replay_node_catalog_device_test ondevice rvc4 ci noreplayci)
+    dai_set_test_labels(replay_prepare_timeout_device_test ondevice rvc4 ci noreplayci)
+    set_tests_properties(record_node_catalog_device_test replay_node_catalog_device_test replay_prepare_timeout_device_test PROPERTIES RESOURCE_LOCK device)
 endif()
 
 # Camera tests
@@ -1430,7 +1531,6 @@ dai_set_test_labels(camera_sensor_geometry_extended_test ondevice rvc2_all ci_ni
 set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
     ENVIRONMENT "${test_env};DEPTHAI_AUTOCALIBRATION=OFF;DEPTHAI_GEOMETRY_EXTENDED=1"
     SKIP_RETURN_CODE 4)
-
 
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
@@ -1540,3 +1640,11 @@ endif()
 # Device OS version cache: the reconnect case drops the link
 dai_add_test(device_os_version_test src/ondevice_tests/device_os_version_test.cpp)
 dai_set_test_labels(device_os_version_test ondevice rvc2_all rvc4 ci noreplayci)
+
+foreach(t replay_test replay_node_test replay_node_host_test record_node_host_test record_video_host_test record_replay_test
+          replay_node_catalog_device_test record_node_catalog_device_test replay_prepare_timeout_device_test replay_directory_device_test
+          replay_completion_device_test replay_spec_quick_test camera_replay_geometry_test)
+    if(TEST ${t})
+        set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "DEPTHAI_REPLAY_CACHE=${CMAKE_CURRENT_BINARY_DIR}/replay_cache/${t}")
+    endif()
+endforeach()

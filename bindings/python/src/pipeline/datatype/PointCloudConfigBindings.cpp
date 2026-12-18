@@ -1,12 +1,11 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

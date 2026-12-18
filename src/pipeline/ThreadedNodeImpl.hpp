@@ -18,5 +18,9 @@ class ThreadedNode::Impl {
     std::shared_ptr<spdlog::async_logger> logger = makeLogger();
     std::uint64_t loggerProcessId = utility::currentProcessId();
     std::shared_ptr<std::mutex> waitMtx = std::make_shared<std::mutex>();
+    static const ThreadedNode*& current() {
+        thread_local const ThreadedNode* node = nullptr;
+        return node;
+    }
 };
 }  // namespace dai

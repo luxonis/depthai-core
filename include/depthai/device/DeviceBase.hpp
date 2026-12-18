@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -40,6 +41,8 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/Pimpl.hpp"
 #include "depthai/utility/ProfilingData.hpp"
+#include "depthai/utility/RecordingStore.hpp"
+#include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 #include "depthai/xlink/XLinkStream.hpp"
 
@@ -48,12 +51,14 @@ namespace dai {
 class Pipeline;
 class PipelineImpl;
 class CrashDumpManager;
+class DeviceReplayCache;
 /**
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
     friend class PipelineImpl;      // Needed for reconnections
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
+    friend class DeviceReplayCache;
 
    public:
     /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
@@ -612,6 +617,48 @@ class DeviceBase {
      * For OAK-D-Pro it should be `[{"LM3644", 2, 0x63}]`
      */
     std::vector<std::tuple<std::string, int, int>> getIrDrivers();
+
+    /**
+     * Lists recordings in the RVC4 device store.
+     * Names, sizes, creation time in milliseconds since the epoch, whether every node closed its files,
+     * and the absolute path of each recording directory on the device.
+     * @throws std::runtime_error when the device is not RVC4.
+     */
+    std::vector<RecordingInfo> listRecordings();
+
+    /**
+     * Copies one device recording into `<hostDir>/<name>/`.
+     * `hostDir` must already exist. The destination directory must not.
+     * A partial copy deletes the destination directory that this call created.
+     * @throws std::invalid_argument when the name fails the record name rules.
+     * @throws std::runtime_error when the device is not RVC4, the recording is missing or in use, or the copy fails.
+     */
+    void downloadRecording(const std::string& name, const std::filesystem::path& hostDir);
+
+    /**
+     * Deletes one recording from the RVC4 device store.
+     * @throws std::invalid_argument when the name fails the record name rules.
+     * @throws std::runtime_error when the device is not RVC4, or the recording is missing or in use.
+     */
+    void deleteRecording(const std::string& name);
+
+    /**
+     * Reads the RVC4 replay cache. Firmware implements the call. A missing method throws.
+     * @throws std::runtime_error when the device is not RVC4 or the call fails.
+     */
+    ReplayCacheInfo getReplayCacheInfo();
+
+    /**
+     * Sets the RVC4 replay-cache limit in bytes. The new limit removes nothing by itself.
+     * @throws std::runtime_error when the device is not RVC4 or the call fails.
+     */
+    void setReplayCacheLimit(std::uint64_t bytes);
+
+    /**
+     * Removes RVC4 replay-cache entries that are not in use.
+     * @throws std::runtime_error when the device is not RVC4 or the call fails.
+     */
+    void clearReplayCache();
 
     /**
      * Retrieves current device state in a crash dump format.
@@ -1339,11 +1386,6 @@ class DeviceBase {
      */
     void setExternalStrobeEnable(dai::CameraBoardSocket exposureMasterSocket);
 
-    /**
-     * Mock camera features from a recording. Used for holistic record and replay.
-     */
-    void mockCameraFeatures(const std::filesystem::path& replayPath);
-
    protected:
     std::shared_ptr<XLinkConnection> connection;
 
@@ -1385,6 +1427,7 @@ class DeviceBase {
     void init(const Config& config, const DeviceInfo& devInfo, const std::filesystem::path& pathToCmd);
 
    private:
+    std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> prepareRecordingDownloadWithStatus();
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
     void tryGetDevice();
     void startTelemetryLifecycle(bool reconnect);
@@ -1466,6 +1509,7 @@ class DeviceBase {
 
     void notifyPipelineDeviceState(DeviceState state);
 
+    void mockCameraFeatures(const std::filesystem::path& replayPath);
     bool hasMockedFeatures = false;
 };
 }  // namespace dai

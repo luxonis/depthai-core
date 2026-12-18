@@ -1,19 +1,17 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/NeuralDepthConfig.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_neuraldepthconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<NeuralDepthConfig, Py<NeuralDepthConfig>, Buffer, py::smart_holder> neuralDepthConfig(
-        m, "NeuralDepthConfig", DOC(dai, NeuralDepthConfig));
+    py::class_<NeuralDepthConfig, Py<NeuralDepthConfig>, Buffer, py::smart_holder> neuralDepthConfig(m, "NeuralDepthConfig", DOC(dai, NeuralDepthConfig));
     py::class_<NeuralDepthConfig::AlgorithmControl> algorithmControl(neuralDepthConfig, "AlgorithmControl", DOC(dai, NeuralDepthConfig, AlgorithmControl));
     py::class_<NeuralDepthConfig::PostProcessing> postProcessing(neuralDepthConfig, "PostProcessing", DOC(dai, NeuralDepthConfig, PostProcessing));
 

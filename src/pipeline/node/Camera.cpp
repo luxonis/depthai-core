@@ -1,15 +1,23 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/utility/ReplayCache.hpp"
+#include "device/DeviceReplayCache.hpp"
 #include "utility/CameraFeatures.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include "opencv/ReplayInternal.hpp"
+#endif
 
 namespace dai {
 namespace node {
@@ -23,6 +31,7 @@ class Camera::Impl {
     };
 
     int32_t nextOutputRequestId = 0;
+    std::optional<CameraBoardSocket> absentReplaySocket;
 
     std::vector<OutputRequest> outputRequests;
 
@@ -42,6 +51,9 @@ class Camera::Impl {
     }
 
     void buildStage1(Camera& parent) {
+        if(absentReplaySocket) {
+            throw std::runtime_error("Camera socket " + dai::toString(*absentReplaySocket) + " is not connected");
+        }
         size_t numUnconnectedOutputs = 0;
         for(const auto& outputRequest : outputRequests) {
             bool hasQueue = !parent.dynamicOutputs[std::to_string(outputRequest.id)].getQueueConnections().empty();
@@ -149,6 +161,19 @@ std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket,
 }
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 std::shared_ptr<Camera> Camera::build(CameraBoardSocket boardSocket, ReplayVideo& replay) {
+    const auto device = getDevice();
+    if(!device) throw std::runtime_error("Device pointer is not valid");
+    bool connected = false;
+    for(const auto socket : device->getConnectedCameras()) {
+        if(socket == boardSocket) connected = true;
+    }
+    if(!connected) {
+        properties.boardSocket = boardSocket;
+        isBuilt = true;
+        pimpl->absentReplaySocket = boardSocket;
+        setMockIsp(replay);
+        return std::static_pointer_cast<Camera>(shared_from_this());
+    }
     auto cam = build(boardSocket);
     cam->setMockIsp(replay);
     return cam;
@@ -258,33 +283,65 @@ Node::Output* Camera::requestOutput(const Capability& capability, bool onHost) {
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+namespace {
+
+bool replayPathIsArchive(const std::filesystem::path& path) {
+    auto filename = path.filename().string();
+    std::transform(filename.begin(), filename.end(), filename.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return filename.size() >= 4 && (filename.find(".tar") != std::string::npos || filename.find(".tgz") != std::string::npos);
+}
+
+}  // namespace
+
 Camera& Camera::setMockIsp(ReplayVideo& replay) {
-    if(!replay.getReplayVideoFile().empty()) {
-        auto [width, height] = replay.getSize();
-        double fps = (double)replay.getFps();
-        if(width <= 0 || height <= 0) {
-            const auto& [vidWidth, vidHeight, vidFps] = utility::getVideoSize(replay.getReplayVideoFile().string());
-            width = vidWidth;
-            height = vidHeight;
-            fps = vidFps;
-        }
-        properties.mockIspWidth = width;
-        properties.mockIspHeight = height;
-        properties.mockIspFps = fps;
-
-        auto mockDevice = device ? device : getParentPipeline().getDefaultDevice();
-        if(mockDevice) {
-            if(mockDevice->getPlatform() == Platform::RVC2) {
-                replay.setOutFrameType(ImgFrame::Type::YUV420p);
-            } else {
-                replay.setOutFrameType(ImgFrame::Type::NV12);
-            }
-        }
-
-        replay.out.link(mockIsp);
-    } else {
+    const auto source = replay.getReplayVideoFile();
+    if(source.empty()) {
         throw std::runtime_error("ReplayVideo video path not set");
     }
+
+    auto mockDevice = device ? device : getParentPipeline().getDefaultDevice();
+    const bool rvc2 = mockDevice && mockDevice->getPlatform() == Platform::RVC2;
+    replay.setOutFrameType(rvc2 ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
+
+    auto [width, height] = replay.getSize();
+    double fps = replay.getFps();
+    const bool needSize = width <= 0 || height <= 0;
+    const bool needFps = !(fps > 0.0);
+    if(needSize || needFps) {
+        int probedWidth = 0;
+        int probedHeight = 0;
+        double probedFps = 0.0;
+        if(replay.getSourceLocation() == ReplaySourceLocation::DEVICE) {
+            if(!mockDevice) throw std::runtime_error("ReplayVideo source size is not set");
+            const auto size = DeviceReplayCache::sourceSize(*mockDevice, source.string());
+            probedWidth = std::get<0>(size);
+            probedHeight = std::get<1>(size);
+            probedFps = std::get<2>(size);
+        } else if(std::filesystem::is_directory(source)) {
+            const auto probed = replay::probeMediaSize(source);
+            probedWidth = std::get<0>(probed);
+            probedHeight = std::get<1>(probed);
+            probedFps = std::get<2>(probed);
+        } else if(replayPathIsArchive(source)) {
+            if(needSize) throw std::runtime_error("ReplayVideo source size is not set");
+        } else {
+            const auto [vidWidth, vidHeight, vidFps] = utility::getVideoSize(source.string());
+            probedWidth = static_cast<int>(vidWidth);
+            probedHeight = static_cast<int>(vidHeight);
+            probedFps = vidFps;
+        }
+        if(needSize) {
+            width = probedWidth;
+            height = probedHeight;
+        }
+        if(needFps) fps = probedFps > 0.0 ? probedFps : 30.0;
+    }
+    if(width <= 0 || height <= 0) throw std::runtime_error("ReplayVideo source size is not set");
+
+    properties.mockIspWidth = width;
+    properties.mockIspHeight = height;
+    properties.mockIspFps = fps;
+    replay.out.link(mockIsp);
     return *this;
 }
 #endif
