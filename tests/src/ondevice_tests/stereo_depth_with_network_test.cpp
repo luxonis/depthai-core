@@ -4,9 +4,12 @@
  * On RVC2, StereoDepth produced only zeros, with normal FPS and nothing logged, as soon
  * as a NeuralNetwork ran in the same pipeline: the network blob was received into DDR
  * memory that the pipeline expects to find zeroed at boot, and the rectifier built itself
- * from that memory. The synthetic textured stereo pair keeps the check independent of the
- * scene; the network runs on CAM_A and does not touch the depth. Both rectification paths
- * are covered. Run with a connected RVC2 or RVC4 device.
+ * from that memory. The test guards that behaviour as a user sees it, not the memory
+ * state: it fails on the firmware that showed it and passes once the rectifier
+ * initializes its members or XLink keeps its buffers out of the pipeline's memory. The
+ * synthetic textured stereo pair keeps the check independent of the scene; the network
+ * runs on CAM_A and does not touch the depth. Both rectification paths are covered. Run
+ * with a connected RVC2 or RVC4 device.
  */
 #include <array>
 #include <catch2/catch_all.hpp>
