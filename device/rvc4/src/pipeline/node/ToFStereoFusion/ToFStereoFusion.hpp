@@ -41,8 +41,6 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     struct Geometry {                // Changes only with the calibration. A frame keeps its own reference, so both threads can use it
         float focalBaseline = 0.0f;  // Pixels times millimeters
         ImgTransformation left, right;
-        cv::Rect outputRegion;
-        ImgTransformation outputTransformation;
     };
     struct NetworkInput {
         std::shared_ptr<NNData> data;
@@ -63,7 +61,6 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     void composeLoop();
     void alignTargetLoop();
     void updateGeometry(const ImgFrame& left, const ImgFrame& right);
-    void setOutputRegion(Geometry& target);
 
     ImageAlignCpuExecutor prepareExecutor, composeExecutor;
     std::shared_ptr<Geometry> geometry;

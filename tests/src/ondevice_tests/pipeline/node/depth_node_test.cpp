@@ -369,12 +369,11 @@ TEST_CASE("ToFStereoFusion: depth and confidence are in the rectified left view"
     if(device->getPlatform() != Platform::RVC4 || !deviceReportsTofSensor(device) || device->getStereoPairs().empty()) {
         SKIP("Requires RVC4 with stereo and ToF.");
     }
-    const bool crop = GENERATE(false, true);
     const auto pair = requireFirstStereoPairForTest(device);
     auto left = pipeline.create<node::Camera>()->build(pair.left);
     auto right = pipeline.create<node::Camera>()->build(pair.right);
     auto fusion = pipeline.create<beta::node::ToFStereoFusion>()->build(left, right, 15.f);
-    fusion->initialConfig->setConfidenceThreshold(0.0f).setCropToOverlap(crop);
+    fusion->initialConfig->setConfidenceThreshold(0.0f);
     auto depthQueue = fusion->depth.createOutputQueue(4, false);
     auto confidenceQueue = fusion->confidence.createOutputQueue(4, false);
     auto rectifiedQueue = fusion->rectification->output1.createOutputQueue(4, false);
@@ -387,14 +386,9 @@ TEST_CASE("ToFStereoFusion: depth and confidence are in the rectified left view"
     REQUIRE(depth->getType() == ImgFrame::Type::RAW16);
     REQUIRE(confidence->getType() == ImgFrame::Type::RAW8);
     REQUIRE(confidence->transformation.isEqualTransformation(depth->transformation));
-    if(crop) {
-        REQUIRE(depth->getWidth() < 1280);
-        REQUIRE(depth->transformation.getExtrinsics().rotationMatrix == rectified->transformation.getExtrinsics().rotationMatrix);
-    } else {
-        REQUIRE(depth->getWidth() == 1280);
-        REQUIRE(depth->getHeight() == 800);
-        REQUIRE(depth->transformation.isEqualTransformation(rectified->transformation));
-    }
+    REQUIRE(depth->getWidth() == 1280);
+    REQUIRE(depth->getHeight() == 800);
+    REQUIRE(depth->transformation.isEqualTransformation(rectified->transformation));
     const auto* pixels = reinterpret_cast<const uint16_t*>(depth->getData().data());
     const size_t pixelCount = static_cast<size_t>(depth->getWidth()) * depth->getHeight();
     const auto valid = pixelCount - static_cast<size_t>(std::count(pixels, pixels + pixelCount, uint16_t{0}));

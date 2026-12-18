@@ -117,7 +117,6 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
     tof->buildWithRawSize(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps, tofRawSizeFromEnvironment(dai::node::ToF::DEFAULT_RAW_SIZE));
     tof->tofBaseNode.depth.link(tofSync->inputs["depth"]);  // Align takes the depth of a group from the entry "depth"
     tof->tofBaseNode.confidence.link(tofSync->inputs["confidence"]);
-    tof->tofBaseNode.depth.link(tofReference);
     return std::static_pointer_cast<ToFStereoFusion>(shared_from_this());
 }
 
