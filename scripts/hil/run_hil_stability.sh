@@ -1,4 +1,6 @@
 #!/bin/bash
+# Runs the stability test on the testbed's device.
+# Usage: run_hil_stability.sh <depthai version or "latest"> <protocol: tcpip|usb> <timeout in hours or "unlimited"> <wheel dir> [platform: rvc4|rvc2]
 
 # Get depthai version from input argument or print message
 DEPTHAI_VERSION="$1"
@@ -24,13 +26,25 @@ else
     pip install --no-cache-dir --extra-index-url "$RELEASE_URL" --extra-index-url "$SNAPSHOT_URL" depthai=="$DEPTHAI_VERSION"
 fi
 
-export DEPTHAI_PLATFORM=rvc4
+# The platform and protocol select the device; the stability script picks its pipeline by the device's platform.
+export DEPTHAI_PLATFORM="${5:-rvc4}"
 export DEPTHAI_PROTOCOL="${2:-tcpip}"
 export DISPLAY=:99
+# The first device crash ends the run: no reconnection. depthai still saves the crash dump first and logs its path.
+export DEPTHAI_RECONNECT_TIMEOUT=0
+# The testbed host's web server publishes the stability logs from /var/www/html/logs. A crash dump saved there gets a link,
+# http://<testbed host>/logs/crashdumps/<file>, which the HIL stability server posts to Slack when the run ends.
+CRASHDUMP_DIR=/var/www/html/logs/crashdumps
+if mkdir -p "$CRASHDUMP_DIR" && [ -w "$CRASHDUMP_DIR" ]; then
+    export DEPTHAI_CRASHDUMP="$CRASHDUMP_DIR"
+else
+    echo "Cannot write $CRASHDUMP_DIR; crash dumps stay in ~/.cache/depthai/crashdumps"
+fi
 
 TIMEOUT_ARGS=()
 if [[ -n "$3" && "$3" != unlimited ]]; then
     TIMEOUT_ARGS=(--timeout "$3")
 fi
 
-python tests/stability/stability_test_depthai.py "${TIMEOUT_ARGS[@]}"
+# -u: the log is read while the test runs
+python -u tests/stability/stability_test_depthai.py "${TIMEOUT_ARGS[@]}"
