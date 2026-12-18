@@ -27,6 +27,20 @@ class ToFConfig : public Buffer {
 
     uint16_t phaseUnwrapErrorThreshold = 100;
 
+    /**
+     * Minimum confidence of a depth pixel, on the scale of the confidence output (0..255).
+     * The depth of a pixel with a lower confidence is set to 0 (invalid). 0 keeps all pixels.
+     * Not set means the default of the platform: 100 on RVC4, 0 (no filtering) on RVC2.
+     * On RVC2 the confidence output is the amplitude, so the threshold is an amplitude there.
+     * Supports initialConfig and runtime inputConfig.
+     */
+    std::optional<uint8_t> confidenceThreshold;
+
+    /// Confidence threshold of RVC4 when confidenceThreshold is not set
+    static constexpr uint8_t DEFAULT_CONFIDENCE_THRESHOLD_RVC4 = 100;
+    /// Confidence threshold of RVC2 when confidenceThreshold is not set: no filtering
+    static constexpr uint8_t DEFAULT_CONFIDENCE_THRESHOLD_RVC2 = 0;
+
     bool enablePhaseShuffleTemporalFilter = true;
 
     bool enableBurstMode = false;  // Decodes 4 frames at a time: output fps is 4 times lower, less motion blur
@@ -59,6 +73,11 @@ class ToFConfig : public Buffer {
      */
     ToFConfig& setMedianFilter(filters::params::MedianFilter median);
 
+    /**
+     * @param threshold Minimum confidence (0..255) of a depth pixel; 0 keeps all pixels
+     */
+    ToFConfig& setConfidenceThreshold(uint8_t threshold);
+
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 
     DatatypeEnum getDatatype() const override {
@@ -84,7 +103,8 @@ class ToFConfig : public Buffer {
                            enablePhaseUnwrapping,
                            phaseUnwrappingLevel,
                            phaseUnwrapErrorThreshold,
-                           enableIntermediateDepth);
+                           enableIntermediateDepth,
+                           confidenceThreshold);
 };
 
 }  // namespace dai

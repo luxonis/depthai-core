@@ -4,6 +4,9 @@
 RVC2 displays: depth, amplitude, intensity, rawDepth.
 RVC4 displays: depth, amplitude, intensity, confidence.
 
+The slider of the depth window sets the confidence threshold of the depth
+(on RVC2 the confidence is the amplitude and the default is 0: no filtering).
+
 Press 'q' to quit.
 """
 
@@ -48,7 +51,19 @@ def main():
         platformName = "RVC2" if isRVC2 else "RVC4"
         print(f"Detected {platformName} - showing queues: {', '.join(outputQueues)}")
 
+        configInputQueue = tof.inputConfig.createInputQueue()
+
+        def setConfidenceThreshold(value):
+            config = dai.ToFConfig()
+            config.profile = profile
+            config.confidenceThreshold = value
+            configInputQueue.send(config)
+
+        # The slider starts at the default of the platform
+        defaultThreshold = dai.ToFConfig.DEFAULT_CONFIDENCE_THRESHOLD_RVC2 if isRVC2 else dai.ToFConfig.DEFAULT_CONFIDENCE_THRESHOLD_RVC4
         p.start()
+        cv2.namedWindow("depth")
+        cv2.createTrackbar("Confidence", "depth", defaultThreshold, 255, setConfidenceThreshold)
         while p.isRunning():
             for name, queue in outputQueues.items():
                 frame = queue.tryGet()
