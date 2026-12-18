@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 
+#include "DeviceCloseHelpers.hpp"
 #include "DeviceLogger.hpp"
 #include "depthai-bootloader-shared/Bootloader.hpp"
 #include "depthai-bootloader-shared/XLinkConstants.hpp"
@@ -15,6 +16,7 @@
 #include "pipeline/Pipeline.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Initialization.hpp"
+#include "utility/Logging.hpp"
 #include "utility/Resources.hpp"
 
 namespace dai {
@@ -22,7 +24,7 @@ namespace dai {
 Device::Device() : DeviceBase() {}
 
 Device::~Device() {
-    DeviceBase::close();
+    detail::closeNoexcept([this]() { DeviceBase::close(); }, [](const char* what) { logger::warn("Device close failed: {}", what); });
 }
 
 void Device::closeImpl() {
