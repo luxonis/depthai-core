@@ -222,10 +222,11 @@ std::mutex& openSensorsMtx() {  // Never destroyed: at exit the global pipeline 
     static auto* mtx = new std::mutex;
     return *mtx;
 }
-std::vector<CameraSensor*>& openSensors() {  // The open sensors, for closeAllDevices(); never destroyed either
+std::vector<CameraSensor*>& openSensors() {  // The started sensors, for closeAllDevices(); never destroyed either
     static auto* sensors = new std::vector<CameraSensor*>;
     return *sensors;
 }
+std::atomic<bool> allDevicesClosed{false};  // closeAllDevices() ran: the session ends, so a camera that starts later stays closed
 }  // namespace
 
 std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t sequenceNumber, const std::string& output) {
@@ -929,12 +930,14 @@ void CameraSensor::run() {
     auto camM = CameraSingleton::getInstance().cameraModule;
     DAI_CHECK_IN(camM);
     loadCorrectTuning();
-    auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
-    DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     {
         std::lock_guard lock(openSensorsMtx());
         openSensors().push_back(this);
     }
+    std::lock_guard closeLock(closeDeviceMtx);     // Held until the camera loop runs, so closeDevice() never sees a half-configured camera
+    if(stopRequested || allDevicesClosed) return;  // Closed before the camera opened
+    auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
+    DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     res = mDevice->ops->initialize(mDevice, this);
     int specIndex{0};
     float fps{0.0f};
@@ -1064,6 +1067,7 @@ void CameraSensor::stop() {
 
 void CameraSensor::closeDevice() {
     std::lock_guard lock(closeDeviceMtx);
+    stopRequested = true;  // A run() that has not opened the camera yet leaves it closed
     if(mDevice == nullptr) {
         return;
     }
@@ -1084,6 +1088,7 @@ void CameraSensor::closeDevice() {
 }
 
 void CameraSensor::closeAllDevices() {
+    allDevicesClosed = true;
     std::lock_guard lock(openSensorsMtx());
     for(auto* sensor : openSensors()) {
         sensor->closeDevice();
