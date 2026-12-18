@@ -1069,11 +1069,11 @@ void CameraSensor::stop() {
 void CameraSensor::closeDevice() {
     std::lock_guard lock(closeDeviceMtx);
     stopRequested = true;  // A run() that has not opened the camera yet leaves it closed
+    closingDevice = true;  // Also for a camera that never opened: its controls stay away from the HAL
     if(mDevice == nullptr) {
         return;
     }
     const auto start = std::chrono::steady_clock::now();
-    closingDevice = true;
     if(cameraPool) {
         cameraPool->stop();
     }
@@ -1159,8 +1159,8 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
 
 void CameraSensor::applyCameraControl(dai::CameraControl control) {
     logger->trace("applyCameraControl() called");
-    if(closingDevice) {
-        return;  // Nothing may reach the HAL for a closed camera
+    if(closingDevice || allDevicesClosed) {
+        return;  // Nothing may reach the HAL for a closed camera, or one that the session end kept closed
     }
     std::lock_guard lock(curSettingsNextLock);
     if(!curSettingsNextChanged) {
