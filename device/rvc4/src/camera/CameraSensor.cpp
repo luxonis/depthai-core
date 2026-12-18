@@ -648,6 +648,7 @@ void CameraSensor::cameraLoop() {
         curRequest.num_output_buffers = outputBuffers.size();
         curRequest.output_buffers = outputBuffers.data();
         auto res = mDevice->ops->process_capture_request(mDevice, &curRequest);
+        if(res != 0 && closingDevice) break;  // closeDevice() flushed the camera
         DAI_CHECK_IN(res == 0);
         ++frameNumber;
     }
@@ -1076,10 +1077,11 @@ void CameraSensor::closeDevice() {
     if(cameraPool) {
         cameraPool->stop();
     }
+    mDevice->ops->flush(mDevice);  // Before the join: it also returns a request the camera loop waits on
     if(camThread.joinable()) {
         camThread.join();
     }
-    mDevice->ops->flush(mDevice);
+    mDevice->ops->flush(mDevice);  // A request the loop sent after the first flush
     mDevice->common.close(&mDevice->common);
     mDevice = nullptr;
     logger->info("Camera[{}] closed in {} ms",
