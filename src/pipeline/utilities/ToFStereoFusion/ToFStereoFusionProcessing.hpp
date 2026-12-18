@@ -87,6 +87,11 @@ class ToFStereoFusionProcessor {
         cellSum.resize(static_cast<size_t>(kLowWidth) * kLowHeight);
         cellCount.resize(cellSum.size());
         tofDisparity.resize(static_cast<size_t>(kToFWidth) * kToFHeight);
+        if(inputs.histogram != clearedHistogram || histogramBin.size() != cellSum.size()) {  // A buffer that this processor has not written yet
+            std::memset(inputs.histogram, 0, cellSum.size() * kHistogramBins);
+            histogramBin.assign(cellSum.size(), kNoHistogramBin);
+            clearedHistogram = inputs.histogram;
+        }
         executor(
             cv::Range(0, kLowHeight),
             [&](const cv::Range& rows) {
@@ -145,6 +150,7 @@ class ToFStereoFusionProcessor {
     static constexpr int kFillPasses = 2;
     static constexpr int kBlocksWidth = kToFWidth / kBlock4, kBlocksHeight = kToFHeight / kBlock4;
     static constexpr double kStripes = 16.0;
+    static constexpr uint8_t kNoHistogramBin = 255;
 
     struct Bilinear {
         int first, second;
@@ -192,7 +198,11 @@ class ToFStereoFusionProcessor {
             auto* geometry = inputs.geometry + cell * kGeometryChannels;
             auto* histogram = inputs.histogram + cell * kHistogramBins;
             std::memset(geometry, 0, kGeometryChannels);
-            std::memset(histogram, 0, kHistogramBins);
+            if(const uint8_t last = histogramBin[cell]; last != kNoHistogramBin) {  // Only the two bins of the last frame are not 0
+                histogram[last] = 0;
+                if(last + 1 < kHistogramBins) histogram[last + 1] = 0;
+                histogramBin[cell] = kNoHistogramBin;
+            }
             cellSum[cell] = sum;
             cellCount[cell] = static_cast<uint8_t>(validPixels);
             if(validPixels == 0) {
@@ -217,6 +227,7 @@ class ToFStereoFusionProcessor {
             const float fraction = std::min(position - static_cast<float>(bin), 1.0f);
             const float mass = gate * cellConfidence;
             histogram[bin] = quantizeUnit((1.0f - fraction) * mass);
+            histogramBin[cell] = static_cast<uint8_t>(bin);
             if(bin + 1 < kHistogramBins) histogram[bin + 1] = quantizeUnit(fraction * mass);
         }
     }
@@ -441,6 +452,8 @@ class ToFStereoFusionProcessor {
     cv::Mat valid, support;          // ToF pixels with depth, and the ones near them
     std::vector<float> cellSum;      // Sum of the ToF disparities of each cell of the network inputs
     std::vector<uint8_t> cellCount;  // ToF pixels with depth in each cell
+    std::vector<uint8_t> histogramBin;          // First histogram bin that the last pack() set in each cell, or kNoHistogramBin
+    const uint8_t* clearedHistogram = nullptr;  // Histogram buffer that histogramBin describes
     std::vector<float> blocks, previousBlocks;
     std::vector<float> tofDisparity;  // For each ToF pixel, from pack()
     std::vector<float> correction;    // For each ToF pixel, from compose()

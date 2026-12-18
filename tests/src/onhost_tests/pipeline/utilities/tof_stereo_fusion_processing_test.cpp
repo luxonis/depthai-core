@@ -71,6 +71,21 @@ TEST_CASE("ToF-stereo fusion packs the ToF depth and confidence of a cell") {
     }
 }
 
+TEST_CASE("ToF-stereo fusion leaves no histogram bins of the last frame in a reused buffer") {
+    Fixture reused, fresh;
+    reused.pack();  // 30 px: bins 7 and 8
+    for(auto* f : {&reused, &fresh}) {
+        f->depth.setTo(1000);                                    // 60 px: bin 15
+        f->depth(cv::Rect(0, 0, 64, 64)).setTo(0);               // No ToF depth
+        f->depth(cv::Rect(100, 100, 64, 64)).setTo(319);         // 188 px, the maximum: the last bin
+        f->pack();
+    }
+    CHECK(reused.histogram == fresh.histogram);
+    CHECK(reused.histogram[7] == 0);
+    reused.pack();
+    CHECK(reused.histogram == fresh.histogram);
+}
+
 TEST_CASE("ToF-stereo fusion gives a low-confidence outlier almost no weight") {
     Fixture f;
     f.depth.at<uint16_t>(0, 0) = 500;  // 120 px
