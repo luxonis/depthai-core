@@ -191,14 +191,14 @@ void ToFBase::run() {
                 auto* dst = reinterpret_cast<uint16_t*>(depthFrame->getData().data());
                 constexpr uint16_t DEPTH_MM_MASK = 0x1FFF;
                 const auto& r2pLut = vd55h1->radialToPerpLut();
-                // The threshold is on the scale of the confidence output: the same lookup table converts the plane
+                const auto& confidenceOutputLut = *confidenceLut;
                 const auto* confidenceSrc = confidenceThreshold > 0 ? reinterpret_cast<const uint16_t*>(vd55h1->getConfidencePtr()) : nullptr;
                 for(uint32_t srcX = 0; srcX < ippW; ++srcX) {
                     uint32_t dstIdx = srcX * ippH;
                     for(uint32_t srcY = 0; srcY < ippH; ++srcY, ++dstIdx) {
                         const uint32_t srcIdx = srcX + srcY * ippW;
                         const uint16_t depthMm = src[srcIdx] & DEPTH_MM_MASK;
-                        const bool confident = confidenceSrc == nullptr || (*confidenceLut)[confidenceSrc[srcIdx]] >= confidenceThreshold;
+                        const bool confident = confidenceSrc == nullptr || confidenceOutputLut[confidenceSrc[srcIdx]] >= confidenceThreshold;
                         dst[dstIdx] = (depthMm == 0 || depthMm >= 6500 || !confident) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
                     }
                 }
@@ -261,8 +261,8 @@ bool ToFBase::initialize(const std::shared_ptr<ImgFrame>& inImage,
     logger->info("ToF: optional outputs — amplitude={} confidence={} intensity={}", wantAmplitude, wantConfidence, wantIntensity);
 
     try {
-        // The confidence plane is always made: the confidence threshold of the depth reads it, also without a confidence output
-        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, true, wantIntensity, logger);
+        constexpr bool confidencePlaneForDepthThreshold = true;
+        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, confidencePlaneForDepthThreshold, wantIntensity, logger);
     } catch(const std::exception& e) {
         logger->error("ToF: failed to initialise VD55H1 processor: {}", e.what());
         return false;
