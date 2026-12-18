@@ -26,6 +26,7 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
 #include "utility/ArchiveSession.hpp"
+#include "utility/DevicePaths.hpp"
 #include "utility/Environment.hpp"
 #include "utility/InterruptCheck.hpp"
 #include "utility/Platform.hpp"
@@ -853,7 +854,7 @@ void ReplayVideo::buildStage1() {
         const std::filesystem::path sourcePath(properties.sourcePath);
         if(location == ReplaySourceLocation::DEVICE) {
             if(onHost) throw std::runtime_error("ReplayVideo DEVICE source cannot run on the host");
-            if(!sourcePath.is_absolute()) throw std::runtime_error("ReplayVideo device path must be absolute: " + sourcePath.string());
+            if(!devicepaths::isAbsolute(properties.sourcePath)) throw std::runtime_error("ReplayVideo device path must be absolute: " + properties.sourcePath);
         }
         applyEnv(properties.persistentUpload, properties.persistentUploadSet, properties.decodeMode, properties.decodeModeSet, "ReplayVideo");
         const bool predecode = properties.decodeMode == static_cast<std::int32_t>(ReplayDecodeMode::PRE_DECODE);
@@ -935,9 +936,8 @@ void ReplayVideo::buildStage1() {
             if(!directory && !pairedMetadata.empty()) {
                 hash = replay::sha1OfFileAndMetadata(sourcePath, pairedMetadata);
                 const auto uploaded = uploadFilePair(*getDevice(), logger, sourcePath, pairedMetadata, hash);
-                const std::filesystem::path cacheDirectory(uploaded.second);
-                properties.resolvedPath = (cacheDirectory / sourcePath.filename()).string();
-                properties.resolvedMetadataPath = (cacheDirectory / pairedMetadata.filename()).string();
+                properties.resolvedPath = devicepaths::join(uploaded.second, sourcePath.filename().string());
+                properties.resolvedMetadataPath = devicepaths::join(uploaded.second, pairedMetadata.filename().string());
             } else if(directory) {
                 std::tie(hash, properties.resolvedPath) = uploadDirectory(*getDevice(), logger, sourcePath);
                 if(properties.metadataPathSet) {
@@ -1224,7 +1224,8 @@ void ReplayMetadataOnly::buildStage1() {
         const std::filesystem::path sourcePath(properties.sourcePath);
         if(location == ReplaySourceLocation::DEVICE) {
             if(onHost) throw std::runtime_error("ReplayMetadataOnly DEVICE source cannot run on the host");
-            if(!sourcePath.is_absolute()) throw std::runtime_error("ReplayMetadataOnly device path must be absolute: " + sourcePath.string());
+            if(!devicepaths::isAbsolute(properties.sourcePath))
+                throw std::runtime_error("ReplayMetadataOnly device path must be absolute: " + properties.sourcePath);
         }
         std::int32_t ignoredDecode = 0;
         applyEnv(properties.persistentUpload, properties.persistentUploadSet, ignoredDecode, true, "ReplayMetadataOnly");
