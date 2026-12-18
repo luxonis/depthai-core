@@ -73,7 +73,7 @@ using replay_test::makeDaiFrame;
 using replay_test::makeS1;
 using replay_test::makeTar;
 using replay_test::meanY;
-using replay_test::near;
+using replay_test::closeTo;
 using replay_test::pixelsEqual;
 using replay_test::rangeSeq;
 using replay_test::rangeTs;
@@ -152,10 +152,10 @@ void checkC3(const dai::ImgFrame& frame, int index) {
     CHECK(size.first == 1920);
     CHECK(size.second == 1080);
     const auto intrinsics = frame.transformation.getIntrinsicMatrix();
-    CHECK(near(intrinsics[0][0], 960.0, 0.01));
-    CHECK(near(intrinsics[1][1], 960.0, 0.01));
-    CHECK(near(intrinsics[0][2], 960.0, 0.01));
-    CHECK(near(intrinsics[1][2], 540.0, 0.01));
+    CHECK(closeTo(intrinsics[0][0], 960.0, 0.01));
+    CHECK(closeTo(intrinsics[1][1], 960.0, 0.01));
+    CHECK(closeTo(intrinsics[0][2], 960.0, 0.01));
+    CHECK(closeTo(intrinsics[1][2], 540.0, 0.01));
 }
 
 bool matrixIsIdentity(const std::array<std::array<float, 3>, 3>& matrix) {
@@ -291,7 +291,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         CHECK(frames[0]->getType() == dai::ImgFrame::Type::YUV420p);
         CHECK(frames[0]->getWidth() == 64);
         CHECK(frames[0]->getHeight() == 48);
-        CHECK(near(meanY(*frames[0]), 98.0, 2.0));
+        CHECK(closeTo(meanY(*frames[0]), 98.0, 2.0));
         checkUvNear(*frames[0], 128, 2);
     }
     {
@@ -304,7 +304,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         fx.start();
         auto frames = takeFrames(fx.out, 1);
         CHECK(frames[0]->getType() == dai::ImgFrame::Type::YUV420p);
-        CHECK(near(meanY(*frames[0]), 100.0, 2.0));
+        CHECK(closeTo(meanY(*frames[0]), 100.0, 2.0));
     }
     {
         HostReplay fx;
@@ -331,7 +331,7 @@ TEST_CASE("directory, archive, image, and generated video sources", "[replay][ho
         REQUIRE(frames.size() == 30);
         for(int index = 0; index < 30; ++index) {
             const double fullRange = 16.0 + 7.0 * index;
-            CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + fullRange * 219.0 / 255.0, 2.0));
+            CHECK(closeTo(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + fullRange * 219.0 / 255.0, 2.0));
         }
     }
 }
@@ -500,10 +500,10 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             CHECK(size.first == 320);
             CHECK(size.second == 240);
             const auto intrinsics = frame->transformation.getIntrinsicMatrix();
-            CHECK(near(intrinsics[0][0], 160.0, 0.01));
-            CHECK(near(intrinsics[1][1], 160.0, 0.01));
-            CHECK(near(intrinsics[0][2], 160.0, 0.01));
-            CHECK(near(intrinsics[1][2], 120.0, 0.01));
+            CHECK(closeTo(intrinsics[0][0], 160.0, 0.01));
+            CHECK(closeTo(intrinsics[1][1], 160.0, 0.01));
+            CHECK(closeTo(intrinsics[0][2], 160.0, 0.01));
+            CHECK(closeTo(intrinsics[1][2], 120.0, 0.01));
         }
     }
     {
@@ -539,7 +539,7 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
         for(const auto& frame : frames) {
             CHECK(frame->getWidth() == 320);
             CHECK(frame->getHeight() == 240);
-            CHECK(near(meanY(*frame), 90.0, 1.0));
+            CHECK(closeTo(meanY(*frame), 90.0, 1.0));
         }
     }
     {

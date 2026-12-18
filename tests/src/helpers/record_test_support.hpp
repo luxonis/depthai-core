@@ -1,7 +1,12 @@
 #pragma once
 
 #include <spdlog/sinks/base_sink.h>
-#include <unistd.h>
+
+#ifdef _WIN32
+    #include <process.h>
+#else
+    #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <catch2/catch_all.hpp>
@@ -26,6 +31,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "mcap/reader.hpp"
 #include "record_test_api.hpp"
 #include "record_test_data.hpp"
@@ -66,8 +72,32 @@ class TempDir {
     TempDir& operator=(const TempDir&) = delete;
 };
 
+inline long long processId() {
+#ifdef _WIN32
+    return static_cast<long long>(::_getpid());
+#else
+    return static_cast<long long>(::getpid());
+#endif
+}
+
+inline void setEnvVar(const std::string& name, const std::string& value) {
+#ifdef _WIN32
+    ::_putenv_s(name.c_str(), value.c_str());
+#else
+    ::setenv(name.c_str(), value.c_str(), 1);
+#endif
+}
+
+inline void unsetEnvVar(const std::string& name) {
+#ifdef _WIN32
+    ::_putenv_s(name.c_str(), "");
+#else
+    ::unsetenv(name.c_str());
+#endif
+}
+
 inline std::string uniqueName(const std::string& caseId) {
-    return "test_" + caseId + "_" + std::to_string(static_cast<long long>(::getpid()));
+    return "test_" + caseId + "_" + std::to_string(processId());
 }
 
 inline bool endsWith(const std::string& text, const std::string& suffix) {
@@ -120,7 +150,7 @@ inline int fileCount(const std::filesystem::path& dir, const std::string& stream
     return count;
 }
 
-enum class LineLevel { TRACE, DEBUG, INFO, WARN, ERROR, CRITICAL, OTHER };
+enum class LineLevel { TRACE, DEBUG, INFO, WARN, ERR, CRITICAL, OTHER };
 
 inline LineLevel fromDai(dai::LogLevel level) {
     switch(level) {
@@ -133,7 +163,7 @@ inline LineLevel fromDai(dai::LogLevel level) {
         case dai::LogLevel::WARN:
             return LineLevel::WARN;
         case dai::LogLevel::ERR:
-            return LineLevel::ERROR;
+            return LineLevel::ERR;
         case dai::LogLevel::CRITICAL:
             return LineLevel::CRITICAL;
         default:
@@ -180,6 +210,7 @@ struct LineSink {
     }
 };
 
+#ifndef _WIN32
 class StdoutTap {
    public:
     static StdoutTap& instance() {
@@ -247,7 +278,7 @@ class StdoutTap {
         if(line.find("[debug]") != std::string::npos) return LineLevel::DEBUG;
         if(line.find("[info]") != std::string::npos) return LineLevel::INFO;
         if(line.find("[warning]") != std::string::npos) return LineLevel::WARN;
-        if(line.find("[error]") != std::string::npos) return LineLevel::ERROR;
+        if(line.find("[error]") != std::string::npos) return LineLevel::ERR;
         if(line.find("[critical]") != std::string::npos) return LineLevel::CRITICAL;
         return LineLevel::OTHER;
     }
@@ -333,6 +364,7 @@ class StdoutTap {
     int savedStdout = -1;
     int readFd = -1;
 };
+#endif
 
 class LogCapture : public LineSink {
    public:
@@ -340,10 +372,21 @@ class LogCapture : public LineSink {
         auto& logger = dai::Logging::getInstance().logger;
         savedLevel = logger.level();
         logger.set_level(spdlog::level::debug);
+#ifdef _WIN32
+        callbackId = dai::addLogCallback([this](dai::LogMessage message) {
+            std::lock_guard<std::mutex> lock(linesMutex);
+            lines.push_back(LogLine{fromDai(message.level), "[" + message.nodeIdName + "] " + message.payload});
+        });
+#else
         StdoutTap::instance().attach(this);
+#endif
     }
     ~LogCapture() {
+#ifdef _WIN32
+        dai::removeLogCallback(callbackId);
+#else
         StdoutTap::instance().detach(this);
+#endif
         dai::Logging::getInstance().logger.set_level(savedLevel);
     }
     LogCapture(const LogCapture&) = delete;
@@ -351,6 +394,9 @@ class LogCapture : public LineSink {
 
    private:
     spdlog::level::level_enum savedLevel = spdlog::level::info;
+#ifdef _WIN32
+    int callbackId = -1;
+#endif
 };
 
 inline void watchNode(dai::ThreadedNode& node) {
@@ -398,17 +444,17 @@ class EnvGuard {
    public:
     explicit EnvGuard(std::string variable) : name(std::move(variable)), unset(true) {
         capture();
-        ::unsetenv(name.c_str());
+        unsetEnvVar(name);
     }
     EnvGuard(std::string variable, std::string value) : name(std::move(variable)), value(std::move(value)) {
         capture();
-        ::setenv(name.c_str(), this->value.c_str(), 1);
+        setEnvVar(name, this->value);
     }
     ~EnvGuard() {
         if(had) {
-            ::setenv(name.c_str(), old.c_str(), 1);
+            setEnvVar(name, old);
         } else {
-            ::unsetenv(name.c_str());
+            unsetEnvVar(name);
         }
     }
     EnvGuard(const EnvGuard&) = delete;

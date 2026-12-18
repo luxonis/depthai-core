@@ -133,14 +133,14 @@ inline double meanY(const dai::ImgFrame& frame) {
     return count == 0 ? 0.0 : sum / static_cast<double>(count);
 }
 
-inline bool near(double value, double expected, double tol) {
+inline bool closeTo(double value, double expected, double tol) {
     return std::fabs(value - expected) <= tol;
 }
 
 inline void checkMeanY(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames, double tolerance) {
     REQUIRE(frames.size() == 30);
     for(int index = 0; index < 30; ++index) {
-        CHECK(near(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + 7.0 * index, tolerance));
+        CHECK(closeTo(meanY(*frames[static_cast<std::size_t>(index)]), 16.0 + 7.0 * index, tolerance));
     }
 }
 

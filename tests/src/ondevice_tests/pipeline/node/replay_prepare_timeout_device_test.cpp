@@ -10,7 +10,7 @@ namespace {
 constexpr int kRpcReadTimeoutMs = 2000;
 
 const bool kShortRpcTimeout = [] {
-    ::setenv("DEPTHAI_RPC_READ_TIMEOUT", std::to_string(kRpcReadTimeoutMs).c_str(), 1);
+    record_test::setEnvVar("DEPTHAI_RPC_READ_TIMEOUT", std::to_string(kRpcReadTimeoutMs));
     return true;
 }();
 

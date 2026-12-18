@@ -21,7 +21,7 @@
 
 namespace replay_test {
 
-enum class TarKind { FLAT, NESTED, GZ, XZ, TWO_DIRS, EMPTY, ESCAPE, ABSOLUTE, SYMLINK, TRUNCATED };
+enum class TarKind { FLAT, NESTED, GZ, XZ, TWO_DIRS, EMPTY, ESCAPE, ABSOLUTE_PATH, SYMLINK, TRUNCATED };
 
 struct FrameFill {
     enum class Kind { GRADIENT, PLAIN_YUV, PLAIN_BYTE };
@@ -238,7 +238,7 @@ inline std::filesystem::path makeTar(const std::filesystem::path& path, const st
         const auto outside = dir.parent_path() / "escape.dai";
         std::ofstream(outside, std::ios::binary) << "0123456789";
         runTar("tar cPf " + shellQuote(archive.string()) + " -C " + shellQuote(dir.string()) + " ../escape.dai");
-    } else if(kind == TarKind::ABSOLUTE) {
+    } else if(kind == TarKind::ABSOLUTE_PATH) {
         const auto absolute = std::filesystem::path("/tmp/replay_abs_x.dai");
         std::ofstream(absolute, std::ios::binary) << "0123456789";
         runTar("tar cPf " + shellQuote(archive.string()) + " " + shellQuote(absolute.string()));

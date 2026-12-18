@@ -406,7 +406,7 @@ TEST_CASE("VA34 an interrupt stops a device upload and leaves no entry", "[repla
 
 using record_test::loadImg;
 using replay_test::frameBytes;
-using replay_test::near;
+using replay_test::closeTo;
 using replay_test::pixelsWithin;
 using replay_test::writeMeta;
 
@@ -623,7 +623,7 @@ void runHolistic(DeviceReplay& fx, const std::filesystem::path& recording, const
         auto frames = takeFrames(queueB, 60, std::chrono::seconds(60));
         checkMeta60(frames);
         if(options.meanB) {
-            for(const auto& frame : frames) CHECK(near(meanY(*frame), 80.0, 1.0));
+            for(const auto& frame : frames) CHECK(closeTo(meanY(*frame), 80.0, 1.0));
         }
         if(options.exactB) checkExactB(frames);
     }
@@ -729,7 +729,7 @@ TEST_CASE("VB11 a short payload stops after two frames", "[replay][device]") {
     pipeline.start();
     CHECK(takeFrames(play.out, 2).size() == 2);
     CHECK(record_test::waitUntil([&] { return !pipeline.isRunning(); }, std::chrono::seconds(10)));
-    CHECK(fx.devLog.count(LineLevel::ERROR, "cam_2.dai") + fx.hostLog.count(LineLevel::ERROR, "cam_2.dai") >= 1);
+    CHECK(fx.devLog.count(LineLevel::ERR, "cam_2.dai") + fx.hostLog.count(LineLevel::ERR, "cam_2.dai") >= 1);
 }
 
 TEST_CASE("VB19 unset fps keeps a 33.3 ms device interval", "[replay][device]") {
