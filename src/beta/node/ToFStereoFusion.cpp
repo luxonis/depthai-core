@@ -69,8 +69,7 @@ void ToFStereoFusion::buildInternal() {
 
     sync->setRunOnHost(false);
     sync->setSyncThreshold(std::chrono::milliseconds(50));
-    rectification->output1.link(sync->inputs["left"]);
-    rectification->output2.link(sync->inputs["right"]);
+    rectification->syncedOutput.link(sync->inputs["stereo"]);  // One message for the pair: a pair that Rectification matched cannot be split again
     align->outputAligned.link(sync->inputs["tof"]);
     sync->out.link(syncedInputs);
 
@@ -110,8 +109,10 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
     rectification->setBackend(dai::node::Rectification::Backend::HW);
     rectification->setAlphaScaling(0.0f);
     rectification->setOutputSize(networkSize);
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftOutput->link(rectification->input1);
     rightOutput->link(rectification->input2);
+#endif
 
     tof->buildWithRawSize(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps, tofRawSizeFromEnvironment(dai::node::ToF::DEFAULT_RAW_SIZE));
     tof->tofBaseNode.depth.link(tofSync->inputs["depth"]);  // Align takes the depth of a group from the entry "depth"
