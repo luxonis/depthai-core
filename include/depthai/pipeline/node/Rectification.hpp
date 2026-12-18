@@ -26,14 +26,12 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
-     * Pairs the two input images by timestamp. Without it, one frame lost on one side would pair every later frame with the wrong partner.
+     * Pairs input1 and input2 by timestamp. A frame without a partner within its sync threshold (10 ms by default) is dropped.
      */
     Subnode<Sync> sync{*this, "sync"};
 
     /**
-     * Input images to be rectified. These are the inputs of the Sync subnode.
-     * Only ImgFrame outputs can be linked, and both inputs must be linked. The inputs are blocking with a queue of 4 messages, as they were before
-     * the Sync subnode: a full non-blocking queue would drop frames on each side on its own, and so lose pairs.
+     * Images to rectify, paired by the Sync subnode. Link ImgFrame outputs to both. Blocking, with a queue of 4 frames.
      */
     Input& input1{sync->inputs["input1"]};
     Input& input2{sync->inputs["input2"]};
