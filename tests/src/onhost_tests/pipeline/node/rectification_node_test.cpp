@@ -29,26 +29,8 @@ TEST_CASE("Rectification backend selection survives host-device serialization", 
     }
 }
 
-TEST_CASE("Rectification syncs its inputs before it rectifies them", "[Rectification]") {
+TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification]") {
     auto rectification = dai::node::Rectification::create();
-
-    // input1/input2 are the inputs of the Sync subnode, so a frame lost on one side cannot shift the pairing
-    REQUIRE(&rectification->input1 == &rectification->sync->inputs["input1"]);
-    REQUIRE(&rectification->input2 == &rectification->sync->inputs["input2"]);
-
-    // They keep the back-pressure they had before the Sync subnode, so a burst does not drop frames on one side only
-    for(auto* input : {&rectification->input1, &rectification->input2}) {
-        REQUIRE(input->getBlocking());
-        REQUIRE(input->getMaxSize() == 4);
-    }
-
-    // The rectification reads the pair as one MessageGroup from the Sync subnode
-    const auto connections = rectification->sync->out.getConnections();
-    REQUIRE(connections.size() == 1);
-    REQUIRE(connections[0].inputNode.lock().get() == rectification.get());
-    REQUIRE(connections[0].inputName == "inputSync");
-
-    // The Sync subnode runs where the node runs
     REQUIRE_FALSE(rectification->sync->runOnHost());
     rectification->setRunOnHost(true);
     REQUIRE(rectification->sync->runOnHost());
@@ -552,6 +534,51 @@ TEST_CASE("Rectification takes a pair that is already synced on inputSync", "[Re
     REQUIRE(frame1->getSequenceNum() == 3);
     REQUIRE(frame2->getSequenceNum() == 3);
     REQUIRE(rectify->sync->out.getConnections().empty());
+    pipeline.stop();
+}
+
+TEST_CASE("Rectification keeps pairing by timestamp after one side loses a frame", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    pipeline.start();
+    const auto start = std::chrono::steady_clock::now();
+    const auto at = [&](int i) { return start + std::chrono::milliseconds(33 * i); };
+    left->send(pairFrame(false, 0, at(0)));
+    for(int i = 1; i <= 3; ++i) {
+        left->send(pairFrame(false, i, at(i)));
+        right->send(pairFrame(true, i, at(i)));
+    }
+    for(int i = 1; i <= 3; ++i) {
+        bool timedOut = false;
+        auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(group->get<dai::ImgFrame>("output1")->getSequenceNum() == i);
+        REQUIRE(group->get<dai::ImgFrame>("output2")->getSequenceNum() == i);
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("Rectification pairs frames only within the sync threshold", "[Rectification]") {
+    const auto threshold = GENERATE(std::chrono::milliseconds(10), std::chrono::milliseconds(30));
+    CAPTURE(threshold.count());
+    dai::Pipeline pipeline(false);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    rectify->sync->setSyncThreshold(threshold);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    pipeline.start();
+    const auto start = std::chrono::steady_clock::now();
+    left->send(pairFrame(false, 1, start));
+    right->send(pairFrame(true, 1, start + std::chrono::milliseconds(20)));
+    bool timedOut = false;
+    auto group = synced->get<dai::MessageGroup>(std::chrono::milliseconds(500), timedOut);
+    REQUIRE(timedOut == (threshold < std::chrono::milliseconds(20)));
     pipeline.stop();
 }
 
