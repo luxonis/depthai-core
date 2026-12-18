@@ -137,7 +137,7 @@ class StereoPairCalculator {
     }
 };
 
-enum class StereoPairSearch { DONE, NO_CALIBRATION, FAILED };
+enum class StereoPairSearch { DONE, NO_CALIBRATION, NO_CAMERA_FEATURES, FAILED };
 
 template <typename GetCalibration, typename ReadFactoryCalibration, typename GetCameraFeatures>  // Runtime calibration, else factory one; empty on failure
 std::vector<StereoPair> findStereoPairs(GetCalibration&& getCalibration,
@@ -161,8 +161,14 @@ std::vector<StereoPair> findStereoPairs(GetCalibration&& getCalibration,
             return finish(StereoPairSearch::NO_CALIBRATION);
         }
     }
+    std::vector<CameraFeatures> cameraFeatures;
     try {
-        return finish(StereoPairSearch::DONE, StereoPairCalculator::find(calibration, getCameraFeatures()));
+        cameraFeatures = getCameraFeatures();
+    } catch(const std::exception&) {
+        return finish(StereoPairSearch::NO_CAMERA_FEATURES);
+    }
+    try {
+        return finish(StereoPairSearch::DONE, StereoPairCalculator::find(calibration, cameraFeatures));
     } catch(const std::exception&) {
         return finish(StereoPairSearch::FAILED);
     }

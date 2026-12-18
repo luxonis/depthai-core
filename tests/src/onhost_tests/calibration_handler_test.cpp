@@ -143,6 +143,18 @@ TEST_CASE("Cameras without an extrinsics link do not form a stereo pair", "[ster
     REQUIRE(pairs.empty());
 }
 
+TEST_CASE("A camera features read failure is not reported as a calibration failure", "[findStereoPairs]") {
+    CalibrationHandler calibration;
+    addTestCamera(calibration, CameraBoardSocket::CAM_B);
+    auto outcome = dai::detail::StereoPairSearch::DONE;
+    const auto pairs = dai::detail::findStereoPairs([&calibration]() { return calibration; },
+                                                    []() -> CalibrationHandler { throw std::runtime_error("factory calibration"); },
+                                                    []() -> std::vector<CameraFeatures> { throw std::runtime_error("Device already closed or disconnected"); },
+                                                    &outcome);
+    REQUIRE(pairs.empty());
+    REQUIRE(outcome != dai::detail::StereoPairSearch::FAILED);
+}
+
 TEST_CASE("Three stereo pairs can be ordered in one calibration graph", "[stereo-pair-ordering]") {
     const auto identity = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     const auto backward = std::vector<std::vector<float>>{{1, 0, 0}, {0, -1, 0}, {0, 0, -1}};

@@ -1731,6 +1731,8 @@ std::vector<StereoPair> DeviceBase::getStereoPairs() {
         [this]() { return getCalibration(); }, [this]() { return readFactoryCalibration(); }, [this]() { return getConnectedCameraFeatures(); }, &outcome);
     if(outcome == detail::StereoPairSearch::NO_CALIBRATION) {
         pimpl->logger.info("No calibration found.");
+    } else if(outcome == detail::StereoPairSearch::NO_CAMERA_FEATURES) {
+        pimpl->logger.debug("No stereo pairs found: the connected cameras could not be read.");
     } else if(outcome == detail::StereoPairSearch::FAILED) {  // no intrinsics / extrinsics stored
         pimpl->logger.warn("No stereo pairs found: check calibration.");
     }
