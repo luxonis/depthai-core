@@ -196,6 +196,7 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
             stream = std::make_unique<XLinkStream>(connection, bootloader::XLINK_CHANNEL_BOOTLOADER, bootloader::XLINK_STREAM_MAX_SIZE);
 
             version = requestVersion();
+            flashedVersion = version;
             if(version >= Version(0, 0, 12)) {
                 if(!sendRequest(Request::GetBootloaderType{})) {
                     throw std::runtime_error("Error trying to connect to device");
@@ -325,6 +326,10 @@ DeviceBootloader::Version DeviceBootloader::getVersion() const {
     return version;
 }
 
+std::optional<DeviceBootloader::Version> DeviceBootloader::getFlashedVersion() const {
+    return flashedVersion;
+}
+
 DeviceBootloader::Version DeviceBootloader::requestVersion() {
     if(!sendRequest(Request::GetBootloaderVersion{})) {
         throw std::runtime_error("Couldn't get bootloader version");
@@ -410,15 +415,7 @@ DeviceBootloader::MemoryInfo DeviceBootloader::getMemoryInfo(Memory memory) {
 }
 
 bool DeviceBootloader::isUserBootloaderSupported() {
-    if(getType() != Type::NETWORK) {
-        return false;
-    }
-
-    if(getVersion() < Version(Request::IsUserBootloader::VERSION)) {
-        return false;
-    }
-
-    return true;
+    return getType() == Type::NETWORK && flashedVersion && *flashedVersion >= Version(Request::IsUserBootloader::VERSION);
 }
 
 bool DeviceBootloader::isUserBootloader() {
@@ -520,8 +517,13 @@ std::tuple<bool, std::string> DeviceBootloader::flashUserBootloader(std::functio
     }
     const auto memory = Memory::FLASH;
 
-    if(getVersion() < Version(Request::IsUserBootloader::VERSION)) {
-        throw std::runtime_error("Current bootloader version doesn't support User Bootloader");
+    if(!flashedVersion) {
+        throw std::runtime_error("Version of the bootloader flashed on the device is unknown: connect while the device runs its flashed bootloader");
+    }
+    if(!isUserBootloaderSupported()) {
+        throw std::runtime_error(fmt::format("Bootloader flashed on the device ({}) doesn't support User Bootloader, {} or later is required",
+                                             flashedVersion->toString(),
+                                             Request::IsUserBootloader::VERSION));
     }
 
     std::vector<uint8_t> package;
