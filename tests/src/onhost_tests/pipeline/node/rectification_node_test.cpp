@@ -500,6 +500,7 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
         for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>(x * 2 + y * 2);
     const std::vector<float> distortion = {-0.1f, 0, 0, 0, 0};
     pipeline.start();
+    const auto pairTimestamp = std::chrono::steady_clock::now();
     for(int side = 0; side < 2; ++side) {
         dai::ImgTransformation transformation(64, 48, {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}});
         transformation.setDistortionCoefficients(distortion);
@@ -508,6 +509,7 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
         frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
         frame->setTransformation(transformation);
         frame->setSequenceNum(7);
+        frame->setTimestamp(pairTimestamp);
         (side == 0 ? left : right)->send(frame);
     }
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
@@ -520,8 +522,7 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
     REQUIRE_FALSE(timedOut);
     REQUIRE(group);
     REQUIRE(group->getSequenceNum() == 7);
-    REQUIRE(group->getTimestampSource() == rectify->sync->getDefaultTimestampSource());
-    REQUIRE(group->getTimestampSource() != dai::MessageGroup().getTimestampSource());
+    REQUIRE(group->getTimestampSource() == dai::node::Sync::TimestampSource::HOST);
     for(const auto* name : {"output1", "output2"}) {
         auto frame = group->get<dai::ImgFrame>(name);
         REQUIRE(frame);
