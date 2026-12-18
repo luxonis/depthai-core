@@ -335,9 +335,9 @@ if(DEPTHAI_TESTS_PCH)
     # An executable (main comes from Catch2WithMain), so that its PIE flags match the tests that reuse its header.
     add_executable(${DEPTHAI_TESTS_PCH_TARGET} "${CMAKE_CURRENT_BINARY_DIR}/${DEPTHAI_TESTS_PCH_TARGET}.cpp")
     add_default_flags(${DEPTHAI_TESTS_PCH_TARGET} LEAN)
-    set(_pch_depthai_target depthai::core)
-    if(NOT DEPTHAI_MERGED_TARGET AND TARGET depthai::opencv)
-        set(_pch_depthai_target depthai::opencv)
+    set(_pch_depthai_target ${PROJECT_NAME}::core)
+    if(NOT DEPTHAI_MERGED_TARGET AND TARGET ${PROJECT_NAME}::opencv)
+        set(_pch_depthai_target ${PROJECT_NAME}::opencv)
     endif()
     target_link_libraries(${DEPTHAI_TESTS_PCH_TARGET} PRIVATE ${_pch_depthai_target} ${OpenCV_LIBS} Catch2::Catch2WithMain Threads::Threads spdlog::spdlog trompeloeil)
     target_precompile_headers(${DEPTHAI_TESTS_PCH_TARGET} PRIVATE
@@ -395,9 +395,9 @@ function(dai_add_test test_name test_src)
     endif()
 
     # Link to core and Catch2 testing framework
-    set(DEPTHAI_TARGET depthai::core)
-    if(NOT DEPTHAI_MERGED_TARGET AND TARGET depthai::opencv)
-        set(DEPTHAI_TARGET depthai::opencv)
+    set(DEPTHAI_TARGET ${PROJECT_NAME}::core)
+    if(NOT DEPTHAI_MERGED_TARGET AND TARGET ${PROJECT_NAME}::opencv)
+        set(DEPTHAI_TARGET ${PROJECT_NAME}::opencv)
     endif()
     target_link_libraries(${test_name} PRIVATE ${DEPTHAI_TARGET} ${OpenCV_LIBS} Catch2::Catch2WithMain Threads::Threads spdlog::spdlog trompeloeil)
 
@@ -481,20 +481,20 @@ endfunction()
 
 add_executable(test_wrapper src/helpers/test_wrapper.cpp)
 target_include_directories(test_wrapper PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include/subprocess)
-target_link_libraries(test_wrapper PRIVATE depthai::core Threads::Threads spdlog::spdlog)
+target_link_libraries(test_wrapper PRIVATE ${PROJECT_NAME}::core Threads::Threads spdlog::spdlog)
 target_compile_definitions(test_wrapper PRIVATE DEVICE_SEARCH_TIMEOUT_SECONDS=${DEPTHAI_TEST_DEVICE_SEARCH_TIMEOUT})
 
 add_executable(tcp_host_disconnect_test_child src/ondevice_tests/regression/tcp_host_disconnect_child.cpp)
 add_default_flags(tcp_host_disconnect_test_child LEAN)
-target_link_libraries(tcp_host_disconnect_test_child PRIVATE depthai::core Threads::Threads spdlog::spdlog)
+target_link_libraries(tcp_host_disconnect_test_child PRIVATE ${PROJECT_NAME}::core Threads::Threads spdlog::spdlog)
 
 add_executable(telemetry_test_child src/ondevice_tests/telemetry_test_child.cpp)
 add_default_flags(telemetry_test_child LEAN)
-target_link_libraries(telemetry_test_child PRIVATE depthai::core Threads::Threads spdlog::spdlog)
+target_link_libraries(telemetry_test_child PRIVATE ${PROJECT_NAME}::core Threads::Threads spdlog::spdlog)
 
 add_executable(telemetry_multi_device_test_child src/ondevice_tests/telemetry_multi_device_test_child.cpp)
 add_default_flags(telemetry_multi_device_test_child LEAN)
-target_link_libraries(telemetry_multi_device_test_child PRIVATE depthai::core Threads::Threads spdlog::spdlog)
+target_link_libraries(telemetry_multi_device_test_child PRIVATE ${PROJECT_NAME}::core Threads::Threads spdlog::spdlog)
 
 ### On-host tests #############################################################
 
@@ -664,7 +664,7 @@ endif()
 ## Dummy filesystem lock process for `platform_test`
 add_executable(fslock_dummy src/onhost_tests/utility/fslock_dummy.cpp)
 add_default_flags(fslock_dummy LEAN)
-target_link_libraries(fslock_dummy PRIVATE depthai::core)
+target_link_libraries(fslock_dummy PRIVATE ${PROJECT_NAME}::core)
 
 # Platform tests
 dai_add_test(platform_test src/onhost_tests/utility/platform_test.cpp)
@@ -690,11 +690,17 @@ if(NOT WIN32)
     # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
     dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)  # the tests read RssAnon from /proc/self/status
+    dai_add_test(firmware_memory_test src/onhost_tests/utility/firmware_memory_test.cpp)
+    dai_set_test_labels(firmware_memory_test onhost ci)
+    dai_add_test(firmware_memory_device_test src/ondevice_tests/firmware_memory_test.cpp)
+    dai_set_test_labels(firmware_memory_device_test ondevice rvc2_all ci)
+endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)
     add_executable(telemetry_exit_test_child src/onhost_tests/utility/telemetry_exit_test_child.cpp)
     add_default_flags(telemetry_exit_test_child LEAN)
-    target_link_libraries(telemetry_exit_test_child PRIVATE depthai::core)
+    target_link_libraries(telemetry_exit_test_child PRIVATE ${PROJECT_NAME}::core)
     dai_add_test(telemetry_exit_test src/onhost_tests/utility/telemetry_exit_test.cpp)
     target_compile_definitions(telemetry_exit_test PRIVATE DEPTHAI_TELEMETRY_EXIT_TEST_CHILD_PATH="$<TARGET_FILE:telemetry_exit_test_child>")
     add_dependencies(telemetry_exit_test telemetry_exit_test_child)
@@ -791,6 +797,12 @@ dai_set_test_labels(point_cloud_multi_stream_test onhost ci)
 # Model zoo settings tests (also valid without libcurl)
 dai_add_test(model_zoo_settings_test src/onhost_tests/model_zoo_settings_test.cpp)
 dai_set_test_labels(model_zoo_settings_test onhost ci)
+if(DEPTHAI_ENABLE_CURL)
+    dai_add_test(model_zoo_download_test src/onhost_tests/model_zoo_download_test.cpp)
+    target_link_libraries(model_zoo_download_test PRIVATE httplib::httplib)
+    dai_set_test_labels(model_zoo_download_test onhost ci)
+    set_property(TEST model_zoo_download_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT=10000")
+endif()
 
 # Model description tests
 dai_add_test(model_slug_test src/onhost_tests/model_slug_test.cpp)
@@ -1035,6 +1047,9 @@ dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
 dai_set_test_labels(pointcloud_multi_stream_device_test ondevice rvc4 rvc4ffc ci)
+dai_add_test(pointcloud_stop_test src/ondevice_tests/pointcloud_stop_test.cpp)
+dai_set_test_labels(pointcloud_stop_test ondevice rvc2_all rvc4 ci)
+set_tests_properties(pointcloud_stop_test PROPERTIES FAIL_REGULAR_EXPRESSION "Node threw exception")
 
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
@@ -1230,6 +1245,13 @@ dai_set_test_labels(regression_boot_test ondevice rvc2 rvc4 rvc4ffc usb ci norep
 # Sync test
 dai_add_test(sync_test src/ondevice_tests/pipeline/node/sync_test.cpp)
 dai_set_test_labels(sync_test ondevice rvc2_all rvc4 ci)
+
+# Sync runtime config (SyncConfig on inputConfig): the same source runs the node on the host and on the device
+dai_add_test(sync_config_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+dai_set_test_labels(sync_config_test onhost ci)
+dai_add_test(sync_config_device_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
+target_compile_definitions(sync_config_device_test PRIVATE SYNC_CONFIG_TEST_DEVICE)
+dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)  # No cameras: synthetic buffers only
 
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)

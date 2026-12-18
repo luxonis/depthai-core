@@ -220,6 +220,9 @@ jobs:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_WORKFLOW: ${{ github.workflow }}
         run: |
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install -q -r scripts/ci/requirements.txt
           python3 scripts/ci/report_failed_tests.py "slackNotificationPayload.json"
           curl -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
