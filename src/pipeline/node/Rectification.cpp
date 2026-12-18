@@ -310,29 +310,33 @@ void Rectification::run() {
     const bool output1Linked = isLinked(output1);
     const bool output2Linked = isLinked(output2);
     const bool syncedOutputLinked = isLinked(syncedOutput);
-    const auto sendOutputs = [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2) {
-        if(output1Linked) output1.send(frame1);
-        if(output2Linked) output2.send(frame2);
-        if(syncedOutputLinked) {
-            auto group = std::make_shared<dai::MessageGroup>();
-            group->add("output1", frame1);
-            group->add("output2", frame2);
-            group->setTimestamp(frame1->getTimestamp());
-            group->setTimestampDevice(frame1->getTimestampDevice());
-            group->setSequenceNum(frame1->getSequenceNum());
-            syncedOutput.send(group);
-        }
-    };
+    const auto sendOutputs =
+        [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2, SyncProperties::TimestampSource pairTimestampSource) {
+            if(output1Linked) output1.send(frame1);
+            if(output2Linked) output2.send(frame2);
+            if(syncedOutputLinked) {
+                auto group = std::make_shared<dai::MessageGroup>();
+                group->add("output1", frame1);
+                group->add("output2", frame2);
+                group->setTimestamp(frame1->getTimestamp());
+                group->setTimestampDevice(frame1->getTimestampDevice());
+                group->setSequenceNum(frame1->getSequenceNum());
+                group->setTimestampSource(pairTimestampSource);
+                syncedOutput.send(group);
+            }
+        };
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
         std::shared_ptr<dai::ImgFrame> input2Frame;
+        SyncProperties::TimestampSource pairTimestampSource;
         {
             auto blockEvent = this->inputBlockEvent();
             auto group = pairInput.get<dai::MessageGroup>();
             if(group == nullptr) continue;  // The queue was closed; mainLoop() ends the loop
             input1Frame = group->get<dai::ImgFrame>("input1");
             input2Frame = group->get<dai::ImgFrame>("input2");
+            pairTimestampSource = group->getTimestampSource();
         }
         if(input1Frame == nullptr || input2Frame == nullptr) {
             throw std::runtime_error(std::string("Rectification needs a pair of ImgFrames, but the synced MessageGroup has no ImgFrame '")
@@ -360,7 +364,7 @@ void Rectification::run() {
 
         if(maps->bypass) {
             auto blockEvent = this->outputBlockEvent();
-            sendOutputs(input1Frame, input2Frame);
+            sendOutputs(input1Frame, input2Frame, pairTimestampSource);
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);
             continue;
@@ -375,7 +379,7 @@ void Rectification::run() {
         auto tProcessed = steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            sendOutputs(rectifiedFrame1, rectifiedFrame2);
+            sendOutputs(rectifiedFrame1, rectifiedFrame2, pairTimestampSource);
 
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);

@@ -520,6 +520,8 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
     REQUIRE_FALSE(timedOut);
     REQUIRE(group);
     REQUIRE(group->getSequenceNum() == 7);
+    REQUIRE(group->getTimestampSource() == rectify->sync->getDefaultTimestampSource());
+    REQUIRE(group->getTimestampSource() != dai::MessageGroup().getTimestampSource());
     for(const auto* name : {"output1", "output2"}) {
         auto frame = group->get<dai::ImgFrame>(name);
         REQUIRE(frame);
