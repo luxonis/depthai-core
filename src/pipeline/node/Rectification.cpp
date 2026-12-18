@@ -318,9 +318,7 @@ void Rectification::run() {
                 auto group = std::make_shared<dai::MessageGroup>();
                 group->add("output1", frame1);
                 group->add("output2", frame2);
-                group->setTimestamp(frame1->getTimestamp());
-                group->setTimestampDevice(frame1->getTimestampDevice());
-                group->setSequenceNum(frame1->getSequenceNum());
+                group->setBufferMetadataFrom(frame1.get());
                 group->setTimestampSource(pairTimestampSource);
                 syncedOutput.send(group);
             }
