@@ -1,60 +1,98 @@
-#!/usr/bin/env python3
-
-import cv2
-import depthai as dai
-import argparse
+import os
+import sys
+import time
 from pathlib import Path
 
-parser = argparse.ArgumentParser()
-parser.add_argument("-o", "--output", default="recordings", help="Output path")
-parser.add_argument("-fps", "--fps", default=30, type=int, help="FPS for recording")
-args = parser.parse_args()
+import depthai as dai
 
-# Create output directory if it doesn't exist
-Path(args.output).mkdir(parents=True, exist_ok=True)
 
-# Create pipeline
-with dai.Pipeline(True) as pipeline:
-    config = dai.RecordConfig()
-    config.outputDir = args.output
-    # config.videoEncoding.enabled = True
-    # config.videoEncoding.bitrate = 0 # Automatic
-    # config.videoEncoding.profile = dai.VideoEncoderProperties.Profile.H264_MAIN
+def recordings_dir():
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        root = Path(xdg)
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Caches"
+    elif sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        root = Path(local) if local else Path.home() / "AppData" / "Local"
+    else:
+        root = Path.home() / ".cache"
+    path = root / "depthai" / "recordings"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
-    pipeline.enableHolisticRecord(config)
 
-    # Define source and output
-    camA = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    camAOut = camA.requestFullResolutionOutput(fps=args.fps)
-    camB = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
-    camBOut = camB.requestFullResolutionOutput(fps=args.fps)
-    camC = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
-    camCOut = camC.requestFullResolutionOutput(fps=args.fps)
+def video_sensor(feature):
+    kinds = list(feature.supportedTypes)
+    if len(kinds) == 0:
+        return True
+    for kind in kinds:
+        if kind in (dai.CameraSensorType.COLOR, dai.CameraSensorType.MONO, dai.CameraSensorType.AUTO):
+            return True
+    return False
 
-    viewFinderOut = camA.requestOutput((640, 480), fps=args.fps)
 
-    imu = pipeline.create(dai.node.IMU)
-    imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 400)
-    imu.enableIMUSensor(dai.IMUSensor.GYROSCOPE_RAW, 400)
-    imu.setBatchReportThreshold(100)
+def main():
+    with dai.Pipeline() as pipeline:
+        device = pipeline.getDefaultDevice()
+        queues = []
+        for feature in device.getConnectedCameraFeatures():
+            if not video_sensor(feature):
+                continue
+            camera = pipeline.create(dai.node.Camera).build(feature.socket)
+            frames = camera.requestOutput((640, 480), dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, 30)
+            queues.append(frames.createOutputQueue(4, False))
+        if len(queues) == 0:
+            print("No cameras found")
+            return 1
 
-    sync = pipeline.create(dai.node.Sync)
-    sync.setSyncAttempts(0)
-    camAOut.link(sync.inputs["camA"])
-    camBOut.link(sync.inputs["camB"])
-    camCOut.link(sync.inputs["camC"])
+        imu_name = device.getConnectedIMU()
+        if imu_name and imu_name != "NONE":
+            imu = pipeline.create(dai.node.IMU)
+            imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 200)
+            imu.enableIMUSensor(dai.IMUSensor.GYROSCOPE_RAW, 200)
+            imu.setBatchReportThreshold(20)
 
-    viewFinderQueue = viewFinderOut.createOutputQueue()
+        output = recordings_dir()
+        rvc4 = device.getPlatform() == dai.Platform.RVC4
+        device_before = set()
+        have_device_list = False
+        if rvc4:
+            try:
+                device_before = {info.name for info in device.listRecordings()}
+                have_device_list = True
+            except Exception as ex:
+                print(f"listRecordings: {ex}", file=sys.stderr)
+                return 1
 
-    # Connect to device and start pipeline
-    pipeline.start()
-    try:
-        while pipeline.isRunning():
-            frame = viewFinderQueue.get()
-            cv2.imshow("video", frame.getCvFrame())
-            if cv2.waitKey(1) == ord('q'):
-                break
-    except KeyboardInterrupt:
-        pass
+        config = dai.RecordConfig()
+        config.outputDir = output
+        pipeline.enableHolisticRecord(config)
+        print(f"Recording to {output}")
+        pipeline.start()
+        deadline = time.monotonic() + 5
+        if rvc4 and have_device_list:
+            printed = False
+            while not printed and time.monotonic() < deadline and pipeline.isRunning():
+                try:
+                    for info in device.listRecordings():
+                        if info.name in device_before:
+                            continue
+                        print(info.absolutePath)
+                        printed = True
+                except Exception as ex:
+                    print(f"listRecordings: {ex}", file=sys.stderr)
+                    return 1
+                if not printed:
+                    time.sleep(0.1)
+            if not printed:
+                print("RVC4 recording path was not listed", file=sys.stderr)
+                return 1
+        while time.monotonic() < deadline and pipeline.isRunning():
+            time.sleep(0.05)
+        pipeline.stop()
+    return 0
 
-    pipeline.stop()
+
+if __name__ == "__main__":
+    raise SystemExit(main())

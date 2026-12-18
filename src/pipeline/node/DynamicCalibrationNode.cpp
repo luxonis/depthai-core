@@ -1115,7 +1115,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
 #endif
         if(mismatch.empty() && !connectedSensors.empty()) {
             const auto& observed = connectedSensors.front().intrinsics;  // DCL errors are in observed-image pixels, which can differ after a crop or resize
-            const auto observedScalePx = 0.5f * (observed.at(0).at(0) + observed.at(1).at(1));
+            const auto observedScalePx = 0.5f * (std::abs(observed.at(0).at(0)) + std::abs(observed.at(1).at(1)));
             const auto currentPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorCurrent), observedScalePx);
             const auto newPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), observedScalePx);
             if(detail::epipolarErrorContradictsConstraints(currentPx, newPx)) {

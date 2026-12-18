@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -40,6 +42,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
+#include "device/DeviceReplayCache.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
@@ -59,6 +62,7 @@
 #include "utility/Logging.hpp"
 #include "utility/PimplImpl.hpp"
 #include "utility/Platform.hpp"
+#include "utility/RecordingStoreInternal.hpp"
 #include "utility/Resources.hpp"
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
@@ -425,6 +429,10 @@ class DeviceBase::Impl {
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
 
+    std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
+    std::shared_ptr<XLinkConnection> replayUploadConnection;
+    std::unique_ptr<XLinkStream> replayUploadStream;
+
     std::string getOSVersionString() const {
         std::lock_guard<std::mutex> lock(osVersionMtx);
         return osVersion.value_or("");
@@ -445,7 +453,7 @@ class DeviceBase::Impl {
     auto rpcCall(std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name), std::forward<Args>(args)...)) {
         auto client = std::atomic_load(&rpcClient);
         if(!client) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
-        return client->call(name, std::forward<Args>(args)...);
+        return client->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
     }
 
     template <typename Ret, typename... Args>
@@ -951,6 +959,11 @@ void DeviceBase::closeImpl() {
     }
 
     pimpl->rpcStream = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
+        pimpl->replayUploadStream.reset();
+        pimpl->replayUploadConnection.reset();
+    }
     std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
@@ -1151,7 +1164,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
 
     if(deviceInfo.state == X_LINK_UNBOOTED) {
         std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, std::move(fwWithConfig));
     } else if(deviceInfo.state == X_LINK_BOOTLOADER || deviceInfo.state == X_LINK_FLASH_BOOTED) {
         std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
         {  // Scope disconnects DeviceBootloader
@@ -1178,11 +1191,10 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
         }
 
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig, expectedBootState);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, std::move(fwWithConfig), expectedBootState);
 
     } else if(deviceInfo.state == X_LINK_BOOTED) {
-        std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, X_LINK_BOOTED);
     } else if(deviceInfo.state == X_LINK_GATE || deviceInfo.state == X_LINK_GATE_BOOTED || deviceInfo.state == X_LINK_GATE_SETUP) {
         gate = std::make_unique<DeviceGate>(deviceInfo);
 
@@ -1216,7 +1228,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         deviceInfo.state = expectedBootState;
         deviceInfo.protocol = connectedDeviceInfo.protocol;
         deviceInfo.deviceId = connectedDeviceInfo.deviceId;  // Without a search above, only the connection knows the id and the platform
-        if(connectedDeviceInfo.protocol != X_LINK_LOCAL_SHDMEM) deviceInfo.platform = connectedDeviceInfo.platform;  // XLink reports a local device as RVC2
+        deviceInfo.platform = connectedDeviceInfo.protocol == X_LINK_LOCAL_SHDMEM ? X_LINK_RVC4 : connectedDeviceInfo.platform;
     }
 
     pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
@@ -2639,7 +2651,14 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
 
     std::tie(success, errorMsg) = pimpl->rpcCallChecked<std::tuple<bool, std::string>>("buildPipeline");
     if(success) {
-        pimpl->rpcCallCheckedVoid("startPipeline");
+        const bool replayOnDevice = std::any_of(schema.nodes.begin(), schema.nodes.end(), [](const auto& node) {
+            return node.second.deviceNode && (node.second.name == "ReplayVideo" || node.second.name == "ReplayMetadataOnly");
+        });
+        if(replayOnDevice) {
+            pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0), "startPipeline");  // Unpacks and pre-decodes replay sources: no time limit
+        } else {
+            pimpl->rpcCallCheckedVoid("startPipeline");
+        }
     } else {
         const auto buildErrorNodeIdName = errorMsg.substr(0, errorMsg.find(' '));
         pimpl->reportImuFailure(*this, buildErrorNodeIdName, errorMsg);
@@ -2680,6 +2699,225 @@ std::string DeviceBase::getPlatformAsString() const {
 
 XLinkProtocol_t DeviceBase::getProtocol() const {
     return getDeviceInfo().protocol;
+}
+
+namespace {
+
+void requireRvc4(const DeviceBase& device, const char* feature) {
+    if(device.getDeviceInfo().platform != X_LINK_RVC4) throw std::runtime_error(std::string(feature) + " is not supported");
+}
+
+constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
+
+void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& bytes) {
+    std::size_t offset = 0;
+    while(offset < bytes.size()) {
+        const auto count = std::min<std::size_t>(device::XLINK_USB_BUFFER_MAX_SIZE, bytes.size() - offset);
+        stream.write(bytes.data() + offset, count);
+        offset += count;
+    }
+}
+
+bool rejectedStorePath(const std::string& relative) {
+    const std::filesystem::path path(relative);
+    if(path.is_absolute()) return true;
+    for(const auto& part : path) {
+        if(part == "..") return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<RecordingInfo> DeviceBase::listRecordings() {
+    requireRvc4(*this, "Recording store");
+    using Row = std::tuple<std::string, std::uint64_t, std::int64_t, bool, std::string>;
+    const auto rows = pimpl->rpcCallChecked<std::vector<Row>>("recordStoreList");
+    std::vector<RecordingInfo> recordings;
+    recordings.reserve(rows.size());
+    for(const auto& row : rows) {
+        RecordingInfo info;
+        info.name = std::get<0>(row);
+        info.sizeBytes = std::get<1>(row);
+        info.createdMs = std::get<2>(row);
+        info.complete = std::get<3>(row);
+        info.absolutePath = std::get<4>(row);
+        recordings.push_back(std::move(info));
+    }
+    return recordings;
+}
+
+void DeviceBase::downloadRecording(const std::string& name, const std::filesystem::path& hostDir) {
+    validateRecordingName(name);
+    requireRvc4(*this, "Recording store");
+    std::filesystem::create_directories(hostDir);
+    const auto destination = hostDir / name;
+    if(std::filesystem::exists(destination)) {
+        throw std::runtime_error("Record download destination already exists: " + destination.string());
+    }
+    std::filesystem::create_directories(destination);
+    try {
+        const auto files = pimpl->rpcCallChecked<std::vector<std::tuple<std::string, std::uint64_t>>>("recordStoreListFiles", name);
+        std::uint64_t total = 0;
+        for(const auto& file : files) total += std::get<1>(file);
+        std::uint64_t done = 0;
+        int lastBucket = 0;
+        constexpr std::uint64_t chunkBytes = 1024ull * 1024ull;
+        auto noteProgress = [&]() {
+            if(total == 0) return;
+            const int bucket = static_cast<int>((done * 100) / total) / 10 * 10;
+            if(bucket < lastBucket + 10) return;
+            lastBucket = bucket;
+            Logging::getInstance().logger.warn("Record download {}/{} bytes", done, total);
+        };
+        for(const auto& file : files) {
+            const auto& relative = std::get<0>(file);
+            const auto size = std::get<1>(file);
+            if(rejectedStorePath(relative)) {
+                throw std::runtime_error("Record download rejected path: " + relative);
+            }
+            const auto outputPath = destination / relative;
+            std::filesystem::create_directories(outputPath.parent_path());
+            std::ofstream output(outputPath, std::ios::binary);
+            if(!output) {
+                throw std::runtime_error("Record download could not create " + outputPath.string());
+            }
+            std::uint64_t offset = 0;
+            while(offset < size) {
+                const auto length = std::min(chunkBytes, size - offset);
+                auto bytes = pimpl->rpcCallChecked<std::vector<std::uint8_t>>("recordStoreReadChunk", name, relative, offset, length);
+                if(bytes.empty() || bytes.size() > length) {
+                    throw std::runtime_error("Record download returned an invalid chunk");
+                }
+                output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                if(!output) {
+                    throw std::runtime_error("Record download write failed");
+                }
+                offset += static_cast<std::uint64_t>(bytes.size());
+                done += static_cast<std::uint64_t>(bytes.size());
+                noteProgress();
+            }
+            output.close();
+            if(!output) throw std::runtime_error("Record download close failed");
+        }
+        if(total > 0 && lastBucket < 100) {
+            Logging::getInstance().logger.warn("Record download {}/{} bytes", total, total);
+        }
+    } catch(...) {
+        std::error_code error;
+        std::filesystem::remove_all(destination, error);
+        throw;
+    }
+}
+
+void DeviceBase::deleteRecording(const std::string& name) {
+    validateRecordingName(name);
+    requireRvc4(*this, "Recording store");
+    pimpl->rpcCallCheckedVoid("recordStoreDelete", name);
+}
+
+std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> DeviceBase::prepareRecordingDownloadWithStatus() {
+    requireRvc4(*this, "Recording store");
+    return pimpl->rpcCallChecked<std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>>>("recordStorePrepareDownload");
+}
+
+ReplayCacheInfo DeviceBase::getReplayCacheInfo() {
+    requireRvc4(*this, "Replay cache");
+    using Row = std::tuple<std::string, std::int32_t, std::string, std::uint64_t, std::int64_t, bool>;
+    const auto reply = pimpl->rpcCallChecked<std::tuple<std::uint64_t, std::uint64_t, std::vector<Row>>>("replayCacheInfo");
+    ReplayCacheInfo info;
+    info.limitBytes = std::get<0>(reply);
+    info.usedBytes = std::get<1>(reply);
+    for(const auto& row : std::get<2>(reply)) {
+        ReplayCacheEntry entry;
+        entry.key = std::get<0>(row);
+        entry.kind = static_cast<ReplayCacheKind>(std::get<1>(row));
+        entry.sourceHash = std::get<2>(row);
+        entry.sizeBytes = std::get<3>(row);
+        entry.lastUseMs = std::get<4>(row);
+        entry.inUse = std::get<5>(row);
+        info.entries.push_back(std::move(entry));
+    }
+    return info;
+}
+
+void DeviceBase::setReplayCacheLimit(std::uint64_t bytes) {
+    requireRvc4(*this, "Replay cache");
+    pimpl->rpcCallCheckedVoid("replayCacheSetLimit", bytes);
+}
+
+void DeviceBase::clearReplayCache() {
+    requireRvc4(*this, "Replay cache");
+    pimpl->rpcCallCheckedVoid("replayCacheClear");
+}
+
+std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::prepareFile(DeviceBase& device, const std::string& hash, std::uint64_t totalBytes) {
+    return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCachePrepareFile", hash, totalBytes);
+}
+
+std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::beginDirectory(DeviceBase& device,
+                                                                               const std::string& hash,
+                                                                               const std::map<std::string, std::uint64_t>& files) {
+    return device.pimpl->rpcCallChecked<std::tuple<bool, std::string, std::uint64_t>>("replayCacheBeginDirectory", hash, files);
+}
+
+void DeviceReplayCache::write(
+    DeviceBase& device, const std::string& hash, const std::string& filename, std::uint64_t offset, const std::vector<std::uint8_t>& bytes) {
+    auto& pimpl = device.pimpl;
+    std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
+    if(bytes.empty()) return;
+    if(pimpl->replayUploadConnection != device.connection) {
+        pimpl->replayUploadStream.reset();
+        pimpl->replayUploadConnection = device.connection;
+    }
+    std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
+    std::thread writer([&pimpl, connection = device.connection, &bytes, &writeError]() {
+        try {
+            if(!pimpl->replayUploadStream) {
+                pimpl->replayUploadStream = std::make_unique<XLinkStream>(connection, REPLAY_UPLOAD_STREAM, device::XLINK_USB_BUFFER_MAX_SIZE);
+            }
+            writeUploadStream(*pimpl->replayUploadStream, bytes);
+        } catch(...) {
+            writeError = std::current_exception();
+        }
+    });
+    try {  // The device reads exactly bytes.size() from the stream, also when its file write fails, so the writer always finishes
+        pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0),
+                                  "replayCacheWriteStream",
+                                  hash,
+                                  filename,
+                                  offset,
+                                  static_cast<std::uint64_t>(bytes.size()),
+                                  std::string(REPLAY_UPLOAD_STREAM));
+    } catch(...) {
+        writer.join();
+        if(writeError) pimpl->replayUploadStream.reset();
+        throw;
+    }
+    writer.join();
+    if(writeError) {
+        pimpl->replayUploadStream.reset();
+        std::rethrow_exception(writeError);
+    }
+}
+
+void DeviceReplayCache::commit(DeviceBase& device, const std::string& hash) {
+    device.pimpl->rpcCallCheckedVoid("replayCacheCommit", hash);
+}
+
+void DeviceReplayCache::abort(DeviceBase& device, const std::string& hash) {
+    device.pimpl->rpcCallCheckedVoid("replayCacheAbort", hash);
+}
+
+void DeviceReplayCache::release(DeviceBase& device, const std::vector<std::string>& keys) {
+    for(const auto& key : keys) {  // NanoRPC treats a two-string vector as a JSON object, so each key is released alone.
+        device.pimpl->rpcCallCheckedVoid("replayCacheRelease", std::vector<std::string>{key});
+    }
+}
+
+std::tuple<int, int, double> DeviceReplayCache::sourceSize(DeviceBase& device, const std::string& absolutePath) {
+    requireRvc4(device, "Replay cache");
+    return device.pimpl->rpcCallChecked<std::tuple<int, int, double>>("replayCacheSourceSize", absolutePath);
 }
 
 }  // namespace dai
