@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -334,8 +335,8 @@ class DeviceBootloader {
     MemoryInfo getMemoryInfo(Memory memory);
 
     /**
-     * Checks whether User Bootloader is supported with current bootloader
-     * @returns true of User Bootloader is supported, false otherwise
+     * Checks whether the bootloader flashed on the device supports User Bootloader
+     * @returns true if User Bootloader is supported, false otherwise or when the flashed bootloader version is unknown
      */
     bool isUserBootloaderSupported();
 
@@ -361,6 +362,13 @@ class DeviceBootloader {
      * @returns Version of current running bootloader
      */
     Version getVersion() const;
+
+    /**
+     * @returns Version of the bootloader flashed on the device, read before the bootloader
+     * integrated in the library is booted. Nullopt when the device was not running a flashed
+     * bootloader (X_LINK_UNBOOTED state).
+     */
+    std::optional<Version> getFlashedVersion() const;
 
     /**
      * @returns True when bootloader was booted using latest bootloader integrated in the library.
@@ -436,6 +444,7 @@ class DeviceBootloader {
     bool allowFlashingBootloader = false;
 
     Version version{0, 0, 2};
+    std::optional<Version> flashedVersion;
 };
 
 }  // namespace dai
