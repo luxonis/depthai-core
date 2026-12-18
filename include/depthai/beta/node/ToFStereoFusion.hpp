@@ -59,7 +59,7 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
      */
     std::shared_ptr<ToFStereoFusion> build(const std::shared_ptr<dai::node::Camera>& left, const std::shared_ptr<dai::node::Camera>& right, float fps = 30.0f);
 
-    /** Initial confidence threshold and optional geometric-overlap crop configuration. */
+    /** Initial confidence threshold. */
     std::shared_ptr<ToFStereoFusionConfig> initialConfig;
 
    public:
@@ -77,9 +77,9 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
     Subnode<dai::node::Sync> sync{*this, "sync"};
 
    public:
-    /** Fused RAW16 depth in millimeters, in the rectified left view. Optional cropping updates intrinsics and preserves the camera pose. */
+    /** Fused RAW16 depth in millimeters, in the rectified left view. */
     Output depth{*this, {"depth", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
-    /** RAW8 confidence of the fused depth (0 worst, 255 best) before the confidence threshold, with the same crop and transformation as depth. */
+    /** RAW8 confidence of the fused depth (0 worst, 255 best) before the confidence threshold, with the same transformation as depth. */
     Output confidence{*this, {"confidence", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
@@ -91,8 +91,6 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
 
    protected:
     Input syncedInputs{*this, {"syncedInputs", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::MessageGroup, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
-    /** Unaligned ToF depth, whose transformation gives the ToF field of view for cropToOverlap. */
-    Input tofReference{*this, {"tofReference", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
     /** Rectified left image, whose view scaled to the ToF size of the network goes out on alignTarget. */
     Input alignReference{*this, {"alignReference", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
     /** Frame without data that carries the transformation to align the ToF frames to. */

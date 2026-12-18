@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <opencv2/calib3d.hpp>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -17,26 +16,6 @@
 namespace dai::gate {
 
 namespace {
-
-cv::Rect largestOverlapRectangle(const cv::Mat& mask) {
-    std::vector<int> heights(mask.cols + 1, 0), stack;
-    cv::Rect best;
-    for(int y = 0; y < mask.rows; ++y) {
-        for(int x = 0; x < mask.cols; ++x) heights[x] = mask.at<uint8_t>(y, x) ? heights[x] + 1 : 0;
-        stack.clear();
-        for(int x = 0; x <= mask.cols; ++x) {
-            while(!stack.empty() && heights[stack.back()] > heights[x]) {
-                const int height = heights[stack.back()];
-                stack.pop_back();
-                const int left = stack.empty() ? 0 : stack.back() + 1;
-                const cv::Rect candidate(left, y - height + 1, x - left, height);
-                if(candidate.area() > best.area()) best = candidate;
-            }
-            stack.push_back(x);
-        }
-    }
-    return best;
-}
 
 std::string findTensorName(const NNData& data, const std::string& name) {
     for(const auto& candidate : data.getAllLayerNames()) {
@@ -94,45 +73,6 @@ void prepareFrame(ImgFrame& frame, const ImgFrame& left, const cv::Size& size, I
     frame.transformation = transformation;
 }
 
-cv::Mat tofCoverage(const ImgTransformation& left, const ImgTransformation& tof, const cv::Size& size) {
-    const auto leftK = left.getIntrinsicMatrix();
-    const auto tofK = tof.getIntrinsicMatrix();
-    const auto rotation = left.getRotationMatrixTo(tof);
-    const auto distortion = tof.getDistortionCoefficients();
-    const auto [tofWidth, tofHeight] = tof.getSize();
-    const cv::Matx33d cameraMatrix(tofK[0][0], tofK[0][1], tofK[0][2], tofK[1][0], tofK[1][1], tofK[1][2], tofK[2][0], tofK[2][1], tofK[2][2]);
-
-    const auto right = static_cast<float>(tofWidth - 1), bottom = static_cast<float>(tofHeight - 1);
-    std::vector<cv::Point2f> corners{{0, 0}, {right, 0}, {0, bottom}, {right, bottom}}, directions;
-    cv::undistortPoints(corners, directions, cameraMatrix, distortion);
-    double maxRadius = 0.0;  // The distortion polynomial can fold directions outside the image back into it
-    for(const auto& direction : directions) maxRadius = std::max(maxRadius, cv::norm(direction));
-
-    std::vector<cv::Point3f> rays;
-    std::vector<cv::Point> pixels;
-    for(int y = 0; y < size.height; ++y) {
-        for(int x = 0; x < size.width; ++x) {
-            const float rayX = (static_cast<float>(x) - leftK[0][2]) / leftK[0][0], rayY = (static_cast<float>(y) - leftK[1][2]) / leftK[1][1];
-            cv::Point3f ray;
-            ray.x = rotation[0][0] * rayX + rotation[0][1] * rayY + rotation[0][2];
-            ray.y = rotation[1][0] * rayX + rotation[1][1] * rayY + rotation[1][2];
-            ray.z = rotation[2][0] * rayX + rotation[2][1] * rayY + rotation[2][2];
-            if(ray.z <= 0.0f || std::hypot(ray.x / ray.z, ray.y / ray.z) > maxRadius) continue;
-            rays.push_back(ray);
-            pixels.emplace_back(x, y);
-        }
-    }
-    cv::Mat coverage = cv::Mat::zeros(size, CV_8UC1);  // Pixels whose viewing direction is in the ToF image: the projection at infinity
-    if(rays.empty()) return coverage;
-    std::vector<cv::Point2f> projected;
-    cv::projectPoints(rays, cv::Vec3d(), cv::Vec3d(), cameraMatrix, distortion, projected);
-    for(size_t i = 0; i < projected.size(); ++i) {
-        const auto& point = projected[i];
-        if(point.x >= 0 && point.x <= right && point.y >= 0 && point.y <= bottom) coverage.at<uint8_t>(pixels[i]) = 1;
-    }
-    return coverage;
-}
-
 double millisecondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
@@ -186,23 +126,8 @@ void ToFStereoFusion::updateGeometry(const ImgFrame& left, const ImgFrame& right
     updated->focalBaseline = focalBaseline;
     updated->left = left.transformation;
     updated->right = right.transformation;
-    setOutputRegion(*updated);
     geometry = std::move(updated);
     logger->debug("ToFStereoFusion: focal length x baseline = {} px mm", focalBaseline);
-}
-
-void ToFStereoFusion::setOutputRegion(Geometry& target) {
-    const cv::Size size(Processor::kWidth, Processor::kHeight);
-    target.outputRegion = cv::Rect({0, 0}, size);
-    target.outputTransformation = target.left;
-    if(!initialConfig->cropToOverlap) return;
-
-    const auto tofFrame = tofReference.get<ImgFrame>();
-    if(!tofFrame) throw std::runtime_error("ToFStereoFusion: no ToF frame to calculate the overlap");
-    const auto region = largestOverlapRectangle(tofCoverage(target.left, tofFrame->transformation, size));
-    if(region.empty()) throw std::runtime_error("ToFStereoFusion: ToF and stereo images have no geometric overlap");
-    target.outputRegion = region;
-    target.outputTransformation.addCrop(region.x, region.y, region.width, region.height);
 }
 
 ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std::shared_ptr<NetworkInput> input) {
@@ -240,15 +165,15 @@ void ToFStereoFusion::compose(const PendingFrame& frame, const NNData& result) {
         networkOutput(result, "head9", {1, Processor::kHalfHeight, Processor::kHalfWidth, Processor::kHeadChannels}),
         networkOutput(result, "conf", {1, Processor::kHalfHeight, Processor::kHalfWidth, 1}),
     };
-    const auto& region = frame.geometry->outputRegion;
+    const cv::Rect region(0, 0, Processor::kWidth, Processor::kHeight);
     const auto depthFrame = depthFrames->get();
-    prepareFrame(*depthFrame, *frame.left, region.size(), ImgFrame::Type::RAW16, frame.geometry->outputTransformation);
+    prepareFrame(*depthFrame, *frame.left, region.size(), ImgFrame::Type::RAW16, frame.geometry->left);
     cv::Mat fusedDepth(region.size(), CV_16UC1, depthFrame->getData().data());
     std::shared_ptr<ImgFrame> confidenceFrame;
     cv::Mat fusedConfidence;  // Empty when nothing reads the confidence output
     if(confidenceLinked) {
         confidenceFrame = confidenceFrames->get();
-        prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->outputTransformation);
+        prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->left);
         fusedConfidence = cv::Mat(region.size(), CV_8UC1, confidenceFrame->getData().data());
     }
     frame.input->processor.compose(
