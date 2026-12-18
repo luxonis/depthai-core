@@ -103,7 +103,7 @@ class ToFStereoFusionProcessor {
         executor(
             cv::Range(0, kToFHeight),
             [&](const cv::Range& rows) {
-                for(int row = rows.start; row < rows.end; ++row) denseRow(row, depth);
+                for(int row = rows.start; row < rows.end; ++row) denseRow(row);
             },
             kStripes);
     }
@@ -182,6 +182,7 @@ class ToFStereoFusionProcessor {
                 auto* validRow = valid.ptr<uint8_t>(row * kPackCell + y) + column * kPackCell;
                 for(int x = 0; x < kPackCell; ++x) {
                     const float disparity = disparityOfDepth[depthRow[x]];
+                    tofDisparity[static_cast<size_t>(row * kPackCell + y) * kToFWidth + column * kPackCell + x] = disparity;  // For denseRow()
                     validRow[x] = disparity > 0.0f ? 1 : 0;
                     if(!validRow[x]) continue;
                     const float weight = pixelWeight[confidenceRow[x]];
@@ -272,14 +273,12 @@ class ToFStereoFusionProcessor {
     }
 
     /// ToF disparity of each ToF pixel near a pixel with ToF depth: its own, or the one of its block. 0 for the other pixels
-    void denseRow(int row, const cv::Mat& depth) {
-        const auto* depthRow = depth.ptr<uint16_t>(row);
+    void denseRow(int row) {
         const auto* supportRow = support.ptr<uint8_t>(row);
         const auto* blockRow = blocks.data() + static_cast<size_t>(row / kBlock4) * kBlocksWidth;
         auto* target = tofDisparity.data() + static_cast<size_t>(row) * kToFWidth;
         for(int x = 0; x < kToFWidth; ++x) {
-            const float measured = disparityOfDepth[depthRow[x]];
-            target[x] = supportRow[x] == 0 ? 0.0f : (measured > 0.0f ? measured : blockRow[x / kBlock4]);
+            if(supportRow[x] != 0 && target[x] <= 0.0f) target[x] = blockRow[x / kBlock4];  // packRow() wrote the measured disparity, 0 for none
         }
     }
 
