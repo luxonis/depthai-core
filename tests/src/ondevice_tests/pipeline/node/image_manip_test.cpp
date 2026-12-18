@@ -167,6 +167,63 @@ TEST_CASE("ImageManip crops match OpenCV across rotations sizes and offsets", "[
     }
 }
 
+// A 1080p row needs several warp rectangles on RVC2, and each configuration change rebuilds them.
+TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[imagemanip][crop][opencv]") {
+    struct Case {
+        cv::Rect crop;
+        cv::Size output;
+    };
+    const std::vector<Case> cases = {
+        {{200, 100, 1600, 900}, {1600, 900}}, {{0, 0, 1920, 1080}, {1280, 720}}, {{320, 180, 1280, 720}, {1920, 1080}}, {{64, 500, 800, 450}, {800, 450}}};
+    auto input = std::make_shared<dai::ImgFrame>();
+    // 80 px features hide subpixel sampling differences between platforms, but not a misplaced rectangle.
+    cv::Mat image(14, 24, CV_8UC3);
+    cv::RNG(529).fill(image, cv::RNG::UNIFORM, 0, 256);
+    cv::resize(image, image, {1920, 1080}, 0, 0, cv::INTER_CUBIC);
+    input->setCvFrame(image, dai::ImgFrame::Type::NV12);
+    const auto inputPlanes = fractionalCropPlanes(*input);
+
+    dai::Pipeline pipeline;
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setMaxOutputFrameSize(1920 * 1080 * 2);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+    // RVC2 maps the last output pixel to the end of the crop, RVC4 the end of the last output pixel.
+    const double lastPixel = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2 ? 1.0 : 0.0;
+
+    for(const auto& [crop, size] : cases) {
+        CAPTURE(crop, size);
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        config->addCrop(crop.x, crop.y, crop.width, crop.height);
+        config->setOutputSize(size.width, size.height, dai::ImageManipConfig::ResizeMode::STRETCH);
+        config->setFrameType(dai::ImgFrame::Type::NV12);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const auto output = nextFrame(*outputQueue);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::NV12);
+        REQUIRE(output->getWidth() == size.width);
+        REQUIRE(output->getHeight() == size.height);
+        const auto outputPlanes = fractionalCropPlanes(*output);
+        for(size_t plane = 0; plane < outputPlanes.size(); ++plane) {
+            CAPTURE(plane);
+            const double subsampling = plane == 0 ? 1.0 : 2.0;
+            const cv::Size planeSize = outputPlanes[plane].size();
+            const cv::Matx23d outputToInput(crop.width / subsampling / (planeSize.width - lastPixel),
+                                            0,
+                                            crop.x / subsampling,
+                                            0,
+                                            crop.height / subsampling / (planeSize.height - lastPixel),
+                                            crop.y / subsampling);
+            cv::Mat expected;
+            cv::warpAffine(inputPlanes[plane], expected, outputToInput, planeSize, cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
+            checkManipCrop(outputPlanes[plane], expected);
+        }
+    }
+}
+
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
     const auto deviceInfo = availableDevice();
     if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp source-boundary regression");
