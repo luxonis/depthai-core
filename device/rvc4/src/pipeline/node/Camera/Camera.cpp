@@ -386,7 +386,7 @@ float Camera::getFps() {
                 maxSelectedFps = std::max(maxSelectedFps, std::get<0>(*fps));
             } else if(const auto* fps = std::get_if<std::vector<float>>(&(*output.fps.value))) {
                 DAI_CHECK(fps->size() > 0, "When passing a vector to ImgFrameCapability->fps, please pass a non empty vector!");
-                maxSelectedFps = std::max(maxSelectedFps, *std::max_element(fps->begin(), fps->end()));
+                maxSelectedFps = std::max(maxSelectedFps, fps->front());
             } else {
                 DAI_CHECK_IN(false);
             }
@@ -414,7 +414,7 @@ size_t Camera::getMaxFpsIndex() const {
                 }
             } else if(const auto* fps = std::get_if<std::vector<float>>(&(*output.fps.value))) {
                 DAI_CHECK(fps->size() > 0, "When passing a vector to ImgFrameCapability->fps, please pass a non empty vector!");
-                const auto candidate = *std::max_element(fps->begin(), fps->end());
+                const auto candidate = fps->front();
                 if(candidate > maxFps) {
                     maxFps = candidate;
                     maxFpsIndex = i;
@@ -534,13 +534,18 @@ Camera::SensorConfig Camera::decideSensorConfig() {
         for(const auto& mode : modes) {
             const auto& cfg = mode.second;
             if(std::abs(cfg.width - properties.resolutionWidth) < F_EPSILON && std::abs(cfg.height - properties.resolutionHeight) < F_EPSILON) {
-                DAI_CHECK_V(requestedFps < 0.0f || (requestedFps >= cfg.minFps && requestedFps <= cfg.maxFps),
+                const bool externalFps = FsyncController::getInstance().supportsExternalFrameSyncMode() && FsyncController::getInstance().isOk()
+                                         && FsyncController::getInstance().getExternalFrameSyncRole() == dai::ExternalFrameSyncRole::SLAVE
+                                         && (properties.initialControl.frameSyncMode == dai::CameraControl::FrameSyncMode::AUTO
+                                             || properties.initialControl.frameSyncMode == dai::CameraControl::FrameSyncMode::INPUT);
+                const float sensorFps = properties.fps > 0.0f || externalFps || requestedFps < 0.0f ? requestedFps : std::max(requestedFps, cfg.minFps);
+                DAI_CHECK_V(sensorFps < 0.0f || (sensorFps >= cfg.minFps && sensorFps <= cfg.maxFps),
                             "Requested fps is not supported by the overridden sensor resolution (requested: {}, supported: [{}, {}]). HDR: {}",
                             requestedFps,
                             cfg.minFps,
                             cfg.maxFps,
                             properties.initialControl.getHdr());
-                return returnSensorConfig(mode, requestedFps);
+                return returnSensorConfig(mode, sensorFps);
             }
         }
         DAI_CHECK_V(false, "Requested sensor resolution {}x{} not found", properties.resolutionWidth, properties.resolutionHeight);
