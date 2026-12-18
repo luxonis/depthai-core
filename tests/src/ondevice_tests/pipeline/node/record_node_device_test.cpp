@@ -1,7 +1,3 @@
-extern "C" const char* __asan_default_options() {
-    return "detect_container_overflow=0";
-}
-
 #include <fstream>
 #include <regex>
 
