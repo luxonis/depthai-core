@@ -50,7 +50,7 @@ cv::Mat frameView(const std::shared_ptr<ImgFrame>& frame, const char* name, ImgF
     return {size.height, size.width, cvType, data.data() + offset, stride};
 }
 
-detail::ToFStereoFusionProcessor::QuantizedTensor networkOutput(const NNData& result, const std::string& name, const std::vector<unsigned>& dims) {
+detail::ToFStereoFusionNetwork::QuantizedTensor networkOutput(const NNData& result, const std::string& name, const std::vector<unsigned>& dims) {
     const auto info = result.getTensorInfo(findTensorName(result, name));
     if(!info || info->dataType != TensorInfo::DataType::U16F || info->dims != dims) {
         throw std::runtime_error(fmt::format("ToFStereoFusion: the network has no 16-bit output '{}' with the expected size", name));
@@ -79,13 +79,22 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
 
 }  // namespace
 
-std::shared_ptr<ToFStereoFusion::NetworkInput> ToFStereoFusion::createNetworkInput() {
-    constexpr size_t kPixels = static_cast<size_t>(Processor::kWidth) * Processor::kHeight;
-    constexpr size_t kCells = static_cast<size_t>(Processor::kLowWidth) * Processor::kLowHeight;
+ToFStereoFusion::Processor ToFStereoFusion::createProcessor() const {
+    if(networkSize.width == 1280 && networkSize.height == 800) return detail::ToFStereoFusionProcessorOf<1280, 800>{};
+    if(networkSize.width == 1024 && networkSize.height == 640) return detail::ToFStereoFusionProcessorOf<1024, 640>{};
+    throw std::runtime_error(fmt::format("ToFStereoFusion: there is no fusion network for {}x{} images", networkSize.width, networkSize.height));
+}
+
+std::shared_ptr<ToFStereoFusion::NetworkInput> ToFStereoFusion::createNetworkInput() const {
+    const auto image = networkSize.image(), low = networkSize.low();
+    const auto imageHeight = static_cast<unsigned>(image.height), imageWidth = static_cast<unsigned>(image.width);
+    const auto lowHeight = static_cast<unsigned>(low.height), lowWidth = static_cast<unsigned>(low.width);
+    const size_t pixels = static_cast<size_t>(image.area()), cells = static_cast<size_t>(low.area());
     constexpr size_t kPadding = 1024;  // Tensors start at aligned offsets
     auto input = std::make_shared<NetworkInput>();
+    input->processor = createProcessor();
     const auto networkInput =
-        std::make_shared<NNData>(2 * kPixels + kCells * (sizeof(uint16_t) + Processor::kGeometryChannels + 1 + 2 * Processor::kHistogramBins) + kPadding);
+        std::make_shared<NNData>(2 * pixels + cells * (sizeof(uint16_t) + Network::kGeometryChannels + 1 + 2 * Network::kHistogramBins) + kPadding);
     networkInput->data->setSize(0);
     const auto addTensor = [&networkInput](const char* name, unsigned height, unsigned width, unsigned channels, TensorInfo::DataType type) {
         TensorInfo info;
@@ -99,18 +108,18 @@ std::shared_ptr<ToFStereoFusion::NetworkInput> ToFStereoFusion::createNetworkInp
         return networkInput->emplaceTensor(info);
     };
     constexpr auto kU8 = TensorInfo::DataType::U8F;
-    const auto left = addTensor("left", Processor::kHeight, Processor::kWidth, 1, kU8);
-    const auto right = addTensor("right", Processor::kHeight, Processor::kWidth, 1, kU8);
-    const auto disparity = addTensor("tof_d4", Processor::kLowHeight, Processor::kLowWidth, 1, TensorInfo::DataType::U16F);
-    const auto geometry = addTensor("tof_gs4", Processor::kLowHeight, Processor::kLowWidth, Processor::kGeometryChannels, kU8);
-    const auto tofConfidence = addTensor("tof_cs4", Processor::kLowHeight, Processor::kLowWidth, 1, kU8);
-    const auto histogram = addTensor("tof_lh4", Processor::kLowHeight, Processor::kLowWidth, Processor::kHistogramBins, kU8);
-    const auto likelihood = addTensor("tof_lik4", Processor::kLowHeight, Processor::kLowWidth, Processor::kHistogramBins, kU8);
+    const auto left = addTensor("left", imageHeight, imageWidth, 1, kU8);
+    const auto right = addTensor("right", imageHeight, imageWidth, 1, kU8);
+    const auto disparity = addTensor("tof_d4", lowHeight, lowWidth, 1, TensorInfo::DataType::U16F);
+    const auto geometry = addTensor("tof_gs4", lowHeight, lowWidth, Network::kGeometryChannels, kU8);
+    const auto tofConfidence = addTensor("tof_cs4", lowHeight, lowWidth, 1, kU8);
+    const auto histogram = addTensor("tof_lh4", lowHeight, lowWidth, Network::kHistogramBins, kU8);
+    const auto likelihood = addTensor("tof_lik4", lowHeight, lowWidth, Network::kHistogramBins, kU8);
     if(left.data() != networkInput->getData().data()) throw std::runtime_error("ToFStereoFusion: the network input buffer moved");
-    std::fill(likelihood.begin(), likelihood.end(), Processor::kNeutralLikelihood);
+    std::fill(likelihood.begin(), likelihood.end(), Network::kNeutralLikelihood);
     input->data = networkInput;
-    input->left = cv::Mat(Processor::kHeight, Processor::kWidth, CV_8UC1, left.data());
-    input->right = cv::Mat(Processor::kHeight, Processor::kWidth, CV_8UC1, right.data());
+    input->left = cv::Mat(image, CV_8UC1, left.data());
+    input->right = cv::Mat(image, CV_8UC1, right.data());
     input->tof = {reinterpret_cast<uint16_t*>(disparity.data()), geometry.data(), tofConfidence.data(), histogram.data()};
     return input;
 }
@@ -139,7 +148,7 @@ ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std:
     const auto right = stereoGroup->get<ImgFrame>("output2");
     const auto tofGroup = group.get<MessageGroup>("tof");
     if(!tofGroup) throw std::runtime_error("ToFStereoFusion: the synchronized group has no aligned ToF frames");
-    const cv::Size imageSize(Processor::kWidth, Processor::kHeight), tofSize(Processor::kToFWidth, Processor::kToFHeight);
+    const auto imageSize = networkSize.image(), tofSize = networkSize.half();
     const auto leftView = frameView(frame.left, "left", ImgFrame::Type::GRAY8, imageSize);
     const auto rightView = frameView(right, "right", ImgFrame::Type::GRAY8, imageSize);
     const auto tofDepth = frameView(tofGroup->get<ImgFrame>("depth"), "tof depth", ImgFrame::Type::RAW16, tofSize);
@@ -148,8 +157,12 @@ ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std:
     updateGeometry(*frame.left, *right);
     leftView.copyTo(input->left);
     rightView.copyTo(input->right);
-    input->processor.setFocalBaseline(geometry->focalBaseline);
-    input->processor.pack(tofDepth, tofConfidence, input->tof, prepareExecutor);
+    std::visit(
+        [&](auto& processor) {
+            processor.setFocalBaseline(geometry->focalBaseline);
+            processor.pack(tofDepth, tofConfidence, input->tof, prepareExecutor);
+        },
+        input->processor);
     input->data->setBufferMetadataFrom(frame.left);
     input->data->transformation = frame.left->transformation;
     frame.geometry = geometry;
@@ -160,12 +173,15 @@ ToFStereoFusion::PendingFrame ToFStereoFusion::prepare(MessageGroup& group, std:
 
 void ToFStereoFusion::compose(const PendingFrame& frame, const NNData& result) {
     const auto start = std::chrono::steady_clock::now();
-    const Processor::NetworkOutputs networkOutputs{
-        networkOutput(result, "disp_low", {1, Processor::kLowHeight, Processor::kLowWidth, 1}),
-        networkOutput(result, "head9", {1, Processor::kHalfHeight, Processor::kHalfWidth, Processor::kHeadChannels}),
-        networkOutput(result, "conf", {1, Processor::kHalfHeight, Processor::kHalfWidth, 1}),
+    const auto low = networkSize.low(), half = networkSize.half();
+    const auto lowHeight = static_cast<unsigned>(low.height), lowWidth = static_cast<unsigned>(low.width);
+    const auto halfHeight = static_cast<unsigned>(half.height), halfWidth = static_cast<unsigned>(half.width);
+    const Network::NetworkOutputs networkOutputs{
+        networkOutput(result, "disp_low", {1, lowHeight, lowWidth, 1}),
+        networkOutput(result, "head9", {1, halfHeight, halfWidth, Network::kHeadChannels}),
+        networkOutput(result, "conf", {1, halfHeight, halfWidth, 1}),
     };
-    const cv::Rect region(0, 0, Processor::kWidth, Processor::kHeight);
+    const cv::Rect region({0, 0}, networkSize.image());
     const auto depthFrame = depthFrames->get();
     prepareFrame(*depthFrame, *frame.left, region.size(), ImgFrame::Type::RAW16, frame.geometry->left);
     cv::Mat fusedDepth(region.size(), CV_16UC1, depthFrame->getData().data());
@@ -176,8 +192,9 @@ void ToFStereoFusion::compose(const PendingFrame& frame, const NNData& result) {
         prepareFrame(*confidenceFrame, *frame.left, region.size(), ImgFrame::Type::RAW8, frame.geometry->left);
         fusedConfidence = cv::Mat(region.size(), CV_8UC1, confidenceFrame->getData().data());
     }
-    frame.input->processor.compose(
-        networkOutputs, Processor::confidenceThresholdToU8(initialConfig->confidenceThreshold), region, fusedDepth, fusedConfidence, composeExecutor);
+    const auto threshold = Network::confidenceThresholdToU8(initialConfig->confidenceThreshold);
+    std::visit([&](auto& processor) { processor.compose(networkOutputs, threshold, region, fusedDepth, fusedConfidence, composeExecutor); },
+               frame.input->processor);
     logger->debug("ToF stereo fusion timings: postprocessing {:.3f} ms, total {:.3f} ms", millisecondsSince(start), millisecondsSince(frame.start));
 
     auto blockEvent = outputBlockEvent();
@@ -237,10 +254,11 @@ void ToFStereoFusion::alignTargetLoop() {
             auto target = std::make_shared<ImgFrame>();
             target->setBufferMetadataFrom(left);
             target->transformation = current;
-            target->transformation.addScale(static_cast<float>(Processor::kToFWidth) / static_cast<float>(width),
-                                            static_cast<float>(Processor::kToFHeight) / static_cast<float>(height));
-            target->transformation.setSize(Processor::kToFWidth, Processor::kToFHeight);
-            target->setSize(Processor::kToFWidth, Processor::kToFHeight);
+            const auto tofSize = networkSize.half();
+            target->transformation.addScale(static_cast<float>(tofSize.width) / static_cast<float>(width),
+                                            static_cast<float>(tofSize.height) / static_cast<float>(height));
+            target->transformation.setSize(tofSize.width, tofSize.height);
+            target->setSize(tofSize.width, tofSize.height);
             alignTarget.send(target);
             sent = true;
         }
@@ -254,10 +272,11 @@ void ToFStereoFusion::alignTargetLoop() {
 
 void ToFStereoFusion::run() {
     constexpr size_t kNetworkInputs = 4;  // Preparation, waiting for the network, the network and composition
-    constexpr size_t kPixels = static_cast<size_t>(Processor::kWidth) * Processor::kHeight;
-    depthFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels * sizeof(uint16_t));
+    networkSize = {static_cast<int>(properties.networkWidth), static_cast<int>(properties.networkHeight)};
+    const auto pixels = static_cast<size_t>(networkSize.image().area());
+    depthFrames = std::make_shared<Pool<ImgFrame>>(4, pixels * sizeof(uint16_t));
     confidenceLinked = !confidence.getConnections().empty();
-    if(confidenceLinked) confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, kPixels);
+    if(confidenceLinked) confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, pixels);
     for(size_t i = 0; i < kNetworkInputs; ++i) freeInputs.push_back(createNetworkInput());
 
     std::thread composeThread([this] { composeLoop(); });

@@ -40,6 +40,12 @@ std::pair<uint32_t, uint32_t> tofRawSizeFromEnvironment(std::pair<uint32_t, uint
     return size;
 }
 
+std::pair<uint32_t, uint32_t> fusionNetworkSize(DeviceModelZoo model) {
+    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1280X800) return {1280, 800};
+    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1024X640) return {1024, 640};
+    throw std::invalid_argument("ToFStereoFusion model must be TOF_NEURAL_FUSION_1280X800 or TOF_NEURAL_FUSION_1024X640");
+}
+
 }  // namespace
 
 ToFStereoFusion::ToFStereoFusion(const std::shared_ptr<Device>& device)
@@ -81,7 +87,9 @@ void ToFStereoFusion::buildInternal() {
 
 std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<dai::node::Camera>& left,
                                                         const std::shared_ptr<dai::node::Camera>& right,
-                                                        float fps) {
+                                                        float fps,
+                                                        DeviceModelZoo model) {
+    const auto networkSize = fusionNetworkSize(model);
     if(!std::isfinite(fps) || fps <= 0.0f) {
         throw std::invalid_argument("ToFStereoFusion FPS must be finite and positive");
     }
@@ -103,7 +111,9 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
         logger::warn("ToFStereoFusion camera FPS values differ (left: {}, right: {}); outputs may not synchronize", leftFps, rightFps);
     }
 
-    constexpr std::pair<uint32_t, uint32_t> networkSize{1280, 800};
+    properties.networkWidth = networkSize.first;
+    properties.networkHeight = networkSize.second;
+    neuralNetwork->setModelFromDeviceZoo(model);
     auto* leftOutput = left->requestOutput(networkSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, false);
     auto* rightOutput = right->requestOutput(networkSize, ImgFrame::Type::GRAY8, ImgResizeMode::STRETCH, fps, false);
     rectification->setBackend(dai::node::Rectification::Backend::HW);

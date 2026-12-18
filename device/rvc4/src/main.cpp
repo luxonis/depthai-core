@@ -1240,7 +1240,7 @@ int main(int argc, char** args) {
             return memory.value_or(0);
         });
         rpcHandle(*mainRpc, "getSupportedDeviceModels", []() {
-                  const std::array<dai::DeviceModelZoo, 11> modelOrder = {
+                  const std::array<dai::DeviceModelZoo, 12> modelOrder = {
                       dai::DeviceModelZoo::NEURAL_DEPTH_1248X780,
                       dai::DeviceModelZoo::NEURAL_DEPTH_1056X660,
                       dai::DeviceModelZoo::NEURAL_DEPTH_960X600,
@@ -1252,6 +1252,7 @@ int main(int argc, char** args) {
                       dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
                       dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
                       dai::DeviceModelZoo::TOF_NEURAL_FUSION_1280X800,
+                      dai::DeviceModelZoo::TOF_NEURAL_FUSION_1024X640,
                     };
             std::vector<dai::DeviceModelZoo> supportedModels;
             supportedModels.reserve(modelOrder.size());

@@ -15,16 +15,10 @@ namespace dai {
 namespace detail {
 
 /**
- * Packs the ToF inputs of the fusion network and composes the fused depth from its outputs.
- * The stereo images and the fused depth are 1280x800. The ToF depth and confidence are aligned to the rectified left image at half of that size.
+ * What the fusion networks of all sizes share: the layout of their tensors.
  */
-class ToFStereoFusionProcessor {
-   public:
-    static constexpr int kWidth = 1280, kHeight = 800;
+struct ToFStereoFusionNetwork {
     static constexpr int kCell = 4;
-    static constexpr int kLowWidth = kWidth / kCell, kLowHeight = kHeight / kCell;
-    static constexpr int kHalfWidth = kWidth / 2, kHalfHeight = kHeight / 2;
-    static constexpr int kToFWidth = kHalfWidth, kToFHeight = kHalfHeight;  // Aligned ToF depth and confidence
     static constexpr int kGeometryChannels = 6;
     static constexpr int kHistogramBins = 48;
     static constexpr int kHeadChannels = 9;
@@ -52,7 +46,29 @@ class ToFStereoFusionProcessor {
         QuantizedTensor confidence;  // conf
     };
 
-    ToFStereoFusionProcessor() {
+    static uint8_t confidenceThresholdToU8(float threshold) {
+        constexpr float kDefault = 112.0f;
+        const float clamped = std::clamp(threshold, 0.0f, 1.0f);
+        const float value = clamped <= 0.5f ? clamped * 2.0f * kDefault : kDefault + (clamped - 0.5f) * 2.0f * (255.0f - kDefault);
+        return static_cast<uint8_t>(std::lround(value));
+    }
+};
+
+/**
+ * Packs the ToF inputs of the fusion network and composes the fused depth from its outputs.
+ * The stereo images and the fused depth are Width x Height. The ToF depth and confidence are aligned to the rectified left image at half of that size.
+ */
+template <int Width, int Height>
+class ToFStereoFusionProcessorOf : public ToFStereoFusionNetwork {
+    static_assert(Width > 0 && Height > 0 && Width % 16 == 0 && Height % 16 == 0, "The network size must be a multiple of 16: two blocks of ToF pixels");
+
+   public:
+    static constexpr int kWidth = Width, kHeight = Height;
+    static constexpr int kLowWidth = kWidth / kCell, kLowHeight = kHeight / kCell;
+    static constexpr int kHalfWidth = kWidth / 2, kHalfHeight = kHeight / 2;
+    static constexpr int kToFWidth = kHalfWidth, kToFHeight = kHalfHeight;  // Aligned ToF depth and confidence
+
+    ToFStereoFusionProcessorOf() {
         for(int raw = 0; raw < 256; ++raw) {
             const float linear = static_cast<float>(raw) / 255.0f;
             pixelWeight[raw] = std::max(linear * linear, 1e-4f);
@@ -62,14 +78,7 @@ class ToFStereoFusionProcessor {
         fillBilinear(kHalfWidth, kLowWidth, lowColumnsOfHalf);
     }
 
-    static uint8_t confidenceThresholdToU8(float threshold) {
-        constexpr float kDefault = 112.0f;
-        const float clamped = std::clamp(threshold, 0.0f, 1.0f);
-        const float value = clamped <= 0.5f ? clamped * 2.0f * kDefault : kDefault + (clamped - 0.5f) * 2.0f * (255.0f - kDefault);
-        return static_cast<uint8_t>(std::lround(value));
-    }
-
-    void setFocalBaseline(float value) {  // Focal length in pixels of the 1280x800 image times baseline in millimeters
+    void setFocalBaseline(float value) {  // Focal length in pixels of the Width x Height image times baseline in millimeters
         if(value == focalBaseline) return;
         focalBaseline = value;
         disparityOfDepth.assign(65536, 0.0f);
@@ -466,6 +475,8 @@ class ToFStereoFusionProcessor {
     std::vector<float> tofWeight;     // Of each head value
     float tofWeightScale = 0.0f, tofWeightZeroPoint = 0.0f;
 };
+
+using ToFStereoFusionProcessor = ToFStereoFusionProcessorOf<1280, 800>;
 
 }  // namespace detail
 }  // namespace dai

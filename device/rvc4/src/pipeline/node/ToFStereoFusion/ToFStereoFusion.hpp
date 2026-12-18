@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/core.hpp>
+#include <variant>
 #include <vector>
 
 #include "../ImageAlign/ImageAlignCpuExecutor.hpp"
@@ -36,7 +37,21 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     void run() override;
 
    private:
-    using Processor = detail::ToFStereoFusionProcessor;
+    using Network = detail::ToFStereoFusionNetwork;
+    using Processor = std::variant<detail::ToFStereoFusionProcessorOf<1280, 800>, detail::ToFStereoFusionProcessorOf<1024, 640>>;  // One for each network
+
+    struct NetworkSize {
+        int width = 0, height = 0;  // Of the stereo images and of the fused depth
+        cv::Size image() const {
+            return {width, height};
+        }
+        cv::Size half() const {  // The aligned ToF frames and the fine outputs of the network
+            return {width / 2, height / 2};
+        }
+        cv::Size low() const {  // The ToF inputs and the coarse disparity of the network
+            return {width / Network::kCell, height / Network::kCell};
+        }
+    };
 
     struct Geometry {                // Changes only with the calibration. A frame keeps its own reference, so both threads can use it
         float focalBaseline = 0.0f;  // Pixels times millimeters
@@ -45,7 +60,7 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     struct NetworkInput {
         std::shared_ptr<NNData> data;
         cv::Mat left, right;
-        Processor::NetworkInputs tof{};
+        Network::NetworkInputs tof{};
         Processor processor;  // Keeps ToF data from pack() until compose()
     };
     struct PendingFrame {
@@ -55,13 +70,15 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
         std::chrono::steady_clock::time_point start;
     };
 
-    static std::shared_ptr<NetworkInput> createNetworkInput();
+    Processor createProcessor() const;
+    std::shared_ptr<NetworkInput> createNetworkInput() const;
     PendingFrame prepare(MessageGroup& group, std::shared_ptr<NetworkInput> input);
     void compose(const PendingFrame& frame, const NNData& result);
     void composeLoop();
     void alignTargetLoop();
     void updateGeometry(const ImgFrame& left, const ImgFrame& right);
 
+    NetworkSize networkSize;  // Set before the threads start
     ImageAlignCpuExecutor prepareExecutor, composeExecutor;
     std::shared_ptr<Geometry> geometry;
     std::shared_ptr<Pool<ImgFrame>> depthFrames;

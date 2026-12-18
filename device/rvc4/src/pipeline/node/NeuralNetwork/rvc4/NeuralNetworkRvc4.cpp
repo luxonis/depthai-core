@@ -122,6 +122,7 @@ const std::unordered_map<std::string, LensUdoPackage> lensUdoPackagesByDlc = {
      {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageReg.so",
       "/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageImplDsp.so"}},
     {"TOF_NEURAL_FUSION_1280x800.dlc", {"./libUdoR26PackageReg.so", "./libUdoR26PackageImplDsp.so", true, {"disp_low", "head9", "conf"}}},  // In the firmware package
+    {"TOF_NEURAL_FUSION_1024x640.dlc", {"./libUdoR26PackageReg.so", "./libUdoR26PackageImplDsp.so", true, {"disp_low", "head9", "conf"}}},  // In the firmware package
 };  // Models that are not in this map register no UDOs
 
 std::optional<LensUdoPackage> getLensUdoPackage(const std::string& modelPath) {
@@ -240,6 +241,7 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
     {dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
      {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::TOF_NEURAL_FUSION_1280X800, {"TOF_NEURAL_FUSION_1280x800.dlc"}},
+    {dai::DeviceModelZoo::TOF_NEURAL_FUSION_1024X640, {"TOF_NEURAL_FUSION_1024x640.dlc"}},
 };
 
 std::string NeuralNetwork::resolveModelPath(dai::DeviceModelZoo modelType) {

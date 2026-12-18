@@ -31,7 +31,13 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
             "align", [](ToFStereoFusion& n) -> dai::node::Align& { return *n.align; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
             "neuralNetwork", [](ToFStereoFusion& n) -> dai::node::NeuralNetwork& { return *n.neuralNetwork; }, py::return_value_policy::reference_internal)
-        .def("build", &ToFStereoFusion::build, py::arg("left"), py::arg("right"), py::arg("fps") = 30.0f, DOC(dai, beta, node, ToFStereoFusion, build));
+        .def("build",
+             &ToFStereoFusion::build,
+             py::arg("left"),
+             py::arg("right"),
+             py::arg("fps") = 30.0f,
+             py::arg("model") = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800,
+             DOC(dai, beta, node, ToFStereoFusion, build));
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     node.def_property_readonly(
