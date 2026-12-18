@@ -1831,12 +1831,13 @@ std::vector<int> eagleSlots() {
     auto config = file;
     if(!custom) {
         const auto model = readDeviceTreeString(kDeviceTreeModel).value_or("");
+        const auto& devices = file.contains("devices") ? file.at("devices") : file;
         std::string device;
-        for(const auto& entry : file.at("devices").items()) {
+        for(const auto& entry : devices.items()) {
             if(model.find(entry.key()) != std::string::npos && entry.key().size() > device.size()) device = entry.key();
         }
         if(device.empty()) return {};
-        config = file.at("devices").at(device);
+        config = devices.at(device);
     }
     std::function<bool(const nlohmann::json&)> listsEagle = [&](const nlohmann::json& j) {
         if(j.is_array()) return std::any_of(j.begin(), j.end(), listsEagle);

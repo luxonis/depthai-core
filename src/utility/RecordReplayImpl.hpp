@@ -1,14 +1,14 @@
 #pragma once
 
+#include <fstream>
+
+#include "EncodedVideoRecorder.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "mcap/mcap.hpp"
-#ifdef DEPTHAI_ENABLE_MP4V2
-    #include <mp4v2.h>
-#endif
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <google/protobuf/descriptor.h>
 #endif
-#include "utility/span.hpp"
+#include "depthai/utility/span.hpp"
 namespace dai {
 namespace utility {
 
@@ -21,8 +21,9 @@ class VideoRecorder {
     enum class VideoCodec { H264, MJPEG, RAW };
 
     ~VideoRecorder();
-    void init(const std::string& filePath, unsigned int width, unsigned int height, unsigned int fps, VideoCodec codec);
-    void write(span<uint8_t>&, const uint32_t stride = 0);
+    void init(const std::string& filePath, unsigned int width, unsigned int height, double fps, VideoCodec codec);
+    void setH264ParameterSets(span<const std::uint8_t> sps, span<const std::uint8_t> pps);
+    bool write(span<uint8_t>&, const uint32_t stride = 0);
     void close();
     bool isInitialized() const {
         return initialized;
@@ -30,14 +31,11 @@ class VideoRecorder {
 
    private:
     bool initialized = false;
-    unsigned int fps = 0;
+    double fps = 0;
     unsigned int width = 0;
     unsigned int height = 0;
     VideoCodec codec = VideoCodec::RAW;
-#ifdef DEPTHAI_ENABLE_MP4V2
-    MP4FileHandle mp4Writer = MP4_INVALID_FILE_HANDLE;
-    MP4TrackId mp4Track = MP4_INVALID_TRACK_ID;
-#endif
+    std::unique_ptr<EncodedVideoRecorder> encodedWriter;
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     std::unique_ptr<cv::VideoWriter> cvWriter;
 #endif
@@ -69,7 +67,7 @@ class ByteRecorder {
 
         initialized = true;
 #else
-        throw std::runtime_error("ByteRecorder not supported without protobuf support");
+        throw std::runtime_error("Recording an .mcap protobuf channel requires protobuf support");
 #endif
     }
     void write(const std::vector<uint8_t>& data) {
@@ -81,10 +79,15 @@ class ByteRecorder {
         msg.sequence = index++;
         msg.data = reinterpret_cast<const std::byte*>(data.data());
         msg.dataSize = data.size();
-        const auto res = writer.write(msg);
-        if(!res.ok()) {
-            writer.close();
-            throw std::runtime_error("Failed to write video frame metadata: " + res.message);
+        try {
+            const auto res = writer.write(msg);
+            if(!res.ok()) throw std::runtime_error("Failed to write video frame metadata: " + res.message);
+        } catch(...) {
+            writer.terminate();
+            initialized = false;
+            output.exceptions(std::ios::goodbit);
+            output.close();
+            throw;
         }
     }
     void close();
@@ -95,32 +98,9 @@ class ByteRecorder {
    private:
     bool initialized = false;
     uint64_t index = 0;
+    std::ofstream output;
     mcap::McapWriter writer;
     mcap::ChannelId channelId;
-};
-
-class VideoPlayer {
-   public:
-    ~VideoPlayer();
-    void init(const std::string& filePath);
-    void setSize(uint32_t width, uint32_t height);
-    std::optional<std::vector<uint8_t>> next();
-    std::tuple<uint32_t, uint32_t> size();
-    void restart();
-    void close();
-    bool isInitialized() const {
-        return initialized;
-    }
-
-   private:
-    uint32_t width = 0;
-    uint32_t height = 0;
-    bool initialized = false;
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    std::unique_ptr<cv::VideoCapture> cvReader;
-#else
-    std::unique_ptr<int> cvReader;
-#endif
 };
 
 class BytePlayer {
@@ -160,11 +140,9 @@ class BytePlayer {
     bool initialized = false;
 };
 
+bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure);
+
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config);
-
-bool allMatch(const std::vector<std::string>& v1, const std::vector<std::string>& v2);
-
-std::string matchTo(const std::vector<std::string>& deviceIds, const std::vector<std::string>& filenames, const std::vector<std::string>& nodenames);
 
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath);
 

@@ -421,6 +421,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/datatype/SpatialLocationCalculatorData.cpp
     src/pipeline/datatype/SpatialLocationCalculatorConfig.cpp
     src/pipeline/datatype/DetectionParserConfig.cpp
+    src/pipeline/datatype/SyncConfig.cpp
     src/pipeline/datatype/SegmentationParserConfig.cpp
     src/pipeline/datatype/AprilTags.cpp
     src/pipeline/datatype/AprilTagConfig.cpp
@@ -451,6 +452,8 @@ set(TARGET_CORE_SOURCES
     src/capabilities/Capabilities.cpp
     src/pipeline/datatype/VppConfig.cpp
     src/pipeline/datatype/GateControl.cpp
+    src/pipeline/datatype/RecordControl.cpp
+    src/pipeline/datatype/RecordStatus.cpp
     src/utility/H26xParsers.cpp
     src/utility/ImageManipImpl.cpp
     src/utility/ObjectTrackerImpl.cpp
@@ -458,8 +461,14 @@ set(TARGET_CORE_SOURCES
     src/utility/PipelineEventDispatcher.cpp
     src/utility/PipelineImplHelper.cpp
     src/utility/RecordReplay.cpp
+    src/utility/RecordingStore.cpp
+    src/utility/ReplayArchive.cpp
+    src/utility/ReplayPlayback.cpp
+    src/utility/ReplayCacheStore.cpp
+    src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
+    src/utility/ArchiveSession.cpp
     src/utility/Telemetry.cpp
     src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
@@ -588,11 +597,14 @@ set(TARGET_OPENCV_SOURCES
     src/pipeline/node/host/Display.cpp
     src/pipeline/node/host/HostCamera.cpp
     src/pipeline/node/host/Record.cpp
+    src/utility/RecordSession.cpp
     src/pipeline/node/host/Replay.cpp
     src/pipeline/node/ImageFilters.cpp
     src/opencv/RecordReplay.cpp
+    src/opencv/ReplayDecode.cpp
     src/opencv/HolisticRecordReplay.cpp
 )
+
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
         src/pipeline/utilities/Stitching/Stitching.cpp
@@ -611,6 +623,14 @@ set(TARGET_RTABMAP_SOURCES
     src/rtabmap/RTABMapVIO.cpp
     src/rtabmap/RTABMapSLAM.cpp
 )
+
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    list(APPEND TARGET_CORE_SOURCES
+        src/pipeline/node/host/Record.cpp
+        src/utility/RecordSession.cpp
+        src/utility/VideoRecorder.cpp
+    )
+endif()
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     list(APPEND TARGET_CORE_SOURCES
@@ -648,6 +668,9 @@ endif()
 
 
 add_library(${TARGET_CORE_NAME} ${TARGET_CORE_SOURCES})
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    target_compile_definitions(${TARGET_CORE_NAME} PRIVATE DEPTHAI_CORE_RECORD_SUPPORT)
+endif()
 add_library("${PROJECT_NAME}::${TARGET_CORE_ALIAS}" ALIAS ${TARGET_CORE_NAME})
 # Specify that we are building core
 target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_CORE)
@@ -725,7 +748,9 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
         src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
+        src/opencv/ReplayDecode.cpp
         src/utility/ImageManipImpl.cpp
+        src/utility/ReplayCacheStore.cpp
         # These include large third-party headers (PCL, RTAB-Map, Basalt).
         src/basalt/BasaltVIO.cpp
         src/pcl/PointCloudData.cpp
@@ -767,6 +792,7 @@ if(DEPTHAI_BUILD_ZOO_HELPER)
         yaml-cpp::yaml-cpp
         CURL::libcurl
         cpr::cpr
+        OpenSSL::Crypto
     )
     add_executable(zoo_helper ${ZOO_HELPER_SOURCES})
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ENABLE_CURL)
@@ -878,8 +904,10 @@ endif()
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC MCAP_STATIC)
 endif()
-# McapWriter has another layout without zstd, so every file that includes MCAP needs it, not only McapImpl.cpp
-target_compile_definitions(${TARGET_CORE_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
+# Core builds MCAP without zstd, and McapWriter has another layout without it, so every file that includes MCAP must see
+# the same define. It is a usage requirement of core in the build tree only, so depthai-opencv, the tests and the RVC4
+# firmware get it from core. No public header includes MCAP, so installed users do not need it.
+target_compile_definitions(${TARGET_CORE_NAME} PUBLIC $<BUILD_INTERFACE:MCAP_COMPRESSION_NO_ZSTD>)
 
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     # Link the dynamic calibration target
@@ -1131,6 +1159,9 @@ target_link_libraries(${TARGET_CORE_NAME}
         lz4::lz4
         Eigen3::Eigen
 )
+if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
+endif()
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1380,8 +1411,10 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
-    target_compile_definitions(${TARGET_OPENCV_NAME} PRIVATE MCAP_COMPRESSION_NO_ZSTD)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
+    endif()
     if(DEPTHAI_HAVE_OPENCV_STITCHING)
         target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()

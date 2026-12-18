@@ -1,15 +1,13 @@
+#include <pybind11/cast.h>
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/CommonBindings.hpp"
-
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
-
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
 
 void bind_message_group(pybind11::module& m, void* pCallstack) {
     using namespace dai;
