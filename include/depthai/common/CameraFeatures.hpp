@@ -75,6 +75,12 @@ struct CameraFeatures {
 
     std::optional<CameraSensorConfig> calibrationResolution = std::nullopt;
 
+    /**
+     * Whether the sensor can follow the hardware frame sync (FSYNC) pulse. Without it, AUTO frame sync uses TIME_PTP on RVC4.
+     * True when the device does not report it.
+     */
+    bool hasHardwareFrameSync = true;
+
     DEPTHAI_SERIALIZE_DECL(CameraFeatures,
                            socket,
                            sensorName,
@@ -87,7 +93,8 @@ struct CameraFeatures {
                            name,
                            additionalNames,
                            configs,
-                           calibrationResolution);
+                           calibrationResolution,
+                           hasHardwareFrameSync);
 };
 
 }  // namespace dai
@@ -107,6 +114,7 @@ inline std::ostream& operator<<(std::ostream& out, const dai::CameraFeatures& ca
     out << "], ";
     out << "hasAutofocus: " << camera.hasAutofocus << ", ";
     out << "hasAutofocusIC: " << camera.hasAutofocusIC << ", ";
+    out << "hasHardwareFrameSync: " << camera.hasHardwareFrameSync << ", ";
     out << "name: " << camera.name << "}";
 
     return out;
