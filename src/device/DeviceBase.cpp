@@ -914,9 +914,7 @@ void DeviceBase::closeImpl() {
         } catch(const std::exception& ex) {
             pimpl->logger.debug("isRunning call error: {}", ex.what());
         }
-        // The gate kills the running device process once the connection closes. Close its cameras first: the camera stack
-        // saves what its autofocus learned (the phase detection offsets) when a camera closes.
-        if(!waitForGate) {
+        if(!waitForGate) {  // The gate kills the device process once the connection closes; closing the cameras first saves what the AF learned
             try {
                 auto closeStart = steady_clock::now();
                 pimpl->rpcCallCheckedVoid(milliseconds(5000), "closeCameras");

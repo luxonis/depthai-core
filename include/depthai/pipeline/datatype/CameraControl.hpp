@@ -125,16 +125,16 @@ class CameraControl : public Buffer {
         MOVE_LENS_RAW = 55, /* lens position: 0.0 - 1.0 */
         HDR = 56,
         AE_MAX_ISO = 57,
-        AF_METHOD = 58,                /* [1] af_method: AutoFocusMethod
-                                        */
-        AF_RESPONSIVE_REFOCUS = 59,    /* [1] responsiveness: float 0..1
-                                        */
-        AF_IMU = 60,                   /* [1] enable: bool
-                                        */
-        AF_PDAF_OFFSET_LEARNING = 61,  /* [1] enable: bool
-                                        */
-        AF_CONTRAST_REFOCUS = 62,      /* [1] responsiveness: float 0..1
-                                        */
+        AF_METHOD = 58,               /* [1] af_method: AutoFocusMethod
+                                       */
+        AF_RESPONSIVE_REFOCUS = 59,   /* [1] responsiveness: float 0..1
+                                       */
+        AF_IMU = 60,                  /* [1] enable: bool
+                                       */
+        AF_PDAF_OFFSET_LEARNING = 61, /* [1] enable: bool
+                                       */
+        AF_CONTRAST_REFOCUS = 62,     /* [1] responsiveness: float 0..1
+                                       */
     };
 
     enum class AutoFocusMode : uint8_t {
