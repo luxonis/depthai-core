@@ -390,6 +390,7 @@ XLinkConnection::XLinkConnection(const DeviceInfo& deviceDesc, std::vector<std::
     : bootWithPath(false), mvcmd(std::move(mvcmdBinary)) {
     initialize();
     initDevice(deviceDesc, expectedState);
+    std::vector<std::uint8_t>().swap(mvcmd);  // only the boot reads it; keeping it held 40 MiB per open device
 }
 
 XLinkConnection::XLinkConnection(const DeviceInfo& deviceDesc, std::filesystem::path mvcmdPath, XLinkDeviceState_t expectedState)

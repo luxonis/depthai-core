@@ -7,6 +7,7 @@
 #endif
 
 #include "Environment.hpp"
+#include "spdlog/details/console_globals.h"
 
 namespace dai {
 
@@ -88,7 +89,10 @@ void LogCallbackSink::resetInForkChild() {
 }
 
 #if defined(__unix__) || defined(__APPLE__)
-[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(nullptr, nullptr, [] { Logging::getInstance().callbackSink->resetInForkChild(); });
+[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(nullptr, nullptr, [] {
+    new(&spdlog::details::console_mutex::mutex()) std::mutex();  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
+    Logging::getInstance().callbackSink->resetInForkChild();
+});
 #endif
 
 void LogCallbackSink::log(const spdlog::details::log_msg& msg) {

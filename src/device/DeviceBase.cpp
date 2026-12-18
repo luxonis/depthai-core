@@ -1151,7 +1151,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
 
     if(deviceInfo.state == X_LINK_UNBOOTED) {
         std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, std::move(fwWithConfig));
     } else if(deviceInfo.state == X_LINK_BOOTLOADER || deviceInfo.state == X_LINK_FLASH_BOOTED) {
         std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
         {  // Scope disconnects DeviceBootloader
@@ -1178,11 +1178,10 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
         }
 
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig, expectedBootState);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, std::move(fwWithConfig), expectedBootState);
 
     } else if(deviceInfo.state == X_LINK_BOOTED) {
-        std::vector<std::uint8_t> fwWithConfig = Resources::getInstance().getDeviceFirmware(config, pathToMvcmd);
-        connection = std::make_shared<XLinkConnection>(deviceInfo, fwWithConfig);
+        connection = std::make_shared<XLinkConnection>(deviceInfo, X_LINK_BOOTED);
     } else if(deviceInfo.state == X_LINK_GATE || deviceInfo.state == X_LINK_GATE_BOOTED || deviceInfo.state == X_LINK_GATE_SETUP) {
         gate = std::make_unique<DeviceGate>(deviceInfo);
 
