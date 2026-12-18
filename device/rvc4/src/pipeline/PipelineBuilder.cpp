@@ -360,6 +360,7 @@ void PipelineBuilder::start(Pipeline& pipeline) {
     int lastColorCamId = 0;
 
     validateFsync1();
+    FsyncController::getInstance().resetPinPolarity();
     pipeline.buildDevice();
     validateFsync2();
 
