@@ -29,8 +29,10 @@ TEST_CASE("Rectification backend selection survives host-device serialization", 
     }
 }
 
-TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification]") {
+TEST_CASE("Rectification Sync subnode runs where the node runs and holds back one pair at most", "[Rectification]") {
     auto rectification = dai::node::Rectification::create();
+    REQUIRE(rectification->inputSync.getBlocking());
+    REQUIRE(rectification->inputSync.getMaxSize() == 1);
     REQUIRE_FALSE(rectification->sync->runOnHost());
     rectification->setRunOnHost(true);
     REQUIRE(rectification->sync->runOnHost());

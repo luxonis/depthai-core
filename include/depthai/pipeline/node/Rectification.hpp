@@ -43,7 +43,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
      * Pairs that are already synced: a MessageGroup with the ImgFrames 'input1' and 'input2', for example from a Sync node with inputs of these names.
      * Link it instead of input1 and input2, so the pair is not synced a second time.
      */
-    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
+    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 1, {{DatatypeEnum::MessageGroup, false}}}};
 
     /**
      * Passthrough for input messages (so the node can be placed between other nodes)
