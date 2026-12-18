@@ -60,7 +60,6 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     /**
      * The rectified pair in one MessageGroup, with the ImgFrames 'output1' and 'output2' (the same frames that output1 and output2 send).
      * A consumer that needs both frames of a pair should use this output: separate queues can drop one frame of a pair.
-     * Each of output1, output2 and syncedOutput is sent only if it is linked.
      */
     Output syncedOutput{*this, {"syncedOutput", DEFAULT_GROUP, {{{DatatypeEnum::MessageGroup, false}}}}};
 

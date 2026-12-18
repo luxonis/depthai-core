@@ -305,14 +305,11 @@ void Rectification::run() {
     #else
     auto& pairInput = inputSync;
     #endif
-    const auto isLinked = [](Output& output) { return !output.getConnections().empty() || !output.getQueueConnections().empty(); };
-    const bool output1Linked = isLinked(output1);
-    const bool output2Linked = isLinked(output2);
-    const bool syncedOutputLinked = isLinked(syncedOutput);
+    const bool syncedOutputLinked = !syncedOutput.getConnections().empty() || !syncedOutput.getQueueConnections().empty();
     const auto sendOutputs =
         [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2, SyncProperties::TimestampSource pairTimestampSource) {
-            if(output1Linked) output1.send(frame1);
-            if(output2Linked) output2.send(frame2);
+            output1.send(frame1);
+            output2.send(frame2);
             if(syncedOutputLinked) {
                 auto group = std::make_shared<dai::MessageGroup>();
                 group->add("output1", frame1);
@@ -341,12 +338,6 @@ void Rectification::run() {
         requireRectifiableType(input1Frame->getType());
         requireRectifiableType(input2Frame->getType());
         auto tGotInput = steady_clock::now();
-        if(!output1Linked && !output2Linked && !syncedOutputLinked) {
-            auto blockEvent = this->outputBlockEvent();
-            passthrough1.send(input1Frame);
-            passthrough2.send(input2Frame);
-            continue;
-        }
         const auto size1 = outputSize(properties, *input1Frame);
         const auto size2 = outputSize(properties, *input2Frame);
 

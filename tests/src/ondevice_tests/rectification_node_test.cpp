@@ -355,7 +355,6 @@ TEST_CASE("Rectification on the device pairs by timestamp and sends the pair on 
     CAPTURE(linkSingleOutputs);
     dai::Pipeline pipeline;
     auto rectify = pipeline.create<dai::node::Rectification>();
-    rectify->sync->setSyncThreshold(std::chrono::seconds(1));  // MUTATION
     auto left = rectify->input1.createInputQueue();
     auto right = rectify->input2.createInputQueue();
     auto synced = rectify->syncedOutput.createOutputQueue();
