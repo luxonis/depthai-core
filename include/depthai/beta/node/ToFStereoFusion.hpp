@@ -17,7 +17,8 @@ namespace dai::beta::node {
  * @brief Experimental node that fuses ToF depth with a stereo camera pair in one neural network.
  *
  * The node rectifies the stereo pair, aligns the ToF depth and confidence to the rectified left image and runs the fusion network on them.
- * Depth and confidence are 1280x800 images in the view of the rectified left camera. Where the ToF sensor has no data, depth comes from stereo only.
+ * Depth and confidence are images in the view of the rectified left camera, with the size of the fusion network: 1280x800 by default, or 1024x640.
+ * Where the ToF sensor has no data, depth comes from stereo only.
  *
  * @note This node is supported on RVC4 devices only. Creating it for an RVC2 device throws an exception.
  */
@@ -55,9 +56,14 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
      * @param left Left camera node.
      * @param right Right camera node.
      * @param fps Frame rate for the stereo camera inputs and ToF subnode. Must be finite and positive. Defaults to 30 FPS.
+     * @param model Fusion network: TOF_NEURAL_FUSION_1280X800 (default) or TOF_NEURAL_FUSION_1024X640, which is faster. The outputs have the size of the
+     * network.
      * @return This node.
      */
-    std::shared_ptr<ToFStereoFusion> build(const std::shared_ptr<dai::node::Camera>& left, const std::shared_ptr<dai::node::Camera>& right, float fps = 30.0f);
+    std::shared_ptr<ToFStereoFusion> build(const std::shared_ptr<dai::node::Camera>& left,
+                                           const std::shared_ptr<dai::node::Camera>& right,
+                                           float fps = 30.0f,
+                                           DeviceModelZoo model = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800);
 
     /** Initial confidence threshold. */
     std::shared_ptr<ToFStereoFusionConfig> initialConfig;

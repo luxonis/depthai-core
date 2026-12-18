@@ -178,6 +178,8 @@ const char* deviceModelZooName(DeviceModelZoo model) {
             return "TOF_NEURAL_FUSION_672X804";
         case DeviceModelZoo::TOF_NEURAL_FUSION_1280X800:
             return "TOF_NEURAL_FUSION_1280X800";
+        case DeviceModelZoo::TOF_NEURAL_FUSION_1024X640:
+            return "TOF_NEURAL_FUSION_1024X640";
     }
     return "UNKNOWN";
 }

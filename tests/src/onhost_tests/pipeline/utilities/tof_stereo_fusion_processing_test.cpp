@@ -226,3 +226,39 @@ TEST_CASE("ToF-stereo fusion fills holes of the ToF depth near measured pixels o
     CHECK(f.fusedDepth.at<uint16_t>(400, 300) == Catch::Approx(2000).margin(1));
     CHECK(f.fusedDepth.at<uint16_t>(400, 700) == Catch::Approx(3000).margin(2));  // More than the support away from ToF depth: stereo only
 }
+
+TEST_CASE("ToF-stereo fusion takes the ToF depth at the size of the 1024x640 network") {
+    using Small = dai::detail::ToFStereoFusionProcessorOf<1024, 640>;
+    const size_t cells = static_cast<size_t>(Small::kLowWidth) * Small::kLowHeight;
+    const size_t halfPixels = static_cast<size_t>(Small::kHalfWidth) * Small::kHalfHeight;
+    REQUIRE(cv::Size(Small::kToFWidth, Small::kToFHeight) == cv::Size(512, 320));
+    REQUIRE(cv::Size(Small::kLowWidth, Small::kLowHeight) == cv::Size(256, 160));
+
+    Small processor;
+    SerialExecutor executor;
+    processor.setFocalBaseline(0.8f * kFocalBaseline);  // The focal length of the smaller image
+    const cv::Mat depth(Small::kToFHeight, Small::kToFWidth, CV_16UC1, cv::Scalar(2000));
+    const cv::Mat confidence(Small::kToFHeight, Small::kToFWidth, CV_8UC1, cv::Scalar(230));
+    std::vector<uint16_t> disparity(cells, 1);
+    std::vector<uint8_t> geometry(cells * Small::kGeometryChannels, 1), cellConfidence(cells, 1), histogram(cells * Small::kHistogramBins, 1);
+    processor.pack(depth, confidence, {disparity.data(), geometry.data(), cellConfidence.data(), histogram.data()}, executor);
+    CHECK(disparity.front() * kDisparityScale == Catch::Approx(24.0f).margin(0.01));
+    CHECK(disparity.back() * kDisparityScale == Catch::Approx(24.0f).margin(0.01));
+
+    const std::vector<uint16_t> low(cells, static_cast<uint16_t>(20.0f / kDisparityScale));                 // Stereo alone gives 2400 mm
+    std::vector<uint16_t> head(halfPixels * Small::kHeadChannels, 32768);                                   // No residual
+    for(size_t i = 0; i < halfPixels; ++i) std::fill_n(head.begin() + i * Small::kHeadChannels, 4, 65535);  // The ToF disparity has all the weight
+    const std::vector<uint16_t> halfConfidence(halfPixels, 65535);
+    cv::Mat fusedDepth(Small::kHeight, Small::kWidth, CV_16UC1), fusedConfidence(Small::kHeight, Small::kWidth, CV_8UC1);
+    processor.compose({{low.data(), kDisparityScale, 0.0f}, {head.data(), 0.001f, 32768.0f}, {halfConfidence.data(), 1.0f / 65535.0f, 0.0f}},
+                      0,
+                      {0, 0, Small::kWidth, Small::kHeight},
+                      fusedDepth,
+                      fusedConfidence,
+                      executor);
+    double nearest = 0.0, farthest = 0.0;
+    cv::minMaxLoc(fusedDepth, &nearest, &farthest);
+    CHECK(nearest == Catch::Approx(2000).margin(2));
+    CHECK(farthest == Catch::Approx(2000).margin(2));
+    CHECK(cv::countNonZero(fusedConfidence) == Small::kWidth * Small::kHeight);
+}
