@@ -81,7 +81,29 @@ class LogicErrorNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, LogicEr
         throw std::logic_error("run() fails on purpose");
     }
 };
+// Finishes its work after the stop signal, like a DynamicCalibration solve that is still running
+class SlowFinishNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SlowFinishNode> {
+   public:
+    constexpr static const char* NAME = "SlowFinishNode";
+    std::shared_ptr<std::atomic<bool>> finished = std::make_shared<std::atomic<bool>>(false);
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        *finished = true;
+    }
+};
 }  // namespace
+
+TEST_CASE("stop() returns only after the host node threads have finished") {
+    dai::Pipeline p(false);
+    const auto finished = p.create<SlowFinishNode>()->finished;
+    p.start();
+    p.stop();
+    REQUIRE(*finished);
+    p.wait();
+}
 
 TEST_CASE("stopPipeline() from a node thread: run() returns once the stop has completed") {
     std::shared_ptr<std::atomic<bool>> destroyed;

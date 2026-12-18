@@ -83,8 +83,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool holisticRecordPacked = false;
     /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Joins the host RecordVideo threads: their files are closed and getStatus() holds the final status.
-    void waitForHostRecordNodes();
+    /// Joins the host node threads, except the calling one and the XLink bridges. stop() calls it before it closes the devices.
+    void waitForHostNodes();
     /// Messages already given to a host InputQueue reach the linked input before that node stops.
     void flushInputQueues();
     /// True on the thread of a host node of this pipeline. stop() joins those threads.
@@ -93,7 +93,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     /// outputs: the device joins its replay threads first, and a thread that waits on a full XLink path never ends.
     void releaseDeviceReplayNodes();
     /// Host replay nodes drop the cache holds from this start after their threads end. A later start prepares them again.
-    void waitForReplayNodes();
+    void releaseHostReplayNodes();
     /// Host stand-in for a replay node whose thread runs in the device process.
     /// The device object sets ThreadedNode::running itself. This updates the host object.
     void mirrorDeviceReplayRunning(bool active);
@@ -780,6 +780,10 @@ class Pipeline {
     void wait() {
         impl()->wait();
     }
+    /**
+     * Stops the pipeline. Returns after the run() of every host node has returned, then closes the devices.
+     * A host node must leave run() once mainLoop() or isRunning() returns false, or stop() does not return.
+     */
     void stop() {
         impl()->stop();
     }
