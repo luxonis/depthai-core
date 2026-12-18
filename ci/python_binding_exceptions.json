@@ -359,6 +359,8 @@
   "dai::node::RecordVideo::RecordVideo(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::RecordVideo::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::RecordVideo::runOnHost()const": "Internal host execution hook called by the runtime; intentionally C++ only.",
+  "dai::node::Rectification::buildInternal()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
+  "dai::node::Rectification::inputSync": "Internal input of the device build for the synced pair, linked by the node itself; users link input1 and input2.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly(conststd::shared_ptr<Device>&)": "Device constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
