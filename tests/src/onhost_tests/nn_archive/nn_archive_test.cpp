@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "nn_archive_test_utils.hpp"
 
@@ -17,6 +18,8 @@ TEST_CASE("NNArchive loads a BLOB properly") {
     REQUIRE(nnArchive.getBlob().has_value());
     REQUIRE(!nnArchive.getSuperBlob().has_value());
     REQUIRE(!nnArchive.getOtherModelFormat().has_value());
+
+    REQUIRE(nnArchive.getSupportedPlatforms() == std::vector<dai::Platform>{dai::Platform::RVC2, dai::Platform::RVC2NG});
 }
 
 TEST_CASE("NNArchive loads a SUPERBLOB properly") {
@@ -30,8 +33,7 @@ TEST_CASE("NNArchive loads a SUPERBLOB properly") {
     REQUIRE(!nnArchive.getBlob().has_value());
     REQUIRE(!nnArchive.getOtherModelFormat().has_value());
 
-    REQUIRE(nnArchive.getSupportedPlatforms().size() == 1);
-    REQUIRE(nnArchive.getSupportedPlatforms()[0] == dai::Platform::RVC2);
+    REQUIRE(nnArchive.getSupportedPlatforms() == std::vector<dai::Platform>{dai::Platform::RVC2, dai::Platform::RVC2NG});
 }
 
 TEST_CASE("NNArchive loads other formats properly") {
