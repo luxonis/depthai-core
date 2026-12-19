@@ -87,7 +87,7 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
     camera->raw.link(rawCounter->input);
     auto rawReports = rawCounter->report.createOutputQueue();
     const auto osVersion = device->getOSVersion();
-    if(dai::Version(osVersion) < dai::Version(1, 51, 0)) {
+    if(dai::Version(osVersion) < dai::Version(1, 53, 0)) {
         // Older OS versions run max. 3 outputs per sensor, the raw output included: the pipeline doesn't start
         INFO("The device runs OS " << osVersion);
         REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("Update the OS"));

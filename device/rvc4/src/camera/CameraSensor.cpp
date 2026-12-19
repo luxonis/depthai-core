@@ -567,7 +567,7 @@ void CameraSensor::build(dai::CameraSensorType type) {
     } else {
         logger->info("NOT turning fsync slave mode on as OS is old");
     }
-    static const dai::Version minOsVersionForNineOutputs(1, 51, 0);  // Older OS versions run max. 3 outputs, the raw one included
+    static const dai::Version minOsVersionForNineOutputs(1, 53, 0);  // Older OS versions run max. 3 outputs, the raw one included
     const bool osSupportsNineOutputs = dai::gate::getOSVersion() >= minOsVersionForNineOutputs;
     const bool hdrOrHighFps = initialControl.enableHdr || curFps > kHighFpsModeMinFps;  // The newer OS pipelines cover neither
     if(osSupportsNineOutputs && !hdrOrHighFps && outputSpecs.size() > 9) {
