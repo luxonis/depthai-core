@@ -690,6 +690,10 @@ if(NOT WIN32)
     # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
     dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
 endif()
+if(NOT WIN32 AND NOT APPLE)
+    dai_add_test(fork_autocalibration_test src/ondevice_tests/fork_autocalibration_test.cpp)
+    dai_set_test_labels(fork_autocalibration_test ondevice rvc2 poe rvc4 ci nousb)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)  # the tests read RssAnon from /proc/self/status
     dai_add_test(firmware_memory_test src/onhost_tests/utility/firmware_memory_test.cpp)
     dai_set_test_labels(firmware_memory_test onhost ci)
