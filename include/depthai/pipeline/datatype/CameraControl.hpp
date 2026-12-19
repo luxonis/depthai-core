@@ -169,7 +169,7 @@ class CameraControl : public Buffer {
 
     /**
      * How autofocus finds the focus position. Phase detection (PDAF) needs a sensor module with PDAF enabled and calibrated;
-     * without phase detection data every method focuses by contrast.
+     * without phase detection data use HYBRID or CONTRAST, which then focus by contrast.
      */
     enum class AutoFocusMethod : uint8_t {
         /**
@@ -182,8 +182,11 @@ class CameraControl : public Buffer {
          */
         CONTRAST,
         /**
-         * Phase detection decides the lens position, contrast only where phase detection is not confident (e.g. low light).
-         * The least lens movement, for video on moving platforms; slightly less sharp than HYBRID.
+         * Phase detection only, no contrast search: phase detection moves the lens to focus, also in low light where HYBRID
+         * falls back to a contrast search. The fastest focus and the least lens movement, for video on moving platforms;
+         * HYBRID's final contrast search can land a little sharper. Refocuses only when phase detection reads the scene clearly
+         * out of focus (how far: setAutoFocusResponsiveRefocus), so a small focus error can remain after the scene changes.
+         * Scenes with little texture or very little light give phase detection little to work with; use HYBRID there.
          */
         PDAF,
     };
@@ -533,17 +536,19 @@ class CameraControl : public Buffer {
     /**
      * Set a command to set how readily continuous autofocus refocuses on phase detection, `0..1` (clamped). 0 refocuses almost
      * never, only when phase detection reads the scene far out of focus; 1 on the smallest defocus or scene change, i.e. very
-     * often. Default 0.5: refocus on every scene change, also when phase detection reads the new scene as in focus (e.g. after
-     * the camera turns to a new target at a similar distance). Scene changes come from the contrast monitor, see
-     * setAutoFocusContrastRefocus. No effect with the `CONTRAST` method. RVC4 only.
+     * often. Default 0.5: with `HYBRID`, refocus on every scene change, also when phase detection reads the new scene as in
+     * focus (e.g. after the camera turns to a new target at a similar distance); scene changes come from the contrast monitor,
+     * see setAutoFocusContrastRefocus. With `PDAF` there is no contrast monitor: only a phase detection defocus starts a
+     * refocus, and this sets how large it has to be. No effect with the `CONTRAST` method. RVC4 only.
      */
     CameraControl& setAutoFocusResponsiveRefocus(float responsiveness);
 
     /**
      * Set a command to set how readily continuous autofocus refocuses on a scene change seen by the contrast monitor (image
      * change, gyroscope), `0..1` (clamped). 0 refocuses almost never, 1 on the smallest change, i.e. very often. Default 0.5:
-     * the camera tuning. It decides with the `CONTRAST` method, and with `HYBRID` / `PDAF` while phase detection is unsure or
-     * not confident (dark scenes, bright lights in the focus region), see setAutoFocusResponsiveRefocus. RVC4 only.
+     * the camera tuning. It decides with the `CONTRAST` method, and with `HYBRID` while phase detection is unsure or not
+     * confident (dark scenes, bright lights in the focus region), see setAutoFocusResponsiveRefocus. No effect with `PDAF`.
+     * RVC4 only.
      */
     CameraControl& setAutoFocusContrastRefocus(float responsiveness);
 
@@ -556,7 +561,8 @@ class CameraControl : public Buffer {
 
     /**
      * Set a command to learn the phase detection offset from contrast searches during the session. Default off.
-     * For static cameras only: on a moving camera it learns wrong offsets. Needs the `HYBRID` or `PDAF` method.
+     * For static cameras only: on a moving camera it learns wrong offsets. Needs the `HYBRID` method: it learns from
+     * contrast searches, which `PDAF` does not make.
      * Pipeline start only (Camera::initialControl), runtime changes are ignored. RVC4 only.
      */
     CameraControl& setAutoFocusPdafOffsetLearning(bool enable);
