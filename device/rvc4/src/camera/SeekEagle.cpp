@@ -90,7 +90,7 @@ constexpr auto kShutdownWait = std::chrono::milliseconds(3000);
 constexpr auto kCalibrationLogInterval = std::chrono::seconds(60);
 
 constexpr unsigned long kResetIoctl = _IOW('s', 0x01, uint32_t);  // seekfpa SEFPA_IOCTL_SET_RESET_GPIO
-constexpr const char* kSeekHome = "/home/root";                   // persistent calibration cache in $HOME/.seekthermal
+constexpr const char* kSeekHome = "/persist";
 constexpr const char* kDacSweepFile = "/tmp/dac-sweep.bin";
 
 constexpr uint32_t kIoTypeVideo = 0x04;              // SEEKCAMERA_IO_TYPE_VIDEO
@@ -110,6 +110,31 @@ constexpr int kFilterSharpen = 2;                    // SEEKCAMERA_FILTER_SHARPE
 constexpr int kFilterDisabled = 0, kFilterEnabled = 1;
 constexpr int kFscId = 0;                            // SEEKCAMERA_FLAT_SCENE_CORRECTION_ID_0
 constexpr int kFscStoreHostOnly = 1;                 // SEEKCAMERA_FLAT_SCENE_CORRECTION_STORE_MODE_HOST_ONLY
+constexpr int kErrorFileDoesNotExist = -400;
+constexpr uintptr_t kSdkReadFsc = 0x10e10;
+constexpr uintptr_t kSdkEngineSet = 0x24eb4;
+constexpr size_t kCameraIo = 32, kCameraEngine = 136, kCameraFscFrame = 5792;
+constexpr uint32_t kEngineFscMap = 71000;
+constexpr std::array<std::pair<uintptr_t, uint32_t>, 11> kSdkFscCode{{
+    {0x10e10, 0xd284080c},
+    {0x10ec0, 0x91346042},
+    {0x24eb4, 0xb40002a0},
+    {0x24ec0, 0x6b08013f},
+    {0x17bc8, 0xf90b5260},
+    {0x17bf4, 0xf9404660},
+    {0x17bfc, 0x5282ab01},
+    {0x17c04, 0x72a00021},
+    {0x182c0, 0xf9401260},
+    {0x4a01c, 0x7100083f},
+    {0x4a028, 0x7100043f},
+}};
+constexpr uint32_t kFlashFscRegion = 9;
+constexpr uint32_t kFlashFscAddr = 0x0f2000, kFlashFscLength = 158114;
+constexpr uint32_t kFlashNextRegionAddr = 0x119000;
+constexpr uint32_t kFlashPage = 256, kFlashSector = 4096;
+constexpr uint32_t kFlashFscData = kFlashPage;
+constexpr uint32_t kGeneralParamsCrcs = 0x54;
+constexpr std::array<uint8_t, 8> kFlashFscMagic{'L', 'U', 'X', 'F', 'S', 'C', '0', '1'};
 constexpr uint32_t kFormats = kFormatThermographyFloat | kFormatColorYuy2 | kFormatPreAgc;  // every output; setup() picks what is published
 
 struct SdkSetting {
@@ -154,6 +179,14 @@ struct Sdk {
     const char* (*errorGetStr)(int error);
     int (*readFlashRegion)(void* ctx, uint32_t addr, uint8_t* out, uint32_t len, void* setup, void* setupArg, uint32_t* windows,
                            uint32_t maxWindows, uint32_t* nWindows);
+    int (*flashReadRegion)(void* fpa, uint32_t region, uint32_t fromSensor, uint8_t* buf, uint32_t offset, uint32_t size);
+    int (*readFsc)(void* io, uint32_t id, void* frame){nullptr};
+    int (*engineSet)(void* engine, uint32_t setting, const void* data, uint32_t size){nullptr};
+    void* (*fpaOpen)(const char* device);
+    int (*fpaClose)(void* fpa);
+    int (*fpaGetCid)(void* fpa, uint8_t* cid);
+    uint32_t (*calFlashAddr)(uint32_t region);
+    uint32_t (*calFlashLength)(uint32_t region);
 };
 
 struct Meta {
@@ -991,6 +1024,7 @@ char* hookRealpath(const char* path, char* resolved) {
 }
 char* hookGetenv(const char* name) {
     if(name != nullptr && std::strcmp(name, "HOME") == 0) return const_cast<char*>(kSeekHome);
+    if(name != nullptr && std::strcmp(name, "SEEKTHERMAL_LOG_STDERR") == 0) return const_cast<char*>("1");
     return ::getenv(name);
 }
 FILE* hookFopen(const char* path, const char* mode) {
@@ -1133,6 +1167,384 @@ int hookReadFlashRegion(void* ctx, uint32_t addr, uint8_t* out, uint32_t len, vo
     return r;
 }
 
+void loadStoredFsc() {
+    auto& s = st();
+    auto* camera = static_cast<uint8_t*>(s.camera);
+    if(s.sdk.readFsc == nullptr || camera == nullptr) return;
+    void* io = *reinterpret_cast<void**>(camera + kCameraIo);
+    void* engine = *reinterpret_cast<void**>(camera + kCameraEngine);
+    void* frame = *reinterpret_cast<void**>(camera + kCameraFscFrame);
+    if(io == nullptr || engine == nullptr || frame == nullptr) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const int r = s.sdk.readFsc(io, kFscId, frame);
+    if(r == kErrorFileDoesNotExist) return;
+    struct {
+        const void* data;
+        uint32_t width, height, bytesPerPixel, channels;
+    } map{s.sdk.frameGetData(frame), static_cast<uint32_t>(s.sdk.frameGetWidth(frame)), static_cast<uint32_t>(s.sdk.frameGetHeight(frame)), 2, 1};
+    static_assert(sizeof(map) == 24, "the engine checks the size of its FSC map setting");
+    const int e = r == 0 ? s.sdk.engineSet(engine, kEngineFscMap, &map, sizeof(map)) : -1;
+    if(r != 0 || e != 0) {
+        SEEK_LOG(warn, "Seek Eagle: stored flat scene correction not loaded (read {}, engine {})", r, e);
+        return;
+    }
+    SEEK_LOG(info,
+             "Seek Eagle: stored flat scene correction loaded ({}x{}) in {} ms",
+             map.width,
+             map.height,
+             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+}
+
+int hookFlashReadRegion(void* fpa, uint32_t region, uint32_t fromSensor, uint8_t* buf, uint32_t offset, uint32_t size) {
+    const int r = st().sdk.flashReadRegion(fpa, region, fromSensor, buf, offset, size);
+    if(region == 8 && (fromSensor & 0xFFU) == 0) loadStoredFsc();
+    return r;
+}
+
+uint32_t crc32(const void* data, size_t n) {
+    const auto* d = static_cast<const uint8_t*>(data);
+    uint32_t c = 0xFFFFFFFFU;
+    for(size_t i = 0; i < n; i++) {
+        c ^= d[i];
+        for(int k = 0; k < 8; k++) c = (c >> 1U) ^ (0xEDB88320U & (0U - (c & 1U)));
+    }
+    return ~c;
+}
+std::optional<std::vector<uint8_t>> readBytes(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if(!in) return std::nullopt;
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+bool writeBytes(const std::string& path, const void* data, size_t n) {
+    const std::string tmp = path + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if(fd < 0) return false;
+    const bool ok = ::write(fd, data, n) == static_cast<ssize_t>(n) && ::fsync(fd) == 0;
+    ::close(fd);
+    return ok && ::rename(tmp.c_str(), path.c_str()) == 0;
+}
+bool allErased(const uint8_t* d, size_t n) {
+    return std::all_of(d, d + n, [](uint8_t b) { return b == 0xFF; });
+}
+void noteFlashActivity() {
+    auto& s = st();
+    std::lock_guard<std::mutex> l(s.m);
+    s.lastI2c = std::chrono::steady_clock::now();
+}
+
+class CoreFlash {
+   public:
+    using Reg = std::pair<uint16_t, uint8_t>;
+    explicit CoreFlash(const std::string& device) : fd(::open(device.c_str(), O_RDWR | O_CLOEXEC)) {}
+    ~CoreFlash() {
+        end();
+        if(fd >= 0) ::close(fd);
+    }
+    CoreFlash(const CoreFlash&) = delete;
+    CoreFlash& operator=(const CoreFlash&) = delete;
+    std::string begin() {
+        if(fd < 0) return "cannot open the I2C device";
+        for(size_t i = 0; i < kSaved.size(); i++) {
+            if(!get(kSaved[i], &saved[i], 1)) return "no answer from the flash controller";
+        }
+        began = answered = true;
+        std::array<uint8_t, 6> v{};
+        bool ok = command(0x9F, 3);
+        std::copy_n(window.begin(), 3, v.begin());
+        constexpr std::array<uint8_t, 3> kStatus{0x05, 0x35, 0x15};
+        for(size_t k = 0; ok && k < kStatus.size(); k++) {
+            ok = command(kStatus[k], 1);
+            v[3 + k] = window[0];
+        }
+        if(!ok || v[0] != 0xEF || v[1] != 0x60 || v[2] != 0x15 || (v[3] & 0xFDU) != 0 || v[4] != 0x02 || (v[5] & 0x04U) != 0) {
+            return fmt::format("unexpected flash: ID {:02x}{:02x}{:02x}, status {:02x} {:02x} {:02x}", v[0], v[1], v[2], v[3], v[4], v[5]);
+        }
+        return {};
+    }
+    bool answers() const {
+        return answered;
+    }
+    void end() {
+        if(!began || dataPending) return;
+        for(size_t i = 0; i < kSaved.size(); i++) (void)put(kSaved[i], {saved[i]});
+        began = false;
+    }
+    bool read(uint32_t addr, uint8_t* out, size_t n) {
+        if(!put(0x5000, {0x03}) || !put(0x5004, {0}) || !put(0x5015, {0}) || !put(0x5016, {2}) || !put(0x5019, {3}) || !put(0x501b, {0}) || !put(0x501d, {0})) {
+            return false;
+        }
+        uint8_t len = 0;
+        for(size_t off = 0; off < n; off += 16) {
+            const auto l = static_cast<uint8_t>(std::min<size_t>(16, n - off));
+            if(l != len && !put(0x501a, {l})) return false;
+            len = l;
+            if(!address(addr + static_cast<uint32_t>(off)) || !put(0x5017, {1}) || !done(50)) return false;
+            std::memcpy(out + off, window.data(), l);
+        }
+        return true;
+    }
+    bool eraseSector(uint32_t addr) {
+        return writeEnable() && put(0x5000, {0x20}) && put(0x5015, {2}) && put(0x501c, {1}) && put(0x5016, {4}) && put(0x5019, {3}) && address(addr)
+               && put(0x501b, {0}) && put(0x501a, {0}) && put(0x5017, {1}) && done(100) && put(0x501c, {0}) && idle(1000);
+    }
+    bool program(uint32_t addr, const uint8_t* data, size_t n) {
+        if(!puts({{0x5000, 0x06}, {0x5015, 0}, {0x5016, 0}, {0x5019, 0}, {0x501a, 0}, {0x501b, 0}, {0x5017, 1}}) || !done(50)
+           || !puts({{0x5000, 0x32},
+                     {0x5015, 2},
+                     {0x501c, 1},
+                     {0x5016, 4},
+                     {0x5019, 3},
+                     {0x5001, static_cast<uint8_t>(addr & 0xFFU)},
+                     {0x5002, static_cast<uint8_t>((addr >> 8U) & 0xFFU)},
+                     {0x5003, static_cast<uint8_t>(addr >> 16U)},
+                     {0x501b, static_cast<uint8_t>(n >> 8U)},
+                     {0x501a, static_cast<uint8_t>(n & 0xFFU)},
+                     {0x5017, 1}})) {
+            return false;
+        }
+        dataPending = true;
+        std::vector<i2c_msg> msgs;
+        for(size_t off = 0; off < n; off += 8) {
+            msgs.push_back(
+                i2c_msg{static_cast<__u16>(kSensorI2cAddress), 0, static_cast<__u16>(std::min<size_t>(8, n - off)), const_cast<uint8_t*>(data + off)});
+        }
+        i2c_rdwr_ioctl_data t{msgs.data(), static_cast<__u32>(msgs.size())};
+        if(::ioctl(fd, I2C_RDWR, &t) < 0) return false;
+        dataPending = false;
+        if(!done(100)
+           || !puts({{0x501c, 0}, {0x5004, 0}, {0x501d, 0}, {0x5000, 0x05}, {0x5015, 0}, {0x5016, 2}, {0x5019, 0}, {0x501a, 1}, {0x501b, 0}, {0x5017, 1}})
+           || !done(50)) {
+            return false;
+        }
+        return busyWait(100);
+    }
+
+   private:
+    static constexpr std::array<uint16_t, 9> kSaved{0x5000, 0x5004, 0x5015, 0x5016, 0x5019, 0x501a, 0x501b, 0x501c, 0x501d};
+    bool put(uint16_t reg, std::initializer_list<uint8_t> v) {
+        if(dataPending || v.size() > 3) return false;
+        std::array<uint8_t, 5> b{static_cast<uint8_t>(reg >> 8U), static_cast<uint8_t>(reg & 0xFFU)};
+        std::copy(v.begin(), v.end(), b.begin() + 2);
+        i2c_msg msg{static_cast<__u16>(kSensorI2cAddress), 0, static_cast<__u16>(2 + v.size()), b.data()};
+        i2c_rdwr_ioctl_data t{&msg, 1};
+        return ::ioctl(fd, I2C_RDWR, &t) >= 0;
+    }
+    bool puts(std::initializer_list<Reg> regs) {
+        if(dataPending) return false;
+        std::vector<std::array<uint8_t, 3>> bufs;
+        bufs.reserve(regs.size());
+        for(const auto& [reg, v] : regs) bufs.push_back({static_cast<uint8_t>(reg >> 8U), static_cast<uint8_t>(reg & 0xFFU), v});
+        std::vector<i2c_msg> msgs;
+        for(auto& b : bufs) msgs.push_back(i2c_msg{static_cast<__u16>(kSensorI2cAddress), 0, 3, b.data()});
+        i2c_rdwr_ioctl_data t{msgs.data(), static_cast<__u32>(msgs.size())};
+        return ::ioctl(fd, I2C_RDWR, &t) >= 0;
+    }
+    bool get(uint16_t reg, uint8_t* out, size_t n) {
+        return !dataPending && i2c_eeprom_read(fd, kSensorI2cAddress, out, n, reg).empty();
+    }
+    bool address(uint32_t addr) {
+        return put(0x5001, {static_cast<uint8_t>(addr & 0xFFU), static_cast<uint8_t>((addr >> 8U) & 0xFFU), static_cast<uint8_t>(addr >> 16U)});
+    }
+    bool done(int budgetMs) {
+        const auto t0 = std::chrono::steady_clock::now();
+        while(get(0x5005, window.data(), window.size())) {
+            if((window[19] & 1U) != 0) return true;
+            if(std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(budgetMs)) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+    bool command(uint8_t op, uint8_t n) {
+        return put(0x5004, {0}) && put(0x501d, {0}) && put(0x5000, {op}) && put(0x5015, {0}) && put(0x5016, {2}) && put(0x5019, {0}) && put(0x501a, {n})
+               && put(0x501b, {0}) && put(0x5017, {1}) && done(50);
+    }
+    bool writeEnable() {
+        return put(0x5000, {0x06}) && put(0x5015, {0}) && put(0x5016, {0}) && put(0x5019, {0}) && put(0x501a, {0}) && put(0x501b, {0}) && put(0x5017, {1})
+               && done(50);
+    }
+    bool busyWait(int budgetMs) {
+        const auto t0 = std::chrono::steady_clock::now();
+        while((window[0] & 1U) != 0) {
+            if(std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(budgetMs)) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(!put(0x5017, {1}) || !done(50)) return false;
+        }
+        return true;
+    }
+    bool idle(int budgetMs) {
+        return command(0x05, 1) && busyWait(budgetMs);
+    }
+    int fd;
+    bool began{false};
+    bool answered{false};
+    bool dataPending{false};
+    std::array<uint8_t, 20> window{};
+    std::array<uint8_t, kSaved.size()> saved{};
+};
+
+struct FlashFscHeader {
+    std::array<uint8_t, 8> magic;
+    uint32_t length;
+    uint32_t crc;
+    uint32_t headerCrc;
+    uint32_t complete;
+};
+static_assert(sizeof(FlashFscHeader) == 24, "the header in the flash");
+static_assert(kFlashFscAddr % kFlashSector == 0 && kFlashNextRegionAddr % kFlashSector == 0 && kFlashFscAddr + kFlashFscLength <= kFlashNextRegionAddr,
+              "the erase stays in region 9");
+std::optional<FlashFscHeader> flashFscHeader(const uint8_t* raw) {
+    FlashFscHeader h{};
+    std::memcpy(&h, raw, sizeof h);
+    if(h.magic != kFlashFscMagic || h.headerCrc != crc32(&h, offsetof(FlashFscHeader, headerCrc)) || h.length == 0
+       || h.length > kFlashFscLength - kFlashFscData) {
+        return std::nullopt;
+    }
+    return h;
+}
+std::string flashFscState(std::optional<uint32_t> crc) {
+    return crc ? fmt::format("crc32 {:08x}\n", *crc) : std::string("blank\n");
+}
+void* reopenFpa(void* fpa, const char* device) {
+    auto& s = st();
+    if(fpa != nullptr) s.sdk.fpaClose(fpa);
+    return s.sdk.fpaOpen(device);
+}
+bool readFlashFsc(void* fpa, uint32_t offset, void* out, uint32_t n) {
+    return st().sdk.flashReadRegion(fpa, kFlashFscRegion, 1, static_cast<uint8_t*>(out), offset, n) == 0;
+}
+
+bool syncFlashFsc(void*& fpa, const char* device) {
+    auto& s = st();
+    std::array<uint8_t, 12> cid{};
+    if(s.sdk.fpaGetCid(fpa, cid.data()) != 0) return false;
+    const std::string dir =
+        fmt::format("{}/.seekthermal/cache/{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}", kSeekHome, cid[0], cid[2], cid[4], cid[6], cid[8], cid[10]);
+    const std::string fscFile = dir + "/fsc0.bin", stateFile = dir + "/fsc0.flash";
+    const auto file = readBytes(fscFile);
+    const auto known = readBytes(stateFile);
+    const std::string knownState = known ? std::string(known->begin(), known->end()) : std::string();
+    const std::string want = flashFscState(file ? std::optional<uint32_t>(crc32(file->data(), file->size())) : std::nullopt);
+    if(knownState == want || knownState == "failed " + want) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto save = [&stateFile](const std::string& state) { writeBytes(stateFile, state.data(), state.size()); };
+    const auto reopen = [&]() {
+        fpa = reopenFpa(fpa, device);
+        return fpa != nullptr;
+    };
+    const auto skip = [](const std::string& why) {
+        SEEK_LOG(warn, "Seek Eagle: the flat scene correction copy in the camera module's flash is not checked or changed: {}", why);
+        return true;
+    };
+    const auto refuse = [&](const std::string& why) {
+        save("failed " + want);
+        return skip(why);
+    };
+    if(file && (file->empty() || file->size() > kFlashFscLength - kFlashFscData)) {
+        refuse(fmt::format("fsc0.bin has {} bytes", file->size()));
+        return false;
+    }
+    if(s.sdk.calFlashAddr(kFlashFscRegion) != kFlashFscAddr || s.sdk.calFlashLength(kFlashFscRegion) != kFlashFscLength
+       || s.sdk.calFlashAddr(kFlashFscRegion + 1) != kFlashNextRegionAddr) {
+        refuse("unexpected flash map");
+        return false;
+    }
+    enum class Action { Write, Erase, Restore } action{};
+    FlashFscHeader h{};
+    bool ours = false;
+    {
+        CoreFlash f(s.i2cDevice);
+        if(const auto why = f.begin(); !why.empty()) return f.answers() ? refuse(why) : skip(why);
+        std::array<uint8_t, sizeof(FlashFscHeader)> raw{};
+        if(!f.read(kFlashFscAddr, raw.data(), raw.size())) return skip("the flash does not answer");
+        const auto header = flashFscHeader(raw.data());
+        ours = header.has_value();
+        if(ours) h = *header;
+        const std::string held = flashFscState(ours && h.complete == 0 ? std::optional<uint32_t>(h.crc) : std::nullopt);
+        if(held == want) {
+            save(held);
+            return true;
+        }
+        if(file) {
+            if(!ours) {
+                uint32_t crc9 = UINT32_MAX;
+                if(!f.read(s.sdk.calFlashAddr(0) + kGeneralParamsCrcs + 4 * kFlashFscRegion, reinterpret_cast<uint8_t*>(&crc9), sizeof crc9)) {
+                    return skip("the flash does not answer");
+                }
+                if(crc9 != 0) return refuse(fmt::format("its slot holds other data (general-params CRC {:#x})", crc9));
+            }
+            action = Action::Write;
+        } else {
+            action = knownState == held || knownState == "failed " + held ? Action::Erase : Action::Restore;
+        }
+    }
+    std::vector<uint8_t> buf;
+    if(action == Action::Restore) {
+        buf.resize(h.length);
+        const bool ok = readFlashFsc(fpa, kFlashFscData, buf.data(), h.length) && crc32(buf.data(), buf.size()) == h.crc;
+        if(ok && writeBytes(fscFile, buf.data(), buf.size())) {
+            save(flashFscState(h.crc));
+            SEEK_LOG(info, "Seek Eagle: flat scene correction restored from the camera module's flash ({}, {} bytes)", fscFile, buf.size());
+            return true;
+        }
+        return refuse(ok ? fmt::format("cannot write {}", fscFile) : std::string("the copy does not read back intact"));
+    }
+    if(action == Action::Write) {
+        SEEK_LOG(info, "Seek Eagle: copying the stored flat scene correction ({} bytes) to the camera module's flash, about a minute", file->size());
+    }
+    if(action == Action::Write && !ours) {
+        buf.resize(kFlashFscLength);
+        if(!readFlashFsc(fpa, 0, buf.data(), kFlashFscLength) || !allErased(buf.data(), buf.size())) return refuse("its slot is not blank");
+        if(!reopen()) return true;
+    }
+    {
+        CoreFlash f(s.i2cDevice);
+        if(const auto why = f.begin(); !why.empty()) return f.answers() ? refuse(why) : skip(why);
+        bool ok = true;
+        for(uint32_t a = kFlashNextRegionAddr; ok && a > kFlashFscAddr;) {
+            a -= kFlashSector;
+            ok = f.eraseSector(a);
+            noteFlashActivity();
+        }
+        if(action == Action::Write) {
+            FlashFscHeader n{kFlashFscMagic, static_cast<uint32_t>(file->size()), crc32(file->data(), file->size()), 0, UINT32_MAX};
+            n.headerCrc = crc32(&n, offsetof(FlashFscHeader, headerCrc));
+            ok = ok && f.program(kFlashFscAddr, reinterpret_cast<const uint8_t*>(&n), sizeof n);
+            for(size_t off = 0; ok && off < file->size(); off += kFlashPage) {
+                ok =
+                    f.program(kFlashFscAddr + kFlashFscData + static_cast<uint32_t>(off), file->data() + off, std::min<size_t>(kFlashPage, file->size() - off));
+                noteFlashActivity();
+            }
+            const std::array<uint8_t, 4> zero{};
+            ok = ok && f.program(kFlashFscAddr + offsetof(FlashFscHeader, complete), zero.data(), zero.size());
+        }
+    }
+    if(!reopen()) return true;
+    buf.assign(action == Action::Write ? kFlashFscData + file->size() : kFlashFscLength, 0);
+    bool ok = readFlashFsc(fpa, 0, buf.data(), static_cast<uint32_t>(buf.size()));
+    if(action == Action::Write) {
+        const auto back = ok ? flashFscHeader(buf.data()) : std::nullopt;
+        ok = back && back->complete == 0 && back->length == file->size() && std::equal(file->begin(), file->end(), buf.begin() + kFlashFscData);
+    } else {
+        ok = ok && allErased(buf.data(), buf.size());
+    }
+    if(!ok) return refuse(action == Action::Write ? "the copy written does not read back" : "the erased copy does not read back blank");
+    save(want);
+    SEEK_LOG(info,
+             "Seek Eagle: flat scene correction {} the camera module's flash in {:.1f} s",
+             action == Action::Write ? fmt::format("copied ({} bytes) to", file->size()) : std::string("copy erased from"),
+             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return true;
+}
+void* hookFpaOpen(const char* device) {
+    auto& s = st();
+    void* fpa = s.sdk.fpaOpen(device);
+    if(fpa != nullptr && s.sdk.readFsc != nullptr && syncFlashFsc(fpa, device)) {
+        fpa = reopenFpa(fpa, device);
+    }
+    return fpa;
+}
 size_t patchImports(void* handle, const std::vector<std::pair<const char*, void*>>& hooks, std::vector<std::string>& patched) {
     link_map* lm = nullptr;
     if(dlinfo(handle, RTLD_DI_LINKMAP, &lm) != 0 || lm == nullptr) return 0;
@@ -1209,11 +1621,14 @@ void runFsc(int eagle, void* camera, dai::ThermalConfig::ThermalFSCAction action
     std::array<char, 512> path{};
     sdkSet(camera, "seekcamera_get_flat_scene_correction_path", kFscId, path.data(), path.size());
     SEEK_LOG(info,
-             "Seek Eagle: flat scene correction {} ({}) in {} ms, capture session restart: {}",
+             "Seek Eagle: flat scene correction {} ({}) in {} ms, capture session restart: {}{}",
              store ? "stored" : "cleared",
              path.data(),
              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
-             s.sdk.errorGetStr(r));
+             s.sdk.errorGetStr(r),
+             s.sdk.readFsc == nullptr ? ""
+             : store                  ? "; its copy in the camera module's flash is written at the next connection, which takes about a minute longer"
+                                      : "; its copy in the camera module's flash is erased at the next connection");
     s.fscBusy = false;
 }
 
@@ -1682,6 +2097,8 @@ std::vector<std::pair<const char*, void*>> hooksFor() {
         {"media_debug_set_handler", bound<I, hookMediaDebugSetHandler>()},
         {"v4l2_subdev_parse_setup_formats", bound<I, hookSubdevParseSetupFormats>()},
         {"v4l2mod_read_flash_region", bound<I, hookReadFlashRegion>()},
+        {"seekfpa_flash_read_region", bound<I, hookFlashReadRegion>()},
+        {"seekfpa_open", bound<I, hookFpaOpen>()},
     };
 }
 template <int... I>
@@ -1745,8 +2162,23 @@ bool load() {
        || !sym(a.captureSessionStart, "seekcamera_capture_session_start") || !sym(a.frameGetFrameByFormat, "seekcamera_frame_get_frame_by_format")
        || !sym(a.frameGetWidth, "seekframe_get_width") || !sym(a.frameGetHeight, "seekframe_get_height")
        || !sym(a.frameGetLineStride, "seekframe_get_line_stride") || !sym(a.frameGetData, "seekframe_get_data")
-       || !sym(a.errorGetStr, "seekcamera_error_get_str") || !sym(a.readFlashRegion, "v4l2mod_read_flash_region")) {
+       || !sym(a.errorGetStr, "seekcamera_error_get_str") || !sym(a.readFlashRegion, "v4l2mod_read_flash_region")
+       || !sym(a.flashReadRegion, "seekfpa_flash_read_region") || !sym(a.fpaOpen, "seekfpa_open") || !sym(a.fpaClose, "seekfpa_close")
+       || !sym(a.fpaGetCid, "seekfpa_get_cid") || !sym(a.calFlashAddr, "seek_cal_get_sensor_flash_addr")
+       || !sym(a.calFlashLength, "seek_cal_get_flash_table_length")) {
         return failed(fmt::format("Seek SDK symbols missing: {}", dlerror()));
+    }
+    link_map* lm = nullptr;
+    const bool knownBuild = dlinfo(h, RTLD_DI_LINKMAP, &lm) == 0 && lm != nullptr && std::all_of(kSdkFscCode.begin(), kSdkFscCode.end(), [lm](const auto& c) {
+                                uint32_t word = 0;
+                                std::memcpy(&word, reinterpret_cast<const void*>(lm->l_addr + c.first), sizeof word);
+                                return word == c.second;
+                            });
+    if(knownBuild) {
+        a.readFsc = reinterpret_cast<decltype(a.readFsc)>(lm->l_addr + kSdkReadFsc);
+        a.engineSet = reinterpret_cast<decltype(a.engineSet)>(lm->l_addr + kSdkEngineSet);
+    } else {
+        s.logger->warn("Seek Eagle: unknown Seek SDK build, a stored flat scene correction is not loaded at capture start");
     }
     s.logger->info("Seek Eagle: Seek SDK loaded from {}, {} imports patched, socket {}, CSI {}, I2C {}, reset {} line {}",
                    lib.string(),
