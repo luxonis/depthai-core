@@ -13,6 +13,9 @@
 #include "IMU.hpp"
 #include "node/AprilTag/AprilTag.hpp"
 #include "node/Benchmark.hpp"
+#ifdef DEPTHAI_HAVE_BASALT_SUPPORT
+    #include "node/BasaltVIO/BasaltVIO.hpp"
+#endif
 #ifdef DEPTHAI_HAVE_BETA
     #include "node/ClassificationParser.hpp"
     #include "node/ClassificationSequenceParser.hpp"
@@ -175,6 +178,9 @@ decltype(Gate::NAME) constexpr Gate::NAME;
 decltype(Stitching::NAME) constexpr Stitching::NAME;
 decltype(DynamicCalibration::NAME) constexpr DynamicCalibration::NAME;
 decltype(AutoCalibration::NAME) constexpr AutoCalibration::NAME;
+#ifdef DEPTHAI_HAVE_BASALT_SUPPORT
+decltype(BasaltVIO::NAME) constexpr BasaltVIO::NAME;
+#endif
 
 decltype(ToFBase::NAME) constexpr ToFBase::NAME;
 
@@ -307,6 +313,9 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[AprilTag::NAME] = nodeHelper<AprilTag>;
     handler[MessageDemux::NAME] = nodeHelper<MessageDemux>;
     handler[PipelineEventAggregation::NAME] = nodeHelper<PipelineEventAggregation>;
+#ifdef DEPTHAI_HAVE_BASALT_SUPPORT
+    handler[BasaltVIO::NAME] = nodeHelper<BasaltVIO>;
+#endif
 
     return handler;
 }

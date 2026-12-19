@@ -1,0 +1,70 @@
+--- a/include/basalt/image/image_pyr.h	2026-12-19 07:41:22.385102728 +0100
++++ b/include/basalt/image/image_pyr.h	2026-12-19 07:41:22.391770762 +0100
+@@ -38,6 +38,8 @@
+ 
+ #pragma once
+ 
++#include <vector>
++
+ #include <basalt/image/image.h>
+ 
+ namespace basalt {
+@@ -101,40 +103,27 @@
+ 
+     constexpr int kernel[5] = {1, 4, 6, 4, 1};
+ 
+-    // accumulator
+-    ManagedImage<int> tmp(img_sub.h, img.w);
+-
+-    // Vertical convolution
+-    {
+-      for (int r = 0; r < int(img_sub.h); r++) {
+-        const T* row_m2 = img.RowPtr(std::abs(2 * r - 2));
+-        const T* row_m1 = img.RowPtr(std::abs(2 * r - 1));
+-        const T* row = img.RowPtr(2 * r);
+-        const T* row_p1 = img.RowPtr(border101(2 * r + 1, img.h));
+-        const T* row_p2 = img.RowPtr(border101(2 * r + 2, img.h));
+-
+-        for (int c = 0; c < int(img.w); c++) {
+-          tmp(r, c) = kernel[0] * int(row_m2[c]) + kernel[1] * int(row_m1[c]) + kernel[2] * int(row[c]) +
+-                      kernel[3] * int(row_p1[c]) + kernel[4] * int(row_p2[c]);
+-        }
++    // Row by row (vertical pass into one contiguous row, then the horizontal pass), so both passes read and write
++    // memory in order; same integer arithmetic and borders as the separable two-pass version.
++    std::vector<int> tmp(img.w);
++    for (int r = 0; r < int(img_sub.h); r++) {
++      const T* row_m2 = img.RowPtr(std::abs(2 * r - 2));
++      const T* row_m1 = img.RowPtr(std::abs(2 * r - 1));
++      const T* row = img.RowPtr(2 * r);
++      const T* row_p1 = img.RowPtr(border101(2 * r + 1, img.h));
++      const T* row_p2 = img.RowPtr(border101(2 * r + 2, img.h));
++
++      for (int c = 0; c < int(img.w); c++) {
++        tmp[c] = kernel[0] * int(row_m2[c]) + kernel[1] * int(row_m1[c]) + kernel[2] * int(row[c]) +
++                 kernel[3] * int(row_p1[c]) + kernel[4] * int(row_p2[c]);
+       }
+-    }
+ 
+-    // Horizontal convolution
+-    {
++      T* out = img_sub.RowPtr(r);
+       for (int c = 0; c < int(img_sub.w); c++) {
+-        const int* row_m2 = tmp.RowPtr(std::abs(2 * c - 2));
+-        const int* row_m1 = tmp.RowPtr(std::abs(2 * c - 1));
+-        const int* row = tmp.RowPtr(2 * c);
+-        const int* row_p1 = tmp.RowPtr(border101(2 * c + 1, tmp.h));
+-        const int* row_p2 = tmp.RowPtr(border101(2 * c + 2, tmp.h));
+-
+-        for (int r = 0; r < int(tmp.w); r++) {
+-          int val_int = kernel[0] * row_m2[r] + kernel[1] * row_m1[r] + kernel[2] * row[r] + kernel[3] * row_p1[r] +
+-                        kernel[4] * row_p2[r];
+-          T val = ((val_int + (1 << 7)) >> 8);
+-          img_sub(c, r) = val;
+-        }
++        const int val_int = kernel[0] * tmp[std::abs(2 * c - 2)] + kernel[1] * tmp[std::abs(2 * c - 1)] +
++                            kernel[2] * tmp[2 * c] + kernel[3] * tmp[border101(2 * c + 1, img.w)] +
++                            kernel[4] * tmp[border101(2 * c + 2, img.w)];
++        out[c] = T((val_int + (1 << 7)) >> 8);
+       }
+     }
+   }

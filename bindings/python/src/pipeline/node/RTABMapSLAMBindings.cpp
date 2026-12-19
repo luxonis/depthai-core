@@ -37,7 +37,7 @@ void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack) {
         .def("setDatabasePath", &RTABMapSLAM::setDatabasePath, py::arg("path"), DOC(dai, node, RTABMapSLAM, setDatabasePath))
         .def("setLoadDatabaseOnStart", &RTABMapSLAM::setLoadDatabaseOnStart, py::arg("load"), DOC(dai, node, RTABMapSLAM, setLoadDatabaseOnStart))
         .def("setSaveDatabaseOnClose", &RTABMapSLAM::setSaveDatabaseOnClose, py::arg("save"), DOC(dai, node, RTABMapSLAM, setSaveDatabaseOnClose))
-        .def("saveDatabase", &RTABMapSLAM::saveDatabase, DOC(dai, node, RTABMapSLAM, saveDatabase))
+        .def("saveDatabase", &RTABMapSLAM::saveDatabase, py::call_guard<py::gil_scoped_release>(), DOC(dai, node, RTABMapSLAM, saveDatabase))
         .def(
             "setSaveDatabasePeriodically", &RTABMapSLAM::setSaveDatabasePeriodically, py::arg("save"), DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriodically))
         .def("setSaveDatabasePeriod", &RTABMapSLAM::setSaveDatabasePeriod, py::arg("period"), DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriod))
@@ -45,9 +45,12 @@ void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack) {
         .def("setPublishGroundCloud", &RTABMapSLAM::setPublishGroundCloud, py::arg("publish"), DOC(dai, node, RTABMapSLAM, setPublishGroundCloud))
         .def("setPublishGrid", &RTABMapSLAM::setPublishGrid, py::arg("publish"), DOC(dai, node, RTABMapSLAM, setPublishGrid))
         .def("setFreq", &RTABMapSLAM::setFreq, py::arg("f"), DOC(dai, node, RTABMapSLAM, setFreq))
+        .def("setOdometryVariance", &RTABMapSLAM::setOdometryVariance, py::arg("linear"), py::arg("angular"), DOC(dai, node, RTABMapSLAM, setOdometryVariance))
         .def("setAlphaScaling", &RTABMapSLAM::setAlphaScaling, py::arg("alpha"), DOC(dai, node, RTABMapSLAM, setAlphaScaling))
         .def("setUseFeatures", &RTABMapSLAM::setUseFeatures, py::arg("useFeatures"), DOC(dai, node, RTABMapSLAM, setUseFeatures))
         .def("setLocalTransform", &RTABMapSLAM::setLocalTransform, py::arg("transform"), DOC(dai, node, RTABMapSLAM, setLocalTransform))
         .def("getLocalTransform", &RTABMapSLAM::getLocalTransform, DOC(dai, node, RTABMapSLAM, getLocalTransform))
-        .def("triggerNewMap", &RTABMapSLAM::triggerNewMap, DOC(dai, node, RTABMapSLAM, triggerNewMap));
+        .def("triggerNewMap", &RTABMapSLAM::triggerNewMap, py::call_guard<py::gil_scoped_release>(), DOC(dai, node, RTABMapSLAM, triggerNewMap))
+        .def("setLocalizationMode", &RTABMapSLAM::setLocalizationMode, py::arg("localize"), DOC(dai, node, RTABMapSLAM, setLocalizationMode));
+    daiNodeModule.attr("SLAM") = rtabmapSLAMNode;
 }

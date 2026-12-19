@@ -22,7 +22,7 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
    public:
     void build() {}
 
-    // BasaltVIO emits Odometry; RTABMapSLAM emits TransformData.
+    // BasaltVIO emits Odometry; RTABMapSLAM emits Odometry declared as TransformData.
     Input inputOdom{*this, {.name = "inOdom", .types = {{dai::DatatypeEnum::Odometry, true}}}};
     Input inputTrans{*this, {.name = "inTrans", .types = {{dai::DatatypeEnum::TransformData, true}}}};
     Input inputImg{*this, {.name = "inImg", .types = {{dai::DatatypeEnum::ImgFrame, true}}}};
@@ -45,6 +45,7 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
         rec.spawn().exit_on_failure();
         rec.log_static("world", rerun::ViewCoordinates::FLU);
         rec.log("world/ground", rerun::Boxes3D::from_half_sizes({{3.f, 3.f, 0.00001f}}));
+        std::string lastStatus;
         while(mainLoop()) {
             std::shared_ptr<dai::TransformData> poseData = inputOdom.isConnected() ? inputOdom.get<dai::Odometry>() : inputTrans.get<dai::TransformData>();
             auto imgFrame = inputImg.get<dai::ImgFrame>();
@@ -54,6 +55,16 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
             auto pclObstData = inputObstaclePCL.tryGet<dai::PointCloudData>();
             auto pclGrndData = inputGroundPCL.tryGet<dai::PointCloudData>();
             auto mapData = inputMap.tryGet<dai::MapData>();
+            if(auto odom = std::dynamic_pointer_cast<dai::Odometry>(poseData)) {  // BasaltVIO and RTABMapSLAM send Odometry
+                static const char* tracking[] = {"OK", "DEGRADED", "LOST"};
+                static const char* map[] = {"NONE", "SEARCHING", "LOCALIZED"};
+                const std::string status = std::string("tracking ") + tracking[int(odom->status)] + ", map " + map[int(odom->mapStatus)];
+                if(status != lastStatus) {
+                    std::cout << status << std::endl;
+                    rec.log("status", rerun::TextLog(status));
+                    lastStatus = status;
+                }
+            }
             if(poseData != nullptr) {
                 auto trans = poseData->getTranslation();
                 auto quat = poseData->getQuaternion();

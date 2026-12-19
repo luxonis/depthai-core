@@ -492,6 +492,7 @@ set(TARGET_CORE_SOURCES
     src/utility/Uuid.cpp
     src/utility/DistortionRefinementUtils.cpp
     src/utility/matrixOps.cpp
+    src/utility/ImuResampler.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp
     src/utility/OCVPorts.cpp

@@ -18,9 +18,19 @@ namespace dai {
 namespace node {
 
 /**
- * @brief RTABMap SLAM node. Performs SLAM on given odometry pose, rectified frame and depth frame.
-
-*/
+ * @brief SLAM on odometry, a rectified image and depth (RTAB-Map). Runs on the host.
+ *
+ * Frames (REP-105): map is fixed to the world and may jump when a loop closes; odom and body are those of the
+ * odometry input. odomCorrection = map -> odom. transform = map -> body = odomCorrection * odom input.
+ * For a map pose at IMU rate, multiply the latest odomCorrection with BasaltVIO::imuOdom.
+ *
+ * Map file: setDatabasePath names it. If the file exists it is loaded at start and mapping continues in it.
+ * Save with setSaveDatabaseOnClose, setSaveDatabasePeriodically or saveDatabase().
+ *
+ * transform.mapStatus: the reference map is the nodes in the database after start, or after the last
+ * triggerNewMap(). Without one (new map) LOCALIZED from the first processed keyframe; with one SEARCHING until
+ * RTAB-Map accepts the first loop-closure or proximity link to it, then LOCALIZED for good.
+ */
 class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLAM> {
    public:
     constexpr static const char* NAME = "RTABMapSLAM";
@@ -46,16 +56,18 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
      */
     Input features{*this, {featuresInputName, DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{DatatypeEnum::TrackedFeatures, true}}}}};
     /**
-     * Input odometry pose.
+     * Odometry input: Odometry or TransformData (odom -> body), stamped in the same clock as rect and depth.
      */
     Input odom{*this, {"odom", DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{dai::DatatypeEnum::TransformData, true}}}}};
 
     /**
-     * Output transform.
+     * map -> body, one message per odometry message, same timestamp and sequenceNum. The message is an Odometry:
+     * velocity (rotated into map), angularVelocity and status are copied from the input (defaults if the input is a
+     * plain TransformData); mapStatus is set by this node. Declared type stays TransformData, so existing links hold.
      */
     Output transform{*this, {"transform", DEFAULT_GROUP, {{{dai::DatatypeEnum::TransformData, true}}}}};
     /**
-     * Output odometry correction (map to odom).
+     * map -> odom, TransformData, one per odometry message. Identity until LOCALIZED.
      */
     Output odomCorrection{*this, {"odomCorrection", DEFAULT_GROUP, {{{dai::DatatypeEnum::TransformData, true}}}}};
     /**
@@ -97,14 +109,14 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     void setParams(const std::map<std::string, std::string>& params);
 
     /**
-     * Set RTABMap database path. "/tmp/rtabmap.tmp.db" by default.
+     * Set RTABMap database path. Empty by default: the map stays in memory, and save on close writes /tmp/rtabmap.db.
      */
     void setDatabasePath(const std::string& path) {
         databasePath = path;
     }
 
     /**
-     * Whether to load the database on start. False by default.
+     * No effect: a database that exists at the path is always loaded. Kept for source compatibility.
      */
     void setLoadDatabaseOnStart(bool load) {
         loadDatabaseOnStart = load;
@@ -117,7 +129,19 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
         saveDatabaseOnClose = save;
     }
 
+    /**
+     * Write the map to the database path (/tmp/rtabmap.db if unset) now. Thread-safe; returns when the file is written.
+     * No-op in localization mode.
+     */
     void saveDatabase();
+    /**
+     * Localization mode: use the loaded map, do not extend or modify it. Default false (mapping).
+     * Needs setDatabasePath to an existing map; otherwise the pipeline throws at start.
+     * Sets Mem/IncrementalMemory=false and Mem/InitWMWithAllNodes=true; setParams cannot override these two.
+     */
+    void setLocalizationMode(bool localize) {
+        localizationMode = localize;
+    }
     /**
      * Whether to save the database periodically. False by default.
      */
@@ -155,6 +179,14 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
         alphaScaling = alpha;
     }
     /**
+     * Odometry variance used for the odometry links of the pose graph (linear m^2, angular rad^2).
+     * Default 1e-4 suits VIO input; RTAB-Map's own default (1) lets every loop closure override odometry.
+     */
+    void setOdometryVariance(float linear, float angular) {
+        odomLinearVariance = linear;
+        odomAngularVariance = angular;
+    }
+    /**
      * Whether to use input features for SLAM. False by default.
      */
     void setUseFeatures(bool use);
@@ -166,6 +198,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     void triggerNewMap();
 
     void buildInternal() override;
+    void buildStage1() override;
 
    private:
     class Impl;
@@ -185,10 +218,12 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     bool loadDatabaseOnStart = false;
     bool saveDatabaseOnClose = false;
     bool saveDatabasePeriodically = false;
-    bool publishObstacleCloud = true;
-    bool publishGroundCloud = true;
-    bool publishGrid = true;
+    bool localizationMode = false;
     float freq = 1.0f;
+    float odomLinearVariance = 1e-4f;
+    float odomAngularVariance = 1e-4f;
 };
+
+using SLAM = RTABMapSLAM;
 }  // namespace node
 }  // namespace dai

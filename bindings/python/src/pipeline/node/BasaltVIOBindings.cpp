@@ -1,9 +1,10 @@
+#include <pybind11/chrono.h>
 #include <pybind11/eval.h>
 
 #include "Common.hpp"
 #include "NodeBindings.hpp"
 #include "depthai/basalt/BasaltVIO.hpp"
-#include "depthai/pipeline/ThreadedHostNode.hpp"
+#include "depthai/pipeline/DeviceNode.hpp"
 
 extern py::handle daiNodeModule;
 
@@ -11,29 +12,44 @@ void bind_basaltnode(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    auto basaltNode = ADD_NODE_DERIVED(BasaltVIO, ThreadedHostNode);
+    auto basaltNode = ADD_NODE_DERIVED(BasaltVIO, DeviceNode);
     py::class_<BasaltVIO::VioConfig> vioConfig(m, "VioConfig");
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    basaltNode.def_property_readonly(
-                  "left", [](BasaltVIO& node) { return &node.left; }, py::return_value_policy::reference_internal)
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    basaltNode
         .def_property_readonly(
-            "right", [](BasaltVIO& node) { return &node.right; }, py::return_value_policy::reference_internal)
-        .def_readonly("imu", &BasaltVIO::imu, DOC(dai, node, BasaltVIO, imu))
+            "left", [](BasaltVIO& node) { return &node.left; }, py::return_value_policy::reference_internal)
+        .def_property_readonly(
+            "right", [](BasaltVIO& node) { return &node.right; }, py::return_value_policy::reference_internal);
+#endif
+    basaltNode.def_readonly("imu", &BasaltVIO::imu, DOC(dai, node, BasaltVIO, imu))
         .def_readonly("transform", &BasaltVIO::transform, DOC(dai, node, BasaltVIO, transform))
         .def_readonly("passthrough", &BasaltVIO::passthrough, DOC(dai, node, BasaltVIO, passthrough))
+        .def_readonly("imuOdom", &BasaltVIO::imuOdom, DOC(dai, node, BasaltVIO, imuOdom))
         .def("setImuUpdateRate", &BasaltVIO::setImuUpdateRate, py::arg("rate"), DOC(dai, node, BasaltVIO, setImuUpdateRate))
         .def("setConfigPath", &BasaltVIO::setConfigPath, py::arg("path"), DOC(dai, node, BasaltVIO, setConfigPath))
         .def("setConfig", &BasaltVIO::setConfig, py::arg("config"), DOC(dai, node, BasaltVIO, setConfig))
+        .def("setUseImuCalibration", &BasaltVIO::setUseImuCalibration, py::arg("use"), DOC(dai, node, BasaltVIO, setUseImuCalibration))
+        .def("setNumThreads", &BasaltVIO::setNumThreads, py::arg("numThreads"), DOC(dai, node, BasaltVIO, setNumThreads))
+        .def("setCalibrationPath", &BasaltVIO::setCalibrationPath, py::arg("path"), DOC(dai, node, BasaltVIO, setCalibrationPath))
         .def("setAccelBias", &BasaltVIO::setAccelBias, py::arg("bias"))
         .def("setGyroBias", &BasaltVIO::setGyroBias, py::arg("bias"))
         .def("setAccelNoiseStd", &BasaltVIO::setAccelNoiseStd, py::arg("noise"))
         .def("setGyroNoiseStd", &BasaltVIO::setGyroNoiseStd, py::arg("noise"))
+        .def("setAccelBiasStd", &BasaltVIO::setAccelBiasStd, py::arg("biasStd"))
+        .def("setGyroBiasStd", &BasaltVIO::setGyroBiasStd, py::arg("biasStd"))
+        .def("setImuModel", &BasaltVIO::setImuModel, py::arg("model"))
         .def("runSyncOnHost", &BasaltVIO::runSyncOnHost, py::arg("runOnHost"), DOC(dai, node, BasaltVIO, runSyncOnHost))
         .def("setImuExtrinsics", &BasaltVIO::setImuExtrinsics, py::arg("imuExtr"), DOC(dai, node, BasaltVIO, setImuExtrinsics))
-        .def("setLocalTransform", &BasaltVIO::setLocalTransform, py::arg("transform"), DOC(dai, node, BasaltVIO, setLocalTransform));
+        .def("setLocalTransform", &BasaltVIO::setLocalTransform, py::arg("transform"), DOC(dai, node, BasaltVIO, setLocalTransform))
+        .def("setUseSpecTranslation", &BasaltVIO::setUseSpecTranslation, py::arg("use"), DOC(dai, node, BasaltVIO, setUseSpecTranslation))
+        .def("setImuTimeOffset", &BasaltVIO::setImuTimeOffset, py::arg("offset"), DOC(dai, node, BasaltVIO, setImuTimeOffset))
+        .def("setRunOnHost", &BasaltVIO::setRunOnHost, py::arg("runOnHost"), DOC(dai, node, BasaltVIO, setRunOnHost))
+        .def("runOnHost", &BasaltVIO::runOnHost, DOC(dai, node, BasaltVIO, runOnHost));
+    daiNodeModule.attr("VIO") = basaltNode;
     vioConfig.def(py::init<>())
         .def_readwrite("optical_flow_type", &BasaltVIO::VioConfig::optical_flow_type)
         .def_readwrite("optical_flow_detection_grid_size", &BasaltVIO::VioConfig::optical_flow_detection_grid_size)
@@ -82,6 +98,10 @@ void bind_basaltnode(pybind11::module& m, void* pCallstack) {
         .def_readwrite("vio_fix_long_term_keyframes", &BasaltVIO::VioConfig::vio_fix_long_term_keyframes)
         .def_readwrite("vio_kf_marg_feature_ratio", &BasaltVIO::VioConfig::vio_kf_marg_feature_ratio)
         .def_readwrite("vio_kf_marg_criteria", &BasaltVIO::VioConfig::vio_kf_marg_criteria)
+        .def_readwrite("vio_zupt_enable", &BasaltVIO::VioConfig::vio_zupt_enable)
+        .def_readwrite("vio_zupt_window_s", &BasaltVIO::VioConfig::vio_zupt_window_s)
+        .def_readwrite("vio_zupt_noise_mult", &BasaltVIO::VioConfig::vio_zupt_noise_mult)
+        .def_readwrite("vio_zupt_max_flow_px", &BasaltVIO::VioConfig::vio_zupt_max_flow_px)
         .def_readwrite("mapper_obs_std_dev", &BasaltVIO::VioConfig::mapper_obs_std_dev)
         .def_readwrite("mapper_obs_huber_thresh", &BasaltVIO::VioConfig::mapper_obs_huber_thresh)
         .def_readwrite("mapper_detection_num_points", &BasaltVIO::VioConfig::mapper_detection_num_points)

@@ -691,6 +691,11 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_set_test_labels(rvc4_speckle_runs_test onhost ci)
 endif()
 
+# IMU resampler (VIO input) test
+dai_add_test(imu_resampler_test src/onhost_tests/utility/imu_resampler_test.cpp)
+target_link_libraries(imu_resampler_test PRIVATE Eigen3::Eigen)
+dai_set_test_labels(imu_resampler_test onhost ci)
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
@@ -974,6 +979,13 @@ endif()
 dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
 dai_set_test_labels(vpp_test ondevice rvc4 ci)
 
+if(DEPTHAI_HAVE_BASALT_SUPPORT)
+    # IMU-rate pose propagation of BasaltVIO
+    dai_add_test(imu_propagation_test src/onhost_tests/basalt/imu_propagation_test.cpp)
+    target_link_libraries(imu_propagation_test PRIVATE ${THIRDPARTY_BASALT_LIBRARIES})
+    dai_set_test_labels(imu_propagation_test onhost ci)
+endif()
+
 # VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
 # Run them by hand: ctest -L vio
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
@@ -982,6 +994,15 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
         target_link_libraries(vio_regression_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
     endif()
     dai_set_test_labels(vio_regression_test ondevice rvc2 rvc4 vio)
+endif()
+
+if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
+    # Source compatibility of the VIO and SLAM API (T5.1)
+    dai_add_test(vio_api_compat_test src/onhost_tests/basalt/vio_api_compat_test.cpp)
+    if(NOT DEPTHAI_MERGED_TARGET)
+        target_link_libraries(vio_api_compat_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
+    endif()
+    dai_set_test_labels(vio_api_compat_test onhost ci)
 endif()
 
 # GPUStereo node (device execution) test
