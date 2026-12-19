@@ -55,7 +55,9 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     # spdlog for library and device logging
     find_package(spdlog ${_QUIET} CONFIG REQUIRED)
 
-    if(DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
+    # Replay directory hashing uses libcrypto. Curl and remote connection use it too.
+    # The RVC4 firmware compiles the same source and does not link libcrypto.
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
         find_package(OpenSSL REQUIRED)
     endif()
     # Log collection dependencies
@@ -187,7 +189,7 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        b7e7dfdc549fa3b0c3adc4bab0bbe1f4b4a41eb9
+        GIT_TAG        e89557215b3b718ea2975de8a902a2254cf3e7de
     )
 
     FetchContent_MakeAvailable(

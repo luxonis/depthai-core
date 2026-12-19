@@ -4,10 +4,9 @@
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
     using namespace dai;

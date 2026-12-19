@@ -1,7 +1,8 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
-#include <cassert>
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <opencv2/core/base.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
@@ -25,8 +26,47 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
     return *this;
 }
 
+namespace {
+class FrameMemoryHolder : public cv::MatAllocator {  // keeps the frame Memory until the last cv::Mat header of the view is gone
+   public:
+    explicit FrameMemoryHolder(std::shared_ptr<Memory> memory) : memory(std::move(memory)) {}
+    cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+    }
+    bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
+    }
+    void deallocate(cv::UMatData* u) const override {
+        delete u;
+        delete this;
+    }
+
+   private:
+    std::shared_ptr<Memory> memory;
+};
+
+void holdMemory(cv::Mat& mat, const std::shared_ptr<Memory>& data) {
+    auto holder = std::make_unique<FrameMemoryHolder>(data);
+    mat.u = new cv::UMatData(holder.get());
+    holder.release();
+    mat.u->data = mat.u->origdata = mat.data;
+    mat.u->size = mat.dataend - mat.datastart;
+    mat.addref();
+}
+
+void requireData(const ImgFrame& frame, int64_t requiredSize) {
+    const auto actualSize = static_cast<int64_t>(frame.data->getSize());
+    if(actualSize < requiredSize) {
+        throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
+                                 + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
+    }
+    if(frame.getWidth() <= 0 || frame.getHeight() <= 0) {
+        throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
+    }
+}
+}  // namespace
+
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
-    cv::Mat mat;
     cv::Size size = {0, 0};
     int type = 0;
     switch(getType()) {
@@ -97,32 +137,14 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
             break;
     }
 
-    long requiredSize = CV_ELEM_SIZE(type) * size.area();
+    const int64_t rowBytes = static_cast<int64_t>(CV_ELEM_SIZE(type)) * size.width;
+    const bool ignoreShortStride = deepCopy || getType() == Type::BITSTREAM;  // BITSTREAM frames keep the stride of the encoder input
+    const int64_t step = fb.stride == 0 || (ignoreShortStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
+    requireData(*this, step * (size.height - 1) + rowBytes);  // the last row needs no padding
 
-    long actualSize = static_cast<long>(data->getSize());
-
-    if(actualSize < requiredSize) {
-        throw std::runtime_error("ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(requiredSize) + ", actual "
-                                 + std::to_string(actualSize) + ". Maybe metadataOnly transfer was made?");
-    } else if(actualSize > requiredSize) {
-    }
-    if(getWidth() <= 0 || getHeight() <= 0) {
-        throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
-    }
-
-    if(deepCopy) {
-        mat.create(size, type);
-
-        std::memcpy(mat.data, data->getData().data(), std::min((long)(data->getSize()), (long)(mat.dataend - mat.datastart)));
-        // TODO stride handling
-    } else {
-        if(fb.stride == 0) {
-            mat = cv::Mat(size, type, data->getData().data());
-        } else {
-            mat = cv::Mat(size, type, data->getData().data(), getStride());
-        }
-    }
-
+    cv::Mat mat(size, type, data->getData().data(), step);
+    if(deepCopy) return mat.clone();
+    holdMemory(mat, data);
     return mat;
 }
 
@@ -135,7 +157,8 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
         channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset2, getStride()));
         cv::merge(channels, output);
     };
-    cv::Mat frame = getFrame();
+    const bool twoPlane = getType() == Type::NV12 || getType() == Type::NV21;
+    cv::Mat frame = twoPlane ? cv::Mat() : getFrame();
     cv::Mat output;
     if(allocator != nullptr) {
         output.allocator = allocator;
@@ -224,10 +247,10 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
         case Type::NV21: {
             int code = (getType() == Type::NV12) ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV12 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV21;
             cv::Size s(getWidth(), getHeight());
-            int type = CV_8UC1;
             int step = getStride();
-            cv::Mat frameY(s, type, getData().data(), step);
-            cv::Mat frameUV(s / 2, type, getData().data() + getPlaneStride(), step);
+            requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
+            cv::Mat frameY(s, CV_8UC1, getData().data(), step);
+            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
             cv::cvtColorTwoPlane(frameY, frameUV, output, code);
         } break;
 
@@ -250,7 +273,6 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 }
 
 ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
-    cv::Mat output;
     setType(type);
     setSize(mat.cols, mat.rows);
     unsigned int size = mat.cols * mat.rows;
@@ -260,6 +282,14 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         cv::Mat converted;
         mat.convertTo(converted, depth);
         return converted;
+    };
+
+    auto writeData = [&](int rows, int cols, int cvType, auto&& write) {  // write into the new buffer directly instead of copying a temporary
+        std::vector<uint8_t> dataVec(static_cast<size_t>(rows) * cols * CV_ELEM_SIZE(cvType));
+        cv::Mat dst(rows, cols, cvType, dataVec.data());
+        write(dst);
+        CV_Assert(dst.data == dataVec.data());  // OpenCV reallocates dst on a size or type mismatch
+        setData(std::move(dataVec));
     };
 
     auto setPlanarDataVec =
@@ -275,13 +305,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            if(mat.type() != CV_8UC3) {
-                mat.convertTo(output, CV_8UC3);
-                cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            } else {
-                cv::cvtColor(mat, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            }
-            setFrame(output);
+            writeData(mat.rows, mat.cols, CV_8UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_8U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
         } break;
 
         case Type::BGR888i: {
@@ -294,18 +318,16 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB161616: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            mat.convertTo(output, CV_16UC3);
-            cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            setFrame(output);
+            writeData(
+                mat.rows, mat.cols, CV_16UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_16U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
         } break;
 
         case Type::RGBF16F16F16i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            mat.convertTo(output, CV_32F);  // opencv does not support color conversions from FP16 to RGB. Need to convert to FP32 first
-            cv::cvtColor(output, output, cv::ColorConversionCodes::COLOR_BGR2RGB);
-            output.convertTo(output, CV_16FC3);
-            setFrame(output);
+            cv::Mat rgb;
+            cv::cvtColor(convertInputDepth(CV_32F), rgb, cv::ColorConversionCodes::COLOR_BGR2RGB);  // opencv has no FP16 color conversions
+            writeData(mat.rows, mat.cols, CV_16FC3, [&](cv::Mat& dst) { rgb.convertTo(dst, CV_16F); });
         } break;
 
         case Type::BGRF16F16F16i: {
@@ -369,8 +391,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = fb.p2Offset + size / 4;
-            cv::cvtColor(mat, output, cv::ColorConversionCodes::COLOR_BGR2YUV_I420);
-            setFrame(output);
+            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(mat, dst, cv::ColorConversionCodes::COLOR_BGR2YUV_I420); });
         } break;
 
         case Type::NV12:
@@ -381,24 +402,17 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.p2Offset = size;
             fb.p3Offset = size;
             auto code = type == Type::NV12 ? cv::COLOR_BGR2YUV_I420 : cv::COLOR_BGR2YUV_YV12;
-            cv::cvtColor(mat, output, code);
-            int chromaRows = mat.rows / 2;
-            int chromaCols = mat.cols / 2;
-            unsigned int ySize = mat.cols * mat.rows;
-            assert(ySize % 4 == 0);
-            unsigned int uvSize = ySize / 4;
-            assert(output.isContinuous());
-            assert(output.total() * output.elemSize() == mat.rows * mat.cols * 3UL / 2UL);
-            assert(ySize + 2 * uvSize == output.total());
-
-            std::vector<uint8_t> dataVec(ySize + 2 * uvSize);
-            std::memcpy(dataVec.data(), output.ptr(), ySize);
-            cv::Mat uvDest(chromaRows, chromaCols, CV_8UC2, dataVec.data() + ySize);
-            cv::Mat chromaPlane1(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize);           // if NV12: U plane, if NV21: V plane
-            cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, output.ptr() + ySize + uvSize);  // if NV12: V plane, if NV21: U plane
-            std::vector<cv::Mat> channels = {chromaPlane1, chromaPlane2};
-            cv::merge(channels, uvDest);
-            setData(std::move(dataVec));
+            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) {
+                cv::cvtColor(mat, dst, code);  // Y plane lands in place, the planar chroma below it is interleaved next
+                int chromaRows = mat.rows / 2;
+                int chromaCols = mat.cols / 2;
+                const cv::Mat planar = dst.rowRange(mat.rows, dst.rows).clone();
+                const size_t uvSize = planar.total() / 2;
+                cv::Mat uvDest(chromaRows, chromaCols, CV_8UC2, dst.ptr(mat.rows));
+                cv::Mat chromaPlane1(chromaRows, chromaCols, CV_8UC1, planar.data);           // if NV12: U plane, if NV21: V plane
+                cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, planar.data + uvSize);  // if NV12: V plane, if NV21: U plane
+                cv::merge(std::vector<cv::Mat>{chromaPlane1, chromaPlane2}, uvDest);
+            });
         } break;
 
         case Type::YUV422i: {
@@ -436,8 +450,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols;
             const cv::Mat input = convertInputDepth(CV_8U);
             if(input.channels() == 3) {
-                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
-                setFrame(output);
+                writeData(mat.rows, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
             } else {
                 setFrame(input);
             }
@@ -449,8 +462,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             const cv::Mat input = convertInputDepth(CV_16U);
             if(input.channels() == 3) {
-                cv::cvtColor(input, output, cv::ColorConversionCodes::COLOR_BGR2GRAY);
-                setFrame(output);
+                writeData(mat.rows, mat.cols, CV_16UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
             } else {
                 setFrame(input);
             }

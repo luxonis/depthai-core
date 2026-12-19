@@ -6,7 +6,6 @@
 #include "depthai/common/DepthUnit.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
-#include "depthai/utility/matrixOps.hpp"
 
 extern "C" {
 #include <fastcv/fastcv.h>
@@ -19,6 +18,7 @@ extern "C" {
 #include <Eigen/Eigen>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <memory>
@@ -96,29 +96,7 @@ dai::ImgTransformation getCameraTransformation(const CalibrationHandler& calibHa
         sourceWidth = cameraFeatures.width;
         sourceHeight = cameraFeatures.height;
     }
-
-    const auto intrinsics =
-        matrix::vectorMatrixToMatrix3x3(calibHandler.getCameraIntrinsics(boardSocket, static_cast<int>(sourceWidth), static_cast<int>(sourceHeight)));
-
-    std::vector<float> distortionCoefficients = calibHandler.getDistortionCoefficients(boardSocket);
-    dai::CameraModel distortionModel = calibHandler.getDistortionModel(boardSocket);
-    dai::CameraBoardSocket originSocket = dai::CameraBoardSocket::AUTO;  // getExtrinsicsToOrigin always writes a real socket here or throws
-    const auto cameraToOrigin = calibHandler.getExtrinsicsToOrigin(boardSocket, false, originSocket);
-
-    dai::Extrinsics extrinsics(cameraToOrigin, originSocket, dai::LengthUnit::CENTIMETER);
-    try {
-        const auto specTranslation = calibHandler.getCameraTranslationVector(boardSocket, originSocket, true, dai::LengthUnit::CENTIMETER);
-        extrinsics.specTranslation = {specTranslation[0], specTranslation[1], specTranslation[2]};
-    } catch(const std::exception& e) {
-        logger->debug("No spec translation available for camera on socket {} to origin socket {}: {}",
-                      static_cast<int>(boardSocket),
-                      static_cast<int>(originSocket),
-                      e.what());
-    }
-
-    dai::ImgTransformation transformation(sourceWidth, sourceHeight, intrinsics, distortionModel, distortionCoefficients, extrinsics);
-
-    return transformation;
+    return getCalibratedTransformation(calibHandler, boardSocket, sourceWidth, sourceHeight, logger);
 }
 
 dai::ImgTransformation adjustTransformationSize(dai::ImgTransformation transformation,
@@ -310,6 +288,14 @@ std::string vectorToString(const std::set<float>& vec) {
 }
 
 }  // namespace
+
+static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inFrame) {
+    auto outFrame = std::make_shared<ImgFrame>(*inFrame);
+    const auto src = inFrame->getData();
+    outFrame->data = dai::AcceleratorMemory::create(src.size());
+    if(src.size() > 0) std::memcpy(outFrame->data->getData().data(), src.data(), src.size());
+    return outFrame;
+}
 
 static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::shared_ptr<ImgFrame> inFrame) {
     DAI_CHECK_IN(inFrame);
@@ -640,34 +626,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
     const auto startTime = high_resolution_clock::now();
 #endif
     logger->trace("Received frame for '{}': exposure={}, seqNum={}\n", args.output.c_str(), args.cam.exposureTimeUs, args.sequenceNumber);
-    std::chrono::nanoseconds steadyClockDiff;
-    std::chrono::nanoseconds systemClockDiff;
-    std::optional<dai::Timestamp> tsSystem = std::nullopt;
-    std::optional<dai::Timestamp> tsHost = std::nullopt;
-    if(getOSVersion() >= dai::Version(1, 21, 0)) {
-        int64_t hostNs = 0;
-        if(Timesync::qtimerToHost(static_cast<int64_t>(args.ts.sec) * 1000000000 + args.ts.nsec, hostNs)) {
-            tsHost.emplace();
-            tsHost->sec = hostNs / 1000000000;
-            tsHost->nsec = hostNs % 1000000000;
-        }
-        steadyClockDiff = SteadyToQTimerOffset::instance().offset();
-        systemClockDiff = SystemToQTimerOffset::instance().offset();
-
-        auto systemClockSec = duration_cast<seconds>(systemClockDiff).count();
-        auto systemClockNsec = duration_cast<nanoseconds>(systemClockDiff - seconds(systemClockSec)).count();
-        tsSystem.emplace();
-        auto nsec = args.ts.nsec + systemClockNsec;
-        tsSystem->nsec = nsec % 1000000000;
-        tsSystem->sec = args.ts.sec + systemClockSec + nsec / 1000000000;
-    } else {
-        steadyClockDiff = SteadyToRawOffset::instance().offset();
-    }
-
-    auto steadyClockSec = duration_cast<seconds>(steadyClockDiff).count();
-    auto steadyClockNsec = duration_cast<nanoseconds>(steadyClockDiff - seconds(steadyClockSec)).count();
-    args.ts.sec += steadyClockSec;
-    args.ts.nsec += steadyClockNsec;
+    const FrameTimestamps timestamps = frameTimestamps(seconds(args.ts.sec) + nanoseconds(args.ts.nsec));
 
     const std::string dynOut{"dynOut"};
     if(args.output.rfind(dynOut, 0) == 0) {
@@ -702,7 +661,8 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 
         // TODO(jakgra) get format and other things from specs array augmented size
         int size = args.wstride * args.hstride * 3 / 2;
-        std::shared_ptr<dai::ImgFrame> NV12frame = makeFrame(args, tsSystem, tsHost, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
+        std::shared_ptr<dai::ImgFrame> NV12frame =
+            makeFrame(args, timestamps, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
         if(outIndex == maxResolutionIndex) {
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
@@ -787,7 +747,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         } else if(!rawTransformation.isValid()) {
             rawTransformation = ImgTransformation(args.width, args.height);
         }
-        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, tsSystem, tsHost, type, false, socket, rawTransformation);
+        std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, timestamps, type, false, socket, rawTransformation);
         {
             auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -810,8 +770,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
 }
 
 std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs args,
-                                                 std::optional<dai::Timestamp> tsSystem,
-                                                 std::optional<dai::Timestamp> tsHost,
+                                                 const FrameTimestamps& timestamps,
                                                  dai::ImgFrame::Type type,
                                                  bool interleaved,
                                                  dai::CameraBoardSocket socket,
@@ -827,22 +786,9 @@ std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs
     frame->fb.p2Offset = args.wstride * args.hstride * 1;
     frame->fb.p3Offset = args.wstride * args.hstride * 2;
 
-    using namespace std::chrono;
-    time_point<steady_clock, steady_clock::duration> tpHost;
-    if(tsHost.has_value()) {
-        tpHost = time_point<steady_clock, steady_clock::duration>{seconds(tsHost->sec) + nanoseconds(tsHost->nsec)};
-    } else {
-        auto offset = Timesync::getDefaultSynchronizedOffset();
-        tpHost = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec + offset.tv_sec) + nanoseconds(args.ts.nsec + offset.tv_nsec)};
-    }
-    auto tpDevice = time_point<steady_clock, steady_clock::duration>{seconds(args.ts.sec) + nanoseconds(args.ts.nsec)};
-
-    if(tsSystem.has_value()) {
-        auto tpSystem = time_point<system_clock, system_clock::duration>{seconds(tsSystem->sec) + nanoseconds(tsSystem->nsec)};
-        frame->setTimestampSystem(tpSystem);
-    }
-    frame->setTimestamp(tpHost);
-    frame->setTimestampDevice(tpDevice);
+    if(timestamps.system) frame->setTimestampSystem(*timestamps.system);
+    frame->setTimestamp(timestamps.host);
+    frame->setTimestampDevice(timestamps.device);
     frame->setSequenceNum(args.sequenceNumber);
     frame->setWidth(args.width);
     frame->setHeight(args.height);
@@ -883,6 +829,12 @@ void Camera::buildStage1() {
         throw std::runtime_error("Mock ISP enabled, but mockIspWidth and mockIspHeight not set");
     }
     logger->debug("Camera: mock isp enabled {}", mockIspEnabled);
+    if(!mockIspEnabled) {
+        const auto features = CameraDiscovery::getInstance().getCameraFeatures(properties.cameraName, properties.boardSocket);
+        if(isThermalSensor(features)) {
+            throw std::invalid_argument(fmt::format("The camera on socket {} is a thermal camera, use the Thermal node", dai::toString(properties.boardSocket)));
+        }
+    }
 
     if(std::find(camerasInThePipeline.begin(), camerasInThePipeline.end(), properties.boardSocket) != camerasInThePipeline.end()) {
         throw std::runtime_error("Camera on socket " + std::to_string(static_cast<int>(properties.boardSocket)) + " already exists in the pipeline");
@@ -1565,42 +1517,51 @@ void Camera::run() {
                 std::shared_ptr<CameraControl> pControl;
                 bool timedOut{false};
                 pControl = inputControl.get<CameraControl>(std::chrono::milliseconds(200), timedOut);
-                if(!timedOut) {
-                    auto control = *pControl;  // get raw
-                    std::lock_guard lock(tofExposureMutex);
-                    if(control.getCommand(CameraControl::Command::AE_MANUAL)) tofExposureEnabled = false;
-                    if(control.getCommand(CameraControl::Command::AE_AUTO)) {
-                        tofExposureEnabled = true;
-                        warnIfToFAutoExposureUnavailable();
-                    }
-                    if(control.getCommand(CameraControl::Command::AE_LOCK)) tofExposureLocked = control.aeLockMode;
-                    if(control.getCommand(CameraControl::Command::AE_TARGET_FPS_RANGE)) {
-                        tofExposureLimitUs = control.aeMaxExposureTimeUs > 0 ? std::make_optional(control.aeMaxExposureTimeUs) : std::nullopt;
-                    }
-                    cameraSensor->applyCameraControl(control);
+                if(timedOut) continue;
+
+                auto control = *pControl;
+                std::lock_guard lock(tofExposureMutex);
+                if(control.getCommand(CameraControl::Command::AE_MANUAL)) tofExposureEnabled = false;
+                if(control.getCommand(CameraControl::Command::AE_AUTO)) {
+                    tofExposureEnabled = true;
+                    warnIfToFAutoExposureUnavailable();
                 }
+                if(control.getCommand(CameraControl::Command::AE_LOCK)) tofExposureLocked = control.aeLockMode;
+                if(control.getCommand(CameraControl::Command::AE_TARGET_FPS_RANGE)) {
+                    tofExposureLimitUs = control.aeMaxExposureTimeUs > 0 ? std::make_optional(control.aeMaxExposureTimeUs) : std::nullopt;
+                }
+                cameraSensor->applyCameraControl(control);
             } else {
                 this->pipelineEventDispatcher->pingMainLoopEvent();
                 auto tAbsoluteBeginning = std::chrono::steady_clock::now();
                 std::shared_ptr<dai::ImgFrame> frame = nullptr;
                 {
                     auto blockEvent = this->inputBlockEvent();
-                    frame = mockIsp.get<dai::ImgFrame>();
+                    bool timedOut{false};
+                    frame = mockIsp.get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
+                    if(timedOut) continue;
                 }
                 auto tGotInput = std::chrono::steady_clock::now();
                 DAI_CHECK(frame != nullptr, "Received message is not ImgFrame");
                 DAI_CHECK(frame->getType() == dai::ImgFrame::Type::NV12, "mockIsp only supports NV12 input frames");
                 auto tProcessed = std::chrono::steady_clock::now();
+                if(static_cast<int>(frame->getWidth()) != properties.mockIspWidth || static_cast<int>(frame->getHeight()) != properties.mockIspHeight) {
+                    throw std::runtime_error("mockIsp frame size " + std::to_string(frame->getWidth()) + "x" + std::to_string(frame->getHeight())
+                                             + " is not the mock ISP size " + std::to_string(properties.mockIspWidth) + "x"
+                                             + std::to_string(properties.mockIspHeight));
+                }
+                const bool oneOutput = currentOutputs.size() <= 1;
                 for(auto i = 0U; i < currentOutputs.size(); ++i) {
                     const auto& req = properties.outputRequests[i];
+                    auto frameForOutput = oneOutput ? frame : cloneFrame(frame);
                     {
                         auto blockEvent = this->outputBlockEvent();
                         if(currentOutputs[i].fpsRegulator != nullptr) {
-                            currentOutputs[i].fpsRegulator->inQueue.send(frame);
+                            currentOutputs[i].fpsRegulator->inQueue.send(frameForOutput);
                         } else if(currentOutputs[i].resizer != nullptr) {
-                            currentOutputs[i].resizer->inQ.send(frame);
+                            currentOutputs[i].resizer->inQ.send(frameForOutput);
                         } else {
-                            dynamicOutputs[std::to_string(i)].send(toCorrectFormat(req, frame));
+                            dynamicOutputs[std::to_string(i)].send(toCorrectFormat(req, frameForOutput));
                         }
                     }
                 }

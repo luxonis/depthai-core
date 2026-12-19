@@ -182,13 +182,25 @@ int main(int argc, char* argv[]) {
 
 #else
             std::cerr << "Sending SIGINT..." << std::endl;
+            const auto sigintTime = std::chrono::steady_clock::now();
             proc.kill(SIGINT);                                     // Try graceful termination first
             std::this_thread::sleep_for(std::chrono::seconds(7));  // Wait for it to exit
 
-            if(proc.poll() == -1) {  // Check if it's still running
+            constexpr auto SIGINT_EXIT_TIMEOUT = std::chrono::seconds(15);
+            bool stillRunning = proc.poll() == -1;
+            const bool slowExit = stillRunning;
+            while(stillRunning && std::chrono::steady_clock::now() - sigintTime < SIGINT_EXIT_TIMEOUT) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                stillRunning = proc.poll() == -1;
+            }
+
+            if(stillRunning) {
                 std::cerr << "Process still running after SIGINT, sending SIGKILL..." << std::endl;
                 proc.kill(SIGKILL);                                    // Force kill
                 std::this_thread::sleep_for(std::chrono::seconds(1));  // Short wait after SIGKILL
+            } else if(slowExit) {
+                const auto exitMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sigintTime).count();
+                std::cerr << "Process exited " << exitMs << " ms after SIGINT" << std::endl;
             }
 #endif
             std::cerr << "Process terminated." << std::endl;
@@ -212,12 +224,16 @@ int main(int argc, char* argv[]) {
             try {
                 bool found = false;
                 dai::DeviceInfo deviceInfo;
+                dai::DeviceInfo sweepTarget;
+                sweepTarget.deviceId = targetDeviceId;
+                sweepTarget.protocol = targetDeviceInfo.protocol;
                 auto startSweep = std::chrono::steady_clock::now();
                 while(!found && std::chrono::steady_clock::now() - startSweep < std::chrono::seconds(15)) {
                     if(!targetDeviceId.empty()) {
-                        std::tie(found, deviceInfo) = dai::Device::getDeviceById(targetDeviceId);
-                        if(!found) {
-                            std::tie(found, deviceInfo) = dai::XLinkConnection::getDeviceById(targetDeviceId, X_LINK_ANY_STATE, false);
+                        deviceDesc_t desc = {};
+                        found = dai::XLinkConnection::findFirstSuitableDevice(sweepTarget, desc) == X_LINK_SUCCESS;
+                        if(found) {
+                            deviceInfo = dai::DeviceInfo(desc);
                         }
                     } else {
                         break;

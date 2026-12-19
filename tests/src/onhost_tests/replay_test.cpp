@@ -2,6 +2,7 @@
 
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -74,9 +75,9 @@ TEST_CASE("ReplayMetadataOnly node") {
 
         p.start();
         for(auto i = 0U; i < NUM_MSGS; i++) {
-            if(!p.isRunning()) break;
             auto data = q->get<dai::IMUData>();
             REQUIRE(data != nullptr);
+            REQUIRE_FALSE(data->packets.empty());
         }
         p.stop();
     }
@@ -153,14 +154,15 @@ TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
     REQUIRE(replayedColor->getSequenceNum() == colorFrame->getSequenceNum() + sequenceNumOffset);
     REQUIRE(replayedColor->getTimestamp() == colorFrame->getTimestamp() + timestampOffset);
     REQUIRE(replayedColor->getTimestampDevice() == colorFrame->getTimestampDevice() + deviceTimestampOffset);
-    REQUIRE(replayedColor->getTimestampSystem() == colorFrame->getTimestampSystem());
+    const auto systemOffset = std::chrono::duration_cast<std::chrono::system_clock::duration>(timestampOffset);
+    REQUIRE(replayedColor->getTimestampSystem() == *colorFrame->getTimestampSystem() + systemOffset);
     REQUIRE(replayedDepth->getWidth() == depthFrame->getWidth());
     REQUIRE(replayedDepth->getHeight() == depthFrame->getHeight());
     REQUIRE(toVector(replayedDepth->getData()) == toVector(depthFrame->getData()));
     REQUIRE(replayedDepth->getSequenceNum() == depthFrame->getSequenceNum() + sequenceNumOffset);
     REQUIRE(replayedDepth->getTimestamp() == depthFrame->getTimestamp() + timestampOffset);
     REQUIRE(replayedDepth->getTimestampDevice() == depthFrame->getTimestampDevice() + deviceTimestampOffset);
-    REQUIRE(replayedDepth->getTimestampSystem() == depthFrame->getTimestampSystem());
+    REQUIRE(replayedDepth->getTimestampSystem() == *depthFrame->getTimestampSystem() + systemOffset);
     p.stop();
 }
 #endif
@@ -180,9 +182,10 @@ TEST_CASE("ReplayVideo node") {
 
         p.start();
         for(auto i = 0U; i < NUM_MSGS; i++) {
-            if(!p.isRunning()) break;
             auto data = q->get<dai::ImgFrame>();
             REQUIRE(data != nullptr);
+            REQUIRE(data->getWidth() > 0);
+            REQUIRE(data->getHeight() > 0);
         }
         p.stop();
     }
@@ -195,7 +198,9 @@ TEST_CASE("ReplayVideo no metadata") {
         dai::Pipeline p(false);
 
         auto replayNode = p.create<dai::node::ReplayVideo>();
-        replayNode->setReplayVideoFile(std::filesystem::path(helper.testFolder).append("extracted").append("CameraCAM_A.mp4"));
+        const auto video = std::filesystem::path(helper.testFolder) / "CameraCAM_A.mp4";
+        std::filesystem::copy_file(std::filesystem::path(helper.testFolder) / "extracted" / "CameraCAM_A.mp4", video);
+        replayNode->setReplayVideoFile(video);
         replayNode->setOutFrameType(dai::ImgFrame::Type::NV12);
         replayNode->setLoop(true);
 
@@ -214,3 +219,14 @@ TEST_CASE("ReplayVideo no metadata") {
         p.stop();
     }
 }
+
+#if defined(__linux__) && defined(DEPTHAI_ENABLE_PROTOBUF)
+TEST_CASE("ByteRecorder reports a full metadata sink") {
+    dai::utility::ByteRecorder recorder;
+    REQUIRE_THROWS([&] {
+        recorder.init<dai::proto::rgbd_data::RGBDData>("/dev/full", dai::RecordConfig::CompressionLevel::NONE, "frames");
+        recorder.write(std::vector<std::uint8_t>{1, 2, 3});
+        recorder.close();
+    }());
+}
+#endif

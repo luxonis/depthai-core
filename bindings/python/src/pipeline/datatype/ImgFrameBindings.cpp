@@ -1,16 +1,17 @@
+#include <pybind11/cast.h>
+#include <pybind11/chrono.h>
+
 #include <cstddef>
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "depthai/common/RotatedRect.hpp"
-#include "pipeline/CommonBindings.hpp"
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/ColorizeDepthFrame.hpp"
 #include "ndarray_converter.h"
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_imgframe(pybind11::module& m, void* pCallstack) {
     using namespace dai;

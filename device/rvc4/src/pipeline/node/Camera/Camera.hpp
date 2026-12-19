@@ -16,6 +16,7 @@
 #include "depthai/pipeline/node/Camera.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/ImageManip/ImageManip.hpp"
+#include "utilities/ClockOffset.hpp"
 #include "utilities/FpsRegulator.hpp"
 
 namespace dai {
@@ -50,8 +51,7 @@ class Camera : public node::Camera {
     void sendBuffer(CameraSensor::FrameCallbackArgs);
     void setDeviceId(const std::string& deviceId);
     std::shared_ptr<dai::ImgFrame> makeFrame(CameraSensor::FrameCallbackArgs args,
-                                             std::optional<dai::Timestamp> tsSystem,
-                                             std::optional<dai::Timestamp> tsHost,
+                                             const FrameTimestamps& timestamps,
                                              dai::ImgFrame::Type type,
                                              bool interleaved,
                                              dai::CameraBoardSocket socket,

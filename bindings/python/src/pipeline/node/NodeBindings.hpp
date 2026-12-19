@@ -1,12 +1,12 @@
 #pragma once
 
 #include "depthai/pipeline/DeviceNode.hpp"
-#include "depthai/pipeline/NodeGroup.hpp"
-#include "depthai/pipeline/ThreadedNode.hpp"
-#include "pybind11_common.hpp"
 #include "depthai/pipeline/Node.hpp"
+#include "depthai/pipeline/NodeGroup.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
+#include "depthai/pipeline/ThreadedNode.hpp"
+#include "pybind11_common.hpp"
 
 dai::Pipeline* getImplicitPipeline();
 void setImplicitPipeline(dai::Pipeline* pipeline);
