@@ -6,7 +6,7 @@ void bind_record_status(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace pybind11::literals;
 
-    py::class_<RecordStatus, Buffer, py::smart_holder> recordStatus(m, "RecordStatus", DOC(dai, RecordStatus));
+    py::class_<RecordStatus, Py<RecordStatus>, Buffer, py::smart_holder> recordStatus(m, "RecordStatus", DOC(dai, RecordStatus));
     py::enum_<RecordStatus::State> state(recordStatus, "State", DOC(dai, RecordStatus, State));
 
     Callstack* callstack = (Callstack*)pCallstack;

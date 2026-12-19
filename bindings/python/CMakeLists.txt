@@ -332,6 +332,7 @@ if(DEPTHAI_UNITY_BUILD)
     # HostNodeBindings.cpp has a file-scope using-directive. NNDataBindings.cpp must define
     # FORCE_IMPORT_ARRAY before its first include.
     set_source_files_properties(src/pipeline/node/HostNodeBindings.cpp src/pipeline/datatype/NNDataBindings.cpp
+        external/pybind11_opencv_numpy/ndarray_converter.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
