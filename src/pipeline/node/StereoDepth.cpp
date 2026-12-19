@@ -4,6 +4,7 @@
 #include <fmt/std.h>     // std::filesystem::path formatting
 
 #include <fstream>
+#include <limits>
 
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -81,13 +82,22 @@ void StereoDepth::loadMeshFiles(const std::filesystem::path& pathLeft, const std
 }
 
 void StereoDepth::setMeshStep(int width, int height) {
-    DAI_CHECK_V(width > 0 && height > 0, "StereoDepth | mesh step must be positive, got {}x{}", width, height);
+    constexpr int maxStep = std::numeric_limits<decltype(properties.mesh.stepWidth)>::max();
+    DAI_CHECK_V(width > 0 && height > 0 && width <= maxStep && height <= maxStep,
+                "StereoDepth | mesh step must be between 1 and {}, got width {}, height {}",
+                maxStep,
+                width,
+                height);
     properties.mesh.stepWidth = width;
     properties.mesh.stepHeight = height;
 }
 
 void StereoDepth::buildStage1() {
-    if(!properties.mesh.meshSize || properties.width) return;
+    const auto device = getDevice();
+    if(!properties.mesh.meshSize || properties.width || !device) return;
+    const bool isRvc4 = device->getPlatform() == Platform::RVC4;
+    const bool meshIgnored = isRvc4 ? !properties.enableRectification : properties.useHomographyRectification.value_or(false);
+    if(meshIgnored) return;
     auto pipeline = getParentPipeline();
     for(const auto& connection : pipeline.getConnections()) {
         if(connection.inputId != id || connection.inputName != left.getName() || connection.outputGroup != "dynamicOutputs") continue;
@@ -98,18 +108,18 @@ void StereoDepth::buildStage1() {
         if(!frameSize) continue;
         const auto& [width, height] = *frameSize;
         const auto& mesh = properties.mesh;
-        auto expectedMeshSize = [&](uint32_t w, uint32_t h) { return (w / mesh.stepWidth + 1) * (h / mesh.stepHeight + 1) * 2 * sizeof(float); };
-        const auto horizontal = expectedMeshSize(width, height);
-        const auto vertical = expectedMeshSize(height, width);  // RVC4 rectifies a vertical stereo pair transposed
+        const auto horizontal = mesh.expectedSize(width, height);
+        const auto vertical = isRvc4 ? mesh.expectedSize(height, width) : horizontal;  // RVC4 rectifies a vertical stereo pair transposed
         DAI_CHECK_V(*mesh.meshSize == horizontal || *mesh.meshSize == vertical,
-                    "StereoDepth | Mesh size {} does not match the {}x{} input with mesh step {}x{}: expected {} bytes ({} for a vertical stereo pair)",
+                    "StereoDepth | Mesh size {} does not match the {}x{} input with mesh step {}x{}: expected {} bytes{}. Load a mesh made for this input "
+                    "size, or call setMeshStep with the step the mesh was made for",
                     *mesh.meshSize,
                     width,
                     height,
                     mesh.stepWidth,
                     mesh.stepHeight,
                     horizontal,
-                    vertical);
+                    vertical == horizontal ? "" : fmt::format(" (or {} for a vertical stereo pair)", vertical));
     }
 }
 

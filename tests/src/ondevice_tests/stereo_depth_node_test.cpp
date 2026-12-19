@@ -134,8 +134,26 @@ TEST_CASE("StereoDepth running while repeatedly setting calibration does not cra
 TEST_CASE("StereoDepth mesh that does not match the input size and step fails the pipeline build") {
     dai::Pipeline p;
     auto stereo = stereoWithMesh(p, 16, 32);
-    REQUIRE_THROWS(stereo->setMeshStep(0, 16));
-    REQUIRE_THROWS_WITH(p.build(), Catch::Matchers::ContainsSubstring("Mesh size 8528 does not match the 640x400 input with mesh step 32x32"));
+    REQUIRE_THROWS_WITH(stereo->setMeshStep(0, 16), Catch::Matchers::ContainsSubstring("got width 0, height 16"));
+    REQUIRE_THROWS(stereo->setMeshStep(16, 65536));
+    REQUIRE_THROWS(stereo->setMeshStep(65536, 16));
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 8528 does not match the 640x400 input with mesh step 32x32: expected 2184 bytes."));
+}
+
+TEST_CASE("StereoDepth mesh that does not match the input runs when the device ignores the mesh") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 32);
+    if(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+        stereo->setRectification(false);
+    } else {
+        stereo->useHomographyRectification(true);
+    }
+    auto depthQueue = stereo->depth.createOutputQueue();
+    p.start();
+    for(int i = 0; i < 10; ++i) {
+        REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
+    }
 }
 
 TEST_CASE("StereoDepth mesh that matches the input size and step runs") {

@@ -1528,7 +1528,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     meshWidth = outFrameWidth / stepWidth + 1;
     meshHeight = outFrameHeight / stepHeight + 1;
     meshElemSize = sizeof(MeshPoint);
-    meshSize = meshWidth * meshHeight * sizeof(MeshPoint);
+    meshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
     meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
     meshStrideElems = meshStride / meshElemSize;
 
@@ -1630,8 +1630,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 throw std::runtime_error("LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4");
             }
             meshSize = *properties.mesh.meshSize;
-            int expectedMeshSize = meshWidth * meshHeight * meshElemSize;
-            if(meshSize != expectedMeshSize) {
+            const auto expectedMeshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
+            if(*properties.mesh.meshSize != expectedMeshSize) {
                 throw std::runtime_error(fmt::format("Mesh size {} not matching resolution {}x{} with step {}x{}, expected {}.",
                                                      meshSize,
                                                      inWarpWidth,
