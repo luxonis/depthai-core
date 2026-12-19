@@ -1,7 +1,6 @@
 #pragma once
 
 #include <hardware/camera3.h>
-#include <sys/mman.h>
 
 #include <cstdint>
 #include <cstring>
@@ -26,17 +25,16 @@ class HalBufferMemory : public Memory {
         buf = *buffer;
         this->pool = pool;
         privHnd = static_cast<const CameraPool::private_handle_t*>(*buffer->buffer);
-        uint8_t* mappedBuffer = (uint8_t*)mmap(nullptr, privHnd->size, PROT_READ | PROT_WRITE, MAP_SHARED, privHnd->fd, 0);
-        if(mappedBuffer == NULL) {
+        const auto mapping = pool->getMapping(buffer);
+        if(mapping.data == nullptr) {
             fprintf(stderr, "Unable to map HalBufferMemory fd -> memory\n");
             return;
         }
-        data = mappedBuffer;
-        size = privHnd->size;
+        data = mapping.data;
+        size = mapping.size;
         DAI_TRACE("Reserved buffer %p", static_cast<void*>(getData().data()));
     }
     ~HalBufferMemory() {
-        munmap(data, privHnd->size);
         if(pool) {
             pool->returnBuffer(&buf);
         } else {

@@ -2,7 +2,9 @@
 
 #include <hardware/camera3.h>
 
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -48,7 +50,17 @@ class CameraPool {
         ~private_handle_t(){};
     };
 
+    struct Mapping {
+        uint8_t* data{nullptr};
+        size_t size{0};
+    };
+
     CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<int> maxSizePoolOutputs);
+    ~CameraPool();
+    CameraPool(const CameraPool&) = delete;
+    CameraPool& operator=(const CameraPool&) = delete;
+
+    Mapping getMapping(const camera3_stream_buffer_t* buffer);  // Maps on first use, valid for the lifetime of the pool; data is null on failure
 
     static bool isRawHalFormat(int format) {
         return format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10 || format == HAL_PIXEL_FORMAT_RAW_OPAQUE;
@@ -70,6 +82,8 @@ class CameraPool {
         struct gbm_bo* bo;
         std::chrono::time_point<std::chrono::steady_clock> lastUsed;
         bool inHal{false};  // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
+        uint8_t* mapping{nullptr};
+        size_t mappingSize{0};
     };
 
     std::mutex bufferPoolLock;
