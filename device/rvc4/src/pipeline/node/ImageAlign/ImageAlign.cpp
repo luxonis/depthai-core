@@ -51,9 +51,10 @@ bool isIdentityIntrinsics(const std::array<std::array<float, 3>, 3>& matrix, flo
     return true;
 }
 
-bool hasValidIntrinsics(const std::array<std::array<float, 3>, 3>& matrix) {
-    return !isIdentityIntrinsics(matrix) && std::isfinite(matrix[0][0]) && std::isfinite(matrix[1][1]) && matrix[0][0] > 0.0f && matrix[1][1] > 0.0f
-           && std::isfinite(matrix[2][2]) && matrix[2][2] != 0.0f;
+bool hasValidIntrinsics(const ImgTransformation& transformation) {
+    const auto matrix = transformation.getIntrinsicMatrix();
+    return !isIdentityIntrinsics(transformation.getSourceIntrinsicMatrix()) && std::isfinite(matrix[0][0]) && std::isfinite(matrix[1][1])
+           && matrix[0][0] != 0.0f && matrix[1][1] != 0.0f && std::isfinite(matrix[2][2]) && matrix[2][2] != 0.0f;
 }
 
 cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
@@ -427,8 +428,7 @@ void ImageAlign::run() {
                 inputAlignToImg = inputAlignTo.get<ImgFrame>();
             }
 
-            if(!hasValidIntrinsics(inputImg->transformation.getIntrinsicMatrix())
-               || !hasValidIntrinsics(inputAlignToImg->transformation.getIntrinsicMatrix())) {
+            if(!hasValidIntrinsics(inputImg->transformation) || !hasValidIntrinsics(inputAlignToImg->transformation)) {
                 throw std::runtime_error("ImageAlign requires valid intrinsics on both input and inputAlignTo frames.");
             }
 
@@ -551,8 +551,14 @@ void ImageAlign::run() {
                 cpuInputStride = inputFrame.step1();
                 cpuConfigurationDirty = false;
             }
-            detail::remapAndShiftDepth(
-                inputFrame, cpuShifted, map_x_1.size(), cpuFirstMap, cpuDepthLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ, cpuExecutor);
+            detail::remapAndShiftDepth(inputFrame,
+                                       cpuShifted,
+                                       map_x_1.size(),
+                                       cpuFirstMap,
+                                       cpuDepthLut,
+                                       depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
+                                       rectifiedRayZ,
+                                       cpuExecutor);
         };
         if(fusedDepth && !useGpu) {
             fusedCpuShift();
