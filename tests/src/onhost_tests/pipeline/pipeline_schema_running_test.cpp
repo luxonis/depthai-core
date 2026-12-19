@@ -27,7 +27,7 @@ class Consumer : public dai::NodeCRTP<dai::node::ThreadedHostNode, Consumer> {
     }
 };
 
-TEST_CASE("getPipelineSchema while host nodes send messages", "[onhost]") {
+TEST_CASE("getPipelineSchema and getInputs while host nodes send messages", "[onhost]") {
     dai::Pipeline pipeline(false);
     auto producer = pipeline.create<Producer>();
     auto consumer = pipeline.create<Consumer>();
@@ -39,6 +39,7 @@ TEST_CASE("getPipelineSchema while host nodes send messages", "[onhost]") {
     do {
         const auto schema = pipeline.getPipelineSchema(dai::SerializationType::JSON, false);
         REQUIRE(schema.nodes.size() == 2);
+        REQUIRE(consumer->getInputs().size() == 1);
         ++schemas;
     } while(std::chrono::steady_clock::now() < deadline);
     pipeline.stop();
