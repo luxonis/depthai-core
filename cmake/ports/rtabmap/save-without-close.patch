@@ -1,0 +1,88 @@
+diff -ruN a/corelib/include/rtabmap/core/Memory.h b/corelib/include/rtabmap/core/Memory.h
+--- a/corelib/include/rtabmap/core/Memory.h	2026-12-19 05:41:14.555566697 +0100
++++ b/corelib/include/rtabmap/core/Memory.h	2026-12-19 05:41:25.675194025 +0100
+@@ -141,6 +141,7 @@
+ 			const std::map<int, Transform> & optimizedPoses,
+ 			int maxGraphDepth) const;
+ 	void deleteLocation(int locationId, std::list<int> * deletedWords = 0);
++	bool saveToDatabase(); // depthai: write new and changed nodes and words, keep the memory
+ 	void saveLocationData(int locationId);
+ 	void removeLink(int idA, int idB);
+ 	void removeRawData(int id, bool image = true, bool scan = true, bool userData = true);
+diff -ruN a/corelib/include/rtabmap/core/Rtabmap.h b/corelib/include/rtabmap/core/Rtabmap.h
+--- a/corelib/include/rtabmap/core/Rtabmap.h	2026-12-19 05:41:14.559079654 +0100
++++ b/corelib/include/rtabmap/core/Rtabmap.h	2026-12-19 05:41:25.675283196 +0100
+@@ -224,6 +224,11 @@
+ 			int cropRadius = 1,
+ 			bool filterScans = false);
+ 	int refineLinks();
++	/**
++	 * depthai: write the map to the open database file now and keep working in the same session
++	 * (close() + init() would start a new one). Returns false for a database in memory.
++	 */
++	bool saveDatabase();
+ 	bool addLink(const Link & link);
+ 	cv::Mat getInformation(const cv::Mat & covariance) const;
+ 	void addNodesToRepublish(const std::vector<int> & ids);
+diff -ruN a/corelib/src/Memory.cpp b/corelib/src/Memory.cpp
+--- a/corelib/src/Memory.cpp	2026-12-19 05:41:14.561710323 +0100
++++ b/corelib/src/Memory.cpp	2026-12-19 05:41:25.675584589 +0100
+@@ -2745,6 +2745,38 @@
+ 	}
+ }
+ 
++// depthai: like saveLocationData() for every node outside the STM, plus the words, without clearing the memory.
++bool Memory::saveToDatabase()
++{
++	if(!_dbDriver || _dbDriver->isInMemory())
++	{
++		return false;
++	}
++	for(std::map<int, Signature*>::iterator iter=_signatures.begin(); iter!=_signatures.end(); ++iter)
++	{
++		Signature * s = iter->second;
++		// STM nodes can still be merged or deleted; they are written once they move to the working memory.
++		if(s->id() > 0 && _stMem.find(s->id()) == _stMem.end() && (!s->isSaved() || s->isModified()))
++		{
++			Signature * cpy = new Signature();
++			*cpy = *s;
++			_dbDriver->asyncSave(cpy);
++			s->setSaved(true);
++			s->setModified(false);
++		}
++	}
++	for(std::map<int, VisualWord*>::const_iterator iter=_vwd->getVisualWords().begin(); iter!=_vwd->getVisualWords().end(); ++iter)
++	{
++		if(!iter->second->isSaved())
++		{
++			_dbDriver->asyncSave(new VisualWord(*iter->second));
++			iter->second->setSaved(true);
++		}
++	}
++	_dbDriver->emptyTrashes();
++	return true;
++}
++
+ void Memory::saveLocationData(int locationId)
+ {
+ 	UDEBUG("Saving location data %d", locationId);
+diff -ruN a/corelib/src/Rtabmap.cpp b/corelib/src/Rtabmap.cpp
+--- a/corelib/src/Rtabmap.cpp	2026-12-19 05:41:14.564788356 +0100
++++ b/corelib/src/Rtabmap.cpp	2026-12-19 05:41:25.675940823 +0100
+@@ -6081,6 +6081,16 @@
+ 	return (int)linksRefined.size();
+ }
+ 
++bool Rtabmap::saveDatabase()
++{
++	if(!_memory || !_memory->isIncremental())
++	{
++		return false;
++	}
++	_memory->saveOptimizedPoses(_optimizedPoses, _lastLocalizationPose);
++	return _memory->saveToDatabase();
++}
++
+ bool Rtabmap::addLink(const Link & link)
+ {
+ 	const Transform & t = link.transform();

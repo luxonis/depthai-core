@@ -9,8 +9,12 @@ with dai.Pipeline() as p:
     width = 640
     height = 400
     # Define sources and outputs
+    # Defaults for VIO: 60 FPS 640x400 stereo (short frame gaps), exposure capped at 2 ms (less motion blur),
+    # raw IMU at 200 Hz (BasaltVIO applies the factory IMU calibration itself: setUseImuCalibration, default on).
     left = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B, sensorFps=fps)
     right = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C, sensorFps=fps)
+    for cam in (left, right):
+        cam.initialControl.setAutoExposureLimit(2000)  # microseconds
     imu = p.create(dai.node.IMU)
     odom = p.create(dai.node.BasaltVIO)
     slam = p.create(dai.node.RTABMapSLAM)

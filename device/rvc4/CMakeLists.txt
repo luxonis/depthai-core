@@ -142,6 +142,8 @@ set(DEPTHAI_ENABLE_DEVICE_RVC3_FW OFF CACHE BOOL "" FORCE)
 set(DEPTHAI_ENABLE_DEVICE_RVC4_FW OFF CACHE BOOL "" FORCE)
 # DynamicCalibration runs on the device: libdynamic_calibration.so is shipped in the fwp next to the executable
 set(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT ON CACHE BOOL "" FORCE)
+# BasaltVIO runs on the device (gate::BasaltVIO); Basalt links the OpenCV and TBB of the sysroot
+set(DEPTHAI_BASALT_SUPPORT ON CACHE BOOL "" FORCE)
 set(XLINK_LIBUSB_SYSTEM ON CACHE BOOL "Use target sysroot libusb for XLink" FORCE)
 
 # Set compiler features (c++17), and disables extensions (g++17)

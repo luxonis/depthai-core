@@ -1,5 +1,13 @@
 #include "depthai/rtabmap/RTABMapSLAM.hpp"
 
+#include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <thread>
+
 #include "../utility/PimplImpl.hpp"
 #include "RTABMapConversions.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -8,9 +16,11 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/ImgFrame.hpp"
 #include "pipeline/datatype/MapData.hpp"
+#include "pipeline/datatype/Odometry.hpp"
 #include "pipeline/datatype/TransformData.hpp"
 #include "rtabmap/core/CameraModel.h"
 #include "rtabmap/core/LocalGrid.h"
+#include "rtabmap/core/Memory.h"
 #include "rtabmap/core/Rtabmap.h"
 #include "rtabmap/core/SensorData.h"
 #include "rtabmap/core/Transform.h"
@@ -100,10 +110,19 @@ class RTABMapSLAM::Impl {
         pcl->setData(data);
         return pcl;
     }
+    // Odometry pose interpolated at stamp; null if the buffer does not bracket stamp. Caller holds mtx.
+    rtabmap::Transform odomAt(double stamp) const {
+        auto it = std::lower_bound(odomBuffer.begin(), odomBuffer.end(), stamp, [](const auto& e, double s) { return e.first < s; });
+        if(it == odomBuffer.end()) return {};
+        if(it->first == stamp) return it->second;
+        if(it == odomBuffer.begin()) return {};
+        auto prev = std::prev(it);
+        return prev->second.interpolate(float((stamp - prev->first) / (it->first - prev->first)), it->second);
+    }
 
     rtabmap::StereoCameraModel model;
     rtabmap::Rtabmap rtabmap;
-    rtabmap::Transform currPose, odomCorr;
+    rtabmap::Transform odomCorr = rtabmap::Transform::getIdentity();  // a default Transform is null, not identity
     std::chrono::steady_clock::time_point lastProcessTime;
     std::chrono::steady_clock::time_point startTime;
     rtabmap::Transform imuLocalTransform;
@@ -111,7 +130,42 @@ class RTABMapSLAM::Impl {
     std::shared_ptr<rtabmap::LocalGridCache> localMaps;
     std::unique_ptr<rtabmap::OccupancyGrid> occupancyGrid;
     std::unique_ptr<rtabmap::CloudMap> cloudMap;
-    rtabmap::SensorData sensorData;
+    // Writes the map to path; caller holds rtabmapMtx. The open database is saved in place, keeping the session
+    // (cmake/ports/rtabmap/save-without-close.patch). Another path (e.g. a map started in memory) needs close + init,
+    // which starts a new RTAB-Map session.
+    void save(const std::map<std::string, std::string>& params, const std::string& path) {
+        if(rtabmap.getMemory() && path == rtabmap.getMemory()->getDatabaseUrl() && rtabmap.saveDatabase()) return;
+        rtabmap.close(true, path);
+        rtabmap.init(params, path);
+    }
+    // Makes the nodes now in memory the reference map: SEARCHING until linked to it. Caller holds rtabmapMtx.
+    void resetReference() {
+        referenceMaxId = rtabmap.getMemory()->getLastSignatureId();
+        std::lock_guard<std::mutex> lock(mtx);
+        mapStatus = Odometry::MapStatus::SEARCHING;
+        odomCorr = rtabmap::Transform::getIdentity();
+    }
+
+    // SEARCHING -> LOCALIZED on the first link to the reference map (at once without one); the correction is used from then on.
+    // @returns true on the transition.
+    bool updateMapStatus(const rtabmap::Statistics& stats) {
+        std::lock_guard<std::mutex> lock(mtx);
+        auto linksReference = [&](int id) { return id > 0 && id <= referenceMaxId; };
+        const bool localized = mapStatus == Odometry::MapStatus::SEARCHING
+                               && (referenceMaxId == 0 || linksReference(stats.loopClosureId()) || linksReference(stats.proximityDetectionId()));
+        if(localized) mapStatus = Odometry::MapStatus::LOCALIZED;
+        if(mapStatus == Odometry::MapStatus::LOCALIZED && !stats.mapCorrection().isNull()) odomCorr = stats.mapCorrection();
+        return localized;
+    }
+
+    // Guards odomCorr, mapStatus, odomBuffer and pendingData, which the input callbacks and run() share.
+    std::mutex mtx;
+    std::mutex rtabmapMtx;  // serializes rtabmap between run() and saveDatabase()/triggerNewMap()
+    int referenceMaxId = 0;  // nodes with id <= this are the reference map; 0 = none (new map)
+    Odometry::MapStatus mapStatus = Odometry::MapStatus::SEARCHING;
+    std::condition_variable dataReady;
+    std::deque<std::pair<double, rtabmap::Transform>> odomBuffer;  // (host timestamp [s], odometry pose)
+    std::deque<rtabmap::SensorData> pendingData;                   // newest images not yet processed (odometry may lag)
     bool publishObstacleCloud = true;
     bool publishGroundCloud = true;
     bool publishGrid = true;
@@ -140,7 +194,9 @@ RTABMapSLAM::RTABMapSLAM() = default;
 RTABMapSLAM::~RTABMapSLAM() {
     auto& logger = pimpl->logger;
 
-    if(saveDatabaseOnClose) {
+    if(localizationMode) {
+        pimplRtabmap->rtabmap.close(false);  // leave the loaded map untouched (Rtabmap's destructor would save)
+    } else if(saveDatabaseOnClose) {
         if(databasePath.empty()) {
             databasePath = "/tmp/rtabmap.db";
         }
@@ -153,12 +209,21 @@ void RTABMapSLAM::setParams(const std::map<std::string, std::string>& params) {
 }
 
 void RTABMapSLAM::triggerNewMap() {
+    std::lock_guard<std::mutex> lock(pimplRtabmap->rtabmapMtx);
     pimplRtabmap->rtabmap.triggerNewMap();
+    if(pimplRtabmap->rtabmap.getMemory()) pimplRtabmap->resetReference();
 }
 
 void RTABMapSLAM::saveDatabase() {
-    pimplRtabmap->rtabmap.close();
-    pimplRtabmap->rtabmap.init(rtabParams, databasePath);
+    if(localizationMode) return;
+    std::lock_guard<std::mutex> lock(pimplRtabmap->rtabmapMtx);
+    if(databasePath.empty()) databasePath = "/tmp/rtabmap.db";  // as save on close
+    pimplRtabmap->save(rtabParams, databasePath);
+}
+
+void RTABMapSLAM::buildStage1() {
+    if(localizationMode && !std::ifstream(databasePath).good())
+        throw std::runtime_error("RTABMapSLAM: localization mode needs setDatabasePath to an existing map, got '" + databasePath + "'");
 }
 
 std::shared_ptr<TransformData> RTABMapSLAM::getLocalTransform() {
@@ -203,19 +268,24 @@ void RTABMapSLAM::syncCB(std::shared_ptr<dai::ADatatype> data) {
         if(!initialized) {
             auto pipeline = getParentPipeline();
             initialize(pipeline, imgFrame->getInstanceNum(), imgFrame->getWidth(), imgFrame->getHeight());
-        } else {
-            double stamp = std::chrono::duration<double>(imgFrame->getTimestampDevice(dai::CameraExposureOffset::MIDDLE).time_since_epoch()).count();
-
-            pimplRtabmap->sensorData =
-                rtabmap::SensorData(imgFrame->getCvFrame(), depthFrame->getCvFrame(), pimplRtabmap->model.left(), imgFrame->getSequenceNum(), stamp);
-            std::vector<cv::KeyPoint> keypoints;
-            if(featuresFrame != nullptr) {
-                for(auto& feature : featuresFrame->trackedFeatures) {
-                    keypoints.emplace_back(cv::KeyPoint(feature.position.x, feature.position.y, 3));
-                }
-                pimplRtabmap->sensorData.setFeatures(keypoints, std::vector<cv::Point3f>(), cv::Mat());
-            }
         }
+        // Host clock: the VIO nodes stamp odometry `ts` with it.
+        double stamp = std::chrono::duration<double>(imgFrame->getTimestamp(dai::CameraExposureOffset::MIDDLE).time_since_epoch()).count();
+        rtabmap::SensorData sensorData(imgFrame->getCvFrame(), depthFrame->getCvFrame(), pimplRtabmap->model.left(), imgFrame->getSequenceNum(), stamp);
+        if(featuresFrame != nullptr) {
+            std::vector<cv::KeyPoint> keypoints;
+            for(auto& feature : featuresFrame->trackedFeatures) {
+                keypoints.emplace_back(cv::KeyPoint(feature.position.x, feature.position.y, 3));
+            }
+            sensorData.setFeatures(keypoints, std::vector<cv::Point3f>(), cv::Mat());
+        }
+        {
+            std::lock_guard<std::mutex> lock(pimplRtabmap->mtx);
+            auto& pending = pimplRtabmap->pendingData;
+            pending.push_back(std::move(sensorData));
+            if(pending.size() > 5) pending.pop_front();
+        }
+        pimplRtabmap->dataReady.notify_one();
         passthroughRect.send(imgFrame);
         passthroughDepth.send(depthFrame);
         if(useFeatures) {
@@ -227,10 +297,33 @@ void RTABMapSLAM::syncCB(std::shared_ptr<dai::ADatatype> data) {
 void RTABMapSLAM::odomPoseCB(std::shared_ptr<dai::ADatatype> data) {
     auto odomPose = std::dynamic_pointer_cast<dai::TransformData>(data);
     rtabmap::Transform p = getRTABMapTransform(odomPose->transform);
-    pimplRtabmap->currPose = p;
+    double stamp = std::chrono::duration<double>(odomPose->getTimestamp().time_since_epoch()).count();
+    rtabmap::Transform odomCorr;
+    auto outTransform = std::make_shared<Odometry>();
+    {
+        std::lock_guard<std::mutex> lock(pimplRtabmap->mtx);
+        auto& buffer = pimplRtabmap->odomBuffer;
+        if(!buffer.empty() && stamp < buffer.back().first) buffer.clear();  // time went backwards (e.g. replay restart)
+        buffer.emplace_back(stamp, p);
+        while(buffer.front().first < stamp - 2.0) buffer.pop_front();
+        odomCorr = pimplRtabmap->odomCorr;
+        outTransform->mapStatus = pimplRtabmap->mapStatus;
+    }
+    pimplRtabmap->dataReady.notify_one();
 
-    auto outTransform = rtabmapToTransformData(pimplRtabmap->odomCorr * pimplRtabmap->currPose);
-    auto outCorrection = rtabmapToTransformData(pimplRtabmap->odomCorr);
+    outTransform->transform = rtabmapToTransformData(odomCorr * p)->transform;
+    if(auto in = std::dynamic_pointer_cast<Odometry>(odomPose)) {
+        const Eigen::Vector3f v = odomCorr.toEigen3f().linear() * Eigen::Vector3f(in->velocity.x, in->velocity.y, in->velocity.z);
+        outTransform->velocity = {v.x(), v.y(), v.z()};
+        outTransform->angularVelocity = in->angularVelocity;
+        outTransform->status = in->status;
+    }
+    auto outCorrection = rtabmapToTransformData(odomCorr);
+    for(TransformData* out : {static_cast<TransformData*>(outTransform.get()), outCorrection.get()}) {
+        out->setTimestamp(odomPose->getTimestamp());
+        out->setTimestampDevice(odomPose->getTimestampDevice());
+        out->setSequenceNum(odomPose->getSequenceNum());
+    }
     transform.send(outTransform);
     odomCorrection.send(outCorrection);
     passthroughOdom.send(odomPose);
@@ -238,69 +331,94 @@ void RTABMapSLAM::odomPoseCB(std::shared_ptr<dai::ADatatype> data) {
 
 void RTABMapSLAM::run() {
     auto& logger = pimpl->logger;
+    auto& impl = *pimplRtabmap;
+    // Load the map before data arrives (seconds for a large map), not in the first image callback.
+    if(localizationMode) {
+        rtabParams["Mem/IncrementalMemory"] = "false";
+        rtabParams["Mem/InitWMWithAllNodes"] = "true";
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl.rtabmapMtx);
+        impl.rtabmap.init(rtabParams, databasePath);  // loads the map if the file exists
+        impl.resetReference();
+    }
+    impl.startTime = std::chrono::steady_clock::now();
+    impl.occupancyGrid = std::make_unique<rtabmap::OccupancyGrid>(impl.localMaps.get(), rtabParams);
+    impl.cloudMap = std::make_unique<rtabmap::CloudMap>(impl.localMaps.get(), rtabParams);
     while(mainLoop()) {
-        if(!initialized) {
+        // Sleep in short steps so a stop request is noticed quickly.
+        auto untilNext = impl.lastProcessTime + std::chrono::milliseconds(int(1000.0f / freq)) - std::chrono::steady_clock::now();
+        if(untilNext > std::chrono::steady_clock::duration::zero()) {
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(untilNext, std::chrono::milliseconds(100)));
             continue;
-        } else {
-            rtabmap::Statistics stats;
-            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-            if(now - pimplRtabmap->lastProcessTime > std::chrono::milliseconds(int(1000.0f / freq))) {
-                pimplRtabmap->lastProcessTime = now;
-                bool success = pimplRtabmap->rtabmap.process(pimplRtabmap->sensorData, pimplRtabmap->currPose);
-                if(success) {
-                    stats = pimplRtabmap->rtabmap.getStatistics();
-                    if(pimplRtabmap->rtabmap.getLoopClosureId() > 0) {
-                        logger->debug("Loop closure detected! last loop closure id = {}", pimplRtabmap->rtabmap.getLoopClosureId());
-                    }
-                    pimplRtabmap->odomCorr = stats.mapCorrection();
-
-                    const std::map<int, rtabmap::Transform>& optimizedPoses = pimplRtabmap->rtabmap.getLocalOptimizedPoses();
-
-                    const rtabmap::Signature& node = stats.getLastSignatureData();
-                    const bool hasOccupancyGrid = node.sensorData().gridCellSize() > 0.0f;
-                    if(hasOccupancyGrid && optimizedPoses.find(node.id()) != optimizedPoses.end()) {
-                        pimplRtabmap->localMaps->add(node.id(),
-                                                     node.sensorData().gridGroundCellsRaw(),
-                                                     node.sensorData().gridObstacleCellsRaw(),
-                                                     node.sensorData().gridEmptyCellsRaw(),
-                                                     node.sensorData().gridCellSize(),
-                                                     node.sensorData().gridViewPoint());
-                    }
-
-                    if(publishGrid) {
-                        pimplRtabmap->publishGridMap(optimizedPoses, occupancyGridMap);
-                    }
-
-                    if(publishObstacleCloud || publishGroundCloud) {
-                        pimplRtabmap->publishPointClouds(optimizedPoses, obstaclePCL, groundPCL);
-                    }
-                }
-            }
         }
-        if(saveDatabasePeriodically
-           && std::chrono::duration<double>(std::chrono::steady_clock::now() - pimplRtabmap->startTime).count() > databaseSaveInterval) {
-            pimplRtabmap->rtabmap.close(true, databasePath);
-            pimplRtabmap->rtabmap.init(rtabParams, databasePath);
+        rtabmap::SensorData sensorData;
+        rtabmap::Transform pose;
+        {
+            std::unique_lock<std::mutex> lock(impl.mtx);
+            // Wait until odometry reaches an image's timestamp, so the pose can be interpolated at it.
+            // Take the newest image odometry has already reached, drop the older ones.
+            auto& pending = impl.pendingData;
+            auto ready = [&] { return !pending.empty() && !impl.odomBuffer.empty() && impl.odomBuffer.back().first >= pending.front().stamp(); };
+            if(!impl.dataReady.wait_for(lock, std::chrono::milliseconds(100), ready)) continue;
+            while(pending.size() > 1 && pending[1].stamp() <= impl.odomBuffer.back().first) pending.pop_front();
+            sensorData = std::move(pending.front());
+            pending.pop_front();
+            pose = impl.odomAt(sensorData.stamp());
+        }
+        if(pose.isNull()) {
+            logger->debug("No odometry before image at {:.3f}s, dropping image", sensorData.stamp());
+            continue;
+        }
+        impl.lastProcessTime = std::chrono::steady_clock::now();
+        rtabmap::Statistics stats;
+        std::map<int, rtabmap::Transform> optimizedPoses;
+        {
+            std::lock_guard<std::mutex> rtabmapLock(impl.rtabmapMtx);  // not held while publishing: a consumer may call saveDatabase()
+            if(!impl.rtabmap.process(sensorData, pose, odomLinearVariance, odomAngularVariance)) continue;
+            stats = impl.rtabmap.getStatistics();
+            optimizedPoses = impl.rtabmap.getLocalOptimizedPoses();
+        }
+        if(stats.loopClosureId() > 0) {
+            logger->debug("Loop closure detected! last loop closure id = {}", stats.loopClosureId());
+        }
+        if(impl.updateMapStatus(stats)) logger->info("Localized in the map at {:.3f}s", sensorData.stamp());
+
+        const rtabmap::Signature& node = stats.getLastSignatureData();
+        const bool hasOccupancyGrid = node.sensorData().gridCellSize() > 0.0f;
+        if(hasOccupancyGrid && optimizedPoses.find(node.id()) != optimizedPoses.end()) {
+            impl.localMaps->add(node.id(),
+                                node.sensorData().gridGroundCellsRaw(),
+                                node.sensorData().gridObstacleCellsRaw(),
+                                node.sensorData().gridEmptyCellsRaw(),
+                                node.sensorData().gridCellSize(),
+                                node.sensorData().gridViewPoint());
+        }
+
+        if(impl.publishGrid) {
+            impl.publishGridMap(optimizedPoses, occupancyGridMap);
+        }
+
+        if(impl.publishObstacleCloud || impl.publishGroundCloud) {
+            impl.publishPointClouds(optimizedPoses, obstaclePCL, groundPCL);
+        }
+
+        if(saveDatabasePeriodically && !localizationMode && std::chrono::duration<double>(std::chrono::steady_clock::now() - impl.startTime).count() > databaseSaveInterval) {
+            {
+                std::lock_guard<std::mutex> rtabmapLock(impl.rtabmapMtx);
+                impl.save(rtabParams, databasePath);
+            }
             logger->info("Database saved at {}", databasePath);
-            pimplRtabmap->startTime = std::chrono::steady_clock::now();
+            impl.startTime = std::chrono::steady_clock::now();
         }
     }
 }
 
 void RTABMapSLAM::initialize(dai::Pipeline& pipeline, int instanceNum, int width, int height) {
-    auto calibHandler = pipeline.getDefaultDevice()->getCalibration();
+    auto calibHandler = pipeline.getCalibrationData();
     auto cameraId = static_cast<dai::CameraBoardSocket>(instanceNum);
 
     pimplRtabmap->model = getRTABMapCameraModel(cameraId, width, height, pimplRtabmap->localTransform, alphaScaling, calibHandler);
-    if(!databasePath.empty()) {
-        pimplRtabmap->rtabmap.init(rtabParams, databasePath);
-    } else {
-        pimplRtabmap->rtabmap.init(rtabParams);
-    }
-    pimplRtabmap->lastProcessTime = std::chrono::steady_clock::now();
-    pimplRtabmap->startTime = std::chrono::steady_clock::now();
-    pimplRtabmap->occupancyGrid = std::make_unique<rtabmap::OccupancyGrid>(pimplRtabmap->localMaps.get(), rtabParams);
-    pimplRtabmap->cloudMap = std::make_unique<rtabmap::CloudMap>(pimplRtabmap->localMaps.get(), rtabParams);
     initialized = true;
 }
 }  // namespace node
