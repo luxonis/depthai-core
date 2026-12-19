@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "utilities/FileDescriptor.hpp"
+
 namespace dai {
 namespace gpio {
 
@@ -14,11 +16,12 @@ enum class Bias {
     Disabled,
     PullDown,
     PullUp,
+    AsIs,
 };
 
 class Line {
    public:
-    Line(const std::string& chipPath, unsigned int offset, Direction direction, Bias bias, const std::string& consumer);
+    Line(const std::string& chipPath, unsigned int offset, const std::string& lineName, Direction direction, Bias bias, const std::string& consumer);
     ~Line();
 
     Line(const Line&) = delete;
@@ -29,9 +32,10 @@ class Line {
 
     int getValue() const;
     void setValue(int value) const;
+    void setDirection(Direction direction) const;  // Keeps the line requested and leaves the bias of the pin as it is
 
    private:
-    int fd = -1;
+    FileDescriptor line;
 };
 
 }  // namespace gpio
