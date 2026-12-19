@@ -216,6 +216,19 @@ std::string telemetryFsyncModeName(lux_sc_camera_fsync_t fsyncMode) {
 constexpr float NEUTRAL_KELVINS = 6500.0f;  // D65
 
 std::mutex CameraSensor::buildMtx;
+
+namespace {
+std::mutex& openSensorsMtx() {  // Never destroyed: at exit the global pipeline destroys its sensors after this file's statics may be gone
+    static auto* mtx = new std::mutex;
+    return *mtx;
+}
+std::vector<CameraSensor*>& openSensors() {  // The started sensors, for closeAllDevices(); never destroyed either
+    static auto* sensors = new std::vector<CameraSensor*>;
+    return *sensors;
+}
+std::atomic<bool> allDevicesClosed{false};  // closeAllDevices() ran: the session ends, so a camera that starts later stays closed
+}  // namespace
+
 std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t sequenceNumber, const std::string& output) {
     std::lock_guard lock(metaCacheMutex);
     metaCacheLast[output] = sequenceNumber;
@@ -252,13 +265,14 @@ std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t s
         return std::nullopt;
     }
     auto result = *resultMaybe;
-    if(!firstRuns) {
-        ++resultMaybe->triggeredCount;
-        if(resultMaybe->triggeredCount == curStreams.size()) {
-            metaCache.erase(
-                std::remove_if(metaCache.begin(), metaCache.end(), [smallestSeqNum](const auto iter) { return iter.sequenceNumber <= smallestSeqNum; }),
-                metaCache.end());
-        }
+    ++resultMaybe->triggeredCount;
+    if(resultMaybe->triggeredCount >= resultMaybe->expectedCount) {  // Every output of its request popped it; entries no output can pop anymore go too
+        metaCache.erase(std::remove_if(metaCache.begin(),
+                                       metaCache.end(),
+                                       [sequenceNumber, smallestSeqNum, firstRuns](const auto& iter) {
+                                           return iter.sequenceNumber == sequenceNumber || (!firstRuns && iter.sequenceNumber <= smallestSeqNum);
+                                       }),
+                        metaCache.end());
     }
     return result;
 }
@@ -337,6 +351,12 @@ CameraSensor::CameraSensor(const CameraDescription cam,
 }
 
 CameraSensor::~CameraSensor() {
+    {
+        std::lock_guard lock(openSensorsMtx());
+        auto& sensors = openSensors();
+        sensors.erase(std::remove(sensors.begin(), sensors.end(), this), sensors.end());
+    }
+    closeDevice();
     IspRouteAllocator::getInstance().unregisterSensor(static_cast<int>(cameraDescription.camera.socket));
     logger->trace("CameraSensor DESTRUCTOR called");
     unregisterSensorErrorCallback();
@@ -581,7 +601,7 @@ void CameraSensor::build(dai::CameraSensorType type) {
 
 void CameraSensor::cameraLoop() {
     int frameNumber{0};
-    while(true) {
+    while(!closingDevice) {
         if(frameNumber == 1) {  // On RVC4 the move lens command must also be applied after stream start
             const bool hasMoveLens = initialControl.getCommand(dai::CameraControl::Command::MOVE_LENS);
             const bool hasMoveLensRaw = initialControl.getCommand(dai::CameraControl::Command::MOVE_LENS_RAW);
@@ -596,9 +616,14 @@ void CameraSensor::cameraLoop() {
                 applyCameraControl(control);
             }
         }
-        std::vector<camera3_stream_buffer_t> outputBuffers;
-        for(auto& stream : curStreams) {
-            outputBuffers.push_back(cameraPool->getFreeBuffer(&stream));
+        std::vector<camera3_stream_buffer_t> outputBuffers = cameraPool->getFreeBuffersAny(curStreams);  // A slow consumer gets fewer frames, 3A keeps its rate
+        if(outputBuffers.empty()) {
+            break;  // closeDevice() stopped the pool
+        }
+        const int outputs = cameraPool->isScratch(&outputBuffers[0]) ? 0 : static_cast<int>(outputBuffers.size());  // No output pops a scratch frame
+        {
+            std::lock_guard lock(metaCacheMutex);
+            requestBufferCounts[frameNumber] = outputs;
         }
         curRequest.frame_number = frameNumber;
         {
@@ -623,6 +648,7 @@ void CameraSensor::cameraLoop() {
         curRequest.num_output_buffers = outputBuffers.size();
         curRequest.output_buffers = outputBuffers.data();
         auto res = mDevice->ops->process_capture_request(mDevice, &curRequest);
+        if(res != 0 && closingDevice) break;  // closeDevice() flushed the camera
         DAI_CHECK_IN(res == 0);
         ++frameNumber;
     }
@@ -905,6 +931,12 @@ void CameraSensor::run() {
     auto camM = CameraSingleton::getInstance().cameraModule;
     DAI_CHECK_IN(camM);
     loadCorrectTuning();
+    {
+        std::lock_guard lock(openSensorsMtx());
+        openSensors().push_back(this);
+    }
+    std::lock_guard closeLock(closeDeviceMtx);     // Held until the camera loop runs, so closeDevice() never sees a half-configured camera
+    if(stopRequested || allDevicesClosed) return;  // Closed before the camera opened
     auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
     DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     res = mDevice->ops->initialize(mDevice, this);
@@ -977,7 +1009,7 @@ void CameraSensor::run() {
     res = sessionParameters.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
     DAI_CHECK_IN(res == 0);
     if(const auto extraHalBuffersTag = HalUtil::tryGetVendorTag("org.quic.camera.cvpMetaData.ExtraHALBuffers")) {
-        int32_t extraHalBuffers{kExtraHalBuffers};  // Below 60 fps the HAL takes fewer requests than the 7 pool buffers, and a 3 fps start then times out
+        int32_t extraHalBuffers{kExtraHalBuffers};  // Below 60 fps the HAL takes fewer requests than the pool buffers, and a 3 fps start then times out
         res = sessionParameters.update(*extraHalBuffersTag, &extraHalBuffers, 1);
         DAI_CHECK_IN(res == 0);
     }
@@ -1031,6 +1063,38 @@ void CameraSensor::stop() {
     unregisterSensorErrorCallback();
     stopSensorErrorMonitor();
     if(eagleAttached.exchange(false)) seek_eagle::attach(cameraDescription.camera.socket, nullptr);
+    closeDevice();
+}
+
+void CameraSensor::closeDevice() {
+    std::lock_guard lock(closeDeviceMtx);
+    stopRequested = true;  // A run() that has not opened the camera yet leaves it closed
+    closingDevice = true;  // Also for a camera that never opened: its controls stay away from the HAL
+    if(mDevice == nullptr) {
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    if(cameraPool) {
+        cameraPool->stop();
+    }
+    mDevice->ops->flush(mDevice);  // Before the join: it also returns a request the camera loop waits on
+    if(camThread.joinable()) {
+        camThread.join();
+    }
+    mDevice->ops->flush(mDevice);  // A request the loop sent after the first flush
+    mDevice->common.close(&mDevice->common);
+    mDevice = nullptr;
+    logger->info("Camera[{}] closed in {} ms",
+                 cameraId,
+                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
+void CameraSensor::closeAllDevices() {
+    allDevicesClosed = true;
+    std::lock_guard lock(openSensorsMtx());
+    for(auto* sensor : openSensors()) {
+        sensor->closeDevice();
+    }
 }
 
 enum sensor_register_control_command {
@@ -1095,11 +1159,15 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
 
 void CameraSensor::applyCameraControl(dai::CameraControl control) {
     logger->trace("applyCameraControl() called");
+    if(closingDevice || allDevicesClosed) {
+        return;  // Nothing may reach the HAL for a closed camera, or one that the session end kept closed
+    }
     std::lock_guard lock(curSettingsNextLock);
     if(!curSettingsNextChanged) {
         curSettingsNextChanged = true;
         curSettingsNext = curSettings;
     }
+    bool autoFocusKnobsChanged = false;
     if(control.getCommand(dai::CameraControl::Command::AF_TRIGGER) && !control.getCommand(dai::CameraControl::Command::AF_MODE)) {  // HAL3 ignores it in AF OFF
         const auto afMode = curSettingsNext.find(ANDROID_CONTROL_AF_MODE);
         if(afMode.count == 1 && afMode.data.u8[0] != ANDROID_CONTROL_AF_MODE_AUTO && afMode.data.u8[0] != ANDROID_CONTROL_AF_MODE_MACRO) {
@@ -1325,6 +1393,35 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         DAI_CHECK_IN(res == 0);
                     } break;
 
+                    case dai::CameraControl::Command::AF_METHOD: {
+                        autoFocusKnobs.autoFocusMethod = control.autoFocusMethod;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_RESPONSIVE_REFOCUS: {
+                        autoFocusKnobs.autoFocusResponsiveRefocus = control.autoFocusResponsiveRefocus;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_CONTRAST_REFOCUS: {
+                        autoFocusKnobs.autoFocusContrastRefocus = control.autoFocusContrastRefocus;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_IMU: {
+                        autoFocusKnobs.autoFocusImu = control.autoFocusImu;
+                        autoFocusKnobsChanged = true;
+                    } break;
+
+                    case dai::CameraControl::Command::AF_PDAF_OFFSET_LEARNING: {
+                        if(firstControlApply) {  // The AF sets up PD offset learning when it starts: switched on later it never learns
+                            autoFocusKnobs.autoFocusPdafOffsetLearning = control.autoFocusPdafOffsetLearning;
+                            autoFocusKnobsChanged = true;
+                        } else {
+                            logger->warn("Runtime PDAF offset learning switching is not supported, please use Camera::initialControl");
+                        }
+                    } break;
+
                     case dai::CameraControl::Command::HDR: {
                         if(!firstControlApply) {  // Reconfigure with HDR on/off randomly crashes ov9282 (fsync during reconfigure)
                             logger->warn("Runtime HDR switching is not supported, please use Camera::initialControl to enable HDR");
@@ -1390,6 +1487,30 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
             } catch(...) {
                 logger->error("Exception in applyCameraControl(): Unknown type of exception");
             }
+        }
+    }
+
+    if(autoFocusKnobsChanged || firstControlApply) {  // Sent together; the first control sends them even unset, so a session starts from the defaults
+        const auto setAutoFocusConfig = LuxonisSidechannel::getInstance().ops.camera_af_config_set;
+        if(setAutoFocusConfig != nullptr) {
+            lux_sc_camera_af_config_t msg{};
+            msg.camera_id = cameraId;
+            msg.method = autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::CONTRAST ? LUX_SC_AF_METHOD_CONTRAST
+                         : autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::PDAF   ? LUX_SC_AF_METHOD_PDAF
+                                                                                                         : LUX_SC_AF_METHOD_HYBRID;
+            msg.responsive_refocus = autoFocusKnobs.autoFocusResponsiveRefocus;
+            msg.imu = autoFocusKnobs.autoFocusImu;
+            msg.pdaf_offset_learning = autoFocusKnobs.autoFocusPdafOffsetLearning;
+            msg.contrast_refocus = autoFocusKnobs.autoFocusContrastRefocus;
+            setAutoFocusConfig(msg);
+            logger->debug("Autofocus method {}, responsive refocus {}, contrast refocus {}, IMU {}, PDAF offset learning {}",
+                          msg.method,
+                          msg.responsive_refocus,
+                          msg.contrast_refocus,
+                          msg.imu,
+                          msg.pdaf_offset_learning);
+        } else if(autoFocusKnobsChanged) {
+            logger->warn("Autofocus method, refocus, IMU and PDAF offset learning controls need a newer Luxonis OS, ignoring them");
         }
     }
 
@@ -1554,6 +1675,13 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                                          static_cast<double>(std::round(lensPosition * 255.0f)));
             {
                 std::lock_guard lock(metaCacheMutex);
+                const auto count = requestBufferCounts.find(result->frame_number);
+                if(count != requestBufferCounts.end()) {
+                    item.expectedCount = count->second;
+                    requestBufferCounts.erase(requestBufferCounts.begin(), std::next(count));  // Older entries: requests whose metadata never arrived
+                } else {
+                    item.expectedCount = static_cast<int>(curStreams.size());
+                }
                 if(item.hasSettings) {  // HFR: the HAL sends a batch's settings only with its last frame; earlier frames take them
                     for(uint64_t back = 1; back < hfrBatchSize && back <= item.sequenceNumber; ++back) {
                         const auto earlier =
@@ -1571,7 +1699,9 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                         earlier->hasSettings = true;
                     }
                 }
-                metaCache.emplace_back(item);
+                if(item.expectedCount > 0) {
+                    metaCache.emplace_back(item);
+                }
             }
 #endif
         }
@@ -1601,8 +1731,14 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
         for(int idx = 0; idx < result->num_output_buffers; ++idx) {
             auto* outBuf = &result->output_buffers[idx];
             logger->trace("Fence was: acquire: {}, release: {}", outBuf->acquire_fence, outBuf->release_fence);
-            if(outBuf->status != CAMERA3_BUFFER_STATUS_OK) {
-                logger->warn("Buffer for frame {} returned with error status {}, dropping", result->frame_number, static_cast<int>(outBuf->status));
+            if(closingDevice || outBuf->status != CAMERA3_BUFFER_STATUS_OK) {  // Closing: dispatch nothing, so the flush never waits on a consumer
+                if(!closingDevice) {
+                    logger->warn("Buffer for frame {} returned with error status {}, dropping", result->frame_number, static_cast<int>(outBuf->status));
+                }
+                cameraPool->returnBuffer(outBuf);
+                continue;
+            }
+            if(cameraPool->isScratch(outBuf)) {
                 cameraPool->returnBuffer(outBuf);
                 continue;
             }
@@ -1635,7 +1771,8 @@ void CameraSensor::handleNotify(const camera3_notify_msg_t* msg) {
         logger->trace("Notify SHUTTER: frame_number: {}, timestamp: {}, readoutTimestamp: {}", shut.frame_number, shut.timestamp, shut.readoutTimestamp);
     } else if(msg->type == CAMERA3_MSG_ERROR) {
         const auto err = msg->message.error;
-        logger->warn("Notify ERROR: code={} ({}), stream={:p}, frame_number={}",
+        logger->log(closingDevice ? spdlog::level::debug : spdlog::level::warn,  // flush errors out every pending request
+                    "Notify ERROR: code={} ({}), stream={:p}, frame_number={}",
                      err.error_code,
                      err.error_code == CAMERA3_MSG_ERROR_DEVICE    ? "DEVICE"
                      : err.error_code == CAMERA3_MSG_ERROR_REQUEST ? "REQUEST"

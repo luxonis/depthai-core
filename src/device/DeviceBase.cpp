@@ -914,6 +914,15 @@ void DeviceBase::closeImpl() {
         } catch(const std::exception& ex) {
             pimpl->logger.debug("isRunning call error: {}", ex.what());
         }
+        if(!waitForGate) {  // The gate kills the device process once the connection closes; closing the cameras first saves what the AF learned
+            try {
+                auto closeStart = steady_clock::now();
+                pimpl->rpcCallCheckedVoid(milliseconds(5000), "closeCameras");
+                pimpl->logger.debug("Device cameras closed in {} ms", duration_cast<milliseconds>(steady_clock::now() - closeStart).count());
+            } catch(const std::exception& ex) {
+                pimpl->logger.debug("closeCameras call error: {}", ex.what());
+            }
+        }
     }
 
     connection->close();  // Close first: XLink calls then unblock semaphore waits, which unblocks the queues
