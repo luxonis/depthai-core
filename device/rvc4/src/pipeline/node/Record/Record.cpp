@@ -32,15 +32,12 @@ namespace gate {
 namespace {
 
 std::string resolveStream(const RecordVideoProperties& properties) {
-    if(!properties.recordVideoFileSet && !properties.recordMetadataFileSet) {
+    if(properties.recordVideoFileSet || properties.recordMetadataFileSet) {
+        validateRecordingName(properties.streamName);
+    } else {
         validateStreamName(properties.streamName);
-        return properties.streamName;
     }
-    auto stream = std::filesystem::path(properties.recordVideoFile).stem().string();
-    if(stream.empty()) stream = std::filesystem::path(properties.recordMetadataFile).stem().string();
-    if(stream.empty()) stream = "video";
-    validateRecordingName(stream);
-    return stream;
+    return properties.streamName;
 }
 
 std::optional<double> positiveFps(float fps) {

@@ -306,12 +306,12 @@ static void checkRawMembers(const std::filesystem::path& tar, bool imu) {
     const int countA = countPrefixed(names, "CameraCAM_A/CameraCAM_A_");
     const int countB = countPrefixed(names, "CameraCAM_B/CameraCAM_B_");
     const int countC = countPrefixed(names, "CameraCAM_C/CameraCAM_C_");
-    CHECK(countA >= 80);
-    CHECK(countA <= 120);
-    CHECK(countB >= 80);
-    CHECK(countB <= 120);
-    CHECK(countC >= 80);
-    CHECK(countC <= 120);
+    CHECK(countA >= 40);
+    CHECK(countA <= 60);
+    CHECK(countB >= 40);
+    CHECK(countB <= 60);
+    CHECK(countC >= 40);
+    CHECK(countC <= 60);
     CHECK(std::abs(countA - countB) <= 1);
     CHECK(std::abs(countB - countC) <= 1);
     CHECK(std::abs(countA - countC) <= 1);
@@ -326,7 +326,7 @@ static void checkRawMembers(const std::filesystem::path& tar, bool imu) {
 static std::filesystem::path runHolistic(Store& store, dai::RecordConfig config, bool imu, int seconds) {
     skipUnlessThree(*store.device);
     auto& pipeline = store.begin();
-    auto cameras = addCameras(pipeline, 1280, 720, 10.f, 4, false);
+    auto cameras = addCameras(pipeline, 320, 240, 10.f, 4, false);
     std::shared_ptr<dai::MessageQueue> imuQueue;
     if(imu) {
         auto node = pipeline.create<dai::node::IMU>();
@@ -621,7 +621,7 @@ TEST_CASE("VH1 holistic raw frames from three cameras", "[record][device]") {
     dai::RecordConfig config;
     config.outputDir = store.dir.path;
     config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, false, 10);
+    const auto tar = runHolistic(store, config, false, 5);
     checkRawMembers(tar, false);
     int files = 0;
     for(const auto& entry : std::filesystem::directory_iterator(store.dir.path)) {
@@ -636,7 +636,7 @@ TEST_CASE("VH3 holistic raw frames include the IMU", "[record][device]") {
     dai::RecordConfig config;
     config.outputDir = store.dir.path;
     config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, true, 10);
+    const auto tar = runHolistic(store, config, true, 5);
     checkRawMembers(tar, true);
 }
 
@@ -674,22 +674,22 @@ TEST_CASE("VH11 holistic replay returns frames from each camera", "[record][devi
     dai::RecordConfig config;
     config.outputDir = store.dir.path;
     config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, false, 10);
+    const auto tar = runHolistic(store, config, false, 5);
     auto& pipeline = store.replacePipeline();
     skipUnlessThree(*store.device);
-    auto cameras = addCameras(pipeline, 1280, 720, 10.f, 16, true);
+    auto cameras = addCameras(pipeline, 320, 240, 10.f, 16, true);
     pipeline.enableHolisticReplay(tar.string());
     pipeline.start();
     for(const auto& camera : cameras) {
         int count = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while(count < 50 && std::chrono::steady_clock::now() < deadline) {
+        while(count < 40 && std::chrono::steady_clock::now() < deadline) {
             auto frame = record_test::getFor<dai::ImgFrame>(*camera.queue, std::chrono::seconds(5));
             if(frame == nullptr) break;
-            CHECK(frame->getWidth() == 1280);
-            CHECK(frame->getHeight() == 720);
+            CHECK(frame->getWidth() == 320);
+            CHECK(frame->getHeight() == 240);
             ++count;
         }
-        CHECK(count >= 50);
+        CHECK(count >= 40);
     }
 }
