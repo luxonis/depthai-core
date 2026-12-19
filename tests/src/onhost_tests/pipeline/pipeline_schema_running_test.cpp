@@ -5,8 +5,6 @@
 
 #include "depthai/depthai.hpp"
 
-namespace {
-
 class Producer : public dai::NodeCRTP<dai::node::ThreadedHostNode, Producer> {
    public:
     constexpr static const char* NAME = "Producer";
@@ -28,8 +26,6 @@ class Consumer : public dai::NodeCRTP<dai::node::ThreadedHostNode, Consumer> {
         }
     }
 };
-
-}  // namespace
 
 TEST_CASE("getPipelineSchema while host nodes send messages", "[onhost]") {
     dai::Pipeline pipeline(false);
