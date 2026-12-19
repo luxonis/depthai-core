@@ -142,10 +142,13 @@ constexpr auto REPLY_TIMEOUT = std::chrono::milliseconds(100);
 constexpr int BUSY_POLL_US = 300;  // the reply usually lands within one round trip (0.1-0.5 ms)
 constexpr auto START_TIMEOUT = std::chrono::seconds(1);  // no exchange completes: back to XLink
 constexpr auto FAIL_TIMEOUT = std::chrono::seconds(5);   // no exchange for this long once running: back to XLink
+constexpr auto RETRY_PERIOD = std::chrono::seconds(1);   // on XLink: between two attempts to get back to UDP
 
 std::mutex udpLineMutex;
 bool udpLineValid = false;
 TimesyncEstimator::Line udpLine;
+struct sockaddr_in udpHost = {};  // the host that sent the hello, kept for the retries: it stops its hellos at the first request
+uint64_t udpSeq = 0;              // numbers the exchanges across runs: a late reply to an earlier run never matches
 
 int64_t clockNs(clockid_t id) {
     struct timespec ts;
@@ -618,7 +621,7 @@ void Timesync::startSyncWait(std::chrono::milliseconds period, int numSamples, b
     startSync(period, numSamples, random);
     {
         std::unique_lock<std::mutex> lock(syncMtx);
-        syncCv.wait(lock, [this]() { return firstSyncComplete; });
+        syncCv.wait(lock, [this]() { return firstSyncComplete.load(); });
     }
 }
 
@@ -640,15 +643,15 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
         if(syncRandom) std::srand(std::time(nullptr));
 
         streamId_t streamId = XLinkOpenStream(0, streamName.c_str(), 128);
+        std::thread udpRetry;
 
 #ifdef TARGET_DEVICE_RVC4
         if(impl == DEFAULT && udpToken.load() != 0) {
-            if(runUdp()) return;  // ran until the thread was stopped
-            {
-                std::lock_guard<std::mutex> lock(udpLineMutex);
-                udpLineValid = false;
-            }
+            if(runUdp(false)) return;  // ran until the thread was stopped
             printf("Timesync | UDP fast path not available, using XLink\n");
+            udpRetry = std::thread([this]() {  // UDP takes over again once the host answers
+                while(!runUdp(true) && threadRunning) std::this_thread::sleep_for(RETRY_PERIOD);
+            });
         } else if(impl == DEFAULT && usbToken.load() != 0) {
             if(runUsb()) return;  // ran until the thread was stopped
             {
@@ -713,7 +716,8 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
                 }
             };  // 100-500ms
 
-            if(NUM_SAMPLES > 0) {
+            int64_t hostNs = 0;
+            if(NUM_SAMPLES > 0 && !qtimerToHost(0, hostNs)) {  // a UDP line holds the offset instead
                 samples.resize(NUM_SAMPLES);
                 int numValid = 0;
 
@@ -834,6 +838,7 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
 
             std::this_thread::sleep_for(SLEEP_BETWEEN_SYNC);
         }
+        if(udpRetry.joinable()) udpRetry.join();
     });
 }
 
@@ -943,7 +948,7 @@ uint64_t Timesync::get_monotonic_now(void) {
 }
 
 #ifdef TARGET_DEVICE_RVC4
-bool Timesync::runUdp() {
+bool Timesync::runUdp(bool retry) {
     using namespace std::chrono;
     const uint64_t token = udpToken.load();
     const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
@@ -959,46 +964,48 @@ bool Timesync::runUdp() {
     addr.sin_port = htons(TIMESYNC_UDP_PORT);
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     if(bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
-        printf("Timesync | UDP bind to port %d failed: %s\n", TIMESYNC_UDP_PORT, strerror(errno));
+        if(!retry) printf("Timesync | UDP bind to port %d failed: %s\n", TIMESYNC_UDP_PORT, strerror(errno));
         return false;
     }
     const int prio = 7;
     if(setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &prio, sizeof(prio)) < 0) printf("Timesync | SO_PRIORITY %d failed: %s\n", prio, strerror(errno));
     const int tsFlags = SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE | SOF_TIMESTAMPING_OPT_TSONLY | SOF_TIMESTAMPING_OPT_ID;
     if(setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPING, &tsFlags, sizeof(tsFlags)) < 0) {
-        printf("Timesync | SO_TIMESTAMPING failed: %s\n", strerror(errno));
+        if(!retry) printf("Timesync | SO_TIMESTAMPING failed: %s\n", strerror(errno));
         return false;
     }
     const int busyPoll = BUSY_POLL_US;
     if(setsockopt(fd, SOL_SOCKET, SO_BUSY_POLL, &busyPoll, sizeof(busyPoll)) < 0) printf("Timesync | SO_BUSY_POLL failed: %s\n", strerror(errno));
 
-    struct sockaddr_in host = {};
     bool haveHost = false;
     const auto helloDeadline = steady_clock::now() + HELLO_WAIT;
-    while(!haveHost && threadRunning && steady_clock::now() < helloDeadline) {
+    while(!haveHost && threadRunning && (retry || steady_clock::now() < helloDeadline)) {
+        if(retry && udpHost.sin_port != 0 && syncNumSamples.load() > 0) {  // only a reply shows that the host is back
+            const UdpMsg req = {UDP_MAGIC, UDP_VERSION, UDP_REQ, token, ++udpSeq, 0, 0, 0, 0, 0};
+            sendto(fd, &req, sizeof(req), 0, reinterpret_cast<struct sockaddr*>(&udpHost), sizeof(udpHost));
+        }
         struct pollfd p = {fd, POLLIN, 0};
-        const auto left = duration_cast<milliseconds>(helloDeadline - steady_clock::now()).count();
-        if(poll(&p, 1, static_cast<int>(std::max<int64_t>(left, 1))) <= 0) continue;
+        const auto left = retry ? HELLO_WAIT : duration_cast<milliseconds>(helloDeadline - steady_clock::now());
+        if(poll(&p, 1, static_cast<int>(std::max<int64_t>(left.count(), 1))) <= 0) continue;
         UdpMsg m;
         int64_t stamp = 0;
         struct sockaddr_in from = {};
-        if(recvStamped(fd, m, &from, stamp) == static_cast<ssize_t>(sizeof(m)) && m.magic == UDP_MAGIC && m.version == UDP_VERSION && m.type == UDP_HELLO
-           && m.token == token) {
-            host = from;
-            haveHost = true;
+        if(recvStamped(fd, m, &from, stamp) == static_cast<ssize_t>(sizeof(m)) && m.magic == UDP_MAGIC && m.version == UDP_VERSION && m.token == token
+           && (m.type == UDP_HELLO || m.type == UDP_RESP)) {
+            udpHost = from;
+            haveHost = !retry || m.type == UDP_RESP;
         }
     }
     if(!haveHost) {
-        printf("Timesync | no UDP hello from the host\n");
+        if(!retry) printf("Timesync | no UDP hello from the host\n");
         return false;
     }
-    if(connect(fd, reinterpret_cast<struct sockaddr*>(&host), sizeof(host)) < 0) return false;
+    if(connect(fd, reinterpret_cast<struct sockaddr*>(&udpHost), sizeof(udpHost)) < 0) return false;
     RpcSession rpcSession([fd](const void* p, size_t n) { return ::send(fd, p, n, 0) == static_cast<ssize_t>(n); }, token);
 
     CpuHold hold;
     TimesyncEstimator est;
     uint32_t txKey = 0;  // SOF_TIMESTAMPING_OPT_ID numbers the packets that request a TX stamp from 0
-    uint64_t seq = 0;
     int exchanges = 0;
     bool anyOk = false;
     const auto start = steady_clock::now();
@@ -1037,7 +1044,7 @@ bool Timesync::runUdp() {
         if(next < steady_clock::now()) next = steady_clock::now();
 
         const int64_t wall0 = realtimeMinusMonotonic();
-        const UdpMsg req = {UDP_MAGIC, UDP_VERSION, UDP_REQ, token, ++seq, 0, 0, 0, 0, 0};
+        const UdpMsg req = {UDP_MAGIC, UDP_VERSION, UDP_REQ, token, ++udpSeq, 0, 0, 0, 0, 0};
         const bool reqSent = sendStamped(fd, req);
         int64_t t1k = 0, t2 = 0, t3 = 0, t4k = 0;
         uint32_t flags = 0;
@@ -1056,7 +1063,7 @@ bool Timesync::runUdp() {
                 rpcReceive(m);
                 continue;
             }
-            if(m.seq != seq) continue;
+            if(m.seq != udpSeq) continue;
             if(m.type == UDP_RESP) {
                 t2 = m.t2;
                 t4k = stamp;
@@ -1076,12 +1083,15 @@ bool Timesync::runUdp() {
         const auto now = steady_clock::now();
         if(!ok) {
             if(now - lastOk > (anyOk ? duration_cast<steady_clock::duration>(FAIL_TIMEOUT) : duration_cast<steady_clock::duration>(START_TIMEOUT))) {
-                printf("Timesync | no UDP timesync reply for %lld ms\n", (long long)duration_cast<milliseconds>(now - lastOk).count());
+                if(anyOk || !retry) printf("Timesync | no UDP timesync reply for %lld ms\n", (long long)duration_cast<milliseconds>(now - lastOk).count());
+                std::lock_guard<std::mutex> lock(udpLineMutex);
+                udpLineValid = false;
                 return false;
             }
             continue;
         }
         lastOk = now;
+        if(retry && !anyOk) printf("Timesync | UDP fast path available again\n");
         anyOk = true;
         const int64_t rq = realtimeMinusQtimer();
         const int64_t t1 = t1k - rq, t4 = t4k - rq;

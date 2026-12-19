@@ -24,7 +24,7 @@ class Timesync {
 
     std::mutex syncMtx;
     std::condition_variable syncCv;
-    bool firstSyncComplete{false};
+    std::atomic<bool> firstSyncComplete{false};
 
     std::atomic<std::chrono::milliseconds> syncPeriod;
     std::atomic<int> syncNumSamples;
@@ -34,7 +34,7 @@ class Timesync {
     void updateSyncOffsetNanos(uint64_t offsetNanos);
 
     std::atomic<uint64_t> udpToken{0};
-    bool runUdp();
+    bool runUdp(bool retry);
     std::atomic<uint64_t> usbToken{0};
     bool runUsb();
 
