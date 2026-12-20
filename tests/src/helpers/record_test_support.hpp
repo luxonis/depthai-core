@@ -287,13 +287,9 @@ class StdoutTap {
         const std::string text = stripAnsi(raw);
         if(text.empty()) return;
         const LogLine line{levelOf(text), text};
-        std::vector<LineSink*> copy;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            copy = sinks;
-        }
-        for(LineSink* sink : copy) {
-            std::lock_guard<std::mutex> lock(sink->linesMutex);
+        std::lock_guard<std::mutex> lock(mutex);
+        for(LineSink* sink : sinks) {
+            std::lock_guard<std::mutex> sinkLock(sink->linesMutex);
             sink->lines.push_back(line);
         }
     }
