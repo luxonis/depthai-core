@@ -123,6 +123,7 @@ class RTABMapSLAM::Impl {
     rtabmap::StereoCameraModel model;
     rtabmap::Rtabmap rtabmap;
     rtabmap::Transform odomCorr = rtabmap::Transform::getIdentity();  // a default Transform is null, not identity
+    rtabmap::Transform lastKeyframePose;  // odometry pose of the last processed frame; null before the first
     std::chrono::steady_clock::time_point lastProcessTime;
     std::chrono::steady_clock::time_point startTime;
     rtabmap::Transform imuLocalTransform;
@@ -361,6 +362,7 @@ void RTABMapSLAM::run() {
         }
         rtabmap::SensorData sensorData;
         rtabmap::Transform pose;
+        bool localized = false;
         {
             std::unique_lock<std::mutex> lock(impl.mtx);
             // Wait until odometry reaches an image's timestamp, so the pose can be interpolated at it.
@@ -372,17 +374,25 @@ void RTABMapSLAM::run() {
             sensorData = std::move(pending.front());
             pending.pop_front();
             pose = impl.odomAt(sensorData.stamp());
+            localized = impl.mapStatus == Odometry::MapStatus::LOCALIZED;
         }
         if(pose.isNull()) {
             logger->debug("No odometry before image at {:.3f}s, dropping image", sensorData.stamp());
             continue;
         }
         impl.lastProcessTime = std::chrono::steady_clock::now();
+        // With RGBD/LinearUpdate 0 every processed frame is a new node: skip frames that have not moved (< 1 cm, < 1 deg),
+        // so a still camera does not grow the map. Not while searching for the reference map or in localization mode.
+        if(localized && !localizationMode && !impl.lastKeyframePose.isNull()) {
+            const rtabmap::Transform moved = impl.lastKeyframePose.inverse() * pose;
+            if(moved.getNorm() < 0.01f && Eigen::AngleAxisf(moved.getQuaternionf()).angle() < 0.0175f) continue;
+        }
         rtabmap::Statistics stats;
         std::map<int, rtabmap::Transform> optimizedPoses;
         {
             std::lock_guard<std::mutex> rtabmapLock(impl.rtabmapMtx);  // not held while publishing: a consumer may call saveDatabase()
             if(!impl.rtabmap.process(sensorData, pose, odomLinearVariance, odomAngularVariance)) continue;
+            impl.lastKeyframePose = pose;
             stats = impl.rtabmap.getStatistics();
             optimizedPoses = impl.rtabmap.getLocalOptimizedPoses();
         }
