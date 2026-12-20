@@ -43,8 +43,8 @@ import dai2dai
 from nodes import FrameStats            # custom nodes live in a module of the app folder
 
 with dai2dai.Pipeline(False) as p:
-    a = p.addDevice("10.12.163.215")              # launched
-    b = p.addDevice("10.12.163.220", wait=True)   # self-started
+    a = p.addDevice("<ip A>")                     # launched
+    b = p.addDevice("<ip B>", wait=True)          # self-started
     cam = p.create(dai.node.Camera, a).build(dai.CameraBoardSocket.CAM_A)
     frames = cam.requestOutput((640, 400), dai.ImgFrame.Type.NV12, fps=15)
     stats = p.create(FrameStats, b).build(frames)  # runs on b, fed straight from a
