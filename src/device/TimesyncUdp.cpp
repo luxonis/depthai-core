@@ -131,6 +131,7 @@ constexpr auto SYNC_READY_TIMEOUT = std::chrono::seconds(10);
 constexpr auto SYNC_START_MARGIN = std::chrono::milliseconds(150);  // READY of the last device -> start
 constexpr auto SYNC_START_DEADLINE = std::chrono::milliseconds(100);
 constexpr auto PTP_CALL_DEADLINE = std::chrono::milliseconds(300);
+constexpr uint8_t PTP_DOMAIN = 74;  // depthai's own PTP; the OS's PTP and most other masters use the default 0
 constexpr auto PTP_LOCK_TIMEOUT = std::chrono::seconds(10);  // READY -> start at most
 constexpr auto PTP_LOCK_POLL = std::chrono::milliseconds(50);
 
@@ -731,7 +732,7 @@ PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices) {
     for(size_t i = 0; i < devices.size(); i++) {
         dai_ptp::Start start{};
         start.role = i == master ? dai_ptp::MASTER : dai_ptp::SLAVE;
-        start.domain = DOMAIN;
+        start.domain = PTP_DOMAIN;
         memcpy(start.masterMac, info[master].mac, sizeof(start.masterMac));
         memcpy(starts[i].data(), &start, sizeof(start));
     }
@@ -743,7 +744,7 @@ PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices) {
         }
         if(i != master) setup.slaves.push_back(devices[i]);
     }
-    logger::info("PTP frame sync: depthai PTP, master {}, {} slaves, domain {}", macString(info[master].mac), setup.slaves.size(), DOMAIN);
+    logger::info("PTP frame sync: depthai PTP, master {}, {} slaves, domain {}", macString(info[master].mac), setup.slaves.size(), PTP_DOMAIN);
     setup.ok = true;
     return setup;
 }

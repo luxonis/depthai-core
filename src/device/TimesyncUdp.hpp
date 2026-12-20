@@ -73,7 +73,6 @@ class TimesyncUdpResponder {
 
 class PtpGroup {
    public:
-    static constexpr uint8_t DOMAIN = 74;
     struct Setup {
         bool ok = false;                  // PTP runs on every device
         std::vector<const void*> slaves;  // depthai's PTP slaves: the synchronized start waits until they are locked
