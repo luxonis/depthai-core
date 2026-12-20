@@ -324,6 +324,7 @@ bool deserializationSupported(DatatypeEnum datatype) {
         case DatatypeEnum::SystemInformationRVC4:
         case DatatypeEnum::SpatialLocationCalculatorConfig:
         case DatatypeEnum::DetectionParserConfig:
+        case DatatypeEnum::SyncConfig:
         case DatatypeEnum::SegmentationParserConfig:
         case DatatypeEnum::SpatialLocationCalculatorData:
         case DatatypeEnum::EdgeDetectorConfig:
@@ -382,6 +383,8 @@ bool deserializationSupported(DatatypeEnum datatype) {
         case DatatypeEnum::MapOutputParserConfig:
         case DatatypeEnum::XFeatMonoParserConfig:
         case DatatypeEnum::XFeatStereoParserConfig:
+        case DatatypeEnum::RecordControl:
+        case DatatypeEnum::RecordStatus:
         case DatatypeEnum::COUNT:
             return false;
     }

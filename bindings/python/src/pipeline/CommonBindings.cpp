@@ -8,9 +8,8 @@
 #include <array>
 #include <vector>
 
-#include "hedley/hedley.h"
-
 #include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/common/CameraExposureOffset.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
 #include "depthai/common/CameraSensorType.hpp"
@@ -47,11 +46,8 @@
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
-
-#include "depthai/common/CameraExposureOffset.hpp"
-#include "depthai/common/CameraFeatures.hpp"
-#include "depthai/common/StereoPair.hpp"
 #include "depthai/utility/ProfilingData.hpp"
+#include "hedley/hedley.h"
 
 void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;

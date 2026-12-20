@@ -1,20 +1,18 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/common/Point2f.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, py::smart_holder> imageManipConfig(
-        m, "ImageManipConfig", DOC(dai, ImageManipConfig));
+    py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, py::smart_holder> imageManipConfig(m, "ImageManipConfig", DOC(dai, ImageManipConfig));
     py::enum_<ImageManipConfig::ResizeMode> resizeMode(imageManipConfig, "ResizeMode");
 
     Callstack* callstack = (Callstack*)pCallstack;

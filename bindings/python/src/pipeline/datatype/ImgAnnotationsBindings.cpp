@@ -1,15 +1,14 @@
 
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+#include <pybind11/stl_bind.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/ImgAnnotations.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/stl_bind.h>
+#include "pipeline/CommonBindings.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::vector<dai::Color>);
 PYBIND11_MAKE_OPAQUE(std::vector<dai::CircleAnnotation>);
@@ -20,8 +19,7 @@ PYBIND11_MAKE_OPAQUE(std::vector<dai::ImgAnnotation>);
 void bind_imageannotations(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<ImgAnnotations, Py<ImgAnnotations>, Buffer, ProtoSerializable, py::smart_holder> imageAnnotations(
-        m, "ImgAnnotations", DOC(dai, ImgAnnotations));
+    py::class_<ImgAnnotations, Py<ImgAnnotations>, Buffer, ProtoSerializable, py::smart_holder> imageAnnotations(m, "ImgAnnotations", DOC(dai, ImgAnnotations));
     py::class_<CircleAnnotation> circleAnnotation(m, "CircleAnnotation", DOC(dai, CircleAnnotation));
     py::enum_<PointsAnnotationType> pointsAnnotationType(m, "PointsAnnotationType", DOC(dai, PointsAnnotationType));
     py::class_<PointsAnnotation> pointsAnnotation(m, "PointsAnnotation", DOC(dai, PointsAnnotation));

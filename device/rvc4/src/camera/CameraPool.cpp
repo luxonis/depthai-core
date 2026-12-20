@@ -59,20 +59,22 @@ struct gbm_bo* allocBuffer(int32_t width, int32_t height, int format) {
         {HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, GBM_FORMAT_IMPLEMENTATION_DEFINED},
         {HAL_PIXEL_FORMAT_RAW10, GBM_FORMAT_RAW10},
         {HAL_PIXEL_FORMAT_RAW16, GBM_FORMAT_RAW16},
+        {HAL_PIXEL_FORMAT_RAW_OPAQUE, GBM_FORMAT_RAW8},  // 8-bit MIPI RAW (Seek Eagle wire bytes)
         {HAL_PIXEL_FORMAT_BLOB, GBM_FORMAT_BLOB},
     };
     const auto realFormat = formatMap.find(format);
     DAI_CHECK_IN(realFormat != formatMap.end());
-    uint32_t gbmUsage = (format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10)  // Avoids RAW metadata plane DRM_IOCTL_PRIME_FD_TO_HANDLE errors
+    uint32_t gbmUsage = CameraPool::isRawHalFormat(format)  // Avoids RAW metadata plane DRM_IOCTL_PRIME_FD_TO_HANDLE errors; the CPU reads RAW frames
                             ? (GBM_BO_USAGE_CAMERA_WRITE_QTI | GBM_BO_USAGE_CPU_READ_QTI | GBM_BO_USAGE_CPU_WRITE_QTI)
                             : (0 | GBM_BO_USAGE_VIDEO_ENCODER_QTI);
-    struct gbm_bo* bo = gbm_bo_create(gbm_device, (uint32_t)width, (uint32_t)height, realFormat->second, gbmUsage);
+    const int32_t allocWidth = format == HAL_PIXEL_FORMAT_RAW_OPAQUE ? CameraPool::camxRawOpaqueStride(width) : width;
+    struct gbm_bo* bo = gbm_bo_create(gbm_device, (uint32_t)allocWidth, (uint32_t)height, realFormat->second, gbmUsage);
     if(!bo) {
         DAI_ERROR("Couldn't allocate memory on " MEMORY_PATH " for new image buffer.");
         return nullptr;
     }
 
-    if(format != HAL_PIXEL_FORMAT_RAW16 && format != HAL_PIXEL_FORMAT_RAW10) {  // RAW has no metadata plane: gbm_perform fails (DRM_IOCTL_PRIME_FD_TO_HANDLE)
+    if(!CameraPool::isRawHalFormat(format)) {  // RAW has no metadata plane: gbm_perform fails (DRM_IOCTL_PRIME_FD_TO_HANDLE)
         char prop[PROPERTY_VALUE_MAX];
         property_get("persist.qmmf.mem.color.space", prop, "ITU_R_601");
         std::string colorspace(prop);

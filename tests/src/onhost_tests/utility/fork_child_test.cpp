@@ -12,19 +12,18 @@
 #include <string>
 #include <thread>
 
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/Logging.hpp"
 #include "utility/Resources.hpp"
 
-// The library starts threads that a fork() child does not get: Resources unpacks the firmware on them, and the
-// ThreadedNode logger writes from one.
+// The library starts threads that a fork() child does not get: the ThreadedNode logger writes from one.
 
 using dai::test::exitedCleanly;
 using dai::test::runInForkedChild;
 
-TEST_CASE("a fork child gets the firmware while the parent is still unpacking it") {
-    // The unpack takes hundreds of milliseconds, so this forks while it runs.
-    dai::Resources::getInstance();
+TEST_CASE("a fork child gets the firmware") {
     const int status = runInForkedChild([] {
         (void)dai::Resources::getInstance().getDeviceFirmware(false);
         (void)dai::Resources::getInstance().getBootloaderFirmware();
@@ -109,4 +108,27 @@ TEST_CASE("fork() does not wait for a parent's stdout write and the child still 
     *holding = false;
     REQUIRE(exitedCleanly(status));
     REQUIRE(forkTime < std::chrono::seconds(2));  // the formatter holds the lock for 5 s
+}
+
+TEST_CASE("a fork child can log and remove a log callback that a parent thread was calling") {
+    std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+    const int id = dai::addLogCallback([&](dai::LogMessage msg) {
+        if(msg.payload != "fork_child_test blocked") return;
+        entered = true;
+        while(!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    std::thread logger([] { dai::Logging::getInstance().logger.error("fork_child_test blocked"); });
+    while(!entered) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    const int status = runInForkedChild(
+        [id] {
+            dai::Logging::getInstance().logger.error("fork_child_test in the child");
+            if(!dai::removeLogCallback(id)) throw std::runtime_error("the child lost the callback");
+        },
+        dai::test::ChildExit::Immediate);
+    release = true;
+    logger.join();
+    REQUIRE(dai::removeLogCallback(id));
+    REQUIRE(exitedCleanly(status));
 }
