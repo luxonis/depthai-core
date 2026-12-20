@@ -131,7 +131,7 @@ constexpr auto SYNC_READY_TIMEOUT = std::chrono::seconds(10);
 constexpr auto SYNC_START_MARGIN = std::chrono::milliseconds(150);  // READY of the last device -> start
 constexpr auto SYNC_START_DEADLINE = std::chrono::milliseconds(100);
 constexpr auto PTP_CALL_DEADLINE = std::chrono::milliseconds(300);
-constexpr uint8_t PTP_DOMAIN = 74;  // depthai's own PTP; the OS's PTP and most other masters use the default 0
+constexpr uint8_t PTP_DOMAIN = 74;                           // depthai's own PTP; the OS's PTP and most other masters use the default 0
 constexpr auto PTP_LOCK_TIMEOUT = std::chrono::seconds(10);  // READY -> start at most
 constexpr auto PTP_LOCK_POLL = std::chrono::milliseconds(50);
 
