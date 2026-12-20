@@ -18,6 +18,11 @@ namespace dai {
 class TimesyncUdpResponder {
    public:
     static constexpr int DEVICE_PORT = 11493;
+#ifdef _WIN32
+    using Socket = std::uintptr_t;  // SOCKET
+#else
+    using Socket = int;
+#endif
     using RpcPayload = std::array<uint8_t, 32>;
     static constexpr uint16_t RPC_UNKNOWN_METHOD = 0xffff;
     using RpcHandler = std::function<uint16_t(uint16_t method, const RpcPayload& in, RpcPayload& out)>;
@@ -54,8 +59,8 @@ class TimesyncUdpResponder {
     void receiveRpc(const void* packet);
     std::chrono::steady_clock::time_point resendCalls();
 
-    int fd = -1;
-    void* usb = nullptr;  // libusb_device_handle of the side channel (instead of the socket), borrowed from XLink
+    Socket fd = static_cast<Socket>(-1);  // none: -1, INVALID_SOCKET on Windows
+    void* usb = nullptr;                  // libusb_device_handle of the side channel (instead of the socket), borrowed from XLink
     uint8_t usbIn = 0, usbOut = 0;
     uint64_t token;
     const void* owner;

@@ -26,9 +26,15 @@
         #include <linux/errqueue.h>
         #include <linux/net_tstamp.h>
     #endif
-    #define DAI_TIMESYNC_UDP_POSIX 1
+    #define DAI_TIMESYNC_UDP 1
+#elif defined(_WIN32)
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+
+    #include <cerrno>
+    #define DAI_TIMESYNC_UDP 1
 #endif
-#if defined(DAI_TIMESYNC_UDP_POSIX) && defined(DEPTHAI_ENABLE_LIBUSB)
+#if defined(DAI_TIMESYNC_UDP) && defined(DEPTHAI_ENABLE_LIBUSB)
     #include <libusb-1.0/libusb.h>
 
     #include "XLink/XLink.h"
@@ -36,7 +42,7 @@
 
 namespace dai {
 
-#ifdef DAI_TIMESYNC_UDP_POSIX
+#ifdef DAI_TIMESYNC_UDP
 namespace {
 
 constexpr uint32_t UDP_MAGIC = 0x55535444;  // "DTSU"
@@ -219,6 +225,34 @@ int64_t steadyNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+constexpr auto UDP_NO_SOCKET = static_cast<TimesyncUdpResponder::Socket>(-1);  // -1, INVALID_SOCKET on Windows
+
+    #ifdef _WIN32
+bool winsockReady() {  // once per process, never cleaned up
+    static const bool ready = [] {
+        WSADATA data;
+        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    return ready;
+}
+    #endif
+
+void closeSocket(TimesyncUdpResponder::Socket fd) {
+    #ifdef _WIN32
+    closesocket(fd);
+    #else
+    close(fd);
+    #endif
+}
+
+bool sendDatagram(TimesyncUdpResponder::Socket fd, const void* data, size_t size) {
+    #ifdef _WIN32
+    return send(fd, static_cast<const char*>(data), static_cast<int>(size), 0) == static_cast<int>(size);
+    #else
+    return send(fd, data, size, 0) == static_cast<ssize_t>(size);
+    #endif
+}
+
     #ifdef __linux__
 int64_t clockNs(clockid_t id) {
     struct timespec ts;
@@ -294,7 +328,7 @@ int64_t txStamp(int fd, uint32_t minKey, int timeoutMs, uint32_t& key) {
 }
     #endif
 
-bool sendMsg(int fd, const UdpMsg& m, bool stamped) {
+bool sendMsg(TimesyncUdpResponder::Socket fd, const UdpMsg& m, bool stamped) {
     #ifdef __linux__
     if(stamped) {
         char ctrl[CMSG_SPACE(sizeof(uint32_t))] = {};
@@ -315,7 +349,7 @@ bool sendMsg(int fd, const UdpMsg& m, bool stamped) {
     #else
     (void)stamped;
     #endif
-    return send(fd, &m, sizeof(m), 0) == static_cast<ssize_t>(sizeof(m));
+    return sendDatagram(fd, &m, sizeof(m));
 }
 
 bool resolve(const std::string& name, struct sockaddr_in& out) {
@@ -346,21 +380,27 @@ bool TimesyncUdpResponder::supported() {
 }
 
 TimesyncUdpResponder::TimesyncUdpResponder(const std::string& deviceIp, uint64_t token, const void* owner) : token(token), owner(owner) {
+    #ifdef _WIN32
+    if(!winsockReady()) return;
+    #endif
     struct sockaddr_in dev;
     if(!resolve(deviceIp, dev)) {
         logger::debug("UDP timesync: cannot resolve '{}'", deviceIp);
         return;
     }
     fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if(fd < 0) return;
-    if(connect(fd, reinterpret_cast<struct sockaddr*>(&dev), sizeof(dev)) < 0) {
-        close(fd);
-        fd = -1;
+    if(fd == UDP_NO_SOCKET) return;
+    if(connect(fd, reinterpret_cast<struct sockaddr*>(&dev), static_cast<socklen_t>(sizeof(dev))) < 0) {
+        closeSocket(fd);
+        fd = UDP_NO_SOCKET;
         return;
     }
     #ifdef __linux__
     const int tsFlags = SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE | SOF_TIMESTAMPING_OPT_TSONLY | SOF_TIMESTAMPING_OPT_ID;
     kernelStamps = setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPING, &tsFlags, sizeof(tsFlags)) == 0;
+    #elif defined(_WIN32)
+    u_long nonBlocking = 1;  // as MSG_DONTWAIT on the other platforms
+    ioctlsocket(fd, FIONBIO, &nonBlocking);
     #endif
     thread = std::thread([this]() { run(); });
     if(owner != nullptr) {
@@ -420,7 +460,7 @@ TimesyncUdpResponder::~TimesyncUdpResponder() {
     }
     stopRequested = true;
     if(thread.joinable()) thread.join();
-    if(fd >= 0) close(fd);
+    if(fd != UDP_NO_SOCKET) closeSocket(fd);
     #ifdef DEPTHAI_ENABLE_LIBUSB
     if(usb != nullptr) XLinkReleaseUsbDeviceHandle(usb);
     #endif
@@ -448,7 +488,7 @@ bool TimesyncUdpResponder::sendPacket(const void* packet, size_t size) {
                && n == static_cast<int>(size);
     }
     #endif
-    return send(fd, packet, size, 0) == static_cast<ssize_t>(size);
+    return sendDatagram(fd, packet, size);
 }
 
 void TimesyncUdpResponder::sendCall(const Call& c) {
@@ -461,7 +501,7 @@ void TimesyncUdpResponder::call(uint16_t method, const RpcPayload& payload, std:
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(rpcMtx);
     Call c{nextCallId++, method, payload, now + RPC_RESEND_FIRST, now + deadline, RPC_RESEND_FIRST * 2, std::move(done)};
-    if(fd >= 0 || usb != nullptr) sendCall(c);
+    if(fd != UDP_NO_SOCKET || usb != nullptr) sendCall(c);
     calls.push_back(std::move(c));
 }
 
@@ -535,7 +575,7 @@ void TimesyncUdpResponder::receiveRpc(const void* packet) {
 }
 
 bool TimesyncUdpResponder::ok() const {
-    return (fd >= 0 || usb != nullptr) && thread.joinable();
+    return (fd != UDP_NO_SOCKET || usb != nullptr) && thread.joinable();
 }
 
 uint64_t TimesyncUdpResponder::answered() const {
@@ -562,8 +602,13 @@ void TimesyncUdpResponder::run() {
         if(callDue != steady_clock::time_point::max()) {
             timeoutMs = std::min(timeoutMs, static_cast<int>(std::max<int64_t>(0, duration_cast<milliseconds>(callDue - now).count() + 1)));
         }
+    #ifdef _WIN32
+        WSAPOLLFD p = {fd, POLLIN, 0};
+        if(WSAPoll(&p, 1, timeoutMs) <= 0) continue;
+    #else
         struct pollfd p = {fd, POLLIN, 0};
         if(poll(&p, 1, timeoutMs) <= 0) continue;
+    #endif
     #ifdef __linux__
         if(!(p.revents & POLLIN)) {
             int err = 0;
@@ -575,6 +620,9 @@ void TimesyncUdpResponder::run() {
         }
     #endif
         UdpMsg m;
+    #ifdef _WIN32
+        const int r = recv(fd, reinterpret_cast<char*>(&m), static_cast<int>(sizeof(m)), 0);
+    #else
         char ctrl[512];
         struct iovec iov = {&m, sizeof(m)};
         struct msghdr mh = {};
@@ -583,8 +631,9 @@ void TimesyncUdpResponder::run() {
         mh.msg_control = ctrl;
         mh.msg_controllen = sizeof(ctrl);
         const ssize_t r = recvmsg(fd, &mh, MSG_DONTWAIT);
+    #endif
         const int64_t t2app = steadyNs();
-        if(r != static_cast<ssize_t>(sizeof(m)) || m.magic != UDP_MAGIC || m.version != UDP_VERSION || m.token != token) continue;
+        if(r != static_cast<decltype(r)>(sizeof(m)) || m.magic != UDP_MAGIC || m.version != UDP_VERSION || m.token != token) continue;
         if(m.type == UDP_RPC_CALL || m.type == UDP_RPC_REPLY) {
             receiveRpc(&m);
             continue;
