@@ -57,6 +57,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     Input features{*this, {featuresInputName, DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{DatatypeEnum::TrackedFeatures, true}}}}};
     /**
      * Odometry input: Odometry or TransformData (odom -> body), stamped in the same clock as rect and depth.
+     * odom must have z up along gravity, as BasaltVIO's does; otherwise set Mem/UseOdomGravity to false (setParams).
      */
     Input odom{*this, {"odom", DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{dai::DatatypeEnum::TransformData, true}}}}};
 
@@ -101,7 +102,10 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     Output passthroughOdom{*this, {"passthroughOdom", DEFAULT_GROUP, {{{dai::DatatypeEnum::TransformData, true}}}}};
 
     /**
-     * Set RTABMap parameters.
+     * Set RTABMap parameters. Each key given replaces that key's value; other keys keep theirs. Node defaults, set for
+     * VIO odometry with every processed frame a keyframe: RGBD/LinearUpdate 0, RGBD/AngularUpdate 0,
+     * Mem/RehearsalSimilarity 1.0, Vis/MinInliers 15, RGBD/OptimizeMaxError 2.0, Mem/UseOdomGravity true,
+     * Optimizer/GravitySigma 0.1. Other keys keep RTAB-Map's defaults; pass RTAB-Map's value to restore one.
      * For the list of all parameters visit
      *
      * https://github.com/introlab/rtabmap/blob/master/corelib/include/rtabmap/core/Parameters.h
@@ -167,7 +171,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
      */
     void setPublishGrid(bool publish);
     /**
-     * Set the frequency at which the node processes data. 1Hz by default.
+     * Set the frequency at which the node processes data. 2Hz by default.
      */
     void setFreq(float f) {
         freq = f;
@@ -180,7 +184,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     }
     /**
      * Odometry variance used for the odometry links of the pose graph (linear m^2, angular rad^2).
-     * Default 1e-4 suits VIO input; RTAB-Map's own default (1) lets every loop closure override odometry.
+     * Defaults: linear 1e-4, angular 1e-6, for VIO input; RTAB-Map's own default (1) lets every loop closure override odometry.
      */
     void setOdometryVariance(float linear, float angular) {
         odomLinearVariance = linear;
@@ -219,9 +223,9 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     bool saveDatabaseOnClose = false;
     bool saveDatabasePeriodically = false;
     bool localizationMode = false;
-    float freq = 1.0f;
+    float freq = 2.0f;
     float odomLinearVariance = 1e-4f;
-    float odomAngularVariance = 1e-4f;
+    float odomAngularVariance = 1e-6f;
 };
 
 using SLAM = RTABMapSLAM;

@@ -190,7 +190,14 @@ void RTABMapSLAM::buildInternal() {
     odom.addCallback(std::bind(&RTABMapSLAM::odomPoseCB, this, std::placeholders::_1));
     pimplRtabmap->localMaps = std::make_shared<rtabmap::LocalGridCache>();
 }
-RTABMapSLAM::RTABMapSLAM() = default;
+RTABMapSLAM::RTABMapSLAM()
+    : rtabParams{{rtabmap::Parameters::kRGBDLinearUpdate(), "0"},
+                 {rtabmap::Parameters::kRGBDAngularUpdate(), "0"},
+                 {rtabmap::Parameters::kMemRehearsalSimilarity(), "1.0"},
+                 {rtabmap::Parameters::kVisMinInliers(), "15"},
+                 {rtabmap::Parameters::kRGBDOptimizeMaxError(), "2.0"},
+                 {rtabmap::Parameters::kMemUseOdomGravity(), "true"},
+                 {rtabmap::Parameters::kOptimizerGravitySigma(), "0.1"}} {}
 RTABMapSLAM::~RTABMapSLAM() {
     auto& logger = pimpl->logger;
 
@@ -205,7 +212,7 @@ RTABMapSLAM::~RTABMapSLAM() {
     }
 }
 void RTABMapSLAM::setParams(const std::map<std::string, std::string>& params) {
-    rtabParams = params;
+    for(const auto& [key, value] : params) rtabParams[key] = value;
 }
 
 void RTABMapSLAM::triggerNewMap() {
