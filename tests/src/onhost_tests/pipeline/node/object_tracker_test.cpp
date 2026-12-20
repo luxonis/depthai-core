@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -20,6 +23,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "img_detections_filter_test_fixtures.hpp"
 #include "utility/ObjectTrackerImpl.hpp"
 
 namespace {
@@ -238,4 +242,171 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
         }
     }
     pipeline.stop();
+}
+
+namespace {
+
+std::shared_ptr<dai::ImgDetections> detectionsAt(int frameIndex, const std::optional<dai::ImgTransformation>& transformation, const dai::Rect& box) {
+    auto detections = std::make_shared<dai::ImgDetections>();
+    if(transformation) detections->setTransformation(*transformation);
+    detections->setSequenceNum(frameIndex);
+    detections->setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(33 * frameIndex));
+    detections->setTimestampDevice(std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(33 * frameIndex + 1));
+    detections->detections.emplace_back(dai::RotatedRect(box), "object", 0.9f, 1);
+    return detections;
+}
+
+}  // namespace
+
+TEST_CASE("ObjectTracker tracks in the frame of the detections without a tracker frame", "[object-tracker]") {
+    const bool transformationOnDetectionFrame = GENERATE(false, true);
+    CAPTURE(transformationOnDetectionFrame);
+
+    dai::Pipeline pipeline(false);
+    auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setTrackletBirthThreshold(1);
+    auto detectionsInput = tracker->inputDetections.createInputQueue();
+    std::shared_ptr<dai::InputQueue> detectionFrameInput;
+    if(transformationOnDetectionFrame) detectionFrameInput = tracker->inputDetectionFrame.createInputQueue();
+    auto output = tracker->out.createOutputQueue();
+    auto passthroughDetections = tracker->passthroughDetections.createOutputQueue();
+    auto passthroughTrackerFrame = tracker->passthroughTrackerFrame.createOutputQueue();
+    REQUIRE(tracker->runOnHost());
+    pipeline.start();
+
+    const dai::ImgTransformation transformation(640, 400);
+    int32_t id = -1;
+    for(int frameIndex = 0; frameIndex < 5; ++frameIndex) {
+        CAPTURE(frameIndex);
+        const float x = 100.0f + 8.0f * static_cast<float>(frameIndex);
+        const auto box = dai::Rect(x / 640.0f, 50.0f / 400.0f, 64.0f / 640.0f, 48.0f / 400.0f, true);
+        auto detections = detectionsAt(frameIndex, transformationOnDetectionFrame ? std::nullopt : std::optional(transformation), box);
+        if(transformationOnDetectionFrame) {
+            auto detectionFrame = std::make_shared<dai::ImgFrame>();
+            detectionFrame->setWidth(640);
+            detectionFrame->setHeight(400);
+            detectionFrame->setType(dai::ImgFrame::Type::BGR888p);
+            detectionFrame->setData(std::vector<uint8_t>(640 * 400 * 3));
+            detectionFrame->setBufferMetadataFrom(detections);
+            detectionFrame->transformation = transformation;
+            detectionFrameInput->send(detectionFrame);
+        }
+        detectionsInput->send(detections);
+
+        bool timedOut = false;
+        auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->getSequenceNum() == frameIndex);
+        REQUIRE(result->getTimestamp() == detections->getTimestamp());
+        REQUIRE(result->getTimestampDevice() == detections->getTimestampDevice());
+        REQUIRE(result->getTransformation().has_value());
+        REQUIRE(result->getTransformation()->isEqualTransformation(transformation));
+        REQUIRE(result->tracklets.size() == 1);
+        const auto& tracklet = result->tracklets.front();
+        if(frameIndex == 0) id = tracklet.id;
+        REQUIRE(tracklet.id == id);
+        REQUIRE(tracklet.roi.isNormalized());
+        REQUIRE(tracklet.roi.x == Catch::Approx(x / 640.0f));
+        REQUIRE(tracklet.roi.y == Catch::Approx(50.0f / 400.0f));
+        REQUIRE(tracklet.roi.width == Catch::Approx(64.0f / 640.0f));
+        REQUIRE(tracklet.roi.height == Catch::Approx(48.0f / 400.0f));
+        REQUIRE(dai::utility::serialize(tracklet.srcImgDetection) == dai::utility::serialize(detections->detections.front()));
+
+        auto passthrough = passthroughDetections->get<dai::ImgDetections>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(passthrough != nullptr);
+        REQUIRE(passthrough->getSequenceNum() == frameIndex);
+    }
+    REQUIRE(passthroughTrackerFrame->tryGet() == nullptr);
+    pipeline.stop();
+}
+
+TEST_CASE("ObjectTracker without a tracker frame refuses device execution", "[object-tracker]") {
+    dai::Pipeline pipeline(false);
+    auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setRunOnHost(false);
+    tracker->inputDetections.createInputQueue();
+    tracker->out.createOutputQueue();
+    REQUIRE(tracker->runOnHost());
+    REQUIRE_THROWS_AS(pipeline.start(), std::invalid_argument);
+}
+
+TEST_CASE("ObjectTracker keeps one ID for an object crossing from one camera into another", "[object-tracker]") {
+    // Two cameras with 90 degree fields of view, the second one turned 50 degrees to the right, merged into a cylindrical panorama.
+    const auto cameraA = filtertest::transformation(512, 512, filtertest::IDENTITY, dai::CameraModel::Perspective, {}, 256);
+    const auto cameraB = filtertest::transformation(512, 512, filtertest::rotation(50, true), dai::CameraModel::Perspective, {}, 256);
+    const auto panorama = filtertest::transformation(1024, 512, filtertest::IDENTITY, dai::CameraModel::Cylindrical, {}, 256);
+    const std::array<std::pair<std::string, dai::ImgTransformation>, 2> cameras = {{{"camA", cameraA}, {"camB", cameraB}}};
+
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    sync->setRunOnHost(true);
+    sync->setSyncThreshold(std::chrono::milliseconds(1));
+    auto demux = pipeline.create<dai::node::MessageDemux>();
+    demux->setRunOnHost(true);
+    sync->out.link(demux->input);
+    auto filter = pipeline.create<dai::node::ImgDetectionsFilter>();
+    filter->initialConfig->reference = panorama;
+    filter->initialConfig->overlapMode = dai::ImgDetectionsFilterConfig::OverlapMode::NMS;
+    std::map<std::string, std::shared_ptr<dai::InputQueue>> inputs;
+    for(const auto& [key, camera] : cameras) {
+        demux->outputs[key].setPossibleDatatypes({{dai::DatatypeEnum::ImgDetections, false}});
+        demux->outputs[key].link(filter->inputs[key]);
+        inputs[key] = sync->inputs[key].createInputQueue();
+    }
+    auto tracker = pipeline.create<dai::node::ObjectTracker>();
+    tracker->setTrackletBirthThreshold(1);
+    filter->out.link(tracker->inputDetections);
+    auto output = tracker->out.createOutputQueue();
+    REQUIRE(tracker->runOnHost());
+    pipeline.start();
+
+    // The object turns from 35 degrees left of camera A to 85 degrees right of it, 8 panorama pixels per round.
+    const float startX = 512.0f - 256.0f * 35.0f * 3.14159265f / 180.0f;
+    const float endX = 512.0f + 256.0f * 85.0f * 3.14159265f / 180.0f;
+    const int rounds = static_cast<int>((endX - startX) / 8.0f);
+    int32_t id = -1;
+    std::vector<std::pair<bool, bool>> seenBy;
+    for(int round = 0; round < rounds; ++round) {
+        CAPTURE(round);
+        const float x = startX + 8.0f * static_cast<float>(round);
+        const dai::RotatedRect object(dai::Rect(x - 24.0f, 256.0f - 32.0f, 48.0f, 64.0f, false));
+        std::pair<bool, bool> seen{false, false};
+        for(const auto& [key, camera] : cameras) {
+            auto detections = std::make_shared<dai::ImgDetections>();
+            detections->setTransformation(camera);
+            detections->setSequenceNum(round);
+            detections->setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(33 * round));
+            const auto [minx, miny, maxx, maxy] = panorama.remapRectTo(camera, object).getOuterRect();
+            if(minx >= 0.0f && miny >= 0.0f && maxx <= 512.0f && maxy <= 512.0f) {
+                detections->detections.emplace_back(
+                    dai::RotatedRect(dai::Rect(minx / 512.0f, miny / 512.0f, (maxx - minx) / 512.0f, (maxy - miny) / 512.0f, true)), "object", 0.9f, 1);
+                (key == "camA" ? seen.first : seen.second) = true;
+            }
+            inputs.at(key)->send(detections);
+        }
+        seenBy.push_back(seen);
+
+        bool timedOut = false;
+        auto result = output->get<dai::Tracklets>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(result != nullptr);
+        REQUIRE(result->getTransformation().has_value());
+        REQUIRE(result->getTransformation()->isEqualTransformation(panorama));
+        REQUIRE(result->tracklets.size() == 1);
+        const auto& tracklet = result->tracklets.front();
+        if(round == 0) id = tracklet.id;
+        REQUIRE(tracklet.id == id);
+        REQUIRE(tracklet.status != dai::Tracklet::TrackingStatus::LOST);
+        const auto roi = tracklet.roi.denormalize(1024, 512);
+        REQUIRE(roi.x + roi.width / 2.0f == Catch::Approx(x).margin(12.0f));
+        REQUIRE(roi.y + roi.height / 2.0f == Catch::Approx(256.0f).margin(12.0f));
+    }
+    pipeline.stop();
+
+    // The crossing happened: camera A alone first, both in the overlap, camera B alone at the end.
+    REQUIRE(seenBy.front() == std::pair{true, false});
+    REQUIRE(seenBy.back() == std::pair{false, true});
+    REQUIRE(std::count(seenBy.begin(), seenBy.end(), std::pair{true, true}) > 5);
 }

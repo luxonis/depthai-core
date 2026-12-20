@@ -3,6 +3,7 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/ObjectTrackerProperties.hpp>
 #include <fstream>
+#include <optional>
 
 #include "depthai/pipeline/datatype/Tracklets.hpp"
 
@@ -14,7 +15,8 @@ namespace node {
  */
 class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTrackerProperties>, public HostRunnable {
    private:
-    bool runOnHostVar = false;
+    std::optional<bool> runOnHostVar;
+    bool tracksDetectionsFrame = false;
 
    public:
     constexpr static const char* NAME = "ObjectTracker";
@@ -23,6 +25,10 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
     /**
      * Input ImgFrame message on which tracking will be performed. RGBp, BGRp, NV12, YUV420p types are supported.
      * Default queue is non-blocking with size 4.
+     * Optional: when it is not linked, the node runs on the host and tracks in the frame of the detections, which is the
+     * ImgTransformation of inputDetections, or of inputDetectionFrame when the detections carry none. The tracked rois are
+     * then normalized to that frame. This tracks detections that ImgDetectionsFilter merged from several cameras into
+     * their common reference, which no single camera frame covers.
      */
     Input inputTrackerFrame{*this, {"inputTrackerFrame", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::ImgFrame, false}}}, true}};
 
@@ -54,6 +60,7 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
     /**
      * Passthrough ImgFrame message on which tracking was performed.
      * Suitable for when input queue is set to non-blocking behavior.
+     * Sent only when inputTrackerFrame is linked.
      */
     Output passthroughTrackerFrame{*this, {"passthroughTrackerFrame", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -148,14 +155,19 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
 
     /**
      * Specify whether to run on host or device
-     * By default, the node will run on device.
+     * By default, the node runs on the device when inputTrackerFrame is linked, otherwise on the host.
      */
     void setRunOnHost(bool runOnHost);
 
     /**
-     * Check if the node is set to run on host
+     * Check if the node is set to run on host. Without a linked inputTrackerFrame the node always runs on the host.
      */
     bool runOnHost() const override;
+
+    /**
+     * Validate the placement before the pipeline starts: without inputTrackerFrame the node must run on the host.
+     */
+    void buildStage1() override;
 
     void run() override;
 };

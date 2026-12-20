@@ -20,13 +20,13 @@ void bind_beta_multi_device_calibration(pybind11::module& m, void* pCallstack) {
     node.def_property_readonly(
             "sync", [](MultiDeviceCalibration& self) -> dai::node::Sync& { return *self.sync; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
-            "inputs", [](MultiDeviceCalibration& self) -> Node::InputMap& { return self.inputs; }, py::return_value_policy::reference_internal)
+            "inputs", [](MultiDeviceCalibration& self) -> dai::Node::InputMap& { return self.inputs; }, py::return_value_policy::reference_internal)
         .def_readonly("inputControl", &MultiDeviceCalibration::inputControl)
         .def_readonly("syncInput", &MultiDeviceCalibration::syncInput)
         .def_readonly("calibrationOutput", &MultiDeviceCalibration::calibrationOutput)
-        .def("addCamera", py::overload_cast<Node::Output&>(&MultiDeviceCalibration::addCamera), "cameraOutput"_a)
+        .def("addCamera", py::overload_cast<dai::Node::Output&>(&MultiDeviceCalibration::addCamera), "cameraOutput"_a)
         .def("addCamera",
-             py::overload_cast<std::string, CameraBoardSocket, Node::Output&>(&MultiDeviceCalibration::addCamera),
+             py::overload_cast<std::string, CameraBoardSocket, dai::Node::Output&>(&MultiDeviceCalibration::addCamera),
              "deviceId"_a,
              "socket"_a,
              "cameraOutput"_a)
