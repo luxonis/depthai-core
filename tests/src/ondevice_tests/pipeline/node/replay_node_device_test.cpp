@@ -311,7 +311,8 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
     const auto devicePath = makeDeviceSource(fx, dir);
     auto& pipeline = fx.begin();
-    const int uploads = replayLogCount(fx, "upload");
+    const int uploads = replayLogCount(fx, "Replay upload");
+    const int cacheUploads = replayLogCount(fx, "Replay cache upload");
     auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
     setPersistentUpload(*play.node, false);
     pipeline.start();
@@ -321,7 +322,8 @@ TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
     CHECK(frames[2]->getSequenceNum() == 2);
     fx.stop();
     CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 0);
-    CHECK(replayLogCount(fx, "upload") == uploads);
+    CHECK(replayLogCount(fx, "Replay upload") == uploads);
+    CHECK(replayLogCount(fx, "Replay cache upload") == cacheUploads);
     deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 

@@ -6,7 +6,7 @@ void bind_record_control(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace pybind11::literals;
 
-    py::class_<RecordControl, Buffer, py::smart_holder> recordControl(m, "RecordControl", DOC(dai, RecordControl));
+    py::class_<RecordControl, Py<RecordControl>, Buffer, py::smart_holder> recordControl(m, "RecordControl", DOC(dai, RecordControl));
     py::enum_<RecordControl::Command> command(recordControl, "Command", DOC(dai, RecordControl, Command));
 
     Callstack* callstack = (Callstack*)pCallstack;

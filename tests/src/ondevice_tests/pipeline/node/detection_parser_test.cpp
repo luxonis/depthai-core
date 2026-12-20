@@ -241,6 +241,7 @@ void runDetectionParserReplayTest(const std::string& modelName, const std::files
     replayNode->setOutFrameType(dai::ImgFrame::Type::BGR888i);
     replayNode->setReplayVideoFile(testVideoPath);
     replayNode->setSize(*size);
+    replayNode->setRunOnHost(true);
 
     auto nn = p.create<dai::node::NeuralNetwork>()->build(replayNode->out, nnArchive);
     auto detectionParser = p.create<dai::node::DetectionParser>()->build(nn->out, nnArchive);
