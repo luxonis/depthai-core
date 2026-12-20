@@ -1,6 +1,7 @@
 #include "depthai/basalt/BasaltVIO.hpp"
 
 #include <atomic>
+#include <limits>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -72,6 +73,8 @@ class BasaltVIO::Impl {
     // Tracking health: published pose = anchor * T_w_i (Basalt world); the anchor is re-chosen after each reset.
     SE3 anchor, lastGood;
     bool resetPending = false;
+    bool restartPending = false;  // accel bias restart (keeps motion): poses stay published, no re-anchor
+    int64_t lastRestartNs = std::numeric_limits<int64_t>::min() / 2;
 
     // IMU-rate output, guarded by propMtx: created in initialize(), restarted from every published frame state.
     std::mutex propMtx;
@@ -100,8 +103,9 @@ int64_t toNs(std::chrono::time_point<std::chrono::steady_clock, std::chrono::ste
 
 constexpr size_t MIN_KEYPOINTS = 15;          // fewer tracked in the left image: DEGRADED
 constexpr double MAX_SPEED = 10.0;            // m/s; faster: diverged
-constexpr double MAX_ACCEL_BIAS = 0.5;        // m/s^2; larger: diverged (TUM-VI and OAK runs peak at 0.3)
+constexpr double MAX_ACCEL_BIAS = 0.5;        // m/s^2; larger: restart from the current motion (indoor runs peak at 0.3)
 constexpr double MAX_GYRO_BIAS = 0.2;         // rad/s
+constexpr int64_t RESTART_LOOP_NS = 2'000'000'000;  // accel bias high again this soon after a restart: diverged
 constexpr size_t MAX_FRAMES_IN_FLIGHT = 100;  // bound if the estimator stops producing poses
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
 constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 8;  // fits 60 FPS in about one RVC4 core
@@ -114,7 +118,7 @@ const basalt::PoseState<double>::SE3 OPTICAL_TO_FLU(Eigen::Quaterniond(Eigen::Ma
                                                     Eigen::Vector3d::Zero());
 
 bool diverged(const basalt::PoseVelBiasState<double>& s) {
-    return !s.T_w_i.matrix().allFinite() || !s.vel_w_i.allFinite() || s.vel_w_i.norm() > MAX_SPEED || !(s.bias_accel.norm() <= MAX_ACCEL_BIAS)
+    return !s.T_w_i.matrix().allFinite() || !s.vel_w_i.allFinite() || s.vel_w_i.norm() > MAX_SPEED || !s.bias_accel.allFinite()
            || !(s.bias_gyro.norm() <= MAX_GYRO_BIAS);
 }
 
@@ -218,19 +222,30 @@ void BasaltVIO::run() {
         const auto frame = d.takeFrame(data->t_ns);
 
         const bool fresh = data->input_images && data->input_images->state_reset;  // first pose after a reset (ours or Basalt's own)
-        if(fresh) d.resetPending = false;
-        if(diverged(*data) && !d.resetPending) {
+        const bool restarted = fresh && d.restartPending;
+        if(fresh) d.resetPending = d.restartPending = false;
+        const bool biasHigh = !(data->bias_accel.norm() <= MAX_ACCEL_BIAS);
+        const bool restartLoop = biasHigh && !d.restartPending && data->t_ns - d.lastRestartNs < RESTART_LOOP_NS;  // restarts don't help
+        if((diverged(*data) || restartLoop) && !d.resetPending) {
             ThreadedNode::pimpl->logger->warn("BasaltVIO diverged (speed {:.1f} m/s, accel bias {:.2f}, gyro bias {:.3f}); resetting",
                                               data->vel_w_i.norm(),
                                               data->bias_accel.norm(),
                                               data->bias_gyro.norm());
             d.vio->scheduleResetState();
             d.resetPending = true;
+            d.restartPending = false;  // the full reset replaces a requested restart
+        } else if(biasHigh && !d.resetPending && !d.restartPending) {
+            // Weakly observed accel bias (e.g. walking outdoors with distant features) drifts: restart the estimator from
+            // the current pose and velocity, so the output keeps moving instead of freezing and jumping
+            ThreadedNode::pimpl->logger->info("BasaltVIO accel bias {:.2f} m/s^2; restarting from the current motion", data->bias_accel.norm());
+            d.vio->scheduleResetState(true);
+            d.restartPending = true;
+            d.lastRestartNs = data->t_ns;
         }
         auto status = Odometry::TrackingStatus::LOST;  // until the reset takes effect, hold the last good pose
         Eigen::Vector3d vel = Eigen::Vector3d::Zero();
         if(!d.resetPending) {
-            if(fresh) d.anchor = reanchor(d.lastGood, data->T_w_i);
+            if(fresh && !restarted) d.anchor = reanchor(d.lastGood, data->T_w_i);
             d.lastGood = d.anchor * data->T_w_i;
             vel = d.anchor.so3() * data->vel_w_i;
             status = frame.left && frame.keypoints < MIN_KEYPOINTS ? Odometry::TrackingStatus::DEGRADED : Odometry::TrackingStatus::OK;
