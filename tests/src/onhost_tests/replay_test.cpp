@@ -15,16 +15,8 @@
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/utility/Compression.hpp"
-#ifdef DEPTHAI_ENABLE_PROTOBUF
-    #include "depthai/schemas/RGBDData.pb.h"
-#endif
 
 constexpr unsigned int NUM_MSGS = 100;
-
-// Disable container overflow detection for this test binary (false positive from protobuf)
-extern "C" const char* __asan_default_options() {
-    return "detect_container_overflow=0";
-}
 
 namespace {
 
@@ -118,7 +110,7 @@ TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
     source.setDepthFrame(depthFrame);
 
     dai::utility::ByteRecorder recorder;
-    recorder.init<dai::proto::rgbd_data::RGBDData>(replayPath.string(), dai::RecordConfig::CompressionLevel::NONE, "rgbd");
+    recorder.init(replayPath.string(), dai::RecordConfig::CompressionLevel::NONE, "rgbd", source.serializeSchema());
     recorder.write(source.serializeProto(false));
     recorder.close();
 
@@ -224,7 +216,7 @@ TEST_CASE("ReplayVideo no metadata") {
 TEST_CASE("ByteRecorder reports a full metadata sink") {
     dai::utility::ByteRecorder recorder;
     REQUIRE_THROWS([&] {
-        recorder.init<dai::proto::rgbd_data::RGBDData>("/dev/full", dai::RecordConfig::CompressionLevel::NONE, "frames");
+        recorder.init("/dev/full", dai::RecordConfig::CompressionLevel::NONE, "frames", dai::RGBDData().serializeSchema());
         recorder.write(std::vector<std::uint8_t>{1, 2, 3});
         recorder.close();
     }());

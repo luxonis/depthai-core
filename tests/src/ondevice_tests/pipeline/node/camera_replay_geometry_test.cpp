@@ -20,7 +20,6 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
-#include "depthai/schemas/ImgFrame.pb.h"
 #include "utility/RecordReplayImpl.hpp"
 
 namespace {
@@ -82,7 +81,7 @@ struct SyntheticRecording {
         cv::VideoWriter video((directory / "landmarks.avi").string(), cv::VideoWriter::fourcc('F', 'F', 'V', '1'), 10, image.size());
         REQUIRE(video.isOpened());
         dai::utility::ByteRecorder metadata;
-        metadata.init<dai::proto::img_frame::ImgFrame>((directory / "landmarks.mcap").string(), dai::RecordConfig::CompressionLevel::NONE, "synthetic");
+        metadata.init((directory / "landmarks.mcap").string(), dai::RecordConfig::CompressionLevel::NONE, "synthetic", dai::ImgFrame().serializeSchema());
         for(int index = 0; index < 10; ++index) {
             video.write(image);
             dai::ImgFrame frame;
