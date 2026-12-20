@@ -712,6 +712,13 @@ target_include_directories(archive_util_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(archive_util_test PRIVATE LibArchive::LibArchive)
 dai_set_test_labels(archive_util_test onhost ci)
 
+dai_add_test(timesync_udp_test src/onhost_tests/timesync_udp_test.cpp)
+target_include_directories(timesync_udp_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+if(WIN32)
+    target_link_libraries(timesync_udp_test PRIVATE ws2_32)
+endif()
+dai_set_test_labels(timesync_udp_test onhost ci)
+
 dai_add_test(imu_failure_telemetry_test src/onhost_tests/utility/imu_failure_telemetry_test.cpp)
 dai_set_test_labels(imu_failure_telemetry_test onhost ci)
 
