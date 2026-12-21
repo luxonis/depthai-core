@@ -67,7 +67,6 @@
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
 #include "utility/spdlog-fmt.hpp"
-#include "xlink/XLinkInternalChannels.hpp"
 #include "xlink/XLinkTimeouts.hpp"
 
 namespace {
