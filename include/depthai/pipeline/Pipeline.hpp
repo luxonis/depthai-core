@@ -83,7 +83,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool holisticRecordPacked = false;
     /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Joins the host node threads, except the calling one and the XLink bridges. stop() calls it before it closes the devices.
+    /// Joins host node threads before device close (only RecordVideo in device firmware; skips the calling thread and XLink bridges).
     void waitForHostNodes();
     /// Messages already given to a host InputQueue reach the linked input before that node stops.
     void flushInputQueues();
@@ -781,16 +781,17 @@ class Pipeline {
         impl()->wait();
     }
     /**
-     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except the
-     * calling node thread and internal XLink bridge threads), and then closes the devices.
+     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except
+     * internal XLink bridge threads), and then closes the devices.
      *
      * A host node must leave run() once mainLoop() or its isRunning() returns false, or stop() does not return.
-     * Any worker thread that a host node starts and joins must also check the node's isRunning(), because
-     * Pipeline::isRunning() stays true on non-node threads until the devices close.
+     * Any worker thread that a host node starts and joins must check the node's isRunning() (Pipeline::isRunning()
+     * stays true on non-node threads until the devices close) and call Node::stopPipeline() rather than
+     * Pipeline::stop() to request a stop.
      *
-     * Called from a queue callback (or from a host node thread while the pipeline state lock is busy), stop() runs on a
-     * separate thread and returns at once. Call wait() from an external thread to wait for all host node threads,
-     * including XLink bridges and any asynchronous stop, to finish.
+     * Called from a host node thread or a queue callback, stop() runs on a separate thread and returns at once.
+     * Call wait() from an external thread to wait for all host node threads, including XLink bridges and any
+     * asynchronous stop, to finish.
      */
     void stop() {
         impl()->stop();
