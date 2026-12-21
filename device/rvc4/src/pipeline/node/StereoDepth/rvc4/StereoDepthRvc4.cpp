@@ -1528,7 +1528,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     meshWidth = outFrameWidth / stepWidth + 1;
     meshHeight = outFrameHeight / stepHeight + 1;
     meshElemSize = sizeof(MeshPoint);
-    meshSize = meshWidth * meshHeight * sizeof(MeshPoint);
+    meshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
     meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
     meshStrideElems = meshStride / meshElemSize;
 
@@ -1630,8 +1630,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 throw std::runtime_error("LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4");
             }
             meshSize = *properties.mesh.meshSize;
-            int expectedMeshSize = meshWidth * meshHeight * meshElemSize;
-            if(meshSize != expectedMeshSize) {
+            const auto expectedMeshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
+            if(*properties.mesh.meshSize != expectedMeshSize) {
                 throw std::runtime_error(fmt::format("Mesh size {} not matching resolution {}x{} with step {}x{}, expected {}.",
                                                      meshSize,
                                                      inWarpWidth,
@@ -1643,11 +1643,12 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
+            WarpDispatcher::ParseMeshResourceData(
+                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);  // packed rows, as loadMeshData documents
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
 
         } else if(isCalib) {
             if(!leftIn || !rightIn) {  // should never trigger

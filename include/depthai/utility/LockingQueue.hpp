@@ -17,9 +17,17 @@ class LockingQueue {
         this->maxSize = maxSize;
         this->blocking = blocking;
     }
-    LockingQueue(const LockingQueue& obj) : maxSize(obj.maxSize), blocking(obj.blocking), queue(obj.queue), destructed(obj.destructed){};
+    LockingQueue(const LockingQueue& obj) {
+        std::lock_guard<std::mutex> lock(obj.guard);
+        maxSize = obj.maxSize;
+        blocking = obj.blocking;
+        queue = obj.queue;
+        destructed = obj.destructed;
+    }
     LockingQueue(LockingQueue&& obj) noexcept : maxSize(obj.maxSize), blocking(obj.blocking), queue(std::move(obj.queue)), destructed(obj.destructed){};
     LockingQueue& operator=(const LockingQueue& obj) {
+        if(this == &obj) return *this;
+        std::scoped_lock lock(guard, obj.guard);
         maxSize = obj.maxSize;
         blocking = obj.blocking;
         queue = obj.queue;

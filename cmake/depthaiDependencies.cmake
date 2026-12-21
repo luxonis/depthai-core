@@ -189,12 +189,15 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        800f3847c2fa89409238f71b11d87794fe9ae0bd
+        GIT_TAG        82bfdbb60d6e7806493113ecf44a45abcf239ddf
     )
 
     FetchContent_MakeAvailable(
         XLink
     )
+endif()
+if(NOT CONFIG_MODE)
+    target_compile_definitions(XLinkPublic INTERFACE XLINK_MAX_STREAM_RES=64)
 endif()
 set(BUILD_SHARED_LIBS "${_BUILD_SHARED_LIBS_SAVED}")
 unset(_BUILD_SHARED_LIBS_SAVED)

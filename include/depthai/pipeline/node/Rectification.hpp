@@ -10,17 +10,38 @@
 namespace dai {
 namespace node {
 
+/**
+ * @brief Rectification node. Rectifies a pair of images.
+ *
+ * The node rectifies pairs of frames. Link either input1 and input2, which the Sync subnode pairs by timestamp,
+ * or syncedInputs, with pairs that are already synced.
+ */
 class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, RectificationProperties>, public HostRunnable {
    public:
     constexpr static const char* NAME = "Rectification";
     using DeviceNodeCRTP::DeviceNodeCRTP;
     using Backend = RectificationProperties::Backend;
 
+    void buildInternal() override;
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
-     * Input images to be rectified
+     * Pairs input1 and input2 by timestamp. A frame without a partner within its sync threshold (10 ms by default) is dropped.
      */
-    Input input1{*this, {"input1", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
-    Input input2{*this, {"input2", DEFAULT_GROUP, true, 4, {{DatatypeEnum::ImgFrame, true}}}};
+    Subnode<Sync> sync{*this, "sync"};
+
+    /**
+     * Images to rectify, paired by the Sync subnode. Link ImgFrame outputs to both. Blocking, with a queue of 4 frames.
+     */
+    Input& input1{sync->inputs["input1"]};
+    Input& input2{sync->inputs["input2"]};
+#endif
+
+    /**
+     * Pairs that are already synced: a MessageGroup with the ImgFrames 'input1' and 'input2', for example from a Sync node with inputs of these names.
+     * Link it instead of input1 and input2, so the pair is not synced a second time. Blocking, with a queue of 1 pair.
+     */
+    Input syncedInputs{*this, {"inputSync", DEFAULT_GROUP, true, 1, {{DatatypeEnum::MessageGroup, false}}}};
 
     /**
      * Passthrough for input messages (so the node can be placed between other nodes)
@@ -35,7 +56,13 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     Output output2{*this, {"output2", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Specify whether to run on host or device
+     * The rectified pair in one MessageGroup, with the ImgFrames 'output1' and 'output2' (the same frames that output1 and output2 send).
+     * A consumer that needs both frames of a pair should use this output: separate queues can drop one frame of a pair.
+     */
+    Output syncedOutput{*this, {"syncedOutput", DEFAULT_GROUP, {{{DatatypeEnum::MessageGroup, false}}}}};
+
+    /**
+     * Specify whether to run on host or device. The Sync subnode runs where the node runs.
      * By default, the node will run on device.
      */
     void setRunOnHost(bool runOnHost);
@@ -114,6 +141,8 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void remapFrame(const RemapFrame& frame);
 
    private:
+    void buildStage1() override;
+
     bool runOnHostVar = false;
 };
 
