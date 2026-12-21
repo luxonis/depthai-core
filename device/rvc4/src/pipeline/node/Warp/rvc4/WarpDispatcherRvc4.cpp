@@ -142,9 +142,11 @@ void WarpDispatcher::SetWarpMeshFromMaps(
     SetWarpMesh(gridX, gridY, inputIndex);
 }
 
-void WarpDispatcher::ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY) {
+void WarpDispatcher::ParseMeshResourceData(
+    std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY, bool alignedRows) {
     constexpr auto ALIGNMENT = 16;
-    size_t meshStride = ((size_t)((sizeof(float) * 2 * width)) + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1);
+    const size_t packedStride = sizeof(float) * 2 * width;
+    const size_t meshStride = alignedRows ? (packedStride + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1) : packedStride;
 
     for(int i = 0; i < height; i++) {
         for(int j = 0; j < width; j++) {
