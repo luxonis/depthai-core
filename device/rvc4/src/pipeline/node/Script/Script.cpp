@@ -61,6 +61,7 @@ void Script::run() {
         py::exec(expr, globalsScript, globalsScript);
     } catch(const py::error_already_set& e) {
         logger->error("Script threw an exception: {}", e.what());
+        stopPipeline();
     }
 }
 
