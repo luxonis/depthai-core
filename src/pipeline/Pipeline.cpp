@@ -602,23 +602,23 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
                 info.logLevel = deviceNode->getLogLevel();
             }
         }
-        auto inputs = node->getInputs();
-        auto outputs = node->getOutputs();
+        const auto inputs = node->getInputRefs();
+        const auto outputs = node->getOutputRefs();
 
         info.ioInfo.reserve(inputs.size() + outputs.size());
 
-        for(const auto& input : inputs) {
+        for(const auto* input : inputs) {
             NodeIoInfo io;
             io.id = latestIoId;
             latestIoId++;
-            io.blocking = input.getBlocking();
-            io.queueSize = input.getMaxSize();
-            io.name = input.getName();
-            io.group = input.getGroup();
+            io.blocking = input->getBlocking();
+            io.queueSize = input->getMaxSize();
+            io.name = input->getName();
+            io.group = input->getGroup();
             auto ioKey = std::make_tuple(io.group, io.name);
 
-            io.waitForMessage = input.getWaitForMessage();
-            switch(input.getType()) {
+            io.waitForMessage = input->getWaitForMessage();
+            switch(input->getType()) {
                 case Node::Input::Type::MReceiver:
                     io.type = NodeIoInfo::Type::MReceiver;
                     break;
@@ -638,17 +638,17 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
             info.ioInfo[ioKey] = io;
         }
 
-        for(const auto& output : outputs) {
-            if(!includePipelineDebugging && output.getName() == "pipelineEventOutput") continue;
+        for(const auto* output : outputs) {
+            if(!includePipelineDebugging && output->getName() == "pipelineEventOutput") continue;
             NodeIoInfo io;
             io.id = latestIoId;
             latestIoId++;
             io.blocking = false;
-            io.name = output.getName();
-            io.group = output.getGroup();
+            io.name = output->getName();
+            io.group = output->getGroup();
             auto ioKey = std::make_tuple(io.group, io.name);
 
-            switch(output.getType()) {
+            switch(output->getType()) {
                 case Node::Output::Type::MSender:
                     io.type = NodeIoInfo::Type::MSender;
                     break;
