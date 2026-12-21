@@ -164,8 +164,8 @@ TEST_CASE("Test Gate Timing and Data Flow") {
 
             // Toggle State
             currentGateState = !currentGateState;
-            gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
             closeTime = std::chrono::steady_clock::now();
+            gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
             // Reset Period
             startTime = now;
