@@ -111,7 +111,14 @@ void ToFBase::run() {
             if(runtimeCfg) {
                 vd55h1->applyConfig(*runtimeCfg);
                 confidenceThreshold = runtimeCfg->confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
-                if(confidenceThreshold > 0) vd55h1->recreateWithConfidence();
+                if(confidenceThreshold > 0) {
+                    try {
+                        vd55h1->recreateWithConfidence();
+                    } catch(const std::exception& e) {
+                        logger->error("ToF: failed to create the VD55H1 processor again with the confidence plane, stopping node: {}", e.what());
+                        break;
+                    }
+                }
                 logger->debug("ToF: runtime config applied");
             }
 
