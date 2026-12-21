@@ -77,8 +77,6 @@ class FsyncController {
     std::optional<CameraExposureMaster> m_ledExposureMasterCamera;
     std::optional<CameraExposureMaster> m_externalStrobeExposureMasterCamera;
 
-    bool m_shutdown;
-
    public:
     static FsyncController& getInstance();
     FsyncController(FsyncController const&) = delete;
@@ -90,8 +88,6 @@ class FsyncController {
 
     void start();  // Each user must call it; the actual start happens at the last call
     void stop();
-
-    void cleanup();
 
     bool isOk() const {
         std::unique_lock<std::recursive_mutex> lock(mtx);

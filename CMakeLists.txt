@@ -43,6 +43,24 @@ if(DEPTHAI_BOOTSTRAP_VCPKG)
     message(STATUS "Including vcpkg.cmake")
     include(cmake/vcpkg.cmake)
     include(cmake/depthaiVcpkgFeatures.cmake)
+
+    # The ASan toolchains need the ports of the protobuf stack built with ASan as well, so that their
+    # container-overflow annotations match the ones of the library: cmake/triplets/x64-linux-asan.cmake
+    if(VCPKG_CHAINLOAD_TOOLCHAIN_FILE MATCHES "/(asan|asan-ubsan)\\.cmake$")
+        cmake_host_system_information(RESULT _host_platform QUERY OS_PLATFORM)
+        if(VCPKG_TARGET_TRIPLET)
+            if(NOT VCPKG_TARGET_TRIPLET MATCHES "-asan$")
+                message(WARNING "The vcpkg triplet ${VCPKG_TARGET_TRIPLET} builds the ports without ASan: ASan reports false "
+                                "container-overflow errors in protobuf, see cmake/triplets/x64-linux-asan.cmake")
+            endif()
+        elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND _host_platform STREQUAL "x86_64")
+            set(VCPKG_TARGET_TRIPLET "x64-linux-asan" CACHE STRING "Vcpkg target triplet (ex. x86-windows)" FORCE)
+            message(STATUS "Sanitizer toolchain: using vcpkg triplet ${VCPKG_TARGET_TRIPLET}")
+        else()
+            message(WARNING "No vcpkg triplet with ASan for this platform: ASan reports false container-overflow "
+                            "errors in protobuf, see cmake/triplets/x64-linux-asan.cmake")
+        endif()
+    endif()
 else()
     message(STATUS "DEPTHAI_BOOTSTRAP_VCPKG is OFF")
 endif()
@@ -294,6 +312,7 @@ set(DEPTHAI_DEVICE_MANAGER_SOURCES
     src/utility/Initialization.cpp
     src/utility/XLinkGlobalProfilingLogger.cpp
     src/utility/Logging.cpp
+    src/utility/LogCallback.cpp
     src/utility/Environment.cpp
     src/utility/Platform.cpp
     src/utility/ArchiveUtil.cpp
@@ -369,6 +388,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/node/IMU.cpp
     src/pipeline/node/EdgeDetector.cpp
     src/pipeline/node/SPIIn.cpp
+    src/pipeline/node/SPIOut.cpp
     src/pipeline/node/FeatureTracker.cpp
     src/pipeline/node/Align.cpp
     src/pipeline/node/ImageAlign.cpp
@@ -419,6 +439,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/datatype/SpatialLocationCalculatorData.cpp
     src/pipeline/datatype/SpatialLocationCalculatorConfig.cpp
     src/pipeline/datatype/DetectionParserConfig.cpp
+    src/pipeline/datatype/SyncConfig.cpp
     src/pipeline/datatype/SegmentationParserConfig.cpp
     src/pipeline/datatype/AprilTags.cpp
     src/pipeline/datatype/AprilTagConfig.cpp
@@ -449,6 +470,8 @@ set(TARGET_CORE_SOURCES
     src/capabilities/Capabilities.cpp
     src/pipeline/datatype/VppConfig.cpp
     src/pipeline/datatype/GateControl.cpp
+    src/pipeline/datatype/RecordControl.cpp
+    src/pipeline/datatype/RecordStatus.cpp
     src/utility/H26xParsers.cpp
     src/utility/ImageManipImpl.cpp
     src/utility/ObjectTrackerImpl.cpp
@@ -456,9 +479,16 @@ set(TARGET_CORE_SOURCES
     src/utility/PipelineEventDispatcher.cpp
     src/utility/PipelineImplHelper.cpp
     src/utility/RecordReplay.cpp
+    src/utility/RecordingStore.cpp
+    src/utility/ReplayArchive.cpp
+    src/utility/ReplayPlayback.cpp
+    src/utility/ReplayCacheStore.cpp
+    src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
+    src/utility/ArchiveSession.cpp
     src/utility/Telemetry.cpp
+    src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
@@ -585,11 +615,14 @@ set(TARGET_OPENCV_SOURCES
     src/pipeline/node/host/Display.cpp
     src/pipeline/node/host/HostCamera.cpp
     src/pipeline/node/host/Record.cpp
+    src/utility/RecordSession.cpp
     src/pipeline/node/host/Replay.cpp
     src/pipeline/node/ImageFilters.cpp
     src/opencv/RecordReplay.cpp
+    src/opencv/ReplayDecode.cpp
     src/opencv/HolisticRecordReplay.cpp
 )
+
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
         src/pipeline/utilities/Stitching/Stitching.cpp
@@ -608,6 +641,14 @@ set(TARGET_RTABMAP_SOURCES
     src/rtabmap/RTABMapVIO.cpp
     src/rtabmap/RTABMapSLAM.cpp
 )
+
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    list(APPEND TARGET_CORE_SOURCES
+        src/pipeline/node/host/Record.cpp
+        src/utility/RecordSession.cpp
+        src/utility/VideoRecorder.cpp
+    )
+endif()
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     list(APPEND TARGET_CORE_SOURCES
@@ -645,6 +686,9 @@ endif()
 
 
 add_library(${TARGET_CORE_NAME} ${TARGET_CORE_SOURCES})
+if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+    target_compile_definitions(${TARGET_CORE_NAME} PRIVATE DEPTHAI_CORE_RECORD_SUPPORT)
+endif()
 add_library("${PROJECT_NAME}::${TARGET_CORE_ALIAS}" ALIAS ${TARGET_CORE_NAME})
 # Specify that we are building core
 target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_CORE)
@@ -722,7 +766,9 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
         src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
+        src/opencv/ReplayDecode.cpp
         src/utility/ImageManipImpl.cpp
+        src/utility/ReplayCacheStore.cpp
         # These include large third-party headers (PCL, RTAB-Map, Basalt).
         src/basalt/BasaltVIO.cpp
         src/pcl/PointCloudData.cpp
@@ -764,6 +810,7 @@ if(DEPTHAI_BUILD_ZOO_HELPER)
         yaml-cpp::yaml-cpp
         CURL::libcurl
         cpr::cpr
+        OpenSSL::Crypto
     )
     add_executable(zoo_helper ${ZOO_HELPER_SOURCES})
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ENABLE_CURL)
@@ -795,6 +842,14 @@ add_default_flags(${TARGET_CORE_NAME})
 
 if(DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
     exclude_archive_libs_symbols(${TARGET_CORE_NAME})
+endif()
+set(DEPTHAI_HIDES_MCAP_SYMBOLS FALSE)
+# macOS and Windows resolve symbols per library, so only ELF needs this. A non-merged depthai-opencv calls MCAP from core.
+if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE AND NOT (DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET))
+    set(DEPTHAI_HIDES_MCAP_SYMBOLS TRUE)
+    set(_hide_mcap_map "${CMAKE_CURRENT_LIST_DIR}/cmake/depthai-core-hide-mcap.map")
+    target_link_options(${TARGET_CORE_NAME} PRIVATE "LINKER:--version-script=${_hide_mcap_map}")
+    set_property(TARGET ${TARGET_CORE_NAME} APPEND PROPERTY LINK_DEPENDS "${_hide_mcap_map}")
 endif()
 if(DEPTHAI_LINK_GC_SECTIONS)
     gc_unused_sections(${TARGET_CORE_NAME})
@@ -867,6 +922,10 @@ endif()
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC MCAP_STATIC)
 endif()
+# Core builds MCAP without zstd, and McapWriter has another layout without it, so every file that includes MCAP must see
+# the same define. It is a usage requirement of core in the build tree only, so depthai-opencv, the tests and the RVC4
+# firmware get it from core. No public header includes MCAP, so installed users do not need it.
+target_compile_definitions(${TARGET_CORE_NAME} PUBLIC $<BUILD_INTERFACE:MCAP_COMPRESSION_NO_ZSTD>)
 
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     # Link the dynamic calibration target
@@ -1118,6 +1177,9 @@ target_link_libraries(${TARGET_CORE_NAME}
         lz4::lz4
         Eigen3::Eigen
 )
+if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
+endif()
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1368,6 +1430,9 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
+    endif()
     if(DEPTHAI_HAVE_OPENCV_STITCHING)
         target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()

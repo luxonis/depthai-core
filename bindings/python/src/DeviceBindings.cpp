@@ -1,23 +1,23 @@
 #include "DeviceBindings.hpp"
 
+#include <hedley/hedley.h>
+#include <pybind11/chrono.h>
+#include <pybind11/detail/common.h>
+#include <pybind11/numpy.h>
+#include <pybind11/pytypes.h>
+#include <pybind11/stl_bind.h>
+
+#include <filesystem>
+#include <optional>
+
 #include "depthai/device/Device.hpp"
 #include "depthai/device/EepromError.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/utility/Clock.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
-
 #include "pybind11_json/pybind11_json.hpp"
-
-#include <filesystem>
-#include <optional>
-
-#include <pybind11/chrono.h>
-#include <pybind11/detail/common.h>
-#include <hedley/hedley.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-#include <pybind11/stl_bind.h>
 
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>);
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::UART>);
@@ -102,6 +102,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<DeviceBase, std::shared_ptr<DeviceBase>> deviceBase(m, "DeviceBase", DOC(dai, DeviceBase));
+    py::class_<RecordingInfo> recordingInfo(m, "RecordingInfo", DOC(dai, RecordingInfo));
     py::class_<Device, DeviceBase, std::shared_ptr<Device>> device(m, "Device", DOC(dai, Device));
     py::class_<DeviceBase::Config> deviceConfig(device, "Config", DOC(dai, DeviceBase, Config));
     py::class_<HealthCheckConfig> healthCheckConfig(m, "HealthCheckConfig", DOC(dai, HealthCheckConfig));
@@ -111,6 +112,11 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<HealthCheckIssueStage> healthCheckIssueStage(m, "HealthCheckIssueStage", DOC(dai, HealthCheckIssueStage));
     py::enum_<UsbGeneration> usbGeneration(m, "UsbGeneration", DOC(dai, UsbGeneration));
     py::enum_<HealthCheckResult> healthCheckResult(m, "HealthCheckResult", DOC(dai, HealthCheckResult));
+    py::enum_<ReplaySourceLocation> replaySourceLocation(m, "ReplaySourceLocation", DOC(dai, ReplaySourceLocation));
+    py::enum_<ReplayDecodeMode> replayDecodeMode(m, "ReplayDecodeMode", DOC(dai, ReplayDecodeMode));
+    py::enum_<ReplayCacheKind> replayCacheKind(m, "ReplayCacheKind", DOC(dai, ReplayCacheKind));
+    py::class_<ReplayCacheEntry> replayCacheEntry(m, "ReplayCacheEntry", DOC(dai, ReplayCacheEntry));
+    py::class_<ReplayCacheInfo> replayCacheInfo(m, "ReplayCacheInfo", DOC(dai, ReplayCacheInfo));
     py::class_<BoardConfig> boardConfig(m, "BoardConfig", DOC(dai, BoardConfig));
     py::class_<BoardConfig::Camera> boardCamera(boardConfig, "Camera", DOC(dai, BoardConfig, Camera));
     py::class_<BoardConfig::IMU> boardImu(boardConfig, "IMU", DOC(dai, BoardConfig, IMU));
@@ -139,6 +145,29 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
+    replaySourceLocation.value("HOST", ReplaySourceLocation::HOST, DOC(dai, ReplaySourceLocation, HOST))
+        .value("DEVICE", ReplaySourceLocation::DEVICE, DOC(dai, ReplaySourceLocation, DEVICE));
+    replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM, DOC(dai, ReplayDecodeMode, STREAM))
+        .value("PRE_DECODE", ReplayDecodeMode::PRE_DECODE, DOC(dai, ReplayDecodeMode, PRE_DECODE));
+    replayCacheKind.value("SOURCE", ReplayCacheKind::SOURCE, DOC(dai, ReplayCacheKind, SOURCE))
+        .value("DECODED", ReplayCacheKind::DECODED, DOC(dai, ReplayCacheKind, DECODED));
+    replayCacheEntry.def(py::init<>())
+        .def_readwrite("key", &ReplayCacheEntry::key, DOC(dai, ReplayCacheEntry, key))
+        .def_readwrite("kind", &ReplayCacheEntry::kind, DOC(dai, ReplayCacheEntry, kind))
+        .def_readwrite("sourceHash", &ReplayCacheEntry::sourceHash, DOC(dai, ReplayCacheEntry, sourceHash))
+        .def_readwrite("sizeBytes", &ReplayCacheEntry::sizeBytes, DOC(dai, ReplayCacheEntry, sizeBytes))
+        .def_readwrite("lastUseMs", &ReplayCacheEntry::lastUseMs, DOC(dai, ReplayCacheEntry, lastUseMs))
+        .def_readwrite("inUse", &ReplayCacheEntry::inUse, DOC(dai, ReplayCacheEntry, inUse));
+    replayCacheInfo.def(py::init<>())
+        .def_readwrite("limitBytes", &ReplayCacheInfo::limitBytes, DOC(dai, ReplayCacheInfo, limitBytes))
+        .def_readwrite("usedBytes", &ReplayCacheInfo::usedBytes, DOC(dai, ReplayCacheInfo, usedBytes))
+        .def_readwrite("entries", &ReplayCacheInfo::entries, DOC(dai, ReplayCacheInfo, entries));
+    recordingInfo.def(py::init<>())
+        .def_readwrite("name", &RecordingInfo::name, DOC(dai, RecordingInfo, name))
+        .def_readwrite("sizeBytes", &RecordingInfo::sizeBytes, DOC(dai, RecordingInfo, sizeBytes))
+        .def_readwrite("createdMs", &RecordingInfo::createdMs, DOC(dai, RecordingInfo, createdMs))
+        .def_readwrite("complete", &RecordingInfo::complete, DOC(dai, RecordingInfo, complete))
+        .def_readwrite("absolutePath", &RecordingInfo::absolutePath, DOC(dai, RecordingInfo, absolutePath));
     deviceBase
         .def("isCalibrationAvailable",
              &dai::DeviceBase::isCalibrationAvailable,
@@ -852,6 +881,45 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBase, getEmmcMemorySize))
         .def(
+            "getFlashMemorySize",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.getFlashMemorySize();
+            },
+            DOC(dai, DeviceBase, getFlashMemorySize))
+        .def(
+            "flashRead",
+            [](DeviceBase& d, uint32_t size, uint32_t offset) {
+                py::gil_scoped_release release;
+                return d.flashRead(size, offset);
+            },
+            py::arg("size"),
+            py::arg("offset") = 0,
+            DOC(dai, DeviceBase, flashRead))
+        .def(
+            "flashWrite",
+            [](DeviceBase& d, const std::vector<uint8_t>& data, uint32_t offset) {
+                py::gil_scoped_release release;
+                return d.flashWrite(data, offset);
+            },
+            py::arg("data"),
+            py::arg("offset") = 0,
+            DOC(dai, DeviceBase, flashWrite))
+        .def(
+            "flashBootHeader",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.flashBootHeader();
+            },
+            DOC(dai, DeviceBase, flashBootHeader))
+        .def(
+            "flashUsbRecoveryBootHeader",
+            [](DeviceBase& d) {
+                py::gil_scoped_release release;
+                return d.flashUsbRecoveryBootHeader();
+            },
+            DOC(dai, DeviceBase, flashUsbRecoveryBootHeader))
+        .def(
             "setProperties",
             [](DeviceBase& d, const DeviceProperties& properties) {
                 py::gil_scoped_release release;
@@ -918,6 +986,30 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.getIrDrivers();
             },
             DOC(dai, DeviceBase, getIrDrivers))
+        .def(
+            "listRecordings",
+            [](DeviceBase& device) {
+                py::gil_scoped_release release;
+                return device.listRecordings();
+            },
+            DOC(dai, DeviceBase, listRecordings))
+        .def(
+            "downloadRecording",
+            [](DeviceBase& device, const std::string& name, const std::filesystem::path& hostDir) {
+                py::gil_scoped_release release;
+                device.downloadRecording(name, hostDir);
+            },
+            py::arg("name"),
+            py::arg("hostDir"),
+            DOC(dai, DeviceBase, downloadRecording))
+        .def(
+            "deleteRecording",
+            [](DeviceBase& device, const std::string& name) {
+                py::gil_scoped_release release;
+                device.deleteRecording(name);
+            },
+            py::arg("name"),
+            DOC(dai, DeviceBase, deleteRecording))
         .def(
             "isEepromAvailable",
             [](DeviceBase& d) {
@@ -1261,7 +1353,14 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             DOC(dai, DeviceBase, getSupportedDeviceModels))
         .def("getProtocol", &DeviceBase::getProtocol, DOC(dai, DeviceBase, getProtocol))
         .def("getPlatform", &DeviceBase::getPlatform, DOC(dai, DeviceBase, getPlatform))
-        .def("getPlatformAsString", &DeviceBase::getPlatformAsString, DOC(dai, DeviceBase, getPlatformAsString));
+        .def("getPlatformAsString", &DeviceBase::getPlatformAsString, DOC(dai, DeviceBase, getPlatformAsString))
+        .def("getReplayCacheInfo", &DeviceBase::getReplayCacheInfo, py::call_guard<py::gil_scoped_release>(), DOC(dai, DeviceBase, getReplayCacheInfo))
+        .def("setReplayCacheLimit",
+             &DeviceBase::setReplayCacheLimit,
+             py::arg("bytes"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBase, setReplayCacheLimit))
+        .def("clearReplayCache", &DeviceBase::clearReplayCache, py::call_guard<py::gil_scoped_release>(), DOC(dai, DeviceBase, clearReplayCache));
 
     bindConstructors<Device>(device);
 

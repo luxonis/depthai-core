@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/NeuralDepth.hpp"
 
+#include <limits>
+
 #include "pipeline/node/NeuralNetwork.hpp"
 
 namespace dai {
@@ -76,8 +78,16 @@ void NeuralDepth::buildInternal() {
     rectification->setOutputSize(getInputSize(defaultModel));
     sync->out.link(messageDemux->input);
 
-    messageDemux->outputs["left"].link(rectification->input1);
-    messageDemux->outputs["right"].link(rectification->input2);
+    for(auto* toGray : {&*leftToGray, &*rightToGray}) {
+        toGray->setRunOnHost(false);
+        toGray->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+        toGray->setMaxOutputFrameSize(std::numeric_limits<int>::max());  // The default of 1 MiB drops frames above 1280x800
+    }
+    messageDemux->outputs["left"].link(leftToGray->inputImage);
+    messageDemux->outputs["right"].link(rightToGray->inputImage);
+
+    leftToGray->out.link(rectification->input1);
+    rightToGray->out.link(rectification->input2);
 
     rectification->output1.link(leftInternal);
     rectification->output2.link(rightInternal);

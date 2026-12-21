@@ -23,8 +23,8 @@ void bind_imagefilters(py::module& m, void* pCallstack) {
              DOC(dai, ImageFiltersConfig, updateFilterAtIndex))
         .def("setProfilePreset", &ImageFiltersConfig::setProfilePreset, DOC(dai, ImageFiltersConfig, setProfilePreset));
 
-    py::class_<ToFDepthConfidenceFilterConfig, Py<ToFDepthConfidenceFilterConfig>, Buffer, py::smart_holder>
-        depthConfidenceFilterConfig(m, "ToFDepthConfidenceFilterConfig", DOC(dai, ToFDepthConfidenceFilterConfig));
+    py::class_<ToFDepthConfidenceFilterConfig, Py<ToFDepthConfidenceFilterConfig>, Buffer, py::smart_holder> depthConfidenceFilterConfig(
+        m, "ToFDepthConfidenceFilterConfig", DOC(dai, ToFDepthConfidenceFilterConfig));
     depthConfidenceFilterConfig.def(py::init<>());
     depthConfidenceFilterConfig
         .def_readwrite(

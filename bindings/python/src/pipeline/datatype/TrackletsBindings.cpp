@@ -1,15 +1,14 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/Tracklets.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_tracklets(pybind11::module& m, void* pCallstack) {
     using namespace dai;

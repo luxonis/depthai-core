@@ -4,9 +4,8 @@
 #include <limits>
 #include <sstream>
 
-#include "camera/HalBufferMemory.hpp"
+#include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaHeapMemory.hpp"
-#include "utilities/GstBufferMemory.hpp"
 
 namespace dai::gate::utility {
 
@@ -22,31 +21,13 @@ std::optional<ExternalMemoryInfo> getExternalMemoryInfo(const std::shared_ptr<Of
         return std::nullopt;
     }
 
-    if(auto dmaHeapMemory = ConvertedOffsetMemory::cast<DmaHeapMemory>(memory); dmaHeapMemory != nullptr) {
-        info.dmaBufFd = dmaHeapMemory->fd();
-        info.allocationOwner = dmaHeapMemory->getAllocationOwner();
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
-    }
-
-    if(auto halBufferMemory = ConvertedOffsetMemory::cast<HalBufferMemory>(memory); halBufferMemory != nullptr) {
-        if(halBufferMemory->privHnd == nullptr) {
-            return std::nullopt;
-        }
-        info.dmaBufFd = halBufferMemory->privHnd->fd;
-        info.allocationOwner = halBufferMemory;
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
-    }
-
-    if(auto gstMemory = ConvertedOffsetMemory::cast<GstBufferMemory>(memory); gstMemory != nullptr) {
-        if(gstMemory->map.memory == nullptr || !gst_is_fd_memory(gstMemory->map.memory)) {
-            return std::nullopt;
-        }
-        info.dmaBufFd = gst_fd_memory_get_fd(gstMemory->map.memory);
-        info.allocationOwner = gstMemory;
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
-    }
-
-    return std::nullopt;
+    const auto source = ConvertedOffsetMemory::cast<Memory>(memory);
+    if(source == nullptr || std::dynamic_pointer_cast<AcceleratorMemory>(source) != nullptr) return std::nullopt;  // host frames are uploaded instead
+    info.dmaBufFd = AcceleratorMemory::dmaBufFd(*source);
+    if(info.dmaBufFd < 0) return std::nullopt;
+    const auto dmaHeapMemory = std::dynamic_pointer_cast<DmaHeapMemory>(source);
+    info.allocationOwner = dmaHeapMemory != nullptr ? dmaHeapMemory->getAllocationOwner() : source;
+    return info;
 }
 #endif
 

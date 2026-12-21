@@ -1,12 +1,13 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <tuple>
 
-#include "depthai/properties/VideoEncoderProperties.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/properties/VideoEncoderProperties.hpp"
 #include "depthai/utility/Memory.hpp"
 #include "pipeline/node/rvc4/VideoEncoderPts.hpp"
 #include "utilities/GstBufferMemory.hpp"
@@ -21,18 +22,14 @@ class GstVaapiEnc {
     GMainLoop* main_loop;
     GstElement* pipeline;
     GstElement* src;
-    GstElement* videoconvert;
     GstElement* encoder;
     GstElement* capsfilter;
     GstElement* appsink;
     GstBus* bus;
-    GstBufferPool* fdMemoryPool = nullptr;
     GstAllocator* inputFdAllocator = nullptr;
     std::shared_ptr<spdlog::async_logger> logger;
 
     GstVaapiEnc(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger);
-
-    const char* get_encoder_name_by_video_prop(dai::VideoEncoderProperties::Profile profile);
 
     std::function<void(const uint8_t* buffer, const int size, const int width, const int height)> handle_buffer;
 
@@ -45,6 +42,8 @@ class GstVaapiEnc {
     }
     void set_appsrc_caps(const int width, const int height, const int fps, dai::ImgFrame::Type type);
     void set_encoder_props(dai::VideoEncoderProperties props);
+    void requestKeyframe();
+    void noteEncodedFrame();
     std::tuple<bool, std::string> push_to_encoder(std::shared_ptr<dai::ImgFrame> frame);
     void run(bool run_in_thread);
     void stop();
@@ -52,9 +51,11 @@ class GstVaapiEnc {
     dai::VideoEncoderProperties props;
     int width, height;
 
-    private:
-    static constexpr const int FD_MEMPOOL_MIN_BUFFERS = 2;
-    static constexpr const int FD_MEMPOOL_MAX_BUFFERS = 10;
+   private:
+    std::atomic<bool> keyframeRequested{false};
+    std::atomic<bool> encoderStarted{false};
+
+    void emitQueuedKeyframe();
 
     dai::gate::VideoEncoderPts inputPts;
 };

@@ -1,21 +1,20 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "ndarray_converter.h"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<SpatialImgDetection> spatialImgDetection(m, "SpatialImgDetection", DOC(dai, SpatialImgDetection));
-    py::class_<SpatialImgDetections, Py<SpatialImgDetections>, Buffer, ProtoSerializable, Transformable, py::smart_holder>
-        spatialImgDetections(m, "SpatialImgDetections", DOC(dai, SpatialImgDetections));
+    py::class_<SpatialImgDetections, Py<SpatialImgDetections>, Buffer, ProtoSerializable, Transformable, py::smart_holder> spatialImgDetections(
+        m, "SpatialImgDetections", DOC(dai, SpatialImgDetections));
 
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();

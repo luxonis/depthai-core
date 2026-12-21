@@ -30,10 +30,14 @@ class WarpDispatcher {
     uint32_t Close();
 
     uint32_t getMinOutImgSize() const;  // Minimum output frame buffer size in bytes; valid after Init
+    uint32_t getMinInImgSize() const;   // Minimum size of a copied input frame buffer in bytes; valid after Init
 
     void SetWarpMesh(std::vector<double>& rawGridX, std::vector<double>& rawGridY, size_t inputIndex = 0);
     void SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex = 0);
-    static void ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY);
+    void SetWarpMeshFromMaps(
+        const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float meshPointOffsetFromPixelCenter, size_t inputIndex = 0);
+    static void ParseMeshResourceData(
+        std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY, bool alignedRows = true);
 
    private:
     std::shared_ptr<dai::AcceleratorMemory> runningInput, runningOutput;  // Buffers of the last RunAsync; they stay valid until Wait

@@ -14,6 +14,7 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
    public:
     constexpr static const char* NAME = "Warp";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    ~Warp() override;
 
    private:
     void setWarpMesh(const float* meshData, int numMeshPoints, int width, int height);

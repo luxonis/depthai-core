@@ -3,10 +3,9 @@
 #include <memory>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/AutoCalibrationResult.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 void bind_auto_calibration_result(pybind11::module& m, void* pCallstack) {
     using namespace dai;

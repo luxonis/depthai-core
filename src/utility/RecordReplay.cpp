@@ -1,7 +1,5 @@
 #include "depthai/utility/RecordReplay.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <mcap/types.hpp>
 #include <optional>
 #include <stdexcept>
@@ -10,6 +8,7 @@
 #include "RecordReplayImpl.hpp"
 #include "build/version.hpp"
 #include "utility/Compression.hpp"
+#include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include <google/protobuf/descriptor.pb.h>
@@ -39,11 +38,26 @@ std::string fdSet(const google::protobuf::Descriptor* d) {
     return fd_set.SerializeAsString();
 }
 
-mcap::Schema createSchema(const google::protobuf::Descriptor* d) {
-    mcap::Schema schema(d->full_name(), "protobuf", fdSet(d));
-    return schema;
-}
 #endif
+
+void ByteRecorder::init(const std::string& filePath,
+                        RecordConfig::CompressionLevel compressionLevel,
+                        const std::string& channelName,
+                        const ProtoSerializable::SchemaPair& schema) {
+    if(initialized) {
+        throw std::runtime_error("ByteRecorder already initialized");
+    }
+    if(filePath.empty()) {
+        throw std::runtime_error("ByteRecorder file path is empty");
+    }
+    setWriter(filePath, compressionLevel);
+    mcap::Schema mcapSchema(schema.schemaName, "protobuf", schema.schema);
+    writer.addSchema(mcapSchema);
+    mcap::Channel channel(channelName, "protobuf", mcapSchema.id);
+    writer.addChannel(channel);
+    channelId = channel.id;
+    initialized = true;
+}
 
 void ByteRecorder::setWriter(const std::string& filePath, RecordConfig::CompressionLevel compressionLevel) {
     auto options = mcap::McapWriterOptions("protobuf");
@@ -53,36 +67,56 @@ void ByteRecorder::setWriter(const std::string& filePath, RecordConfig::Compress
             options.compression = mcap::Compression::None;
             break;
         case RecordConfig::CompressionLevel::FASTEST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Fastest;
             break;
         case RecordConfig::CompressionLevel::FAST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Fast;
             break;
         case RecordConfig::CompressionLevel::DEFAULT:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Default;
             break;
         case RecordConfig::CompressionLevel::SLOW:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Slow;
             break;
         case RecordConfig::CompressionLevel::SLOWEST:
+            options.compression = mcap::Compression::Lz4;
             options.compressionLevel = mcap::CompressionLevel::Slowest;
             break;
     }
-    options.compression = mcap::Compression::Lz4;
-    const auto res = writer.open(filePath, options);
-    if(!res.ok()) {
-        throw std::runtime_error("Failed to open file for writing: " + res.message);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output.open(filePath, std::ios::binary | std::ios::trunc);
+    try {
+        writer.open(output, options);
+        initialized = true;
+    } catch(...) {
+        writer.terminate();
+        throw;
     }
 }
 
 ByteRecorder::~ByteRecorder() {
-    close();
+    try {
+        close();
+    } catch(const std::exception&) {
+    }
 }
 
 void ByteRecorder::close() {
     if(initialized) {
-        writer.close();
         initialized = false;
+        try {
+            writer.close();
+            output.close();
+        } catch(...) {
+            writer.terminate();
+            output.exceptions(std::ios::goodbit);
+            output.close();
+            throw;
+        }
     }
 }
 
@@ -159,16 +193,45 @@ std::optional<std::tuple<uint32_t, uint32_t>> BytePlayer::getVideoSize(const std
     return std::nullopt;
 #else
     (void)filePath;
-    throw std::runtime_error("BytePlayer::getVideoSize requires protobuf support");
+    throw std::runtime_error("Reading video size from .mcap metadata requires protobuf support");
 #endif
+}
+
+bool ensureRecordDirectory(const std::filesystem::path& directory, std::string& failure) {
+    if(directory.empty()) {
+        failure = "is empty";
+        return false;
+    }
+    std::error_code error;
+    const auto status = std::filesystem::status(directory, error);
+    if(!error && std::filesystem::is_directory(status)) {
+        failure.clear();
+        return true;
+    }
+    if(!error && std::filesystem::exists(status)) {
+        failure = "is not a directory";
+        return false;
+    }
+    error.clear();
+    std::filesystem::create_directories(directory, error);
+    if(error || !std::filesystem::is_directory(directory)) {
+        failure = error ? error.message() : "could not be created";
+        return false;
+    }
+    failure.clear();
+    return true;
 }
 
 bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) {
     if(!platform::checkPathExists(recordPath)) {
         if(recordPath.extension() != ".json") {
-            std::filesystem::create_directories(recordPath);
+            std::string failure;
+            if(!ensureRecordDirectory(recordPath, failure)) {
+                logger::warn("DEPTHAI_RECORD path could not be created: {}. Record disabled.", failure);
+                return false;
+            }
         } else {
-            spdlog::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
+            logger::warn("DEPTHAI_RECORD path does not exist or is invalid. Record disabled.");
             return false;
         }
     }
@@ -176,7 +239,7 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
         config.outputDir = recordPath;
     } else {
         if(recordPath.extension() != ".json") {
-            spdlog::warn("DEPTHAI_RECORD path is not a directory or a json file. Record disabled.");
+            logger::warn("DEPTHAI_RECORD path is not a directory or a json file. Record disabled.");
             return false;
         }
         try {
@@ -184,46 +247,20 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
             json j = json::parse(file);
             config = j.get<RecordConfig>();
 
-            if(platform::checkPathExists(config.outputDir, true)) {
-                recordPath = config.outputDir;
-            } else {
-                spdlog::warn("DEPTHAI_RECORD outputDir is not a directory. Record disabled.");
+            std::string failure;
+            if(!ensureRecordDirectory(config.outputDir, failure)) {
+                logger::warn("DEPTHAI_RECORD outputDir {}: {}. Record disabled.", config.outputDir.string(), failure);
                 return false;
             }
+            recordPath = config.outputDir;
+        } catch(const std::invalid_argument&) {
+            throw;
         } catch(const std::exception& e) {
-            spdlog::warn("Error while processing DEPTHAI_RECORD json file: {}. Record disabled.", e.what());
+            logger::warn("Error while processing DEPTHAI_RECORD json file: {}. Record disabled.", e.what());
             return false;
         }
     }
     return true;
-}
-
-bool allMatch(const std::vector<std::string>& v1, const std::vector<std::string>& v2) {
-    for(const auto& el : v1) {
-        if(std::find(v2.begin(), v2.end(), el) == v2.end()) return false;
-    }
-    return true;
-}
-std::string matchTo(const std::vector<std::string>& deviceIds, const std::vector<std::string>& filenames, const std::vector<std::string>& nodenames) {
-    std::string deviceId = "";
-    for(const auto& id : deviceIds) {
-        std::vector<std::string> matches;
-        for(const auto& filename : filenames) {
-            if(filename.size() >= 4 && filename.substr(filename.size() - 4, filename.size()) != "meta" && filename.find(id) != std::string::npos) {
-                matches.push_back(filename.substr(id.size() + 1, filename.find_last_of('.') - id.size() - 1));
-            }
-        }
-        if(matches.size() == nodenames.size()) {
-            if(allMatch(matches, nodenames)) {
-                if(deviceId.empty()) {
-                    deviceId = id;
-                } else {
-                    throw std::runtime_error("Multiple recordings match the pipeline configuration - unsupported.");
-                }
-            }
-        }
-    }
-    return deviceId;
 }
 
 #ifndef DEPTHAI_HAVE_OPENCV_SUPPORT

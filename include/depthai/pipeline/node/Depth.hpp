@@ -53,7 +53,7 @@ class Depth : public DeviceNodeGroup {
     };
 
     /**
-     * Algorithm-specific configuration (DeviceModelZoo for NEURAL, StereoDepth::PresetMode for STEREO,
+     * Algorithm-specific configuration (DeviceModelZoo for NEURAL or NEURAL_ASSISTED_STEREO, StereoDepth::PresetMode for STEREO,
      * or std::monostate for backends without a selectable profile).
      */
     using Config = std::variant<std::monostate, DeviceModelZoo, StereoDepth::PresetMode>;
@@ -89,22 +89,25 @@ class Depth : public DeviceNodeGroup {
     /**
      * Set stereo camera FPS for stereo-based backends.
      * Must be called before first output access or hasRectifiedOutputs() call.
-     * @param fps Requested FPS; uses Camera default if not set
+     * @param fps Requested stereo camera FPS; uses Camera default if not set. On RVC4 it is a requirement: wiring throws when no backend, model or fixed camera
+     * FPS can serve it. Exceptions: an explicit StereoDepth backend only warns, and ToF backends do not check their own limit. Without a size, existing camera
+     * outputs then do not set the processing size: it is the smaller of the two cameras' sensor modes, each fixed in Camera::build() or the default full-FOV
+     * mode. Runtime throughput may vary.
      */
     std::shared_ptr<Depth> build(std::optional<float> fps = std::nullopt);
 
     /**
      * Set algorithm and optional FPS before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps = std::nullopt);
 
     /**
-     * Set algorithm, optional FPS, and preferred depth output size before wiring.
+     * Set algorithm, optional FPS, and preferred internal processing size before wiring.
      * @param algorithm Backend to use
-     * @param fps Requested stereo camera FPS
-     * @param size preferred depth output size. Used when no upstream Camera is present
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
+     * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm, std::optional<float> fps, std::optional<std::pair<uint32_t, uint32_t>> size);
 
@@ -112,8 +115,8 @@ class Depth : public DeviceNodeGroup {
      * Set algorithm and config before wiring. algorithm must not be AUTO.
      * @param algorithm Backend to use
      * @param config Algorithm-specific configuration
-     * @param fps Requested stereo camera FPS
-     * @param size preferred depth output size. Used when no upstream Camera is present
+     * @param fps Requested stereo camera FPS; a requirement on RVC4, see build(fps)
+     * @param size preferred internal processing size; setAlignTo() determines aligned output geometry
      */
     std::shared_ptr<Depth> build(Algorithm algorithm,
                                  Config config,
@@ -272,21 +275,28 @@ class Depth : public DeviceNodeGroup {
 
     static StereoPair selectStereoPair(const std::vector<StereoPair>& pairs, const std::optional<StereoPair>& requested);
 
+    static std::optional<float> profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution);
+
     static bool exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height);
 
     static Selection selectBackend(Platform platform,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
-                                   const std::vector<Algorithm>& supportedAlgorithms,
+                                   std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
-                                   bool requireFpsAndResolutionMatch = false);
+                                   bool fpsPinned = false,
+                                   bool allowAnyNeuralSize = false,
+                                   float cameraFps = 0.f);
 
-    void resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
+    std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 
     StereoWiring ensureStereoOutputs(Pipeline& pipeline,
                                      const StereoPair& pair,
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
                                      const std::optional<float>& fps);
+
+    static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested,
+                                                       DeviceModelZoo model);  // >= model input, width % 128 == 0, height % 4 == 0
 
     void wireAlignment(Algorithm active, const std::shared_ptr<Device>& device);
 
