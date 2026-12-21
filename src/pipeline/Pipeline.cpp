@@ -1883,7 +1883,7 @@ void PipelineImpl::startDevicePipelineMonitor() {
         if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
 #endif
     }
-    if(replayDevices.empty() && recordDevices.empty()) return;
+    if(getAllAssignedDevices().empty()) return;
 
     std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
     devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
@@ -1899,7 +1899,8 @@ void PipelineImpl::startDevicePipelineMonitor() {
             return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && running && !stopping;
         };
         std::unordered_set<const Device*> recordTransferStarted;
-        while(running && !stopping) {
+        constexpr int OTHER_DEVICE_CHECK_PERIOD = 10;
+        for(int iteration = 0; running && !stopping; iteration++) {
             for(const auto& device : recordDevices) {
                 if(!running || stopping) return;
                 if(recordTransferStarted.count(device.get()) != 0 || !pipelineStopped(device, "record")) continue;
@@ -1919,6 +1920,24 @@ void PipelineImpl::startDevicePipelineMonitor() {
                     Logging::getInstance().logger.error("Failed to stop pipeline after device replay completion: {}", ex.what());
                 }
                 return;
+            }
+            if(iteration % OTHER_DEVICE_CHECK_PERIOD == 0) {
+                for(const auto& device : getAllAssignedDevices()) {
+                    if(!running || stopping) return;
+                    if(std::find(replayDevices.begin(), replayDevices.end(), device) != replayDevices.end()
+                       || std::find(recordDevices.begin(), recordDevices.end(), device) != recordDevices.end()) {
+                        continue;
+                    }
+                    if(!pipelineStopped(device, "device")) continue;
+                    Logging::getInstance().logger.error("The pipeline on device {} stopped, see the device log for the reason. Stopping the pipeline.",
+                                                        device->getDeviceId());
+                    try {
+                        stop();
+                    } catch(const std::exception& ex) {
+                        Logging::getInstance().logger.error("Failed to stop pipeline after the device pipeline stopped: {}", ex.what());
+                    }
+                    return;
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
