@@ -35,9 +35,10 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
              &ToFStereoFusion::build,
              py::arg("left"),
              py::arg("right"),
-             py::arg("fps") = 30.0f,
+             py::arg("fps") = std::optional<float>{},
              py::arg("model") = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800,
-             DOC(dai, beta, node, ToFStereoFusion, build));
+             DOC(dai, beta, node, ToFStereoFusion, build))
+        .def_static("getMaxFps", &ToFStereoFusion::getMaxFps, py::arg("model"), DOC(dai, beta, node, ToFStereoFusion, getMaxFps));
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     node.def_property_readonly(

@@ -43,9 +43,14 @@ std::pair<uint32_t, uint32_t> tofRawSizeFromEnvironment(std::pair<uint32_t, uint
     return size;
 }
 
-std::pair<uint32_t, uint32_t> fusionNetworkSize(DeviceModelZoo model) {
-    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1280X800) return {1280, 800};
-    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1024X640) return {1024, 640};
+struct FusionNetwork {
+    std::pair<uint32_t, uint32_t> size;
+    float maxFps;
+};
+
+FusionNetwork fusionNetwork(DeviceModelZoo model) {
+    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1280X800) return {{1280, 800}, 20.0f};
+    if(model == DeviceModelZoo::TOF_NEURAL_FUSION_1024X640) return {{1024, 640}, 30.0f};
     throw std::invalid_argument("ToFStereoFusion model must be TOF_NEURAL_FUSION_1280X800 or TOF_NEURAL_FUSION_1024X640");
 }
 
@@ -59,6 +64,10 @@ ToFStereoFusion::ToFStereoFusion(const std::shared_ptr<Device>& device)
 }
 
 ToFStereoFusion::~ToFStereoFusion() = default;
+
+float ToFStereoFusion::getMaxFps(DeviceModelZoo model) {
+    return fusionNetwork(model).maxFps;
+}
 
 ToFStereoFusion::Properties& ToFStereoFusion::getProperties() {
     properties.initialConfig = *initialConfig;
@@ -90,11 +99,17 @@ void ToFStereoFusion::buildInternal() {
 
 std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<dai::node::Camera>& left,
                                                         const std::shared_ptr<dai::node::Camera>& right,
-                                                        float fps,
+                                                        std::optional<float> requestedFps,
                                                         DeviceModelZoo model) {
-    const auto networkSize = fusionNetworkSize(model);
+    const auto network = fusionNetwork(model);
+    const auto networkSize = network.size;
+    const float fps = requestedFps.value_or(network.maxFps);
     if(!std::isfinite(fps) || fps <= 0.0f) {
         throw std::invalid_argument("ToFStereoFusion FPS must be finite and positive");
+    }
+    if(fps > network.maxFps) {
+        throw std::invalid_argument(
+            fmt::format("ToFStereoFusion FPS must not be above {} for the {}x{} network", network.maxFps, networkSize.first, networkSize.second));
     }
     if(!left || !right) {
         throw std::invalid_argument("ToFStereoFusion requires two camera nodes");

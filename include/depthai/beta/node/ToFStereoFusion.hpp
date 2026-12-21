@@ -10,6 +10,7 @@
 #include <depthai/pipeline/node/Rectification.hpp>
 #include <depthai/pipeline/node/Sync.hpp>
 #include <depthai/pipeline/node/ToF.hpp>
+#include <optional>
 
 namespace dai::beta::node {
 
@@ -55,15 +56,24 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
      * @note This node is supported on RVC4 devices only.
      * @param left Left camera node.
      * @param right Right camera node.
-     * @param fps Frame rate for the stereo camera inputs and ToF subnode. Must be finite and positive. Defaults to 30 FPS.
+     * @param fps Frame rate for the stereo camera inputs and ToF subnode. Must be finite, positive and not above getMaxFps(model). Defaults to
+     * getMaxFps(model).
      * @param model Fusion network: TOF_NEURAL_FUSION_1280X800 (default) or TOF_NEURAL_FUSION_1024X640, which is faster. The outputs have the size of the
      * network.
      * @return This node.
      */
     std::shared_ptr<ToFStereoFusion> build(const std::shared_ptr<dai::node::Camera>& left,
                                            const std::shared_ptr<dai::node::Camera>& right,
-                                           float fps = 30.0f,
+                                           std::optional<float> fps = std::nullopt,
                                            DeviceModelZoo model = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800);
+
+    /**
+     * Highest frame rate that build() accepts for a fusion network.
+     *
+     * @param model Fusion network: TOF_NEURAL_FUSION_1280X800 (20 FPS) or TOF_NEURAL_FUSION_1024X640 (30 FPS).
+     * @return Frame rate limit in frames per second.
+     */
+    static float getMaxFps(DeviceModelZoo model);
 
     /** Initial confidence threshold. */
     std::shared_ptr<ToFStereoFusionConfig> initialConfig;

@@ -347,6 +347,12 @@ TEST_CASE("ToFStereoFusion: FPS configures stereo and ToF subnodes", "[fusion-co
         REQUIRE_THROWS_WITH(fusion->build(left, right, fps), "ToFStereoFusion FPS must be finite and positive");
     }
     REQUIRE_THROWS_WITH(fusion->build(left, right, 16.f), "ToFStereoFusion camera FPS must not be below fusion FPS");
+    REQUIRE(beta::node::ToFStereoFusion::getMaxFps(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800) == 20.f);
+    REQUIRE(beta::node::ToFStereoFusion::getMaxFps(DeviceModelZoo::TOF_NEURAL_FUSION_1024X640) == 30.f);
+    REQUIRE_THROWS_WITH(fusion->build(left, right, 21.f, DeviceModelZoo::TOF_NEURAL_FUSION_1280X800),
+                        "ToFStereoFusion FPS must not be above 20 for the 1280x800 network");
+    REQUIRE_THROWS_WITH(fusion->build(left, right, 31.f, DeviceModelZoo::TOF_NEURAL_FUSION_1024X640),
+                        "ToFStereoFusion FPS must not be above 30 for the 1024x640 network");
     left->properties.fps = CameraProperties::AUTO;
     right->properties.fps = CameraProperties::AUTO;
     fusion->build(left, right, 15.f);
@@ -829,7 +835,7 @@ TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]")
         SKIP("Requires RVC4 with stereo and ToF.");
     }
     auto depth = pipeline.create<node::Depth>();
-    float expectedFps = 30.f;
+    float expectedFps = 20.f;
     SECTION("explicit fusion") {
         depth->build(node::Depth::Algorithm::TOF_STEREO_FUSION);
     }

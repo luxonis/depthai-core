@@ -1033,12 +1033,13 @@ void Depth::buildInternal() {
                         fps = std::min(fps, camera->properties.fps);
                     }
                 }
+                fps = std::min(fps, beta::node::ToFStereoFusion::getMaxFps(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800));
             }
             if(!left) left = pipeline.create<Camera>(device)->build(pair.left, std::nullopt, fps);
             if(!right) right = pipeline.create<Camera>(device)->build(pair.right, std::nullopt, fps);
             tofStereoFusionBackend_ = beta::node::ToFStereoFusion::create(device);
             add(tofStereoFusionBackend_);
-            tofStereoFusionBackend_->build(left, right, fps);
+            tofStereoFusionBackend_->build(left, right, fps, DeviceModelZoo::TOF_NEURAL_FUSION_1280X800);
             depthOut_ = &tofStereoFusionBackend_->depth;
             confidenceOut_ = &tofStereoFusionBackend_->confidence;
             rectifiedLeftOut_ = &tofStereoFusionBackend_->rectification->output1;
