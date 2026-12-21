@@ -441,11 +441,9 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        // DynamicCalibration updates extrinsics only, so lens refinements stay valid. The EEPROM cannot store
-        // refinements yet, so omit them from the flashed copy only and keep the refined handler active at runtime.
         auto eepromData = handler.getEepromData();
         const bool dropRefinements = getPlatform() != Platform::RVC4 && !eepromData.distortionRefinements.empty();
-        if(dropRefinements) eepromData.distortionRefinements.clear();
+        if(dropRefinements) eepromData.distortionRefinements.clear();  // RVC2 EEPROM cannot store refinements; restored at runtime below
         device->flashCalibration(CalibrationHandler(eepromData));
         if(dropRefinements) {
             logger->info("The EEPROM stores the calibration without its distortion refinements; they stay active until the device restarts");
