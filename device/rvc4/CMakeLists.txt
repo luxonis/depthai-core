@@ -590,7 +590,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ImageAlign/ImageAlignGPU.cpp
     src/pipeline/node/ImageAlign/ImageAlign.cpp
     src/pipeline/node/ToF/ToF.cpp
-    src/pipeline/node/ToF/BleedingFilter.cpp
     ${DEPTHAI_DEVICE_TOF_SOURCES}
 
     # Camera
