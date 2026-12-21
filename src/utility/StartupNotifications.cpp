@@ -10,12 +10,17 @@
 
 #include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
+#include "utility/ProcessLocal.hpp"
 
 namespace dai {
 namespace utility {
 
 nlohmann::json getStartupNotifications(const std::string& url, const std::atomic<bool>* cancel) {
     if(url.empty() || (cancel && cancel->load())) {
+        return nlohmann::json::object();
+    }
+    if(isMacOSForkChild()) {
+        logger::debug("Startup notifications disabled in a fork child on macOS");
         return nlohmann::json::object();
     }
 
