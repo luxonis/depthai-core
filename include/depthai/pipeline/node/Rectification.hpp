@@ -42,7 +42,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     /**
      * Input for the synced pair. On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host.
      */
-    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 4, {{DatatypeEnum::MessageGroup, false}}}};
+    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 1, {{DatatypeEnum::MessageGroup, false}}}};
 #endif
 
     /**
@@ -146,7 +146,7 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
     void buildStage1() override;
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    Input inputSyncInternal{*this, { "inputSync", DEFAULT_GROUP, true, 4, { { DatatypeEnum::MessageGroup, false } } }};
+    Input inputSyncInternal{*this, { "inputSync", DEFAULT_GROUP, true, 1, { { DatatypeEnum::MessageGroup, false } } }};
 #endif
 
     bool runOnHostVar = false;
