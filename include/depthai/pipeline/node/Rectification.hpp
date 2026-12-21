@@ -13,11 +13,8 @@ namespace node {
 /**
  * @brief Rectification node. Rectifies a pair of images.
  *
- * The node pairs its two inputs by timestamp before it rectifies them. It creates and links these subnodes:
- *   input1 -> Sync -> rectification
- *   input2 ->
- * The rectification reads each pair as one MessageGroup ('input1', 'input2') from the Sync subnode.
- * A frame without a partner within the sync threshold of the Sync subnode (10 ms by default) is dropped.
+ * The node rectifies pairs of frames. Link either input1 and input2, which the Sync subnode pairs by timestamp,
+ * or syncedInputs, with pairs that are already synced.
  */
 class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, RectificationProperties>, public HostRunnable {
    public:
@@ -38,12 +35,13 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
      */
     Input& input1{sync->inputs["input1"]};
     Input& input2{sync->inputs["input2"]};
-#else
-    /**
-     * Input for the synced pair. On the device the Sync subnode is a separate node, so this is the input that 'inputSyncInternal' is on the host.
-     */
-    Input inputSync{*this, {"inputSync", DEFAULT_GROUP, true, 1, {{DatatypeEnum::MessageGroup, false}}}};
 #endif
+
+    /**
+     * Pairs that are already synced: a MessageGroup with the ImgFrames 'input1' and 'input2', for example from a Sync node with inputs of these names.
+     * Link it instead of input1 and input2, so the pair is not synced a second time. Blocking, with a queue of 1 pair.
+     */
+    Input syncedInputs{*this, {"inputSync", DEFAULT_GROUP, true, 1, {{DatatypeEnum::MessageGroup, false}}}};
 
     /**
      * Passthrough for input messages (so the node can be placed between other nodes)
@@ -144,10 +142,6 @@ class Rectification : public DeviceNodeCRTP<DeviceNode, Rectification, Rectifica
 
    private:
     void buildStage1() override;
-
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    Input inputSyncInternal{*this, { "inputSync", DEFAULT_GROUP, true, 1, { { DatatypeEnum::MessageGroup, false } } }};
-#endif
 
     bool runOnHostVar = false;
 };

@@ -54,6 +54,13 @@ TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]"
         REQUIRE(rectification->sync->out.getConnections().size() == 1);
     }
 
+    SECTION("input1 and input2 cannot be linked together with syncedInputs") {
+        source->syncedOutput.link(rectification->syncedInputs);
+        source->output1.link(rectification->input1);
+        source->output2.link(rectification->input2);
+        REQUIRE_THROWS_WITH(pipeline.build(), Catch::Matchers::ContainsSubstring("not both"));
+    }
+
     SECTION("only ImgFrame outputs can be linked") {
         // syncedOutput sends a MessageGroup, which the Sync subnode's inputs would take
         REQUIRE_THROWS(source->syncedOutput.link(rectification->input1));
@@ -475,6 +482,33 @@ std::shared_ptr<dai::ImgFrame> pairFrame(bool right, int sequenceNum, std::chron
     return frame;
 }
 }  // namespace
+
+TEST_CASE("Rectification takes a pair that is already synced on syncedInputs", "[Rectification]") {
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    sync->setRunOnHost(true);
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setRunOnHost(true);
+    auto left = sync->inputs["input1"].createInputQueue();
+    auto right = sync->inputs["input2"].createInputQueue();
+    sync->out.link(rectify->syncedInputs);
+    auto output1 = rectify->output1.createOutputQueue();
+    auto output2 = rectify->output2.createOutputQueue();
+    pipeline.build();
+    pipeline.start();
+    const auto timestamp = std::chrono::steady_clock::now();
+    left->send(pairFrame(false, 3, timestamp));
+    right->send(pairFrame(true, 3, timestamp));
+    bool timedOut = false;
+    auto frame1 = output1->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    auto frame2 = output2->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(frame1->getSequenceNum() == 3);
+    REQUIRE(frame2->getSequenceNum() == 3);
+    REQUIRE(rectify->sync->out.getConnections().empty());
+    pipeline.stop();
+}
 
 TEST_CASE("Rectification keeps pairing by timestamp after one side loses a frame", "[Rectification]") {
     dai::Pipeline pipeline(false);

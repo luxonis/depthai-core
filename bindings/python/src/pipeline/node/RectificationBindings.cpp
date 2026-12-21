@@ -34,11 +34,18 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
         .def_readonly("output1", &Rectification::output1, DOC(dai, node, Rectification, output1))
         .def_readonly("output2", &Rectification::output2, DOC(dai, node, Rectification, output2))
         .def_readonly("syncedOutput", &Rectification::syncedOutput, DOC(dai, node, Rectification, syncedOutput))
+        .def_readonly("syncedInputs", &Rectification::syncedInputs, DOC(dai, node, Rectification, syncedInputs))
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         .def_property_readonly(
-            "input1", [](const Rectification& n) { return &n.sync->inputs["input1"]; }, py::return_value_policy::reference_internal, DOC(dai, node, Rectification, input1))
+            "input1",
+            [](const Rectification& n) { return &n.sync->inputs["input1"]; },
+            py::return_value_policy::reference_internal,
+            DOC(dai, node, Rectification, input1))
         .def_property_readonly(
-            "input2", [](const Rectification& n) { return &n.sync->inputs["input2"]; }, py::return_value_policy::reference_internal, DOC(dai, node, Rectification, input2))
+            "input2",
+            [](const Rectification& n) { return &n.sync->inputs["input2"]; },
+            py::return_value_policy::reference_internal,
+            DOC(dai, node, Rectification, input2))
         .def_property_readonly(
             "sync", [](Rectification& n) { return &(*n.sync); }, py::return_value_policy::reference_internal, DOC(dai, node, Rectification, sync))
 #endif

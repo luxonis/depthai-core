@@ -422,6 +422,41 @@ TEST_CASE("Rectification on the device pairs by timestamp and sends the pair on 
     }
 }
 
+TEST_CASE("Rectification on the device takes a pair that a user Sync already synced", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    auto sync = pipeline.create<dai::node::Sync>();
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    auto left = sync->inputs["input1"].createInputQueue();
+    auto right = sync->inputs["input2"].createInputQueue();
+    sync->out.link(rectify->syncedInputs);
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
+    cv::Mat pixels(400, 640, CV_8UC1, cv::Scalar(90));
+    pipeline.start();
+    const auto now = std::chrono::steady_clock::now();
+    for(int i = 0; i < 3; ++i) {
+        for(int side = 0; side < 2; ++side) {
+            dai::ImgTransformation transformation(640, 400, intrinsic);
+            transformation.setDistortionCoefficients({1e-3f, 0, 0, 0, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            frame->setSequenceNum(5 + i);
+            frame->setTimestamp(now + std::chrono::milliseconds(33 * i));
+            frame->setTimestampDevice(now + std::chrono::milliseconds(33 * i));
+            (side == 0 ? left : right)->send(frame);
+        }
+    }
+    for(int i = 0; i < 3; ++i) {
+        bool timedOut = false;
+        auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(group->get<dai::ImgFrame>("output1")->getSequenceNum() == 5 + i);
+        REQUIRE(group->get<dai::ImgFrame>("output2")->getSequenceNum() == 5 + i);
+    }
+}
+
 TEST_CASE("RVC2 Rectification preserves near-identity pixel centers", "[Rectification][ondevice]") {
     const int height = GENERATE(360, 400);
     dai::Pipeline pipeline;

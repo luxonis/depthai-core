@@ -51,14 +51,21 @@ void Rectification::buildInternal() {
         input->setMaxSize(4);
     }
 
-    sync->out.link(inputSyncInternal);
+    sync->out.link(syncedInputs);
 #endif
 }
 
 void Rectification::buildStage1() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->out.unlink(syncedInputs);
+    const bool pairLinked = syncedInputs.isConnected();
     const bool input1Linked = input1.isConnected();
     const bool input2Linked = input2.isConnected();
+    if(pairLinked) {
+        if(input1Linked || input2Linked) throw std::runtime_error("Rectification: link either 'input1' and 'input2', or 'syncedInputs', not both");
+        return;
+    }
+    sync->out.link(syncedInputs);
     if(input1Linked != input2Linked) {
         throw std::runtime_error(std::string("Rectification requires both 'input1' and 'input2' to be linked; '") + (input1Linked ? "input2" : "input1")
                                  + "' is not");
@@ -108,7 +115,7 @@ void Rectification::remapFrame(const RemapFrame&) {
 void Rectification::run() {
     throw std::runtime_error("Rectification node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
-#else  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#else   // DEPTHAI_HAVE_OPENCV_SUPPORT
 
 std::vector<std::vector<float> > applyRectificationMatrix(const dai::Extrinsics& extrinsics, const cv::Mat& rectificationMatrix) {
     cv::Mat rectificationMatrixInv;
@@ -300,11 +307,6 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
-    #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    auto& pairInput = inputSyncInternal;
-    #else
-    auto& pairInput = inputSync;
-    #endif
     const bool syncedOutputLinked = !syncedOutput.getConnections().empty() || !syncedOutput.getQueueConnections().empty();
     const auto sendOutputs =
         [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2, SyncProperties::TimestampSource pairTimestampSource) {
@@ -326,7 +328,7 @@ void Rectification::run() {
         SyncProperties::TimestampSource pairTimestampSource;
         {
             auto blockEvent = this->inputBlockEvent();
-            auto group = pairInput.get<dai::MessageGroup>();
+            auto group = syncedInputs.get<dai::MessageGroup>();
             input1Frame = group->get<dai::ImgFrame>("input1");
             input2Frame = group->get<dai::ImgFrame>("input2");
             pairTimestampSource = group->getTimestampSource();
