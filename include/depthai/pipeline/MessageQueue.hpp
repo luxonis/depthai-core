@@ -12,6 +12,8 @@
 
 namespace dai {
 
+struct MessageQueueAccess;
+
 /**
  * Thread safe queue to send messages between nodes
  */
@@ -41,6 +43,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId uniqueCallbackId{0};
 
    private:
+    friend struct MessageQueueAccess;
+
     void callCallbacks(const std::shared_ptr<ADatatype>& msg);
     void notifyListeners();
     utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;

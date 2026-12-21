@@ -1,16 +1,16 @@
-#include <cstring>
-#include <memory>
-
-#include "DatatypeBindings.hpp"
-
-#include "depthai/pipeline/datatype/Buffer.hpp"
-#include "depthai/pipeline/datatype/SegmentationMask.hpp"
-#include "ndarray_converter.h"
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 #include <pybind11/stl.h>
+
+#include <cstring>
+#include <memory>
+
+#include "DatatypeBindings.hpp"
+#include "depthai/pipeline/datatype/Buffer.hpp"
+#include "depthai/pipeline/datatype/SegmentationMask.hpp"
+#include "ndarray_converter.h"
 
 namespace {
 py::array_t<std::uint8_t> toNumpyMask(const dai::SegmentationMask& mask, const std::vector<std::uint8_t>& data) {

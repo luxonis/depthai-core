@@ -391,6 +391,10 @@ dai_example_test_relax_fail_regex(script_simple)
 add_python_example(script_all_cameras Script/script_switch_all_cameras.py)
 dai_set_example_test_labels(script_all_cameras ondevice rvc2_all rvc4 rvc4rgb ci)
 
+## Sync node
+add_python_example(sync_runtime_config Sync/sync_runtime_config.py)
+dai_set_example_test_labels(sync_runtime_config ondevice rvc2_all rvc4 ci)
+
 ## Benchmark node
 add_python_example(benchmark_node Benchmark/benchmark_simple.py)
 dai_set_example_test_labels(benchmark_node ondevice rvc2_all rvc4 rvc4rgb ci)
@@ -470,6 +474,11 @@ dai_set_example_test_labels(pointcloud_visualizer ondevice rvc4 ci nowindows)
 if(DEPTHAI_BUILD_BETA)
     add_python_example(multi_device_point_cloud PointCloud/multi_device_point_cloud.py)
 endif()
+
+# Replay examples. No CI labels: replay_on_camera needs a device and a recording,
+# and replay_to_processing needs a recording path.
+add_python_example(replay_on_camera RecordReplay/replay_on_camera.py)
+add_python_example(replay_to_processing RecordReplay/replay_to_processing.py)
 
 # Multi-device examples: registered without labels so they never run in CI
 # (they need at least two devices; the CI test wrapper pins to a single device)

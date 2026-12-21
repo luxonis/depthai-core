@@ -10,6 +10,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -60,6 +61,10 @@
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
 #include "vendor/dai_device_calibration.h"
+#include "pipeline/node/Record/Record.hpp"
+#include "pipeline/node/Replay/Replay.hpp"
+#include "utility/ReplayCacheStore.hpp"
+#include "utilities/RecordingStoreDevice.hpp"
 
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "pipeline/node/Measurements.hpp"
@@ -724,7 +729,6 @@ removed, allows for cleaner consecutive reconnects))
 (SDCard, ...)
     }
 
-
     printf("Graceful shutdown finished...\n");
 
     // if (xlink_allow_soft_reset) {
@@ -797,6 +801,7 @@ int main(int argc, char** args) {
     prctl(PR_SET_DUMPABLE, 1);  // A linked library drops PR_SET_DUMPABLE at startup; without it the kernel skips core dumps
 
     installCrashHandler();
+    dai::replay::useDeviceReplayCache(true);
 
     std::atomic<bool> isWatchdogRunning{true};
     std::thread watchdogThread;
@@ -1051,6 +1056,92 @@ int main(int argc, char** args) {
         });
 
         rpcHandle(*mainRpc, "isRunning", []() { return true; });
+        rpcHandle(*mainRpc, "recordStoreList", []() { return dai::gate::recordingStore()->list(); });
+        rpcHandle(*mainRpc, "recordStoreListFiles", [](std::string name) { return dai::gate::recordingStore()->listFiles(name); });
+        rpcHandle(*mainRpc, "recordStoreReadChunk", [](std::string name, std::string relative, std::uint64_t offset, std::uint64_t length) {
+            return dai::gate::recordingStore()->readChunk(name, relative, offset, length);
+        });
+        rpcHandle(*mainRpc, "recordStoreDelete", [](std::string name) { dai::gate::recordingStore()->remove(name); });
+        rpcHandle(*mainRpc, "recordStorePrepareDownload", []() {
+            std::vector<std::shared_ptr<dai::gate::RecordVideo>> writers;
+            for(const auto& node : pipeline.getAllNodes()) {
+                if(auto record = std::dynamic_pointer_cast<dai::gate::RecordVideo>(node)) writers.push_back(std::move(record));
+            }
+            for(const auto& writer : writers) writer->stop();
+            for(const auto& writer : writers) writer->wait();
+            for(const auto& writer : writers) writer->releaseRecording();
+            std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> statuses;
+            for(const auto& writer : writers) statuses.emplace_back(writer->id, writer->statusMetadata());
+            return statuses;
+        });
+        rpcHandle(*mainRpc, "replayCacheInfo", []() {
+            const auto info = dai::replay::readCacheInfo();
+            std::vector<std::tuple<std::string, std::int32_t, std::string, std::uint64_t, std::int64_t, bool>> rows;
+            for(const auto& entry : info.entries) {
+                rows.emplace_back(entry.key, static_cast<std::int32_t>(entry.kind), entry.sourceHash, entry.sizeBytes, entry.lastUseMs, entry.inUse);
+            }
+            return std::make_tuple(info.limitBytes, info.usedBytes, std::move(rows));
+        });
+        rpcHandle(*mainRpc, "replayCacheSetLimit", [](std::uint64_t bytes) { dai::replay::writeCacheLimit(bytes); });
+        rpcHandle(*mainRpc, "replayCacheClear", []() { dai::replay::clearCache(); });
+        rpcHandle(
+            *mainRpc, "replayCachePrepareFile", [](std::string hash, std::uint64_t totalBytes) { return dai::replay::prepareCacheUpload(hash, totalBytes); });
+        rpcHandle(*mainRpc, "replayCacheBeginDirectory", [](std::string hash, std::map<std::string, std::uint64_t> files) {
+            return dai::replay::prepareCacheDirectoryUpload(hash, files);
+        });
+        rpcHandle(
+            *mainRpc, "replayCacheWriteStream", [](std::string hash, std::string filename, std::uint64_t offset, std::uint64_t size, std::string streamName) {
+                if(size == 0) return;
+                static std::map<std::string, streamId_t> openStreams;
+                auto opened = openStreams.find(streamName);
+                if(opened == openStreams.end()) {
+                    const auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+                    if(streamId == INVALID_STREAM_ID) throw std::runtime_error("Replay cache upload stream cannot be opened");
+                    opened = openStreams.emplace(streamName, streamId).first;
+                }
+                const auto streamId = opened->second;
+                std::exception_ptr writeError;
+                std::vector<std::uint8_t> bytes;
+                std::uint64_t received = 0;
+                while(received < size) {
+                    streamPacketDesc_t* packet = nullptr;
+                    const auto status = XLinkReadData(streamId, &packet);
+                    if(status != X_LINK_SUCCESS) {
+                        openStreams.erase(opened);
+                        throw std::runtime_error("Replay cache upload stream read failed");
+                    }
+                    watchdogKeepalive();
+                    const auto length = static_cast<std::uint64_t>(packet->length);
+                    if(!writeError) {
+                        try {
+                            if(length > size - received) throw std::runtime_error("Replay cache upload stream sent more bytes than announced");
+                            bytes.assign(packet->data, packet->data + length);
+                            dai::replay::writeCacheUpload(hash, filename, offset + received, bytes);
+                        } catch(...) {
+                            writeError = std::current_exception();
+                        }
+                    }
+                    XLinkReleaseData(streamId);
+                    received += length;
+                }
+                if(writeError) std::rethrow_exception(writeError);
+            });
+        rpcHandle(*mainRpc, "replayCacheCommit", [](std::string hash) { dai::replay::commitCacheUpload(hash); });
+        rpcHandle(*mainRpc, "replayCacheAbort", [](std::string hash) { dai::replay::abortCacheUpload(hash); });
+        rpcHandle(*mainRpc, "replayCacheRelease", [](std::vector<std::string> keys) {
+            std::vector<std::shared_ptr<dai::gate::ReplayVideo>> players;
+            std::vector<std::shared_ptr<dai::gate::ReplayMetadataOnly>> metadataPlayers;
+            for(const auto& node : pipeline.getAllNodes()) {
+                if(auto play = std::dynamic_pointer_cast<dai::gate::ReplayVideo>(node)) players.push_back(std::move(play));
+                if(auto play = std::dynamic_pointer_cast<dai::gate::ReplayMetadataOnly>(node)) metadataPlayers.push_back(std::move(play));
+            }
+            for(const auto& play : players) play->stop();
+            for(const auto& play : metadataPlayers) play->stop();
+            for(const auto& play : players) play->wait();
+            for(const auto& play : metadataPlayers) play->wait();
+            dai::replay::releaseCacheEntries(keys, dai::replay::kRpcHolder, 0);
+        });
+        rpcHandle(*mainRpc, "replayCacheSourceSize", [](std::string absolutePath) { return dai::gate::replayCacheSourceSize(absolutePath); });
         rpcHandle(*mainRpc, "hasCrashDump", []() { return false; });
 
         rpcHandle(*mainRpc, "crashDevice", crashDevice);
@@ -1545,7 +1636,6 @@ int main(int argc, char** args) {
                     }
                 });
 
-
                 // Add a warning and graceful shutdown when temperature goes beyond
            junction temperatureProtectionThread = std::thread([systemLogger](){
 
@@ -1685,7 +1775,6 @@ int main(int argc, char** args) {
         read_spi_flash(flashFd, assetsMsgpack.data(), assetsMsgpack.size(),
         sbrOffset + pAssetsSection->offset); watchdog_enable(true);
 
-
         // Allocate space for asset storage (if assets storage size > 0)
         std::uint8_t* assetStorage = nullptr;
         std::uint32_t assetStorageSize = pAssetStorageSection->size;
@@ -1769,7 +1858,6 @@ bool checkBootAndInitFlash(int& flashFd, uint32_t& sbrOffset){
             bootedByBootloader = false;
         }
     }
-
 
     return bootedByBootloader;
 

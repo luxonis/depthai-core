@@ -442,6 +442,8 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
+        // DynamicCalibration updates extrinsics only, so lens refinements stay valid. The EEPROM cannot store
+        // refinements yet, so omit them from the flashed copy only and keep the refined handler active at runtime.
         auto eepromData = handler.getEepromData();
         const bool refined = !eepromData.distortionRefinements.empty();
         eepromData.distortionRefinements.clear();
@@ -836,7 +838,7 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         refined.nx = refinement->nx;
         refined.ny = refinement->ny;
         std::copy(refinement->gridBounds.begin(), refinement->gridBounds.end(), refined.gridBounds.begin());
-        refined.controlPoints.assign(refinement->controlPoints.begin(), refinement->controlPoints.end());
+        refined.coefficients.assign(refinement->coefficients.begin(), refinement->coefficients.end());
         dclDistortion = refined;
     } else if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};

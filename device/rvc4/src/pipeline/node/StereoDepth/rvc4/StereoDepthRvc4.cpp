@@ -3,20 +3,11 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
-
-#include "../StereoDepth.hpp"
-#include "depthai/common/Extrinsics.hpp"
-#include "depthai/common/ImgTransformations.hpp"
-#include "depthai/pipeline/Assets.hpp"
-#include "depthai/utility/matrixOps.hpp"
-#include "pipeline/PipelineBuilder.hpp"
-#include "utility/DistortionRefinementUtils.hpp"
-
-#include <chrono>
 #include <memory>
+#include <opencv2/calib3d.hpp>
 #include <vector>
 
 #include "../BrightnessFilter/BrightnessFilter.hpp"
@@ -24,14 +15,21 @@
 #include "../MedianFilter/MedianFilter.hpp"
 #include "../SpatialFilter/SpatialFilter.hpp"
 #include "../SpeckleFilter/SpeckleFilter.hpp"
+#include "../StereoDepth.hpp"
 #include "../TemporalFilter/TemporalFilter.hpp"
 #include "../ThresholdFilter/ThresholdFilter.hpp"
+#include "depthai/common/Extrinsics.hpp"
+#include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/LockingQueue.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "hexagon/StereoDepthDsp/shared/StereoDepthDspConfig.h"
 #include "hexagon/utilities/utilities.hpp"
+#include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
 
@@ -103,7 +101,7 @@ std::array<std::array<float, 3>, 3> cvMatToArray3x3(const cv::Mat& mat) {
 struct MeshPoint {
     float y = 0.f;
     float x = 0.f;
-    MeshPoint() {};
+    MeshPoint(){};
     MeshPoint(float y, float x) {
         this->y = y;
         this->x = x;
@@ -150,15 +148,8 @@ struct RectificationMatrices {
     cv::Mat KRect2;
 };
 
-RectificationMatrices computeRectificationMatrices(cv::Mat M1,
-                                                   cv::Mat d1,
-                                                   cv::Mat M2,
-                                                   cv::Mat d2,
-                                                   cv::Size imageSize,
-                                                   cv::Mat R,
-                                                   cv::Mat T,
-                                                   cv::Size outSize,
-                                                   const std::optional<float>& alphaScaling) {
+RectificationMatrices computeRectificationMatrices(
+    cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T, cv::Size outSize, const std::optional<float>& alphaScaling) {
     cv::Mat R1, R2, P1, P2, Q;
     cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
     M1.convertTo(_cv_M1, CV_64FC1);
@@ -169,21 +160,8 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     T.convertTo(_cv_T, CV_64FC1);
     _cv_T = _cv_T.t();
 
-    cv::stereoRectify(_cv_M1,
-                      _cv_d1,
-                      _cv_M2,
-                      _cv_d2,
-                      imageSize,
-                      _cv_R,
-                      _cv_T,
-                      R1,
-                      R2,
-                      P1,
-                      P2,
-                      Q,
-                      cv::CALIB_ZERO_DISPARITY,
-                      alphaScaling.value_or(-1.0),
-                      outSize);
+    cv::stereoRectify(
+        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q, cv::CALIB_ZERO_DISPARITY, alphaScaling.value_or(-1.0), outSize);
 
     RectificationMatrices rectification;
     R1.convertTo(rectification.R1, CV_32FC1);
@@ -194,8 +172,9 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
 }
 
 static void refineMesh(const dai::DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+    const dai::utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
     for(auto& p : mesh) {
-        const auto raw = dai::utility::refinePixel(refinement, intrinsicMatrix, {{p.x, p.y}});
+        const auto raw = evaluator.refine({{p.x, p.y}});
         p.x = static_cast<float>(raw[0]);
         p.y = static_cast<float>(raw[1]);
     }
@@ -1545,7 +1524,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     meshWidth = outFrameWidth / stepWidth + 1;
     meshHeight = outFrameHeight / stepHeight + 1;
     meshElemSize = sizeof(MeshPoint);
-    meshSize = meshWidth * meshHeight * sizeof(MeshPoint);
+    meshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
     meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
     meshStrideElems = meshStride / meshElemSize;
 
@@ -1647,8 +1626,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 throw std::runtime_error("LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4");
             }
             meshSize = *properties.mesh.meshSize;
-            int expectedMeshSize = meshWidth * meshHeight * meshElemSize;
-            if(meshSize != expectedMeshSize) {
+            const auto expectedMeshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
+            if(*properties.mesh.meshSize != expectedMeshSize) {
                 throw std::runtime_error(fmt::format("Mesh size {} not matching resolution {}x{} with step {}x{}, expected {}.",
                                                      meshSize,
                                                      inWarpWidth,
@@ -1660,11 +1639,12 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
+            WarpDispatcher::ParseMeshResourceData(
+                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);  // packed rows, as loadMeshData documents
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
 
         } else if(isCalib) {
             if(!leftIn || !rightIn) {  // should never trigger

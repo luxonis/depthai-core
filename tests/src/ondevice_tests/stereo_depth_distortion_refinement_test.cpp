@@ -29,7 +29,7 @@
 #include "depthai/pipeline/node/MonoCamera.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
-#include "depthai/utility/ApplyDistortionRefinement.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace {
 constexpr int WIDTH = 1280;
@@ -72,8 +72,8 @@ dai::DistortionRefinement refinementOf(Socket socket) {
     refinement.gridBounds = {-1.0, -0.7, 1.0, 0.7};
     for(int j = 0; j < refinement.ny; ++j) {
         for(int i = 0; i < refinement.nx; ++i) {
-            refinement.controlPoints.push_back(sign * (0.004 + 0.02 * (i - 3.5) / 3.5));
-            refinement.controlPoints.push_back(sign * 0.005 * (j - 2.5) / 2.5);
+            refinement.coefficients.push_back(sign * (0.004 + 0.02 * (i - 3.5) / 3.5));
+            refinement.coefficients.push_back(sign * 0.005 * (j - 2.5) / 2.5);
         }
     }
     return refinement;
@@ -143,8 +143,9 @@ std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, 
         for(int x = 0; x < WIDTH; ++x) target.push_back({{double(x), double(y)}});
     }
     pixels = target;
+    const auto refinement = refinementOf(socket);
     for(int iteration = 0; refined && iteration < 8; ++iteration) {  // Inverts the refinement: pixels become what the OpenCV model predicts
-        const auto moved = dai::utility::applyDistortionRefinement(pixels, k, refinementOf(socket));
+        const auto moved = dai::utility::refinePixels(refinement, k, pixels);
         for(std::size_t i = 0; i < pixels.size(); ++i) {
             for(int axis = 0; axis < 2; ++axis) pixels[i][axis] += target[i][axis] - moved[i][axis];
         }

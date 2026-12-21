@@ -25,7 +25,7 @@ dai::CalibrationHandler calibrationWithRefinement() {
     refinement.nx = 20;
     refinement.ny = 12;
     refinement.gridBounds = {-0.9, -0.6, 0.9, 0.6};
-    for(int i = 0; i < 2 * refinement.nx * refinement.ny; ++i) refinement.controlPoints.push_back(0.02 * std::sin(1.7 * i + 0.3));
+    for(int i = 0; i < 2 * refinement.nx * refinement.ny; ++i) refinement.coefficients.push_back(0.02 * std::sin(1.7 * i + 0.3));
     calib.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
     return calib;
 }
@@ -55,7 +55,7 @@ TEST_CASE("With the pipeline's distortion refinement on, DynamicCalibration gets
     CHECK(refinement.nx == stored.nx);
     CHECK(refinement.ny == stored.ny);
     CHECK(refinement.gridBounds[2] == Catch::Approx(stored.gridBounds[2]));
-    CHECK(refinement.controlPoints == stored.controlPoints);
+    CHECK(refinement.coefficients == stored.coefficients);
     CHECK_NOTHROW(refinement.validate());
 }
 

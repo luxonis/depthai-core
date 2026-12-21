@@ -1,8 +1,7 @@
 #pragma once
 
-#include "pybind11_common.hpp"
-
 #include "depthai/device/Device.hpp"
+#include "pybind11_common.hpp"
 
 template <typename DEVICE, class... Args>  // Device search like the Device constructor, but polls for Python interrupts and releases the GIL
 static dai::DeviceInfo deviceSearchHelper(Args&&... args) {

@@ -247,11 +247,10 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
         case Type::NV21: {
             int code = (getType() == Type::NV12) ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV12 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV21;
             cv::Size s(getWidth(), getHeight());
-            int type = CV_8UC1;
             int step = getStride();
             requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
-            cv::Mat frameY(s, type, getData().data(), step);
-            cv::Mat frameUV(s / 2, type, getData().data() + getPlaneStride(), step);
+            cv::Mat frameY(s, CV_8UC1, getData().data(), step);
+            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
             cv::cvtColorTwoPlane(frameY, frameUV, output, code);
         } break;
 

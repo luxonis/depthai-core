@@ -59,5 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WHEEL_RUN_ID: ${{ needs.find_wheels.outputs.run_id || github.run_id }}
         run: |
-          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f protocol=tcpip -f timeout=168
-          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f protocol=usb -f timeout=168
+          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f platform=rvc4 -f protocol=tcpip -f timeout=168
+          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f platform=rvc4 -f protocol=usb -f timeout=168
+          # Few testbeds have an RVC2 device and the nightly RVC2 tests need them too, so the RVC2 runs stop after 72 hours
+          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f platform=rvc2 -f protocol=tcpip -f timeout=72
+          gh workflow run stability.workflow.yml --repo "$GITHUB_REPOSITORY" --ref develop -f wheel_run_id="$WHEEL_RUN_ID" -f platform=rvc2 -f protocol=usb -f timeout=72

@@ -832,7 +832,7 @@ dai::CalibrationHandler getRefinedHandler() {
     dai::DistortionRefinement refinement;  // Moves every pixel of the right camera down by 1 % of its focal length
     refinement.nx = refinement.ny = 4;
     refinement.gridBounds = {-1, -1, 1, 1};
-    for(int i = 0; i < 16; ++i) refinement.controlPoints.insert(refinement.controlPoints.end(), {0.0, 0.01});
+    for(int i = 0; i < 16; ++i) refinement.coefficients.insert(refinement.coefficients.end(), {0.0, 0.01});
     refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
     return refined;
 }
