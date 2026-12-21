@@ -52,6 +52,15 @@ while True:
     if src is None:
         break
 
+    # Spatial detections must supply timestamps that other Script messages accept.
+    cfg = ImageManipConfig()
+    cfg.setTimestamp(src.getTimestamp())
+    if cfg.getTimestamp() != src.getTimestamp():
+        raise RuntimeError("SpatialImgDetections timestamp copy failed")
+    cfg.setTimestampDevice(src.getTimestampDevice())
+    if cfg.getTimestampDevice() != src.getTimestampDevice():
+        raise RuntimeError("SpatialImgDetections device timestamp copy failed")
+
     # Reuse source message to preserve existing payload allocation for segmask data.
     dst = src
 
