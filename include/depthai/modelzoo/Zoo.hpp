@@ -83,6 +83,10 @@ struct NNModelDescription {
 /**
  * @brief Get model from model zoo
  *
+ * When the Zoo reports that the requested RVC2NG export is unavailable, DepthAI
+ * logs a warning and requests the same model for RVC2. The RVC2NG firmware
+ * compiles the blob when the pipeline starts.
+ *
  * @param modelDescription: Model description
  * @param useCached: Use cached model if present, default is true
  * @param cacheDirectory: Cache directory where the cached models are stored, default is "". If cacheDirectory is set to "", this function checks the

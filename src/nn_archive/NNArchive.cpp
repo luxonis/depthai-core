@@ -210,14 +210,14 @@ std::vector<dai::Platform> NNArchive::getSupportedPlatforms() const {
             return {Platform::RVC4};
 
         case model::ModelType::SUPERBLOB:
-            return {Platform::RVC2};
+            return {Platform::RVC2, Platform::RVC2NG};
 
         case model::ModelType::BLOB:
             if(blobPtr->device == OpenVINO::Device::VPUX) {
                 return {Platform::RVC3};
             }
             if(blobPtr->device == OpenVINO::Device::VPU) {
-                return {Platform::RVC2};
+                return {Platform::RVC2, Platform::RVC2NG};
             }
             // Should never get here
             return {};

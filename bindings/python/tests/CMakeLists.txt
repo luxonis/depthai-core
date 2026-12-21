@@ -51,6 +51,7 @@ endif()
 if(DEPTHAI_ENABLE_CURL)
     list(APPEND PYBIND11_TEST_FILES
         "model_zoo_gil_test.py"
+        "model_zoo_fallback_test.py"
     )
 endif()
 

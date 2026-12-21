@@ -34,6 +34,35 @@ It only checks that these two strings are nonempty; it does not validate the
 optional settings or the availability of a matching export.
 `globalMetadataEntryName` is derived from the input filename; it is not a YAML key.
 
+## Running a Zoo model on RVC2NG
+
+Let the node choose the platform from its device.
+
+```python
+nn = pipeline.create(dai.node.NeuralNetwork)
+nn.setFromModelZoo(dai.NNModelDescription("luxonis/yolov6-nano:r2-coco-512x288"))
+```
+
+Core requests the RVC2NG export first. If the Zoo reports that the model has
+no RVC2NG export, Core logs a warning and requests the RVC2 archive with the
+same model name and selectors. The RVC2NG firmware compiles the blob when
+the pipeline starts. The two exports have separate cache entries, so a
+later online lookup can pick up a newly published RVC2NG export.
+
+For a direct download, set the platform on the model description.
+
+```python
+import depthai as dai
+
+description = dai.NNModelDescription("luxonis/yolov6-nano:r2-coco-512x288", platform="RVC2NG")
+path = dai.getModelFromZoo(description)
+```
+
+The same fallback applies when the Zoo reports a missing RVC2NG export.
+Unknown models, access errors and failed file downloads still raise errors.
+
+## Reading a model description
+
 From the repository root, read the example without downloading a model:
 
 ```python
