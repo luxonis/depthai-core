@@ -116,6 +116,7 @@ void ToFBase::run() {
                         vd55h1->recreateWithConfidence();
                     } catch(const std::exception& e) {
                         logger->error("ToF: failed to create the VD55H1 processor again with the confidence plane, stopping node: {}", e.what());
+                        stop();
                         break;
                     }
                 }
