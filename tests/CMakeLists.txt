@@ -812,6 +812,10 @@ dai_set_test_labels(model_slug_test onhost ci)
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)
 
+# NeuralDepth node wiring tests (the on-device ones are neural_depth_node_test)
+dai_add_test(neural_depth_host_test src/onhost_tests/pipeline/node/neural_depth_node_test.cpp)
+dai_set_test_labels(neural_depth_host_test onhost ci)
+
 # Rectification node tests (the on-device ones are rectification_node_test)
 dai_add_test(rectification_host_test src/onhost_tests/pipeline/node/rectification_node_test.cpp)
 dai_set_test_labels(rectification_host_test onhost ci)

@@ -66,8 +66,8 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
     neuralDepth->build(*leftOutput, *rightOutput, neuralDepthModel);
     neuralDepth->initialConfig->setConfidenceThreshold(209);
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    leftOutput->link(neuralDepth->sync->inputs["left"]);
-    rightOutput->link(neuralDepth->sync->inputs["right"]);
+    leftOutput->link(neuralDepth->left);
+    rightOutput->link(neuralDepth->right);
 #endif
     tof->build(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps);
     tof->setOutputUndistortion(true);
