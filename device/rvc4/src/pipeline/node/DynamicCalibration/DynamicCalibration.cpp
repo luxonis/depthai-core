@@ -49,11 +49,9 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
     };
     apply();
     if(flash) {  // User area only, like dai::Device::flashCalibration()
-        // DynamicCalibration updates extrinsics only, so lens refinements stay valid. The EEPROM cannot store
-        // refinements yet, so omit them from the flashed copy only and keep the refined handler active at runtime.
         auto eepromData = handler.getEepromData();
         const bool refined = !eepromData.distortionRefinements.empty();
-        eepromData.distortionRefinements.clear();
+        eepromData.distortionRefinements.clear();  // EEPROM cannot store refinements yet; restored at runtime below
         auto [flashed, flashError] = ::storeToEeprom(eepromData, false, false, CameraBoardSocket::AUTO);
         if(!flashed) {
             throw std::runtime_error("DynamicCalibration: failed to flash the calibration: " + flashError);
