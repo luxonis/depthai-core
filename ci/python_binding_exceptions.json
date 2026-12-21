@@ -354,6 +354,7 @@
   "dai::node::MonoCamera::setRawNumFramesPool(int)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::MonoCamera::setRawOutputPacked(bool)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::MonoCamera::setResolution(Properties::SensorResolution)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
+  "dai::node::ObjectTracker::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::PointCloud::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::RecordVideo::RecordVideo()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::RecordVideo::RecordVideo(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",

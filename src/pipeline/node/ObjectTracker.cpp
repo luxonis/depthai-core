@@ -70,8 +70,27 @@ void ObjectTracker::setRunOnHost(bool runOnHost) {
 }
 
 bool ObjectTracker::runOnHost() const {
-    return runOnHostVar;
+    if(!inputTrackerFrame.isConnected()) return true;
+    return runOnHostVar.value_or(false);
 }
+
+void ObjectTracker::buildStage1() {
+    tracksDetectionsFrame = !inputTrackerFrame.isConnected();
+    if(tracksDetectionsFrame && runOnHostVar == false) {
+        throw std::invalid_argument("ObjectTracker without inputTrackerFrame runs on the host: link inputTrackerFrame or call setRunOnHost(true)");
+    }
+}
+
+namespace {
+std::shared_ptr<ImgFrame> frameOfDetections(const std::shared_ptr<Buffer>& detections, const ImgTransformation& transformation) {
+    auto frame = std::make_shared<ImgFrame>();
+    frame->setBufferMetadataFrom(detections);
+    const auto size = transformation.getSize();
+    frame->setSize(static_cast<unsigned int>(size.first), static_cast<unsigned int>(size.second));
+    frame->setTransformation(transformation);
+    return frame;
+}
+}  // namespace
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 cv::Rect toCvRect(const Rect& r) {
@@ -94,7 +113,7 @@ bool contains(const std::vector<T>& vec, const T& el) {
 void ObjectTracker::run() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     auto& logger = pimpl->logger;
-    logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
+    logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
 
     float trackerThreshold = properties.trackerThreshold;
     std::vector<std::uint32_t> detectionLabelsToTrack = properties.detectionLabelsToTrack;
@@ -113,14 +132,15 @@ void ObjectTracker::run() {
         std::shared_ptr<ImgDetections> inputImgDetections;
         std::shared_ptr<SpatialImgDetections> inputSpatialImgDetections;
         std::shared_ptr<ObjectTrackerConfig> inputCfg;
+        std::shared_ptr<Buffer> detectionsBuffer;
 
         bool gotDetections = false;
         {
             auto blockEvent = this->inputBlockEvent();
 
-            inputTrackerImg = inputTrackerFrame.get<ImgFrame>();
+            if(!tracksDetectionsFrame) inputTrackerImg = inputTrackerFrame.get<ImgFrame>();
 
-            auto detectionsBuffer = inputDetections.get<Buffer>();
+            detectionsBuffer = inputDetections.get<Buffer>();
             inputImgDetections = std::dynamic_pointer_cast<ImgDetections>(detectionsBuffer);
             inputSpatialImgDetections = std::dynamic_pointer_cast<SpatialImgDetections>(detectionsBuffer);
             if(inputImgDetections) {
@@ -145,6 +165,7 @@ void ObjectTracker::run() {
             }
         }
         auto tGotInput = std::chrono::steady_clock::now();
+        if(tracksDetectionsFrame && !gotDetections) continue;
 
         if(inputCfg) {
             tracker.configure(*inputCfg);
@@ -163,6 +184,9 @@ void ObjectTracker::run() {
 
             if(!detectionsTransformation.isValid()) {
                 throw std::runtime_error("ImgTransformation must be set on either inputDetections or inputDetectionFrame");
+            }
+            if(tracksDetectionsFrame) {
+                inputTrackerImg = inputDetectionImg ? inputDetectionImg : frameOfDetections(detectionsBuffer, detectionsTransformation);
             }
 
             for(size_t i = 0; i < (inputImgDetections ? inputImgDetections->detections.size() : inputSpatialImgDetections->detections.size()); ++i) {
@@ -217,7 +241,7 @@ void ObjectTracker::run() {
             auto blockEvent = this->outputBlockEvent();
 
             out.send(trackletsMsg);
-            passthroughTrackerFrame.send(inputTrackerImg);
+            if(!tracksDetectionsFrame) passthroughTrackerFrame.send(inputTrackerImg);
             if(gotDetections) {
                 passthroughDetections.send(inputImgDetections ? std::dynamic_pointer_cast<Buffer>(inputImgDetections)
                                                               : std::dynamic_pointer_cast<Buffer>(inputSpatialImgDetections));
