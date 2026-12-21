@@ -1,6 +1,9 @@
+#include <algorithm>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -419,6 +422,41 @@ TEST_CASE("Missing script exception test") {
     auto script = pipeline.create<dai::node::Script>();
 
     REQUIRE_THROWS_AS(pipeline.build(), std::runtime_error);
+}
+
+TEST_CASE("A Script error stops the pipeline and logs where it failed", "[script]") {
+    using namespace std::chrono_literals;
+    auto device = std::make_shared<dai::Device>();
+    device->setMaxReconnectionAttempts(0);
+    std::mutex errorsMtx;
+    std::vector<std::string> errors;
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.level < dai::LogLevel::ERR) return;
+        std::lock_guard<std::mutex> lock(errorsMtx);
+        errors.push_back(message.payload);
+    });
+
+    dai::Pipeline pipeline(device);
+    std::atomic<bool> deviceLost{false};
+    pipeline.setDeviceStateCallback([&](std::shared_ptr<dai::Device>, dai::DeviceState state) {
+        if(state != dai::DeviceState::RUNNING) deviceLost = true;
+    });
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript("import time\ntime.sleep(1)\nraise RuntimeError('script error test')\n");
+    pipeline.start();
+
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while(pipeline.isRunning() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(100ms);
+    }
+    REQUIRE_FALSE(pipeline.isRunning());
+    REQUIRE_FALSE(deviceLost);
+
+    std::lock_guard<std::mutex> lock(errorsMtx);
+    CAPTURE(errors);
+    REQUIRE(std::any_of(errors.begin(), errors.end(), [](const std::string& error) {
+        return error.find("RuntimeError: script error test") != std::string::npos && error.find("(3)") != std::string::npos;
+    }));
 }
 
 TEST_CASE("Script bindings smoke: keypoint and spatial detection types") {

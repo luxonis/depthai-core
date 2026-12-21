@@ -315,6 +315,7 @@
   "dai::node::ColorCamera::setVideoSize(int,int)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::ColorCamera::still": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::ColorCamera::video": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
+  "dai::node::GPUStereo::pairInternal": "Internal input for the pair from the Rectification subnode, linked by the node itself; users link left and right.",
   "dai::node::ImgDetectionsFilter::ImgDetectionsFilter()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::ImgDetectionsFilter::ImgDetectionsFilter(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::ImgDetectionsFilter::NAME": "C++ node registration identifier; Python exposes the inherited Node.getName().",
@@ -354,11 +355,13 @@
   "dai::node::MonoCamera::setRawNumFramesPool(int)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::MonoCamera::setRawOutputPacked(bool)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
   "dai::node::MonoCamera::setResolution(Properties::SensorResolution)": "Deprecated v3 node; use Camera. Keep existing bindings without extending this API.",
+  "dai::node::NeuralDepth::pairInternal": "Internal input for the pair from the Rectification subnode, linked by the node itself; users link left and right.",
   "dai::node::PointCloud::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::RecordVideo::RecordVideo()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::RecordVideo::RecordVideo(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::RecordVideo::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::RecordVideo::runOnHost()const": "Internal host execution hook called by the runtime; intentionally C++ only.",
+  "dai::node::Rectification::buildInternal()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly()": "Python node construction uses Pipeline.create through ADD_NODE.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly(conststd::shared_ptr<Device>&)": "Device constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::ReplayMetadataOnly::ReplayMetadataOnly(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
@@ -378,5 +381,7 @@
   "dai::node::Stitching::setPlane(constPlane&)": "Bound through an explicit static_cast whose parameter is spelled StitchingProperties::Plane while the declaration uses the Stitching::Plane alias; the checker matches parameter spellings textually.",
   "dai::node::Thermal::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
   "dai::toString(ArucoDictionary)": "Python has the ArucoDictionary enum itself (str(enum)); C++/JSON-only helper.",
-  "dai::toString(MarkerType)": "Python has the MarkerType enum itself (str(enum)); C++/JSON-only helper."
+  "dai::toString(MarkerType)": "Python has the MarkerType enum itself (str(enum)); C++/JSON-only helper.",
+  "dai::device::XLINK_CHANNEL_ASSET_STORAGE": "Internal stream names of the device connection, used by the library only.",
+  "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only."
 }

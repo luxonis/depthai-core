@@ -1060,9 +1060,24 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "isRunning", []() { return true; });
         rpcHandle(*mainRpc, "recordStoreList", []() { return dai::gate::recordingStore()->list(); });
         rpcHandle(*mainRpc, "recordStoreListFiles", [](std::string name) { return dai::gate::recordingStore()->listFiles(name); });
-        rpcHandle(*mainRpc, "recordStoreReadChunk", [](std::string name, std::string relative, std::uint64_t offset, std::uint64_t length) {
-            return dai::gate::recordingStore()->readChunk(name, relative, offset, length);
-        });
+        rpcHandle(*mainRpc,
+                  "recordStoreReadChunkStream",
+                  [](std::string name, std::string relative, std::uint64_t offset, std::uint64_t length, std::string streamName) {
+                      const auto bytes = dai::gate::recordingStore()->readChunk(name, relative, offset, length);
+                      if(bytes.empty()) return std::uint64_t{0};
+                      static std::map<std::string, streamId_t> openStreams;
+                      auto opened = openStreams.find(streamName);
+                      if(opened == openStreams.end()) {
+                          const auto streamId = XLinkOpenStream(0, streamName.c_str(), static_cast<int>(dai::device::XLINK_USB_BUFFER_MAX_SIZE));
+                          if(streamId == INVALID_STREAM_ID) throw std::runtime_error("Record download stream cannot be opened");
+                          opened = openStreams.emplace(streamName, streamId).first;
+                      }
+                      if(XLinkWriteData(opened->second, bytes.data(), static_cast<int>(bytes.size())) != X_LINK_SUCCESS) {
+                          openStreams.erase(opened);
+                          throw std::runtime_error("Record download stream write failed");
+                      }
+                      return static_cast<std::uint64_t>(bytes.size());
+                  });
         rpcHandle(*mainRpc, "recordStoreDelete", [](std::string name) { dai::gate::recordingStore()->remove(name); });
         rpcHandle(*mainRpc, "recordStorePrepareDownload", []() {
             std::vector<std::shared_ptr<dai::gate::RecordVideo>> writers;

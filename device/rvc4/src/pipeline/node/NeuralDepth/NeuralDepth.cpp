@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/NeuralDepthConfig.hpp"
 #include "pipeline/NodeTiming.hpp"
@@ -28,6 +29,19 @@ cv::Mat tensorToMat32F(xt::xarray<float>& x) {
 
     cv::Mat mat(rows, cols, CV_32F, squeezed.data());
     return mat;
+}
+
+struct FramePair {
+    std::shared_ptr<dai::ImgFrame> left;
+    std::shared_ptr<dai::ImgFrame> right;
+};
+
+FramePair framePair(const std::shared_ptr<dai::MessageGroup>& group) {
+    FramePair pair{group->get<dai::ImgFrame>("output1"), group->get<dai::ImgFrame>("output2")};
+    if(pair.left == nullptr || pair.right == nullptr) {
+        throw std::runtime_error("The pair from the Rectification subnode needs the ImgFrames 'output1' and 'output2'");
+    }
+    return pair;
 }
 
 }  // namespace
@@ -58,38 +72,34 @@ void NeuralDepth::run() {
 
     while(mainLoop()) {
         if(!initialized) {
-            std::shared_ptr<dai::ImgFrame> leftFrame;
-            std::shared_ptr<dai::ImgFrame> rightFrame;
+            std::shared_ptr<dai::MessageGroup> firstPair;
             {
                 auto blockEvent = this->inputBlockEvent();
-                leftFrame = leftInternal.get<dai::ImgFrame>();
-                rightFrame = rightInternal.get<dai::ImgFrame>();
+                firstPair = pairInternal.get<dai::MessageGroup>();
             }
-            alignedFrame = leftFrame;  // use left frame metadata for output frames
-            latestRightFrame = rightFrame;
+            const auto frames = framePair(firstPair);
+            alignedFrame = frames.left;  // use left frame metadata for output frames
+            latestRightFrame = frames.right;
 
             initialized = true;
             logger->info("NeuralDepth node initialized");
         }
 
-        std::shared_ptr<dai::ImgFrame> leftFrame;
-        std::shared_ptr<dai::ImgFrame> rightFrame;
+        std::shared_ptr<dai::MessageGroup> latestPair;
         std::shared_ptr<dai::NNData> nnResult;
         std::shared_ptr<dai::NeuralDepthConfig> inputConfigMessage;
         {
             auto blockEvent = this->inputBlockEvent();
             nnResult = nnDataInput.get<dai::NNData>();
-            leftFrame = leftInternal.tryGet<dai::ImgFrame>();
-            rightFrame = rightInternal.tryGet<dai::ImgFrame>();
+            latestPair = pairInternal.tryGet<dai::MessageGroup>();
             inputConfigMessage = inputConfig.tryGet<dai::NeuralDepthConfig>();
         }
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
         auto tGotInput = tAbsoluteBeginning;
-        if(leftFrame) {
-            alignedFrame = leftFrame;  // update aligned frame if new left frame is available
-        }
-        if(rightFrame) {
-            latestRightFrame = rightFrame;
+        if(latestPair) {
+            const auto frames = framePair(latestPair);  // both frames of one pair: left and right cannot come from different pairs
+            alignedFrame = frames.left;
+            latestRightFrame = frames.right;
         }
 
         if(inputConfigMessage) {

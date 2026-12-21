@@ -19,6 +19,18 @@ inline std::uint64_t currentProcessId() {
 #endif
 }
 
+#ifdef __APPLE__
+inline const std::uint64_t libraryLoadProcessId = currentProcessId();
+#endif
+
+inline bool isMacOSForkChild() {
+#ifdef __APPLE__
+    return libraryLoadProcessId != 0 && currentProcessId() != libraryLoadProcessId;
+#else
+    return false;
+#endif
+}
+
 template <typename T>
 T& processLocal() {  // one T per process: a fork child makes its own and leaks the inherited one (library sources only)
     struct State {

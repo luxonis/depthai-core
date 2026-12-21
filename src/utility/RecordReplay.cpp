@@ -38,11 +38,26 @@ std::string fdSet(const google::protobuf::Descriptor* d) {
     return fd_set.SerializeAsString();
 }
 
-mcap::Schema createSchema(const google::protobuf::Descriptor* d) {
-    mcap::Schema schema(d->full_name(), "protobuf", fdSet(d));
-    return schema;
-}
 #endif
+
+void ByteRecorder::init(const std::string& filePath,
+                        RecordConfig::CompressionLevel compressionLevel,
+                        const std::string& channelName,
+                        const ProtoSerializable::SchemaPair& schema) {
+    if(initialized) {
+        throw std::runtime_error("ByteRecorder already initialized");
+    }
+    if(filePath.empty()) {
+        throw std::runtime_error("ByteRecorder file path is empty");
+    }
+    setWriter(filePath, compressionLevel);
+    mcap::Schema mcapSchema(schema.schemaName, "protobuf", schema.schema);
+    writer.addSchema(mcapSchema);
+    mcap::Channel channel(channelName, "protobuf", mcapSchema.id);
+    writer.addChannel(channel);
+    channelId = channel.id;
+    initialized = true;
+}
 
 void ByteRecorder::setWriter(const std::string& filePath, RecordConfig::CompressionLevel compressionLevel) {
     auto options = mcap::McapWriterOptions("protobuf");
