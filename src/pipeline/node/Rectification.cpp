@@ -43,7 +43,6 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
 
 void Rectification::buildInternal() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    sync->setRunOnHost(runOnHostVar);
     sync->setProcessor(ProcessorType::LEON_MSS);  // RVC2: the processor that Rectification runs on
 
     for(auto* input : {&input1, &input2}) {
@@ -331,7 +330,6 @@ void Rectification::run() {
         {
             auto blockEvent = this->inputBlockEvent();
             auto group = pairInput.get<dai::MessageGroup>();
-            if(group == nullptr) continue;  // The queue was closed; mainLoop() ends the loop
             input1Frame = group->get<dai::ImgFrame>("input1");
             input2Frame = group->get<dai::ImgFrame>("input2");
             pairTimestampSource = group->getTimestampSource();
