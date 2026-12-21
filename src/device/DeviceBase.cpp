@@ -433,6 +433,10 @@ class DeviceBase::Impl {
     std::shared_ptr<XLinkConnection> replayUploadConnection;
     std::unique_ptr<XLinkStream> replayUploadStream;
 
+    std::mutex recordDownloadMtx;
+    std::shared_ptr<XLinkConnection> recordDownloadConnection;
+    std::unique_ptr<XLinkStream> recordDownloadStream;
+
     std::string getOSVersionString() const {
         std::lock_guard<std::mutex> lock(osVersionMtx);
         return osVersion.value_or("");
@@ -963,6 +967,11 @@ void DeviceBase::closeImpl() {
         std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
         pimpl->replayUploadStream.reset();
         pimpl->replayUploadConnection.reset();
+    }
+    {
+        std::lock_guard<std::mutex> lock(pimpl->recordDownloadMtx);
+        pimpl->recordDownloadStream.reset();
+        pimpl->recordDownloadConnection.reset();
     }
     std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
     {
@@ -2708,6 +2717,7 @@ void requireRvc4(const DeviceBase& device, const char* feature) {
 }
 
 constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
+constexpr const char* RECORD_DOWNLOAD_STREAM = "__stream_record_download";
 
 void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& bytes) {
     std::size_t offset = 0;
@@ -2763,6 +2773,28 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
         std::uint64_t done = 0;
         int lastBucket = 0;
         constexpr std::uint64_t chunkBytes = 1024ull * 1024ull;
+        auto readChunk = [&](const std::string& relative, std::uint64_t offset, std::uint64_t length) {
+            std::lock_guard<std::mutex> lock(pimpl->recordDownloadMtx);
+            if(pimpl->recordDownloadConnection != connection) {
+                pimpl->recordDownloadStream.reset();
+                pimpl->recordDownloadConnection = connection;
+            }
+            if(!pimpl->recordDownloadStream) pimpl->recordDownloadStream = std::make_unique<XLinkStream>(connection, RECORD_DOWNLOAD_STREAM, 1);
+            std::vector<std::uint8_t> bytes;
+            while(pimpl->recordDownloadStream->read(bytes, std::chrono::milliseconds(0))) {
+            }
+            bytes.clear();
+            const auto count =
+                pimpl->rpcCallChecked<std::uint64_t>("recordStoreReadChunkStream", name, relative, offset, length, std::string(RECORD_DOWNLOAD_STREAM));
+            if(count == 0 || count > length) throw std::runtime_error("Record download returned an invalid chunk");
+            bytes.reserve(static_cast<std::size_t>(count));
+            while(bytes.size() < count) {
+                const auto packet = pimpl->recordDownloadStream->read();
+                if(packet.empty() || packet.size() > count - bytes.size()) throw std::runtime_error("Record download returned an invalid chunk");
+                bytes.insert(bytes.end(), packet.begin(), packet.end());
+            }
+            return bytes;
+        };
         auto noteProgress = [&]() {
             if(total == 0) return;
             const int bucket = static_cast<int>((done * 100) / total) / 10 * 10;
@@ -2785,10 +2817,7 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
             std::uint64_t offset = 0;
             while(offset < size) {
                 const auto length = std::min(chunkBytes, size - offset);
-                auto bytes = pimpl->rpcCallChecked<std::vector<std::uint8_t>>("recordStoreReadChunk", name, relative, offset, length);
-                if(bytes.empty() || bytes.size() > length) {
-                    throw std::runtime_error("Record download returned an invalid chunk");
-                }
+                const auto bytes = readChunk(relative, offset, length);
                 output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
                 if(!output) {
                     throw std::runtime_error("Record download write failed");

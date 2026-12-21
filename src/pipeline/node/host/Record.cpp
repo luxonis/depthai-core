@@ -264,6 +264,7 @@ void RecordVideo::buildStage1() {
         streamName = std::filesystem::path(properties.recordVideoFile).stem().string();
         if(streamName.empty()) streamName = std::filesystem::path(properties.recordMetadataFile).stem().string();
         if(streamName.empty()) streamName = "video";
+        properties.streamName = streamName;
     } else {
         validateStreamName(streamName);
     }
