@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -685,6 +686,7 @@ void IMU::run() {
     dai::IMUPacket lastEmittedPacket;
     bool packetEmitted = false;
     unsigned int sampleCnt = 0;
+    std::int64_t messageSequence = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         if(mockInEnabled) {
@@ -730,6 +732,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 {
                     auto blockEvent = this->outputBlockEvent();
@@ -745,6 +748,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 bool sent = false;
                 {

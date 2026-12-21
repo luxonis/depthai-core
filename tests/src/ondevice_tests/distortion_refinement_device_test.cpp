@@ -10,7 +10,7 @@ dai::DistortionRefinement smallRefinement() {
     dai::DistortionRefinement refinement;
     refinement.nx = refinement.ny = 4;
     refinement.gridBounds = {-0.8, -0.6, 0.8, 0.6};
-    for(int i = 0; i < 32; ++i) refinement.controlPoints.push_back(0.001 * i);
+    for(int i = 0; i < 32; ++i) refinement.coefficients.push_back(0.001 * i);
     return refinement;
 }
 }  // namespace
@@ -26,7 +26,7 @@ TEST_CASE("A distortion refinement reaches the device's runtime calibration and 
     REQUIRE(back.has_value());
     CHECK(back->nx == 4);
     CHECK(back->gridBounds == refinement.gridBounds);
-    CHECK(back->controlPoints == refinement.controlPoints);
+    CHECK(back->coefficients == refinement.coefficients);
 }
 
 TEST_CASE("flashCalibration refuses distortion refinements on a device that cannot store them") {

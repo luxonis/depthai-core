@@ -130,3 +130,54 @@ def test_running_pipeline_freed_without_stop_ends_cleanly(install, end):
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == "done"
+
+
+RESTART_WITHOUT_WAIT = """
+import time
+import depthai as dai
+
+class Source(dai.node.ThreadedHostNode):
+    def __init__(self):
+        super().__init__()
+        self.out = self.createOutput()
+
+    def run(self):
+        while self.isRunning():
+            try:
+                self.out.send(dai.Buffer())
+            except Exception:
+                break
+            time.sleep(0.001)
+
+class Sink(dai.node.ThreadedHostNode):
+    def __init__(self):
+        super().__init__()
+        self.inp = self.createInput()
+        self.inp.setBlocking(True)
+
+    def run(self):
+        while self.isRunning():
+            try:
+                self.inp.get()
+            except Exception:
+                break
+            time.sleep(0.3)
+
+pipeline = dai.Pipeline(False)
+source = pipeline.create(Source)
+sink = pipeline.create(Sink)
+source.out.link(sink.inp)
+pipeline.start()
+time.sleep(0.5)
+pipeline.stop()
+pipeline.start()  # No wait() before: start() joins the threads of the first run, and they need the GIL to end
+pipeline.stop()
+pipeline.wait()
+print("done")
+"""
+
+
+def test_restart_without_wait_joins_python_node_threads():
+    result = subprocess.run([sys.executable, "-c", RESTART_WITHOUT_WAIT], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "done"

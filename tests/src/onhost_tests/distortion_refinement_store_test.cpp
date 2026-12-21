@@ -13,8 +13,8 @@ dai::DistortionRefinements refinements() {
     dai::DistortionRefinement refinement;
     refinement.nx = refinement.ny = 4;
     refinement.gridBounds = {-0.8, -0.5, 0.8, 0.5};
-    refinement.controlPoints = std::vector<double>(32, 0.0);
-    refinement.controlPoints[5] = 0.01;
+    refinement.coefficients = std::vector<double>(32, 0.0);
+    refinement.coefficients[5] = 0.01;
     return {{dai::CameraBoardSocket::CAM_B, refinement}, {dai::CameraBoardSocket::CAM_C, refinement}};
 }
 }  // namespace
@@ -29,7 +29,7 @@ TEST_CASE("Distortion refinement store keeps the refinements bound to their EEPR
     dai::storeDistortionRefinements(file, eeprom, refinements(), "device");
     const auto loaded = dai::loadDistortionRefinements(file, eeprom, "device");
     REQUIRE(loaded.size() == 2);
-    CHECK(loaded.at(dai::CameraBoardSocket::CAM_C).controlPoints == refinements().at(dai::CameraBoardSocket::CAM_C).controlPoints);
+    CHECK(loaded.at(dai::CameraBoardSocket::CAM_C).coefficients == refinements().at(dai::CameraBoardSocket::CAM_C).coefficients);
     CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).gridBounds == refinements().at(dai::CameraBoardSocket::CAM_B).gridBounds);
     CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).nx == 4);
     CHECK(dai::loadDistortionRefinements(directory / "distortion-refinement-factory.cbor", eeprom, "device").empty());
@@ -50,9 +50,9 @@ TEST_CASE("Distortion refinement store keeps the refinements bound to their EEPR
     SECTION("The largest valid refinements fit") {
         dai::DistortionRefinement largest = refinements().at(dai::CameraBoardSocket::CAM_B);
         largest.nx = largest.ny = 128;
-        largest.controlPoints.assign(2 * 128 * 128, 0.01);
+        largest.coefficients.assign(2 * 128 * 128, 0.01);
         dai::storeDistortionRefinements(file, eeprom, {{dai::CameraBoardSocket::CAM_B, largest}, {dai::CameraBoardSocket::CAM_C, largest}}, "device");
-        CHECK(dai::loadDistortionRefinements(file, eeprom, "device").at(dai::CameraBoardSocket::CAM_C).controlPoints == largest.controlPoints);
+        CHECK(dai::loadDistortionRefinements(file, eeprom, "device").at(dai::CameraBoardSocket::CAM_C).coefficients == largest.coefficients);
     }
     SECTION("Removing the refinements deletes the file, also twice") {
         dai::storeDistortionRefinements(file, eeprom, {}, "device");

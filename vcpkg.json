@@ -12,6 +12,7 @@
         "bzip2",
         "lz4",
         "liblzma",
+        "openssl",
         "fp16",
         "fmt",
         "neargye-semver",

@@ -17,7 +17,17 @@ InputQueue::InputQueueNode::InputQueueNode(unsigned int maxSize, bool blocking) 
     input.setMaxSize(maxSize);
 }
 
+void InputQueue::InputQueueNode::onStart() {
+    finished = false;
+}
+
 void InputQueue::InputQueueNode::run() {
+    struct Finish {
+        std::atomic<bool>& done;
+        ~Finish() {
+            done = true;
+        }
+    } finish{finished};
     while(mainLoop()) {
         output.send(input.get());
     }

@@ -13,11 +13,17 @@
 
 class EepromRestoreGuard {
    public:
-    explicit EepromRestoreGuard(std::shared_ptr<dai::Device> dev) : device(std::move(dev)), factoryCalib(device->readCalibration()) {}
+    explicit EepromRestoreGuard(std::shared_ptr<dai::Device> dev)
+        : device(std::move(dev)), deviceInfo(device->getDeviceInfo()), factoryCalib(device->readCalibration()) {}
 
     ~EepromRestoreGuard() {
         try {
-            device->flashCalibration(factoryCalib);
+            if(device && !device->isClosed()) {
+                device->flashCalibration(factoryCalib);
+            } else {
+                dai::Device reopened(deviceInfo);
+                reopened.flashCalibration(factoryCalib);
+            }
         } catch(const std::exception& e) {
             std::cerr << "[EEPROM RESTORE FAILED] " << e.what() << std::endl;
         }
@@ -25,6 +31,7 @@ class EepromRestoreGuard {
 
    private:
     std::shared_ptr<dai::Device> device;
+    dai::DeviceInfo deviceInfo;
     dai::CalibrationHandler factoryCalib;
 };
 
@@ -86,7 +93,7 @@ TEST_CASE("RVC4 stores a flashed distortion refinement until a calibration witho
     dai::DistortionRefinement refinement;
     refinement.nx = refinement.ny = 4;
     refinement.gridBounds = {-1, -1, 1, 1};
-    for(int i = 0; i < 32; ++i) refinement.controlPoints.push_back(0.001 * i);
+    for(int i = 0; i < 32; ++i) refinement.coefficients.push_back(0.001 * i);
     calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
 
     device->flashCalibration(calibration);
@@ -94,7 +101,7 @@ TEST_CASE("RVC4 stores a flashed distortion refinement until a calibration witho
     REQUIRE(stored.has_value());
     CHECK(stored->nx == refinement.nx);
     CHECK(stored->gridBounds == refinement.gridBounds);
-    CHECK(stored->controlPoints == refinement.controlPoints);
+    CHECK(stored->coefficients == refinement.coefficients);
 
     calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_B);
     device->flashCalibration(calibration);
@@ -105,6 +112,8 @@ TEST_CASE("RVC4 stores a flashed distortion refinement until a calibration witho
 TEST_CASE("DynamicCalibration flashes a calibration with distortion refinements as before and keeps them at runtime") {
     using namespace std::chrono_literals;
     auto device = std::make_shared<dai::Device>();
+    // Constructed before the pipeline so EEPROM restoration runs after pipeline.stop()/wait() and cannot race a late queued flash.
+    EepromRestoreGuard restore(device);
     dai::Pipeline pipeline(device);
     auto dynamicCalibration = pipeline.create<dai::node::DynamicCalibration>();
     const auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
@@ -112,31 +121,28 @@ TEST_CASE("DynamicCalibration flashes a calibration with distortion refinements 
     left->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynamicCalibration->left);
     right->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynamicCalibration->right);
     auto commands = dynamicCalibration->inputControl.createInputQueue();
-    {
-        EepromRestoreGuard restore(device);  // Restores before pipeline.stop() closes the device
-        auto eeprom = device->readCalibration().getEepromData();
-        const float flashedX = eeprom.housingExtrinsics.specTranslation.x + 1.f;
-        eeprom.housingExtrinsics.specTranslation.x = flashedX;
-        eeprom.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;  // Without a socket the parser drops the housing block
-        eeprom.housingExtrinsics.rotationMatrix = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
-        dai::CalibrationHandler calibration(eeprom);
-        dai::DistortionRefinement refinement;
-        refinement.nx = refinement.ny = 4;
-        refinement.gridBounds = {-1, -1, 1, 1};
-        refinement.controlPoints.assign(32, 0.0);
-        calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+    auto eeprom = device->readCalibration().getEepromData();
+    const float flashedX = eeprom.housingExtrinsics.specTranslation.x + 1.f;
+    eeprom.housingExtrinsics.specTranslation.x = flashedX;
+    eeprom.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;  // Without a socket the parser drops the housing block
+    eeprom.housingExtrinsics.rotationMatrix = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+    dai::CalibrationHandler calibration(eeprom);
+    dai::DistortionRefinement refinement;
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    refinement.coefficients.assign(32, 0.0);
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
 
-        pipeline.start();
-        commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration, true));
-        const auto storedX = [&device]() { return device->readCalibration().getEepromData().housingExtrinsics.specTranslation.x; };
-        const auto deadline = std::chrono::steady_clock::now() + 20s;
-        const auto refined = [&device]() { return device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value(); };
-        while((storedX() != Catch::Approx(flashedX) || !refined()) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
-        CHECK(storedX() == Catch::Approx(flashedX));
-        CHECK(refined());
-        CHECK(device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value() == (device->getPlatform() == dai::Platform::RVC4));
-        CHECK(pipeline.isRunning());
-    }
+    pipeline.start();
+    commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration, true));
+    const auto storedX = [&device]() { return device->readCalibration().getEepromData().housingExtrinsics.specTranslation.x; };
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    const auto refined = [&device]() { return device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value(); };
+    while((storedX() != Catch::Approx(flashedX) || !refined()) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(200ms);
+    CHECK(storedX() == Catch::Approx(flashedX));
+    CHECK(refined());
+    CHECK(device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value() == (device->getPlatform() == dai::Platform::RVC4));
+    CHECK(pipeline.isRunning());
     pipeline.stop();
     pipeline.wait();
 }

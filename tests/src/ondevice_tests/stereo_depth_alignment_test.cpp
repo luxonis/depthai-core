@@ -105,6 +105,19 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
+/** Packed (y, x) float mesh that maps every pixel to itself. */
+std::vector<std::uint8_t> identityMesh(int step) {
+    std::vector<float> points;
+    for(int y = 0; y <= HEIGHT; y += step) {
+        for(int x = 0; x <= WIDTH; x += step) {
+            points.push_back(static_cast<float>(y));
+            points.push_back(static_cast<float>(x));
+        }
+    }
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(points.data());
+    return {bytes, bytes + points.size() * sizeof(float)};
+}
+
 /** Host input with explicit camera geometry and storage padding required by RVC4 stereo. */
 std::shared_ptr<dai::ImgFrame> frame(
     int width, int height, dai::CameraBoardSocket socket, const Matrix& k, const std::vector<std::uint8_t>& pixels, bool padRows = false) {
@@ -282,11 +295,17 @@ TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[st
 }
 
 TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel positions", "[stereo-alignment]") {
+    const bool customMesh = GENERATE(false, true);
+    CAPTURE(customMesh);
     dai::Pipeline pipeline;
     const bool rvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;
     pipeline.setCalibrationData(calibration());
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     stereo->setInputResolution(WIDTH, HEIGHT);
+    if(customMesh) {
+        const auto mesh = identityMesh(16);  // 81 points per row: packed rows that are not 16-byte aligned
+        stereo->loadMeshData(mesh, mesh);
+    }
     auto leftQueue = stereo->left.createInputQueue();
     auto rightQueue = stereo->right.createInputQueue();
     std::array outputs = {stereo->rectifiedLeft.createOutputQueue(), stereo->rectifiedRight.createOutputQueue()};
@@ -310,7 +329,8 @@ TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel 
             input(cv::Rect(corner, cv::Size(tile, tile))).convertTo(b, CV_64F);
             const auto shift = cv::phaseCorrelate(a, b);
             CAPTURE(side, corner, shift);
-            CHECK(std::hypot(shift.x, shift.y) < 0.25);
+            const double tolerance = customMesh && !rvc4 ? 1.5 : 0.25;  // RVC2 spreads custom mesh points over 0..width-1 (#2431): ~1 px at the bottom-right
+            CHECK(std::hypot(shift.x, shift.y) < tolerance);
         }
     }
 }
