@@ -67,8 +67,13 @@ TEST_CASE("ToF depth is invalid where the confidence is below the threshold", "[
     auto configQueue = tof->inputConfig.createInputQueue();
     pipeline.start();
 
-    // Counts the pixels with a valid depth and a confidence below the threshold, in a depth and a confidence frame of the same sequence number
-    const auto validDepthBelow = [&](uint8_t threshold) {
+    struct Counts {
+        size_t valid = 0;
+        size_t validBelow200 = 0;
+        size_t validBelowDefault = 0;
+    };
+    // Counts the pixels with a valid depth, in a depth and a confidence frame of the same sequence number
+    const auto count = [&]() {
         auto depth = depthQueue->get<dai::ImgFrame>();
         auto confidence = confidenceQueue->get<dai::ImgFrame>();
         while(confidence->getSequenceNum() != depth->getSequenceNum()) {
@@ -84,26 +89,45 @@ TEST_CASE("ToF depth is invalid where the confidence is below the threshold", "[
         const auto* confidenceU8 = confidence->getData().data();
         const auto* confidenceU16 = reinterpret_cast<const uint16_t*>(confidenceU8);
         const size_t pixels = static_cast<size_t>(depth->getWidth()) * depth->getHeight();
-        size_t count = 0;
-        for(size_t i = 0; i < pixels; ++i) count += depthMm[i] != 0 && (confidence16 ? confidenceU16[i] : confidenceU8[i]) < threshold;
-        return count;
+        Counts counts;
+        for(size_t i = 0; i < pixels; ++i) {
+            if(depthMm[i] == 0) continue;
+            const uint16_t pixelConfidence = confidence16 ? confidenceU16[i] : confidenceU8[i];
+            ++counts.valid;
+            counts.validBelow200 += pixelConfidence < 200;
+            counts.validBelowDefault += pixelConfidence < defaultThreshold;
+        }
+        return counts;
     };
-
-    // Not set: the default of the platform (no filtering on RVC2)
-    for(const std::optional<uint8_t> threshold : {std::optional<uint8_t>{}, std::optional<uint8_t>{0}, std::optional<uint8_t>{200}}) {
+    // Sends the config, drops the frames from before it and counts in a frame after it
+    const auto countWith = [&](std::optional<uint8_t> threshold) {
         auto config = std::make_shared<dai::ToFConfig>();
         if(threshold) config->setConfidenceThreshold(*threshold);
         // RVC2 undistorts depth and confidence after the filter; the interpolation would mix neighbouring pixels
         if(isRVC2) config->enableDistortionCorrection = false;
         configQueue->send(config);
-        const uint8_t effective = threshold.value_or(defaultThreshold);
-        for(int frame = 0; frame < 30; ++frame) validDepthBelow(effective);
-        if(effective == 0) {
-            // Whether such pixels exist depends on the scene, so their absence does not fail the test
-            if(validDepthBelow(200) == 0) WARN("No valid depth pixel with a confidence below 200 in the scene: cannot tell that threshold 0 keeps them.");
-        } else {
-            REQUIRE(validDepthBelow(effective) == 0);
-        }
+        for(int frame = 0; frame < 30; ++frame) count();
+        return count();
+    };
+
+    // A scene qualifies with this many pixels, so that sensor noise between frames cannot empty the set
+    constexpr size_t minPixels = 100;
+
+    const Counts unfiltered = countWith(0);
+    const Counts filtered = countWith(200);
+    if(unfiltered.valid < minPixels && filtered.valid < minPixels) SKIP("The scene has too little valid depth.");
+    REQUIRE(unfiltered.valid >= minPixels);
+    if(unfiltered.validBelow200 < minPixels) SKIP("The scene has too few valid depth pixels with a confidence below 200: the filter cannot be verified.");
+    REQUIRE(filtered.validBelow200 == 0);
+
+    // Not set: the default of the platform
+    const Counts byDefault = countWith(std::nullopt);
+    if(defaultThreshold == 0) {
+        REQUIRE(byDefault.validBelow200 > 0);
+    } else if(unfiltered.validBelowDefault < minPixels) {
+        WARN("The scene has too few valid depth pixels with a confidence below the default threshold: the default is not verified.");
+    } else {
+        REQUIRE(byDefault.validBelowDefault == 0);
     }
 }
 
