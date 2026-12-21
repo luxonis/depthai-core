@@ -680,6 +680,7 @@ void ImageAlign::run() {
         logger->debug("ImageAlign processing {} ms, backend {}", duration<double, std::milli>(tProcessed - tGotInput).count(), backendName);
         auto alignedDistortion = alignedImg->transformation.getDistortionCoefficients();
         alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignedDistortion.size(), 0.0f));
+        alignedImg->transformation.setDistortionModel(CameraModel::Perspective);
         {
             auto blockEvent = this->outputBlockEvent();
             outputAligned.send(alignedImg);

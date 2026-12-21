@@ -564,6 +564,7 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
     ImgTransformation undistortedTransform = targetTransform;
     if(!alignToDistortion.empty()) {
         undistortedTransform.setDistortionCoefficients(std::vector<float>(alignToDistortion.size(), 0.0f));
+        undistortedTransform.setDistortionModel(CameraModel::Perspective);
     }
 
     auto warnAboutDistortion = [&]() {

@@ -594,6 +594,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     alignedImg->transformation.setSize(alignedWidth, alignedHeight);
     auto alignedDistortion = alignedImg->transformation.getDistortionCoefficients();
     alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignedDistortion.size(), 0.0f));
+    alignedImg->transformation.setDistortionModel(CameraModel::Perspective);
 
     auto alignedImgFrame = alignedImg->getFrame();
 
@@ -815,6 +816,7 @@ std::shared_ptr<Buffer> Align::alignInputMsg(const std::shared_ptr<Buffer>& inpu
     ImgTransformation undistortedTransform = this->currentAlignToTransformation;
     if(!alignToDistortion.empty()) {
         undistortedTransform.setDistortionCoefficients(std::vector<float>(alignToDistortion.size(), 0.0f));
+        undistortedTransform.setDistortionModel(CameraModel::Perspective);
     }
 
     switch(inputType) {

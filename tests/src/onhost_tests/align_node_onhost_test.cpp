@@ -986,3 +986,39 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
     CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithYuv420(132), *depth, transformation));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithYuv420(131), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
 }
+
+// The aligned image is undistorted: a fisheye model with zero coefficients is not the identity, so it must not stay.
+TEST_CASE("Test ImageAlign marks the aligned image of a fisheye target as perspective on host") {
+    constexpr int SIZE = 64;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 32.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::Extrinsics sourceExtrinsics(identity, {50.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    align->setRunOnHost(true);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    auto target = std::make_shared<dai::ImgFrame>();
+    target->setType(dai::ImgFrame::Type::GRAY8);
+    target->setSize(SIZE, SIZE);
+    target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+    target->setTransformation(dai::ImgTransformation(SIZE, SIZE, k, dai::CameraModel::Fisheye, {0.01f, -0.02f, 0.02f, -0.007f}, targetExtrinsics));
+    target->setData(std::vector<uint8_t>(SIZE * SIZE));
+    auto input = std::make_shared<dai::ImgFrame>();
+    input->setCvFrame(cv::Mat(SIZE, SIZE, CV_16UC1, cv::Scalar(2000)), dai::ImgFrame::Type::RAW16);
+    input->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+    input->setTransformation(dai::ImgTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics));
+    pipeline.start();
+    targetQueue->send(target);
+    inputQueue->send(input);
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    CHECK(output->transformation.getDistortionModel() == dai::CameraModel::Perspective);
+    for(const float coefficient : output->transformation.getDistortionCoefficients()) CHECK(coefficient == 0.0f);
+}

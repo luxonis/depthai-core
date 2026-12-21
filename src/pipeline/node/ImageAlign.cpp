@@ -497,6 +497,7 @@ void ImageAlign::run() {
         alignedImg->transformation = inputAlignToTransform;
         const auto alignToDistortion = inputAlignToTransform.getDistortionCoefficients();
         alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignToDistortion.size(), 0.0f));
+        alignedImg->transformation.setDistortionModel(CameraModel::Perspective);
 
         auto tProcessed = steady_clock::now();
         {

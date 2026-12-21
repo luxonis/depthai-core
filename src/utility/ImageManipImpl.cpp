@@ -900,7 +900,6 @@ void dai::impl::initUndistortMaps(const cv::Mat& cameraMatrix,
                                   cv::Mat& map1,
                                   cv::Mat& map2) {
     if(distortionModel == CameraModel::Fisheye) {
-        // Fisheye (Kannala-Brandt) coefficients are k1..k4; the perspective model would read them as k1, k2, p1, p2
         cv::Mat k(4, 1, CV_64F, cv::Scalar(0));
         for(size_t i = 0; i < std::min<size_t>(4, distCoeffs.size()); ++i) k.at<double>(static_cast<int>(i)) = distCoeffs[i];
         cv::fisheye::initUndistortRectifyMap(cameraMatrix, k, cv::Mat::eye(3, 3, CV_64F), newCameraMatrix, size, map1Type, map1, map2);
