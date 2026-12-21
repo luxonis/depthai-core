@@ -2061,7 +2061,8 @@ void PipelineImpl::waitForHostNodes() {
         if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
         if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)
            || std::dynamic_pointer_cast<node::internal::XLinkIn>(node) || std::dynamic_pointer_cast<node::internal::XLinkOut>(node)) {
-            continue;  // Blocked in an XLink read or write that only the device close ends; wait() joins them. XLinkIn/Out run on host in the RVC4 firmware
+            continue;  // Blocked in an XLink read or write that only the device close ends; wait() joins them. runOnHost() is true for XLinkIn/Out inside the
+                       // RVC4 firmware
         }
         Logging::getInstance().logger.debug("Pipeline stop: waiting for node {} (id {})", node->getName(), node->id);
         node->wait();

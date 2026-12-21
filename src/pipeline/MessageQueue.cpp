@@ -173,16 +173,17 @@ bool MessageQueue::trySend(const std::shared_ptr<ADatatype>& msg) {
 
 void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
     std::lock_guard<std::mutex> lock(callbacksMtx);
-    ++MessageQueueAccess::callbackDepth;
-    try {
-        for(auto& keyValue : callbacks) {
-            keyValue.second(name, message);
+    struct DepthGuard {
+        DepthGuard() {
+            ++MessageQueueAccess::callbackDepth;
         }
-    } catch(...) {
-        --MessageQueueAccess::callbackDepth;
-        throw;
+        ~DepthGuard() {
+            --MessageQueueAccess::callbackDepth;
+        }
+    } depthGuard;
+    for(auto& keyValue : callbacks) {
+        keyValue.second(name, message);
     }
-    --MessageQueueAccess::callbackDepth;
 }
 
 void MessageQueue::notifyListeners() {
