@@ -18,6 +18,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -34,6 +35,7 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "depthai/xlink/XLinkConstants.hpp"
 #include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
@@ -92,7 +94,6 @@ std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     return deviceNode->getDevice();
 }
 
-constexpr int XLINK_STREAMS_INTERNAL = 6;
 constexpr std::size_t RVC2_MAX_IOS_PER_NODE = 32;
 
 void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
@@ -117,7 +118,7 @@ void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
                             RVC2_MAX_IOS_PER_NODE));
         }
     }
-    constexpr int maxStreams = XLINK_MAX_STREAMS - XLINK_STREAMS_INTERNAL;
+    constexpr int maxStreams = XLINK_MAX_STREAMS - static_cast<int>(std::size(dai::device::XLINK_CHANNELS_INTERNAL));
     for(const auto& [device, count] : streams) {
         if(count > maxStreams) {
             throw std::runtime_error(

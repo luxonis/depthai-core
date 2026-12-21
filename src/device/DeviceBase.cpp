@@ -2597,7 +2597,7 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
             return false;
         }
 
-        const std::string streamAssetStorage = "__stream_asset_storage";
+        const std::string streamAssetStorage = device::XLINK_CHANNEL_ASSET_STORAGE;
         std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
         std::thread t1([this, &streamAssetStorage, &assetStorage, &writeError]() {
             try {
