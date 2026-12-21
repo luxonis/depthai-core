@@ -1,13 +1,11 @@
 #pragma once
 
-#include "pybind11_common.hpp"
-
-#include "hedley/hedley.h"
-
 #include "depthai/pipeline/DeviceNode.hpp"
 #include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "hedley/hedley.h"
 #include "pybind11/stl_bind.h"
+#include "pybind11_common.hpp"
 
 extern std::vector<
     std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>

@@ -46,7 +46,6 @@
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
-#include "depthai/utility/ApplyDistortionRefinement.hpp"
 #include "depthai/utility/ProfilingData.hpp"
 #include "hedley/hedley.h"
 
@@ -718,14 +717,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("nx", &DistortionRefinement::nx, DOC(dai, DistortionRefinement, nx))
         .def_readwrite("ny", &DistortionRefinement::ny, DOC(dai, DistortionRefinement, ny))
         .def_readwrite("gridBounds", &DistortionRefinement::gridBounds, DOC(dai, DistortionRefinement, gridBounds))
-        .def_readwrite("controlPoints", &DistortionRefinement::controlPoints, DOC(dai, DistortionRefinement, controlPoints));
-    auto utility = m.def_submodule("utility", "Utility functions");
-    utility.def("applyDistortionRefinement",
-                &dai::utility::applyDistortionRefinement,
-                py::arg("pixels"),
-                py::arg("intrinsicMatrix"),
-                py::arg("refinement"),
-                DOC(dai, utility, applyDistortionRefinement));
+        .def_readwrite("coefficients", &DistortionRefinement::coefficients, DOC(dai, DistortionRefinement, coefficients));
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)
         .def_readwrite("boardCustom", &EepromData::boardCustom)

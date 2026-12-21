@@ -659,6 +659,9 @@ class Node : public std::enable_shared_from_this<Node> {
     Node(bool conf);
     void removeConnectionToNode(const std::shared_ptr<Node>& node);
 
+    using PipelineConnectionMap = std::unordered_map<Id, std::unordered_set<ConnectionInternal, ConnectionInternal::Hash>>;
+    PipelineConnectionMap getPipelineConnectionMap() const;
+
    public:
     virtual ~Node() = default;
 

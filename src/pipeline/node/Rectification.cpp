@@ -10,6 +10,7 @@
 #include "common/Extrinsics.hpp"
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ImgFrameView.hpp"
@@ -41,8 +42,43 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
     return *this;
 }
 
+void Rectification::buildInternal() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->setProcessor(ProcessorType::LEON_MSS);  // RVC2: the processor that Rectification runs on
+
+    for(auto* input : {&input1, &input2}) {
+        input->setPossibleDatatypes({{DatatypeEnum::ImgFrame, true}});
+        input->setBlocking(true);
+        input->setMaxSize(4);
+    }
+
+    sync->out.link(syncedInputs);
+#endif
+}
+
+void Rectification::buildStage1() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->out.unlink(syncedInputs);
+    const bool pairLinked = syncedInputs.isConnected();
+    const bool input1Linked = input1.isConnected();
+    const bool input2Linked = input2.isConnected();
+    if(pairLinked) {
+        if(input1Linked || input2Linked) throw std::runtime_error("Rectification: link either 'input1' and 'input2', or 'syncedInputs', not both");
+        return;
+    }
+    sync->out.link(syncedInputs);
+    if(input1Linked != input2Linked) {
+        throw std::runtime_error(std::string("Rectification requires both 'input1' and 'input2' to be linked; '") + (input1Linked ? "input2" : "input1")
+                                 + "' is not");
+    }
+#endif
+}
+
 void Rectification::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    sync->setRunOnHost(runOnHost);
+#endif
 }
 
 Rectification& Rectification::setBackend(Backend backend) {
@@ -141,9 +177,10 @@ struct RectificationMaps {
 using Refinements = std::array<std::optional<DistortionRefinement>, 2>;
 
 void refineMap(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
+    const utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
     for(int y = 0; y < mapX.rows; ++y) {
         for(int x = 0; x < mapX.cols; ++x) {
-            const auto raw = utility::refinePixel(refinement, intrinsicMatrix, {{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            const auto raw = evaluator.refine({{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
             mapX.at<float>(y, x) = static_cast<float>(raw[0]);
             mapY.at<float>(y, x) = static_cast<float>(raw[1]);
         }
@@ -310,14 +347,35 @@ void Rectification::run() {
         return refinements;
     };
     uint32_t eepromId = 0;
+    const bool syncedOutputLinked = !syncedOutput.getConnections().empty() || !syncedOutput.getQueueConnections().empty();
+    const auto sendOutputs =
+        [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2, SyncProperties::TimestampSource pairTimestampSource) {
+            output1.send(frame1);
+            output2.send(frame2);
+            if(syncedOutputLinked) {
+                auto group = std::make_shared<dai::MessageGroup>();
+                group->add("output1", frame1);
+                group->add("output2", frame2);
+                group->setBufferMetadataFrom(frame1.get());
+                group->setTimestampSource(pairTimestampSource);
+                syncedOutput.send(group);
+            }
+        };
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         std::shared_ptr<dai::ImgFrame> input1Frame;
         std::shared_ptr<dai::ImgFrame> input2Frame;
+        SyncProperties::TimestampSource pairTimestampSource;
         {
             auto blockEvent = this->inputBlockEvent();
-            input1Frame = input1.get<dai::ImgFrame>();
-            input2Frame = input2.get<dai::ImgFrame>();
+            auto group = syncedInputs.get<dai::MessageGroup>();
+            input1Frame = group->get<dai::ImgFrame>("input1");
+            input2Frame = group->get<dai::ImgFrame>("input2");
+            pairTimestampSource = group->getTimestampSource();
+        }
+        if(input1Frame == nullptr || input2Frame == nullptr) {
+            throw std::runtime_error(std::string("Rectification needs a pair of ImgFrames, but the synced MessageGroup has no ImgFrame '")
+                                     + (input1Frame == nullptr ? "input1" : "input2") + "'");
         }
         requireRectifiableType(input1Frame->getType());
         requireRectifiableType(input2Frame->getType());
@@ -338,8 +396,7 @@ void Rectification::run() {
 
         if(maps->bypass) {
             auto blockEvent = this->outputBlockEvent();
-            output1.send(input1Frame);
-            output2.send(input2Frame);
+            sendOutputs(input1Frame, input2Frame, pairTimestampSource);
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);
             continue;
@@ -354,8 +411,7 @@ void Rectification::run() {
         auto tProcessed = steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            output1.send(rectifiedFrame1);
-            output2.send(rectifiedFrame2);
+            sendOutputs(rectifiedFrame1, rectifiedFrame2, pairTimestampSource);
 
             passthrough1.send(input1Frame);
             passthrough2.send(input2Frame);

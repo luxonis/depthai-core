@@ -30,8 +30,8 @@ dai::DistortionRefinement smoothRefinement() {
     c.gridBounds = {-0.85, -0.55, 0.85, 0.55};
     for(int j = 0; j < c.ny; ++j) {
         for(int i = 0; i < c.nx; ++i) {
-            c.controlPoints.push_back(0.01 * std::sin(0.6 * i) * std::cos(0.5 * j));
-            c.controlPoints.push_back(0.008 * std::cos(0.4 * i + 0.3 * j));
+            c.coefficients.push_back(0.01 * std::sin(0.6 * i) * std::cos(0.5 * j));
+            c.coefficients.push_back(0.008 * std::cos(0.4 * i + 0.3 * j));
         }
     }
     return c;
@@ -59,6 +59,8 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     const float f = FOCAL / scale;
     const std::array<std::array<float, 3>, 3> k = {{{f, 0, width / 2.0f}, {0, f, height / 2.0f}, {0, 0, 1}}};
     const auto refinement = calib.getDistortionRefinement(socket);
+    std::optional<dai::utility::DistortionRefinementEvaluator> evaluator;
+    if(refinement) evaluator.emplace(*refinement, k);
     const auto coefficients = calib.getDistortionCoefficients(socket);
     const cv::Matx33d cameraMatrix(f, 0, width / 2.0, 0, f, height / 2.0, 0, 0, 1);
     std::vector<std::uint8_t> pixels(width * height);
@@ -66,8 +68,8 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
         for(int x = 0; x < width; ++x) {
             // OpenCV pixel p whose refined pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
             std::array<double, 2> p{{double(x), double(y)}};
-            for(int i = 0; refinement && i < 20; ++i) {
-                const auto raw = dai::utility::refinePixel(*refinement, k, p);
+            for(int i = 0; evaluator && i < 20; ++i) {
+                const auto raw = evaluator->refine(p);
                 p = {{p[0] + x - raw[0], p[1] + y - raw[1]}};
             }
             std::vector<cv::Point2d> distorted{{p[0], p[1]}}, ideal;
@@ -171,7 +173,7 @@ TEST_CASE("Rectification passes an already rectified pair through unchanged whil
 TEST_CASE("A pipeline without cameras refuses to start on an invalid distortion refinement") {
     dai::Pipeline pipeline(false);
     auto eeprom = calibration(2, -0.05f).getEepromData();
-    eeprom.distortionRefinements.at(SOCKETS[1]).controlPoints.pop_back();
+    eeprom.distortionRefinements.at(SOCKETS[1]).coefficients.pop_back();
     pipeline.setCalibrationData(dai::CalibrationHandler(eeprom));
     pipeline.enableDistortionRefinement();
     pipeline.create<dai::node::Rectification>()->setRunOnHost(true);

@@ -4,9 +4,7 @@
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/datatype/GPUStereoConfig.hpp>
 #include <depthai/pipeline/node/ImageManip.hpp>
-#include <depthai/pipeline/node/MessageDemux.hpp>
 #include <depthai/pipeline/node/Rectification.hpp>
-#include <depthai/pipeline/node/Sync.hpp>
 #include <depthai/properties/GPUStereoProperties.hpp>
 #include <memory>
 
@@ -43,17 +41,30 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
      */
     GPUStereo& setRectification(bool enable);
 
-    Subnode<Sync> sync{*this, "sync"};
-    Subnode<MessageDemux> messageDemux{*this, "messageDemux"};
+   private:
+    Subnode<ImageManip> leftToGray{*this, "leftToGray"};
+    Subnode<ImageManip> rightToGray{*this, "rightToGray"};
+
+   public:
+    /**
+     * Pairs the left and right frames by timestamp with its Sync subnode (set the sync threshold on (*rectification)->sync), and rectifies the pair
+     * unless setRectification(false) was called. The node always has it.
+     */
     std::unique_ptr<Subnode<Rectification>> rectification;
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    Input& left{sync->inputs["left"]};
-    Input& right{sync->inputs["right"]};
-#endif
+    /**
+     * Input for left ImgFrame of left-right pair
+     */
+    Input& left{leftToGray->inputImage};
+    /**
+     * Input for right ImgFrame of left-right pair
+     */
+    Input& right{rightToGray->inputImage};
 
-    Input leftInternal{*this, {"leftFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};
-    Input rightInternal{*this, {"rightFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};
+    /**
+     * Internal input for the pair from the Rectification subnode: a MessageGroup with the ImgFrames 'output1' (left) and 'output2' (right)
+     */
+    Input pairInternal{*this, {"pairInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::MessageGroup, false}}}}};
 
     /**
      * Outputs ImgFrame message that carries RAW16 encoded disparity data.
@@ -85,8 +96,6 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
     std::shared_ptr<GPUStereoConfig> initialConfig = std::make_shared<GPUStereoConfig>();
 
    private:
-    Subnode<ImageManip> leftToGray{*this, "leftToGray"};
-    Subnode<ImageManip> rightToGray{*this, "rightToGray"};
     bool rectificationEnabled = true;
 };
 

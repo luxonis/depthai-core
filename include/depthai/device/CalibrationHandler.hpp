@@ -473,7 +473,8 @@ class CalibrationHandler {
     /**
      * Set the distortion refinement of a camera (experimental): the lens error that the camera's OpenCV model (intrinsic
      * matrix and distortion) leaves over, fitted against that model. See DistortionRefinement. The OpenCV model and extrinsics
-     * stay the calibration. Fit the refinement again when the OpenCV model changes. flashCalibration refuses calibration with
+     * stay the calibration. Changing the camera's intrinsics, distortion coefficients, or camera model automatically clears
+     * the refinement so it cannot go stale; refit and set it again afterwards. flashCalibration refuses calibration with
      * refinements; pass them with Pipeline::setCalibrationData.
      *
      * @param cameraId Camera the refinement belongs to
@@ -482,8 +483,7 @@ class CalibrationHandler {
     void setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement);
 
     /**
-     * Get the distortion refinement of a camera. It applies to every scaled or cropped image of the camera: pass the
-     * image's intrinsic matrix to dai::utility::applyDistortionRefinement.
+     * Get the distortion refinement of a camera. It applies to every scaled or cropped image of the camera.
      *
      * @param cameraId Camera to look up
      * @return The distortion refinement of the camera, if one is set
