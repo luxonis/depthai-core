@@ -84,6 +84,10 @@ LuxonisSidechannel::LuxonisSidechannel(void* camxDlopenHandle) {
         ops.sensor_get_error_gpio = (lux_sc_sensor_get_error_gpio_cb_t)dlsym(camxDlopenHandle, "lux_sc_sensor_get_error_gpio");
         ops.sensor_err_cb_add = (lux_sc_sensor_err_cb_add_t)dlsym(camxDlopenHandle, "lux_sc_sensor_err_cb_add");
         ops.sensor_err_cb_rm = (lux_sc_sensor_err_cb_rm_t)dlsym(camxDlopenHandle, "lux_sc_sensor_err_cb_rm");
+        ops.time_source_set = (lux_sc_time_source_set_t)dlsym(camxDlopenHandle, "lux_sc_time_source_set");
+        ops.stream_on_time_set = (lux_sc_stream_on_time_set_t)dlsym(camxDlopenHandle, "lux_sc_stream_on_time_set");
+        parallelCameraStart = dlsym(camxDlopenHandle, "lux_sc_parallel_camera_start") != nullptr;
+        std::cout << "CAMX parallel camera start: " << (parallelCameraStart ? "yes" : "no") << "\n" << std::flush;
     } else {
         sidechannelThread = std::thread(&LuxonisSidechannel::listenToLuxonisSidechannel, this);  // Not in the initializer list: thread would start too early
     }

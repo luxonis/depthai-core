@@ -44,6 +44,7 @@
 #include "device/DeviceGate.hpp"
 #include "device/DeviceReplayCache.hpp"
 #include "device/StereoPairUtils.hpp"
+#include "device/TimesyncUdp.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
 #include "pipeline/Pipeline.hpp"
@@ -429,6 +430,7 @@ class DeviceBase::Impl {
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
 
+    std::unique_ptr<TimesyncUdpResponder> timesyncUdp;
     std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
     std::shared_ptr<XLinkConnection> replayUploadConnection;
     std::unique_ptr<XLinkStream> replayUploadStream;
@@ -936,6 +938,7 @@ void DeviceBase::closeImpl() {
     profilingRunning = false;
 
     if(timesyncThread.joinable()) timesyncThread.join();
+    pimpl->timesyncUdp.reset();
     if(loggingThread.joinable()) loggingThread.join();
     if(profilingThread.joinable()) profilingThread.join();
     if(pimpl->startupNotificationsThread.joinable()) pimpl->startupNotificationsThread.join();
@@ -1420,6 +1423,39 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         }
 
         try {
+            pimpl->timesyncUdp.reset();
+            const auto tsInfo = connection->getDeviceInfo();
+            if((tsInfo.platform == X_LINK_RVC4 || tsInfo.platform == X_LINK_MYRIAD_X) && tsInfo.protocol == X_LINK_TCP_IP && TimesyncUdpResponder::supported()
+               && utility::getEnvAs<bool>("DEPTHAI_TIMESYNC_UDP", true)) {
+                try {
+                    std::random_device rd;
+                    const int64_t token = static_cast<int64_t>(((static_cast<uint64_t>(rd()) << 32) | rd()) >> 1) | 1;
+                    auto responder = std::make_unique<TimesyncUdpResponder>(tsInfo.name, static_cast<uint64_t>(token), static_cast<const DeviceBase*>(this));
+                    if(responder->ok()) {
+                        pimpl->rpcCallCheckedVoid("setTimesyncUdp", token);
+                        pimpl->timesyncUdp = std::move(responder);
+                    }
+                } catch(const std::exception& ex) {
+                    pimpl->logger.debug("UDP timesync not available, using XLink: {}", ex.what());
+                }
+            }
+#ifdef DEPTHAI_ENABLE_LIBUSB
+            if((tsInfo.platform == X_LINK_RVC4 || tsInfo.platform == X_LINK_MYRIAD_X) && (tsInfo.protocol == X_LINK_USB_VSC || tsInfo.protocol == X_LINK_USB_EP)
+               && TimesyncUdpResponder::supported() && utility::getEnvAs<bool>("DEPTHAI_TIMESYNC_USB", true)) {
+                try {
+                    std::random_device rd;
+                    const int64_t token = static_cast<int64_t>(((static_cast<uint64_t>(rd()) << 32) | rd()) >> 1) | 1;
+                    if(pimpl->rpcCallChecked<bool>("setTimesyncUsb", token)) {
+                        auto responder =
+                            std::make_unique<TimesyncUdpResponder>(connection->getLinkId(), static_cast<uint64_t>(token), static_cast<const DeviceBase*>(this));
+                        if(responder->ok()) pimpl->timesyncUdp = std::move(responder);
+                    }
+                } catch(const std::exception& ex) {
+                    pimpl->logger.debug("USB timesync side channel not available, using XLink: {}", ex.what());
+                }
+            }
+#endif
+
             setTimesync(DEFAULT_TIMESYNC_PERIOD, DEFAULT_TIMESYNC_NUM_SAMPLES, DEFAULT_TIMESYNC_RANDOM);
             pimpl->rpcCallCheckedVoid("onInit");
 
@@ -1531,6 +1567,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
             loggingRunning = false;
             profilingRunning = false;
             if(timesyncThread.joinable()) timesyncThread.join();
+            pimpl->timesyncUdp.reset();
             if(loggingThread.joinable()) loggingThread.join();
             if(profilingThread.joinable()) profilingThread.join();
             if(gate) {
@@ -1588,6 +1625,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = false;
                 if(watchdogThread.joinable()) watchdogThread.join();
                 if(timesyncThread.joinable()) timesyncThread.join();
+                pimpl->timesyncUdp.reset();
                 if(loggingThread.joinable()) loggingThread.join();
                 if(profilingThread.joinable()) profilingThread.join();
                 if(gate && gate.get() != gateBefore) {

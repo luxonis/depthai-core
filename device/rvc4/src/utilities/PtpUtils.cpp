@@ -17,17 +17,16 @@ static std::string toLowerTrimmed(std::string s) {
     return s;
 }
 
-bool getPtpEnabled() {
+static void readPtpConf(bool& enable, bool& syncFrames, bool logMissing) {
+    enable = false;
+    syncFrames = false;
 
     const std::string path = "/etc/luxonis-ptp.conf";
     std::ifstream file(path);
     if (!file.is_open()) {
-        printf("PTP configuration file missing, disabling PTP.\n");
-        return false;
+        if (logMissing) printf("PTP configuration file missing, disabling PTP.\n");
+        return;
     }
-
-    bool enable = false;
-    bool syncFrames = false;
 
     std::string line;
     while (std::getline(file, line)) {
@@ -39,8 +38,18 @@ bool getPtpEnabled() {
             syncFrames = true;
         }
     }
+}
 
+bool getPtpEnabled() {
+    bool enable, syncFrames;
+    readPtpConf(enable, syncFrames, true);
     return enable && syncFrames;
+}
+
+bool getPtpServiceEnabled() {
+    bool enable, syncFrames;
+    readPtpConf(enable, syncFrames, false);
+    return enable;
 }
 
 }  // namespace gate

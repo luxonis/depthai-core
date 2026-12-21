@@ -143,6 +143,7 @@ lux_sc_camera_fsync_t fromImgFrameFsync(dai::ImgFrame::Fsync fsyncMode) {
         case dai::ImgFrame::Fsync::OUTPUT:
             return LUX_SC_CAMERA_FSYNC_MASTER;
         case dai::ImgFrame::Fsync::PTP:
+        case dai::ImgFrame::Fsync::DAI:
             return LUX_SC_CAMERA_FSYNC_TIME;
         case dai::ImgFrame::Fsync::NONE:
         default:
@@ -1190,7 +1191,8 @@ void Camera::buildStage2() {
             throw std::invalid_argument(fmt::format("Cannot find camera given socket: {}", (int)properties.boardSocket));
         }
 
-        if(properties.initialControl.frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP) {
+        const auto frameSyncMode = properties.initialControl.frameSyncMode;
+        if(frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP && frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_DAI) {
             const auto requestedFsyncEnable = CameraSingleton::getInstance().isFsyncEnabled(properties.boardSocket);
             if(FsyncController::getInstance().isOk()) {
                 if(FsyncController::getInstance().supportsExternalFrameSyncMode()) {
@@ -1221,7 +1223,7 @@ void Camera::buildStage2() {
                 camSyncType = ImgFrame::Fsync::NONE;
             }
         } else {
-            camSyncType = ImgFrame::Fsync::PTP;
+            camSyncType = frameSyncMode == dai::CameraControl::FrameSyncMode::TIME_DAI ? ImgFrame::Fsync::DAI : ImgFrame::Fsync::PTP;
         }
 
         if(FsyncController::getInstance().supportsExternalFrameSyncMode() && FsyncController::getInstance().isOk()

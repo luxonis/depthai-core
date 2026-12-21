@@ -71,6 +71,11 @@ FrameTimestamps frameTimestamps(std::chrono::nanoseconds sensorTime) {
     if(qtimer) {
         t.device = qtimerToSteady(sensorTime);
         t.system = qtimerToSystem(sensorTime);
+        int64_t hostNs = 0;
+        if(Timesync::qtimerToHost(sensorTime.count(), hostNs)) {  // the UDP timesync line maps QTimer straight to the host clock
+            t.host = steady_clock::time_point(duration_cast<steady_clock::duration>(nanoseconds(hostNs)));
+            return t;
+        }
     } else {
         t.device = steady_clock::time_point(duration_cast<steady_clock::duration>(sensorTime + SteadyToRawOffset::instance().offset()));
     }
@@ -140,6 +145,10 @@ std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::computeMedian(const std
         auto lower = *std::max_element(copy.begin(), copy.begin() + mid);
         return (lower + copy[mid]) / 2;
     }
+}
+
+int64_t qtimerNowNs() {
+    return static_cast<int64_t>(qtimerTicksToNs(qtimerGetTicks()));
 }
 
 SteadyToRawOffset& SteadyToRawOffset::instance() {

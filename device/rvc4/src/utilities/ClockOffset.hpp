@@ -70,6 +70,7 @@ private:
     SystemToQTimerOffset();
 };
 
+int64_t qtimerNowNs();
 uint64_t qtimerGetTicks();  // the QTimer counter, which camera frames and the IMU samples are timestamped with
 uint64_t qtimerTicksToNs(uint64_t ticks);
 std::chrono::steady_clock::time_point qtimerToSteady(std::chrono::nanoseconds qtimer);             // device time of a QTimer time
