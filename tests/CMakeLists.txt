@@ -305,10 +305,6 @@ endif()
 set(test_env
     # Misc
     "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
-    # vcpkg dependencies are built without ASan: protobuf containers then give false container-overflow
-    # reports (inline code from instrumented objects annotates memory that libprotobuf.a then writes)
-    # TODO: remove when the vcpkg dependencies are built with ASan
-    "ASAN_OPTIONS=detect_container_overflow=0"
     # DepthAI
     "DEPTHAI_SEARCH_TIMEOUT=30000"
     "DEPTHAI_RECONNECT_TIMEOUT=0"
@@ -689,6 +685,10 @@ if(NOT WIN32)
     dai_add_test(fork_device_test src/ondevice_tests/fork_device_test.cpp)
     # nousb: libusb is not fork-safe, so a fork child cannot find a USB device yet
     dai_set_test_labels(fork_device_test ondevice rvc2 poe rvc4 ci nousb nowindows)
+endif()
+if(NOT WIN32 AND NOT APPLE)
+    dai_add_test(fork_autocalibration_test src/ondevice_tests/fork_autocalibration_test.cpp)
+    dai_set_test_labels(fork_autocalibration_test ondevice rvc2 poe rvc4 ci nousb)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)  # the tests read RssAnon from /proc/self/status
     dai_add_test(firmware_memory_test src/onhost_tests/utility/firmware_memory_test.cpp)
@@ -1419,10 +1419,6 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     dai_set_test_labels(replay_test onhost ci)
     target_compile_definitions(replay_test PRIVATE RECORDING_PATH="${recording_path}")
     target_include_directories(replay_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
-    if(DEPTHAI_ENABLE_PROTOBUF)
-        # The RGBD replay case directly instantiates a generated protobuf message.
-        target_link_libraries(replay_test PRIVATE messages)
-    endif()
 endif()
 
 dai_add_test(replay_node_test src/onhost_tests/replay_node_test.cpp)
@@ -1543,7 +1539,6 @@ if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_test_uses_mcap(camera_replay_geometry_test)
     dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all ci noreplayci)
     target_include_directories(camera_replay_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
-    target_link_libraries(camera_replay_geometry_test PRIVATE messages)
     set_property(TEST camera_replay_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 endif()
 

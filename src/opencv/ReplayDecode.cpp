@@ -639,9 +639,8 @@ ListedSource probeOpenCv(const std::filesystem::path& path) {
 
 cv::Mat resizeMat(const cv::Mat& image, int width, int height) {
     if(image.cols == width && image.rows == height) return image;
-    const bool down = static_cast<std::int64_t>(width) * height < static_cast<std::int64_t>(image.cols) * image.rows;
     cv::Mat out;
-    cv::resize(image, out, cv::Size(width, height), 0, 0, down ? cv::INTER_AREA : cv::INTER_LINEAR);
+    cv::resize(image, out, cv::Size(width, height));
     return out;
 }
 
