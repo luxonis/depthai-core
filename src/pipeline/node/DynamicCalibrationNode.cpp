@@ -236,6 +236,14 @@ std::vector<std::vector<float>> DclUtils::calibrationHandleToTransform(const std
         matrix::rvecToRotationMatrix(rvecDouble), dai::Point3f{static_cast<float>(tvec[0]), static_cast<float>(tvec[1]), static_cast<float>(tvec[2])}));
 }
 
+std::vector<std::vector<float>> DclUtils::calibrationHandleToCameraMatrix(const std::shared_ptr<const dcl::CameraCalibrationHandle>& calibration) {
+    dcl::scalar_t matrix[9];
+    calibration->getCameraMatrix(matrix);
+    return {{static_cast<float>(matrix[0]), static_cast<float>(matrix[1]), static_cast<float>(matrix[2])},
+            {static_cast<float>(matrix[3]), static_cast<float>(matrix[4]), static_cast<float>(matrix[5])},
+            {static_cast<float>(matrix[6]), static_cast<float>(matrix[7]), static_cast<float>(matrix[8])}};
+}
+
 std::vector<CameraBoardSocket> DclUtils::buildSocketConnection(const EepromData& eepromData) {
     std::vector<CameraBoardSocket> referencedSockets;
     referencedSockets.reserve(eepromData.cameraData.size());
@@ -677,6 +685,8 @@ dcl::WorldConstraints DclUtils::buildWorldConstraints(const WorldConstraints& co
                                                       const std::function<std::shared_ptr<const dcl::CameraSensorHandle>(CameraBoardSocket)>& sensorForSocket,
                                                       WorldConstraintsSummary* summary) {
     dcl::WorldConstraints world;
+    world.correctPrincipalPoints = constraints.correctPrincipalPoints;
+    world.markerSizeTolerance = static_cast<dcl::scalar_t>(constraints.markerSizeTolerance);
     WorldConstraintsSummary counts;
     for(const auto& set : observationSets) {
         std::map<int32_t, size_t> pointIndexOfMarker;
@@ -1021,8 +1031,14 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     std::map<CameraBoardSocket, std::vector<std::vector<float>>> calibratedPoses;
+    std::map<CameraBoardSocket, detail::ObservedIntrinsicsUpdate> intrinsicsUpdates;
     for(size_t idx = 0; idx < connectedSensors.size(); ++idx) {
         calibratedPoses.emplace(connectedSensors[idx].socket, DclUtils::calibrationHandleToTransform(dclResult.value.calibrations[idx]));
+        if(worldConstraints.correctPrincipalPoints) {
+            intrinsicsUpdates.emplace(connectedSensors[idx].socket,
+                                      detail::ObservedIntrinsicsUpdate{connectedSensors[idx].intrinsics,
+                                                                       DclUtils::calibrationHandleToCameraMatrix(dclResult.value.calibrations[idx])});
+        }
     }
     if(!worldConstraints.empty()) {
         const auto cameraCenter = [](std::vector<std::vector<float>> baseToCamera) {
@@ -1072,7 +1088,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
                                                                    calibratedPoses,
                                                                    std::holds_alternative<HousingCoordinateSystem>(daiSocketBase),
                                                                    stereoPairs,
-                                                                   getPlatform());
+                                                                   getPlatform(),
+                                                                   intrinsicsUpdates);
     } catch(const std::exception& ex) {
         return reportCalibrationFailure(std::string("Failed to assemble calibration: ") + ex.what());
     }
@@ -1091,15 +1108,39 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         try {
             std::map<CameraBoardSocket, detail::ObservationCamera> cameras;
             for(const auto& sensor : connectedSensors) {
-                cameras.emplace(sensor.socket, detail::ObservationCamera{sensor.intrinsics, sensor.distortion, sensor.distortionModel});
+                const auto updated = intrinsicsUpdates.find(sensor.socket);
+                const auto& obsIntrinsics = (updated != intrinsicsUpdates.end()) ? updated->second.after : sensor.intrinsics;
+                cameras.emplace(sensor.socket, detail::ObservationCamera{obsIntrinsics, sensor.distortion, sensor.distortionModel});
             }
-            for(const auto& residual : detail::worldConstraintResiduals(
-                    *properties.worldConstraints, markerObservations, newCalibrationHandler, connectedSensors.front().socket, cameras)) {
-                logger->debug("Marker constraints: {} configured {:.4f} m, reconstructed {}",
+            detail::PrincipalPointValidationSummary ppSummary;
+            const auto residuals = detail::worldConstraintResiduals(*properties.worldConstraints,
+                                                                    markerObservations,
+                                                                    newCalibrationHandler,
+                                                                    connectedSensors.front().socket,
+                                                                    cameras,
+                                                                    worldConstraints.correctPrincipalPoints ? &ppSummary : nullptr);
+            const double markerScale =
+                (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
+                    ? *ppSummary.solvedMarkerScale
+                    : 1.0;
+            if(worldConstraints.correctPrincipalPoints) {
+                if(ppSummary.solvedMarkerScale) {
+                    logger->info("Marker constraints (principal-point mode): solved printed marker size scale {:.4f} ({:+.2f}% vs typed)",
+                                 *ppSummary.solvedMarkerScale,
+                                 (*ppSummary.solvedMarkerScale - 1.0) * 100.0);
+                }
+                if(!ppSummary.placementWarning.empty()) {
+                    logger->warn("Marker constraints (principal-point mode): {}", ppSummary.placementWarning);
+                }
+            }
+            for(const auto& residual : residuals) {
+                const double scale = residual.isMarkerSize ? markerScale : 1.0;
+                logger->debug("Marker constraints: {} configured {:.4f} m (expected {:.4f} m), reconstructed {}",
                               residual.what,
                               residual.configured,
+                              residual.configured * scale,
                               residual.measured ? fmt::format("{:.4f} m", *residual.measured) : std::string("not available"));
-                if(residual.fits()) continue;
+                if(residual.fits(scale)) continue;
                 if(!mismatch.empty()) mismatch += "; ";
                 mismatch +=
                     residual.measured

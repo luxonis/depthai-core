@@ -23,7 +23,15 @@ struct ConstraintResidual {  // measured is empty when the observations cannot r
     std::string what;
     double configured = 0.0;
     std::optional<double> measured;
-    bool fits() const;  // Finite and within 15 percent or 1 cm of the configured value
+    bool isMarkerSize = false;
+    bool fits(double scale = 1.0) const;  // Finite and within 15 percent or 1 cm of scale * configured
+};
+
+struct PrincipalPointValidationSummary {
+    std::optional<double> solvedMarkerScale;
+    std::optional<double> minMarkerDepthMeters;
+    std::optional<double> maxMarkerDepthMeters;
+    std::string placementWarning;
 };
 
 bool epipolarErrorContradictsConstraints(double currentPx, double newPx);  // True if an error is invalid, or newPx > 0.5 px and > 2 * currentPx
@@ -33,7 +41,8 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
                                                          const std::deque<MarkerObservationSet>& observationSets,
                                                          const CalibrationHandler& calibration,
                                                          CameraBoardSocket base,
-                                                         const std::map<CameraBoardSocket, ObservationCamera>& cameras);
+                                                         const std::map<CameraBoardSocket, ObservationCamera>& cameras,
+                                                         PrincipalPointValidationSummary* ppSummary = nullptr);
 #endif
 
 }  // namespace detail
