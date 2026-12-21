@@ -49,13 +49,19 @@ inline CameraBoardSocket stereoDepthReferenceCamera(const StereoPair& pair,
     throw std::invalid_argument("Invalid stereo depth alignment.");
 }
 
+struct ObservedIntrinsicsUpdate {  // Observed-stream camera matrices before and after DCL calibration
+    std::vector<std::vector<float>> before;
+    std::vector<std::vector<float>> after;
+};
+
 inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& current,  // Unobserved cameras follow the anchor camera via factory extrinsics
                                                      const CalibrationHandler& factory,
                                                      const std::vector<CameraBoardSocket>& sockets,
                                                      const std::map<CameraBoardSocket, std::vector<std::vector<float>>>& calibratedPoses,
                                                      bool housingBase,
                                                      const std::vector<StereoPair>& stereoPairs,
-                                                     Platform platform) {
+                                                     Platform platform,
+                                                     const std::map<CameraBoardSocket, ObservedIntrinsicsUpdate>& intrinsicsUpdates = {}) {
     if(calibratedPoses.empty()) throw std::invalid_argument("DynamicCalibration has no calibrated camera poses.");
 
     auto poses = calibratedPoses;
@@ -97,6 +103,35 @@ inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& c
         eeprom.housingExtrinsics.rotationMatrix = matrix::extractRotationMatrix(housingToOrigin);  // EEPROM uses centimeters, DCL poses use meters
         eeprom.housingExtrinsics.translation = {100.0f * housingToOrigin[0][3], 100.0f * housingToOrigin[1][3], 100.0f * housingToOrigin[2][3]};
         result = CalibrationHandler(eeprom);
+    }
+
+    if(!intrinsicsUpdates.empty()) {
+        const auto& eepromCameras = result.getEepromData().cameraData;
+        for(const auto& [socket, update] : intrinsicsUpdates) {
+            const auto camIt = eepromCameras.find(socket);
+            if(camIt == eepromCameras.end() || camIt->second.intrinsicMatrix.size() != 3 || update.before.size() != 3 || update.after.size() != 3) {
+                continue;
+            }
+            const auto& oldObs = update.before;
+            const auto& newObs = update.after;
+            auto updatedEeprom = camIt->second.intrinsicMatrix;
+            const float fxObs = oldObs[0][0];
+            const float fyObs = oldObs[1][1];
+            const float fxEeprom = updatedEeprom[0][0];
+            const float fyEeprom = updatedEeprom[1][1];
+            if(!std::isfinite(fxObs) || !std::isfinite(fyObs) || std::abs(fxObs) < 1e-6f || std::abs(fyObs) < 1e-6f || !std::isfinite(fxEeprom)
+               || !std::isfinite(fyEeprom)) {
+                continue;
+            }
+            // Scale observed-stream delta back to EEPROM resolution; exact even under arbitrary crop or resize.
+            const float invScaleX = fxEeprom / fxObs;
+            const float invScaleY = fyEeprom / fyObs;
+            updatedEeprom[0][0] = fxEeprom * (newObs[0][0] / fxObs);
+            updatedEeprom[1][1] = fyEeprom * (newObs[1][1] / fyObs);
+            updatedEeprom[0][2] += (newObs[0][2] - oldObs[0][2]) * invScaleX;
+            updatedEeprom[1][2] += (newObs[1][2] - oldObs[1][2]) * invScaleY;
+            result.setCameraIntrinsics(socket, updatedEeprom, camIt->second.width, camIt->second.height);
+        }
     }
     return result;
 }
