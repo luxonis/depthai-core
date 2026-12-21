@@ -781,9 +781,16 @@ class Pipeline {
         impl()->wait();
     }
     /**
-     * Stops the pipeline: waits until the run() of every host node has returned, then closes the devices.
-     * A host node must leave run() once mainLoop() or isRunning() returns false, or stop() does not return.
-     * Called from a queue callback, it stops the pipeline on a separate thread and returns at once.
+     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except the
+     * calling node thread and internal XLink bridge threads), and then closes the devices.
+     *
+     * A host node must leave run() once mainLoop() or its isRunning() returns false, or stop() does not return.
+     * Any worker thread that a host node starts and joins must also check the node's isRunning(), because
+     * Pipeline::isRunning() stays true on non-node threads until the devices close.
+     *
+     * Called from a queue callback (or from a host node thread while the pipeline state lock is busy), stop() runs on a
+     * separate thread and returns at once. Call wait() from an external thread to wait for all host node threads,
+     * including XLink bridges and any asynchronous stop, to finish.
      */
     void stop() {
         impl()->stop();
