@@ -184,7 +184,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     }
     /**
      * Odometry variance used for the odometry links of the pose graph (linear m^2, angular rad^2).
-     * Defaults: linear 1e-4, angular 1e-6, for VIO input; RTAB-Map's own default (1) lets every loop closure override odometry.
+     * Defaults: linear 1e-4, angular 1e-5, for VIO input; RTAB-Map's own default (1) lets every loop closure override odometry.
      */
     void setOdometryVariance(float linear, float angular) {
         odomLinearVariance = linear;
@@ -225,7 +225,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     bool localizationMode = false;
     float freq = 2.0f;
     float odomLinearVariance = 1e-4f;
-    float odomAngularVariance = 1e-6f;
+    float odomAngularVariance = 1e-5f;
 };
 
 using SLAM = RTABMapSLAM;
