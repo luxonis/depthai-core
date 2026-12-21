@@ -49,7 +49,16 @@ same model name and selectors. The RVC2NG firmware compiles the blob when
 the pipeline starts. The two exports have separate cache entries, so a
 later online lookup can pick up a newly published RVC2NG export.
 
-The same selection applies to `getModelFromZoo()` with `platform="RVC2NG"`.
+For a direct download, set the platform on the model description.
+
+```python
+import depthai as dai
+
+description = dai.NNModelDescription("luxonis/yolov6-nano:r2-coco-512x288", platform="RVC2NG")
+path = dai.getModelFromZoo(description)
+```
+
+The same fallback applies when the Zoo reports a missing RVC2NG export.
 Unknown models, access errors and failed file downloads still raise errors.
 
 ## Reading a model description

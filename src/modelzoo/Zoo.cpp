@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <cassert>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -803,7 +804,7 @@ fs::path getModelFromZoo(
         logger::warn("Model Zoo has no RVC2NG export for '{}', falling back to RVC2 for on-device compilation.", fallback.model);
         path = getModelForPlatform(ZooManager(fallback, cacheDirectory, apiKey), useCached, progressFormat, true);
     }
-    if(!path) throw std::runtime_error(fmt::format("No RVC2NG or RVC2 export available for '{}'", modelDescription.model));
+    assert(path && "Only an RVC2NG request can trigger a fallback");
     return *path;
 }
 
