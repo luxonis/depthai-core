@@ -245,6 +245,7 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
                         throw std::runtime_error("Error trying to connect to device");
                     }
                     stream = nullptr;
+                    destroyWatchdog();
                     connection->close();
 
                     if(embeddedMvcmd) {
@@ -277,12 +278,12 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
         deviceInfo.state = X_LINK_BOOTLOADER;
 
         logger::debug("Connected bootloader version {}", version.toString());
-        if(getType() == Type::NETWORK && getEmbeddedBootloaderVersion() > version) {
+        if(getType() == Type::NETWORK && flashedVersion && getEmbeddedBootloaderVersion() > *flashedVersion) {
             logger::warn(
                 "An optional NETWORK bootloader update is available (installed: {}, available: {}). "
                 "Updating is recommended to improve device discoverability. Run 'depthai --flash' or '{}', "
                 "or see {} for more information.",
-                version.toString(),
+                flashedVersion->toString(),
                 getEmbeddedBootloaderVersion().toString(),
                 NETWORK_BOOTLOADER_FLASH_UTILITY_PATH,
                 NETWORK_BOOTLOADER_DOCS_URL);
@@ -507,6 +508,10 @@ std::tuple<bool, std::string> DeviceBootloader::flashBootloader(Memory memory, T
 
     } while(true);
 
+    if(result.success) {
+        // A binary from a custom path has an unknown version until the next connection reads it
+        flashedVersion = path.empty() ? std::optional(getEmbeddedBootloaderVersion()) : std::nullopt;
+    }
     return {result.success, result.errorMsg};
 }
 
@@ -518,7 +523,9 @@ std::tuple<bool, std::string> DeviceBootloader::flashUserBootloader(std::functio
     const auto memory = Memory::FLASH;
 
     if(!flashedVersion) {
-        throw std::runtime_error("Version of the bootloader flashed on the device is unknown: connect while the device runs its flashed bootloader");
+        throw std::runtime_error(
+            "Version of the bootloader flashed on the device is unknown: flash a NETWORK bootloader with flashBootloader() first, or reconnect after flashing "
+            "one from a custom path");
     }
     if(!isUserBootloaderSupported()) {
         throw std::runtime_error(fmt::format("Bootloader flashed on the device ({}) doesn't support User Bootloader, {} or later is required",

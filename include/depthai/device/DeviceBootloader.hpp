@@ -364,9 +364,11 @@ class DeviceBootloader {
     Version getVersion() const;
 
     /**
-     * @returns Version of the bootloader flashed on the device, read before the bootloader
-     * integrated in the library is booted. Nullopt when the device was not running a flashed
-     * bootloader (X_LINK_UNBOOTED state).
+     * @returns Version of the bootloader that ran from flash when connecting, read before the bootloader
+     * integrated in the library is booted. On a NETWORK device running its User Bootloader this is the
+     * User Bootloader version, not the factory one. Updated by a successful flashBootloader().
+     * Nullopt when the device was not running a flashed bootloader (X_LINK_UNBOOTED state), or after
+     * flashBootloader() with a custom path.
      */
     std::optional<Version> getFlashedVersion() const;
 
