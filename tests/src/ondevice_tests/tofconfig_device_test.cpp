@@ -125,7 +125,7 @@ TEST_CASE("ToF depth is invalid where the confidence is below the threshold", "[
     if(defaultThreshold == 0) {
         REQUIRE(byDefault.validBelow200 > 0);
     } else if(unfiltered.validBelowDefault < minPixels) {
-        WARN("The scene has too few valid depth pixels with a confidence below the default threshold: the default is not verified.");
+        SKIP("The scene has too few valid depth pixels with a confidence below the default threshold: the default cannot be verified.");
     } else {
         REQUIRE(byDefault.validBelowDefault == 0);
     }
