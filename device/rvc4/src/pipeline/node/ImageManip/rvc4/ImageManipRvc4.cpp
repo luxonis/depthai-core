@@ -165,6 +165,7 @@ class UndistortWarpMeshImpl : public Undistort {
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
                   std::vector<float> distCoeffs,
+                  CameraModel distortionModel,
                   dai::ImgFrame::Type type,
                   uint32_t srcWidth,
                   uint32_t srcHeight,
@@ -173,6 +174,7 @@ class UndistortWarpMeshImpl : public Undistort {
         this->cameraMatrix = std::move(cameraMatrix);
         this->newCameraMatrix = std::move(newCameraMatrix);
         this->distCoeffs = std::move(distCoeffs);
+        this->distortionModel = distortionModel;
         this->type = type;
         this->srcWidth = srcWidth;
         this->srcHeight = srcHeight;
@@ -185,7 +187,7 @@ class UndistortWarpMeshImpl : public Undistort {
 
         cv::Mat mapX;
         cv::Mat mapY;
-        cv::initUndistortRectifyMap(cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
+        initUndistortMaps(cvCameraMatrix, this->distCoeffs, this->distortionModel, cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
 
         auto addPlaneConfig = [&](const cv::Mat& planeMapX,
                                   const cv::Mat& planeMapY,
@@ -242,14 +244,14 @@ class UndistortWarpMeshImpl : public Undistort {
 
                 cv::Mat mapXHalf;
                 cv::Mat mapYHalf;
-                cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                            this->distCoeffs,
-                                            cv::Mat(),
-                                            cvNewCameraMatrixHalf,
-                                            cv::Size(dstWidth / 2, dstHeight / 2),
-                                            CV_32FC1,
-                                            mapXHalf,
-                                            mapYHalf);
+                initUndistortMaps(cvCameraMatrixHalf,
+                                  this->distCoeffs,
+                                  this->distortionModel,
+                                  cvNewCameraMatrixHalf,
+                                  cv::Size(dstWidth / 2, dstHeight / 2),
+                                  CV_32FC1,
+                                  mapXHalf,
+                                  mapYHalf);
                 if(type == ImgFrame::Type::NV12) {
                     addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
                 } else {
@@ -285,7 +287,8 @@ class UndistortWarpMeshImpl : public Undistort {
                       uint32_t srcWidth,
                       uint32_t srcHeight,
                       uint32_t dstWidth,
-                      uint32_t dstHeight) override {
+                      uint32_t dstHeight,
+                      CameraModel distortionModel) override {
         if(distCoeffs.empty()) {
             planeConfigs.clear();
             return BuildStatus::NOT_USED;
@@ -309,17 +312,18 @@ class UndistortWarpMeshImpl : public Undistort {
         try {
             if(!validUndistortMatrix(newCameraMatrix)) {
                 if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
-                   || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
-                   || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
-                    initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
+                   || distortionModel != this->distortionModel || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth
+                   || this->dstHeight != srcHeight || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
+                    initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), distortionModel, type, srcWidth, srcHeight, srcWidth, srcHeight);
                     return BuildStatus::TWO_SHOT;
                 }
                 return BuildStatus::NOT_BUILT;
             }
 
             if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-               || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
-                initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
+               || distCoeffs != this->distCoeffs || distortionModel != this->distortionModel || cameraMatrix != this->cameraMatrix
+               || newCameraMatrix != this->newCameraMatrix) {
+                initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), distortionModel, type, srcWidth, srcHeight, dstWidth, dstHeight);
                 return BuildStatus::ONE_SHOT;
             }
             return BuildStatus::NOT_BUILT;
@@ -472,7 +476,8 @@ class WarpQ : public Warp {
                         const uint32_t srcWidth,
                         const uint32_t srcHeight,
                         const uint32_t dstWidth,
-                        const uint32_t dstHeight) override;
+                        const uint32_t dstHeight,
+                        CameraModel distortionModel) override;
 
     void apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) override;
 };
@@ -552,7 +557,8 @@ void ImageManip::run() {
                                  frame.getWidth(),
                                  frame.getHeight(),
                                  manip.getOutputWidth(),
-                                 manip.getOutputHeight());
+                                 manip.getOutputHeight(),
+                                 frame.transformation.getDistortionModel());
             logger->trace("ImageManip took '{}' ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return manip.getOutputSize();
@@ -634,7 +640,8 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                                          msg->getWidth(),
                                          msg->getHeight(),
                                          manip.getOutputWidth(),
-                                         manip.getOutputHeight());
+                                         manip.getOutputHeight(),
+                                         msg->transformation.getDistortionModel());
                     pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
                 }
                 auto dst = pool->get();
@@ -776,7 +783,8 @@ void WarpQ::buildUndistort(bool enable,
                            const uint32_t srcWidth,
                            const uint32_t srcHeight,
                            const uint32_t dstWidth,
-                           const uint32_t dstHeight) {
+                           const uint32_t dstHeight,
+                           CameraModel distortionModel) {
     if(enable) {
         this->alphaScaling = alpha;
 
@@ -784,7 +792,7 @@ void WarpQ::buildUndistort(bool enable,
             if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr) {
                 undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
             }
-            return undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
+            return undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight, distortionModel);
         };
 
         Undistort::BuildStatus undistortStatus = Undistort::BuildStatus::NOT_USED;
@@ -792,7 +800,7 @@ void WarpQ::buildUndistort(bool enable,
             if(dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) == nullptr) {
                 undistortImpl = std::make_unique<UndistortWarpMeshImpl>(this->logger);
             }
-            undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
+            undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight, distortionModel);
             if(undistortStatus == Undistort::BuildStatus::ERROR) {
                 this->logger->warn("ImageManip | Undistort WarpGPUMesh unavailable, falling back to OpenCV");
                 undistortStatus = buildWithOpenCv();

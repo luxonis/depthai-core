@@ -891,9 +891,27 @@ bool dai::impl::UndistortOpenCvImpl::validMatrix(const std::array<float, 9>& mat
     return !floatEq(matrix[0], 0) && floatEq(matrix[1], 0) && floatEq(matrix[3], 0) && !floatEq(matrix[4], 0) && floatEq(matrix[6], 0) && floatEq(matrix[7], 0)
            && floatEq(matrix[8], 1);
 }
+void dai::impl::initUndistortMaps(const cv::Mat& cameraMatrix,
+                                  const std::vector<float>& distCoeffs,
+                                  CameraModel distortionModel,
+                                  const cv::Mat& newCameraMatrix,
+                                  cv::Size size,
+                                  int map1Type,
+                                  cv::Mat& map1,
+                                  cv::Mat& map2) {
+    if(distortionModel == CameraModel::Fisheye) {
+        // Fisheye (Kannala-Brandt) coefficients are k1..k4; the perspective model would read them as k1, k2, p1, p2
+        cv::Mat k(4, 1, CV_64F, cv::Scalar(0));
+        for(size_t i = 0; i < std::min<size_t>(4, distCoeffs.size()); ++i) k.at<double>(static_cast<int>(i)) = distCoeffs[i];
+        cv::fisheye::initUndistortRectifyMap(cameraMatrix, k, cv::Mat::eye(3, 3, CV_64F), newCameraMatrix, size, map1Type, map1, map2);
+    } else {
+        cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, size, map1Type, map1, map2);
+    }
+}
 void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               std::array<float, 9> newCameraMatrix,
                                               std::vector<float> distCoeffs,
+                                              CameraModel distortionModel,
                                               dai::ImgFrame::Type type,
                                               uint32_t srcWidth,
                                               uint32_t srcHeight,
@@ -902,6 +920,7 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
     this->cameraMatrix = std::move(cameraMatrix);
     this->newCameraMatrix = std::move(newCameraMatrix);
     this->distCoeffs = std::move(distCoeffs);
+    this->distortionModel = distortionModel;
     this->type = type;
     this->srcWidth = srcWidth;
     this->srcHeight = srcHeight;
@@ -914,8 +933,8 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
 
     cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
     cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-    cv::initUndistortRectifyMap(
-        cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_16SC2, undistortMap1, undistortMap2);
+    initUndistortMaps(
+        cvCameraMatrix, this->distCoeffs, this->distortionModel, cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_16SC2, undistortMap1, undistortMap2);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
         cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
         cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
@@ -927,14 +946,14 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
         cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
         cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
         cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-        cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                    this->distCoeffs,
-                                    cv::Mat(),
-                                    cvNewCameraMatrixHalf,
-                                    cv::Size(dstWidth / 2, dstHeight / 2),
-                                    CV_16SC2,
-                                    undistortMap1Half,
-                                    undistortMap2Half);
+        initUndistortMaps(cvCameraMatrixHalf,
+                          this->distCoeffs,
+                          this->distortionModel,
+                          cvNewCameraMatrixHalf,
+                          cv::Size(dstWidth / 2, dstHeight / 2),
+                          CV_16SC2,
+                          undistortMap1Half,
+                          undistortMap2Half);
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,
@@ -944,7 +963,8 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
                                                                                   uint32_t srcWidth,
                                                                                   uint32_t srcHeight,
                                                                                   uint32_t dstWidth,
-                                                                                  uint32_t dstHeight) {
+                                                                                  uint32_t dstHeight,
+                                                                                  CameraModel distortionModel) {
     if(!distCoeffs.empty()) {
         if(!validMatrix(cameraMatrix)) {
             logger->error("Invalid camera matrix provided for undistortion, will not be applied ({},{},{},{},{},{},{},{},{})",
@@ -961,16 +981,18 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
         }
         if(!validMatrix(newCameraMatrix)) {
             if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
-               || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight || this->newCameraMatrix != cameraMatrix) {
-                initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
+               || distortionModel != this->distortionModel || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
+               || this->newCameraMatrix != cameraMatrix) {
+                initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), distortionModel, type, srcWidth, srcHeight, srcWidth, srcHeight);
                 return BuildStatus::TWO_SHOT;
             }
             return BuildStatus::NOT_BUILT;
         }
 
         if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-           || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
-            initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
+           || distCoeffs != this->distCoeffs || distortionModel != this->distortionModel || cameraMatrix != this->cameraMatrix
+           || newCameraMatrix != this->newCameraMatrix) {
+            initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), distortionModel, type, srcWidth, srcHeight, dstWidth, dstHeight);
             return BuildStatus::ONE_SHOT;
         }
         return BuildStatus::NOT_BUILT;
@@ -3073,12 +3095,13 @@ void WarpH::buildUndistort(bool enable,
                            const uint32_t srcWidth,
                            const uint32_t srcHeight,
                            const uint32_t dstWidth,
-                           const uint32_t dstHeight) {
+                           const uint32_t dstHeight,
+                           CameraModel distortionModel) {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(enable) {
         this->alphaScaling = alpha;  // unused
         if(!undistortImpl) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
-        auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
+        auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight, distortionModel);
         switch(undistortStatus) {
             case UndistortOpenCvImpl::BuildStatus::ONE_SHOT:
                 this->enableUndistort = true;
@@ -3118,6 +3141,7 @@ void WarpH::buildUndistort(bool enable,
     (void)srcHeight;
     (void)dstWidth;
     (void)dstHeight;
+    (void)distortionModel;
     throw std::runtime_error("Undistort requires OpenCV support");
 #endif
 }

@@ -280,7 +280,8 @@ class Undistort {
                               uint32_t srcWidth,
                               uint32_t srcHeight,
                               uint32_t dstWidth,
-                              uint32_t dstHeight) = 0;
+                              uint32_t dstHeight,
+                              CameraModel distortionModel) = 0;
     virtual void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t planeIndex) = 0;
     virtual void finish() {}
 
@@ -288,6 +289,7 @@ class Undistort {
     std::shared_ptr<spdlog::async_logger> logger;
 
     std::vector<float> distCoeffs;
+    CameraModel distortionModel = CameraModel::Perspective;
     dai::ImgFrame::Type type = dai::ImgFrame::Type::NONE;
     uint32_t srcWidth = 0;
     uint32_t srcHeight = 0;
@@ -299,6 +301,17 @@ class Undistort {
 };
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+/// Undistortion maps for the lens model: cv::fisheye for CameraModel::Fisheye (the first 4 coefficients, k1..k4),
+/// the perspective model of cv::initUndistortRectifyMap otherwise
+void initUndistortMaps(const cv::Mat& cameraMatrix,
+                       const std::vector<float>& distCoeffs,
+                       CameraModel distortionModel,
+                       const cv::Mat& newCameraMatrix,
+                       cv::Size size,
+                       int map1Type,
+                       cv::Mat& map1,
+                       cv::Mat& map2);
+
 class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1;
     cv::Mat undistortMap2;
@@ -311,6 +324,7 @@ class UndistortOpenCvImpl : public Undistort {
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
                   std::vector<float> distCoeffs,
+                  CameraModel distortionModel,
                   dai::ImgFrame::Type type,
                   uint32_t srcWidth,
                   uint32_t srcHeight,
@@ -325,7 +339,8 @@ class UndistortOpenCvImpl : public Undistort {
                       uint32_t srcWidth,
                       uint32_t srcHeight,
                       uint32_t dstWidth,
-                      uint32_t dstHeight) override;
+                      uint32_t dstHeight,
+                      CameraModel distortionModel) override;
     void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t planeIndex) override;
 };
 #endif
@@ -374,7 +389,8 @@ class Warp {
                                 const uint32_t srcWidth,
                                 const uint32_t srcHeight,
                                 const uint32_t dstWidth,
-                                const uint32_t dstHeight) = 0;
+                                const uint32_t dstHeight,
+                                CameraModel distortionModel) = 0;
 
     virtual void apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) = 0;
 
@@ -423,7 +439,8 @@ class WarpH : public Warp {
                         const uint32_t srcWidth,
                         const uint32_t srcHeight,
                         const uint32_t dstWidth,
-                        const uint32_t dstHeight) override;
+                        const uint32_t dstHeight,
+                        CameraModel distortionModel) override;
 
     void apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) override;
 };
@@ -520,7 +537,8 @@ class ImageManipOperations {
                                          const uint32_t srcWidth,
                                          const uint32_t srcHeight,
                                          const uint32_t dstWidth,
-                                         const uint32_t dstHeight);
+                                         const uint32_t dstHeight,
+                                         CameraModel distortionModel);
 
     bool apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst);
 
@@ -860,8 +878,9 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const uint32_t srcWidth,
     const uint32_t srcHeight,
     const uint32_t dstWidth,
-    const uint32_t dstHeight) {
-    warpEngine.buildUndistort(enable, cameraMatrix, newCameraMatrix, distCoeffs, alpha, type, srcWidth, srcHeight, dstWidth, dstHeight);
+    const uint32_t dstHeight,
+    CameraModel distortionModel) {
+    warpEngine.buildUndistort(enable, cameraMatrix, newCameraMatrix, distCoeffs, alpha, type, srcWidth, srcHeight, dstWidth, dstHeight, distortionModel);
     return *this;
 }
 

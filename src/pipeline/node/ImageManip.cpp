@@ -40,7 +40,8 @@ void ImageManip::run() {
                                  frame.getWidth(),
                                  frame.getHeight(),
                                  manip.getOutputWidth(),
-                                 manip.getOutputHeight());
+                                 manip.getOutputHeight(),
+                                 frame.transformation.getDistortionModel());
             return manip.getOutputSize();
         },
         [&](size_t outputSize) {

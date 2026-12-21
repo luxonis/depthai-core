@@ -1,4 +1,7 @@
+#include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -106,4 +109,50 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(manip.getOutputHeight() == 48);
         CHECK(manip.getOutputFrameType() == ImgFrame::Type::RGB888i);
     }
+}
+
+TEST_CASE("ImageManip undistorts a fisheye camera with the fisheye model", "[ImageManip]") {
+    // A smooth scene seen through a fisheye lens (coefficients of a real ~180 deg lens, image scaled to 320x256). The fisheye
+    // coefficients are k1..k4: the perspective model would read them as k1, k2, p1, p2 and leave the image distorted.
+    constexpr uint32_t width = 320, height = 256;
+    const std::array<float, 9> cameraMatrix = {120.f, 0.f, 154.f, 0.f, 120.f, 118.f, 0.f, 0.f, 1.f};
+    std::vector<float> distCoeffs = {0.00874f, -0.01786f, 0.01867f, -0.00698f};
+    distCoeffs.resize(14, 0.f);
+    auto scene = [](double x, double y) { return 128.0 + 90.0 * std::sin(x / 9.0) * std::cos(y / 11.0); };
+
+    cv::Mat K(3, 3, CV_32F, const_cast<float*>(cameraMatrix.data()));
+    cv::Mat D(4, 1, CV_32F, distCoeffs.data());
+    std::vector<cv::Point2f> distorted, ideal;
+    for(uint32_t y = 0; y < height; ++y)
+        for(uint32_t x = 0; x < width; ++x) distorted.emplace_back(static_cast<float>(x), static_cast<float>(y));
+    cv::fisheye::undistortPoints(distorted, ideal, K, D, cv::noArray(), K);
+
+    Image input{ImgFrame::Type::GRAY8, FrameSpecs{width, height, 0, 0, 0, width, 0, 0}, std::make_shared<_ImageManipMemory>(width * height)};
+    for(size_t i = 0; i < ideal.size(); ++i) input.bytes()[i] = cv::saturate_cast<uint8_t>(scene(ideal[i].x, ideal[i].y));
+
+    auto meanError = [&](dai::CameraModel model) {
+        Manip manip({});
+        ImageManipConfig cfg;
+        cfg.setUndistort(true);
+        manip.build(cfg.base, cfg.outputFrameType, input.specs, input.type);
+        manip.buildUndistort(true, cameraMatrix, cameraMatrix, distCoeffs, std::nullopt, input.type, width, height, width, height, model);
+        REQUIRE(manip.undistortEnabled());
+        auto out = std::make_shared<_ImageManipMemory>(manip.getOutputSize());
+        REQUIRE(manip.apply(input.data, out));
+        const auto specs = manip.getOutputFrameSpecs(manip.getOutputFrameType());
+        double sum = 0;
+        size_t n = 0;
+        for(uint32_t y = 48; y < height - 48; ++y) {  // the middle, where both models keep the whole image
+            for(uint32_t x = 60; x < width - 60; ++x, ++n) {
+                sum += std::abs(out->getOffsetData()[specs.p1Offset + y * specs.p1Stride + x] - std::clamp(scene(x, y), 0.0, 255.0));
+            }
+        }
+        return sum / static_cast<double>(n);
+    };
+
+    const double fisheye = meanError(dai::CameraModel::Fisheye);
+    const double perspective = meanError(dai::CameraModel::Perspective);
+    CAPTURE(fisheye, perspective);
+    REQUIRE(fisheye < 2.0);
+    REQUIRE(perspective > 4.0 * fisheye);
 }
