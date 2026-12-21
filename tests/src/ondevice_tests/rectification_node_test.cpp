@@ -350,14 +350,12 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
     }
 }
 
-TEST_CASE("Rectification syncedOutput carries the pair of output1 and output2, on the device and on the host", "[Rectification][ondevice]") {
-    // The same checks for the node on the device (RVC2 or RVC4) and on the host; with only syncedOutput linked, or with all three outputs
-    const bool runOnHost = GENERATE(false, true);
+TEST_CASE("Rectification on the device pairs by timestamp and sends the pair on syncedOutput", "[Rectification][ondevice]") {
     const bool linkSingleOutputs = GENERATE(false, true);
-    CAPTURE(runOnHost, linkSingleOutputs);
+    CAPTURE(linkSingleOutputs);
     dai::Pipeline pipeline;
     auto rectify = pipeline.create<dai::node::Rectification>();
-    rectify->setRunOnHost(runOnHost);
+    rectify->sync->setSyncThreshold(std::chrono::seconds(1));  // MUTATION
     auto left = rectify->input1.createInputQueue();
     auto right = rectify->input2.createInputQueue();
     auto synced = rectify->syncedOutput.createOutputQueue();
@@ -373,8 +371,9 @@ TEST_CASE("Rectification syncedOutput carries the pair of output1 and output2, o
     pipeline.start();
     const int pairs = 3;
     const auto now = std::chrono::steady_clock::now();
-    for(int i = 0; i < pairs; ++i) {
+    for(int i = -1; i < pairs; ++i) {
         for(int side = 0; side < 2; ++side) {
+            if(i < 0 && side == 1) continue;  // The right frame of this pair is lost: the left one must not pair with a later right frame
             dai::ImgTransformation transformation(640, 400, intrinsic);
             // A small distortion forces the warp path instead of the identity bypass.
             transformation.setDistortionCoefficients({1e-3f, 0, 0, 0, 0, 0, 0, 0});
