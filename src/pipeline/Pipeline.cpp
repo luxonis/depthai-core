@@ -21,15 +21,20 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
+#include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/host/ReplayPrepare.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
@@ -40,6 +45,10 @@
 #include "utility/PipelineImplHelper.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordReplayImpl.hpp"
+#include "utility/RecordingStoreInternal.hpp"
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include "depthai/pipeline/node/host/Replay.hpp"
+#endif
 #include "utility/Serialization.hpp"
 #include "utility/Telemetry.hpp"
 #include "utility/Uuid.hpp"
@@ -67,6 +76,8 @@ struct hash<::dai::NodeConnectionSchema> {
 namespace dai {
 
 namespace {
+
+constexpr auto INPUT_QUEUE_FLUSH_TIMEOUT = std::chrono::seconds(1);
 
 std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     if(node->runOnHost()) {  // A host-run device node has no device presence: its device is not started, monitored or counted for it
@@ -1366,8 +1377,22 @@ void PipelineImpl::build() {
     #endif
 #endif
 
-    for(const auto& node : getAllNodes()) {
-        node->buildStage1();
+    try {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+        {
+            Pipeline replayPipeline(shared_from_this());
+            node::checkDeviceReplayCacheFit(replayPipeline);
+        }
+#endif
+        for(const auto& node : getAllNodes()) {
+            node->buildStage1();
+        }
+    } catch(...) {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+        Pipeline replayPipeline(shared_from_this());
+        node::releaseEveryReplayPrepare(replayPipeline);
+#endif
+        throw;
     }
 
     for(const auto& node : getAllNodes()) {
@@ -1577,7 +1602,18 @@ void PipelineImpl::build() {
 }
 
 void PipelineImpl::start() {
+    DAI_CHECK_V(!running, "Pipeline is already running");
+    joinDevicePipelineMonitor();
     joinAsyncStop();  // An async stop may still run and takes stateMtx itself: join it before locking
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) node->wait();
+    }
+    {
+        std::lock_guard<std::mutex> transferLock(recordTransferMtx);
+        pulledRecordings.clear();
+        holisticRecordPacked = false;
+        recordTransferFailed = false;
+    }
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
 
@@ -1732,6 +1768,8 @@ void PipelineImpl::start() {
         onDeviceStateChanged(device.get(), DeviceState::FAILED);
     }
 
+    mirrorDeviceReplayRunning(true);
+
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             node->start();
@@ -1750,7 +1788,7 @@ void PipelineImpl::start() {
                                                  });
 
     if(buildingOnHost && utility::getEnvAs<bool>("DEPTHAI_PIPELINE_DEBUGGING", false)) {
-        if(pipelineStateTraceOut) {
+        if(pipelineStateTraceOut && !pipelineStateTraceOut->isClosed()) {
             PipelineEventAggregationConfig cfg;
             cfg.repeatIntervalSeconds = 1;
             cfg.setTimestamp(std::chrono::steady_clock::now());
@@ -1764,6 +1802,89 @@ void PipelineImpl::start() {
             });
         }
     }
+    startDevicePipelineMonitor();
+}
+
+void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
+    if(!buildingOnHost) return;
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) continue;
+        const bool replay =
+            std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr;
+        if(!replay) continue;
+        auto threaded = std::dynamic_pointer_cast<ThreadedNode>(node);
+        if(threaded == nullptr) continue;
+        threaded->running = active;
+    }
+#else
+    (void)active;
+#endif
+}
+
+void PipelineImpl::startDevicePipelineMonitor() {
+    if(!buildingOnHost) return;
+    auto addDevice = [](std::vector<std::shared_ptr<Device>>& devices, std::shared_ptr<Device> device) {
+        if(device && std::find(devices.begin(), devices.end(), device) == devices.end()) devices.push_back(std::move(device));
+    };
+    std::vector<std::shared_ptr<Device>> replayDevices;
+    std::vector<std::shared_ptr<Device>> recordDevices;
+    for(const auto& node : getAllNodes()) {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+        if(!node->runOnHost()
+           && (std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr)) {
+            addDevice(replayDevices, getAssignedDevice(node));
+        }
+#endif
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+        if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
+#endif
+    }
+    if(replayDevices.empty() && recordDevices.empty()) return;
+
+    std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
+    devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
+        auto pipelineStopped = [this](const std::shared_ptr<Device>& device, const char* purpose) {
+            if(!running || stopping) return false;
+            if(!device || device->isClosed() || device->getDeviceState() != DeviceState::RUNNING) return false;
+            try {
+                if(device->isPipelineRunning()) return false;
+            } catch(const std::exception& ex) {
+                Logging::getInstance().logger.debug("Could not query {} pipeline state: {}", purpose, ex.what());
+                return false;
+            }
+            return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && running && !stopping;
+        };
+        std::unordered_set<const Device*> recordTransferStarted;
+        while(running && !stopping) {
+            for(const auto& device : recordDevices) {
+                if(!running || stopping) return;
+                if(recordTransferStarted.count(device.get()) != 0 || !pipelineStopped(device, "record")) continue;
+                try {
+                    transferRecordings(device.get());
+                } catch(const std::exception& ex) {
+                    Logging::getInstance().logger.error("Failed to download recordings after device pipeline stop: {}", ex.what());
+                }
+                if(deviceRecordingsTransferred(device.get())) recordTransferStarted.insert(device.get());
+            }
+            for(const auto& device : replayDevices) {
+                if(!running || stopping) return;
+                if(!pipelineStopped(device, "replay")) continue;
+                try {
+                    stop();
+                } catch(const std::exception& ex) {
+                    Logging::getInstance().logger.error("Failed to stop pipeline after device replay completion: {}", ex.what());
+                }
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+}
+
+void PipelineImpl::joinDevicePipelineMonitor() {
+    std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
+    if(devicePipelineMonitorThread.joinable()) devicePipelineMonitorThread.join();
 }
 
 void PipelineImpl::resetConnections(DeviceBase* device) {
@@ -1891,12 +2012,17 @@ void PipelineImpl::setDeviceStateCallback(std::function<void(std::shared_ptr<Dev
 }
 
 void PipelineImpl::wait() {
+    joinDevicePipelineMonitor();
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             node->wait();
         }
     }
     joinAsyncStop();
+    if(packRecordingOnWait) {
+        utility::PipelineImplHelper::packHolisticRecording(this);
+        packRecordingOnWait = false;
+    }
 }
 
 void PipelineImpl::stopAsync() {
@@ -1930,14 +2056,330 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
+void PipelineImpl::waitForHostRecordNodes() {
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+    for(const auto& node : getAllNodes()) {
+        if(!node->runOnHost()) continue;
+        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
+        if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        record->wait();
+    }
+#endif
+}
+
+bool PipelineImpl::onHostNodeThread() const {
+    const ThreadedNode* current = ThreadedNode::Impl::current();
+    if(current == nullptr) return false;
+    for(const auto& node : getAllNodes()) {
+        if(node.get() == current) return true;
+    }
+    return false;
+}
+
+void PipelineImpl::flushInputQueues() {
+    std::vector<std::shared_ptr<InputQueue::InputQueueNode>> feeders;
+    for(const auto& node : getAllNodes()) {
+        if(auto feeder = std::dynamic_pointer_cast<InputQueue::InputQueueNode>(node)) feeders.push_back(std::move(feeder));
+    }
+    for(const auto& feeder : feeders) feeder->stop();  // Closes its own queue: a send() from now on throws
+    const auto deadline = std::chrono::steady_clock::now() + INPUT_QUEUE_FLUSH_TIMEOUT;
+    size_t dropped = 0;
+    for(const auto& feeder : feeders) {
+        if(feeder.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        while(!feeder->finished && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if(!feeder->finished) {
+            dropped += 1 + feeder->input.getSize();
+            continue;
+        }
+        feeder->wait();  // Its in-flight message went first, so the rest keeps the order
+        while(auto message = MessageQueueAccess::popQueued(feeder->input)) {
+            bool delivered = true;
+            for(auto* target : feeder->output.connectedInputs) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+                try {
+                    delivered &= target->send(message, std::max(left, std::chrono::milliseconds(0)));
+                } catch(const MessageQueue::QueueException&) {
+                    delivered = false;  // Its node closed it
+                }
+            }
+            if(!delivered) {
+                dropped += 1 + feeder->input.getSize();
+                break;
+            }
+        }
+    }
+    if(dropped > 0) {
+        Logging::getInstance().logger.warn("Pipeline stop dropped {} message(s) sent through an input queue: the linked node did not take them in time",
+                                           dropped);
+    }
+}
+
+void PipelineImpl::releaseDeviceReplayNodes() {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) continue;
+        if(auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node)) video->releaseAfterStop();
+        if(auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node)) metadata->releaseAfterStop();
+    }
+#endif
+}
+
+void PipelineImpl::waitForReplayNodes() {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    for(const auto& node : getAllNodes()) {
+        if(!node->runOnHost()) continue;
+        auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node);
+        auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
+        if(!video && !metadata) continue;
+        auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
+        if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
+        node->wait();
+        if(video) video->releaseAfterStop();
+        if(metadata) metadata->releaseAfterStop();
+    }
+#endif
+}
+
+void PipelineImpl::transferRecordings(Device* onlyDevice) {
+    std::lock_guard<std::mutex> transferLock(recordTransferMtx);
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+    struct Group {
+        std::shared_ptr<Device> device;
+        std::string name;
+        fs::path outputDirectory;
+        bool transfer = false;
+        bool keep = false;
+        bool anyLegacy = false;
+        bool anyNew = false;
+        std::vector<std::shared_ptr<node::RecordVideo>> nodes;
+    };
+    std::vector<Group> groups;
+    std::string holisticName;
+    if(const auto found = recordReplayFilenames.find("holistic_recording"); found != recordReplayFilenames.end()) {
+        holisticName = found->second.filename().string();
+    }
+    const auto markHolistic = [&](const std::string& name) {
+        if(!holisticName.empty() && name == holisticName) recordTransferFailed = true;
+    };
+    for(const auto& node : getAllNodes()) {
+        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
+        if(record == nullptr || record->runOnHost()) continue;
+        auto device = record->getDevice();
+        if(device == nullptr) continue;
+        Group* group = nullptr;
+        for(auto& candidate : groups) {
+            if(candidate.device == device && candidate.name == record->getRecordingName()) {
+                group = &candidate;
+                break;
+            }
+        }
+        if(group == nullptr) {
+            groups.push_back(Group{});
+            group = &groups.back();
+            group->device = std::move(device);
+            group->name = record->getRecordingName();
+            group->outputDirectory = record->getOutputDirectory();
+        }
+        group->nodes.push_back(record);
+        group->transfer = group->transfer || record->getTransferToHost();
+        group->keep = group->keep || record->getKeepOnDevice();
+        if(record->isLegacyLayout()) {
+            group->anyLegacy = true;
+        } else {
+            group->anyNew = true;
+        }
+    }
+
+    std::unordered_set<Device*> prepared;
+    std::unordered_set<Device*> prepareFailed;
+    std::unordered_map<Device*, std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>>> finalStatuses;
+    for(auto& group : groups) {
+        if(onlyDevice != nullptr && group.device.get() != onlyDevice) continue;
+        if(group.name.empty()) continue;
+        bool copied = false;
+        bool removed = false;
+        if(const auto devicePulls = pulledRecordings.find(group.device.get()); devicePulls != pulledRecordings.end()) {
+            if(const auto pull = devicePulls->second.find(group.name); pull != devicePulls->second.end()) {
+                copied = pull->second.copied;
+                removed = pull->second.removed;
+            }
+        }
+        if(copied && (group.keep || removed)) continue;
+        DeviceState state = DeviceState::RUNNING;
+        try {
+            state = group.device->getDeviceState();
+        } catch(const std::exception&) {
+            state = DeviceState::RUNNING;
+        }
+        if(state == DeviceState::DISCONNECTED || state == DeviceState::FAILED) {
+            Logging::getInstance().logger.error("Record download of {} skipped: device disconnected", group.name);
+            markHolistic(group.name);
+            continue;
+        }
+        if(prepared.insert(group.device.get()).second) {
+            try {
+                finalStatuses[group.device.get()] = group.device->prepareRecordingDownloadWithStatus();
+            } catch(const std::exception& ex) {
+                prepareFailed.insert(group.device.get());
+                Logging::getInstance().logger.error("Record download of {} failed: {}", group.name, ex.what());
+                markHolistic(group.name);
+                continue;
+            }
+        } else if(prepareFailed.count(group.device.get()) != 0) {
+            Logging::getInstance().logger.error("Record download of {} failed: prepare failed", group.name);
+            markHolistic(group.name);
+            continue;
+        }
+        for(const auto& snapshot : finalStatuses[group.device.get()]) {
+            if(std::get<1>(snapshot).empty()) continue;
+            for(const auto& record : group.nodes) {
+                if(record->id != std::get<0>(snapshot)) continue;
+                RecordStatus finalStatus;
+                utility::deserialize(std::get<1>(snapshot), finalStatus);
+                std::lock_guard<std::mutex> lock(record->statusMutex);
+                if(!record->lastStatus || finalStatus.getSequenceNum() > record->lastStatus->getSequenceNum()) record->lastStatus = std::move(finalStatus);
+            }
+        }
+        if(!group.transfer) continue;
+        try {
+            if(!copied) {
+                if(group.anyLegacy && !group.anyNew) {
+                    const auto tempRoot =
+                        fs::temp_directory_path() / ("dai-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+                    std::filesystem::create_directories(tempRoot);
+                    bool videoMissing = false;
+                    try {
+                        group.device->downloadRecording(group.name, tempRoot);
+                        const auto downloaded = tempRoot / group.name;
+                        std::unordered_set<std::string> placedVideos;
+                        for(const auto& record : group.nodes) {
+                            const auto video = record->getRecordVideoFile();
+                            const auto metadata = record->getRecordMetadataFile();
+                            const auto stem = video.empty() ? metadata.stem().string() : video.stem().string();
+                            if(!std::filesystem::exists(downloaded)) continue;
+                            for(const auto& entry : std::filesystem::recursive_directory_iterator(downloaded)) {
+                                if(!entry.is_regular_file()) continue;
+                                const auto filename = entry.path().filename().string();
+                                if(!filename.empty() && filename.front() == '.') continue;
+                                const auto fileStem = entry.path().stem().string();
+                                int segment = -1;
+                                if(fileStem == stem) {
+                                    segment = 0;
+                                } else {
+                                    const auto prefix = stem + "_s";
+                                    if(fileStem.rfind(prefix, 0) == 0) {
+                                        const auto suffix = fileStem.substr(prefix.size());
+                                        const bool digits = !suffix.empty() && std::all_of(suffix.begin(), suffix.end(), [](unsigned char character) {
+                                            return std::isdigit(character) != 0;
+                                        });
+                                        if(digits) segment = std::stoi(suffix);
+                                    }
+                                }
+                                if(segment < 0) continue;
+                                fs::path destination;
+                                if(!video.empty() && entry.path().extension() == video.extension()) {
+                                    destination = pathWithSegment(video, segment);
+                                } else if(!metadata.empty() && entry.path().extension() == metadata.extension()) {
+                                    destination = pathWithSegment(metadata, segment);
+                                }
+                                if(destination.empty()) continue;
+                                std::filesystem::create_directories(destination.parent_path());
+                                std::filesystem::copy_file(entry.path(), destination, std::filesystem::copy_options::overwrite_existing);
+                                if(!video.empty() && destination == pathWithSegment(video, segment)) placedVideos.insert(video.generic_string());
+                            }
+                        }
+                        for(const auto& record : group.nodes) {
+                            const auto video = record->getRecordVideoFile();
+                            if(video.empty() || placedVideos.count(video.generic_string()) != 0) continue;
+                            videoMissing = true;
+                            Logging::getInstance().logger.error("Record download of {} failed: requested video {} was not copied", group.name, video.string());
+                        }
+                    } catch(...) {
+                        std::error_code removeError;
+                        std::filesystem::remove_all(tempRoot, removeError);
+                        throw;
+                    }
+                    std::error_code removeError;
+                    std::filesystem::remove_all(tempRoot, removeError);
+                    const bool keepDeviceCopyForLaterRetry = videoMissing;
+                    if(keepDeviceCopyForLaterRetry) continue;
+                } else {
+                    group.device->downloadRecording(group.name, group.outputDirectory);
+                }
+                pulledRecordings[group.device.get()][group.name].copied = true;
+            }
+            if(!group.keep) {
+                try {
+                    group.device->deleteRecording(group.name);
+                } catch(const std::exception& ex) {
+                    if(std::string_view(ex.what()).find("Record recording does not exist") == std::string_view::npos) throw;
+                }
+                pulledRecordings[group.device.get()][group.name].removed = true;
+            }
+        } catch(const std::exception& ex) {
+            Logging::getInstance().logger.error("Record download of {} failed: {}", group.name, ex.what());
+            markHolistic(group.name);
+        }
+    }
+#else
+    (void)onlyDevice;
+#endif
+}
+
+bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
+    std::lock_guard<std::mutex> transferLock(recordTransferMtx);
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+    struct PullNeed {
+        bool transfer = false;
+        bool keep = false;
+    };
+    std::unordered_map<std::string, PullNeed> needs;
+    for(const auto& node : getAllNodes()) {
+        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
+        if(record == nullptr || record->runOnHost()) continue;
+        const auto recordDevice = record->getDevice();
+        if(recordDevice == nullptr || recordDevice.get() != device) continue;
+        const auto name = record->getRecordingName();
+        if(name.empty()) continue;
+        auto& need = needs[name];
+        need.transfer = need.transfer || record->getTransferToHost();
+        need.keep = need.keep || record->getKeepOnDevice();
+    }
+    const auto devicePulls = pulledRecordings.find(device);
+    for(const auto& entry : needs) {
+        if(!entry.second.transfer) continue;
+        bool copied = false;
+        bool removed = false;
+        if(devicePulls != pulledRecordings.end()) {
+            if(const auto pull = devicePulls->second.find(entry.first); pull != devicePulls->second.end()) {
+                copied = pull->second.copied;
+                removed = pull->second.removed;
+            }
+        }
+        if(!copied || !(entry.second.keep || removed)) return false;
+    }
+    return true;
+#else
+    (void)device;
+    return true;
+#endif
+}
+
 void PipelineImpl::stop() {
-    std::lock_guard<std::mutex> lock(stateMtx);
+    std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
+    if(!lock.try_lock()) {
+        if(onHostNodeThread()) {
+            stopAsync();
+            return;
+        }
+        lock.lock();
+    }
     if(!running) {
         return;
     }
     stopping = true;  // Monitors ignore the close transitions; 'running' stays set until the devices are closed
-
-    disconnectXLinkHosts();  // Wakes parked XLink host nodes: stop joins node threads and a parked node never exits
 
     if(telemetryPipelineStartedAt.has_value()) {
         const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - *telemetryPipelineStartedAt).count();
@@ -1957,6 +2399,16 @@ void PipelineImpl::stop() {
         telemetryPipelineStartedAt.reset();
     }
 
+    transferRecordings();  // Device writers close while host status receivers still run. Also releases recordings that stay on the device.
+
+    releaseDeviceReplayNodes();
+
+    disconnectXLinkHosts();  // Wakes parked XLink host nodes: stop joins node threads and a parked node never exits
+
+    mirrorDeviceReplayRunning(false);
+
+    flushInputQueues();  // Before the linked nodes stop: a message sent before stop() is not lost
+
     for(const auto& node : getAllNodes()) {  // A failing node is logged and skipped, or run() and wait() never return
         if(node->runOnHost()) {
             try {
@@ -1972,6 +2424,10 @@ void PipelineImpl::stop() {
     for(auto& queue : outputQueues) {
         queue->close();
     }
+
+    waitForHostRecordNodes();  // After the close: it wakes a record thread blocked on a full status queue
+
+    waitForReplayNodes();
 
     tasks.destruct();
 
@@ -1997,6 +2453,7 @@ void PipelineImpl::stop() {
         thread.join();
     }
 
+    if(recordConfig.state == RecordConfig::RecordReplayState::RECORD) packRecordingOnWait = true;
     running = false;
     stopping = false;
 }
@@ -2095,15 +2552,16 @@ void Pipeline::enableHolisticRecord(const RecordConfig& config) {
     if(impl()->enableHolisticRecordReplay && impl()->recordConfig.state == RecordConfig::RecordReplayState::REPLAY) {
         throw std::runtime_error("Cannot enable record while replay is enabled");
     }
-    if(!platform::checkPathExists(config.outputDir, true)) {
-        throw std::runtime_error("Record output directory does not exist or is invalid");
+    std::string directoryFailure;
+    if(!utility::ensureRecordDirectory(config.outputDir, directoryFailure)) {
+        throw std::runtime_error("Record output directory does not exist or is invalid: " + directoryFailure);
     }
     impl()->recordConfig = config;
     impl()->recordConfig.state = RecordConfig::RecordReplayState::RECORD;
     impl()->enableHolisticRecordReplay = true;
 }
 
-void Pipeline::enableHolisticReplay(const std::string& pathToRecording) {
+void Pipeline::enableHolisticReplay(const std::string& pathToRecording, std::optional<HolisticReplayOnEnd> onEnd) {
     if(this->isRunning()) {
         throw std::runtime_error("Cannot enable replay while pipeline is running");
     }
@@ -2115,10 +2573,13 @@ void Pipeline::enableHolisticReplay(const std::string& pathToRecording) {
     }
     impl()->recordConfig.outputDir = pathToRecording;
     impl()->recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
+    impl()->holisticReplayOnEnd = onEnd;
     impl()->enableHolisticRecordReplay = true;
-    if(getDefaultDevice() != nullptr) {
-        getDefaultDevice()->mockCameraFeatures(pathToRecording);
-    }
+    impl()->mockDefaultDeviceCameraFeatures(pathToRecording);
+}
+
+void PipelineImpl::mockDefaultDeviceCameraFeatures(const std::filesystem::path& replayPath) {
+    if(defaultDevice != nullptr) defaultDevice->mockCameraFeatures(replayPath);
 }
 
 bool Pipeline::isHolisticRecordEnabled() const {
@@ -2155,4 +2616,20 @@ PipelineStateApi Pipeline::getPipelineState() {
     return impl()->getPipelineState();
 }
 
+namespace node {
+namespace {
+thread_local std::function<void()> currentInterruptCheck;
+}
+
+ScopedInterruptCheck::ScopedInterruptCheck(std::function<void()> check) : previous(std::exchange(currentInterruptCheck, std::move(check))) {}
+
+ScopedInterruptCheck::~ScopedInterruptCheck() {
+    currentInterruptCheck = std::move(previous);
+}
+
+void checkInterrupt() {
+    if(currentInterruptCheck) currentInterruptCheck();
+}
+
+}  // namespace node
 }  // namespace dai

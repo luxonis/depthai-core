@@ -298,6 +298,9 @@ jobs:
           echo "python3 not available, skipping test summary." >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
+        python3 -m venv venv
+        source venv/bin/activate
+        pip install -q -r scripts/ci/requirements.txt
 
         shopt -s nullglob
         found_logs=0

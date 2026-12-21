@@ -1002,12 +1002,29 @@ void CalibrationHandler::setProductName(const std::string& productName) {
     eepromData.version = 7;
 }
 
+namespace {
+void clearStaleDistortionRefinement(EepromData& eepromData, CameraBoardSocket cameraId, const char* changedField) {
+    if(eepromData.distortionRefinements.erase(cameraId) > 0) {
+        logger::warn("Clearing distortion refinement for {} because its {} changed; refit the refinement against the new OpenCV model",
+                     toString(cameraId),
+                     changedField);
+    }
+}
+}  // namespace
+
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, int width, int height) {
     if(!isValidIntrinsicsMatrix(intrinsics)) {
         throw std::runtime_error("Invalid Intrinsic Matrix entered: " + nlohmann::json(intrinsics).dump());
     }
     if(width <= 0 || height <= 0 || width > std::numeric_limits<uint16_t>::max() || height > std::numeric_limits<uint16_t>::max()) {
         throw std::runtime_error("Invalid calibration resolution entered!!");
+    }
+
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.width != static_cast<uint16_t>(width)
+                         || it->second.height != static_cast<uint16_t>(height) || it->second.intrinsicMatrix != intrinsics;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera intrinsics");
     }
 
     auto& camera = eepromData.cameraData[cameraId];
@@ -1039,6 +1056,11 @@ void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, s
     }
 
     distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.distortionCoeff != distortionCoefficients;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "distortion coefficients");
+    }
     eepromData.cameraData[cameraId].distortionCoeff = std::move(distortionCoefficients);
 }
 
@@ -1065,12 +1087,17 @@ void CalibrationHandler::setLensPosition(CameraBoardSocket cameraId, uint8_t len
 }
 
 void CalibrationHandler::setCameraType(CameraBoardSocket cameraId, CameraModel cameraModel) {
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.cameraType != cameraModel;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera model");
+    }
+    if(it == eepromData.cameraData.end()) {
         dai::CameraInfo camera_info;
         camera_info.cameraType = cameraModel;
         eepromData.cameraData.emplace(cameraId, camera_info);
     } else {
-        eepromData.cameraData.at(cameraId).cameraType = cameraModel;
+        it->second.cameraType = cameraModel;
     }
     return;
 }

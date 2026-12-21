@@ -61,6 +61,7 @@ void ThreadedNode::start() {
     onStart();
     running = true;
     thread = std::thread([this]() {
+        Impl::current() = this;
         try {
             run();
         } catch(const MessageQueue::QueueException& ex) {

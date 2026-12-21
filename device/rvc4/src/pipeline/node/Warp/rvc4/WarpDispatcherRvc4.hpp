@@ -36,7 +36,8 @@ class WarpDispatcher {
     void SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex = 0);
     void SetWarpMeshFromMaps(
         const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float meshPointOffsetFromPixelCenter, size_t inputIndex = 0);
-    static void ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY);
+    static void ParseMeshResourceData(
+        std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY, bool alignedRows = true);
 
    private:
     std::shared_ptr<dai::AcceleratorMemory> runningInput, runningOutput;  // Buffers of the last RunAsync; they stay valid until Wait

@@ -38,22 +38,24 @@ namespace gate {
 #define DEFAULT_PROP_MIN_BUFFERS 2
 #define DEFAULT_PROP_MAX_BUFFERS 10
 
-static GstBufferPool* createPool(GstCaps* caps) {
+static GstBufferPool* createPool(GstCaps* caps, int width, int height) {
     GstBufferPool* pool = NULL;
     GstStructure* config = NULL;
     GstAllocator* allocator = NULL;
-    GstVideoInfo info;
 
-    auto res = gst_video_info_from_caps(&info, caps);
-    DAI_CHECK_IN(res);
+    DAI_CHECK_IN(width > 0 && height > 0);
 
     pool = gst_image_buffer_pool_new(GST_IMAGE_BUFFER_POOL_TYPE_ION);
 
-    gint alignedw = (GST_VIDEO_INFO_WIDTH(&info) + 64 - 1) & ~(64 - 1);
-    gint alignedh = (GST_VIDEO_INFO_HEIGHT(&info) + 64 - 1) & ~(64 - 1);
-    gsize aligned_size = alignedw * alignedh * 4;
+    constexpr int kIonPoolAlign = 64;
+    const gint alignedw = (width + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
+    const gint alignedh = (height + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
+    const gsize pool_size = static_cast<gsize>(alignedw) * static_cast<gsize>(alignedh) * 4;
+    const gsize min_jpeg_size = static_cast<gsize>(width) * static_cast<gsize>(height) * 3 / 2 + 512 * 1024;
+    const gsize aligned_size = pool_size > min_jpeg_size ? pool_size : min_jpeg_size;
 
     config = gst_buffer_pool_get_config(pool);
+    auto res = true;
     gst_buffer_pool_config_set_params(config, caps, aligned_size, DEFAULT_PROP_MIN_BUFFERS, DEFAULT_PROP_MAX_BUFFERS);
 
     allocator = gst_fd_allocator_new();
@@ -272,7 +274,7 @@ void VideoEncoder::initialize(const int width, const int height, const int fps, 
     GstCaps* outcaps = NULL;
 
     outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
-    outpool = createPool(outcaps);
+    outpool = createPool(outcaps, width, height);
     DAI_CHECK_IN(outpool);
 
     if(!gst_buffer_pool_is_active(outpool)) {
@@ -292,9 +294,16 @@ void VideoEncoder::run() {
     }
     const auto useGstreamer = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
     if(useGstreamer) {
-        encodePipeline = std::make_shared<GstVaapiEnc>(properties, logger);
-        encodePipeline->register_handle_buffer(&VideoEncoder::send_buffer, this);
-        encodePipeline->run(true);
+        auto pipeline = std::make_shared<GstVaapiEnc>(properties, logger);
+        if(pipeline->encoder == nullptr || pipeline->src == nullptr || pipeline->appsink == nullptr) {
+            throw std::runtime_error("VideoEncoder failed to create the GStreamer encoder");
+        }
+        pipeline->register_handle_buffer(&VideoEncoder::send_buffer, this);
+        {
+            std::lock_guard<std::mutex> lock(encodePipelineMutex);
+            encodePipeline = pipeline;
+        }
+        pipeline->run(true);
     }
 
     bool first_frame = false;
@@ -311,6 +320,7 @@ void VideoEncoder::run() {
             if(!first_frame) {
                 first_frame = true;
                 encodePipeline->set_appsrc_caps(inputFrame->getWidth(), inputFrame->getHeight(), properties.frameRate, inputFrame->getType());
+                logger->info("VideoEncoder submitting the first {}x{} frame", inputFrame->getWidth(), inputFrame->getHeight());
             }
             bool error;
             std::string errorMsg;
@@ -374,10 +384,25 @@ void VideoEncoder::run() {
         dai::gate::logTiming(logger, this->getName(), startTs, tGotInput, tProcessed, tAbsoluteEnd);
     }
 }
+void VideoEncoder::requestKeyframe() {
+    if(properties.profile == VideoEncoderProperties::Profile::MJPEG) return;
+    std::lock_guard<std::mutex> lock(encodePipelineMutex);
+    if(!encodePipeline || encodePipeline->encoder == nullptr) {
+        logger->debug("VideoEncoder keyframe request arrived before the encoder was ready");
+        return;
+    }
+    encodePipeline->requestKeyframe();
+}
+
 void VideoEncoder::stop() {
     ThreadedNode::stop();
-    if(encodePipeline != nullptr) {
-        encodePipeline->stop();
+    std::shared_ptr<GstVaapiEnc> pipeline;
+    {
+        std::lock_guard<std::mutex> lock(encodePipelineMutex);
+        pipeline = encodePipeline;
+    }
+    if(pipeline != nullptr) {
+        pipeline->stop();
     }
 }
 

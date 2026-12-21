@@ -1,3 +1,5 @@
+#include "MessageQueueBindings.hpp"
+
 #include <pybind11/chrono.h>
 #include <pybind11/functional.h>
 #include <pybind11/gil.h>
@@ -7,7 +9,6 @@
 #include <algorithm>
 #include <chrono>
 
-#include "MessageQueueBindings.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/datatype/ADatatype.hpp"
 

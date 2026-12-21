@@ -1,19 +1,18 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorData.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_spatiallocationcalculatordata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<SpatialLocationCalculatorData, Py<SpatialLocationCalculatorData>, Buffer, py::smart_holder>
-        spatialLocationCalculatorData(m, "SpatialLocationCalculatorData", DOC(dai, SpatialLocationCalculatorData));
+    py::class_<SpatialLocationCalculatorData, Py<SpatialLocationCalculatorData>, Buffer, py::smart_holder> spatialLocationCalculatorData(
+        m, "SpatialLocationCalculatorData", DOC(dai, SpatialLocationCalculatorData));
     py::class_<SpatialLocations> spatialLocations(m, "SpatialLocations", DOC(dai, SpatialLocations));
 
     Callstack* callstack = (Callstack*)pCallstack;

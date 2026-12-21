@@ -350,6 +350,219 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
     }
 }
 
+TEST_CASE("Rectification on the device pairs by timestamp and sends the pair on syncedOutput", "[Rectification][ondevice]") {
+    const bool linkSingleOutputs = GENERATE(false, true);
+    CAPTURE(linkSingleOutputs);
+    dai::Pipeline pipeline;
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    std::shared_ptr<dai::MessageQueue> outputLeft, outputRight;
+    if(linkSingleOutputs) {
+        outputLeft = rectify->output1.createOutputQueue();
+        outputRight = rectify->output2.createOutputQueue();
+    }
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
+    cv::Mat pixels(400, 640, CV_8UC1);
+    for(int y = 0; y < pixels.rows; ++y)
+        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x + y) / 4);
+    pipeline.start();
+    const int pairs = 3;
+    const auto now = std::chrono::steady_clock::now();
+    for(int i = -1; i < pairs; ++i) {
+        for(int side = 0; side < 2; ++side) {
+            if(i < 0 && side == 1) continue;  // The right frame of this pair is lost: the left one must not pair with a later right frame
+            dai::ImgTransformation transformation(640, 400, intrinsic);
+            // A small distortion forces the warp path instead of the identity bypass.
+            transformation.setDistortionCoefficients({1e-3f, 0, 0, 0, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            frame->setSequenceNum(5 + i);
+            frame->setTimestamp(now + std::chrono::milliseconds(33 * i));
+            frame->setTimestampDevice(now + std::chrono::milliseconds(33 * i));
+            (side == 0 ? left : right)->send(frame);
+        }
+    }
+    for(int i = 0; i < pairs; ++i) {
+        bool timedOut = false;
+        auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(group);
+        auto names = group->getMessageNames();
+        std::sort(names.begin(), names.end());
+        REQUIRE(names == std::vector<std::string>{"output1", "output2"});
+        auto frame1 = group->get<dai::ImgFrame>("output1");
+        auto frame2 = group->get<dai::ImgFrame>("output2");
+        REQUIRE(frame1);
+        REQUIRE(frame2);
+        for(const auto& frame : {frame1, frame2}) {
+            REQUIRE(frame->getWidth() == 640);
+            REQUIRE(frame->getHeight() == 400);
+            REQUIRE(frame->getType() == dai::ImgFrame::Type::GRAY8);
+            REQUIRE(frame->getSequenceNum() == 5 + i);
+        }
+        // The group carries the sequence number and the timestamps of 'output1'
+        REQUIRE(group->getSequenceNum() == frame1->getSequenceNum());
+        REQUIRE(group->getTimestamp() == frame1->getTimestamp());
+        REQUIRE(group->getTimestampDevice() == frame1->getTimestampDevice());
+        if(linkSingleOutputs) {
+            // output1 and output2 send the same pair
+            const auto single1 = receive(outputLeft);
+            const auto single2 = receive(outputRight);
+            REQUIRE(single1->getSequenceNum() == frame1->getSequenceNum());
+            REQUIRE(single2->getSequenceNum() == frame2->getSequenceNum());
+            REQUIRE(single1->getTimestampDevice() == frame1->getTimestampDevice());
+            REQUIRE(single2->getTimestampDevice() == frame2->getTimestampDevice());
+            REQUIRE(cv::norm(single1->getFrame(), frame1->getFrame(), cv::NORM_INF) == 0);
+            REQUIRE(cv::norm(single2->getFrame(), frame2->getFrame(), cv::NORM_INF) == 0);
+        }
+    }
+}
+
+TEST_CASE("Rectification on the device takes a pair that a user Sync already synced", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    auto sync = pipeline.create<dai::node::Sync>();
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    auto left = sync->inputs["input1"].createInputQueue();
+    auto right = sync->inputs["input2"].createInputQueue();
+    sync->out.link(rectify->syncedInputs);
+    auto synced = rectify->syncedOutput.createOutputQueue();
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
+    cv::Mat pixels(400, 640, CV_8UC1, cv::Scalar(90));
+    pipeline.start();
+    const auto now = std::chrono::steady_clock::now();
+    for(int i = 0; i < 3; ++i) {
+        for(int side = 0; side < 2; ++side) {
+            dai::ImgTransformation transformation(640, 400, intrinsic);
+            transformation.setDistortionCoefficients({1e-3f, 0, 0, 0, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            frame->setSequenceNum(5 + i);
+            frame->setTimestamp(now + std::chrono::milliseconds(33 * i));
+            frame->setTimestampDevice(now + std::chrono::milliseconds(33 * i));
+            (side == 0 ? left : right)->send(frame);
+        }
+    }
+    for(int i = 0; i < 3; ++i) {
+        bool timedOut = false;
+        auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(group->get<dai::ImgFrame>("output1")->getSequenceNum() == 5 + i);
+        REQUIRE(group->get<dai::ImgFrame>("output2")->getSequenceNum() == 5 + i);
+    }
+}
+
+TEST_CASE("Rectification on the device with rectification disabled sends the input pair on every output", "[Rectification][ondevice]") {
+    const bool linkSingleOutputs = GENERATE(false, true);
+    const bool linkSyncedOutput = GENERATE(false, true);
+    if(!linkSingleOutputs && !linkSyncedOutput) return;
+    CAPTURE(linkSingleOutputs, linkSyncedOutput);
+    dai::Pipeline pipeline;
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->enableRectification(false);
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto passthroughLeft = rectify->passthrough1.createOutputQueue();
+    auto passthroughRight = rectify->passthrough2.createOutputQueue();
+    std::shared_ptr<dai::MessageQueue> outputLeft, outputRight, synced;
+    if(linkSingleOutputs) {
+        outputLeft = rectify->output1.createOutputQueue();
+        outputRight = rectify->output2.createOutputQueue();
+    }
+    if(linkSyncedOutput) synced = rectify->syncedOutput.createOutputQueue();
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
+    std::array<cv::Mat, 2> pixels = {cv::Mat(400, 640, CV_8UC1), cv::Mat(400, 640, CV_8UC1)};
+    for(int y = 0; y < 400; ++y) {
+        for(int x = 0; x < 640; ++x) {
+            pixels[0].at<uint8_t>(y, x) = static_cast<uint8_t>((x + y) / 4);
+            pixels[1].at<uint8_t>(y, x) = static_cast<uint8_t>((2 * x + y) / 8);
+        }
+    }
+    pipeline.start();
+    const int pairs = 3;
+    const auto now = std::chrono::steady_clock::now();
+    for(int i = 0; i < pairs; ++i) {
+        for(int side = 0; side < 2; ++side) {
+            dai::ImgTransformation transformation(640, 400, intrinsic);
+            // A distortion that a rectifying node would remove: the pixels must come back unchanged
+            transformation.setDistortionCoefficients({-0.2f, 0.05f, 0, 0, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels[side], dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            frame->setSequenceNum(5 + i);
+            frame->setTimestamp(now + std::chrono::milliseconds(33 * i));
+            frame->setTimestampDevice(now + std::chrono::milliseconds(33 * i));
+            (side == 0 ? left : right)->send(frame);
+        }
+    }
+    const auto requireInput = [&](const std::shared_ptr<dai::ImgFrame>& frame, int side, int i) {
+        REQUIRE(frame);
+        REQUIRE(frame->getSequenceNum() == 5 + i);
+        REQUIRE(cv::norm(frame->getFrame(), pixels[side], cv::NORM_INF) == 0);
+    };
+    for(int i = 0; i < pairs; ++i) {
+        CAPTURE(i);
+        requireInput(receive(passthroughLeft), 0, i);
+        requireInput(receive(passthroughRight), 1, i);
+        if(linkSingleOutputs) {
+            requireInput(receive(outputLeft), 0, i);
+            requireInput(receive(outputRight), 1, i);
+        }
+        if(linkSyncedOutput) {
+            bool timedOut = false;
+            auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(group);
+            requireInput(group->get<dai::ImgFrame>("output1"), 0, i);
+            requireInput(group->get<dai::ImgFrame>("output2"), 1, i);
+            REQUIRE(group->getSequenceNum() == 5 + i);
+        }
+    }
+}
+
+TEST_CASE("Rectification on the device keeps forwarding the passthroughs when no rectified output is linked", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    auto left = rectify->input1.createInputQueue();
+    auto right = rectify->input2.createInputQueue();
+    auto passthroughLeft = rectify->passthrough1.createOutputQueue();
+    auto passthroughRight = rectify->passthrough2.createOutputQueue();
+    const std::array<std::array<float, 3>, 3> intrinsic = {{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}};
+    cv::Mat pixels(400, 640, CV_8UC1);
+    for(int y = 0; y < pixels.rows; ++y)
+        for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x + y) / 4);
+    pipeline.start();
+    // More pairs than any output pool holds: a node that kept rectified frames nobody reads would stall
+    const int pairs = 24;
+    const auto now = std::chrono::steady_clock::now();
+    for(int i = 0; i < pairs; ++i) {
+        CAPTURE(i);
+        for(int side = 0; side < 2; ++side) {
+            dai::ImgTransformation transformation(640, 400, intrinsic);
+            transformation.setDistortionCoefficients({1e-3f, 0, 0, 0, 0, 0, 0, 0});
+            transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setTransformation(transformation);
+            frame->setSequenceNum(i);
+            frame->setTimestamp(now + std::chrono::milliseconds(33 * i));
+            frame->setTimestampDevice(now + std::chrono::milliseconds(33 * i));
+            (side == 0 ? left : right)->send(frame);
+        }
+        for(const auto& queue : {passthroughLeft, passthroughRight}) {
+            const auto frame = receive(queue);
+            REQUIRE(frame->getSequenceNum() == i);
+            REQUIRE(cv::norm(frame->getFrame(), pixels, cv::NORM_INF) == 0);
+        }
+    }
+}
+
 TEST_CASE("RVC2 Rectification preserves near-identity pixel centers", "[Rectification][ondevice]") {
     const int height = GENERATE(360, 400);
     dai::Pipeline pipeline;
