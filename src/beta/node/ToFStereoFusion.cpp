@@ -14,7 +14,7 @@ namespace dai::beta::node {
 namespace {
 
 constexpr std::pair<uint32_t, uint32_t> BINNED_3_FREQUENCY_TOF_RAW_SIZE{672, 3626};  // The aligned ToF is ready when the rectified stereo pair is
-constexpr uint8_t TOF_CONFIDENCE_THRESHOLD_DISABLED = 0;
+constexpr uint8_t TOF_CONFIDENCE_THRESHOLD = 100;
 
 /**
  * Raw frame size of the ToF sensor mode that the environment variable DEPTHAI_TOF_FUSION_SENSOR_MODE names.
@@ -143,7 +143,7 @@ std::shared_ptr<ToFStereoFusion> ToFStereoFusion::build(const std::shared_ptr<da
 #endif
 
     tof->buildWithRawSize(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, fps, tofRawSizeFromEnvironment(BINNED_3_FREQUENCY_TOF_RAW_SIZE));
-    tof->tofBaseNode.initialConfig->setConfidenceThreshold(TOF_CONFIDENCE_THRESHOLD_DISABLED);
+    tof->tofBaseNode.initialConfig->setConfidenceThreshold(TOF_CONFIDENCE_THRESHOLD);
     tof->tofBaseNode.depth.link(tofSync->inputs["depth"]);  // Align takes the depth of a group from the entry "depth"
     tof->tofBaseNode.confidence.link(tofSync->inputs["confidence"]);
     return std::static_pointer_cast<ToFStereoFusion>(shared_from_this());
