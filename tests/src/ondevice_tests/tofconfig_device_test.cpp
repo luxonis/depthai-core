@@ -147,13 +147,16 @@ TEST_CASE("ToF confidence threshold raised from 0 at runtime filters depth witho
     auto configQueue = tof->inputConfig.createInputQueue();
     pipeline.start();
 
+    // Drops the frames from before a config change, then sums the valid depth pixels of a window of frames
     const auto validDepth = [&]() {
+        constexpr int framesToDrop = 30;
+        constexpr int framesToSum = 15;
+        for(int frame = 0; frame < framesToDrop; ++frame) depthQueue->get<dai::ImgFrame>();
         size_t count = 0;
-        for(int frame = 0; frame < 30; ++frame) {
+        for(int frame = 0; frame < framesToSum; ++frame) {
             const auto depth = depthQueue->get<dai::ImgFrame>();
             const auto* depthMm = reinterpret_cast<const uint16_t*>(depth->getData().data());
             const size_t pixels = static_cast<size_t>(depth->getWidth()) * depth->getHeight();
-            count = 0;
             for(size_t i = 0; i < pixels; ++i) count += depthMm[i] != 0;
         }
         return count;
@@ -164,5 +167,8 @@ TEST_CASE("ToF confidence threshold raised from 0 at runtime filters depth witho
     auto config = std::make_shared<dai::ToFConfig>(*tof->tofBaseNode.initialConfig);
     config->setConfidenceThreshold(255);
     configQueue->send(config);
-    REQUIRE(validDepth() < unfiltered);
+    const size_t filtered = validDepth();
+    CAPTURE(unfiltered, filtered);
+    // The highest threshold removes most of the depth; frame-to-frame noise changes the count by far less than a half
+    REQUIRE(filtered < unfiltered / 2);
 }
