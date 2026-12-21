@@ -189,7 +189,7 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        a09d7d597ee7e1793c206dc838d35e6b096def2e
+        GIT_TAG        82bfdbb60d6e7806493113ecf44a45abcf239ddf
     )
 
     FetchContent_MakeAvailable(
@@ -197,8 +197,6 @@ else()
     )
 endif()
 if(NOT CONFIG_MODE)
-    # Streams per device (default 32). Each host queue uses one stream. The RVC2 and RVC4
-    # firmware use the same value. On the interface target, so that all users of the XLink headers agree.
     target_compile_definitions(XLinkPublic INTERFACE XLINK_MAX_STREAM_RES=64)
 endif()
 set(BUILD_SHARED_LIBS "${_BUILD_SHARED_LIBS_SAVED}")

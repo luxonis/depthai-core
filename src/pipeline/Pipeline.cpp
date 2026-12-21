@@ -92,13 +92,9 @@ std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     return deviceNode->getDevice();
 }
 
-// XLink streams that each device uses for itself: RPC, telemetry, watchdog, time sync, log and asset storage
 constexpr int XLINK_STREAMS_INTERNAL = 6;
-// On RVC2 a node can have at most 32 inputs and outputs: more stops the firmware with an assert
 constexpr std::size_t RVC2_MAX_IOS_PER_NODE = 32;
 
-// Throws before the device start when the pipeline needs more than a device supports; the device itself fails
-// without a clear error (queues without data, or a firmware crash).
 void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
     std::unordered_map<std::shared_ptr<Device>, int> streams;
     for(const auto& node : nodes) {
@@ -110,7 +106,7 @@ void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
         if(device->getPlatform() != Platform::RVC2) continue;
         std::size_t ios = node->getInputRefs().size();
         for(const auto* output : node->getOutputRefs()) {
-            if(output->getName() != "pipelineEventOutput") ios++;  // Does not count on RVC2
+            if(output->getName() != "pipelineEventOutput") ios++;
         }
         if(ios > RVC2_MAX_IOS_PER_NODE) {
             throw std::runtime_error(

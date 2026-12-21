@@ -213,7 +213,6 @@ TEST_CASE("Sync node packet transfer data integrity with more frames in MessageG
 namespace {
 using EchoPair = std::pair<std::shared_ptr<dai::InputQueue>, std::shared_ptr<dai::MessageQueue>>;
 
-// Script nodes that send each message of input i to output i, with at most 'pairsPerNode' pairs each
 std::vector<EchoPair> addEchoPairs(dai::Pipeline& p, int pairs, int pairsPerNode) {
     std::vector<EchoPair> queues;
     for(int first = 0; first < pairs; first += pairsPerNode) {
@@ -238,7 +237,7 @@ std::vector<EchoPair> addEchoPairs(dai::Pipeline& p, int pairs, int pairsPerNode
 
 TEST_CASE("Each host queue gets its messages at the XLink stream limit", "[xlink]") {
     dai::Pipeline p;
-    auto queues = addEchoPairs(p, 29, 16);  // 58 host queues: 64 streams, 6 of them for the device itself
+    auto queues = addEchoPairs(p, 29, 16);
     p.start();
     for(auto& [input, output] : queues) input->send(std::make_shared<dai::Buffer>(std::size_t{64}));
     for(size_t i = 0; i < queues.size(); i++) {
@@ -252,7 +251,7 @@ TEST_CASE("Each host queue gets its messages at the XLink stream limit", "[xlink
 
 TEST_CASE("More host queues than XLink streams fail before the start", "[xlink]") {
     dai::Pipeline p;
-    addEchoPairs(p, 30, 16);  // 60 host queues
+    addEchoPairs(p, 30, 16);
     REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("XLink streams"));
 }
 
@@ -261,6 +260,6 @@ TEST_CASE("A node with more than 32 inputs and outputs fails before the start on
     if(p.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) {
         SKIP("Only RVC2 has this limit");
     }
-    addEchoPairs(p, 17, 17);  // 34 inputs and outputs on one node
+    addEchoPairs(p, 17, 17);
     REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("can have at most 32"));
 }
