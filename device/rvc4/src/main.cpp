@@ -589,6 +589,14 @@ std::function<void(dai::CameraBoardSocket)> setExternalStrobeEnableExposureMaste
     return dai::gate::FsyncController::getInstance().setExternalStrobeExposureMasterCamera(socket);
 };
 
+// std::function<void(uint32_t, bool)> setStrobeExposureTimeTmp = [](uint32_t ns, bool active_level) {
+//     return dai::gate::FsyncController::getInstance().setStrobeExposureTimeTmp(ns, active_level);
+// };
+
+std::function<void(uint32_t)> setExternalStrobeOffset = [](uint32_t ns) {
+    return dai::gate::FsyncController::getInstance().setExternalStrobeOffset(ns);
+};
+
 std::function<std::vector<std::tuple<std::string, int, int>>()> getIrDrivers =
 []() -> std::vector<std::tuple<std::string, int, int>> {
     std::vector<std::tuple<std::string, int, int>> drivers;
@@ -1131,6 +1139,9 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "setExternalStrobeRelativeLimits", setExternalStrobeRelativeLimits);
         rpcHandle(*mainRpc, "setExternalStrobeEnable", setExternalStrobeEnable);
         rpcHandle(*mainRpc, "setExternalStrobeEnableExposureMaster", setExternalStrobeEnableExposureMaster);
+        // rpcHandle(*mainRpc, "setStrobeExposureTimeTmp", setStrobeExposureTimeTmp);
+        rpcHandle(*mainRpc, "setExternalStrobeOffset", setExternalStrobeOffset);
+        
         rpcHandle(*mainRpc, "buildPipeline", buildPipeline);
         rpcHandle(*mainRpc, "startPipeline", startPipeline);
         rpcHandle(*mainRpc, "storeToEeprom", storeToEeprom);

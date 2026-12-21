@@ -112,7 +112,9 @@ FsyncController::FsyncController()
     m_supportsExternalFrameSyncMode(false),
     m_strobeMinDutyCycle(0.005),
     m_strobeMaxDutyCycle(0.995),
-    m_enableExternalStrobe(false)
+    m_enableExternalStrobe(false),
+    m_lastExternalStrobeExposure(0),
+    m_strobeStartOffset(0)
 {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
@@ -582,13 +584,17 @@ void FsyncController::updateExternalStrobeExposure(uint32_t exposureNs) {
     }
 
     std::unique_lock<std::recursive_mutex> lock(mtx);
+    m_lastExternalStrobeExposure = exposureNs;
 
     DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
     
     for (auto id : m_updatedChannels) {
         float fps = getFps(id);
 
-        int duty = static_cast<int>(round(2048.f * float(exposureNs) * 1e-9 * fps));
+        uint32_t totalExposure = exposureNs + m_strobeStartOffset;
+
+        int duty = static_cast<int>(round(2048.f * float(totalExposure) * 1e-9 * fps));
+        float actualexpns = float(duty) * 1e9 / (2048.f * fps);
         duty = 2048 - duty;
 
         duty = std::min(static_cast<int>(ceil(m_strobeMaxDutyCycle * 2048.f)), duty);
@@ -602,12 +608,76 @@ void FsyncController::updateExternalStrobeExposure(uint32_t exposureNs) {
             .locked = false,
         };
 
-        if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
-            m_ioctl_failure = true;
-            DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
-        }
+        // if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
+        //     m_ioctl_failure = true;
+        //     DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
+        // }
+
+        DAI_ERROR("Camera exposure from camx: {} ns", exposureNs);
     }
 }
+
+// void FsyncController::setStrobeExposureTimeTmp(uint32_t ns, bool active_level)
+// {
+//     if (!m_enableExternalStrobe) {
+//         return;
+//     }
+
+//     std::unique_lock<std::recursive_mutex> lock(mtx);
+    
+//     for (auto stm_channel : m_updatedChannels) {
+//         struct fsync_stm_ioctl_info_data fsyncStmData;
+//         int ret = ioctl(stmFd, GET_INFO, &fsyncStmData);
+//         if(-1 == ret) {
+//             m_ioctl_failure = true;
+//             DAI_ERROR("Failed to get fsync stm info. {} {}", ret, strerror(errno));
+//             return;
+//         }
+
+//         float fps = fsyncStmData.actual_out_freq;
+
+//         int duty = static_cast<int>(ceil(2048.f * float(ns) * 1e-9 * fps));
+//         int polarity = 0;
+
+//         float actualexpns = float(duty) * 1e9 / (2048.f * fps);
+
+//         duty = 2048 - duty;
+//         if (active_level) {
+//             polarity = 1;
+//         }
+        
+//         struct fsync_stm_ioctl_pin_data ioctl_data = {
+//             .id = stm_channel,
+//             .fps = *((int*)&fps),
+//             .polarity = polarity,
+//             .duty = duty,
+//             .locked = false,
+//         };
+
+//         if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
+//             m_ioctl_failure = true;
+//             DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
+//         }
+
+//         DAI_ERROR("Actual STM strobe exposure: {} ns", actualexpns);
+
+
+//         {
+//             struct fsync_stm_ioctl_pin_data ioctl_data = {
+//                 .id = 13,
+//                 .fps = *((int*)&fps),
+//                 .polarity = 0,
+//                 .duty = 8,
+//                 .locked = false,
+//             };
+
+//             if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
+//                 m_ioctl_failure = true;
+//                 DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
+//             }
+//         }
+//     }
+// }
 
 }  // namespace gate
 }  // namespace dai

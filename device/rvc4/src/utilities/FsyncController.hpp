@@ -74,6 +74,9 @@ class FsyncController {
     std::optional<CameraExposureMaster> m_ledExposureMasterCamera;
     std::optional<CameraExposureMaster> m_externalStrobeExposureMasterCamera;
 
+    uint32_t m_lastExternalStrobeExposure;
+    uint32_t m_strobeStartOffset;
+
    public:
     static FsyncController& getInstance();
     FsyncController(FsyncController const&) = delete;
@@ -149,6 +152,13 @@ class FsyncController {
     dai::ExternalFrameSyncRole getExternalFrameSyncRole() const;
 
     bool isExternalFrameSyncSignalPresent();
+
+    // void setStrobeExposureTimeTmp(uint32_t ns, bool active_level);
+    void setExternalStrobeOffset(uint32_t ns) {
+        std::unique_lock<std::recursive_mutex> lock(mtx);
+        m_strobeStartOffset = ns;
+        updateExternalStrobeExposure(m_lastExternalStrobeExposure);
+    }
 
    private:
     int getDutyCycle(int stmFd);
