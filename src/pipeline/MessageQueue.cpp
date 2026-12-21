@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/datatype/StreamMessageParser.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
@@ -172,10 +173,16 @@ bool MessageQueue::trySend(const std::shared_ptr<ADatatype>& msg) {
 
 void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
     std::lock_guard<std::mutex> lock(callbacksMtx);
-
-    for(auto& keyValue : callbacks) {
-        keyValue.second(name, message);
+    ++MessageQueueAccess::callbackDepth;
+    try {
+        for(auto& keyValue : callbacks) {
+            keyValue.second(name, message);
+        }
+    } catch(...) {
+        --MessageQueueAccess::callbackDepth;
+        throw;
     }
+    --MessageQueueAccess::callbackDepth;
 }
 
 void MessageQueue::notifyListeners() {

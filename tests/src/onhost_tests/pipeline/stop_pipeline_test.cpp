@@ -1,6 +1,8 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <functional>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -94,7 +96,77 @@ class SlowFinishNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SlowFin
         *finished = true;
     }
 };
+// Loops on the pipeline state instead of mainLoop()
+class PipelineLoopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, PipelineLoopNode> {
+   public:
+    constexpr static const char* NAME = "PipelineLoopNode";
+    void run() override {
+        while(getParentPipeline().isRunning()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class SenderNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SenderNode> {
+   public:
+    constexpr static const char* NAME = "SenderNode";
+    Output out{*this, {"out", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, false}}}}};
+    void run() override {
+        while(mainLoop()) {
+            out.send(std::make_shared<dai::Buffer>());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class ReceiverNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, ReceiverNode> {
+   public:
+    constexpr static const char* NAME = "ReceiverNode";
+    Input in{*this, {"in", DEFAULT_GROUP, false, 4, {{{dai::DatatypeEnum::Buffer, false}}}}};
+    void run() override {
+        while(mainLoop()) {
+            in.tryGet();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+// A hang must fail the test, not block it: the stuck thread is left behind
+bool finishesWithin(std::function<void()> f, std::chrono::seconds timeout) {
+    auto done = std::make_shared<std::promise<void>>();
+    auto future = done->get_future();
+    std::thread([f = std::move(f), done]() {
+        f();
+        done->set_value();
+    }).detach();
+    return future.wait_for(timeout) == std::future_status::ready;
+}
 }  // namespace
+
+TEST_CASE("stop() returns when a host node loops on Pipeline::isRunning()") {
+    auto p = std::make_shared<dai::Pipeline>(false);
+    p->create<PipelineLoopNode>();
+    p->start();
+    REQUIRE(finishesWithin([p]() { p->stop(); }, std::chrono::seconds(5)));
+    p->wait();
+}
+
+TEST_CASE("stop() from a queue callback returns when two host nodes send to that queue") {
+    auto p = std::make_shared<dai::Pipeline>(false);
+    auto receiver = p->create<ReceiverNode>();
+    p->create<SenderNode>()->out.link(receiver->in);
+    p->create<SenderNode>()->out.link(receiver->in);
+    auto stopped = std::make_shared<std::atomic<bool>>(false);
+    std::weak_ptr<dai::Pipeline> weak = p;
+    receiver->in.addCallback([weak, stopped]() {
+        if(stopped->exchange(true)) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // The other sender now waits for this callback's mutex
+        if(auto pipeline = weak.lock()) pipeline->stop();
+    });
+    p->start();
+    REQUIRE(finishesWithin([p]() { p->wait(); }, std::chrono::seconds(5)));
+    REQUIRE(*stopped);
+}
 
 TEST_CASE("stop() returns only after the host node threads have finished") {
     dai::Pipeline p(false);

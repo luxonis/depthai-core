@@ -781,8 +781,9 @@ class Pipeline {
         impl()->wait();
     }
     /**
-     * Stops the pipeline. Returns after the run() of every host node has returned, then closes the devices.
+     * Stops the pipeline: waits until the run() of every host node has returned, then closes the devices.
      * A host node must leave run() once mainLoop() or isRunning() returns false, or stop() does not return.
+     * Called from a queue callback, it stops the pipeline on a separate thread and returns at once.
      */
     void stop() {
         impl()->stop();

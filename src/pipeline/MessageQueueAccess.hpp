@@ -12,6 +12,7 @@ struct MessageQueueAccess {
         if(!queue.queue.tryPop(message)) return nullptr;
         return message;
     }
+    static inline thread_local int callbackDepth = 0;  // Callbacks run under callbacksMtx; set while this thread runs them
 };
 
 }  // namespace dai

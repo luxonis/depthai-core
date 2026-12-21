@@ -1217,7 +1217,7 @@ void PipelineImpl::add(const std::shared_ptr<Node>& node) {
 }
 
 bool PipelineImpl::isRunning() const {
-    return running;
+    return running && !(stopping && onHostNodeThread());  // stop() joins the host nodes, so their loops must see the stop
 }
 
 bool PipelineImpl::isBuilt() const {
@@ -2059,9 +2059,11 @@ void PipelineImpl::joinAsyncStop() {
 void PipelineImpl::waitForHostNodes() {
     for(const auto& node : getAllNodes()) {
         if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
-        if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)) {
-            continue;  // Blocked in an XLink read or write that only the device close ends; wait() joins them
+        if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)
+           || std::dynamic_pointer_cast<node::internal::XLinkIn>(node) || std::dynamic_pointer_cast<node::internal::XLinkOut>(node)) {
+            continue;  // Blocked in an XLink read or write that only the device close ends; wait() joins them. XLinkIn/Out run on host in the RVC4 firmware
         }
+        Logging::getInstance().logger.debug("Pipeline stop: waiting for node {} (id {})", node->getName(), node->id);
         node->wait();
     }
 }
@@ -2365,6 +2367,10 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 
 void PipelineImpl::stop() {
     std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
+    if(MessageQueueAccess::callbackDepth > 0) {  // The caller holds a queue's callback mutex, which another node may wait on while stop() joins it
+        stopAsync();
+        return;
+    }
     if(!lock.try_lock()) {
         if(onHostNodeThread()) {
             stopAsync();
