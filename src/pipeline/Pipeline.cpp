@@ -11,6 +11,8 @@
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "depthai/pipeline/node/AutoCalibration.hpp"
 #endif
+#include <XLink/XLinkPublicDefines.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -88,6 +90,48 @@ std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
         return nullptr;
     }
     return deviceNode->getDevice();
+}
+
+// XLink streams that each device uses for itself: RPC, telemetry, watchdog, time sync, log and asset storage
+constexpr int XLINK_STREAMS_INTERNAL = 6;
+// On RVC2 a node can have at most 32 inputs and outputs: more stops the firmware with an assert
+constexpr std::size_t RVC2_MAX_IOS_PER_NODE = 32;
+
+// Throws before the device start when the pipeline needs more than a device supports; the device itself fails
+// without a clear error (queues without data, or a firmware crash).
+void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
+    std::unordered_map<std::shared_ptr<Device>, int> streams;
+    for(const auto& node : nodes) {
+        auto device = getAssignedDevice(node);
+        if(device == nullptr) continue;
+        if(std::dynamic_pointer_cast<node::internal::XLinkIn>(node) || std::dynamic_pointer_cast<node::internal::XLinkOut>(node)) {
+            streams[device]++;
+        }
+        if(device->getPlatform() != Platform::RVC2) continue;
+        std::size_t ios = node->getInputRefs().size();
+        for(const auto* output : node->getOutputRefs()) {
+            if(output->getName() != "pipelineEventOutput") ios++;  // Does not count on RVC2
+        }
+        if(ios > RVC2_MAX_IOS_PER_NODE) {
+            throw std::runtime_error(
+                fmt::format("Node '{}' (id {}) has {} inputs and outputs, but a node on RVC2 can have at most {}. Split them over more nodes.",
+                            node->getName(),
+                            node->id,
+                            ios,
+                            RVC2_MAX_IOS_PER_NODE));
+        }
+    }
+    constexpr int maxStreams = XLINK_MAX_STREAMS - XLINK_STREAMS_INTERNAL;
+    for(const auto& [device, count] : streams) {
+        if(count > maxStreams) {
+            throw std::runtime_error(
+                fmt::format("The pipeline needs {} XLink streams to device {}, but a device supports at most {}. Each host queue and each link "
+                            "between two devices uses one stream. Use fewer host queues.",
+                            count,
+                            device->getDeviceInfo().getDeviceId(),
+                            maxStreams));
+        }
+    }
 }
 
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
@@ -1597,6 +1641,8 @@ void PipelineImpl::build() {
     }
 
     utility::PipelineImplHelper::setupPipelineDebuggingPost(shared_from_this(), bridgesOut, bridgesIn);
+
+    checkDeviceLimits(getAllNodes());
 
     isBuild = true;
 }
