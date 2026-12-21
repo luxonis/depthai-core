@@ -35,7 +35,6 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
-#include "depthai/xlink/XLinkConstants.hpp"
 #include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
@@ -57,6 +56,7 @@
 #include "utility/Telemetry.hpp"
 #include "utility/Uuid.hpp"
 #include "utility/depthai_nodes_names.hpp"
+#include "xlink/XLinkInternalChannels.hpp"
 
 namespace std {
 template <>
