@@ -350,6 +350,7 @@ TEST_CASE("ToFStereoFusion: FPS configures stereo and ToF subnodes", "[fusion-co
     left->properties.fps = CameraProperties::AUTO;
     right->properties.fps = CameraProperties::AUTO;
     fusion->build(left, right, 15.f);
+    REQUIRE(fusion->tof->tofBaseNode.initialConfig->confidenceThreshold == std::optional<uint8_t>{0});
     auto depthQueue = fusion->depth.createOutputQueue(4, false);
     auto confidenceQueue = fusion->confidence.createOutputQueue(4, false);
     auto rectifiedQueue = fusion->rectification->output1.createOutputQueue(4, false);
