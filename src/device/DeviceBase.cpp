@@ -1294,7 +1294,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
 
         if(!gate->startSession()) {
             std::string reason = gate->getLastError();
-            if(!createError.empty()) reason = createError + "; " + reason;
+            if(!createError.empty() && reason != createError) reason = createError + "; " + reason;
             throw std::runtime_error(
                 fmt::format("Device '{}' is reachable, but its gate could not start the DepthAI firmware session ({}). ", deviceInfo.name, reason));
         }

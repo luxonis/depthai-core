@@ -63,10 +63,15 @@ class GateTransaction {
     XLinkGateTransaction* transaction = nullptr;
     XLinkGateOutcome outcome = XLINK_GATE_ABORTED;
     int timeout;
+    std::string* error;  // receives the first USB failure, if the caller reports one
+
+    void fail(const char* reason) {
+        if(error != nullptr && error->empty()) *error = reason;
+    }
 
    public:
-    GateTransaction(const std::string& name, int timeout) : timeout(timeout) {
-        XLinkGateBegin(name.c_str(), &transaction);
+    GateTransaction(const std::string& name, int timeout, std::string* error = nullptr) : timeout(timeout), error(error) {
+        if(XLinkGateBegin(name.c_str(), &transaction) != X_LINK_SUCCESS) fail("could not claim the gate USB interface");
     }
     GateTransaction(const GateTransaction&) = delete;
     GateTransaction& operator=(const GateTransaction&) = delete;
@@ -80,12 +85,16 @@ class GateTransaction {
 
     XLinkError_t write(const void* data, size_t size) {
         if(size > static_cast<size_t>(std::numeric_limits<int>::max())) return X_LINK_ERROR;
-        return XLinkGateTransactionWrite(transaction, data, static_cast<int>(size), timeout);
+        const auto rc = XLinkGateTransactionWrite(transaction, data, static_cast<int>(size), timeout);
+        if(rc != X_LINK_SUCCESS) fail("gate USB write failed");
+        return rc;
     }
 
     XLinkError_t read(void* data, size_t size) {
         if(size > static_cast<size_t>(std::numeric_limits<int>::max())) return X_LINK_ERROR;
-        return XLinkGateTransactionRead(transaction, data, static_cast<int>(size), timeout);
+        const auto rc = XLinkGateTransactionRead(transaction, data, static_cast<int>(size), timeout);
+        if(rc != X_LINK_SUCCESS) fail("gate USB read failed");
+        return rc;
     }
 
     XLinkError_t readHeader(USBRequest_t& response, bool hasBody, uint32_t maxSize = 1024 * 1024) {
@@ -383,8 +392,8 @@ bool DeviceGate::HTTPImpl::createSession(
 
 bool DeviceGate::USBImpl::createSession(
     std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) {
-    GateTransaction transaction(deviceInfo.name, timeout);
     lastError.clear();
+    GateTransaction transaction(deviceInfo.name, timeout, &lastError);
 
     nlohmann::json createSessionBody = {{"name", "depthai_session"},
                                         // {"fwp_checksum", fwpChecksum},
@@ -473,6 +482,8 @@ bool DeviceGate::USBImpl::createSession(
 }
 
 bool DeviceGate::startSession() {
+    // A refused create (the Gate runs another client's session) leaves no session to start; lastError keeps the reason
+    if(sessionId.empty()) return false;
     return impl->startSession(sessionId);
 }
 
@@ -499,7 +510,8 @@ bool DeviceGate::HTTPImpl::startSession(std::string sessionId) {
 }
 
 bool DeviceGate::USBImpl::startSession(std::string sessionId) {
-    GateTransaction transaction(deviceInfo.name, timeout);
+    lastError.clear();
+    GateTransaction transaction(deviceInfo.name, timeout, &lastError);
     USBRequest_t request;
     request.RequestNum = START_SESSION;
     request.RequestSize = sessionId.size();
