@@ -509,8 +509,8 @@ std::tuple<bool, std::string> DeviceBootloader::flashBootloader(Memory memory, T
     } while(true);
 
     if(result.success) {
-        // A binary from a custom path has an unknown version until the next connection reads it
-        flashedVersion = path.empty() ? std::optional(getEmbeddedBootloaderVersion()) : std::nullopt;
+        flashedVersion =
+            path.empty() ? std::optional(getEmbeddedBootloaderVersion()) : std::nullopt;  // A custom binary's version is read on the next connection
     }
     return {result.success, result.errorMsg};
 }
