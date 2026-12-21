@@ -324,13 +324,17 @@ DeviceGate::VersionInfo DeviceGate::USBImpl::getAllVersion() {
     return info;
 }
 
-bool DeviceGate::createSession(bool exclusive) {
+bool DeviceGate::createSession(bool exclusive, std::optional<std::chrono::milliseconds> watchdogTimeout) {
     FirmwarePackage firmware(platform);
-    return impl->createSession(version, exclusive, firmware, sessionId, sessionCreated);
+    return impl->createSession(version, exclusive, watchdogTimeout, firmware, sessionId, sessionCreated);
 }
 
-bool DeviceGate::HTTPImpl::createSession(
-    std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) {
+bool DeviceGate::HTTPImpl::createSession(std::string version,
+                                         bool exclusive,
+                                         std::optional<std::chrono::milliseconds> watchdogTimeout,
+                                         FirmwarePackage& firmware,
+                                         std::string& sessionId,
+                                         std::atomic_bool& sessionCreated) {
     lastError.clear();
 
     nlohmann::json createSessionBody = {{"name", "depthai_session"},
@@ -339,6 +343,7 @@ bool DeviceGate::HTTPImpl::createSession(
                                         {"library_version", build::VERSION},
                                         {"protected", exclusive},
                                         {"stop_qmmf_server", true}};
+    if(watchdogTimeout) createSessionBody["watchdog_timeout_ms"] = watchdogTimeout->count();
 
     spdlog::debug("DeviceGate createSession: {}", createSessionBody.dump());
 
@@ -390,8 +395,12 @@ bool DeviceGate::HTTPImpl::createSession(
     return false;
 }
 
-bool DeviceGate::USBImpl::createSession(
-    std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) {
+bool DeviceGate::USBImpl::createSession(std::string version,
+                                        bool exclusive,
+                                        std::optional<std::chrono::milliseconds> watchdogTimeout,
+                                        FirmwarePackage& firmware,
+                                        std::string& sessionId,
+                                        std::atomic_bool& sessionCreated) {
     lastError.clear();
     GateTransaction transaction(deviceInfo.name, timeout, &lastError);
 
@@ -400,6 +409,7 @@ bool DeviceGate::USBImpl::createSession(
                                         {"fwp_version", version},
                                         {"library_version", build::VERSION},
                                         {"protected", exclusive}};
+    if(watchdogTimeout) createSessionBody["watchdog_timeout_ms"] = watchdogTimeout->count();
 
     auto createSessionBodyStr = createSessionBody.dump();
     spdlog::debug("DeviceGate createSession: {}", createSessionBodyStr);
@@ -417,7 +427,7 @@ bool DeviceGate::USBImpl::createSession(
         return false;
     }
     if(request.RequestNum == RESPONSE_ERROR) {
-        lastError = "DeviceGate createSession not successful - got no response";
+        lastError = "DeviceGate createSession refused by the gate - another client can be using the device";
         spdlog::warn(lastError);
         return false;
     }

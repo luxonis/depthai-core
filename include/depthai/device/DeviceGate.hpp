@@ -3,6 +3,7 @@
 // std
 #include <XLink/XLinkPublicDefines.h>
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -35,7 +36,12 @@ class DeviceGate {
     DeviceGate(const DeviceInfo& deviceInfo);
     ~DeviceGate();
     bool isOkay();
-    bool createSession(bool exclusive = true);
+    /**
+     * Creates a firmware session and uploads the firmware if the gate does not have it
+     * @param exclusive Whether to protect the session
+     * @param watchdogTimeout Keepalive timeout of this host, if it is not the default. 0: this host sends no keepalives
+     */
+    bool createSession(bool exclusive = true, std::optional<std::chrono::milliseconds> watchdogTimeout = std::nullopt);
     bool startSession();
     bool stopSession();
     bool deleteSession();
@@ -63,8 +69,12 @@ class DeviceGate {
         virtual ~GateImpl();
         std::string lastError;
         virtual bool isOkay() = 0;
-        virtual bool createSession(
-            std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) = 0;
+        virtual bool createSession(std::string version,
+                                   bool exclusive,
+                                   std::optional<std::chrono::milliseconds> watchdogTimeout,
+                                   FirmwarePackage& firmware,
+                                   std::string& sessionId,
+                                   std::atomic_bool& sessionCreated) = 0;
         virtual bool startSession(std::string sessionId) = 0;
         virtual bool stopSession(std::string sessionId) = 0;
         virtual bool deleteSession(std::string sessionId) = 0;
@@ -80,7 +90,12 @@ class DeviceGate {
         USBImpl(const DeviceInfo& deviceInfo, int timeout);
         ~USBImpl() = default;
         bool isOkay() override;
-        bool createSession(std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) override;
+        bool createSession(std::string version,
+                           bool exclusive,
+                           std::optional<std::chrono::milliseconds> watchdogTimeout,
+                           FirmwarePackage& firmware,
+                           std::string& sessionId,
+                           std::atomic_bool& sessionCreated) override;
         bool startSession(std::string sessionId) override;
         bool stopSession(std::string sessionId) override;
         bool deleteSession(std::string sessionId) override;
@@ -100,7 +115,12 @@ class DeviceGate {
         HTTPImpl(DeviceInfo deviceInfo);
         ~HTTPImpl() = default;
         bool isOkay() override;
-        bool createSession(std::string version, bool exclusive, FirmwarePackage& firmware, std::string& sessionId, std::atomic_bool& sessionCreated) override;
+        bool createSession(std::string version,
+                           bool exclusive,
+                           std::optional<std::chrono::milliseconds> watchdogTimeout,
+                           FirmwarePackage& firmware,
+                           std::string& sessionId,
+                           std::atomic_bool& sessionCreated) override;
         bool startSession(std::string sessionId) override;
         bool stopSession(std::string sessionId) override;
         bool deleteSession(std::string sessionId) override;

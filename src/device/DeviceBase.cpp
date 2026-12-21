@@ -1179,6 +1179,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         // keeps the short USB-class timeout (local socket, no network jitter)
         watchdogTimeout = device::XLINK_TCP_WATCHDOG_TIMEOUT;
     }
+    std::optional<std::chrono::milliseconds> customWatchdogTimeout;
     auto watchdogMsStr = utility::getEnvAs<std::string>("DEPTHAI_WATCHDOG", "");
     if(watchdogMsStr.empty() && isDebuggerEnabled()) {
         watchdogMsStr = "0";
@@ -1189,6 +1190,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             std::chrono::milliseconds watchdog{std::stoi(watchdogMsStr)};
             config.board.watchdogTimeoutMs = static_cast<uint32_t>(watchdog.count());
             watchdogTimeout = watchdog;
+            customWatchdogTimeout = watchdog;
             if(watchdogTimeout.count() == 0) {
                 pimpl->logger.warn("Watchdog disabled! In case of unclean exit, the device needs reset or power-cycle for next run", watchdogTimeout);
             } else {
@@ -1287,7 +1289,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         // Create and start session
         // TODO Tie create and start session together. Split for now, since in some cases starting the session works, even if creating failed.
         std::string createError;
-        if(!gate->createSession()) {
+        if(!gate->createSession(true, customWatchdogTimeout)) {
             createError = gate->getLastError();
             spdlog::error("Could not create the session on gate!");
         }
