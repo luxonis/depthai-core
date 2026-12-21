@@ -141,6 +141,16 @@ TEST_CASE("StereoDepth mesh that does not match the input size and step fails th
                         Catch::Matchers::ContainsSubstring("Mesh size 8528 does not match the 640x400 input with mesh step 32x32: expected 2184 bytes."));
 }
 
+TEST_CASE("StereoDepth mesh made for the transposed size fails the build of a horizontal pair") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 16);
+    const std::vector<std::uint8_t> transposed((400 / 32 + 1) * (640 / 16 + 1) * 2 * sizeof(float));
+    stereo->loadMeshData(transposed, transposed);
+    stereo->setMeshStep(32, 16);
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 4264 does not match the 640x400 input with mesh step 32x16: expected 4368 bytes."));
+}
+
 TEST_CASE("StereoDepth mesh that does not match the input runs when the device ignores the mesh") {
     dai::Pipeline p;
     auto stereo = stereoWithMesh(p, 16, 32);

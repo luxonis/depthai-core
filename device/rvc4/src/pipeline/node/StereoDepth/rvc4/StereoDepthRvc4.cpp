@@ -1643,11 +1643,12 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
+            WarpDispatcher::ParseMeshResourceData(
+                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);  // packed rows, as loadMeshData documents
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
 
         } else if(isCalib) {
             if(!leftIn || !rightIn) {  // should never trigger

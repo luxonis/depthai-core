@@ -3,6 +3,7 @@
 #include <fmt/format.h>  // fmt::format
 #include <fmt/std.h>     // std::filesystem::path formatting
 
+#include <cmath>
 #include <fstream>
 #include <limits>
 
@@ -95,32 +96,49 @@ void StereoDepth::setMeshStep(int width, int height) {
 void StereoDepth::buildStage1() {
     const auto device = getDevice();
     if(!properties.mesh.meshSize || properties.width || !device) return;
+    const auto& mesh = properties.mesh;
+    DAI_CHECK_V(
+        mesh.stepWidth > 0 && mesh.stepHeight > 0, "StereoDepth | mesh step must be positive, got width {}, height {}", mesh.stepWidth, mesh.stepHeight);
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
     const bool meshIgnored = isRvc4 ? !properties.enableRectification : properties.useHomographyRectification.value_or(false);
     if(meshIgnored) return;
+
     auto pipeline = getParentPipeline();
-    for(const auto& connection : pipeline.getConnections()) {
-        if(connection.inputId != id || connection.inputName != left.getName() || connection.outputGroup != "dynamicOutputs") continue;
-        auto camera = std::dynamic_pointer_cast<Camera>(pipeline.getNode(connection.outputId));
-        if(!camera) continue;
-        const auto& size = camera->properties.outputRequests.at(std::stoul(connection.outputName)).size.value;
-        const auto* frameSize = size ? std::get_if<std::pair<uint32_t, uint32_t>>(&*size) : nullptr;
-        if(!frameSize) continue;
-        const auto& [width, height] = *frameSize;
-        const auto& mesh = properties.mesh;
-        const auto horizontal = mesh.expectedSize(width, height);
-        const auto vertical = isRvc4 ? mesh.expectedSize(height, width) : horizontal;  // RVC4 rectifies a vertical stereo pair transposed
-        DAI_CHECK_V(*mesh.meshSize == horizontal || *mesh.meshSize == vertical,
-                    "StereoDepth | Mesh size {} does not match the {}x{} input with mesh step {}x{}: expected {} bytes{}. Load a mesh made for this input "
-                    "size, or call setMeshStep with the step the mesh was made for",
-                    *mesh.meshSize,
-                    width,
-                    height,
-                    mesh.stepWidth,
-                    mesh.stepHeight,
-                    horizontal,
-                    vertical == horizontal ? "" : fmt::format(" (or {} for a vertical stereo pair)", vertical));
+    const auto linkedCamera = [&](const Input& input) -> std::pair<std::shared_ptr<Camera>, std::string> {
+        for(const auto& connection : pipeline.getConnections()) {
+            if(connection.inputId == id && connection.inputName == input.getName() && connection.outputGroup == "dynamicOutputs") {
+                return {std::dynamic_pointer_cast<Camera>(pipeline.getNode(connection.outputId)), connection.outputName};
+            }
+        }
+        return {};
+    };
+    const auto [leftCamera, leftOutput] = linkedCamera(left);
+    const auto rightCamera = linkedCamera(right).first;
+    if(!leftCamera || !rightCamera) return;
+    const auto& size = leftCamera->properties.outputRequests.at(std::stoul(leftOutput)).size.value;
+    const auto* frameSize = size ? std::get_if<std::pair<uint32_t, uint32_t>>(&*size) : nullptr;
+    if(!frameSize) return;
+    const auto [width, height] = *frameSize;
+
+    bool isVertical = false;
+    if(isRvc4 && pipeline.isCalibrationDataAvailable(device)) {
+        try {
+            const auto t = pipeline.getCalibrationData(device).getCameraTranslationVector(leftCamera->getBoardSocket(), rightCamera->getBoardSocket(), true);
+            isVertical = std::abs(t[1]) > std::abs(t[0]);  // RVC4 rectifies a vertical pair transposed
+        } catch(const std::exception&) {
+        }
     }
+    const auto expected = isVertical ? mesh.expectedSize(height, width) : mesh.expectedSize(width, height);
+    DAI_CHECK_V(*mesh.meshSize == expected,
+                "StereoDepth | Mesh size {} does not match the {}x{} input with mesh step {}x{}: expected {} bytes{}. Load a mesh made for this input "
+                "size, or call setMeshStep with the step the mesh was made for",
+                *mesh.meshSize,
+                width,
+                height,
+                mesh.stepWidth,
+                mesh.stepHeight,
+                expected,
+                isVertical ? " for a vertical stereo pair" : "");
 }
 
 void StereoDepth::setInputResolution(int width, int height) {

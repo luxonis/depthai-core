@@ -26,7 +26,12 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
             "meshRightUri", &StereoDepthProperties::RectificationMesh::meshRightUri, DOC(dai, StereoDepthProperties, RectificationMesh, meshRightUri))
         .def_readwrite("meshSize", &StereoDepthProperties::RectificationMesh::meshSize, DOC(dai, StereoDepthProperties, RectificationMesh, meshSize))
         .def_readwrite("stepWidth", &StereoDepthProperties::RectificationMesh::stepWidth, DOC(dai, StereoDepthProperties, RectificationMesh, stepWidth))
-        .def_readwrite("stepHeight", &StereoDepthProperties::RectificationMesh::stepHeight, DOC(dai, StereoDepthProperties, RectificationMesh, stepHeight));
+        .def_readwrite("stepHeight", &StereoDepthProperties::RectificationMesh::stepHeight, DOC(dai, StereoDepthProperties, RectificationMesh, stepHeight))
+        .def("expectedSize",
+             &StereoDepthProperties::RectificationMesh::expectedSize,
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, StereoDepthProperties, RectificationMesh, expectedSize));
 
     stereoDepthProperties.def(py::init<>());
 
