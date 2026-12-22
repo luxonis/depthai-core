@@ -18,26 +18,9 @@
 
 #include "depthai/pipeline/DropGroup.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
+#include "pipeline/DropRpc.hpp"
 
 namespace dai {
-
-namespace drop_rpc {
-enum Method : uint16_t {
-    READY = 32,  // a part -> the host's collector: it has the set
-    SKIP = 33,   // a part -> the collector: it lost the set
-    GO = 34,     // the collector -> each part
-    DROP = 35,   // the collector -> each part
-    DOWN = 36,   // across a bridge: the receiving end will not get the slot
-    UP = 37      // across a bridge: nobody at the receiving end wants the slot
-};
-#pragma pack(push, 1)
-struct Call {
-    int64_t id;  // the group, or for DOWN and UP the device node of the bridge
-    int64_t slotNs;
-    int64_t toleranceNs;
-};
-#pragma pack(pop)
-}  // namespace drop_rpc
 
 class DropGroups {  // The drop state of one place (the host or a device): its drop group inputs, and its nodes for the walk that drops frames nobody wants
    public:

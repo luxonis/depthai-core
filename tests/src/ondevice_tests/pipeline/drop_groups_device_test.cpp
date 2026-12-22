@@ -52,7 +52,6 @@ std::vector<int64_t> within(const std::vector<int64_t>& timestamps, int64_t from
 TEST_CASE("A drop group spread over the host and a device drops the same frames in both places") {
     dai::Pipeline pipeline;
     const auto device = pipeline.getDefaultDevice();
-    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Drop groups run on RVC4 devices only");
     if(!dai::TimesyncUdpResponder::withDevice(device.get(), [](dai::TimesyncUdpResponder&) {})) {
         SKIP("A drop group across the host and a device needs the device's UDP timesync link, which this device does not have");
     }

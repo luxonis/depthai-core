@@ -1033,8 +1033,6 @@ DropPlaces placeDropGroups(const DropGroupInputs& groups, bool onHost) {
             const auto group = input->getDropGroup();
             DAI_CHECK_V(
                 group.toleranceNs == first.toleranceNs && group.timeoutNs == first.timeoutNs, "The inputs of drop group {} have different settings", id);
-            DAI_CHECK_V(
-                !device || device->getPlatform() == Platform::RVC4, "Drop group {} has an input on an RVC2 device, which does not support drop groups", id);
             auto place = std::find(placed.places.begin(), placed.places.end(), device);
             if(place == placed.places.end()) place = placed.places.insert(placed.places.end(), device);
             const auto index = static_cast<size_t>(place - placed.places.begin());
