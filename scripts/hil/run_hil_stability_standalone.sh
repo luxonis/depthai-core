@@ -87,7 +87,9 @@ done
 
 # The test passed only if it says so: an app that stopped without an exit code (e.g. the device rebooted) failed
 echo "$STATUS"
-if oak app logs "$APP_ID" --no-follow --tail 5 | grep -q "STABILITY TEST PASSED"; then
+# Read the lines whole: a pipe into grep -q closes early, and oakctl panics on the broken pipe
+LAST_LINES=$(oak app logs "$APP_ID" --no-follow --tail 5)
+if [[ "$LAST_LINES" == *"STABILITY TEST PASSED"* ]]; then
     exit 0
 fi
 REASON=$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("reason") or "")' <<< "$STATUS")
