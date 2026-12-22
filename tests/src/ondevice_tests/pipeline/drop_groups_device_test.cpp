@@ -145,3 +145,54 @@ while True:
     REQUIRE(manipTimestamps.size() <= 4 * 30 * 3 / 4);  // the slow script takes at most every second frame, so the group drops sets
     requireSameFrames(scriptTimestamps, manipTimestamps, tolerance.count());
 }
+
+TEST_CASE("A drop group over the host and both LEONs of an RVC2 device drops the same frames everywhere") {
+    dai::Pipeline pipeline;
+    const auto device = pipeline.getDefaultDevice();
+    if(device->getPlatform() != dai::Platform::RVC2) SKIP("Only RVC2 devices run nodes on two LEONs");
+    if(!dai::TimesyncUdpResponder::withDevice(device.get(), [](dai::TimesyncUdpResponder&) {})) {
+        SKIP("A drop group across the host and a device needs the device's UDP timesync link, which this device does not have");
+    }
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    auto small = camera->requestOutput({320, 240}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30.0f);
+    auto manip = pipeline.create<dai::node::ImageManip>();  // LeonRT
+    manip->initialConfig->setOutputSize(160, 120);
+    small->link(manip->inputImage);
+    auto script = pipeline.create<dai::node::Script>();  // LeonOS
+    script->setScript(R"(
+while True:
+    node.outputs["out"].send(node.inputs["in"].get())
+)");
+    small->link(script->inputs["in"]);
+    auto sink = pipeline.create<SlowSink>();
+    camera->requestOutput({640, 480}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30.0f)->link(sink->in);
+    constexpr auto tolerance = std::chrono::nanoseconds(1ms);
+    const auto group = pipeline.createDropGroup(tolerance);
+    manip->inputImage.setDropGroup(group);
+    script->inputs["in"].setDropGroup(group);
+    sink->in.setDropGroup(group);
+    auto fromManip = manip->out.createOutputQueue(256, false);
+    auto fromScript = script->outputs["out"].createOutputQueue(256, false);
+
+    pipeline.start();
+    std::vector<int64_t> manipTimestamps, scriptTimestamps;
+    const auto end = std::chrono::steady_clock::now() + 4s;
+    while(std::chrono::steady_clock::now() < end) {
+        auto manipFrame = fromManip->tryGet<dai::ImgFrame>();
+        auto scriptFrame = fromScript->tryGet<dai::ImgFrame>();
+        if(manipFrame) manipTimestamps.push_back(timestampNs(*manipFrame));
+        if(scriptFrame) scriptTimestamps.push_back(timestampNs(*scriptFrame));
+        if(!manipFrame && !scriptFrame) std::this_thread::sleep_for(1ms);
+    }
+    pipeline.stop();
+
+    std::vector<int64_t> hostTimestamps;
+    {
+        std::lock_guard<std::mutex> lock(sink->mtx);
+        hostTimestamps = sink->timestamps;
+    }
+    REQUIRE(hostTimestamps.size() >= 20);
+    REQUIRE(manipTimestamps.size() <= 4 * 30 * 3 / 4);  // the slow sink takes at most every second frame, so the group drops sets
+    requireSameFrames(hostTimestamps, manipTimestamps, tolerance.count());
+    requireSameFrames(hostTimestamps, scriptTimestamps, tolerance.count());
+}
