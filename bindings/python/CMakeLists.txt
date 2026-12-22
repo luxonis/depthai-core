@@ -261,6 +261,12 @@ if(DEPTHAI_BASALT_SUPPORT)
     )
 endif()
 
+if(DEPTHAI_OKVIS_SUPPORT)
+    list(APPEND SOURCE_LIST
+        src/pipeline/node/OkvisSLAMBindings.cpp
+    )
+endif()
+
 if(DEPTHAI_RTABMAP_SUPPORT)
     list(APPEND SOURCE_LIST
         src/pipeline/node/RTABMapVIOBindings.cpp

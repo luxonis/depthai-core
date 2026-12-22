@@ -200,6 +200,18 @@
                 }
             ]
         },
+        "okvis": {
+            "description": "Enable OKVIS2 SLAM support",
+            "dependencies": [
+                {
+                    "name": "opencv4",
+                    "default-features": false
+                },
+                "glog",
+                "boost-filesystem",
+                "boost-accumulators"
+            ]
+        },
         "tests": {
             "description": "Enable tests",
             "dependencies": [
