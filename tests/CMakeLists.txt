@@ -652,6 +652,11 @@ dai_set_test_labels(log_callback_test onhost ci)
 dai_add_test(log_callback_exit_test src/onhost_tests/utility/log_callback_exit_test.cpp)
 dai_set_test_labels(log_callback_exit_test onhost ci)
 
+dai_add_test(device_discovery_timeout_test src/onhost_tests/device_discovery_timeout_test.cpp)
+dai_set_test_labels(device_discovery_timeout_test onhost ci)
+set_property(TEST device_discovery_timeout_test APPEND PROPERTY ENVIRONMENT
+    "DEPTHAI_PROTOCOL=tcpip" "DEPTHAI_DEVICE_ID_LIST=discovery-timeout-test-no-matching-device" "DEPTHAI_DEVICE_NAME_LIST=")
+
 # XLINK_LEVEL parsing test: it reads XLink's log level, which a shared libdepthai-core exports only when it keeps
 # the symbols of its static libraries (not on Windows, not with DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
 if(NOT (BUILD_SHARED_LIBS AND (WIN32 OR DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)))

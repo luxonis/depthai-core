@@ -236,6 +236,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     const auto deadline = steady_clock::now() + timeout;
     bool found = false;
     DeviceInfo deviceInfo;
+    std::optional<DeviceInfo> bootedFallback;
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
     do {
@@ -243,21 +244,20 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         const auto searchLimit = milliseconds(first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS);
         first = false;
         auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, static_cast<int>(std::min(searchLimit, remaining).count()));
+        bootedFallback.reset();
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
+                if(device.state != searchState) continue;
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
+                    if(!bootedFallback && device.status == X_LINK_SUCCESS) bootedFallback = device;
                     continue;
                 }
-                if(device.state == searchState) {
-                    if(device.status == X_LINK_SUCCESS) {
-                        found = true;
-                        deviceInfo = device;
-                        break;
-                    } else {
-                        found = false;
-                        invalidDevices[device.name] = device;
-                    }
+                if(device.status == X_LINK_SUCCESS) {
+                    found = true;
+                    deviceInfo = device;
+                    break;
                 }
+                invalidDevices[device.name] = device;
             }
             if(found) break;
         }
@@ -285,7 +285,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         }
     }
 
-    if(!found) std::tie(found, deviceInfo) = XLinkConnection::getFirstDevice(X_LINK_BOOTED);
+    if(!found && bootedFallback) return {true, *bootedFallback};
 
     return {found, deviceInfo};
 }
