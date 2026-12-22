@@ -8,6 +8,9 @@ fi
 
 PAT_TOKEN=$1
 
+# hil_runner uses this token to download the latest testbed configs (hil_config)
+export HIL_PAT_TOKEN="$PAT_TOKEN"
+
 # Set up a Python virtual environment
 python3 -m venv venv
 source venv/bin/activate
