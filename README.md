@@ -173,6 +173,34 @@ cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
 
+### Building with a local Basalt source
+
+To iterate on a local checkout of Basalt instead of letting vcpkg fetch it from GitHub, build and install `luxonis/basalt-headers` and `luxonis/basalt` into a shared install prefix, then point `depthai-core` to that prefix:
+
+1. Build and install `basalt-headers`:
+   ```
+   cmake -S /path/to/basalt-headers -B /path/to/basalt-headers/build \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build /path/to/basalt-headers/build --target install --parallel [num CPU cores]
+   ```
+2. Build and install `basalt` (SDK only, pointing to the `basalt-headers` prefix):
+   ```
+   cmake -S /path/to/basalt -B /path/to/basalt/build \
+       -DBASALT_SDK_ONLY=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build /path/to/basalt/build --target install --parallel [num CPU cores]
+   ```
+3. Configure and build `depthai-core` with `DEPTHAI_BASALT_SUPPORT=ON` and `CMAKE_PREFIX_PATH` set to the install prefix:
+   ```
+   cmake -S . -B build \
+       -DDEPTHAI_BASALT_SUPPORT=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install
+   cmake --build build --parallel [num CPU cores]
+   ```
+
+> ℹ️ By default (`DEPTHAI_VCPKG_INTERNAL_ONLY=ON`), vcpkg does not pull `basalt` and CMake resolves `basalt-headers` and `basalt_sdk` from `CMAKE_PREFIX_PATH`. If you build with `-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, vcpkg enables the `basalt` feature automatically; remove `"basalt"` from `vcpkg.json` (or `cmake/depthaiVcpkgFeatures.cmake`) while iterating locally.
+
 ## Building the FW
 
 The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
