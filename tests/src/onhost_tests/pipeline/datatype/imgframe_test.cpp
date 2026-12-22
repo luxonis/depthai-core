@@ -1022,4 +1022,125 @@ TEST_CASE("Host Align remaps planar views without modifying the input", "[ImgFra
         }
     }
 }
+
+TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolutions", "[ImgFrame][OpenCV][NV12]") {
+    using Type = dai::ImgFrame::Type;
+
+    static constexpr size_t kExtraStep = 64;
+    struct PaddedAllocator : cv::MatAllocator {
+        cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+            if(dims == 2 && data == nullptr && step != nullptr) {
+                const size_t paddedStep = static_cast<size_t>(sizes[1]) * CV_ELEM_SIZE(type) + kExtraStep;
+                const size_t total = paddedStep * static_cast<size_t>(sizes[0]);
+                auto* u = new cv::UMatData(this);
+                u->data = u->origdata = static_cast<uchar*>(cv::fastMalloc(total));
+                u->size = total;
+                step[0] = paddedStep;
+                return u;
+            }
+            return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+        }
+        bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
+            return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
+        }
+        void deallocate(cv::UMatData* u) const override {
+            if(u == nullptr) return;
+            cv::fastFree(u->origdata);
+            delete u;
+        }
+    };
+
+    const int threadsBefore = cv::getNumThreads();
+    const std::vector<std::pair<int, int>> resolutions = {
+        {12, 4},      // < 16px width fallback
+        {16, 2},      // minimum AVX2 size
+        {18, 4},      // AVX2 + 2px tail
+        {300, 300},   // NN preview (non-multiple of 16)
+        {416, 416},   // YOLO preview
+        {640, 400},   // THE_400_P
+        {640, 480},   // THE_480_P
+        {804, 672},   // VD55H1 (non-multiple of 16)
+        {1280, 720},  // THE_720_P
+        {1280, 800},  // THE_800_P
+        {1920, 1080}, // THE_1080_P
+        {1920, 1200}, // THE_1200_P
+        {2592, 1944}, // THE_5_MP
+        {3840, 2160}, // THE_4_K
+        {4000, 3000}, // THE_4000X3000
+        {4056, 3040}, // THE_12_MP (non-multiple of 16)
+        {4208, 3120}, // THE_13_MP
+        {4224, 3136}, // THE_4224X3136
+    };
+
+    cv::RNG rng(12345);
+    for(const auto& [w, h] : resolutions) {
+        const size_t yBytes = static_cast<size_t>(w) * static_cast<size_t>(h);
+        const size_t uvBytes = static_cast<size_t>(w) * static_cast<size_t>(h / 2);
+        std::vector<uint8_t> raw(yBytes + uvBytes);
+        cv::Mat rawView(1, static_cast<int>(raw.size()), CV_8UC1, raw.data());
+        rng.fill(rawView, cv::RNG::UNIFORM, 0, 256);
+
+        cv::Mat frameY(h, w, CV_8UC1, raw.data(), w);
+        cv::Mat frameUV(h / 2, w / 2, CV_8UC2, raw.data() + yBytes, w);
+
+        for(auto type : {Type::NV12, Type::NV21}) {
+            CAPTURE(w, h, type);
+            const int code = type == Type::NV21 ? cv::COLOR_YUV2BGR_NV21 : cv::COLOR_YUV2BGR_NV12;
+            cv::Mat expected;
+            cv::cvtColorTwoPlane(frameY, frameUV, expected, code);
+
+            dai::ImgFrame img;
+            img.setSize(w, h);
+            img.setType(type);
+            img.setData(raw);
+
+            cv::Mat actual = img.getCvFrame();
+            REQUIRE(actual.size() == expected.size());
+            REQUIRE(actual.type() == expected.type());
+            REQUIRE(cv::norm(actual, expected, cv::NORM_INF) == 0);
+        }
+    }
+
+    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i.
+    PaddedAllocator paddedAlloc;
+    {
+        const int w = 302;
+        const int h = 64;
+        const size_t stride = static_cast<size_t>(w) + 66;
+        const size_t yPlane = stride * h;
+        const size_t uvPlane = stride * (h / 2);
+        std::vector<uint8_t> raw(yPlane + uvPlane, 0xCC);
+        cv::Mat yMat(h, w, CV_8UC1, raw.data(), stride);
+        cv::Mat uvMat(h / 2, w / 2, CV_8UC2, raw.data() + yPlane, stride);
+        rng.fill(yMat, cv::RNG::UNIFORM, 0, 256);
+        rng.fill(uvMat, cv::RNG::UNIFORM, 0, 256);
+
+        for(auto type : {Type::NV12, Type::NV21}) {
+            CAPTURE(type);
+            const int code = type == Type::NV21 ? cv::COLOR_YUV2BGR_NV21 : cv::COLOR_YUV2BGR_NV12;
+            cv::Mat expected;
+            cv::cvtColorTwoPlane(yMat, uvMat, expected, code);
+
+            dai::ImgFrame img;
+            img.setSize(w, h);
+            img.setStride(stride);
+            img.setType(type);
+            img.setData(raw);
+
+            cv::Mat actual = img.getCvFrame(&paddedAlloc);
+            REQUIRE(actual.step[0] == static_cast<size_t>(w) * 3 + kExtraStep);
+            REQUIRE(cv::norm(actual, expected, cv::NORM_INF) == 0);
+        }
+
+        cv::Mat bgr(h, w, CV_8UC3);
+        rng.fill(bgr, cv::RNG::UNIFORM, 0, 256);
+        dai::ImgFrame bgrImg;
+        bgrImg.setCvFrame(bgr, Type::BGR888i);
+        cv::Mat bgrOut = bgrImg.getCvFrame(&paddedAlloc);
+        REQUIRE(bgrOut.step[0] == static_cast<size_t>(w) * 3 + kExtraStep);
+        REQUIRE(cv::norm(bgrOut, bgr, cv::NORM_INF) == 0);
+    }
+
+    REQUIRE(cv::getNumThreads() == threadsBefore);
+}
 #endif

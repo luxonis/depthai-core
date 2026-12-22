@@ -9,7 +9,165 @@
 #include <opencv2/imgproc.hpp>
 #include <utility>
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    #include <immintrin.h>
+    #define DEPTHAI_HAVE_NV12_AVX2 1
+#endif
+
 namespace dai {
+namespace {
+#ifdef DEPTHAI_HAVE_NV12_AVX2
+constexpr int kBt601Cy = 1220542;
+constexpr int kBt601Cub = 2116026;
+constexpr int kBt601Cug = -409993;
+constexpr int kBt601Cvg = -852492;
+constexpr int kBt601Cvr = 1673527;
+constexpr int kBt601Shift = 20;
+constexpr int kBt601Round = 1 << (kBt601Shift - 1);
+
+__attribute__((target("avx2"))) inline void convertNv12RowAvx2(const uint8_t* yRow,
+                                                               const __m256i& ruvLo,
+                                                               const __m256i& ruvHi,
+                                                               const __m256i& guvLo,
+                                                               const __m256i& guvHi,
+                                                               const __m256i& buvLo,
+                                                               const __m256i& buvHi,
+                                                               uint8_t* dst) {
+    const __m256i vCy = _mm256_set1_epi32(kBt601Cy);
+    const __m128i ySub = _mm_subs_epu8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(yRow)), _mm_set1_epi8(16));
+
+    const __m256i cyLo = _mm256_mullo_epi32(_mm256_cvtepu8_epi32(ySub), vCy);
+    const __m256i cyHi = _mm256_mullo_epi32(_mm256_cvtepu8_epi32(_mm_srli_si128(ySub, 8)), vCy);
+
+    const __m256i bLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, buvLo), kBt601Shift);
+    const __m256i gLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, guvLo), kBt601Shift);
+    const __m256i rLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, ruvLo), kBt601Shift);
+    const __m256i bHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, buvHi), kBt601Shift);
+    const __m256i gHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, guvHi), kBt601Shift);
+    const __m256i rHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, ruvHi), kBt601Shift);
+
+    const __m256i b16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(bLo, bHi), 0xD8);
+    const __m256i g16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(gLo, gHi), 0xD8);
+    const __m256i r16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(rLo, rHi), 0xD8);
+
+    const __m128i b8 = _mm_packus_epi16(_mm256_castsi256_si128(b16), _mm256_extracti128_si256(b16, 1));
+    const __m128i g8 = _mm_packus_epi16(_mm256_castsi256_si128(g16), _mm256_extracti128_si256(g16, 1));
+    const __m128i r8 = _mm_packus_epi16(_mm256_castsi256_si128(r16), _mm256_extracti128_si256(r16, 1));
+
+    const __m128i out0 = _mm_or_si128(
+        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1, 5)),
+                     _mm_shuffle_epi8(g8, _mm_setr_epi8(-1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1))),
+        _mm_shuffle_epi8(r8, _mm_setr_epi8(-1, -1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1)));
+    const __m128i out1 = _mm_or_si128(
+        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(-1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10, -1)),
+                     _mm_shuffle_epi8(g8, _mm_setr_epi8(5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10))),
+        _mm_shuffle_epi8(r8, _mm_setr_epi8(-1, 5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1)));
+    const __m128i out2 = _mm_or_si128(
+        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(-1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1, -1)),
+                     _mm_shuffle_epi8(g8, _mm_setr_epi8(-1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1))),
+        _mm_shuffle_epi8(r8, _mm_setr_epi8(10, -1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15)));
+
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 0), out0);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 16), out1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 32), out2);
+}
+
+template <bool IsNv21>
+__attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(const uint8_t* yPtr,
+                                                             size_t yStep,
+                                                             const uint8_t* uvPtr,
+                                                             size_t uvStep,
+                                                             uint8_t* dstPtr,
+                                                             size_t dstStep,
+                                                             int width,
+                                                             int height) {
+    const __m256i vCub = _mm256_set1_epi32(kBt601Cub);
+    const __m256i vCug = _mm256_set1_epi32(kBt601Cug);
+    const __m256i vCvg = _mm256_set1_epi32(kBt601Cvg);
+    const __m256i vCvr = _mm256_set1_epi32(kBt601Cvr);
+    const __m256i vRnd = _mm256_set1_epi32(kBt601Round);
+    const __m128i v128 = _mm_set1_epi8(static_cast<char>(128));
+    const __m128i shufU = IsNv21 ? _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15)
+                                 : _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14);
+    const __m128i shufV = IsNv21 ? _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14)
+                                 : _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15);
+
+    for(int r = 0; r < height; r += 2) {
+        const uint8_t* y0 = yPtr + static_cast<size_t>(r) * yStep;
+        const uint8_t* y1 = y0 + yStep;
+        const uint8_t* uv = uvPtr + static_cast<size_t>(r >> 1) * uvStep;
+        uint8_t* d0 = dstPtr + static_cast<size_t>(r) * dstStep;
+        uint8_t* d1 = d0 + dstStep;
+
+        int c = 0;
+        for(; c + 16 <= width; c += 16) {
+            const __m128i uvSigned = _mm_sub_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(uv + c)), v128);
+            const __m128i u8 = _mm_shuffle_epi8(uvSigned, shufU);
+            const __m128i v8 = _mm_shuffle_epi8(uvSigned, shufV);
+
+            const __m256i uLo = _mm256_cvtepi8_epi32(u8);
+            const __m256i vLo = _mm256_cvtepi8_epi32(v8);
+            const __m256i uHi = _mm256_cvtepi8_epi32(_mm_srli_si128(u8, 8));
+            const __m256i vHi = _mm256_cvtepi8_epi32(_mm_srli_si128(v8, 8));
+
+            const __m256i ruvLo = _mm256_add_epi32(_mm256_mullo_epi32(vCvr, vLo), vRnd);
+            const __m256i ruvHi = _mm256_add_epi32(_mm256_mullo_epi32(vCvr, vHi), vRnd);
+            const __m256i guvLo = _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vCug, uLo), _mm256_mullo_epi32(vCvg, vLo)), vRnd);
+            const __m256i guvHi = _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vCug, uHi), _mm256_mullo_epi32(vCvg, vHi)), vRnd);
+            const __m256i buvLo = _mm256_add_epi32(_mm256_mullo_epi32(vCub, uLo), vRnd);
+            const __m256i buvHi = _mm256_add_epi32(_mm256_mullo_epi32(vCub, uHi), vRnd);
+
+            convertNv12RowAvx2(y0 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d0 + static_cast<size_t>(c) * 3);
+            convertNv12RowAvx2(y1 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d1 + static_cast<size_t>(c) * 3);
+        }
+        for(; c < width; c += 2) {
+            const int u = (IsNv21 ? uv[c + 1] : uv[c]) - 128;
+            const int v = (IsNv21 ? uv[c] : uv[c + 1]) - 128;
+            const int ruv = kBt601Cvr * v + kBt601Round;
+            const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
+            const int buv = kBt601Cub * u + kBt601Round;
+            for(int dr = 0; dr < 2; ++dr) {
+                const uint8_t* yr = dr == 0 ? y0 : y1;
+                uint8_t* d = dr == 0 ? d0 : d1;
+                for(int dc = 0; dc < 2; ++dc) {
+                    const int yy = std::max(0, static_cast<int>(yr[c + dc]) - 16) * kBt601Cy;
+                    d[(c + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
+                    d[(c + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
+                    d[(c + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
+                }
+            }
+        }
+    }
+}
+#endif
+
+bool tryConvertTwoPlaneAvx2(
+    const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
+#ifdef DEPTHAI_HAVE_NV12_AVX2
+    static const bool hasAvx2 = __builtin_cpu_supports("avx2");
+    if(!hasAvx2 || width < 16 || height < 2 || (width % 2 != 0) || (height % 2 != 0)) {
+        return false;
+    }
+    output.create(height, width, CV_8UC3);
+    if(isNv21) {
+        convertTwoPlaneAvx2Impl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+    } else {
+        convertTwoPlaneAvx2Impl<false>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+    }
+    return true;
+#else
+    (void)yPtr;
+    (void)yStep;
+    (void)uvPtr;
+    (void)uvStep;
+    (void)width;
+    (void)height;
+    (void)isNv21;
+    (void)output;
+    return false;
+#endif
+}
+}  // namespace
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
 ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
@@ -245,13 +403,16 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 
         case Type::NV12:
         case Type::NV21: {
-            int code = (getType() == Type::NV12) ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV12 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV21;
+            const bool isNv21 = getType() == Type::NV21;
+            int code = isNv21 ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV21 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV12;
             cv::Size s(getWidth(), getHeight());
             int step = getStride();
             requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
             cv::Mat frameY(s, CV_8UC1, getData().data(), step);
             cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
-            cv::cvtColorTwoPlane(frameY, frameUV, output, code);
+            if(!tryConvertTwoPlaneAvx2(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
+                cv::cvtColorTwoPlane(frameY, frameUV, output, code);
+            }
         } break;
 
         case Type::RAW8:
