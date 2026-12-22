@@ -55,6 +55,21 @@ while True:
     if src is None:
         break
 
+    # Spatial detections must supply timestamps that other Script messages accept.
+    cfg = ImageManipConfig()
+    host_ts = src.getTimestamp()
+    if not host_ts:
+        raise RuntimeError("Expected a nonzero host timestamp")
+    cfg.setTimestamp(host_ts)
+    if cfg.getTimestamp() != host_ts:
+        raise RuntimeError("SpatialImgDetections timestamp copy failed")
+    device_ts = src.getTimestampDevice()
+    if not device_ts or device_ts == host_ts:
+        raise RuntimeError("Expected a nonzero device timestamp distinct from the host timestamp")
+    cfg.setTimestampDevice(device_ts)
+    if cfg.getTimestampDevice() != device_ts:
+        raise RuntimeError("SpatialImgDetections device timestamp copy failed")
+
     # Reuse source message to preserve existing payload allocation for segmask data.
     dst = src
 
@@ -347,6 +362,7 @@ void setCommonMessageFields(dai::ImgDetections& msg, int seqNo, int timestampMs)
 void setCommonMessageFields(dai::SpatialImgDetections& msg, int seqNo, int timestampMs) {
     msg.setSequenceNum(seqNo);
     msg.setTimestamp(std::chrono::steady_clock::now() + std::chrono::milliseconds{timestampMs});
+    msg.setTimestampDevice(msg.getTimestamp() + std::chrono::milliseconds{500});
     dai::ImgTransformation transform(640, 400);
     transform.addCrop(10, 8, 300, 180).addScale(0.8F, 0.75F);
     msg.transformation = transform;
