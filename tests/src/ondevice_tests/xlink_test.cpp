@@ -4,6 +4,8 @@
 #include <depthai/depthai.hpp>
 #include <thread>
 
+#include "utility/Environment.hpp"
+
 using namespace std::chrono_literals;
 
 TEST_CASE("XLinkIn lazy allocation test") {
@@ -213,6 +215,22 @@ TEST_CASE("Sync node packet transfer data integrity with more frames in MessageG
 namespace {
 using EchoPair = std::pair<std::shared_ptr<dai::InputQueue>, std::shared_ptr<dai::MessageQueue>>;
 
+constexpr int DEVICE_STREAMS = 58;
+constexpr int PIPELINE_DEBUGGING_STREAMS = 3;
+
+void requireEchoes(const std::vector<EchoPair>& queues) {
+    for(const auto& [input, output] : queues) {
+        if(input) input->send(std::make_shared<dai::Buffer>(std::size_t{64}));
+    }
+    for(size_t i = 0; i < queues.size(); i++) {
+        bool timedOut = false;
+        auto message = queues[i].second->get<dai::Buffer>(10s, timedOut);
+        CAPTURE(i);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(message != nullptr);
+    }
+}
+
 std::vector<EchoPair> addEchoPairs(dai::Pipeline& p, int pairs, int pairsPerNode) {
     std::vector<EchoPair> queues;
     for(int first = 0; first < pairs; first += pairsPerNode) {
@@ -236,17 +254,25 @@ std::vector<EchoPair> addEchoPairs(dai::Pipeline& p, int pairs, int pairsPerNode
 }  // namespace
 
 TEST_CASE("Each host queue gets its messages at the XLink stream limit", "[xlink]") {
+    const bool pipelineDebugging = dai::utility::getEnvAs<bool>("DEPTHAI_PIPELINE_DEBUGGING", false);
+    const int hostQueues = DEVICE_STREAMS - (pipelineDebugging ? PIPELINE_DEBUGGING_STREAMS : 0);
     dai::Pipeline p;
-    auto queues = addEchoPairs(p, 29, 16);
-    p.start();
-    for(auto& [input, output] : queues) input->send(std::make_shared<dai::Buffer>(std::size_t{64}));
-    for(size_t i = 0; i < queues.size(); i++) {
-        bool timedOut = false;
-        auto message = queues[i].second->get<dai::Buffer>(10s, timedOut);
-        CAPTURE(i);
-        REQUIRE_FALSE(timedOut);
-        REQUIRE(message != nullptr);
+    auto queues = addEchoPairs(p, hostQueues / 2, 16);
+    if(hostQueues % 2 != 0) {
+        auto source = p.create<dai::node::Script>();
+        source->setScript("import time\nwhile True:\n    node.outputs['out'].send(Buffer(64))\n    time.sleep(0.1)\n");
+        queues.emplace_back(nullptr, source->outputs["out"].createOutputQueue(4, false));
     }
+    p.start();
+    requireEchoes(queues);
+}
+
+TEST_CASE("Pipeline debugging with more than 32 device nodes runs", "[xlink]") {
+    dai::Pipeline p;
+    p.enablePipelineDebugging();
+    auto queues = addEchoPairs(p, 20, 4);
+    p.start();
+    requireEchoes(queues);
 }
 
 TEST_CASE("More host queues than XLink streams fail before the start", "[xlink]") {
