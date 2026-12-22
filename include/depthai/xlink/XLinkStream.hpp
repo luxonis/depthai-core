@@ -48,8 +48,8 @@ class StreamPacketMemory : public StreamPacketDesc, public Memory {
 };
 
 class XLinkStream {
-    constexpr static int STREAM_OPEN_RETRIES = 5;
-    constexpr static std::chrono::milliseconds WAIT_FOR_STREAM_RETRY{50};
+    constexpr static int STREAM_OPEN_RETRIES = 50;
+    constexpr static std::chrono::milliseconds WAIT_FOR_STREAM_RETRY{5};
 
     std::shared_ptr<XLinkConnection> connection;
     std::string streamName;

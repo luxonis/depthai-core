@@ -156,7 +156,7 @@ bool isLoopbackDeviceName(std::string name) {
 
 std::optional<std::chrono::milliseconds> waitForDestroyedSessionExit(dai::DeviceGate& gate, std::chrono::milliseconds timeout) {
     using namespace std::chrono;
-    constexpr auto pollInterval = milliseconds(20);
+    constexpr auto pollInterval = milliseconds(2);
     const auto start = steady_clock::now();
     while(gate.getState() == dai::DeviceGate::SessionState::DESTROYED) {
         if(steady_clock::now() - start >= timeout) {
@@ -174,7 +174,7 @@ namespace dai {
 const std::string MAGIC_PROTECTED_FLASHING_VALUE = "235539980";
 const std::string MAGIC_FACTORY_FLASHING_VALUE = "413424129";
 const std::string MAGIC_FACTORY_PROTECTED_FLASHING_VALUE = "868632271";
-constexpr int DEVICE_SEARCH_FIRST_TIMEOUT_MS = 30;
+constexpr int DEVICE_SEARCH_FIRST_TIMEOUT_MS = 15;
 
 const unsigned int DEFAULT_CRASHDUMP_TIMEOUT_MS = 9000;
 constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
@@ -231,7 +231,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
 
 std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::milliseconds timeout, const std::function<void()>& cb) {
     using namespace std::chrono;
-    constexpr auto POOL_SLEEP_TIME = milliseconds(100);
+    constexpr auto POOL_SLEEP_TIME = milliseconds(5);
 
     auto searchStartTime = steady_clock::now();
     bool found = false;
@@ -1066,7 +1066,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto timeout = getDefaultSearchTime();
         auto startSearchTime = std::chrono::steady_clock::now();
         auto deadline = startSearchTime + timeout;
-        constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
+        constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(10);
         const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
         const auto bootupTimeout = xlink::getBootupTimeout();
 
