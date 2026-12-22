@@ -24,6 +24,9 @@ struct MessageQueueAccess {
     static void callCallbacks(MessageQueue& queue, const std::shared_ptr<ADatatype>& message) {
         queue.callCallbacks(message);
     }
+    static size_t removeQueued(MessageQueue& queue, const std::function<bool(const std::shared_ptr<ADatatype>&)>& predicate) {
+        return queue.queue.removeIf(predicate);
+    }
 };
 
 }  // namespace dai

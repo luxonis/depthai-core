@@ -142,6 +142,7 @@ bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::mill
     }
     auto ret = queue.tryWaitAndPush(msg, timeout, [&](LockingQueueState state, size_t size) { pingInputEvent(state, size); });
     if(ret) notifyListeners();
+    if(!ret && dropGroups && !queue.isDestroyed()) dropGroups->refused(*this, msg);
     return ret;
 }
 

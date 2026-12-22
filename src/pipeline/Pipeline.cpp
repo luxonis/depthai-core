@@ -80,7 +80,6 @@ namespace dai {
 namespace {
 
 constexpr auto INPUT_QUEUE_FLUSH_TIMEOUT = std::chrono::seconds(1);
-constexpr auto DROP_ANSWER_DEADLINE = std::chrono::seconds(1);  // the host resends a GO or DROP to a device this long
 
 std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     if(node->runOnHost()) {  // A host-run device node has no device presence: its device is not started, monitored or counted for it
@@ -622,6 +621,7 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
 
             io.waitForMessage = input.getWaitForMessage();
             io.dropGroup = input.getDropGroup();
+            schema.globalProperties.dropGroups = schema.globalProperties.dropGroups || io.dropGroup.id >= 0;
             switch(input.getType()) {
                 case Node::Input::Type::MReceiver:
                     io.type = NodeIoInfo::Type::MReceiver;
@@ -1012,96 +1012,186 @@ DropGroup PipelineImpl::createDropGroup(std::chrono::nanoseconds tolerance, std:
     return group;
 }
 
+namespace {
+
+constexpr auto DROP_CALL_DEADLINE = std::chrono::seconds(1);  // the host resends a drop group call to a device this long
+
+using DropGroupInputs = std::map<int32_t, std::vector<std::pair<Node::Input*, std::shared_ptr<Device>>>>;  // the device of each input, nullptr: it runs here
+
+struct DropPlaces {
+    std::vector<std::shared_ptr<Device>> places{nullptr};  // here first, then the devices with group inputs
+    std::vector<DropCollector::Group> spread;              // host: the groups with inputs in more than one place
+    std::vector<DropGroups::Member> local;                 // the group inputs that run here
+};
+
+DropPlaces placeDropGroups(const DropGroupInputs& groups, bool onHost) {
+    DropPlaces placed;
+    for(const auto& [id, members] : groups) {
+        auto first = members.front().first->getDropGroup();
+        std::vector<size_t> where;
+        for(const auto& [input, device] : members) {
+            const auto group = input->getDropGroup();
+            DAI_CHECK_V(
+                group.toleranceNs == first.toleranceNs && group.timeoutNs == first.timeoutNs, "The inputs of drop group {} have different settings", id);
+            DAI_CHECK_V(
+                !device || device->getPlatform() == Platform::RVC4, "Drop group {} has an input on an RVC2 device, which does not support drop groups", id);
+            auto place = std::find(placed.places.begin(), placed.places.end(), device);
+            if(place == placed.places.end()) place = placed.places.insert(placed.places.end(), device);
+            const auto index = static_cast<size_t>(place - placed.places.begin());
+            if(std::find(where.begin(), where.end(), index) == where.end()) where.push_back(index);
+        }
+        for(const auto& [input, device] : members) {
+            auto group = input->getDropGroup();
+            if(onHost) {  // a device has the host's verdict in its schema
+                group.spread = where.size() > 1;
+                input->setDropGroup(group);
+            }
+            if(!device) placed.local.push_back({input, group});
+        }
+        if(!onHost || where.size() < 2) continue;
+        for(const auto place : where) {
+            DAI_CHECK_V(
+                place == 0 || TimesyncUdpResponder::withDevice(static_cast<const DeviceBase*>(placed.places[place].get()), [](TimesyncUdpResponder&) {}),
+                "Drop group {} has inputs in more than one place and needs the UDP timesync link of device {}, which it does not have",
+                id,
+                placed.places[place]->getDeviceId());
+        }
+        first.spread = true;
+        placed.spread.push_back({first, where});
+    }
+    DAI_CHECK_V(placed.places.size() <= 64, "Drop groups support up to 63 devices");
+    return placed;
+}
+
+void callDropDevice(const void* device, uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs) {
+    TimesyncUdpResponder::RpcPayload payload{};
+    const drop_rpc::Call call{id, slotNs, toleranceNs};
+    memcpy(payload.data(), &call, sizeof(call));
+    TimesyncUdpResponder::withDevice(device, [&](TimesyncUdpResponder& responder) { responder.call(method, payload, DROP_CALL_DEADLINE, nullptr); });
+}
+
+std::shared_ptr<DropCollector> makeDropCollector(const DropPlaces& placed, const std::shared_ptr<std::weak_ptr<DropGroups>>& hostGroups) {
+    if(placed.spread.empty()) return nullptr;
+    std::vector<const void*> devices;
+    devices.reserve(placed.places.size());
+    for(const auto& device : placed.places) devices.push_back(static_cast<const DeviceBase*>(device.get()));
+    return std::make_shared<DropCollector>(placed.spread, [hostGroups, devices](size_t place, uint16_t method, int32_t group, int64_t slotNs) {
+        if(place != 0) {
+            callDropDevice(devices[place], method, group, slotNs, 0);
+        } else if(const auto groups = hostGroups->lock()) {
+            groups->receive(method, group, slotNs, 0);
+        }
+    });
+}
+
+DropGroups::Send hostDropPost(const std::weak_ptr<DropCollector>& collector, const std::unordered_map<int64_t, const void*>& bridgeDevices) {
+    return [collector, bridgeDevices](uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs) {
+        const auto c = collector.lock();
+        if(c && method == drop_rpc::READY) c->ready(0, static_cast<int32_t>(id), slotNs);
+        if(c && method == drop_rpc::SKIP) c->skip(static_cast<int32_t>(id), slotNs);
+        const auto device = bridgeDevices.find(id);  // DOWN and UP name the device node of a bridge
+        if((method == drop_rpc::DOWN || method == drop_rpc::UP) && device != bridgeDevices.end())
+            callDropDevice(device->second, method, id, slotNs, toleranceNs);
+    };
+}
+
+void listenToDropCalls(const void* owner,
+                       const std::vector<std::shared_ptr<Device>>& devices,
+                       const DropPlaces& placed,
+                       const std::weak_ptr<DropCollector>& collector,
+                       const std::shared_ptr<std::weak_ptr<DropGroups>>& hostGroups) {
+    for(const auto& device : devices) {
+        const auto place = static_cast<size_t>(std::find(placed.places.begin(), placed.places.end(), device) - placed.places.begin());
+        const bool grouped = place < placed.places.size();  // READY comes only from the places of groups
+        TimesyncUdpResponder::withDevice(static_cast<const DeviceBase*>(device.get()), [&](TimesyncUdpResponder& responder) {
+            responder.setRpcHandler(owner,
+                                    [collector, hostGroups, place, grouped](
+                                        uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload&) -> uint16_t {
+                                        if(method != drop_rpc::READY && method != drop_rpc::SKIP && method != drop_rpc::DOWN && method != drop_rpc::UP) {
+                                            return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
+                                        }
+                                        drop_rpc::Call call{};
+                                        memcpy(&call, in.data(), sizeof(call));
+                                        const auto c = collector.lock();
+                                        if(c && grouped && method == drop_rpc::READY) c->ready(place, static_cast<int32_t>(call.id), call.slotNs);
+                                        if(c && method == drop_rpc::SKIP) c->skip(static_cast<int32_t>(call.id), call.slotNs);
+                                        const auto groups = hostGroups->lock();
+                                        if(groups && (method == drop_rpc::DOWN || method == drop_rpc::UP))
+                                            groups->receive(method, call.id, call.slotNs, call.toleranceNs);
+                                        return 0;
+                                    });
+        });
+    }
+}
+
+struct DropBridges {
+    std::unordered_map<int64_t, int64_t> deviceEnds;   // a bridge node on the host -> the device node at its other end
+    std::unordered_map<int64_t, const void*> devices;  // the device node of a bridge -> its device
+};
+
+DropBridges mapDropBridges(const std::vector<std::pair<int64_t, int64_t>>& xlinkBridges,
+                           const std::unordered_map<Node::Id, std::shared_ptr<Device>>& bridgeHostDevices) {
+    DropBridges bridges;  // empty on a device, which has no bridgeHostDevices
+    for(const auto& [from, to] : xlinkBridges) {
+        if(const auto device = bridgeHostDevices.find(to); device != bridgeHostDevices.end()) {  // device XLinkOut -> host XLinkInHost
+            bridges.deviceEnds[to] = from;
+            bridges.devices[from] = device->second.get();
+        }
+        if(const auto device = bridgeHostDevices.find(from); device != bridgeHostDevices.end()) {  // host XLinkOutHost -> device XLinkIn
+            bridges.deviceEnds[from] = to;
+            bridges.devices[to] = device->second.get();
+        }
+    }
+    return bridges;
+}
+
+}  // namespace
+
 void PipelineImpl::setUpDropGroups() {
     dropCollector.reset();
     dropGroups.reset();
-    std::map<int32_t, std::vector<std::pair<Node::Input*, std::shared_ptr<Device>>>> groups;  // the device of each input, nullptr: it runs here
+    DropGroupInputs groups;
     for(const auto& node : getAllNodes()) {
         for(auto* input : node->getInputRefs()) {
             DropGroups::detach(*input);
             if(input->dropGroup.id >= 0) groups[input->dropGroup.id].emplace_back(input, getAssignedDevice(node));
         }
     }
-    std::vector<std::shared_ptr<Device>> places{nullptr};
-    std::vector<DropCollector::Group> spread;
-    std::vector<DropGroups::Member> local;
-    for(auto& [id, members] : groups) {
-        const DropGroup first = members.front().first->dropGroup;
-        std::vector<size_t> where;
-        for(const auto& [input, device] : members) {
-            DAI_CHECK_V(input->dropGroup.toleranceNs == first.toleranceNs && input->dropGroup.timeoutNs == first.timeoutNs,
-                        "The inputs of drop group {} have different settings",
-                        id);
-            DAI_CHECK_V(
-                !device || device->getPlatform() == Platform::RVC4, "Drop group {} has an input on an RVC2 device, which does not support drop groups", id);
-            auto place = std::find(places.begin(), places.end(), device);
-            if(place == places.end()) place = places.insert(places.end(), device);
-            const auto index = static_cast<size_t>(place - places.begin());
-            if(std::find(where.begin(), where.end(), index) == where.end()) where.push_back(index);
+    if(groups.empty() && !globalProperties.dropGroups) return;  // a device learns from its schema that other places have groups
+    const auto placed = placeDropGroups(groups, buildingOnHost);
+
+    const auto bridges = mapDropBridges(xlinkBridges, bridgeHostDevices);
+    std::vector<DropGroups::Node> walk;  // the nodes that run here
+    for(const auto& node : getAllNodes()) {
+        if(getAssignedDevice(node)) continue;
+        DropGroups::Node entry;
+        for(auto* input : node->getInputRefs()) entry.inputs.push_back(input);
+        for(auto* output : node->getOutputRefs()) entry.consumers.insert(entry.consumers.end(), output->connectedInputs.begin(), output->connectedInputs.end());
+        const auto end = bridges.deviceEnds.find(node->id);
+        if(end != bridges.deviceEnds.end()) {
+            entry.bridge = end->second;
+            entry.sends = dynamic_cast<node::internal::XLinkOutHost*>(node.get()) != nullptr;
+        } else if(!buildingOnHost
+                  && (dynamic_cast<node::internal::XLinkOut*>(node.get()) != nullptr || dynamic_cast<node::internal::XLinkIn*>(node.get()) != nullptr)) {
+            entry.bridge = node->id;
+            entry.sends = dynamic_cast<node::internal::XLinkOut*>(node.get()) != nullptr;
         }
-        if(buildingOnHost) {  // a device has the host's verdict in its schema
-            for(auto& member : members) member.first->dropGroup.spread = where.size() > 1;
-        }
-        if(buildingOnHost && where.size() > 1) {
-            for(const auto place : where) {
-                if(place == 0) continue;
-                DAI_CHECK_V(TimesyncUdpResponder::withDevice(static_cast<const DeviceBase*>(places[place].get()), [](TimesyncUdpResponder&) {}),
-                            "Drop group {} has inputs in more than one place and needs the UDP timesync link of device {}, which it does not have",
-                            id,
-                            places[place]->getDeviceId());
-            }
-            spread.push_back({members.front().first->dropGroup, where});
-        }
-        for(const auto& [input, device] : members) {
-            if(!device) local.push_back({input, input->dropGroup});
-        }
+        walk.push_back(std::move(entry));
     }
-    DAI_CHECK_V(places.size() <= 64, "Drop groups support up to 63 devices");
-    DropGroups::Send toCollector;
-    auto hostGroups = std::make_shared<std::weak_ptr<DropGroups>>();
+
     if(!buildingOnHost) {
-        toCollector = DropGroups::getDeviceCollector();
-    } else if(!spread.empty()) {
-        std::vector<const void*> devices;
-        for(const auto& device : places) devices.push_back(static_cast<const DeviceBase*>(device.get()));
-        dropCollector = std::make_shared<DropCollector>(spread, [hostGroups, devices](size_t place, uint16_t method, int32_t group, int64_t slotNs) {
-            if(place == 0) {
-                if(const auto groups = hostGroups->lock()) groups->answer(group, slotNs, method == drop_rpc::GO);
-                return;
-            }
-            TimesyncUdpResponder::RpcPayload payload{};
-            const drop_rpc::Slot slot{group, slotNs};
-            memcpy(payload.data(), &slot, sizeof(slot));
-            TimesyncUdpResponder::withDevice(devices[place],
-                                             [&](TimesyncUdpResponder& responder) { responder.call(method, payload, DROP_ANSWER_DEADLINE, nullptr); });
-        });
-        const std::weak_ptr<DropCollector> collector = dropCollector;
-        for(size_t place = 1; place < devices.size(); place++) {
-            TimesyncUdpResponder::withDevice(devices[place], [&](TimesyncUdpResponder& responder) {
-                responder.setRpcHandler(
-                    this, [collector, place](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload&) -> uint16_t {
-                        if(method != drop_rpc::READY && method != drop_rpc::SKIP) return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
-                        drop_rpc::Slot slot;
-                        memcpy(&slot, in.data(), sizeof(slot));
-                        const auto c = collector.lock();
-                        if(c && method == drop_rpc::READY) c->ready(place, slot.group, slot.slotNs);
-                        if(c && method == drop_rpc::SKIP) c->skip(slot.group, slot.slotNs);
-                        return 0;
-                    });
-            });
-        }
-        toCollector = [collector](uint16_t method, int32_t group, int64_t slotNs) {
-            const auto c = collector.lock();
-            if(c && method == drop_rpc::READY) c->ready(0, group, slotNs);
-            if(c && method == drop_rpc::SKIP) c->skip(group, slotNs);
-        };
+        const auto post = DropGroups::getDeviceLink();
+        const bool spreadHere = std::any_of(placed.local.begin(), placed.local.end(), [](const DropGroups::Member& m) { return m.group.spread; });
+        DAI_CHECK_V(post || !spreadHere, "A drop group has inputs in more than one place, but nothing here reaches the host's decisions");
+        dropGroups = DropGroups::attach(placed.local, walk, post);
+        DropGroups::setDeviceGroups(dropGroups);
+        return;
     }
-    const bool spreadHere = std::any_of(local.begin(), local.end(), [](const DropGroups::Member& m) { return m.group.spread; });
-    DAI_CHECK_V(toCollector || !spreadHere, "A drop group has inputs in more than one place, but nothing here reaches the host's decisions");
-    if(local.empty()) return;
-    dropGroups = DropGroups::attach(local, toCollector);
+    auto hostGroups = std::make_shared<std::weak_ptr<DropGroups>>();
+    dropCollector = makeDropCollector(placed, hostGroups);
+    dropGroups = DropGroups::attach(placed.local, walk, hostDropPost(dropCollector, bridges.devices));
     *hostGroups = dropGroups;
-    if(!buildingOnHost) DropGroups::setDeviceGroups(dropGroups);
+    listenToDropCalls(this, getAllAssignedDevices(), placed, dropCollector, hostGroups);
 }
 
 bool PipelineImpl::isHostOnly() const {

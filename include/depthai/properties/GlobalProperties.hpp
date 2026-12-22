@@ -23,6 +23,11 @@ struct GlobalProperties : PropertiesSerializable<Properties, GlobalProperties> {
      * build, validate and resolve it.
      */
     std::optional<std::vector<MultiDeviceExtrinsics>> multiDeviceCalibration;
+    /**
+     * Whether the pipeline has drop groups. The pipeline sets it in the schemas that it sends to the devices:
+     * the nodes of a device without inputs in a drop group then also drop the frames that nobody wants
+     */
+    bool dropGroups = false;
     ~GlobalProperties() override;
 };
 
@@ -120,7 +125,7 @@ struct DeviceProperties : PropertiesSerializable<Properties, DeviceProperties> {
 
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 
-DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration);
+DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration, dropGroups);
 
 DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 

@@ -204,7 +204,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
         .def_readwrite("pipelineVersion", &GlobalProperties::pipelineVersion)
-        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration);
+        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration)
+        .def_readwrite("dropGroups", &GlobalProperties::dropGroups);
 
     deviceProperties.def(py::init<>())
         .def_readwrite("calibData", &dai::DeviceProperties::calibData, DOC(dai, DeviceProperties, calibData))

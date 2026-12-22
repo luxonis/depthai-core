@@ -83,18 +83,18 @@ namespace gate {
 namespace {
 
 uint16_t onDropGroupCall(uint16_t method, const Timesync::RpcPayload& in, Timesync::RpcPayload&) {
-    if(method != drop_rpc::GO && method != drop_rpc::DROP) return Timesync::RPC_UNKNOWN_METHOD;
-    drop_rpc::Slot slot;
-    memcpy(&slot, in.data(), sizeof(slot));
-    DropGroups::answerDeviceGroups(slot.group, slot.slotNs, method == drop_rpc::GO);
+    if(method != drop_rpc::GO && method != drop_rpc::DROP && method != drop_rpc::DOWN && method != drop_rpc::UP) return Timesync::RPC_UNKNOWN_METHOD;
+    drop_rpc::Call call{};
+    memcpy(&call, in.data(), sizeof(call));
+    DropGroups::receiveOnDevice(method, call.id, call.slotNs, call.toleranceNs);
     return 0;
 }
-[[maybe_unused]] const bool dropGroupsLinked = [] {  // the parts here of spread drop groups talk to the host's collector over the timesync RPC
+[[maybe_unused]] const bool dropGroupsLinked = [] {  // drop groups talk to the host over the timesync RPC
     Timesync::addRpcHandler(onDropGroupCall);
-    DropGroups::setDeviceCollector([](uint16_t method, int32_t group, int64_t slotNs) {
+    DropGroups::setDeviceLink([](uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs) {
         Timesync::RpcPayload payload{};
-        const drop_rpc::Slot slot{group, slotNs};
-        memcpy(payload.data(), &slot, sizeof(slot));
+        const drop_rpc::Call call{id, slotNs, toleranceNs};
+        memcpy(payload.data(), &call, sizeof(call));
         Timesync::callHost(method, payload);
     });
     return true;

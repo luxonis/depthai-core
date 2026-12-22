@@ -50,17 +50,17 @@ struct TwoPlaces {
         const auto g = group(7, timeout, true);
         collector = std::make_shared<dai::DropCollector>(
             std::vector<dai::DropCollector::Group>{{g, {0, 1}}},
-            [this](size_t place, uint16_t method, int32_t id, int64_t slotNs) { places[place]->answer(id, slotNs, method == dai::drop_rpc::GO); });
+            [this](size_t place, uint16_t method, int32_t id, int64_t slotNs) { places[place]->receive(method, id, slotNs, 0); });
         for(size_t place = 0; place < 2; place++) {
-            auto toCollector = [this, place](uint16_t method, int32_t id, int64_t slotNs) {
+            auto toCollector = [this, place](uint16_t method, int64_t id, int64_t slotNs, int64_t) {
                 if(method == dai::drop_rpc::READY) {
-                    collector->ready(place, id, slotNs);
+                    collector->ready(place, static_cast<int32_t>(id), slotNs);
                 } else {
-                    collector->skip(id, slotNs);
+                    collector->skip(static_cast<int32_t>(id), slotNs);
                 }
             };
             places[place] =
-                place == 0 ? dai::DropGroups::attach({{&a0, g}, {&b0, g}}, toCollector) : dai::DropGroups::attach({{&a1, g}, {&b1, g}}, toCollector);
+                place == 0 ? dai::DropGroups::attach({{&a0, g}, {&b0, g}}, {}, toCollector) : dai::DropGroups::attach({{&a1, g}, {&b1, g}}, {}, toCollector);
         }
     }
     ~TwoPlaces() {
@@ -72,7 +72,7 @@ struct TwoPlaces {
 
 TEST_CASE("A drop group hands out a frame only when every input has one of its instant") {
     dai::MessageQueue a("a", 4, false), b("b", 4, false);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     a.send(frame(0));
     REQUIRE(a.tryGet() == nullptr);
     b.send(frame(0, 500us));
@@ -82,7 +82,7 @@ TEST_CASE("A drop group hands out a frame only when every input has one of its i
 
 TEST_CASE("A frame that one input of a drop group loses is dropped on all of them") {
     dai::MessageQueue a("a", 4, false), b("b", 4, false);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     for(int i = 0; i < 5; i++) {
         a.send(frame(i));
         if(i != 2) b.send(frame(i));
@@ -93,7 +93,7 @@ TEST_CASE("A frame that one input of a drop group loses is dropped on all of the
 
 TEST_CASE("A full non-blocking input drops the new frame on every input of its drop group") {
     dai::MessageQueue a("a", 2, false), b("b", 2, false);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     for(int i = 0; i < 2; i++) {
         a.send(frame(i));
         b.send(frame(i));
@@ -110,7 +110,7 @@ TEST_CASE("A full non-blocking input drops the new frame on every input of its d
 
 TEST_CASE("A non-blocking input of a drop group makes room by dropping its oldest incomplete set") {
     dai::MessageQueue a("a", 2, false), b("b", 2, false);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     for(int i = 0; i < 4; i++) a.send(frame(i));  // b is late: a keeps the newest two
     for(int i = 0; i < 4; i++) b.send(frame(i));
     REQUIRE(drain(a) == std::vector<int>{2, 3});
@@ -119,7 +119,7 @@ TEST_CASE("A non-blocking input of a drop group makes room by dropping its oldes
 
 TEST_CASE("A drop group drops a set that misses a frame longer than the timeout") {
     dai::MessageQueue a("a", 4, false), b("b", 4, false);
-    dai::DropGroups::attach({{&a, group(0, 50ms)}, {&b, group(0, 50ms)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0, 50ms)}, {&b, group(0, 50ms)}}, {}, nullptr);
     a.send(frame(0));
     std::this_thread::sleep_for(80ms);
     a.send(frame(1));
@@ -131,10 +131,9 @@ TEST_CASE("A drop group drops a set that misses a frame longer than the timeout"
 
 TEST_CASE("A blocking input of a drop group waits for room") {
     dai::MessageQueue a("a", 1, true), b("b", 1, true);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     a.send(frame(0));
     b.send(frame(0));
-    REQUIRE_FALSE(a.send(frame(1), 20ms));
     std::atomic<bool> sent{false};
     std::thread producer([&]() {
         a.send(frame(1));
@@ -151,9 +150,24 @@ TEST_CASE("A blocking input of a drop group waits for room") {
     REQUIRE(drain(b) == std::vector<int>{1});
 }
 
+TEST_CASE("A drop group drops the set of a frame that a blocking input did not take in time") {
+    dai::MessageQueue a("a", 1, true), b("b", 1, true);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
+    a.send(frame(0));
+    b.send(frame(0));
+    REQUIRE_FALSE(a.send(frame(1), 20ms));
+    REQUIRE(drain(a) == std::vector<int>{0});
+    REQUIRE(drain(b) == std::vector<int>{0});
+    b.send(frame(1));  // its set was dropped
+    a.send(frame(2));
+    b.send(frame(2));
+    REQUIRE(drain(a) == std::vector<int>{2});
+    REQUIRE(drain(b) == std::vector<int>{2});
+}
+
 TEST_CASE("Closing an input of a drop group wakes a blocked sender") {
     dai::MessageQueue a("a", 1, true), b("b", 1, true);
-    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
     a.send(frame(0));
     b.send(frame(0));
     std::atomic<bool> threw{false};
@@ -205,6 +219,102 @@ TEST_CASE("The collector drops a set that a place does not report in time") {
         p.b1.send(frame(i));
     }
     for(auto* q : {&p.a0, &p.b0, &p.a1, &p.b1}) REQUIRE(drain(*q) == std::vector<int>{1, 2});
+}
+
+namespace {
+
+// Camera A -> qA -> node A -> gA and camera B -> qB -> node B -> gB, where gA and gB are the inputs of one drop group
+struct Branches {
+    dai::MessageQueue qA{"qA", 4, false}, qB{"qB", 1, false}, gA{"gA", 4, false}, gB{"gB", 4, false}, user{"user", 4, false};
+    std::shared_ptr<dai::DropGroups> groups;
+
+    explicit Branches(bool userWantsA) {
+        std::vector<dai::DropGroups::Node> nodes(5);
+        nodes[0].consumers = {&qA};
+        nodes[1].consumers = {&qB};
+        nodes[2].inputs = {&qA};
+        nodes[2].consumers = {&gA};
+        if(userWantsA) nodes[2].consumers.push_back(&user);
+        nodes[3].inputs = {&qB};
+        nodes[3].consumers = {&gB};
+        nodes[4].inputs = {&gA, &gB};
+        groups = dai::DropGroups::attach({{&gA, group(0)}, {&gB, group(0)}}, nodes, nullptr);
+    }
+};
+
+// The same with branch B on a device, where camera B -> dIn -> XLinkOut, and the host's XLinkInHost -> gB
+struct Bridged {
+    dai::MessageQueue dIn{"dIn", 1, false}, qA{"qA", 4, false}, gA{"gA", 4, false}, gB{"gB", 4, false};
+    std::shared_ptr<dai::DropGroups> device, host;
+    std::vector<uint16_t> calls;
+
+    Bridged() {
+        std::vector<dai::DropGroups::Node> onDevice(2);
+        onDevice[0].consumers = {&dIn};
+        onDevice[1].inputs = {&dIn};
+        onDevice[1].bridge = 9;
+        onDevice[1].sends = true;
+        std::vector<dai::DropGroups::Node> onHost(4);
+        onHost[0].consumers = {&gB};
+        onHost[0].bridge = 9;
+        onHost[1].consumers = {&qA};
+        onHost[2].inputs = {&qA};
+        onHost[2].consumers = {&gA};
+        onHost[3].inputs = {&gA, &gB};
+        device = dai::DropGroups::attach({}, onDevice, [this](uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs) {
+            calls.push_back(method);
+            host->receive(method, id, slotNs, toleranceNs);
+        });
+        host = dai::DropGroups::attach({{&gA, group(0)}, {&gB, group(0)}}, onHost, [this](uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs) {
+            calls.push_back(method);
+            device->receive(method, id, slotNs, toleranceNs);
+        });
+    }
+};
+
+}  // namespace
+
+TEST_CASE("A frame that a queue evicts drops its set and the frames that only fed that set") {
+    Branches b(false);
+    b.qA.send(frame(0));
+    b.qB.send(frame(0));
+    b.qB.send(frame(1));  // qB holds one frame: it evicts frame 0, so set 0 is lost
+    REQUIRE(drain(b.qA).empty());
+    REQUIRE(drain(b.qB) == std::vector<int>{1});
+    b.qA.send(frame(0));  // a late copy
+    REQUIRE(drain(b.qA).empty());
+}
+
+TEST_CASE("A frame that someone else still wants is not dropped") {
+    Branches b(true);
+    b.qA.send(frame(0));
+    b.qB.send(frame(0));
+    b.qB.send(frame(1));
+    REQUIRE(drain(b.qA) == std::vector<int>{0});
+}
+
+TEST_CASE("A frame lost on a device drops its set on the host and the frames that only fed it") {
+    Bridged p;
+    p.qA.send(frame(0));
+    p.dIn.send(frame(0));
+    p.dIn.send(frame(1));  // evicts frame 0 on the device
+    REQUIRE(p.calls == std::vector<uint16_t>{dai::drop_rpc::DOWN});
+    REQUIRE(drain(p.qA).empty());
+    p.gA.send(frame(1));
+    p.gB.send(frame(1));
+    REQUIRE(drain(p.gA) == std::vector<int>{1});
+    REQUIRE(drain(p.gB) == std::vector<int>{1});
+}
+
+TEST_CASE("A set dropped on the host drops the frames on a device that only fed it") {
+    Bridged p;
+    p.dIn.send(frame(0));  // waits on the device
+    p.gA.send(frame(0));
+    p.gA.send(frame(1));
+    p.gB.send(frame(1));  // gB never got frame 0: set 0 is lost
+    REQUIRE(p.calls == std::vector<uint16_t>{dai::drop_rpc::UP});
+    REQUIRE(drain(p.dIn).empty());
+    REQUIRE(drain(p.gA) == std::vector<int>{1});
 }
 
 TEST_CASE("An input can be in one drop group only") {

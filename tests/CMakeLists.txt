@@ -1260,6 +1260,11 @@ dai_set_test_labels(sync_test ondevice rvc2_all rvc4 ci)
 # Sync runtime config (SyncConfig on inputConfig): the same source runs the node on the host and on the device
 dai_add_test(sync_config_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
 dai_set_test_labels(sync_config_test onhost ci)
+
+# A drop group spread over the host and an RVC4 device
+dai_add_test(drop_groups_device_test src/ondevice_tests/pipeline/drop_groups_device_test.cpp)
+target_include_directories(drop_groups_device_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+dai_set_test_labels(drop_groups_device_test ondevice rvc4 ci)
 dai_add_test(sync_config_device_test src/ondevice_tests/pipeline/node/sync_config_test.cpp)
 target_compile_definitions(sync_config_device_test PRIVATE SYNC_CONFIG_TEST_DEVICE)
 dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)  # No cameras: synthetic buffers only

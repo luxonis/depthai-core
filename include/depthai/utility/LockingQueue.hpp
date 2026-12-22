@@ -286,6 +286,29 @@ class LockingQueue {
         return true;
     }
 
+    /**
+     * Remove the elements that match a predicate. Unlike the pops, it does not call the onPop callback
+     * @returns How many elements it removed
+     */
+    size_t removeIf(const std::function<bool(const T&)>& predicate) {
+        size_t removed = 0;
+        {
+            std::lock_guard<std::mutex> lock(guard);
+            std::queue<T> kept;
+            while(!queue.empty()) {
+                if(predicate(queue.front())) {
+                    removed++;
+                } else {
+                    kept.push(std::move(queue.front()));
+                }
+                queue.pop();
+            }
+            queue.swap(kept);
+        }
+        if(removed > 0) signalPop.notify_all();
+        return removed;
+    }
+
     bool tryPop(T& value) {
         {
             std::lock_guard<std::mutex> lock(guard);
