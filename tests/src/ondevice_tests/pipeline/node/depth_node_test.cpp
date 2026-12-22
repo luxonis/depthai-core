@@ -827,6 +827,35 @@ TEST_CASE("Depth: fusion validates existing camera FPS before adding a backend",
     REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
+TEST_CASE("Depth: fusion rejects excessive FPS without changing the graph and can retry", "[fusion]") {
+    skipUnlessRvc4Device();
+    Pipeline pipeline;
+    auto device = requireDefaultDevice(pipeline);
+    if(device->getPlatform() != Platform::RVC4 || !deviceReportsTofSensor(device) || device->getStereoPairs().empty()) {
+        SKIP("Requires RVC4 with stereo and ToF.");
+    }
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::TOF_STEREO_FUSION, 30.f);
+    const auto nodeCount = pipeline.getAllNodes().size();
+    REQUIRE_THROWS_WITH(depth->depth(), Catch::Matchers::ContainsSubstring("20"));
+    REQUIRE(depth->getNodeMap().empty());
+    REQUIRE(pipeline.getAllNodes().size() == nodeCount);
+
+    depth->build(node::Depth::Algorithm::TOF_STEREO_FUSION, 20.f);
+    auto queue = depth->depth().createOutputQueue(4, false);
+    requireDepthSingleBackendChild(*depth, "ToFStereoFusion");
+    PipelineStopGuard guard(pipeline);
+    pipeline.start();
+    auto previous = requireStreamFrame(queue, kDepthFrameTimeout);
+    for(int i = 0; i < 20; ++i) {
+        auto frame = requireStreamFrame(queue, kStreamFrameTimeout);
+        REQUIRE(frame->getWidth() == 1280);
+        REQUIRE(frame->getHeight() == 800);
+        REQUIRE_FALSE(frame->getData().empty());
+        REQUIRE(frame->getTimestamp() > previous->getTimestamp());
+        previous = frame;
+    }
+}
+
 TEST_CASE("Depth: fusion streams depth and confidence continuously", "[fusion]") {
     skipUnlessRvc4Device();
     Pipeline pipeline;
