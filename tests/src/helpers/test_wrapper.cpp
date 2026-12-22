@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -13,6 +14,10 @@
 
 #include "depthai/depthai.hpp"
 #include "subprocess.hpp"
+
+#ifdef __linux__
+    #include <sys/prctl.h>
+#endif
 
 #ifndef DEVICE_SEARCH_TIMEOUT_SECONDS
     #define DEVICE_SEARCH_TIMEOUT_SECONDS 30
@@ -86,19 +91,35 @@ class ChildProcess {
 };
 #else
 using ChildProcess = subprocess::Popen;
+
+static std::vector<pid_t> getRunningDescendants(pid_t root) {
+    std::multimap<pid_t, pid_t> children;
+    if(FILE* ps = popen("ps -A -o ppid= -o pid= -o stat=", "r")) {
+        int parent = 0;
+        int pid = 0;
+        char state[16] = {};
+        while(fscanf(ps, "%d %d %15s", &parent, &pid, state) == 3) {
+            if(state[0] != 'Z') children.emplace(parent, pid);
+        }
+        pclose(ps);
+    }
+    std::vector<pid_t> processes{root};
+    for(size_t i = 0; i < processes.size(); ++i) {
+        const auto [first, last] = children.equal_range(processes[i]);
+        for(auto child = first; child != last; ++child) processes.push_back(child->second);
+    }
+    processes.erase(processes.begin());
+    return processes;
+}
 #endif
 
-// Upper bound for the post-failure crash dump sweep. Connecting to a device whose firmware dies at
-// every start can block without a bound (seen on RVC4), which made the whole test hang.
 #ifndef CRASH_DUMP_SWEEP_TIMEOUT_SECONDS
-    #define CRASH_DUMP_SWEEP_TIMEOUT_SECONDS 120
+    #define CRASH_DUMP_SWEEP_TIMEOUT_SECONDS 20
 #endif
 
 // Exit code when the example did not stop after SIGINT and had to be killed (ExecuteTestTimeout.cmake fails on it)
 constexpr int FORCEFULLY_KILLED_RETCODE = 133;
 
-// Post-failure sweep: reconnect to the same device and check if a pending crash dump exists for this failed run.
-// Sets crashDumpFound as soon as it is known, so the result is kept also if closing the device takes too long.
 static void postFailureCrashDumpSweep(const std::string& targetDeviceId, XLinkProtocol_t protocol, std::atomic<bool>& crashDumpFound) {
     try {
         bool found = false;
@@ -207,7 +228,13 @@ int main(int argc, char* argv[]) {
         auto start = std::chrono::steady_clock::now();
         bool timedOut = false;
         bool forcefullyKilled = false;
+#ifndef _WIN32
+        std::vector<pid_t> leftRunning;
+#endif
 
+#ifdef __linux__
+        prctl(PR_SET_CHILD_SUBREAPER, 1);  // Processes that the example leaves running become children of the wrapper
+#endif
         ChildProcess proc(args);
 
         // Wait for the specified timeout
@@ -239,6 +266,9 @@ int main(int argc, char* argv[]) {
             }
 
 #else
+    #ifdef __APPLE__
+            leftRunning = getRunningDescendants(proc.pid());  // macOS has no subreaper, so find them while the example runs
+    #endif
             std::cerr << "Sending SIGINT..." << std::endl;
             const auto sigintTime = std::chrono::steady_clock::now();
             proc.kill(SIGINT);                                     // Try graceful termination first
@@ -269,6 +299,16 @@ int main(int argc, char* argv[]) {
 #endif
             std::cerr << "Process terminated." << std::endl;
         }
+
+#ifndef _WIN32
+    #ifdef __linux__
+        leftRunning = getRunningDescendants(getpid());
+    #endif
+        // They hold the output pipe of the test open, so CTest would wait for them and lose the exit code of the wrapper
+        for(const pid_t pid : leftRunning) {
+            if(kill(pid, SIGKILL) == 0) std::cerr << "Killed process " << pid << " that the example left running" << std::endl;
+        }
+#endif
 
         // Device recovery wait
         std::cout << "Devices before: " << devicesBefore << std::endl;

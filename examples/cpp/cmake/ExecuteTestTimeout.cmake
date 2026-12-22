@@ -21,7 +21,6 @@ endif()
 
 message(STATUS "arguments: ${arguments}")
 
-# Name the executed command in the messages below
 if(NOT PATH_TO_TEST_EXECUTABLE)
     list(GET arguments 0 PATH_TO_TEST_EXECUTABLE)
 endif()
@@ -48,7 +47,6 @@ endif()
 message(STATUS "After process executed, ${PATH_TO_TEST_EXECUTABLE} produced the following exit code: ${error_variable}")
 
 if(error_variable MATCHES "timeout")
-    # The examples run in test_wrapper, which stops them after its own (shorter) timeout.
     # Reaching this timeout means that the command hung, which must not be reported as success.
     message(FATAL_ERROR "${PATH_TO_TEST_EXECUTABLE} did not finish within ${TIMEOUT_SECONDS} seconds (${error_variable})")
 elseif(error_variable EQUAL 128 OR error_variable EQUAL 124 OR error_variable EQUAL 9)
