@@ -57,11 +57,14 @@ while True:
 
     # Spatial detections must supply timestamps that other Script messages accept.
     cfg = ImageManipConfig()
-    cfg.setTimestamp(src.getTimestamp())
-    if cfg.getTimestamp() != src.getTimestamp():
+    host_ts = src.getTimestamp()
+    if not host_ts:
+        raise RuntimeError("Expected a nonzero host timestamp")
+    cfg.setTimestamp(host_ts)
+    if cfg.getTimestamp() != host_ts:
         raise RuntimeError("SpatialImgDetections timestamp copy failed")
     device_ts = src.getTimestampDevice()
-    if not device_ts or device_ts == src.getTimestamp():
+    if not device_ts or device_ts == host_ts:
         raise RuntimeError("Expected a nonzero device timestamp distinct from the host timestamp")
     cfg.setTimestampDevice(device_ts)
     if cfg.getTimestampDevice() != device_ts:
