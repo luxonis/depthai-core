@@ -55,7 +55,9 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     # spdlog for library and device logging
     find_package(spdlog ${_QUIET} CONFIG REQUIRED)
 
-    if(DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
+    # Replay directory hashing uses libcrypto. Curl and remote connection use it too.
+    # The RVC4 firmware compiles the same source and does not link libcrypto.
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
         find_package(OpenSSL REQUIRED)
     endif()
     # Log collection dependencies
@@ -187,12 +189,15 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        08075368b78cca82116a605fdbe253bc1d50ecc0
+        GIT_TAG        82bfdbb60d6e7806493113ecf44a45abcf239ddf
     )
 
     FetchContent_MakeAvailable(
         XLink
     )
+endif()
+if(NOT CONFIG_MODE)
+    target_compile_definitions(XLinkPublic INTERFACE XLINK_MAX_STREAM_RES=64)
 endif()
 set(BUILD_SHARED_LIBS "${_BUILD_SHARED_LIBS_SAVED}")
 unset(_BUILD_SHARED_LIBS_SAVED)
@@ -298,9 +303,11 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
         endif()
     else()
         # On non-Windows platforms, search for the release version of the library
+        # NO_CMAKE_FIND_ROOT_PATH: the extracted package lives in the build tree, not in a cross-compile sysroot
         find_library(DYNAMIC_CALIBRATION_RELEASE dynamic_calibration
             PATHS ${DYNAMIC_CALIBRATION_DIR}/lib
             NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH
         )
         if(NOT DYNAMIC_CALIBRATION_RELEASE)
             message(FATAL_ERROR "Dynamic Calibration library not found, disable support by setting DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT to OFF")

@@ -10,11 +10,11 @@ namespace dai {
  * Free, remaining and total memory stats
  */
 struct MemoryInfo {
-    int64_t remaining;
-    int64_t used;
-    int64_t total;
+    int64_t remaining = 0;
+    int64_t used = 0;
+    int64_t total = 0;
 };
 
-DEPTHAI_SERIALIZE_EXT(MemoryInfo, remaining, used, total);
+DEPTHAI_SERIALIZE_EXT_DECL(MemoryInfo, remaining, used, total);
 
 }  // namespace dai

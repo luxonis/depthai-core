@@ -8,27 +8,26 @@ void bind_detectionparser(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // Node and Properties declare upfront
     py::class_<DetectionParserProperties> detectionParserProperties(m, "DetectionParserProperties", DOC(dai, DetectionParserProperties));
     auto detectionParser = ADD_NODE(DetectionParser);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Properties
-    detectionParserProperties.def_readwrite("parser", &DetectionParserProperties::parser, DOC(dai, DetectionParserProperties, parser));
-    // Node
-    detectionParser.def_readonly("input", &DetectionParser::input, DOC(dai, node, DetectionParser, input))
+    detectionParserProperties.def(py::init<>());
+
+    detectionParserProperties.def_readwrite("networkInputs", &dai::DetectionParserProperties::networkInputs, DOC(dai, DetectionParserProperties, networkInputs))
+        .def_readwrite("numFramesPool", &dai::DetectionParserProperties::numFramesPool, DOC(dai, DetectionParserProperties, numFramesPool))
+        .def_readwrite("parser", &DetectionParserProperties::parser, DOC(dai, DetectionParserProperties, parser));
+    detectionParser.def("getNKeypoints", &dai::node::DetectionParser::getNKeypoints, DOC(dai, node, DetectionParser, getNKeypoints))
+        .def("getNNArchiveVersionedConfig",
+             &dai::node::DetectionParser::getNNArchiveVersionedConfig,
+             py::return_value_policy::reference_internal,
+             DOC(dai, node, DetectionParser, getNNArchiveVersionedConfig))
+        .def("setModelPath", &dai::node::DetectionParser::setModelPath, py::arg("modelPath"), DOC(dai, node, DetectionParser, setModelPath))
+        .def_readonly("input", &DetectionParser::input, DOC(dai, node, DetectionParser, input))
         .def_readonly("inputConfig", &DetectionParser::inputConfig, DOC(dai, node, DetectionParser, inputConfig))
         .def_readonly("initialConfig", &DetectionParser::initialConfig, DOC(dai, node, DetectionParser, initialConfig))
         .def_readonly("out", &DetectionParser::out, DOC(dai, node, DetectionParser, out))

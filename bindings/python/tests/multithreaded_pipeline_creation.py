@@ -8,9 +8,9 @@ class X(dai.node.HostNode):
 
 def createPipeline():
     with dai.Pipeline(createImplicitDevice=False) as pipeline:
-        X()
+        pipeline.create(X)
         time.sleep(1) # Yield to other threads
-        X()
+        pipeline.create(X)
         assert sum(1 for node in pipeline.getAllNodes() if isinstance(node, dai.node.HostNode)) == 2
 
 def test_creation():

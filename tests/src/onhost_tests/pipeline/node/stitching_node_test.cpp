@@ -6,6 +6,7 @@
 #include <cmath>
 #include <depthai/pipeline/Pipeline.hpp>
 #include <depthai/pipeline/datatype/ImgFrame.hpp>
+#include <depthai/pipeline/node/ImgDetectionsFilter.hpp>
 #include <depthai/pipeline/node/Stitching.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -79,7 +80,8 @@ std::shared_ptr<dai::ImgFrame> toCalibratedFrame(const cv::Mat& image, double ya
 std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::Mat>& images,
                                                          const std::vector<double>& yaws,
                                                          const std::vector<double>& pitches,
-                                                         dai::CameraModel cameraModel) {
+                                                         dai::CameraModel cameraModel,
+                                                         dai::node::Stitching::SeamFinder seamFinder = dai::node::Stitching::SeamFinder::NONE) {
     REQUIRE(images.size() == yaws.size());
     REQUIRE(images.size() == pitches.size());
 
@@ -87,7 +89,7 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
     auto stitching = pipeline.create<dai::node::Stitching>()->build(images.size());
     stitching->setUseInputCalibration(true);
     stitching->setCameraModel(cameraModel);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
+    stitching->setSeamFinder(seamFinder);
     stitching->setSyncThreshold(std::chrono::seconds(1));
 
     std::vector<std::shared_ptr<dai::InputQueue>> inputs;
@@ -97,9 +99,15 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
     }
     auto output = stitching->out.createOutputQueue();
 
+    std::vector<std::shared_ptr<dai::ImgFrame>> inputFrames;
+    std::vector<std::vector<uint8_t>> originalPixels;
     pipeline.start();
     for(size_t i = 0; i < images.size(); ++i) {
-        inputs[i]->send(toCalibratedFrame(images[i], yaws[i], 1, pitches[i]));
+        auto frame = toCalibratedFrame(images[i], yaws[i], 1, pitches[i]);
+        const auto pixels = frame->getData();
+        originalPixels.emplace_back(pixels.begin(), pixels.end());
+        inputFrames.push_back(frame);
+        inputs[i]->send(frame);
     }
     bool timedOut = false;
     auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
@@ -107,6 +115,9 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
 
     REQUIRE_FALSE(timedOut);
     REQUIRE(panorama != nullptr);
+    for(size_t i = 0; i < inputFrames.size(); ++i) {
+        REQUIRE(std::equal(originalPixels[i].begin(), originalPixels[i].end(), inputFrames[i]->getData().begin()));
+    }
     return panorama;
 }
 
@@ -347,6 +358,36 @@ TEST_CASE("Calibrated panorama directly copies overlapping inputs", "[Stitching]
     REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == secondColor);
 }
 
+TEST_CASE("Calibrated panorama composes 16-bit inputs", "[Stitching]") {
+    const cv::Mat image(VIEW_HEIGHT, VIEW_WIDTH, CV_16UC3, cv::Scalar::all(100));
+    for(const auto seamFinder : {dai::node::Stitching::SeamFinder::NONE, dai::node::Stitching::SeamFinder::VORONOI}) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setSeamFinder(seamFinder);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+        auto firstInput = stitching->inputs["input0"].createInputQueue();
+        auto secondInput = stitching->inputs["input1"].createInputQueue();
+        auto output = stitching->out.createOutputQueue();
+
+        pipeline.start();
+        for(const auto& [input, yaw] : {std::make_pair(firstInput, -20.0), std::make_pair(secondInput, 20.0)}) {
+            auto frame = toCalibratedFrame(cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3), yaw, 1);
+            frame->setCvFrame(image, dai::ImgFrame::Type::RGB161616);
+            input->send(frame);
+        }
+        bool timedOut = false;
+        auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        pipeline.stop();
+
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(panorama != nullptr);
+        const auto result = panorama->getCvFrame();
+        REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == cv::Vec3b(100, 100, 100));
+    }
+}
+
 TEST_CASE("Calibrated panorama blends overlapping inputs when seam finding is enabled", "[Stitching]") {
     const cv::Vec3b firstColor(20, 40, 60);
     const cv::Vec3b secondColor(180, 200, 220);
@@ -378,6 +419,38 @@ TEST_CASE("Calibrated panorama blends overlapping inputs when seam finding is en
     const auto center = result.at<cv::Vec3b>(result.rows / 2, result.cols / 2);
     REQUIRE(center != firstColor);
     REQUIRE(center != secondColor);
+}
+
+TEST_CASE("Calibrated panorama matches the exposure of overlapping inputs", "[Stitching]") {
+    const cv::Mat scene = cv::imread(KITCHEN_IMAGE_PATH);
+    REQUIRE(!scene.empty());
+    const std::vector<double> yaws = {-10.0, 10.0};
+    const std::vector<double> pitches = {0.0, 0.0};
+    const std::vector<cv::Mat> views = {renderView(scene, yaws[0]), renderView(scene, yaws[1])};
+    cv::Mat darker;
+    cv::multiply(views[1], cv::Scalar(0.6, 0.7, 0.8), darker);
+
+    const auto edgeRatio = [](const cv::Mat& panorama) {
+        const int edge = panorama.cols * 15 / 100;
+        const auto mean = [&](int x) {
+            const cv::Mat part = panorama(cv::Rect(x, 0, edge, panorama.rows));
+            cv::Mat gray;
+            cv::cvtColor(part, gray, cv::COLOR_BGR2GRAY);
+            return cv::mean(part, gray > 0);
+        };
+        const cv::Scalar left = mean(0);
+        const cv::Scalar right = mean(panorama.cols - edge);
+        return cv::Vec3d(right[0] / left[0], right[1] / left[1], right[2] / left[2]);
+    };
+    const auto compose = [&](const std::vector<cv::Mat>& images) {
+        return composeCalibratedPanorama(images, yaws, pitches, dai::CameraModel::Cylindrical, dai::node::Stitching::SeamFinder::GRAPHCUT_COLOR)->getCvFrame();
+    };
+
+    const cv::Vec3d reference = edgeRatio(compose(views));
+    const cv::Vec3d compensated = edgeRatio(compose({views[0], darker}));
+    for(int channel = 0; channel < 3; ++channel) {
+        REQUIRE_THAT(compensated[channel], WithinRel(reference[channel], 0.05));
+    }
 }
 
 TEST_CASE("Calibrated cylindrical panorama masks inputs crossing the wrap boundary", "[Stitching]") {
@@ -861,5 +934,43 @@ TEST_CASE("Stitching freezes the strongest of multiple estimation candidates", "
         } else {
             selectedSize = currentSize;
         }
+    }
+}
+
+TEST_CASE("ImgDetectionsFilter boxes land on their calibrated panorama image content", "[Stitching][ImgDetectionsFilter]") {
+    const std::vector<double> yaws = {-15, 15}, pitches = {0, 0};
+    const std::vector<cv::Vec3b> colors = {{40, 60, 80}, {80, 60, 40}};
+    const std::vector<cv::Mat> views = {cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, colors[0]), cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, colors[1])};
+    for(const auto model : {dai::CameraModel::Perspective, dai::CameraModel::Cylindrical, dai::CameraModel::Equirectangular}) {
+        const auto panorama = composeCalibratedPanorama(views, yaws, pitches, model);
+        dai::Pipeline pipeline(false);
+        auto filter = pipeline.create<dai::node::ImgDetectionsFilter>();
+        filter->initialConfig->reference = panorama->getTransformation();
+        auto left = filter->inputs["left"].createInputQueue(), right = filter->inputs["right"].createInputQueue();
+        auto output = filter->out.createOutputQueue();
+        pipeline.start();
+        for(std::size_t i = 0; i < 2; ++i) {
+            auto detections = std::make_shared<dai::ImgDetections>();
+            detections->setTransformation(calibratedTransformation(yaws[i]));
+            const auto box =
+                dai::RotatedRect(dai::Point2f(i == 0 ? 80.f : 560.f, 240, false), dai::Size2f(40, 60, false), 0).normalize(VIEW_WIDTH, VIEW_HEIGHT);
+            detections->detections.emplace_back(box, .9f, static_cast<std::uint32_t>(i));
+            (i == 0 ? left : right)->send(detections);
+        }
+        bool timeout = false;
+        const auto result = output->get<dai::ImgDetections>(std::chrono::seconds(2), timeout);
+        REQUIRE_FALSE(timeout);
+        REQUIRE(result);
+        REQUIRE(result->detections.size() == 2);
+        const auto image = panorama->getCvFrame();
+        for(std::size_t i = 0; i < 2; ++i) {
+            const auto center = result->detections[i].getBoundingBox().denormalize(image.cols, image.rows).center;
+            REQUIRE(center.x >= 0);
+            REQUIRE(center.y >= 0);
+            REQUIRE(center.x < image.cols);
+            REQUIRE(center.y < image.rows);
+            REQUIRE(image.at<cv::Vec3b>(cvRound(center.y), cvRound(center.x)) == colors[i]);
+        }
+        pipeline.stop();
     }
 }

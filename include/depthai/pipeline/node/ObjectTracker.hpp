@@ -1,14 +1,10 @@
 #pragma once
 
 #include <depthai/pipeline/DeviceNode.hpp>
-
-#include "depthai/pipeline/datatype/Tracklets.hpp"
-
-// standard
+#include <depthai/properties/ObjectTrackerProperties.hpp>
 #include <fstream>
 
-// shared
-#include <depthai/properties/ObjectTrackerProperties.hpp>
+#include "depthai/pipeline/datatype/Tracklets.hpp"
 
 namespace dai {
 namespace node {
@@ -50,6 +46,8 @@ class ObjectTracker : public DeviceNodeCRTP<DeviceNode, ObjectTracker, ObjectTra
 
     /**
      * Outputs Tracklets message that carries object tracking results.
+     * Each tracklet's srcImgDetection preserves the original input detection and its coordinate representation.
+     * The tracked roi is normalized relative to inputTrackerFrame.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::Tracklets, false}}}}};
 

@@ -69,9 +69,6 @@ void ObjectTracker::setRunOnHost(bool runOnHost) {
     runOnHostVar = runOnHost;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool ObjectTracker::runOnHost() const {
     return runOnHostVar;
 }
@@ -83,9 +80,6 @@ cv::Rect toCvRect(const Rect& r) {
 }
 Rect fromCvRect(cv::Rect r) {
     return Rect(r.x, r.y, r.width, r.height);
-}
-Rect detToRect(const ImgDetection& det) {
-    return Rect(Point2f(det.xmin, det.ymin), Point2f(det.xmax, det.ymax));
 }
 #endif
 
@@ -156,16 +150,16 @@ void ObjectTracker::run() {
             tracker.configure(*inputCfg);
         }
 
-        // Either update or track, not both
         if(gotDetections) {
             // TODO: sync messages (currently OK since only imageless tracker is supported)
-            std::vector<ImgDetection> detections;
+            std::vector<impl::TrackerDetection> detections;
             std::vector<Point3f> spatialData;
             detections.reserve(inputImgDetections ? inputImgDetections->detections.size() : inputSpatialImgDetections->detections.size());
             spatialData.reserve(detections.size());
 
-            ImgTransformation detectionsTransformation = (inputImgDetections ? inputImgDetections->transformation : inputSpatialImgDetections->transformation)
-                                                             .value_or(inputDetectionImg->transformation);
+            const auto& detectionsOwnTransformation = inputImgDetections ? inputImgDetections->transformation : inputSpatialImgDetections->transformation;
+            ImgTransformation detectionsTransformation =  // inputDetectionImg is null when the detections have their own transformation
+                detectionsOwnTransformation.has_value() ? *detectionsOwnTransformation : inputDetectionImg->transformation;
 
             if(!detectionsTransformation.isValid()) {
                 throw std::runtime_error("ImgTransformation must be set on either inputDetections or inputDetectionFrame");
@@ -174,25 +168,26 @@ void ObjectTracker::run() {
             for(size_t i = 0; i < (inputImgDetections ? inputImgDetections->detections.size() : inputSpatialImgDetections->detections.size()); ++i) {
                 const auto& detection = inputImgDetections ? inputImgDetections->detections[i] : inputSpatialImgDetections->detections[i].getImgDetection();
                 if(detection.confidence >= trackerThreshold && (detectionLabelsToTrack.empty() || contains(detectionLabelsToTrack, detection.label))) {
-                    // Denormalize and remap to inputTrackerImg
                     uint32_t width = detectionsTransformation.getSize().first;
                     uint32_t height = detectionsTransformation.getSize().second;
 
-                    RotatedRect detRRect(detToRect(detection));
-                    if(detRRect.size.width <= 1.5f && detRRect.size.height <= 1.5f) detRRect = detRRect.denormalize(width, height, true);
+                    const auto outer = detection.getOuterBoundingBox();
+                    const bool normalized = detection.getBoundingBox().isNormalized();
+                    RotatedRect detRRect{Rect{Point2f{outer[0], outer[1], normalized}, Point2f{outer[2], outer[3], normalized}, normalized}};
+                    if(normalized) detRRect = detRRect.denormalize(width, height);
 
                     auto remapped = detectionsTransformation.remapRectTo(inputTrackerImg->transformation, detRRect);
 
                     const auto [minx, miny, maxx, maxy] = remapped.getOuterRect();
 
-                    ImgDetection det(detection);
-                    det.xmin = std::max(0.f, minx);
-                    det.ymin = std::max(0.f, miny);
-                    det.xmax = std::min((float)inputTrackerImg->getWidth(), maxx);
-                    det.ymax = std::min((float)inputTrackerImg->getHeight(), maxy);
+                    Rect roi;
+                    roi.x = std::max(0.f, minx);
+                    roi.y = std::max(0.f, miny);
+                    roi.width = std::min(static_cast<float>(inputTrackerImg->getWidth()), maxx) - roi.x;
+                    roi.height = std::min(static_cast<float>(inputTrackerImg->getHeight()), maxy) - roi.y;
 
-                    if(det.xmin < det.xmax && det.ymin < det.ymax) {
-                        detections.push_back(det);
+                    if(roi.width > 0.f && roi.height > 0.f) {
+                        detections.push_back({detection, roi});
                         if(inputSpatialImgDetections) {
                             spatialData.push_back(inputSpatialImgDetections->detections[i].spatialCoordinates);
                         } else {
@@ -212,7 +207,6 @@ void ObjectTracker::run() {
         auto trackletsMsg = std::make_shared<Tracklets>();
         trackletsMsg->setBufferMetadataFrom(inputTrackerImg);
         trackletsMsg->tracklets = tracker.isInitialized() ? tracker.getTracklets() : std::vector<Tracklet>();
-        // Normalize the tracklets
         for(auto& tracklet : trackletsMsg->tracklets) {
             tracklet.roi = tracklet.roi.normalize(inputTrackerImg->getWidth(), inputTrackerImg->getHeight());
         }

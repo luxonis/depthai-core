@@ -4,11 +4,9 @@
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
+#include "depthai/common/KeypointsListT.hpp"
 #include "depthai/common/Point2f.hpp"
 #include "depthai/common/Point3f.hpp"
-
-// project
-#include "depthai/common/KeypointsListT.hpp"
 #include "depthai/utility/Serialization.hpp"
 
 namespace dai {
@@ -38,7 +36,7 @@ struct Keypoint {
         imageCoordinates.y = remappedPoint.y;
     }
 
-    DEPTHAI_SERIALIZE(dai::Keypoint, imageCoordinates, confidence, label, labelName);
+    DEPTHAI_SERIALIZE_DECL(dai::Keypoint, imageCoordinates, confidence, label, labelName);
 };
 
 struct KeypointsList : KeypointsListT<Keypoint> {
@@ -100,7 +98,7 @@ struct KeypointsList : KeypointsListT<Keypoint> {
         return transformedKeypoints;
     }
 
-    DEPTHAI_SERIALIZE(KeypointsList, keypoints, edges);
+    DEPTHAI_SERIALIZE_DECL(KeypointsList, keypoints, edges);
 };
 
 }  // namespace dai

@@ -1,7 +1,10 @@
 #include "depthai/pipeline/node/GPUStereo.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
+
+#include "depthai/device/Device.hpp"
 
 namespace dai {
 namespace node {
@@ -19,6 +22,9 @@ std::shared_ptr<GPUStereo> GPUStereo::build(Output& leftInput, Output& rightInpu
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftInput.link(left);
     rightInput.link(right);
+#else
+    (void)leftInput;
+    (void)rightInput;
 #endif
     return std::static_pointer_cast<GPUStereo>(shared_from_this());
 }
@@ -37,26 +43,26 @@ void GPUStereo::buildInternal() {
         if(platform != Platform::RVC4) {
             throw std::runtime_error("GPUStereo node is only supported on RVC4 devices.");
         }
+        if(!device->isGpuStereoSupported()) {
+            throw std::runtime_error("GPUStereo node requires an RVC4 device with a GPU.");
+        }
     }
 
-    sync->setRunOnHost(false);
-    messageDemux->setRunOnHost(false);
-
-    sync->out.link(messageDemux->input);
-
-    if(rectificationEnabled) {
-        if(!rectification) rectification = std::make_unique<Subnode<Rectification>>(*this, "rectification");
-        (*rectification)->setRunOnHost(false);
-        (*rectification)->enableRectification(true);
-
-        messageDemux->outputs["left"].link((*rectification)->input1);
-        messageDemux->outputs["right"].link((*rectification)->input2);
-        (*rectification)->output1.link(leftInternal);
-        (*rectification)->output2.link(rightInternal);
-    } else {
-        messageDemux->outputs["left"].link(leftInternal);
-        messageDemux->outputs["right"].link(rightInternal);
+    for(auto* toGray : {&*leftToGray, &*rightToGray}) {
+        toGray->setRunOnHost(false);
+        toGray->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+        toGray->setMaxOutputFrameSize(std::numeric_limits<int>::max());  // The default of 1 MiB drops frames above 1280x800
     }
+
+    if(!rectification) rectification = std::make_unique<Subnode<Rectification>>(*this, "rectification");
+    (*rectification)->setRunOnHost(false);
+    (*rectification)->enableRectification(rectificationEnabled);
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    leftToGray->out.link((*rectification)->input1);
+    rightToGray->out.link((*rectification)->input2);
+#endif
+    (*rectification)->syncedOutput.link(pairInternal);
 }
 
 }  // namespace node

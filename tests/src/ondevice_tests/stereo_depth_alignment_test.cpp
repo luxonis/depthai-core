@@ -13,7 +13,8 @@
  * at decimated/original resolution and a (+32, +16) target-pixel shift.
  * RVC2 uses StereoDepth inputAlignTo; RVC4 uses ImageAlign. A separate case
  * checks native rectified alignment on both platforms. Run with the Catch2
- * filter [stereo-alignment] and a connected RVC2 or RVC4 device.
+ * filter [stereo-alignment] and a connected RVC2 or RVC4 device. Another case
+ * checks that mesh rectification with identity calibration keeps pixel positions.
  */
 #include <array>
 #include <catch2/catch_all.hpp>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <opencv2/imgproc.hpp>
 #include <utility>
 #include <vector>
 
@@ -101,6 +103,19 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
         }
     }
     return images;
+}
+
+/** Packed (y, x) float mesh that maps every pixel to itself. */
+std::vector<std::uint8_t> identityMesh(int step) {
+    std::vector<float> points;
+    for(int y = 0; y <= HEIGHT; y += step) {
+        for(int x = 0; x <= WIDTH; x += step) {
+            points.push_back(static_cast<float>(y));
+            points.push_back(static_cast<float>(x));
+        }
+    }
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(points.data());
+    return {bytes, bytes + points.size() * sizeof(float)};
 }
 
 /** Host input with explicit camera geometry and storage padding required by RVC4 stereo. */
@@ -277,4 +292,45 @@ TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[st
     const auto decimation = GENERATE(1, 2, 4);
     const auto right = GENERATE(false, true);
     runAlignment(decimation, right, true, false, false, true);
+}
+
+TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel positions", "[stereo-alignment]") {
+    const bool customMesh = GENERATE(false, true);
+    CAPTURE(customMesh);
+    dai::Pipeline pipeline;
+    const bool rvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;
+    pipeline.setCalibrationData(calibration());
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    stereo->setInputResolution(WIDTH, HEIGHT);
+    if(customMesh) {
+        const auto mesh = identityMesh(16);  // 81 points per row: packed rows that are not 16-byte aligned
+        stereo->loadMeshData(mesh, mesh);
+    }
+    auto leftQueue = stereo->left.createInputQueue();
+    auto rightQueue = stereo->right.createInputQueue();
+    std::array outputs = {stereo->rectifiedLeft.createOutputQueue(), stereo->rectifiedRight.createOutputQueue()};
+    pipeline.start();
+    auto images = stereoImages();
+    leftQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4));
+    rightQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4));
+    for(size_t side = 0; side < outputs.size(); ++side) {
+        bool timedOut = false;
+        auto rectified = outputs[side]->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(rectified->getWidth() == static_cast<unsigned>(WIDTH));
+        REQUIRE(rectified->getHeight() == static_cast<unsigned>(HEIGHT));
+        const cv::Mat output(HEIGHT, WIDTH, CV_8UC1, rectified->getData().data(), rectified->getStride());
+        const cv::Mat input(HEIGHT, WIDTH, CV_8UC1, images[side].data());
+        // A width/(width-1) mesh stretch moves the bottom-right tile by ~1 px; the top-left tile catches a global offset.
+        constexpr int tile = 64;
+        for(const cv::Point corner : {cv::Point(16, 16), cv::Point(WIDTH - tile - 16, HEIGHT - tile - 16)}) {
+            cv::Mat a, b;
+            output(cv::Rect(corner, cv::Size(tile, tile))).convertTo(a, CV_64F);
+            input(cv::Rect(corner, cv::Size(tile, tile))).convertTo(b, CV_64F);
+            const auto shift = cv::phaseCorrelate(a, b);
+            CAPTURE(side, corner, shift);
+            const double tolerance = customMesh && !rvc4 ? 1.5 : 0.25;  // RVC2 spreads custom mesh points over 0..width-1 (#2431): ~1 px at the bottom-right
+            CHECK(std::hypot(shift.x, shift.y) < tolerance);
+        }
+    }
 }

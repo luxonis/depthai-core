@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
@@ -70,7 +71,7 @@ struct IMUReport {
         return sequence;
     }
 };
-DEPTHAI_SERIALIZE_EXT(IMUReport, sequence, accuracy, timestamp, tsDevice, tsSystem);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUReport, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
 /**
  * @brief Accelerometer
@@ -82,7 +83,7 @@ struct IMUReportAccelerometer : public IMUReport {
     float y = 0;
     float z = 0;
 };
-DEPTHAI_SERIALIZE_EXT(IMUReportAccelerometer, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUReportAccelerometer, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
 /**
  * @brief Gyroscope
@@ -94,7 +95,7 @@ struct IMUReportGyroscope : public IMUReport {
     float y = 0;
     float z = 0;
 };
-DEPTHAI_SERIALIZE_EXT(IMUReportGyroscope, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUReportGyroscope, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
 /**
  * @brief Magnetic field
@@ -106,7 +107,7 @@ struct IMUReportMagneticField : public IMUReport {
     float y = 0;
     float z = 0;
 };
-DEPTHAI_SERIALIZE_EXT(IMUReportMagneticField, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUReportMagneticField, x, y, z, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
 /**
  * @brief Rotation Vector with Accuracy
@@ -120,7 +121,7 @@ struct IMUReportRotationVectorWAcc : public IMUReport {
     float real = 0;                   /**< @brief Quaternion component, real */
     float rotationVectorAccuracy = 0; /**< @brief Accuracy estimate [radians], 0 means no estimate */
 };
-DEPTHAI_SERIALIZE_EXT(IMUReportRotationVectorWAcc, i, j, k, real, rotationVectorAccuracy, sequence, accuracy, timestamp, tsDevice, tsSystem);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUReportRotationVectorWAcc, i, j, k, real, rotationVectorAccuracy, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
 #if 0
 
@@ -130,7 +131,6 @@ DEPTHAI_SERIALIZE_EXT(IMUReportRotationVectorWAcc, i, j, k, real, rotationVector
  * See the SH-2 Reference Manual for more detail.
  */
 struct IMUReportGyroscopeUncalibrated : public IMUReport {
-    /* Units are rad/s */
     float x = 0;     /**< @brief [rad/s] */
     float y = 0;     /**< @brief [rad/s] */
     float z = 0;     /**< @brief [rad/s] */
@@ -148,7 +148,6 @@ DEPTHAI_SERIALIZE_EXT(IMUReportGyroscopeUncalibrated, x, y, z, biasX, biasY, bia
  * See the SH-2 Reference Manual for more detail.
  */
 struct IMUReportMagneticFieldUncalibrated : public IMUReport {
-    /* Units are uTesla */
     float x = 0;     /**< @brief [uTesla] */
     float y = 0;     /**< @brief [uTesla] */
     float z = 0;     /**< @brief [uTesla] */
@@ -224,14 +223,13 @@ struct IMUPacket {
 #endif
 };
 
-DEPTHAI_SERIALIZE_EXT(IMUPacket, acceleroMeter, gyroscope, magneticField, rotationVector);
+DEPTHAI_SERIALIZE_EXT_DECL(IMUPacket, acceleroMeter, gyroscope, magneticField, rotationVector);
 
 /**
  * IMUData message. Carries normalized detection results
  */
 class IMUData : public Buffer, public ProtoSerializable {
    public:
-    // Construct IMUData message
     IMUData() = default;
     virtual ~IMUData();
 
@@ -264,7 +262,7 @@ class IMUData : public Buffer, public ProtoSerializable {
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    DEPTHAI_SERIALIZE(IMUData, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, packets);
+    DEPTHAI_SERIALIZE_DECL(IMUData, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, packets);
 };
 
 }  // namespace dai
