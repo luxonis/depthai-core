@@ -915,10 +915,10 @@ void StereoDepth::_ThreadStereo() {
             if(desiredDsDir != appliedSearchDirDs) {
                 stereoConfigDs.eSearchDir = desiredDsDir;
                 err = stereoDepthDs.Config(stereoConfigDs);
+                appliedSearchDirDs = err ? std::nullopt : std::optional<StereoSearchDir>(desiredDsDir);
                 if(err) {
                     logger->error("StereoDepth config failed with error: {}, {}", err, __LINE__);
                 }
-                appliedSearchDirDs = desiredDsDir;
             }
             stereoDepthDs.Run(primarySearchR2L ? rectifiedRightFrameDs : rectifiedLeftFrameDs,
                               primarySearchR2L ? rectifiedLeftFrameDs : rectifiedRightFrameDs,
@@ -981,6 +981,7 @@ void StereoDepth::_ThreadStereo() {
             if(latestConfig->algorithmControl.enableSwLeftRightCheck) {
                 stereoConfigDs.eSearchDir = primarySearchR2L ? StereoSearchDir::L2R : StereoSearchDir::R2L;
                 err = stereoDepthDs.Config(stereoConfigDs);
+                appliedSearchDirDs = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfigDs.eSearchDir);
                 if(err) {
                     logger->error("StereoDepth config failed with error: {}, {}", err, __LINE__);
                 }
