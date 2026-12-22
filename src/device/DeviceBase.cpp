@@ -240,10 +240,9 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
     do {
-        const auto remaining = std::max(milliseconds::zero(), duration_cast<milliseconds>(deadline - steady_clock::now()));
-        const auto searchLimit = milliseconds(first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS);
+        const auto searchLimit = first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
         first = false;
-        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, static_cast<int>(std::min(searchLimit, remaining).count()));
+        auto devices = XLinkConnection::getAllConnectedDevicesUntil(X_LINK_ANY_STATE, false, searchLimit, deadline);
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
                 if(device.state != searchState) continue;

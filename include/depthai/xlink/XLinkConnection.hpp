@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -155,8 +156,13 @@ class XLinkConnection {
     ProfilingData getProfilingData();
 
    private:
+    friend class DeviceBase;
     friend struct XLinkReadError;
     friend struct XLinkWriteError;
+    static std::vector<DeviceInfo> getAllConnectedDevicesUntil(XLinkDeviceState_t state,
+                                                               bool skipInvalidDevices,
+                                                               int timeoutMs,
+                                                               std::optional<std::chrono::steady_clock::time_point> deadline);
     static bool bootAvailableDevice(const deviceDesc_t& deviceToBoot, const std::filesystem::path& pathToMvcmd);
     static bool bootAvailableDevice(const deviceDesc_t& deviceToBoot, std::vector<std::uint8_t>& mvcmd);
     static std::string convertErrorCodeToString(XLinkError_t errorCode);

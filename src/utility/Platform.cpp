@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -337,6 +338,14 @@ std::filesystem::path getTempPath() {
 
 std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path, std::optional<std::size_t> expectedSize) {
     const auto fail = [&path](const std::string& reason) { return std::ios_base::failure(pathToUtf8String(path) + ": " + reason); };
+    if(!expectedSize) {
+        std::error_code ec;
+        if(std::filesystem::file_size(path, ec) == 0 || ec) {
+            std::ifstream input(path, std::ios::binary);
+            if(!input) throw fail("could not open binary stream");
+            return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        }
+    }
     const auto closeFile = [](std::FILE* file) { std::fclose(file); };
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     const auto handle = CreateFileW(path.c_str(),
