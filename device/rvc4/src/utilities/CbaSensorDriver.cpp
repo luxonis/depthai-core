@@ -9,7 +9,9 @@ namespace gate {
 
 namespace {
 
-constexpr std::array<std::pair<std::string_view, std::string_view>, 8> CBA_SENSOR_DRIVERS{{
+constexpr std::array<std::pair<std::string_view, std::string_view>, 10> CBA_SENSOR_DRIVERS{{
+    {"C72", "og01a10"},  // OG01A10 colour, OAK-FFC-V2-OG01-C*
+    {"C73", "og01a1b"},  // OG01A1B mono, OAK-FFC-V2-OG01-M*
     {"C53", "og05b10"},  // OG05B20 colour, OAK-FFC-V2-OG05-C*
     {"C54", "og05b1b"},  // OG05B2B mono, OAK-FFC-V2-OG05-M*
     {"C57", "og05b10"},  // OG05B10
