@@ -1,6 +1,7 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstring>
 #include <depthai/depthai.hpp>
 
@@ -67,8 +68,9 @@ TEST_CASE("sparse pointcloud") {
 }
 
 TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+    const bool useDevice = GENERATE(false, true);
+    dai::Pipeline pipeline(useDevice);
+    if(useDevice && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
         WARN("Skipping distorted pointcloud test: PointCloud node is not supported on RVC2.");
         return;
     }
@@ -104,7 +106,9 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     pipeline.start();
     depthInQ->send(depthFrame);
 
-    auto pointCloudData = outQ->get<dai::PointCloudData>();
+    bool timedOut = false;
+    auto pointCloudData = outQ->get<dai::PointCloudData>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
     REQUIRE(pointCloudData != nullptr);
     REQUIRE(pointCloudData->isOrganized());
 
