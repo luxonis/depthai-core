@@ -1,6 +1,10 @@
 #!/bin/bash
 # Runs the stability test on the testbed's device.
-# Usage: run_hil_stability.sh <depthai version or "latest"> <protocol: tcpip|usb> <timeout in hours or "unlimited"> <wheel dir> [platform: rvc4|rvc2]
+# Usage: run_hil_stability.sh <depthai version or "latest"> <protocol: tcpip|usb> <timeout in hours or "unlimited"> <wheel dir> [platform: rvc4|rvc2] [mode: peripheral|standalone]
+
+if [[ "$6" == standalone ]]; then
+    exec scripts/hil/run_hil_stability_standalone.sh "$@"
+fi
 
 # Get depthai version from input argument or print message
 DEPTHAI_VERSION="$1"

@@ -39,6 +39,14 @@ on:
           - tcpip
           - usb
         description: "Connect to the device over PoE (tcpip) or USB"
+      mode:
+        required: false
+        type: choice
+        default: "peripheral"
+        options:
+          - peripheral
+          - standalone
+        description: "peripheral: the test runs on the testbed host. standalone: the test runs on the device as an OAK app (RVC4, tcpip, OS 1.51.1 or newer)"
       timeout:
         required: false
         type: string
@@ -76,7 +84,7 @@ jobs:
       if: github.event.inputs.wheel_run_id != ''
       uses: actions/download-artifact@v8
       with:
-        name: audited-wheels-combined-linux-x86_64
+        name: audited-wheels-combined-linux-${{ github.event.inputs.mode == 'standalone' && 'arm64' || 'x86_64' }}
         path: stability-wheels
         github-token: ${{ github.token }}
         run-id: ${{ github.event.inputs.wheel_run_id }}
@@ -86,6 +94,7 @@ jobs:
         INPUT_DEPTHAI_VERSION: ${{ github.event.inputs.depthai }}
         INPUT_PLATFORM: ${{ github.event.inputs.platform || 'rvc4' }}
         INPUT_PROTOCOL: ${{ github.event.inputs.protocol }}
+        INPUT_MODE: ${{ github.event.inputs.mode || 'peripheral' }}
         INPUT_TIMEOUT: ${{ github.event.inputs.timeout }}
         INPUT_NAME_SUFFIX: ${{ github.event.inputs.name_suffix }}
       run: |
@@ -126,6 +135,21 @@ jobs:
             fi
           fi
 
+          # A standalone run needs agent 0.30.0 (OS 1.51.1), the first that reports the exit code of an app
+          if [[ "$INPUT_MODE" == standalone ]]; then
+            if [[ "$INPUT_PLATFORM/$INPUT_PROTOCOL" != rvc4/tcpip ]]; then
+              echo "::error::standalone mode needs platform rvc4 and protocol tcpip"
+              exit 1
+            fi
+            LUXONIS_OS="${{ github.event.inputs.luxonis_os }}"
+            if [[ $(printf '%s\n' 1.51.1 "${LUXONIS_OS:-1.51.1}" | sort -V | head -n1) != 1.51.1 ]]; then
+              echo "::error::standalone mode needs luxonis_os 1.51.1 or newer"
+              exit 1
+            fi
+            UPDATE_LUXONIS_OS="--rvc4-os-version ${LUXONIS_OS:-1.51.1}"
+            STABILITY_NAME="depthai-stability-standalone$SUFFIX"
+          fi
+
           # HIL escapes quotes, so use a nonempty value for an unlimited timeout.
-          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels "$INPUT_PLATFORM"
+          printf -v STABILITY_COMMAND 'scripts/hil/run_hil_stability.sh %q %q %q %q %q %q' "$INPUT_DEPTHAI_VERSION" "$INPUT_PROTOCOL" "${INPUT_TIMEOUT:-unlimited}" stability-wheels "$INPUT_PLATFORM" "$INPUT_MODE"
           exec hil $HOLD_RESERVATION --models "$MODELS" $TESTBED_OPTION $RESERVATION_OPTION $UPDATE_LUXONIS_OS $SANITY_OPTION --wait --sync-workspace --stability-test --stability-name "$STABILITY_NAME" --commands 'cd /tmp/depthai-core || exit' "$STABILITY_COMMAND"
