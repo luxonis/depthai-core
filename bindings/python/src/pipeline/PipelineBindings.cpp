@@ -1,6 +1,7 @@
 #include "PipelineBindings.hpp"
 
 #include <pybind11/attr.h>
+#include <pybind11/chrono.h>
 #include <pybind11/gil.h>
 #ifdef __GLIBCXX__
     #include <cxxabi.h>
@@ -164,6 +165,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<GlobalProperties> globalProperties(m, "GlobalProperties", DOC(dai, GlobalProperties));
+    py::class_<DropGroup> dropGroup(m, "DropGroup", DOC(dai, DropGroup));
     py::class_<DeviceProperties> deviceProperties(m, "DeviceProperties", DOC(dai, DeviceProperties));
     py::class_<RecordConfig> recordConfig(m, "RecordConfig", DOC(dai, RecordConfig));
     py::enum_<RecordFormat> recordFormat(m, "RecordFormat", DOC(dai, RecordFormat));
@@ -192,6 +194,12 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     pipelineAutoCalibrationMode.value("OFF", Pipeline::AutoCalibrationMode::OFF)
         .value("ON_START", Pipeline::AutoCalibrationMode::ON_START)
         .value("CONTINUOUS", Pipeline::AutoCalibrationMode::CONTINUOUS);
+
+    dropGroup.def(py::init<>())
+        .def_readwrite("id", &DropGroup::id, DOC(dai, DropGroup, id))
+        .def_readwrite("toleranceNs", &DropGroup::toleranceNs, DOC(dai, DropGroup, toleranceNs))
+        .def_readwrite("timeoutNs", &DropGroup::timeoutNs, DOC(dai, DropGroup, timeoutNs))
+        .def_readwrite("spread", &DropGroup::spread, DOC(dai, DropGroup, spread));
 
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
@@ -334,6 +342,14 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def(py::init<std::shared_ptr<Device>>(), py::arg("defaultDevice"), DOC(dai, Pipeline, Pipeline))
         .def("getSourceNodes", &dai::Pipeline::getSourceNodes, DOC(dai, Pipeline, getSourceNodes))
         .def("getConnections", &dai::Pipeline::getConnections, DOC(dai, Pipeline, getConnections))
+        .def(
+            "createDropGroup",
+            [](Pipeline& p, std::chrono::nanoseconds tolerance, std::optional<std::chrono::nanoseconds> timeout) {
+                return p.createDropGroup(tolerance, timeout.value_or(std::chrono::nanoseconds::max()));  // None waits forever
+            },
+            py::arg("tolerance"),
+            py::arg("timeout") = std::optional<std::chrono::nanoseconds>(std::chrono::seconds(1)),
+            DOC(dai, Pipeline, createDropGroup))
         .def("setGlobalProperties", &dai::Pipeline::setGlobalProperties, py::arg("globalProperties"), DOC(dai, Pipeline, setGlobalProperties))
         .def("setOpenVINOVersion", &dai::Pipeline::setOpenVINOVersion, py::arg("version"), DOC(dai, Pipeline, setOpenVINOVersion))
         .def("isHolisticRecordEnabled", &dai::Pipeline::isHolisticRecordEnabled, DOC(dai, Pipeline, isHolisticRecordEnabled))

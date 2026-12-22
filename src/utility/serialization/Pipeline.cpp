@@ -1,4 +1,5 @@
 #include "depthai/pipeline/Assets.hpp"
+#include "depthai/pipeline/DropGroup.hpp"
 #include "depthai/pipeline/FilterParams.hpp"
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/NodeIoInfo.hpp"
@@ -9,6 +10,7 @@
 namespace dai {
 
 DEPTHAI_SERIALIZE_DEFINE(Assets)
+DEPTHAI_SERIALIZE_EXT_DEFINE(DropGroup)
 DEPTHAI_SERIALIZE_EXT_DEFINE(NodeConnectionSchema)
 DEPTHAI_SERIALIZE_EXT_DEFINE(NodeIoInfo)
 DEPTHAI_SERIALIZE_EXT_DEFINE(NodeObjInfo)

@@ -453,6 +453,8 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             py::arg("types"),
             DOC(dai, Node, Input, setPossibleDatatypes))
+        .def("setDropGroup", &Node::Input::setDropGroup, py::arg("group"), DOC(dai, Node, Input, setDropGroup))
+        .def("getDropGroup", &Node::Input::getDropGroup, DOC(dai, Node, Input, getDropGroup))
         .def("setWaitForMessage", &Node::Input::setWaitForMessage, py::arg("waitForMessage"), DOC(dai, Node, Input, setWaitForMessage))
         .def("getWaitForMessage", &Node::Input::getWaitForMessage, DOC(dai, Node, Input, getWaitForMessage))
         .def("setReusePreviousMessage", &Node::Input::setReusePreviousMessage, py::arg("reusePreviousMessage"), DOC(dai, Node, Input, setReusePreviousMessage))

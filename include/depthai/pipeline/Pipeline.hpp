@@ -23,6 +23,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/device/Device.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
+#include "depthai/pipeline/DropGroup.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/PipelineSchema.hpp"
 #include "depthai/pipeline/datatype/PipelineEventAggregationConfig.hpp"
@@ -33,6 +34,9 @@
 #include "depthai/utility/RecordReplay.hpp"
 
 namespace dai {
+
+class DropGroups;
+class DropCollector;
 
 namespace fs = std::filesystem;
 
@@ -199,6 +203,12 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     GlobalProperties globalProperties;
     std::vector<std::shared_ptr<Node>> nodes;
     std::vector<std::pair<int64_t, int64_t>> xlinkBridges;
+
+    int32_t nextDropGroupId = 0;
+    std::shared_ptr<DropGroups> dropGroups;        // the drop group inputs that run in this process
+    std::shared_ptr<DropCollector> dropCollector;  // host: the decisions of the groups with inputs in more than one place
+    DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout);
+    void setUpDropGroups();
 
     // TODO(themarpe) - refactor, connections are now carried by nodes instead
     using NodeConnectionMap = std::unordered_map<Node::Id, std::unordered_set<Node::ConnectionInternal, Node::ConnectionInternal::Hash>>;
@@ -555,6 +565,20 @@ class Pipeline {
     /// Get all connections
     std::vector<Node::Connection> getConnections() const {
         return impl()->getConnections();
+    }
+
+    /**
+     * Create a drop group. Its inputs (see Node::Input::setDropGroup) get frames only in complete sets: one frame on each input,
+     * all with timestamps within the tolerance. A frame that one input of the group loses is dropped on all of them.
+     * The inputs can be on the host and on RVC4 devices.
+     *
+     * @param tolerance Frames whose timestamps differ by at most this much belong to one set
+     * @param timeout How long a frame waits for the rest of its set before the group drops the set with a warning,
+     * std::chrono::nanoseconds::max() waits forever
+     * @returns The group, to pass to Node::Input::setDropGroup
+     */
+    DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout = std::chrono::seconds(1)) {
+        return impl()->createDropGroup(tolerance, timeout);
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;

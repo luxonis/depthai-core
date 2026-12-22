@@ -1,10 +1,12 @@
 #include "PipelineBuilder.hpp"
 
 #include <spdlog/fmt/fmt.h>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
 #include "MultiDeviceCalibrationStore.hpp"
+#include "Timesync.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
 #include "depthai/utility/Memory.hpp"
 #include "utilities/FsyncController.hpp"
@@ -71,6 +73,7 @@
 #include "node/XLinkIn.hpp"
 #include "node/XLinkOut.hpp"
 
+#include "pipeline/DropGroups.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utilities/ErrorMacros.hpp"
 
@@ -78,6 +81,24 @@ namespace dai {
 namespace gate {
 
 namespace {
+
+uint16_t onDropGroupCall(uint16_t method, const Timesync::RpcPayload& in, Timesync::RpcPayload&) {
+    if(method != drop_rpc::GO && method != drop_rpc::DROP) return Timesync::RPC_UNKNOWN_METHOD;
+    drop_rpc::Slot slot;
+    memcpy(&slot, in.data(), sizeof(slot));
+    DropGroups::answerDeviceGroups(slot.group, slot.slotNs, method == drop_rpc::GO);
+    return 0;
+}
+[[maybe_unused]] const bool dropGroupsLinked = [] {  // the parts here of spread drop groups talk to the host's collector over the timesync RPC
+    Timesync::addRpcHandler(onDropGroupCall);
+    DropGroups::setDeviceCollector([](uint16_t method, int32_t group, int64_t slotNs) {
+        Timesync::RpcPayload payload{};
+        const drop_rpc::Slot slot{group, slotNs};
+        memcpy(payload.data(), &slot, sizeof(slot));
+        Timesync::callHost(method, payload);
+    });
+    return true;
+}();
 
 void installMultiDeviceCalibration(const Pipeline& pipeline) {
     std::optional<CalibrationHandler> localCalibration;
@@ -204,6 +225,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                         inputRef->setBlocking(ioInfo.blocking);
                         inputRef->setMaxSize(ioInfo.queueSize);
                         inputRef->setWaitForMessage(ioInfo.waitForMessage);
+                        if(ioInfo.dropGroup.id >= 0) inputRef->setDropGroup(ioInfo.dropGroup);
                     } else {
                         throw std::runtime_error(fmt::format("No input with name: '{}', group: '{}' found on node '{}'.", name, group, nodeInfo.name));
                     }
@@ -229,6 +251,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                         inGroup->operator[](name).setBlocking(ioInfo.blocking);
                         inGroup->operator[](name).setMaxSize(ioInfo.queueSize);
                         inGroup->operator[](name).setWaitForMessage(ioInfo.waitForMessage);
+                        if(ioInfo.dropGroup.id >= 0) inGroup->operator[](name).setDropGroup(ioInfo.dropGroup);
                     } else {
                         throw std::runtime_error(fmt::format("No input group with name: '{}' found on node '{}'.", group, nodeInfo.name));
                     }

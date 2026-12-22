@@ -260,6 +260,17 @@ bool Node::Input::getWaitForMessage() const {
     return waitForMessage;
 }
 
+void Node::Input::setDropGroup(const DropGroup& group) {
+    if(dropGroup.id >= 0 && dropGroup.id != group.id) {
+        throw std::invalid_argument(fmt::format("Input '{}' is in drop group {} already", getName(), dropGroup.id));
+    }
+    dropGroup = group;
+}
+
+DropGroup Node::Input::getDropGroup() const {
+    return dropGroup;
+}
+
 void Node::Input::setReusePreviousMessage(bool reusePreviousMessage) {
     waitForMessage = !reusePreviousMessage;
 }

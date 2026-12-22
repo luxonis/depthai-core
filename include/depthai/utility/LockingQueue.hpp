@@ -44,6 +44,13 @@ class LockingQueue {
         blocking = bl;
     }
 
+    /**
+     * Calls the callback after every pop, outside the queue's lock. Set it before the queue is used.
+     */
+    void setOnPop(std::function<void()> callback) {
+        onPop = std::move(callback);
+    }
+
     unsigned getMaxSize() const {
         std::unique_lock<std::mutex> lock(guard);
         return maxSize;
@@ -96,6 +103,7 @@ class LockingQueue {
         }
 
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -114,6 +122,7 @@ class LockingQueue {
         }
 
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -130,6 +139,7 @@ class LockingQueue {
         }
 
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -287,6 +297,7 @@ class LockingQueue {
             queue.pop();
         }
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -302,6 +313,7 @@ class LockingQueue {
             queue.pop();
         }
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -318,6 +330,7 @@ class LockingQueue {
             queue.pop();
         }
         signalPop.notify_all();
+        if(onPop) onPop();
         return true;
     }
 
@@ -329,6 +342,7 @@ class LockingQueue {
     bool destructed{false};
     std::condition_variable signalPop;
     std::condition_variable signalPush;
+    std::function<void()> onPop;
 };
 
 }  // namespace dai

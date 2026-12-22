@@ -13,6 +13,7 @@
 namespace dai {
 
 struct MessageQueueAccess;
+class DropGroups;
 
 /**
  * Thread safe queue to send messages between nodes
@@ -47,7 +48,9 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
 
     void callCallbacks(const std::shared_ptr<ADatatype>& msg);
     void notifyListeners();
+    void pingInputEvent(LockingQueueState state, size_t size);
     utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;
+    std::shared_ptr<DropGroups> dropGroups;  // set while the queue is an input of a drop group
 
    public:
     explicit MessageQueue(unsigned int maxSize = 16, bool blocking = true);

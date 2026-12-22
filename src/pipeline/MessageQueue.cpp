@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "pipeline/DropGroups.hpp"
 #include "pipeline/datatype/StreamMessageParser.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
@@ -24,6 +25,7 @@ bool MessageQueue::isClosed() const {
 
 void MessageQueue::close() {
     queue.destruct();
+    if(dropGroups) dropGroups->wake();
 
     notifyListeners();
 
@@ -117,47 +119,28 @@ void MessageQueue::send(const std::shared_ptr<ADatatype>& msg) {
     if(queue.isDestroyed()) {
         throw QueueException(CLOSED_QUEUE_MESSAGE);
     }
-    callCallbacks(msg);
-    auto queueNotClosed = queue.push(msg, [&](LockingQueueState state, size_t size) {
-        if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
-            switch(state) {
-                case LockingQueueState::BLOCKED:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::BLOCKED, size);
-                    break;
-                case LockingQueueState::CANCELLED:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::CANCELLED, size);
-                    break;
-                case LockingQueueState::SUCCESS:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::SUCCESS, size);
-                    break;
-            }
+    if(dropGroups) {
+        if(auto sent = dropGroups->send(*this, msg, std::nullopt)) {
+            if(!*sent) throw QueueException(CLOSED_QUEUE_MESSAGE);
+            return;
         }
-    });
+    }
+    callCallbacks(msg);
+    auto queueNotClosed = queue.push(msg, [&](LockingQueueState state, size_t size) { pingInputEvent(state, size); });
     notifyListeners();
     if(!queueNotClosed) throw QueueException(CLOSED_QUEUE_MESSAGE);
 }
 
 bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
+    if(dropGroups && !queue.isDestroyed()) {
+        if(auto sent = dropGroups->send(*this, msg, timeout)) return *sent;
+    }
     callCallbacks(msg);
     if(queue.isDestroyed()) {
         throw QueueException(CLOSED_QUEUE_MESSAGE);
     }
-    auto ret = queue.tryWaitAndPush(msg, timeout, [&](LockingQueueState state, size_t size) {
-        if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
-            switch(state) {
-                case LockingQueueState::BLOCKED:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::BLOCKED, size);
-                    break;
-                case LockingQueueState::CANCELLED:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::CANCELLED, size);
-                    break;
-                case LockingQueueState::SUCCESS:
-                    pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::SUCCESS, size);
-                    break;
-            }
-        }
-    });
+    auto ret = queue.tryWaitAndPush(msg, timeout, [&](LockingQueueState state, size_t size) { pingInputEvent(state, size); });
     if(ret) notifyListeners();
     return ret;
 }
@@ -175,6 +158,21 @@ void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
 
     for(auto& keyValue : callbacks) {
         keyValue.second(name, message);
+    }
+}
+
+void MessageQueue::pingInputEvent(LockingQueueState state, size_t size) {
+    if(!pipelineEventDispatcher || !pipelineEventDispatcher->sendEvents) return;
+    switch(state) {
+        case LockingQueueState::BLOCKED:
+            pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::BLOCKED, size);
+            break;
+        case LockingQueueState::CANCELLED:
+            pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::CANCELLED, size);
+            break;
+        case LockingQueueState::SUCCESS:
+            pipelineEventDispatcher->pingInputEvent(name, PipelineEvent::Status::SUCCESS, size);
+            break;
     }
 }
 

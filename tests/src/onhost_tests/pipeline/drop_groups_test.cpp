@@ -1,0 +1,284 @@
+#include <atomic>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "depthai/depthai.hpp"
+#include "pipeline/DropGroups.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+
+constexpr auto FRAME = 33ms;
+
+std::shared_ptr<dai::Buffer> frame(int index, std::chrono::microseconds jitter = 0us) {
+    auto buffer = std::make_shared<dai::Buffer>();
+    buffer->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::seconds(100) + index * FRAME + jitter));
+    return buffer;
+}
+
+int indexOf(const std::shared_ptr<dai::Buffer>& buffer) {
+    return static_cast<int>((buffer->getTimestamp().time_since_epoch() - std::chrono::seconds(100) + FRAME / 2) / FRAME);
+}
+
+std::vector<int> drain(dai::MessageQueue& queue) {
+    std::vector<int> indices;
+    while(auto buffer = queue.tryGet<dai::Buffer>()) indices.push_back(indexOf(buffer));
+    return indices;
+}
+
+dai::DropGroup group(int32_t id, std::chrono::nanoseconds timeout = 1s, bool spread = false) {
+    dai::DropGroup g;
+    g.id = id;
+    g.toleranceNs = std::chrono::nanoseconds(1ms).count();
+    g.timeoutNs = timeout.count();
+    g.spread = spread;
+    return g;
+}
+
+// Two places of one spread group, linked in this process the way the host and a device are linked over the RPC
+struct TwoPlaces {
+    dai::MessageQueue a0{"a0", 4, false}, b0{"b0", 4, false}, a1{"a1", 4, false}, b1{"b1", 4, false};
+    std::shared_ptr<dai::DropGroups> places[2];
+    std::shared_ptr<dai::DropCollector> collector;
+
+    explicit TwoPlaces(std::chrono::nanoseconds timeout = 1s) {
+        const auto g = group(7, timeout, true);
+        collector = std::make_shared<dai::DropCollector>(
+            std::vector<dai::DropCollector::Group>{{g, {0, 1}}},
+            [this](size_t place, uint16_t method, int32_t id, int64_t slotNs) { places[place]->answer(id, slotNs, method == dai::drop_rpc::GO); });
+        for(size_t place = 0; place < 2; place++) {
+            auto toCollector = [this, place](uint16_t method, int32_t id, int64_t slotNs) {
+                if(method == dai::drop_rpc::READY) {
+                    collector->ready(place, id, slotNs);
+                } else {
+                    collector->skip(id, slotNs);
+                }
+            };
+            places[place] =
+                place == 0 ? dai::DropGroups::attach({{&a0, g}, {&b0, g}}, toCollector) : dai::DropGroups::attach({{&a1, g}, {&b1, g}}, toCollector);
+        }
+    }
+    ~TwoPlaces() {
+        collector->stop();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("A drop group hands out a frame only when every input has one of its instant") {
+    dai::MessageQueue a("a", 4, false), b("b", 4, false);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    a.send(frame(0));
+    REQUIRE(a.tryGet() == nullptr);
+    b.send(frame(0, 500us));
+    REQUIRE(drain(a) == std::vector<int>{0});
+    REQUIRE(drain(b) == std::vector<int>{0});
+}
+
+TEST_CASE("A frame that one input of a drop group loses is dropped on all of them") {
+    dai::MessageQueue a("a", 4, false), b("b", 4, false);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    for(int i = 0; i < 5; i++) {
+        a.send(frame(i));
+        if(i != 2) b.send(frame(i));
+    }
+    REQUIRE(drain(a) == std::vector<int>{0, 1, 3, 4});
+    REQUIRE(drain(b) == std::vector<int>{0, 1, 3, 4});
+}
+
+TEST_CASE("A full non-blocking input drops the new frame on every input of its drop group") {
+    dai::MessageQueue a("a", 2, false), b("b", 2, false);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    for(int i = 0; i < 2; i++) {
+        a.send(frame(i));
+        b.send(frame(i));
+    }
+    a.send(frame(2));  // a holds two frames nobody read
+    b.send(frame(2));
+    REQUIRE(a.tryGet<dai::Buffer>() != nullptr);
+    REQUIRE(b.tryGet<dai::Buffer>() != nullptr);
+    a.send(frame(3));
+    b.send(frame(3));
+    REQUIRE(drain(a) == std::vector<int>{1, 3});
+    REQUIRE(drain(b) == std::vector<int>{1, 3});
+}
+
+TEST_CASE("A non-blocking input of a drop group makes room by dropping its oldest incomplete set") {
+    dai::MessageQueue a("a", 2, false), b("b", 2, false);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    for(int i = 0; i < 4; i++) a.send(frame(i));  // b is late: a keeps the newest two
+    for(int i = 0; i < 4; i++) b.send(frame(i));
+    REQUIRE(drain(a) == std::vector<int>{2, 3});
+    REQUIRE(drain(b) == std::vector<int>{2, 3});
+}
+
+TEST_CASE("A drop group drops a set that misses a frame longer than the timeout") {
+    dai::MessageQueue a("a", 4, false), b("b", 4, false);
+    dai::DropGroups::attach({{&a, group(0, 50ms)}, {&b, group(0, 50ms)}}, nullptr);
+    a.send(frame(0));
+    std::this_thread::sleep_for(80ms);
+    a.send(frame(1));
+    b.send(frame(0));  // too late: its set was dropped
+    b.send(frame(1));
+    REQUIRE(drain(a) == std::vector<int>{1});
+    REQUIRE(drain(b) == std::vector<int>{1});
+}
+
+TEST_CASE("A blocking input of a drop group waits for room") {
+    dai::MessageQueue a("a", 1, true), b("b", 1, true);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    a.send(frame(0));
+    b.send(frame(0));
+    REQUIRE_FALSE(a.send(frame(1), 20ms));
+    std::atomic<bool> sent{false};
+    std::thread producer([&]() {
+        a.send(frame(1));
+        sent = true;
+    });
+    std::this_thread::sleep_for(50ms);
+    REQUIRE_FALSE(sent);
+    REQUIRE(indexOf(a.get<dai::Buffer>()) == 0);
+    producer.join();
+    REQUIRE(sent);
+    REQUIRE(indexOf(b.get<dai::Buffer>()) == 0);
+    b.send(frame(1));
+    REQUIRE(drain(a) == std::vector<int>{1});
+    REQUIRE(drain(b) == std::vector<int>{1});
+}
+
+TEST_CASE("Closing an input of a drop group wakes a blocked sender") {
+    dai::MessageQueue a("a", 1, true), b("b", 1, true);
+    dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, nullptr);
+    a.send(frame(0));
+    b.send(frame(0));
+    std::atomic<bool> threw{false};
+    std::thread producer([&]() {
+        try {
+            a.send(frame(1));
+        } catch(const dai::MessageQueue::QueueException&) {
+            threw = true;
+        }
+    });
+    std::this_thread::sleep_for(20ms);
+    a.close();
+    producer.join();
+    REQUIRE(threw);
+}
+
+TEST_CASE("A spread drop group hands out a set only when every place has it") {
+    TwoPlaces p;
+    p.a0.send(frame(0));
+    p.b0.send(frame(0));
+    REQUIRE(p.a0.tryGet() == nullptr);
+    p.a1.send(frame(0));
+    p.b1.send(frame(0));
+    for(auto* q : {&p.a0, &p.b0, &p.a1, &p.b1}) REQUIRE(drain(*q) == std::vector<int>{0});
+}
+
+TEST_CASE("A set that one place of a spread drop group loses is dropped in every place") {
+    TwoPlaces p;
+    for(int i = 0; i < 4; i++) {
+        p.a0.send(frame(i));
+        p.b0.send(frame(i));
+        p.a1.send(frame(i));
+        if(i != 1) p.b1.send(frame(i));
+    }
+    for(auto* q : {&p.a0, &p.b0, &p.a1, &p.b1}) REQUIRE(drain(*q) == std::vector<int>{0, 2, 3});
+}
+
+TEST_CASE("The collector drops a set that a place does not report in time") {
+    TwoPlaces p(50ms);
+    p.a0.send(frame(0));
+    p.b0.send(frame(0));
+    std::this_thread::sleep_for(100ms);
+    p.a1.send(frame(0));  // too late: the set was dropped
+    p.b1.send(frame(0));
+    for(int i = 1; i < 3; i++) {
+        p.a0.send(frame(i));
+        p.b0.send(frame(i));
+        p.a1.send(frame(i));
+        p.b1.send(frame(i));
+    }
+    for(auto* q : {&p.a0, &p.b0, &p.a1, &p.b1}) REQUIRE(drain(*q) == std::vector<int>{1, 2});
+}
+
+TEST_CASE("An input can be in one drop group only") {
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    const auto first = pipeline.createDropGroup(1ms);
+    const auto second = pipeline.createDropGroup(1ms);
+    REQUIRE(first.id != second.id);
+    auto& input = sync->inputs["a"];
+    input.setDropGroup(first);
+    input.setDropGroup(first);
+    REQUIRE_THROWS(input.setDropGroup(second));
+    REQUIRE(input.getDropGroup().id == first.id);
+    REQUIRE_THROWS(pipeline.createDropGroup(-1ms));
+}
+
+namespace {
+
+class Source : public dai::NodeCRTP<dai::node::ThreadedHostNode, Source> {
+   public:
+    constexpr static const char* NAME = "Source";
+    Output a{*this, {"a", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, true}}}}};
+    Output b{*this, {"b", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, true}}}}};
+    void run() override {
+        for(int i = 0; i < 6 && mainLoop(); i++) {
+            a.send(frame(i));
+            if(i != 3) b.send(frame(i));
+        }
+        while(mainLoop()) std::this_thread::sleep_for(1ms);
+    }
+};
+
+class Sink : public dai::NodeCRTP<dai::node::ThreadedHostNode, Sink> {
+   public:
+    constexpr static const char* NAME = "Sink";
+    Input a{*this, {"a", DEFAULT_GROUP, true, 8, {{{dai::DatatypeEnum::Buffer, true}}}, true}};
+    Input b{*this, {"b", DEFAULT_GROUP, true, 8, {{{dai::DatatypeEnum::Buffer, true}}}, true}};
+    std::mutex mtx;
+    std::vector<std::pair<int, int>> sets;
+    void run() override {
+        while(mainLoop()) {
+            auto first = a.tryGet<dai::Buffer>();
+            if(!first) {
+                std::this_thread::sleep_for(1ms);
+                continue;
+            }
+            auto second = b.get<dai::Buffer>();
+            std::lock_guard<std::mutex> lock(mtx);
+            sets.emplace_back(indexOf(first), indexOf(second));
+        }
+    }
+};
+
+}  // namespace
+
+TEST_CASE("Node inputs in a drop group get the same frames") {
+    dai::Pipeline pipeline(false);
+    auto source = pipeline.create<Source>();
+    auto sink = pipeline.create<Sink>();
+    source->a.link(sink->a);
+    source->b.link(sink->b);
+    const auto g = pipeline.createDropGroup(1ms);
+    sink->a.setDropGroup(g);
+    sink->b.setDropGroup(g);
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while(std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<std::mutex> lock(sink->mtx);
+            if(sink->sets.size() >= 5) break;
+        }
+        std::this_thread::sleep_for(5ms);
+    }
+    pipeline.stop();
+    std::lock_guard<std::mutex> lock(sink->mtx);
+    REQUIRE(sink->sets == std::vector<std::pair<int, int>>{{0, 0}, {1, 1}, {2, 2}, {4, 4}, {5, 5}});
+}

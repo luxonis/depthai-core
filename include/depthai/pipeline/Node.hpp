@@ -14,6 +14,7 @@
 #include "depthai/capabilities/Capability.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
 #include "depthai/pipeline/AssetManager.hpp"
+#include "depthai/pipeline/DropGroup.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/datatype/DatatypeEnum.hpp"
 #include "depthai/properties/Properties.hpp"
@@ -370,6 +371,7 @@ class Node : public std::enable_shared_from_this<Node> {
         std::string group;
         Type type = Type::SReceiver;
         std::shared_ptr<dai::node::internal::XLinkInBridge> xLinkBridge;
+        DropGroup dropGroup;
 
        public:
         std::vector<DatatypeHierarchy> possibleDatatypes;
@@ -422,6 +424,17 @@ class Node : public std::enable_shared_from_this<Node> {
          * @returns Whether to wait for message to arrive to this input or not
          */
         bool getWaitForMessage() const;
+
+        /**
+         * Add this input to a drop group (see Pipeline::createDropGroup). An input can be in one drop group only.
+         * @param group The group, as Pipeline::createDropGroup returned it
+         */
+        void setDropGroup(const DropGroup& group);
+
+        /**
+         * Get the drop group of this input. Its id is -1 if the input is in no group.
+         */
+        DropGroup getDropGroup() const;
 
         /**
          * Get possible datatypes that can be received

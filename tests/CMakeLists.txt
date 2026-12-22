@@ -595,6 +595,10 @@ dai_set_test_labels(message_queue_test onhost ci)
 dai_add_test(pipeline_stop_full_queue_test src/onhost_tests/pipeline/pipeline_stop_full_queue_test.cpp)
 dai_set_test_labels(pipeline_stop_full_queue_test onhost ci)
 
+dai_add_test(drop_groups_test src/onhost_tests/pipeline/drop_groups_test.cpp)
+target_include_directories(drop_groups_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+dai_set_test_labels(drop_groups_test onhost ci)
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
