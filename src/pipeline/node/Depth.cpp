@@ -1024,6 +1024,8 @@ void Depth::buildInternal() {
 #endif
             break;
         case Algorithm::TOF_STEREO_FUSION: {
+            const auto model = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800;
+            const float maxFps = beta::node::ToFStereoFusion::getMaxFps(model);
             const auto& pair = *stereoPair;
             auto [left, right] = findCamerasForPair(pipeline, pair, device);
             float fps = gatherWiringInputs(device, pair, left, right, stereoOutputFps_, sizeOverride_).targetFps;
@@ -1033,13 +1035,18 @@ void Depth::buildInternal() {
                         fps = std::min(fps, camera->properties.fps);
                     }
                 }
-                fps = std::min(fps, beta::node::ToFStereoFusion::getMaxFps(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800));
+                fps = std::min(fps, maxFps);
             }
+            DAI_CHECK_V(fps <= maxFps,
+                        "Depth: TOF_STEREO_FUSION with model {} runs at most {} FPS (requested {} FPS).",
+                        deviceModelZooName(model),
+                        maxFps,
+                        fps);
             if(!left) left = pipeline.create<Camera>(device)->build(pair.left, std::nullopt, fps);
             if(!right) right = pipeline.create<Camera>(device)->build(pair.right, std::nullopt, fps);
             tofStereoFusionBackend_ = beta::node::ToFStereoFusion::create(device);
             add(tofStereoFusionBackend_);
-            tofStereoFusionBackend_->build(left, right, fps, DeviceModelZoo::TOF_NEURAL_FUSION_1280X800);
+            tofStereoFusionBackend_->build(left, right, fps, model);
             depthOut_ = &tofStereoFusionBackend_->depth;
             confidenceOut_ = &tofStereoFusionBackend_->confidence;
             rectifiedLeftOut_ = &tofStereoFusionBackend_->rectification->output1;
