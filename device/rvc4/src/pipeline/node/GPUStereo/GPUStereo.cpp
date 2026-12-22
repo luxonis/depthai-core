@@ -1,9 +1,16 @@
 #include "GPUStereo.hpp"
 
 #include <CL/cl.h>
+#if defined(__aarch64__)
+    #include <arm_neon.h>
+#endif
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <spdlog/async_logger.h>
@@ -11,19 +18,23 @@
 #include <string>
 #include <vector>
 
-#include "gpu_stereo/config.hpp"
-#include "gpu_stereo/PyramidStereo.hpp"
+#include "camera/HalBufferMemory.hpp"
+#include "classical/ClassicalStereo.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/DepthUnit.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/GPUStereoConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaHeapMemory.hpp"
 
 namespace {
 
+// Lightweight scope guard — ensures cleanup on both normal exit and exception unwind.
 class ScopeGuard {
    public:
     explicit ScopeGuard(std::function<void()> fn) : cleanup_(std::move(fn)) {}
@@ -33,7 +44,7 @@ class ScopeGuard {
     ScopeGuard(const ScopeGuard&) = delete;
     ScopeGuard& operator=(const ScopeGuard&) = delete;
 
-private:
+   private:
     std::function<void()> cleanup_;
 };
 
@@ -41,6 +52,10 @@ void checkOpenClStatus(cl_int status, const char* step) {
     if(status != CL_SUCCESS) {
         throw std::runtime_error(std::string(step) + " failed, OpenCL status: " + std::to_string(status));
     }
+}
+
+bool isGray8(const dai::ImgFrame& frame) {
+    return frame.getType() == dai::ImgFrame::Type::RAW8 || frame.getType() == dai::ImgFrame::Type::GRAY8;
 }
 
 constexpr double kGeometryEpsilon = 1e-6;
@@ -61,8 +76,7 @@ StereoGeometry computeStereoGeometry(const dai::ImgFrame& leftFrame,
     geom.focal_length_px = static_cast<double>(M1[0][0]);
 
     try {
-        const auto translationM =
-            leftFrame.transformation.getTranslationVectorTo(rightFrame.transformation, false, dai::LengthUnit::METER);
+        const auto translationM = leftFrame.transformation.getTranslationVectorTo(rightFrame.transformation, false, dai::LengthUnit::METER);
         geom.baseline_m = std::abs(translationM[0]);
     } catch(const std::exception&) {
         geom.baseline_m = 0.0;
@@ -104,17 +118,88 @@ StereoGeometry computeStereoGeometry(const dai::ImgFrame& leftFrame,
     return geom;
 }
 
-const char* kDepthKernelSource = R"CL(
-__kernel void disp_to_depth(__global const ushort* disp, __global ushort* depth, float num_x_scale, uint n) {
-    uint i = get_global_id(0);
-    if (i >= n) return;
-    float d = (float)disp[i];
-    depth[i] = (d <= 0.f) ? (ushort)0 : (ushort)clamp(num_x_scale / d, 0.f, 65535.f);
+// First OpenCL GPU device and a context on it (the classical engine creates its own command queues).
+void createGpuContext(cl_context& context, cl_device_id& deviceId) {
+    cl_uint numPlatforms = 0;
+    checkOpenClStatus(clGetPlatformIDs(0, nullptr, &numPlatforms), "clGetPlatformIDs(count)");
+    if(numPlatforms == 0) throw std::runtime_error("No OpenCL platform found");
+    std::vector<cl_platform_id> platforms(numPlatforms);
+    checkOpenClStatus(clGetPlatformIDs(numPlatforms, platforms.data(), nullptr), "clGetPlatformIDs(list)");
+    deviceId = nullptr;
+    for(auto platform : platforms) {
+        cl_uint numDevices = 0;
+        if(clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 1, &deviceId, &numDevices) == CL_SUCCESS && numDevices > 0 && deviceId != nullptr) break;
+    }
+    if(deviceId == nullptr) throw std::runtime_error("No OpenCL GPU device found");
+    cl_int status = CL_SUCCESS;
+    context = clCreateContext(nullptr, 1, &deviceId, nullptr, nullptr, &status);
+    checkOpenClStatus(status, "clCreateContext");
 }
-)CL";
 
-bool isGray8(const dai::ImgFrame& frame) {  // The same one-byte layout; Rectification keeps whichever the camera sends
-    return frame.getType() == dai::ImgFrame::Type::RAW8 || frame.getType() == dai::ImgFrame::Type::GRAY8;
+// Program-binary cache for the classical engine: env DEPTHAI_GPUSTEREO_CACHE_DIR, default
+// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile every start, ~4 s) if it
+// cannot be created.
+std::string classicalCacheDir(const std::shared_ptr<spdlog::async_logger>& logger) {
+    const char* env = std::getenv("DEPTHAI_GPUSTEREO_CACHE_DIR");
+    std::string dir = env ? env : "/data/.cache/depthai/gpustereo";
+    if(dir.empty()) return dir;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if(ec) {
+        if(logger) logger->warn("GPUStereo: kernel cache dir '{}' unavailable ({}), compiling kernels at every start", dir, ec.message());
+        return "";
+    }
+    return dir;
+}
+
+// Encode one classical-engine result into the node's outputs in a single pass (any output pointer may be null):
+//   conf8 = round(255 * sqrt(clamp(c, 0, 255) / 255))
+//   disp16 = min(65535, round(d * 16)) where d > 0 and conf8 >= threshold, else 0
+//   depth = trunc(clamp(depthNum / disp16, 0, 65535)) where disp16 > 0, else 0
+// Rounding is round-half-even (as lrint / nearbyint); the NEON path is bit-exact with the scalar one.
+void encodeClassicalOutputs(const float* d, const float* c, size_t n, int threshold, float depthNum, uint16_t* dispOut, uint16_t* depthOut, uint8_t* confOut) {
+    const uint32_t thr = static_cast<uint32_t>(std::max(threshold, 0));
+    size_t i = 0;
+#if defined(__aarch64__)
+    const float32x4_t zero = vdupq_n_f32(0.f), c255 = vdupq_n_f32(255.f), inv255 = vdupq_n_f32(1.f / 255.f), sixteen = vdupq_n_f32(16.f);
+    const float32x4_t num = vdupq_n_f32(depthNum), maxDepth = vdupq_n_f32(65535.f);
+    const uint32x4_t maxDisp = vdupq_n_u32(65535), thrv = vdupq_n_u32(thr);
+    for(; i + 8 <= n; i += 8) {
+        uint16x8_t q16, v16;
+        uint32x4_t vv[2];
+        uint32x4_t qq[2];
+        for(int h = 0; h < 2; ++h) {
+            const float32x4_t cf = vminq_f32(vmaxnmq_f32(vld1q_f32(c + i + 4 * h), zero), c255);
+            const uint32x4_t q = vcvtnq_u32_f32(vmulq_f32(c255, vsqrtq_f32(vmulq_f32(cf, inv255))));
+            const float32x4_t df = vld1q_f32(d + i + 4 * h);
+            const uint32x4_t valid = vandq_u32(vcgtq_f32(df, zero), vcgeq_u32(q, thrv));
+            vv[h] = vandq_u32(vminq_u32(vcvtnq_u32_f32(vmulq_f32(df, sixteen)), maxDisp), valid);
+            qq[h] = q;
+        }
+        q16 = vcombine_u16(vmovn_u32(qq[0]), vmovn_u32(qq[1]));
+        v16 = vcombine_u16(vmovn_u32(vv[0]), vmovn_u32(vv[1]));
+        if(confOut) vst1_u8(confOut + i, vmovn_u16(q16));
+        if(dispOut) vst1q_u16(dispOut + i, v16);
+        if(depthOut) {
+            uint32x4_t zz[2];
+            for(int h = 0; h < 2; ++h) {
+                const float32x4_t z = vminq_f32(vmaxnmq_f32(vdivq_f32(num, vcvtq_f32_u32(vv[h])), zero), maxDepth);
+                zz[h] = vandq_u32(vcvtq_u32_f32(z), vtstq_u32(vv[h], vv[h]));  // 0 where disparity is 0
+            }
+            vst1q_u16(depthOut + i, vcombine_u16(vmovn_u32(zz[0]), vmovn_u32(zz[1])));
+        }
+    }
+#endif
+    for(; i < n; ++i) {
+        const float ci = std::min(std::max(c[i], 0.f), 255.f);
+        const uint32_t q = static_cast<uint32_t>(std::lrint(255.f * std::sqrt(ci * (1.f / 255.f))));
+        const float di = d[i];
+        uint16_t v = 0;
+        if(di > 0.f && q >= thr) v = static_cast<uint16_t>(std::min(65535.f, std::nearbyint(di * 16.f)));
+        if(confOut) confOut[i] = static_cast<uint8_t>(q);
+        if(dispOut) dispOut[i] = v;
+        if(depthOut) depthOut[i] = v == 0 ? 0 : static_cast<uint16_t>(std::min(std::max(depthNum / static_cast<float>(v), 0.f), 65535.f));
+    }
 }
 
 }  // namespace
@@ -122,43 +207,67 @@ bool isGray8(const dai::ImgFrame& frame) {  // The same one-byte layout; Rectifi
 namespace dai {
 namespace gate {
 
+// Classical stereo engine (see classical/ClassicalStereo.hpp). Outputs keep the node's contract:
+// disparity RAW16 in 1/16 px, depth RAW16 in mm, confidence RAW8 (higher = better) = round(255 * sqrt(c / 255))
+// of the method's confidence c; confidenceThreshold (0 = off) invalidates disparity / depth where the RAW8
+// confidence is below it. Mode: initialConfig.computeMode (GPU_ONLY default | GPU_CPU), env
+// DEPTHAI_GPUSTEREO_MODE = gpu_cpu | gpu_only overrides it. Rectification runs upstream via Subnode<Rectification>
+// (EVA HW / GPU OpenCL / CPU). Input size: GPU_ONLY any (validated up to 3840x2160), GPU_CPU 1280x800 / 640x400.
+// Disparity is in 1/16 px of the input resolution at any size (above 1080p the engine matches on a capped cell=2
+// grid and guide-upsamples back to native input resolution), so depth = baseline * fx / disparity uses the input
+// frame's own focal length.
 void GPUStereo::run() {
-    logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
-
+    using classical::ClassicalStereo;
     const int confidenceThreshold = properties.initialConfig.confidenceThreshold;
+    constexpr int kSubpixelBits = 4;                  // RAW16 disparity units: 1/16 px
+    constexpr double kDepthUnitMultiplier = 1000.0;   // depth in mm
 
     std::shared_ptr<ImgFrame> leftFrame;
     std::shared_ptr<ImgFrame> rightFrame;
-    const auto receivePair = [&]() {
+    // The Rectification subnode pairs left/right by timestamp (Sync subnode) and sends them as one MessageGroup.
+    const auto unpackPair = [](const std::shared_ptr<MessageGroup>& pair, std::shared_ptr<ImgFrame>& l, std::shared_ptr<ImgFrame>& r) {
+        l = pair->get<ImgFrame>("output1");
+        r = pair->get<ImgFrame>("output2");
+        if(l == nullptr || r == nullptr) {
+            throw std::runtime_error("GPUStereo: the pair from the Rectification subnode needs the ImgFrames 'output1' and 'output2'");
+        }
+    };
+    {
         std::shared_ptr<MessageGroup> pair;
         {
             auto blockEvent = this->inputBlockEvent();
             pair = pairInternal.get<MessageGroup>();
         }
-        leftFrame = pair->get<ImgFrame>("output1");
-        rightFrame = pair->get<ImgFrame>("output2");
-        if(leftFrame == nullptr || rightFrame == nullptr) {
-            throw std::runtime_error("GPUStereo: the pair from the Rectification subnode needs the ImgFrames 'output1' and 'output2'");
-        }
-    };
-    receivePair();
-
+        unpackPair(pair, leftFrame, rightFrame);
+    }
     const int width = static_cast<int>(leftFrame->getWidth());
     const int height = static_cast<int>(leftFrame->getHeight());
-    const int rightWidth = static_cast<int>(rightFrame->getWidth());
-    const int rightHeight = static_cast<int>(rightFrame->getHeight());
-    if(width <= 0 || height <= 0 || rightWidth <= 0 || rightHeight <= 0) {
-        throw std::runtime_error("GPUStereo invalid frame size");
-    }
-    if(rightWidth != width || rightHeight != height) {
+    if(static_cast<int>(rightFrame->getWidth()) != width || static_cast<int>(rightFrame->getHeight()) != height) {
         throw std::runtime_error("GPUStereo expects left/right frames to have the same resolution");
     }
-    if(!isGray8(*leftFrame) || !isGray8(*rightFrame)) {
-        throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
+    classical::Config cfg;
+    cfg.width = width;
+    cfg.height = height;
+    cfg.mode = properties.initialConfig.computeMode == GPUStereoConfig::ComputeMode::GPU_ONLY ? classical::Mode::GPU_ONLY : classical::Mode::GPU_CPU;
+    if(const char* modeEnv = std::getenv("DEPTHAI_GPUSTEREO_MODE")) {
+        const std::string m(modeEnv);
+        if(m == "gpu_only") cfg.mode = classical::Mode::GPU_ONLY;
+        else if(m == "gpu_cpu") cfg.mode = classical::Mode::GPU_CPU;
     }
+    const bool validatedSize = (width == 1280 && height == 800) || (width == 640 && height == 400);
+    if(cfg.mode == classical::Mode::GPU_CPU && !validatedSize) {
+        throw std::runtime_error("GPUStereo GPU_CPU mode supports 1280x800 and 640x400 inputs, got " + std::to_string(width) + "x" + std::to_string(height) +
+                                 " (GPU_ONLY supports any input size)");
+    }
+    cfg.temporal = properties.initialConfig.temporalFilter;
+    cfg.maxDisparity = properties.initialConfig.maxDisparity;
+    if(const char* md = std::getenv("DEPTHAI_GPUSTEREO_MAX_DISPARITY")) cfg.maxDisparity = std::max(0, std::atoi(md));
+    if(const char* fif = std::getenv("DEPTHAI_GPUSTEREO_FRAMES_IN_FLIGHT")) cfg.framesInFlight = std::max(0, std::atoi(fif));
+    cfg.kernelCacheDir = classicalCacheDir(logger);
 
     const bool depthConnected = !depth.getConnections().empty();
-
+    const bool disparityConnected = !disparity.getConnections().empty();
+    const bool confidenceConnected = !confidenceMap.getConnections().empty();
     StereoGeometry stereoGeom{};
     dai::CalibrationHandler calib;
     dai::Extrinsics leftExtr;
@@ -170,206 +279,156 @@ void GPUStereo::run() {
         rightExtr = rightFrame->transformation.getExtrinsics();
     }
 
-    cl_int status = CL_SUCCESS;
-    cl_uint numPlatforms = 0;
-    checkOpenClStatus(clGetPlatformIDs(0, nullptr, &numPlatforms), "clGetPlatformIDs(count)");
-    if(numPlatforms == 0) {
-        throw std::runtime_error("No OpenCL platform found");
-    }
-    std::vector<cl_platform_id> platforms(numPlatforms);
-    checkOpenClStatus(clGetPlatformIDs(numPlatforms, platforms.data(), nullptr), "clGetPlatformIDs(list)");
-
+    cl_context context = nullptr;
     cl_device_id deviceId = nullptr;
-    for(auto platform : platforms) {
-        cl_uint numDevices = 0;
-        auto devStatus = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 1, &deviceId, &numDevices);
-        if(devStatus == CL_SUCCESS && numDevices > 0 && deviceId != nullptr) {
-            break;
-        }
-    }
-    if(deviceId == nullptr) {
-        throw std::runtime_error("No OpenCL GPU device found");
-    }
-
-    cl_context context = clCreateContext(nullptr, 1, &deviceId, nullptr, nullptr, &status);
-    checkOpenClStatus(status, "clCreateContext");
+    createGpuContext(context, deviceId);
     ScopeGuard contextGuard([&] { clReleaseContext(context); });
+    auto engine = std::make_unique<ClassicalStereo>(context, deviceId, cfg);
+    logger->info("{}: classical stereo, mode {}, {} frames in flight (requested {}; {} MiB device memory per pipeline, budget {} MiB), {}x{}, maxDisparity {}, "
+                 "threshold {}, temporal filter {}, kernel cache '{}'",
+                 this->getName(),
+                 cfg.mode == classical::Mode::GPU_CPU ? "GPU+CPU" : "GPU-only",
+                 engine->framesInFlight(),
+                 engine->requestedFramesInFlight(),
+                 engine->pipelineBytes() >> 20,
+                 engine->memoryBudget() >> 20,
+                 width,
+                 height,
+                 cfg.maxDisparity,
+                 confidenceThreshold,
+                 cfg.temporal ? "on" : "off",
+                 cfg.kernelCacheDir);
+    logger->info("{}: {}", this->getName(), engine->geometryInfo());
 
-    cl_command_queue commandQueue = clCreateCommandQueueWithProperties(context, deviceId, nullptr, &status);
-    checkOpenClStatus(status, "clCreateCommandQueueWithProperties");
-    ScopeGuard queueGuard([&] { clReleaseCommandQueue(commandQueue); });
-
-    const bool disparityConnected = !disparity.getConnections().empty();
-    const bool confidenceConnected = !confidenceMap.getConnections().empty();
-
-    const size_t monoBytes = static_cast<size_t>(width) * static_cast<size_t>(height);
-    const size_t disparityBytes = monoBytes * sizeof(uint16_t);
-
-    cl_mem leftBuffer = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_ALLOC_HOST_PTR, monoBytes, nullptr, &status);
-    checkOpenClStatus(status, "clCreateBuffer(left)");
-    ScopeGuard leftGuard([&] { clReleaseMemObject(leftBuffer); });
-
-    cl_mem rightBuffer = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_ALLOC_HOST_PTR, monoBytes, nullptr, &status);
-    checkOpenClStatus(status, "clCreateBuffer(right)");
-    ScopeGuard rightGuard([&] { clReleaseMemObject(rightBuffer); });
-
-    cl_mem disparityBuffer = clCreateBuffer(context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, disparityBytes, nullptr, &status);
-    checkOpenClStatus(status, "clCreateBuffer(disparity)");
-    ScopeGuard disparityGuard([&] { clReleaseMemObject(disparityBuffer); });
-
-    cl_mem depthBuffer = nullptr;
-    ScopeGuard depthGuard([&] {
-        if(depthBuffer) clReleaseMemObject(depthBuffer);
-    });
-
-    cl_mem confidenceBuffer = nullptr;
-    ScopeGuard confidenceGuard([&] {
-        if(confidenceBuffer) clReleaseMemObject(confidenceBuffer);
-    });
-
-    cl_program depthProgram = nullptr;
-    ScopeGuard programGuard([&] {
-        if(depthProgram) clReleaseProgram(depthProgram);
-    });
-
-    cl_kernel depthKernel = nullptr;
-    ScopeGuard kernelGuard([&] {
-        if(depthKernel) clReleaseKernel(depthKernel);
-    });
-
-    if(depthConnected) {
-        depthBuffer = clCreateBuffer(context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, disparityBytes, nullptr, &status);
-        checkOpenClStatus(status, "clCreateBuffer(depth)");
-
-        size_t depthSrcLen = std::strlen(kDepthKernelSource);
-        depthProgram = clCreateProgramWithSource(context, 1, &kDepthKernelSource, &depthSrcLen, &status);
-        checkOpenClStatus(status, "clCreateProgramWithSource(depth)");
-
-        checkOpenClStatus(clBuildProgram(depthProgram, 1, &deviceId, nullptr, nullptr, nullptr), "clBuildProgram(depth)");
-
-        depthKernel = clCreateKernel(depthProgram, "disp_to_depth", &status);
-        checkOpenClStatus(status, "clCreateKernel(disp_to_depth)");
-    }
-
-    gpu_stereo::Config stereoConfig(width, height, confidenceThreshold);
-    stereoConfig.output_confidence = confidenceConnected;
-    auto stereo = std::make_unique<gpu_stereo::PyramidStereo>(context, deviceId, stereoConfig);
-#ifdef TIMING
-    stereo->enable_profiling(true);
-#endif
-
-    if(confidenceConnected) {
-        confidenceBuffer = clCreateBuffer(context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, monoBytes, nullptr, &status);
-        checkOpenClStatus(status, "clCreateBuffer(confidence)");
-    }
-
-    while(mainLoop()) {
-        auto tAbsoluteBeginning = std::chrono::steady_clock::now();
-        receivePair();
-        auto tGotInput = std::chrono::steady_clock::now();
-
-        if(!isGray8(*leftFrame) || !isGray8(*rightFrame)) {
-            throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
-        }
-        if(static_cast<int>(leftFrame->getWidth()) != width || static_cast<int>(leftFrame->getHeight()) != height
-           || static_cast<int>(rightFrame->getWidth()) != width || static_cast<int>(rightFrame->getHeight()) != height) {
-            throw std::runtime_error("GPUStereo frame dimensions changed mid-stream");
-        }
-
-        if(depthConnected) {
-            const auto curLeftExtr = leftFrame->transformation.getExtrinsics();
-            const auto curRightExtr = rightFrame->transformation.getExtrinsics();
-            if(!curLeftExtr.isEqualExtrinsics(leftExtr) || !curRightExtr.isEqualExtrinsics(rightExtr)) {
-                leftExtr = curLeftExtr;
-                rightExtr = curRightExtr;
-                stereoGeom = computeStereoGeometry(*leftFrame, *rightFrame, calib, width, height, logger);
+    const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    // Data path: input frames backed by dma-bufs (Rectification EVA/GPU outputs, camera buffers, DMA heap) are
+    // imported into OpenCL zero-copy, and the GPU encodes the outputs straight into DMA-heap output frames. Without
+    // dma-buf import (other devices / drivers) or when an import fails: inputs are copied and the CPU encodes.
+    struct Job {
+        std::shared_ptr<ImgFrame> left, right;                   // left = metadata source; kept alive while the engine may read them
+        std::shared_ptr<ImgFrame> disparity, depth, confidence;  // output frames (GPU encode targets)
+    };
+    std::deque<Job> inFlight;  // submission order
+    std::deque<std::chrono::steady_clock::time_point> inputTimes;
+    classical::Result result;
+    std::vector<uint16_t> disp16(pixels);
+    double encodeSeconds = 0.0;
+    int encodeCount = 0;
+    const bool dmabuf = engine->dmabufImport();
+    // No frame may be released while the engine can still read or write it (pipeline stop, errors).
+    ScopeGuard drainGuard([&] {
+        try {
+            classical::Result r;
+            while(engine->pending() > 0 && engine->wait(r)) {
             }
+        } catch(...) {
         }
+    });
 
-        checkOpenClStatus(  // PyramidStereo still runs buffer_to_image: its pyramid images are CL_FLOAT, so the upload converts uint8 to float
-            clEnqueueWriteBuffer(commandQueue, leftBuffer, CL_TRUE, 0, monoBytes, leftFrame->getData().data(), 0, nullptr, nullptr),
-            "clEnqueueWriteBuffer(left)");
-        checkOpenClStatus(
-            clEnqueueWriteBuffer(commandQueue, rightBuffer, CL_TRUE, 0, monoBytes, rightFrame->getData().data(), 0, nullptr, nullptr),
-            "clEnqueueWriteBuffer(right)");
+    auto makeFrame = [&](const ImgFrame& meta, size_t bytes, ImgFrame::Type type) {
+        auto frame = std::make_shared<ImgFrame>();
+        frame->setData(std::vector<std::uint8_t>(bytes));
+        frame->setMetadata(meta);
+        frame->setWidth(width);
+        frame->setHeight(height);
+        frame->setType(type);
+        frame->fb.stride = frame->fb.width * frame->getBytesPerPixel();
+        return frame;
+    };
+    auto makeDmaFrame = [&](const ImgFrame& meta, size_t bytes, ImgFrame::Type type) {
+        auto frame = std::make_shared<ImgFrame>();
+        frame->data = std::make_shared<DmaHeapMemory>(bytes);
+        frame->setMetadata(meta);
+        frame->setWidth(width);
+        frame->setHeight(height);
+        frame->setType(type);
+        frame->fb.stride = frame->fb.width * frame->getBytesPerPixel();
+        return frame;
+    };
+    // Depth scale of a pair (stereo geometry re-derived when the extrinsics change).
+    auto depthNumFor = [&](const ImgFrame& l, const ImgFrame& r) {
+        const auto curLeftExtr = l.transformation.getExtrinsics();
+        const auto curRightExtr = r.transformation.getExtrinsics();
+        if(!curLeftExtr.isEqualExtrinsics(leftExtr) || !curRightExtr.isEqualExtrinsics(rightExtr)) {  // geometry changed
+            leftExtr = curLeftExtr;
+            rightExtr = curRightExtr;
+            stereoGeom = computeStereoGeometry(l, r, calib, width, height, logger);
+        }
+        return static_cast<float>(stereoGeom.baseline_m * kDepthUnitMultiplier * stereoGeom.focal_length_px * static_cast<double>(1 << kSubpixelBits));
+    };
+    // dma-buf of a frame's memory for a zero-copy import (fd < 0: none).
+    auto dmaImage = [&](const ImgFrame& f) {
+        classical::ExternalImage e;
+        const auto& m = f.data;
+        if(!dmabuf || !m || m->getOffset() != 0) return e;
+        if(auto am = std::dynamic_pointer_cast<AcceleratorMemory>(m)) {
+            e.fd = am->fd();
+            // Rectification HW warp (EVA) aligns row stride to 128 bytes and runs CPU packRows when width % 128 != 0.
+            e.cpuWritten = (width % 128 != 0);
+        } else if(auto hb = std::dynamic_pointer_cast<HalBufferMemory>(m)) {
+            e.fd = hb->privHnd ? hb->privHnd->fd : -1;
+        } else if(auto dh = std::dynamic_pointer_cast<DmaHeapMemory>(m)) {
+            e.fd = dh->fd();
+            e.cpuWritten = true;
+        }
+        if(e.fd >= 0) {
+            e.ptr = const_cast<uint8_t*>(f.getData().data());
+            e.bytes = pixels;
+        }
+        return e;
+    };
+    bool pathLogged = false;
 
-        stereo->execute(commandQueue, leftBuffer, rightBuffer, disparityBuffer, confidenceBuffer);
-
-#ifdef TIMING
-        {
-            const auto& pd = stereo->get_profiling_data();
-            if(pd.enabled && logger) {
-                for(const auto& kv : pd.timings_ms) {
-                    logger->debug("GPUStereo {} took {:.3f} ms", kv.first, kv.second);
-                }
-                auto itTotal = pd.timings_ms.find("total");
-                auto itU = pd.timings_ms.find("upload");
-                auto itD = pd.timings_ms.find("download");
-                if(itTotal != pd.timings_ms.end() && itU != pd.timings_ms.end() && itD != pd.timings_ms.end()) {
-                    const double net = itTotal->second - itU->second - itD->second;
-                    if(net >= 0.0 && std::isfinite(net)) {
-                        logger->debug("GPUStereo net took {:.3f} ms", net);
-                    }
-                }
+    // Send one engine result (encoded on the GPU, or encoded here on the CPU) to the connected outputs.
+    auto emit = [&]() {
+        Job job = std::move(inFlight.front());
+        inFlight.pop_front();
+        const auto& meta = job.left;
+        const auto& metaRight = job.right;
+        auto tGotInput = inputTimes.front();
+        inputTimes.pop_front();
+        if(!pathLogged) {
+            pathLogged = true;
+            logger->info("{}: input {}, output encode on the {}", this->getName(), result.zeroCopyInput ? "zero-copy (dma-buf import)" : "copied",
+                         result.encoded ? "GPU (into DMA buffers)" : "CPU");
+        }
+        if(result.encoded) {
+            auto tProcessed = std::chrono::steady_clock::now();
+            {
+                auto blockEvent = this->outputBlockEvent();
+                if(job.disparity) disparity.send(job.disparity);
+                if(job.depth) depth.send(job.depth);
+                if(job.confidence) confidenceMap.send(job.confidence);
             }
+            dai::gate::logTiming(logger, this->getName(), tGotInput, tGotInput, tProcessed, std::chrono::steady_clock::now());
+            return;
         }
-#endif
-
+        static_assert(kSubpixelBits == 4, "encodeClassicalOutputs writes 1/16 px disparity");
+        const auto tEncode = std::chrono::steady_clock::now();
+        std::shared_ptr<ImgFrame> disparityFrame = job.disparity, depthFrame = job.depth, confidenceFrame = job.confidence;
+        float depthNum = 0.f;
         if(depthConnected) {
-            const auto numXScale =
-                static_cast<float>(stereoGeom.baseline_m * stereoConfig.depth_unit_multiplier * stereoGeom.focal_length_px
-                                   * static_cast<double>(1 << stereoConfig.subpixel_bits));
-            cl_uint pixelCount = static_cast<cl_uint>(monoBytes);
-            checkOpenClStatus(clSetKernelArg(depthKernel, 0, sizeof(cl_mem), &disparityBuffer), "depth arg 0");
-            checkOpenClStatus(clSetKernelArg(depthKernel, 1, sizeof(cl_mem), &depthBuffer), "depth arg 1");
-            checkOpenClStatus(clSetKernelArg(depthKernel, 2, sizeof(float), &numXScale), "depth arg 2");
-            checkOpenClStatus(clSetKernelArg(depthKernel, 3, sizeof(cl_uint), &pixelCount), "depth arg 3");
-            size_t globalSize = ((monoBytes + 255) / 256) * 256;
-            size_t localSize = 256;
-            checkOpenClStatus(
-                clEnqueueNDRangeKernel(commandQueue, depthKernel, 1, nullptr, &globalSize, &localSize, 0, nullptr, nullptr), "disp_to_depth");
+            depthNum = depthNumFor(*meta, *metaRight);
+            if(!depthFrame) depthFrame = makeFrame(*meta, pixels * sizeof(uint16_t), ImgFrame::Type::RAW16);
         }
-
-        auto makeFrame = [&](size_t bytes, ImgFrame::Type type) {
-            auto frame = std::make_shared<ImgFrame>();
-            frame->setData(std::vector<std::uint8_t>(bytes));
-            frame->setMetadata(*leftFrame);
-            frame->setWidth(width);
-            frame->setHeight(height);
-            frame->setType(type);
-            frame->fb.stride = frame->fb.width * frame->getBytesPerPixel();
-            return frame;
-        };
-
-        std::shared_ptr<ImgFrame> disparityFrame;
-        if(disparityConnected) {
-            disparityFrame = makeFrame(disparityBytes, ImgFrame::Type::RAW16);
-            auto* mapped =
-                clEnqueueMapBuffer(commandQueue, disparityBuffer, CL_TRUE, CL_MAP_READ, 0, disparityBytes, 0, nullptr, nullptr, &status);
-            checkOpenClStatus(status, "clEnqueueMapBuffer(disparity read)");
-            std::memcpy(disparityFrame->getData().data(), mapped, disparityBytes);
-            checkOpenClStatus(clEnqueueUnmapMemObject(commandQueue, disparityBuffer, mapped, 0, nullptr, nullptr), "unmap disparity");
+        if(disparityConnected && !disparityFrame) disparityFrame = makeFrame(*meta, pixels * sizeof(uint16_t), ImgFrame::Type::RAW16);
+        if(confidenceConnected && !confidenceFrame) confidenceFrame = makeFrame(*meta, pixels, ImgFrame::Type::RAW8);
+        // Single pass straight into the output frames (disparity is needed for depth even when not sent).
+        uint16_t* dispOut = disparityFrame ? reinterpret_cast<uint16_t*>(disparityFrame->getData().data()) : (depthFrame ? disp16.data() : nullptr);
+        encodeClassicalOutputs(result.disparity.data(),
+                               result.confidence.data(),
+                               pixels,
+                               confidenceThreshold,
+                               depthNum,
+                               dispOut,
+                               depthFrame ? reinterpret_cast<uint16_t*>(depthFrame->getData().data()) : nullptr,
+                               confidenceFrame ? confidenceFrame->getData().data() : nullptr);
+        encodeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - tEncode).count();
+        if(++encodeCount == 300) {
+            logger->debug("{}: output encode {:.2f} ms / frame (mean of 300, incl. frame allocation)", this->getName(), 1000.0 * encodeSeconds / encodeCount);
+            encodeSeconds = 0.0;
+            encodeCount = 0;
         }
-
-        std::shared_ptr<ImgFrame> depthFrame;
-        if(depthConnected) {
-            depthFrame = makeFrame(disparityBytes, ImgFrame::Type::RAW16);
-            auto* mapped = clEnqueueMapBuffer(commandQueue, depthBuffer, CL_TRUE, CL_MAP_READ, 0, disparityBytes, 0, nullptr, nullptr, &status);
-            checkOpenClStatus(status, "clEnqueueMapBuffer(depth read)");
-            std::memcpy(depthFrame->getData().data(), mapped, disparityBytes);
-            checkOpenClStatus(clEnqueueUnmapMemObject(commandQueue, depthBuffer, mapped, 0, nullptr, nullptr), "unmap depth");
-        }
-
-        std::shared_ptr<ImgFrame> confidenceFrame;
-        if(confidenceConnected) {
-            confidenceFrame = makeFrame(monoBytes, ImgFrame::Type::RAW8);
-            auto* mapped =
-                clEnqueueMapBuffer(commandQueue, confidenceBuffer, CL_TRUE, CL_MAP_READ, 0, monoBytes, 0, nullptr, nullptr, &status);
-            checkOpenClStatus(status, "clEnqueueMapBuffer(confidence read)");
-            std::memcpy(confidenceFrame->getData().data(), mapped, monoBytes);
-            checkOpenClStatus(clEnqueueUnmapMemObject(commandQueue, confidenceBuffer, mapped, 0, nullptr, nullptr), "unmap confidence");
-        }
-
         auto tProcessed = std::chrono::steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
@@ -377,8 +436,82 @@ void GPUStereo::run() {
             if(depthFrame) depth.send(depthFrame);
             if(confidenceFrame) confidenceMap.send(confidenceFrame);
         }
-        auto tAbsoluteEnd = std::chrono::steady_clock::now();
-        dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
+        dai::gate::logTiming(logger, this->getName(), tGotInput, tGotInput, tProcessed, std::chrono::steady_clock::now());
+    };
+
+    auto submit = [&](std::shared_ptr<ImgFrame> l, std::shared_ptr<ImgFrame> r) {
+        if(!isGray8(*l) || !isGray8(*r)) {
+            throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
+        }
+        if(static_cast<int>(l->getWidth()) != width || static_cast<int>(l->getHeight()) != height || static_cast<int>(r->getWidth()) != width
+           || static_cast<int>(r->getHeight()) != height) {
+            throw std::runtime_error("GPUStereo frame dimensions changed mid-stream");
+        }
+        if(l->getData().size() < pixels || r->getData().size() < pixels) {  // tightly packed RAW8/GRAY8 expected
+            throw std::runtime_error("GPUStereo input frame smaller than width*height");
+        }
+        if((l->fb.stride != 0 && static_cast<int>(l->fb.stride) != width) || (r->fb.stride != 0 && static_cast<int>(r->fb.stride) != width)) {
+            throw std::runtime_error("GPUStereo expects tightly packed RAW8/GRAY8 inputs (stride == width)");
+        }
+        classical::FrameInput in;
+        Job job;
+        job.left = l;
+        job.right = r;
+        in.userTag = l->getSequenceNum();
+        in.extLeft = dmaImage(*l);
+        in.extRight = dmaImage(*r);
+        if(in.extLeft.fd < 0 || in.extRight.fd < 0) {  // copied at submit: keep only the metadata, the input buffers return at once
+            in.extLeft = in.extRight = classical::ExternalImage{};
+            in.left = l->getData().data();
+            in.right = r->getData().data();
+            for(auto* f : {&job.left, &job.right}) {
+                auto m = std::make_shared<ImgFrame>();
+                m->setMetadata(**f);
+                *f = m;
+            }
+        }
+        if(dmabuf) {  // GPU encode into DMA-heap output frames (the CPU encodes into them if the engine cannot)
+            in.encode.enabled = true;
+            in.encode.threshold = confidenceThreshold;
+            if(depthConnected) in.encode.depthNum = depthNumFor(*l, *r);
+            auto target = [&](std::shared_ptr<ImgFrame>& frame, size_t bytes, ImgFrame::Type type, classical::ExternalImage& out) {
+                frame = makeDmaFrame(*l, bytes, type);
+                out.fd = std::static_pointer_cast<DmaHeapMemory>(frame->data)->fd();
+                out.ptr = frame->getData().data();
+                out.bytes = bytes;
+            };
+            if(disparityConnected) target(job.disparity, pixels * sizeof(uint16_t), ImgFrame::Type::RAW16, in.outDisparity);
+            if(depthConnected) target(job.depth, pixels * sizeof(uint16_t), ImgFrame::Type::RAW16, in.outDepth);
+            if(confidenceConnected) target(job.confidence, pixels, ImgFrame::Type::RAW8, in.outConfidence);
+        }
+        while(!engine->submit(in)) {
+            engine->wait(result);  // all pipelines busy: finish the oldest first
+            emit();
+        }
+        inFlight.push_back(std::move(job));
+        inputTimes.push_back(std::chrono::steady_clock::now());
+    };
+
+    submit(leftFrame, rightFrame);
+    while(mainLoop()) {
+        // Send every finished result immediately (do not hold them until the next input arrives).
+        while(engine->pending() > 0 && engine->poll(result)) emit();
+        bool timedOut = false;
+        std::shared_ptr<MessageGroup> pair;
+        {
+            auto blockEvent = this->inputBlockEvent();
+            pair = pairInternal.get<MessageGroup>(std::chrono::milliseconds(2), timedOut);
+        }
+        if(timedOut || !pair) continue;
+        std::shared_ptr<ImgFrame> l;
+        std::shared_ptr<ImgFrame> r;
+        unpackPair(pair, l, r);
+        submit(l, r);
+    }
+    while(engine->pending() > 0 && engine->wait(result)) {
+        // drain: results of frames already submitted
+        inFlight.pop_front();
+        inputTimes.pop_front();
     }
 }
 
