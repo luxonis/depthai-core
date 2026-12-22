@@ -45,5 +45,6 @@ void bind_okvisslamnode(pybind11::module& m, void* pCallstack) {
         .def("setLocalTransform", &OkvisSLAM::setLocalTransform, py::arg("transform"))
         .def("setImuExtrinsics", &OkvisSLAM::setImuExtrinsics, py::arg("imuExtr"))
         .def("setFinalTrajectoryPath", &OkvisSLAM::setFinalTrajectoryPath, py::arg("path"))
+        .def("setPoseSmoothing", &OkvisSLAM::setPoseSmoothing, py::arg("enable"))
         .def("runSyncOnHost", &OkvisSLAM::runSyncOnHost, py::arg("runOnHost"));
 }

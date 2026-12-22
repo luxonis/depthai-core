@@ -156,6 +156,11 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
         finalTrajectoryPath = path;
     }
 
+    /// Enable Huber-gated constant-velocity Kalman smoothing on `transform` position (orientation and `imuOdom` unchanged). Default: false.
+    void setPoseSmoothing(bool enable) {
+        poseSmoothing = enable;
+    }
+
     /// Run internal stereo Sync node on host (set true for offline dataset replay).
     void runSyncOnHost(bool runOnHost);
 
@@ -187,6 +192,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     bool publishMapPoints = false;
     bool useImuCalibration = true;
     bool useSpecTranslation = true;
+    bool poseSmoothing = false;
     int64_t imuTimeOffsetNs = 0;
     int imuUpdateRate = 200;
 };

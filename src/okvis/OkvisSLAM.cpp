@@ -4,6 +4,10 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <Eigen/LU>
+#include <Eigen/QR>
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -21,6 +25,7 @@
 #include <okvis/cameras/RadialTangentialDistortion.hpp>
 #include <okvis/cameras/RadialTangentialDistortion8.hpp>
 #include <opencv2/core.hpp>
+#include <thread>
 
 #include "../utility/PimplImpl.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
@@ -108,6 +113,75 @@ std::string findVocabularyDir(const std::string& explicitDir) {
         if(f.good()) return dir;
     }
     throw std::runtime_error("OkvisSLAM: DBoW2 vocabulary 'small_voc.yml.gz' not found. Call setVocabularyDir() or set OKVIS_VOCABULARY_DIR.");
+}
+
+std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefitRationalToEquidistant(
+    const std::vector<float>& rawDist, int width, int height, double fx, double fy, double cx, double cy) {
+    constexpr std::array<double, 7> FIT_LIMITS_DEG = {75.0, 72.5, 70.0, 67.5, 65.0, 62.5, 60.0};
+    constexpr double FIT_MAX_ERROR_PX = 0.2;
+    constexpr int NUM_SAMPLES = 3000;
+    constexpr double PI = 3.14159265358979323846;
+
+    std::array<double, 8> d{};
+    for(size_t i = 0; i < std::min<size_t>(rawDist.size(), 8); ++i) d[i] = static_cast<double>(rawDist[i]);
+    if(std::max(std::abs(d[2]), std::abs(d[3])) > 1e-3) return std::nullopt;
+    for(size_t i = 8; i < rawDist.size(); ++i) {
+        if(std::abs(static_cast<double>(rawDist[i])) > 1e-9) return std::nullopt;
+    }
+
+    const double k1 = d[0], k2 = d[1], k3 = d[4], k4 = d[5], k5 = d[6], k6 = d[7];
+    double rCorner = 0.0;
+    for(double u : {0.0, static_cast<double>(width)}) {
+        for(double v : {0.0, static_cast<double>(height)}) {
+            rCorner = std::max(rCorner, std::hypot((u - cx) / fx, (v - cy) / fy));
+        }
+    }
+    const double fMax = std::max(fx, fy);
+
+    for(double limitDeg : FIT_LIMITS_DEG) {
+        const double limitRad = limitDeg * PI / 180.0;
+        std::vector<double> thetas;
+        std::vector<double> rds;
+        thetas.reserve(NUM_SAMPLES);
+        rds.reserve(NUM_SAMPLES);
+        double prevRd = 0.0;
+        for(int i = 0; i < NUM_SAMPLES; ++i) {
+            const double th = 1e-3 + (limitRad - 1e-3) * static_cast<double>(i) / static_cast<double>(NUM_SAMPLES - 1);
+            const double t = std::tan(th);
+            const double r2 = t * t;
+            const double r4 = r2 * r2;
+            const double r6 = r4 * r2;
+            const double den = 1.0 + k4 * r2 + k5 * r4 + k6 * r6;
+            if(den <= 0.0) break;
+            const double rd = t * (1.0 + k1 * r2 + k2 * r4 + k3 * r6) / den;
+            if(rd <= prevRd || rd > rCorner) break;
+            prevRd = rd;
+            thetas.push_back(th);
+            rds.push_back(rd);
+        }
+        const Eigen::Index n = static_cast<Eigen::Index>(thetas.size());
+        if(n < 100) continue;
+
+        Eigen::MatrixXd A(n, 4);
+        Eigen::VectorXd b(n);
+        for(Eigen::Index i = 0; i < n; ++i) {
+            const double th = thetas[static_cast<size_t>(i)];
+            const double th2 = th * th;
+            const double th3 = th2 * th;
+            A(i, 0) = th3;
+            A(i, 1) = th3 * th2;
+            A(i, 2) = th3 * th2 * th2;
+            A(i, 3) = th3 * th2 * th2 * th2;
+            b(i) = rds[static_cast<size_t>(i)] - th;
+        }
+        const Eigen::Vector4d k = A.colPivHouseholderQr().solve(b);
+        const double errPx = (A * k - b).cwiseAbs().maxCoeff() * fMax;
+        if(errPx <= FIT_MAX_ERROR_PX) {
+            const double fovDeg = thetas.back() * 180.0 / PI;
+            return std::make_tuple(std::array<double, 4>{k(0), k(1), k(2), k(3)}, errPx, fovDeg);
+        }
+    }
+    return std::nullopt;
 }
 
 void ensureGlogInitialized() {
@@ -217,6 +291,69 @@ class OkvisImuOdometry {
     std::deque<ImuSample> samples;
 };
 
+class PoseKalman {
+   public:
+    explicit PoseKalman(double sigmaA = 2.0, double sigmaR = 0.05, double gateStd = 2.0) : sa2(sigmaA * sigmaA), r2(sigmaR * sigmaR), gate(gateStd) {}
+
+    void reset() {
+        initialized = false;
+        lastTNs = 0;
+        x.setZero();
+        P.setZero();
+    }
+
+    Eigen::Vector3d update(int64_t tNs, const Eigen::Vector3d& p) {
+        if(!initialized) {
+            x.head<3>() = p;
+            x.tail<3>().setZero();
+            P.setZero();
+            P.topLeftCorner<3, 3>() = Eigen::Matrix3d::Identity() * r2;
+            P.bottomRightCorner<3, 3>() = Eigen::Matrix3d::Identity();
+            lastTNs = tNs;
+            initialized = true;
+            return p;
+        }
+        const double dt = std::max(static_cast<double>(tNs - lastTNs) * 1e-9, 1e-3);
+        lastTNs = tNs;
+
+        Eigen::Matrix<double, 6, 6> F = Eigen::Matrix<double, 6, 6>::Identity();
+        F.topRightCorner<3, 3>() = Eigen::Matrix3d::Identity() * dt;
+        const double dt2 = dt * dt;
+        const double dt3 = dt2 * dt;
+        const double dt4 = dt2 * dt2;
+        Eigen::Matrix<double, 6, 6> Q = Eigen::Matrix<double, 6, 6>::Zero();
+        Q.topLeftCorner<3, 3>() = Eigen::Matrix3d::Identity() * (sa2 * dt4 * 0.25);
+        Q.topRightCorner<3, 3>() = Eigen::Matrix3d::Identity() * (sa2 * dt3 * 0.5);
+        Q.bottomLeftCorner<3, 3>() = Q.topRightCorner<3, 3>();
+        Q.bottomRightCorner<3, 3>() = Eigen::Matrix3d::Identity() * (sa2 * dt2);
+
+        x = F * x;
+        P = F * P * F.transpose() + Q;
+
+        const Eigen::Matrix3d S = P.topLeftCorner<3, 3>() + Eigen::Matrix3d::Identity() * r2;
+        const Eigen::Matrix3d SInv = S.inverse();
+        const Eigen::Vector3d y = p - x.head<3>();
+        const double d = std::sqrt(std::max(0.0, y.dot(SInv * y)));
+        const double w = (d > 0.0) ? std::min(1.0, gate / d) : 1.0;
+
+        const Eigen::Matrix<double, 6, 3> K = P.leftCols<3>() * SInv;
+        x += K * (w * y);
+        Eigen::Matrix<double, 6, 6> I_KH = Eigen::Matrix<double, 6, 6>::Identity();
+        I_KH.leftCols<3>() -= K;
+        P = I_KH * P;
+        return x.head<3>();
+    }
+
+   private:
+    double sa2;
+    double r2;
+    double gate;
+    bool initialized = false;
+    int64_t lastTNs = 0;
+    Eigen::Matrix<double, 6, 1> x = Eigen::Matrix<double, 6, 1>::Zero();
+    Eigen::Matrix<double, 6, 6> P = Eigen::Matrix<double, 6, 6>::Zero();
+};
+
 }  // namespace okvis_slam
 
 class OkvisSLAM::Impl {
@@ -246,9 +383,11 @@ class OkvisSLAM::Impl {
 
     std::mutex framesMtx;
     std::map<int64_t, std::shared_ptr<ImgFrame>> frames;
+    int64_t lastFrameTsNs = -1;
 
     std::mutex propMtx;
     okvis_slam::OkvisImuOdometry imuOdometry;
+    okvis_slam::PoseKalman poseKalman;
     Odometry::TrackingStatus frameStatus = Odometry::TrackingStatus::OK;
 
     std::shared_ptr<Odometry> makeOdometry(const Eigen::Isometry3d& T_ws,
@@ -345,6 +484,11 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
                 if(d.imuExtrinsics) {
                     T_SC = *d.imuExtrinsics;
                 } else {
+                    const auto imuSocket = calibHandler.getEepromData().imuExtrinsics.toCameraSocket;
+                    if(static_cast<int>(imuSocket) < 0) {
+                        throw std::runtime_error("OkvisSLAM: no camera-to-IMU extrinsics in device calibration for " + toString(camID)
+                                                 + ". Calibrate IMU extrinsics, pass setImuExtrinsics(), or provide a YAML via setConfigPath().");
+                    }
                     T_SC = toIsometry(calibHandler.getCameraToImuExtrinsics(camID, useSpecTranslation, LengthUnit::METER));
                 }
                 T_SC_0 = T_SC;
@@ -369,21 +513,40 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             camType.isUsed = true;
 
             if(model == CameraModel::Perspective) {
-                auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::RadialTangentialDistortion8>>(
-                    w, h, fx, fy, cx, cy, okvis::cameras::RadialTangentialDistortion8(dist[0], dist[1], dist[2], dist[3], dist[4], dist[5], dist[6], dist[7]));
-                cam->initialiseUndistortMaps();
-                cam->initialiseCameraAwarenessMaps();
-                d.params.nCameraSystem.addCamera(
-                    T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::RadialTangential8, true, camType);
+                if(const auto fit = tryRefitRationalToEquidistant(dist, w, h, fx, fy, cx, cy)) {
+                    const auto& [k, errPx, fovDeg] = *fit;
+                    LOG(INFO) << "OkvisSLAM: " << toString(camID) << " rational distortion refitted as equidistant within " << fovDeg << " deg (max error "
+                              << errPx << " px)";
+                    auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::EquidistantDistortion>>(
+                        w, h, fx, fy, cx, cy, okvis::cameras::EquidistantDistortion(k[0], k[1], k[2], k[3]));
+                    cam->initialiseUndistortMaps();
+                    cam->initialiseCameraAwarenessMaps();
+                    d.params.nCameraSystem.addCamera(
+                        T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
+                } else {
+                    std::array<double, 8> dc{};
+                    for(size_t i = 0; i < std::min<size_t>(dist.size(), 8); ++i) dc[i] = double(dist[i]);
+                    auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::RadialTangentialDistortion8>>(
+                        w, h, fx, fy, cx, cy, okvis::cameras::RadialTangentialDistortion8(dc[0], dc[1], dc[2], dc[3], dc[4], dc[5], dc[6], dc[7]));
+                    cam->initialiseUndistortMaps();
+                    cam->initialiseCameraAwarenessMaps();
+                    d.params.nCameraSystem.addCamera(T_SC_ptr,
+                                                     std::static_pointer_cast<const okvis::cameras::CameraBase>(cam),
+                                                     okvis::cameras::NCameraSystem::RadialTangential8,
+                                                     true,
+                                                     camType);
+                }
             } else if(model == CameraModel::Fisheye) {
+                std::array<double, 4> dc{};
+                for(size_t i = 0; i < std::min<size_t>(dist.size(), 4); ++i) dc[i] = double(dist[i]);
                 auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::EquidistantDistortion>>(
-                    w, h, fx, fy, cx, cy, okvis::cameras::EquidistantDistortion(dist[0], dist[1], dist[2], dist[3]));
+                    w, h, fx, fy, cx, cy, okvis::cameras::EquidistantDistortion(dc[0], dc[1], dc[2], dc[3]));
                 cam->initialiseUndistortMaps();
                 cam->initialiseCameraAwarenessMaps();
                 d.params.nCameraSystem.addCamera(
                     T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
             } else {
-                throw std::runtime_error("OkvisSLAM: unsupported camera distortion model");
+                throw std::runtime_error("OkvisSLAM: unsupported camera distortion model for " + toString(camID));
             }
         }
 
@@ -406,14 +569,14 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         d.params.imu.sigma_g_c = 2.0e-3;
         d.params.imu.sigma_a_c = 2.0e-2;
         d.params.imu.sigma_bg = 0.03;
-        d.params.imu.sigma_ba = 0.1;
+        d.params.imu.sigma_ba = 0.3;
         d.params.imu.sigma_gw_c = 2.0e-4;
         d.params.imu.sigma_aw_c = 2.0e-2;
         d.params.imu.g = 9.81007;
         d.params.imu.g0 = Eigen::Vector3d::Zero();
         d.params.imu.a0 = Eigen::Vector3d::Zero();
 
-        // Frontend defaults
+        // Frontend defaults (36.0 matches OKVIS2 EuRoC/TUM-VI configs; scaling up to 44+ hurts 20 Hz timing on OAK4)
         d.params.frontend.detection_threshold = 36.0;
         d.params.frontend.absolute_threshold = 150.0;
         d.params.frontend.matching_threshold = 60.0;
@@ -509,12 +672,20 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
                 status = Odometry::TrackingStatus::LOST;
                 break;
         }
+        Eigen::Isometry3d T_out = T_WS;
         {
             std::lock_guard<std::mutex> lck(impl.propMtx);
             impl.frameStatus = status;
             impl.imuOdometry.restart(tNs, T_WS, state.v_W, state.b_g, state.b_a, status == Odometry::TrackingStatus::LOST);
+            if(poseSmoothing) {
+                if(status == Odometry::TrackingStatus::LOST) {
+                    impl.poseKalman.reset();
+                } else {
+                    T_out.translation() = impl.poseKalman.update(tNs, T_WS.translation());
+                }
+            }
         }
-        auto out = impl.makeOdometry(T_WS, state.v_W, state.omega_S, tNs, tNs + impl.deviceMinusHostNs.load(), status);
+        auto out = impl.makeOdometry(T_out, state.v_W, state.omega_S, tNs, tNs + impl.deviceMinusHostNs.load(), status);
         if(frame) {
             out->setTimestampDevice(frame->getTimestampDevice(CameraExposureOffset::MIDDLE));
             out->setSequenceNum(frame->getSequenceNum());
@@ -585,7 +756,8 @@ void OkvisSLAM::stereoCB(std::shared_ptr<ADatatype> in) {
     }
 
     const int64_t tNs = toNs(leftFrame->getTimestamp(CameraExposureOffset::MIDDLE));
-    if(tNs <= 0) return;
+    if(tNs <= 0 || tNs <= d.lastFrameTsNs) return;
+    d.lastFrameTsNs = tNs;
 
     {
         std::lock_guard<std::mutex> lck(d.framesMtx);
@@ -657,8 +829,8 @@ void OkvisSLAM::run() {
         d.initCv.wait(lck, [&]() { return d.ready.load() || d.stopping.load() || !mainLoop(); });
     }
     while(mainLoop() && !d.stopping) {
-        if(d.estimator) {
-            d.estimator->processFrame();
+        if(!d.estimator || !d.estimator->processFrame()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
     if(d.estimator) {
