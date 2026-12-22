@@ -642,6 +642,12 @@ target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/
 target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 
+dai_add_test(rvc4_fps_regulator_test src/onhost_tests/rvc4_fps_regulator_test.cpp)
+target_sources(rvc4_fps_regulator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FpsRegulator.cpp)
+target_include_directories(rvc4_fps_regulator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_fps_regulator_test onhost ci)
+set_tests_properties(rvc4_fps_regulator_test PROPERTIES TIMEOUT 10)
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
