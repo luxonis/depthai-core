@@ -68,14 +68,16 @@ TEST_CASE("sparse pointcloud") {
 }
 
 TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
-    const bool useDevice = GENERATE(false, true);
+    const auto [useDevice, runOnHost] = GENERATE(table<bool, bool>({{false, true}, {true, true}, {true, false}}));
+    CAPTURE(useDevice, runOnHost);
     dai::Pipeline pipeline(useDevice);
-    if(useDevice && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping distorted pointcloud test: PointCloud node is not supported on RVC2.");
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
 
     auto pointcloud = pipeline.create<dai::node::PointCloud>();
+    pointcloud->setRunOnHost(runOnHost);
     pointcloud->initialConfig->setOrganized(true);
     pointcloud->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
 
@@ -104,6 +106,7 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     depthFrame->setTransformation(transformation);
 
     pipeline.start();
+    REQUIRE(pointcloud->sync->runOnHost() == runOnHost);
     depthInQ->send(depthFrame);
 
     bool timedOut = false;
