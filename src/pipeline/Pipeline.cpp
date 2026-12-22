@@ -2124,7 +2124,11 @@ void PipelineImpl::waitForHostNodes() {
     for(const auto& node : getAllNodes()) {
         if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
         if(!buildingOnHost) {  // Device firmware: every node returns runOnHost(); only RecordVideo flushes in stop()
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT) || defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
             if(!std::dynamic_pointer_cast<node::RecordVideo>(node)) continue;
+#else
+            continue;
+#endif
         } else if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)) {
             continue;  // Blocked in an XLink read or write until the device close; wait() joins them
         }
@@ -2431,7 +2435,8 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 }
 
 void PipelineImpl::stop() {
-    if(MessageQueueAccess::callbackDepth > 0 || onHostNodeThread()) {  // Caller may hold a lock another node waits on
+    if(MessageQueueAccess::callbackDepth > 0
+       || ThreadedNode::Impl::current() != nullptr) {  // Caller may be joined by another stop() or hold a lock another node waits on
         stopAsync();
         return;
     }

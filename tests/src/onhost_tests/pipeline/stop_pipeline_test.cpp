@@ -1,6 +1,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -184,7 +185,50 @@ class WorkerStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, WorkerS
     }
 };
 
+struct CrossStopBarrier {
+    std::mutex mtx;
+    std::condition_variable cv;
+    int arrived = 0;
+};
+
+class CrossPipelineStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, CrossPipelineStopNode> {
+   public:
+    constexpr static const char* NAME = "CrossPipelineStopNode";
+    dai::Pipeline* other = nullptr;
+    std::shared_ptr<CrossStopBarrier> barrier;
+    void run() override {
+        {
+            std::unique_lock<std::mutex> lock(barrier->mtx);
+            ++barrier->arrived;
+            barrier->cv.notify_all();
+            barrier->cv.wait(lock, [this]() { return barrier->arrived == 2 || !isRunning(); });
+        }
+        other->stop();
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
 }  // namespace
+
+TEST_CASE("stop() from host nodes of two pipelines stopping each other returns") {
+    dai::Pipeline a(false);
+    dai::Pipeline b(false);
+    auto barrier = std::make_shared<CrossStopBarrier>();
+    auto nodeA = a.create<CrossPipelineStopNode>();
+    auto nodeB = b.create<CrossPipelineStopNode>();
+    nodeA->other = &b;
+    nodeA->barrier = barrier;
+    nodeB->other = &a;
+    nodeB->barrier = barrier;
+    a.start();
+    b.start();
+    a.wait();  // A hang fails through the ctest timeout
+    b.wait();
+    REQUIRE_FALSE(a.isRunning());
+    REQUIRE_FALSE(b.isRunning());
+}
 
 TEST_CASE("stop() from a host node thread holding a mutex returns when another node locks it") {
     dai::Pipeline p(false);
