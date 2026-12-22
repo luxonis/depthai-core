@@ -60,8 +60,11 @@ while True:
     cfg.setTimestamp(src.getTimestamp())
     if cfg.getTimestamp() != src.getTimestamp():
         raise RuntimeError("SpatialImgDetections timestamp copy failed")
-    cfg.setTimestampDevice(src.getTimestampDevice())
-    if cfg.getTimestampDevice() != src.getTimestampDevice():
+    device_ts = src.getTimestampDevice()
+    if not device_ts or device_ts == src.getTimestamp():
+        raise RuntimeError("Expected a nonzero device timestamp distinct from the host timestamp")
+    cfg.setTimestampDevice(device_ts)
+    if cfg.getTimestampDevice() != device_ts:
         raise RuntimeError("SpatialImgDetections device timestamp copy failed")
 
     # Reuse source message to preserve existing payload allocation for segmask data.
@@ -356,6 +359,7 @@ void setCommonMessageFields(dai::ImgDetections& msg, int seqNo, int timestampMs)
 void setCommonMessageFields(dai::SpatialImgDetections& msg, int seqNo, int timestampMs) {
     msg.setSequenceNum(seqNo);
     msg.setTimestamp(std::chrono::steady_clock::now() + std::chrono::milliseconds{timestampMs});
+    msg.setTimestampDevice(msg.getTimestamp() + std::chrono::milliseconds{500});
     dai::ImgTransformation transform(640, 400);
     transform.addCrop(10, 8, 300, 180).addScale(0.8F, 0.75F);
     msg.transformation = transform;
