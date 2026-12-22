@@ -1736,13 +1736,13 @@ void DeviceBase::setExternalStrobeEnable(dai::CameraBoardSocket exposureMasterSo
     pimpl->rpcCallCheckedVoid("setExternalStrobeEnableExposureMaster", exposureMasterSocket);
 }
 
-// void DeviceBase::setStrobeExposureTimeTmp(uint32_t ns, bool active_level) {
-//     pimpl->rpcCallCheckedVoid("setStrobeExposureTimeTmp", ns, active_level);
-// }
-
 void DeviceBase::setStrobeExposureTimeTmp(uint32_t ns, bool active_level) {
     pimpl->rpcCallCheckedVoid("setStrobeExposureTimeTmp", ns, active_level);
 }
+
+// void DeviceBase::setExternalStrobeOffset(uint32_t ns, bool active_level) {
+//     pimpl->rpcCallCheckedVoid("setStrobeExposureTimeTmp", ns, active_level);
+// }
 
 dai::Version DeviceBase::getIMUFirmwareVersion() {
     isClosed();

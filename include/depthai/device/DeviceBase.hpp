@@ -1337,7 +1337,7 @@ class DeviceBase {
      */
     void setExternalStrobeEnable(dai::CameraBoardSocket exposureMasterSocket);
 
-    // void setStrobeExposureTimeTmp(uint32_t ns, bool active_level);
+    void setStrobeExposureTimeTmp(uint32_t ns, bool active_level);
 
     /**
      * Mock camera features from a recording. Used for holistic record and replay.

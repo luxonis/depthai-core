@@ -1241,15 +1241,15 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             py::arg("exposureMasterSocket"),
             DOC(dai, DeviceBase, setExternalStrobeEnable, 2))
-        // .def(
-        //     "setStrobeExposureTimeTmp",
-        //     [](DeviceBase& d, uint32_t ns, bool active_level) {
-        //         py::gil_scoped_release release;
-        //         d.setStrobeExposureTimeTmp(ns, active_level);
-        //     },
-        //     py::arg("ns"),
-        //     py::arg("active_level"),
-        //     DOC(dai, DeviceBase, setStrobeExposureTimeTmp))
+        .def(
+            "setStrobeExposureTimeTmp",
+            [](DeviceBase& d, uint32_t ns, bool active_level) {
+                py::gil_scoped_release release;
+                d.setStrobeExposureTimeTmp(ns, active_level);
+            },
+            py::arg("ns"),
+            py::arg("active_level"),
+            DOC(dai, DeviceBase, setStrobeExposureTimeTmp))
         .def(
             "getDeviceName",
             [](DeviceBase& d) {

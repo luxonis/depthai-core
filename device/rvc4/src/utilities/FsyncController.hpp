@@ -153,12 +153,12 @@ class FsyncController {
 
     bool isExternalFrameSyncSignalPresent();
 
-    // void setStrobeExposureTimeTmp(uint32_t ns, bool active_level);
-    void setExternalStrobeOffset(uint32_t ns) {
-        std::unique_lock<std::recursive_mutex> lock(mtx);
-        m_strobeStartOffset = ns;
-        updateExternalStrobeExposure(m_lastExternalStrobeExposure);
-    }
+    void setStrobeExposureTimeTmp(uint32_t ns, bool active_level);
+    // void setExternalStrobeOffset(uint32_t ns) {
+    //     std::unique_lock<std::recursive_mutex> lock(mtx);
+    //     m_strobeStartOffset = ns;
+    //     updateExternalStrobeExposure(m_lastExternalStrobeExposure);
+    // }
 
    private:
     int getDutyCycle(int stmFd);
