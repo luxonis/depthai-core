@@ -77,7 +77,9 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     }
 
     auto pointcloud = pipeline.create<dai::node::PointCloud>();
-    pointcloud->setRunOnHost(runOnHost);
+    if(useDevice) {
+        pointcloud->setRunOnHost(runOnHost);
+    }
     pointcloud->initialConfig->setOrganized(true);
     pointcloud->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
 
@@ -106,6 +108,7 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     depthFrame->setTransformation(transformation);
 
     pipeline.start();
+    REQUIRE(pointcloud->runOnHost() == runOnHost);
     REQUIRE(pointcloud->sync->runOnHost() == runOnHost);
     depthInQ->send(depthFrame);
 
