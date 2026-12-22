@@ -31,6 +31,7 @@
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
+#include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
@@ -106,6 +107,7 @@ void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
         }
         if(device->getPlatform() != Platform::RVC2) continue;
         std::size_t ios = node->getInputRefs().size();
+        if(const auto aggregation = std::dynamic_pointer_cast<node::internal::PipelineEventAggregation>(node)) ios -= aggregation->inputs.size();
         for(const auto* output : node->getOutputRefs()) {
             if(output->getName() != "pipelineEventOutput") ios++;
         }
