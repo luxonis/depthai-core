@@ -173,6 +173,38 @@ cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
 
+### Building with a local Basalt source
+
+To iterate on a local checkout of Basalt instead of letting vcpkg fetch it from GitHub, build and install `luxonis/basalt-headers` (`vcpkg_deps` branch) and `luxonis/basalt` (`depthai` branch) into a shared install prefix, then point `depthai-core` to that prefix.
+
+**Prerequisites:** CMake `CONFIG` packages for `Eigen3` (>= 3.4), `Sophus`, `cereal`, `fmt`, `TBB`, `magic_enum`, and `OpenCV` (`core`, `imgproc`, `calib3d`, `highgui`) must be discoverable via your system paths or `CMAKE_PREFIX_PATH` (for example, from a prior `vcpkg_installed/<triplet>` directory).
+
+1. Clone and install `basalt-headers` (use the `vcpkg_deps` branch, which provides CMake install/export rules):
+   ```
+   git clone -b vcpkg_deps https://github.com/luxonis/basalt-headers.git
+   cmake -S basalt-headers -B basalt-headers/build \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt-headers/build --target install --parallel [num CPU cores]
+   ```
+2. Clone and install `basalt` (use the `depthai` branch, which provides the `basalt_sdk` target):
+   ```
+   git clone -b depthai https://github.com/luxonis/basalt.git
+   cmake -S basalt -B basalt/build \
+       -DBASALT_SDK_ONLY=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt/build --target install --parallel [num CPU cores]
+   ```
+3. Configure and build `depthai-core` with `DEPTHAI_BASALT_SUPPORT=ON` and `CMAKE_PREFIX_PATH` set to the install prefix:
+   ```
+   cmake -S . -B build \
+       -DDEPTHAI_BASALT_SUPPORT=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install
+   cmake --build build --parallel [num CPU cores]
+   ```
+
+> ℹ️ By default (`DEPTHAI_VCPKG_INTERNAL_ONLY=ON`), vcpkg does not pull `basalt` and CMake resolves `basalt-headers` and `basalt_sdk` from `CMAKE_PREFIX_PATH`. If you build with `-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, vcpkg enables the `basalt` feature automatically; remove `"basalt"` from `vcpkg.json` (or `cmake/depthaiVcpkgFeatures.cmake`) while iterating locally.
+
 ## Building the FW
 
 The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
