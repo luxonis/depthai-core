@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <exception>
@@ -161,24 +162,57 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
 }
 
     #ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
+static void pruneFirmwareCache(const fs::path& directory) {
+    std::error_code ec;
+    if(!fs::is_directory(fs::symlink_status(directory, ec))) return;
+    const auto staleBefore = fs::file_time_type::clock::now() - std::chrono::hours(24);
+    for(fs::directory_iterator entry(directory, ec), end; !ec && entry != end; entry.increment(ec)) {
+        std::error_code entryError;
+        if(!fs::is_regular_file(entry->symlink_status(entryError))) continue;
+        const auto name = platform::pathToUtf8String(entry->path().filename());
+        const bool oldFirmware = name.size() == 68 && name.compare(64, 4, ".cmd") == 0 && name.find_first_not_of("0123456789abcdef") == 64;
+        const bool staleTemporary = name.compare(0, 5, ".tmp-") == 0 && entry->last_write_time(entryError) < staleBefore && !entryError;
+        if(oldFirmware || staleTemporary) {
+            fs::remove(entry->path(), entryError);
+            if(entryError) logger::debug("Resources - could not remove old firmware cache entry {}: {}", entry->path(), entryError.message());
+        }
+    }
+}
+
 static void storeCachedFirmware(const fs::path& path, const std::vector<std::uint8_t>& bytes) {
     std::error_code ec;
     const auto parent = path.parent_path();
     fs::create_directories(parent, ec);
-    if(ec || !fs::is_directory(fs::symlink_status(parent, ec))) return;
+    if(ec || !fs::is_directory(fs::symlink_status(parent, ec))) {
+        logger::debug("Resources - could not use firmware cache directory {}: {}", parent, ec ? ec.message() : "not a directory");
+        return;
+    }
 
     static std::atomic<std::uint64_t> sequence{0};
     const auto temporary = parent / fmt::format(".tmp-{}-{}", utility::currentProcessId(), sequence.fetch_add(1, std::memory_order_relaxed));
         #ifdef _WIN32
     std::FILE* out = nullptr;
-    if(_wfopen_s(&out, temporary.c_str(), L"wbx") != 0) return;
+    const auto openError = _wfopen_s(&out, temporary.c_str(), L"wbx");
         #else
     std::FILE* out = std::fopen(temporary.c_str(), "wbx");
-    if(!out) return;
+    const auto openError = out ? 0 : errno;
         #endif
+    if(openError != 0) {
+        logger::debug("Resources - could not create firmware cache file {}: {}", temporary, std::error_code(openError, std::generic_category()).message());
+        return;
+    }
     const bool written = std::fwrite(bytes.data(), 1, bytes.size(), out) == bytes.size();
     const bool closed = std::fclose(out) == 0;
-    if(written && closed) fs::rename(temporary, path, ec);
+    if(written && closed) {
+        fs::rename(temporary, path, ec);
+        if(!ec) {
+            pruneFirmwareCache(parent);
+            return;
+        }
+        logger::debug("Resources - could not publish firmware cache file {}: {}", path, ec.message());
+    } else {
+        logger::debug("Resources - could not {} firmware cache file {}", written ? "close" : "write", temporary);
+    }
     fs::remove(temporary, ec);
 }
     #endif
@@ -187,18 +221,22 @@ static std::vector<std::uint8_t> readUniversalFirmware() {
     #ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
     fs::path cachePath;
     try {
-        cachePath = platform::getDaiCacheDir() / "firmware" / (DEPTHAI_RVC2_FIRMWARE_SHA256 ".cmd");
-    } catch(const fs::filesystem_error&) {
+        cachePath = platform::getDaiCacheDir() / "firmware" / "universal.cmd";
+    } catch(const fs::filesystem_error& e) {
+        logger::debug("Resources - could not locate firmware cache directory: {}", e.what());
     }
     if(!cachePath.empty()) {
         try {
             auto bytes = platform::readBinaryFile(cachePath, DEPTHAI_RVC2_FIRMWARE_SIZE);
             unsigned char hash[SHA256_DIGEST_LENGTH];
             if(SHA256(bytes.data(), bytes.size(), hash) && fmt::format("{:02x}", fmt::join(hash, "")) == DEPTHAI_RVC2_FIRMWARE_SHA256) {
+                pruneFirmwareCache(cachePath.parent_path());
                 logger::debug("Resources - loaded {} from disk cache", MAIN_FW_PATH);
                 return bytes;
             }
-        } catch(const std::ios_base::failure&) {
+            logger::debug("Resources - discarding firmware cache hit at {}: SHA-256 mismatch", cachePath);
+        } catch(const std::ios_base::failure& e) {
+            logger::debug("Resources - skipping firmware cache: {}", e.what());
         }
     }
     auto files = readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH});

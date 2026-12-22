@@ -244,12 +244,10 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         const auto searchLimit = milliseconds(first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS);
         first = false;
         auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, static_cast<int>(std::min(searchLimit, remaining).count()));
-        bootedFallback.reset();
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
                 if(device.state != searchState) continue;
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
-                    if(!bootedFallback && device.status == X_LINK_SUCCESS) bootedFallback = device;
                     continue;
                 }
                 if(device.status == X_LINK_SUCCESS) {
@@ -262,6 +260,10 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
             if(found) break;
         }
         if(found) break;
+
+        const auto booted = std::find_if(
+            devices.begin(), devices.end(), [](const DeviceInfo& device) { return device.state == X_LINK_BOOTED && device.status == X_LINK_SUCCESS; });
+        if(booted != devices.end()) bootedFallback = *booted;
 
         if(cb) cb();
 

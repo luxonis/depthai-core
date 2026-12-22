@@ -413,6 +413,13 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_AUTOCALIBRATION              | Runs recalibration of the stereo pair and, by default, flashes successful calibration to non-volatile memory (EEPROM). `CONTINUOUS`: runs check repetitively; `ON_START`: runs calibration only at the start of the pipeline; `OFF`: no recalibration. The same mode can be configured from code with `pipeline.setAutoCalibrationMode(...)`. If this environment variable is set, it overrides the pipeline-set value. AutoCalibration currently initializes only for stereo inputs at 1280x800. |
 
 
+### RVC2 firmware cache
+
+DepthAI stores one extracted universal RVC2 firmware binary at `<DepthAI cache root>/firmware/universal.cmd`.
+It verifies the file against the embedded firmware on each use and replaces it when a different SDK firmware version is needed.
+Successful cache access removes older versioned files and temporary writes older than 24 hours. If the cache is unavailable,
+DepthAI unpacks the embedded firmware directly. Set `DEPTHAI_LEVEL=debug` to see why a cache read or write was skipped.
+
 ## Running tests
 
 For pull requests targeting `main` or `develop`, expand the successful checks

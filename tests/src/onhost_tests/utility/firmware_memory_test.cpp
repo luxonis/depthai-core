@@ -118,6 +118,27 @@ TEST_CASE("the RVC2 firmware cache returns the embedded bytes and repairs invali
         REQUIRE((resources.getDeviceFirmware(false) == unpacked));
         REQUIRE(std::distance(fs::directory_iterator(cacheFolder), fs::directory_iterator()) == 1);
     }
+    SECTION("a store removes old firmware and only stale temporary files") {
+        const auto oldFirmware = cacheFolder / (std::string(64, 'a') + ".cmd");
+        const auto staleTemporary = cacheFolder / ".tmp-100-0";
+        const auto freshTemporary = cacheFolder / ".tmp-101-0";
+        for(const auto& file : {oldFirmware, staleTemporary, freshTemporary}) {
+            REQUIRE(static_cast<bool>(std::ofstream(file)));
+        }
+        fs::last_write_time(staleTemporary, fs::file_time_type::clock::now() - std::chrono::hours(48));
+        REQUIRE(fs::remove(cachedFile));
+        REQUIRE((resources.getDeviceFirmware(false) == unpacked));
+        REQUIRE_FALSE(fs::exists(oldFirmware));
+        REQUIRE_FALSE(fs::exists(staleTemporary));
+        REQUIRE(fs::exists(freshTemporary));
+    }
+    SECTION("a warm read removes temporary files that aged out after a store") {
+        const auto temporary = cacheFolder / ".tmp-100-0";
+        REQUIRE(static_cast<bool>(std::ofstream(temporary)));
+        fs::last_write_time(temporary, fs::file_time_type::clock::now() - std::chrono::hours(48));
+        REQUIRE((resources.getDeviceFirmware(false) == unpacked));
+        REQUIRE_FALSE(fs::exists(temporary));
+    }
 #ifndef _WIN32
     SECTION("a FIFO is ignored") {
         REQUIRE(fs::remove(cachedFile));
