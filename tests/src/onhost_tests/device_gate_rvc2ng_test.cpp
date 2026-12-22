@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -77,6 +78,7 @@ class GateFixture {
     std::string upload;
     nlohmann::json creation;
     std::string state = "CREATED";
+    bool refuse = false;
 
     explicit GateFixture(bool cached = false) {
         server.new_task_queue = [] { return new httplib::ThreadPool(1); };
@@ -88,6 +90,11 @@ class GateFixture {
         server.Post("/api/v1/sessions", [this, cached](const auto& request, auto& response) {
             creation = nlohmann::json::parse(request.body);
             requests.push_back("create");
+            if(refuse) {
+                response.status = 401;
+                response.set_content(nlohmann::json{{"error", "Device is in use by session 1 (RUNNING)"}}.dump(), "application/json");
+                return;
+            }
             response.set_content(nlohmann::json{{"id", "test-session"}, {"fwp_exists", cached}}.dump(), "application/json");
         });
         server.Post("/api/v1/sessions/test-session/fwp", [this](const auto& request, auto& response) {
@@ -153,6 +160,36 @@ TEST_CASE("RVC2NG uses the Gate firmware and session lifecycle", "[platform][gat
     REQUIRE(fixture.requests == std::vector<std::string>{"create", "upload", "start", "destroy"});
     REQUIRE_FALSE(fixture.creation.at("fwp_version").get<std::string>().empty());
     REQUIRE_FALSE(fixture.creation.contains("fwp_checksum"));
+}
+
+TEST_CASE("RVC2NG session requests carry a custom keepalive timeout and keep the reason of a refusal", "[.][platform][gate][session-request]") {
+    FirmwareOverride firmwareOverride;
+    dai::DeviceInfo info("127.0.0.1");
+    info.platform = X_LINK_RVC2NG;
+    info.state = X_LINK_GATE;
+    for(const auto timeout : {std::optional<int>{}, std::optional<int>{0}, std::optional<int>{10000}}) {
+        CAPTURE(timeout.value_or(-1));
+        GateFixture fixture;
+        dai::DeviceGate gate(info);
+        REQUIRE((timeout ? gate.createSession(true, std::chrono::milliseconds(*timeout)) : gate.createSession()));
+        REQUIRE(gate.destroySession());
+        fixture.server.stop();
+        fixture.thread.join();
+        REQUIRE(fixture.creation.contains("watchdog_timeout_ms") == timeout.has_value());
+        if(timeout) REQUIRE(fixture.creation.at("watchdog_timeout_ms") == *timeout);
+    }
+
+    GateFixture fixture;
+    fixture.refuse = true;
+    dai::DeviceGate gate(info);
+    REQUIRE_FALSE(gate.createSession());
+    const auto reason = gate.getLastError();
+    REQUIRE(reason.find("Device is in use by session 1") != std::string::npos);
+    REQUIRE_FALSE(gate.startSession());
+    REQUIRE(gate.getLastError() == reason);
+    fixture.server.stop();
+    fixture.thread.join();
+    REQUIRE(fixture.requests == std::vector<std::string>{"create"});
 }
 
 TEST_CASE("RVC2NG uses its embedded firmware when no override is set", "[.][platform][gate][unset-firmware]") {
