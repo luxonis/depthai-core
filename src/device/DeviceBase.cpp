@@ -156,7 +156,7 @@ bool isLoopbackDeviceName(std::string name) {
 
 std::optional<std::chrono::milliseconds> waitForDestroyedSessionExit(dai::DeviceGate& gate, std::chrono::milliseconds timeout) {
     using namespace std::chrono;
-    constexpr auto pollInterval = milliseconds(2);
+    constexpr auto pollInterval = milliseconds(20);
     const auto start = steady_clock::now();
     while(gate.getState() == dai::DeviceGate::SessionState::DESTROYED) {
         if(steady_clock::now() - start >= timeout) {
@@ -174,7 +174,7 @@ namespace dai {
 const std::string MAGIC_PROTECTED_FLASHING_VALUE = "235539980";
 const std::string MAGIC_FACTORY_FLASHING_VALUE = "413424129";
 const std::string MAGIC_FACTORY_PROTECTED_FLASHING_VALUE = "868632271";
-constexpr int DEVICE_SEARCH_FIRST_TIMEOUT_MS = 15;
+constexpr int DEVICE_SEARCH_FIRST_TIMEOUT_MS = 30;
 
 const unsigned int DEFAULT_CRASHDUMP_TIMEOUT_MS = 9000;
 constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
@@ -231,20 +231,18 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
 
 std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::milliseconds timeout, const std::function<void()>& cb) {
     using namespace std::chrono;
-    constexpr auto POOL_SLEEP_TIME = milliseconds(5);
+    constexpr auto POOL_SLEEP_TIME = milliseconds(100);
 
-    auto searchStartTime = steady_clock::now();
+    const auto deadline = steady_clock::now() + timeout;
     bool found = false;
     DeviceInfo deviceInfo;
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
     do {
-        int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
-        if(first) {
-            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
-            first = false;
-        }
-        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
+        const auto remaining = std::max(milliseconds::zero(), duration_cast<milliseconds>(deadline - steady_clock::now()));
+        const auto searchLimit = milliseconds(first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS);
+        first = false;
+        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, static_cast<int>(std::min(searchLimit, remaining).count()));
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
@@ -267,13 +265,13 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
 
         if(cb) cb();
 
-        if(timeout < POOL_SLEEP_TIME) {
-            std::this_thread::sleep_for(timeout);
+        const auto nextSearch = steady_clock::now() + POOL_SLEEP_TIME;
+        if(nextSearch >= deadline) {
+            std::this_thread::sleep_until(deadline);
             break;
-        } else {
-            std::this_thread::sleep_for(POOL_SLEEP_TIME);  // default pool rate
         }
-    } while(steady_clock::now() - searchStartTime < timeout);
+        std::this_thread::sleep_until(nextSearch);
+    } while(steady_clock::now() < deadline);
 
     for(const auto& invalidDevice : invalidDevices) {
         const auto& invalidDeviceInfo = invalidDevice.second;
@@ -1066,7 +1064,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto timeout = getDefaultSearchTime();
         auto startSearchTime = std::chrono::steady_clock::now();
         auto deadline = startSearchTime + timeout;
-        constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(10);
+        constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
         const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
         const auto bootupTimeout = xlink::getBootupTimeout();
 

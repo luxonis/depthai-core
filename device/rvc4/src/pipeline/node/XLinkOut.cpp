@@ -20,7 +20,7 @@ namespace dai {
 namespace gate {
 
 const bool PRINT_DEBUG = false;
-const std::chrono::milliseconds DELAY_AFTER_XLINK_CONNECTION{2};
+const std::chrono::milliseconds DELAY_AFTER_XLINK_CONNECTION{50};
 
 XLinkError_t XLinkOut::writeData(streamId_t streamId, const uint8_t* data, size_t size) const {
     return XLinkWriteData(streamId, data, size);

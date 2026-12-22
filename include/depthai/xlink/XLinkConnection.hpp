@@ -178,7 +178,7 @@ class XLinkConnection {
     bool closed{false};
 
     constexpr static std::chrono::milliseconds WAIT_FOR_CONNECT_TIMEOUT{5000};
-    constexpr static std::chrono::milliseconds POLLING_DELAY_TIME{2};
+    constexpr static std::chrono::milliseconds POLLING_DELAY_TIME{10};
 };
 
 }  // namespace dai

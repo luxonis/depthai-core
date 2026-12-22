@@ -4,14 +4,12 @@
 #include <fmt/std.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <exception>
-#include <atomic>
 #include <fstream>
-#ifndef _WIN32
-#include <unistd.h>
-#endif
 #include <iostream>
 #include <stdexcept>
 #include <unordered_set>
@@ -28,7 +26,13 @@
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/Logging.hpp"
+#include "utility/Platform.hpp"
+#include "utility/ProcessLocal.hpp"
 #include "utility/spdlog-fmt.hpp"
+
+#ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
+    #include <openssl/sha.h>
+#endif
 
 extern "C" {
 #include "bspatch/bspatch.h"
@@ -115,59 +119,9 @@ constexpr static auto DEPTHAI_CMD_OPENVINO_2021_2_PATCH_PATH = "depthai-device-o
 constexpr static auto DEPTHAI_CMD_OPENVINO_2021_3_PATCH_PATH = "depthai-device-openvino-2021.3-" DEPTHAI_DEVICE_VERSION ".patch";
 
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
-static std::vector<std::uint8_t> readFileFast(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary | std::ios::ate);
-    if(!in.is_open()) return {};
-    const auto sz = in.tellg();
-    if(sz <= 0) return {};
-    std::vector<std::uint8_t> buf(static_cast<size_t>(sz));
-    in.seekg(0, std::ios::beg);
-    if(!in.read(reinterpret_cast<char*>(buf.data()), sz)) return {};
-    return buf;
-}
-
-static std::uint64_t fnv1a64(const char* data, size_t size) {
-    std::uint64_t h = 14695981039346656037ULL;
-    for(size_t i = 0; i < size; ++i) {
-        h ^= static_cast<std::uint8_t>(data[i]);
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
 static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrcPath, const std::vector<const char*>& paths) {
     const auto start = std::chrono::steady_clock::now();
     auto tarXz = cmrc::depthai::get_filesystem().open(cmrcPath);
-    std::vector<std::vector<std::uint8_t>> files(paths.size());
-    std::vector<bool> read(paths.size(), false);
-    size_t remaining = paths.size();
-
-    // Content-hashed per-user disk cache avoids repeating 300-500ms xz decompression on every boot while keeping 0 MiB resident in RAM
-    std::error_code ec;
-    const auto contentHash = fnv1a64(tarXz.begin(), static_cast<size_t>(tarXz.size()));
-#ifndef _WIN32
-    const std::string cacheKey = fmt::format("depthai-fw-cache-u{}-{}-{:016x}", static_cast<unsigned long>(::getuid()), cmrcPath, contentHash);
-#else
-    const std::string cacheKey = fmt::format("depthai-fw-cache-{}-{:016x}", cmrcPath, contentHash);
-#endif
-    const fs::path cacheDir = fs::temp_directory_path(ec) / cacheKey;
-    if(!ec) {
-        for(size_t i = 0; i < paths.size(); ++i) {
-            auto cached = readFileFast(cacheDir / paths[i]);
-            if(!cached.empty()) {
-                files[i] = std::move(cached);
-                read[i] = true;
-                --remaining;
-            }
-        }
-        if(remaining == 0) {
-            logger::debug("Resources - loaded {} from disk cache in {}",
-                          fmt::join(paths, ", "),
-                          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start));
-            return files;
-        }
-    }
-
     struct archive* aPtr = archive_read_new();
     DAI_CHECK_IN(aPtr);
     dai::utility::ArchiveUtil archive(aPtr);
@@ -178,6 +132,9 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
         throw std::runtime_error(fmt::format("Could not open embedded tar.xz. Returned {}", r));
     }
 
+    std::vector<std::vector<std::uint8_t>> files(paths.size());
+    std::vector<bool> read(paths.size(), false);
+    size_t remaining = paths.size();
     struct archive_entry* entry = nullptr;
     while(remaining > 0 && (r = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK) {
         const std::string name = archive_entry_pathname(entry);
@@ -186,26 +143,6 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
         archive.readEntry(entry, files[i]);
         read[i] = true;
         --remaining;
-        if(!ec) {
-            fs::create_directories(cacheDir, ec);
-            if(!ec) {
-                const fs::path target = cacheDir / name;
-                static std::atomic<uint64_t> tmpSeq{0};
-#ifndef _WIN32
-                const auto pidTag = static_cast<unsigned long>(::getpid());
-#else
-                const auto pidTag = 0UL;
-#endif
-                const fs::path tmp = cacheDir / fmt::format("{}.tmp.{}.{}", name, pidTag, tmpSeq.fetch_add(1, std::memory_order_relaxed));
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                if(out.is_open() && out.write(reinterpret_cast<const char*>(files[i].data()), static_cast<std::streamsize>(files[i].size()))) {
-                    out.close();
-                    fs::rename(tmp, target, ec);
-                } else {
-                    fs::remove(tmp, ec);
-                }
-            }
-        }
     }
     if(remaining > 0) {
         std::vector<const char*> missing;
@@ -221,6 +158,55 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
                   cmrcPath,
                   std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start));
     return files;
+}
+
+    #ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
+static void storeCachedFirmware(const fs::path& path, const std::vector<std::uint8_t>& bytes) {
+    std::error_code ec;
+    const auto parent = path.parent_path();
+    fs::create_directories(parent, ec);
+    if(ec || !fs::is_directory(fs::symlink_status(parent, ec))) return;
+
+    static std::atomic<std::uint64_t> sequence{0};
+    const auto temporary = parent / fmt::format(".tmp-{}-{}", utility::currentProcessId(), sequence.fetch_add(1, std::memory_order_relaxed));
+        #ifdef _WIN32
+    std::FILE* out = nullptr;
+    if(_wfopen_s(&out, temporary.c_str(), L"wbx") != 0) return;
+        #else
+    std::FILE* out = std::fopen(temporary.c_str(), "wbx");
+    if(!out) return;
+        #endif
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), out) == bytes.size();
+    const bool closed = std::fclose(out) == 0;
+    if(written && closed) fs::rename(temporary, path, ec);
+    fs::remove(temporary, ec);
+}
+    #endif
+
+static std::vector<std::uint8_t> readUniversalFirmware() {
+    #ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
+    fs::path cachePath;
+    try {
+        cachePath = platform::getDaiCacheDir() / "firmware" / (DEPTHAI_RVC2_FIRMWARE_SHA256 ".cmd");
+    } catch(const fs::filesystem_error&) {
+    }
+    if(!cachePath.empty()) {
+        try {
+            auto bytes = platform::readBinaryFile(cachePath, DEPTHAI_RVC2_FIRMWARE_SIZE);
+            unsigned char hash[SHA256_DIGEST_LENGTH];
+            if(SHA256(bytes.data(), bytes.size(), hash) && fmt::format("{:02x}", fmt::join(hash, "")) == DEPTHAI_RVC2_FIRMWARE_SHA256) {
+                logger::debug("Resources - loaded {} from disk cache", MAIN_FW_PATH);
+                return bytes;
+            }
+        } catch(const std::ios_base::failure&) {
+        }
+    }
+    auto files = readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH});
+    if(!cachePath.empty()) storeCachedFirmware(cachePath, files.front());
+    return std::move(files.front());
+    #else
+    return std::move(readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH}).front());
+    #endif
 }
 #endif
 
@@ -288,12 +274,9 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
                 break;
         }
 
-        std::vector<const char*> paths{MAIN_FW_PATH};
-        if(patchPath) paths.push_back(patchPath);
-        auto files = readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, paths);
-        std::vector<std::uint8_t> depthaiBinary = std::move(files[0]);
-
         if(patchPath) {
+            const auto files = readEmbeddedTarXz(CMRC_DEPTHAI_DEVICE_TAR_XZ, {MAIN_FW_PATH, patchPath});
+            const auto& depthaiBinary = files[0];
             logger::debug("Patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version));
             const auto& depthaiPatch = files[1];
 
@@ -310,10 +293,10 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
                     "Error while patching OpenVINO FW version from {} to {}", OpenVINO::getVersionName(MAIN_FW_VERSION), OpenVINO::getVersionName(version)));
             }
 
-            depthaiBinary = std::move(tmpDepthaiBinary);
+            finalFwBinary = std::move(tmpDepthaiBinary);
+        } else {
+            finalFwBinary = readUniversalFirmware();
         }
-
-        finalFwBinary = std::move(depthaiBinary);
 
 #else
         throw std::runtime_error("DepthAI compiled without embedded MyriadX Device FW resources. Provide firmware with DEPTHAI_DEVICE_BINARY or pathToMvcmd.");

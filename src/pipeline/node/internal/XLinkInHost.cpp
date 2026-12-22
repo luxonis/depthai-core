@@ -16,7 +16,7 @@ namespace internal {
 
 namespace {
 constexpr auto CONNECTION_LOSS_GRACE = std::chrono::seconds(10);  // Open after this = not a device loss: the monitor closes lost ones in ~2 watchdog periods
-constexpr auto PARK_POLL_INTERVAL = std::chrono::milliseconds(10);
+constexpr auto PARK_POLL_INTERVAL = std::chrono::milliseconds(100);
 }  // namespace
 
 void XLinkInHost::setStreamName(const std::string& name) {

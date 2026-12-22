@@ -466,13 +466,8 @@ bool XLinkConnection::getRebootOnDestruction() const {
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, const std::filesystem::path& pathToMvcmd) {
-    std::ifstream fwStream(pathToMvcmd, std::ios::binary | std::ios::ate);
-    if(!fwStream.is_open()) throw std::runtime_error(fmt::format("Cannot boot firmware, binary at path: {} doesn't exist", pathToMvcmd));
-    const auto sz = fwStream.tellg();
-    std::vector<uint8_t> package(sz > 0 ? static_cast<size_t>(sz) : 0);
-    fwStream.seekg(0, std::ios::beg);
-    if(sz > 0 && !fwStream.read(reinterpret_cast<char*>(package.data()), sz)) throw std::runtime_error(fmt::format("Failed to read firmware binary at path: {}", pathToMvcmd));
-    return bootAvailableDevice(deviceToBoot, package);
+    auto firmware = platform::readBinaryFile(pathToMvcmd);
+    return bootAvailableDevice(deviceToBoot, firmware);
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, std::vector<std::uint8_t>& mvcmd) {

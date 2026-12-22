@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +34,7 @@ std::string getOSVersion();
 std::filesystem::path getDaiCacheDir();
 
 std::filesystem::path getTempPath();
+std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path, std::optional<std::size_t> expectedSize = std::nullopt);
 
 bool checkPathExists(const std::filesystem::path& path, bool directory = false);
 
