@@ -6,6 +6,7 @@
 
     #include <algorithm>
     #include <cmath>
+    #include <future>
     #include <limits>
     #include <mutex>
     #include <numeric>
@@ -526,29 +527,60 @@ void Stitching::run() {
             modeLogged = true;
         }
 
-        std::vector<cv::Mat> images;
+        std::vector<std::shared_ptr<ImgFrame>> frames;
         std::vector<ImgTransformation> transformations;
-        std::shared_ptr<ImgFrame> first;
-        images.reserve(inputNames.size());
+        frames.reserve(inputNames.size());
         transformations.reserve(inputNames.size());
+        bool hasTwoPlaneInput = false;
         for(const auto& name : inputNames) {
             const auto entry = group->group.find(name);
             DAI_CHECK_V(entry != group->group.end(), "Stitching input {} is missing from the synchronized group", name);
             auto frame = std::dynamic_pointer_cast<ImgFrame>(entry->second);
             DAI_CHECK_V(frame != nullptr, "Stitching input {} did not receive an ImgFrame", name);
-            if(first == nullptr) first = frame;
+            const auto type = frame->getType();
+            if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21) hasTwoPlaneInput = true;
+            transformations.push_back(frame->getTransformation());
+            frames.push_back(std::move(frame));
+        }
+        std::shared_ptr<ImgFrame> first = frames.empty() ? nullptr : frames.front();
 
-            auto image = (currentProperties.mode == Mode::PLANAR_PROJECTION || currentProperties.useInputCalibration) ? utility::getCvFrameView(*frame)
-                                                                                                                      : frame->getCvFrame();
+        const bool useView = currentProperties.mode == Mode::PLANAR_PROJECTION || currentProperties.useInputCalibration;
+        auto decodeFrame = [useView](const std::shared_ptr<ImgFrame>& frame) -> cv::Mat {
+            auto image = useView ? utility::getCvFrameView(*frame) : frame->getCvFrame();
             if(image.depth() != CV_8U) image.convertTo(image, CV_8U);  // Saturates like the BGR888i output always did
             if(image.channels() == 1) {
                 cv::Mat bgr;
                 cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
-                images.push_back(std::move(bgr));
-            } else {
-                images.push_back(image);
+                return bgr;
             }
-            transformations.push_back(frame->getTransformation());
+            return image;
+        };
+
+        std::vector<cv::Mat> images(frames.size());
+        if(hasTwoPlaneInput && frames.size() >= 2) {
+            std::vector<std::future<cv::Mat>> pending;
+            pending.reserve(frames.size() - 1);
+            for(size_t i = 1; i < frames.size(); ++i) {
+                pending.push_back(std::async(std::launch::async, [&decodeFrame, &frames, i]() { return decodeFrame(frames[i]); }));
+            }
+            std::exception_ptr decodeError;
+            try {
+                images[0] = decodeFrame(frames[0]);
+            } catch(...) {
+                decodeError = std::current_exception();
+            }
+            for(size_t i = 0; i < pending.size(); ++i) {
+                try {
+                    images[i + 1] = pending[i].get();
+                } catch(...) {
+                    if(!decodeError) decodeError = std::current_exception();
+                }
+            }
+            if(decodeError) std::rethrow_exception(decodeError);
+        } else {
+            for(size_t i = 0; i < frames.size(); ++i) {
+                images[i] = decodeFrame(frames[i]);
+            }
         }
 
         if(currentProperties.mode == Mode::PLANAR_PROJECTION) {
