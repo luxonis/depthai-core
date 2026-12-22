@@ -177,9 +177,14 @@ TEST_CASE("UDP timesync answers a device and carries calls both ways", "[timesyn
     CHECK(reply.status == 5);
     CHECK(reply.first == 8);
 
-    host.setRpcHandler([](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload& out) -> uint16_t {
+    const int first = 0, second = 0;  // two owners: each handler answers its own method
+    host.setRpcHandler(&first, [](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload& out) -> uint16_t {
         out[0] = static_cast<uint8_t>(in[0] + 1);
         return method == 0x0203 ? 0 : TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
+    });
+    host.setRpcHandler(&second, [](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload& out) -> uint16_t {
+        out[0] = static_cast<uint8_t>(in[0] + 2);
+        return method == 0x0204 ? 0 : TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
     });
     UdpRpc request{UDP_MAGIC, UDP_VERSION, UDP_RPC_CALL, TEST_TOKEN, 1000, 0x0203, 0, {41}};
     device.send(request);
@@ -188,4 +193,16 @@ TEST_CASE("UDP timesync answers a device and carries calls both ways", "[timesyn
     CHECK(response.callId == 1000);
     CHECK(response.status == 0);
     CHECK(response.payload[0] == 42);
+    UdpRpc request2{UDP_MAGIC, UDP_VERSION, UDP_RPC_CALL, TEST_TOKEN, 1001, 0x0204, 0, {41}};
+    device.send(request2);
+    REQUIRE(device.receive(response, UDP_RPC_REPLY, 1000ms));
+    CHECK(response.callId == 1001);
+    CHECK(response.status == 0);
+    CHECK(response.payload[0] == 43);
+    host.setRpcHandler(&second, nullptr);
+    UdpRpc request3{UDP_MAGIC, UDP_VERSION, UDP_RPC_CALL, TEST_TOKEN, 1002, 0x0204, 0, {41}};
+    device.send(request3);
+    REQUIRE(device.receive(response, UDP_RPC_REPLY, 1000ms));
+    CHECK(response.callId == 1002);
+    CHECK(response.status == TimesyncUdpResponder::RPC_UNKNOWN_METHOD);
 }

@@ -39,8 +39,9 @@ class TimesyncUdpResponder {
     bool ok() const;
     uint64_t answered() const;
 
-    void setRpcHandler(RpcHandler handler);
+    void setRpcHandler(const void* owner, RpcHandler handler);  // the owner's handler; nullptr removes it. A call goes to each until one knows its method
     void call(uint16_t method, const RpcPayload& payload, std::chrono::milliseconds deadline, RpcDone done);
+    static bool withDevice(const void* device, const std::function<void(TimesyncUdpResponder&)>& fn);  // false: the device has no responder
 
    private:
     struct Call {
@@ -68,7 +69,7 @@ class TimesyncUdpResponder {
     std::atomic<bool> stopRequested{false};
     std::atomic<uint64_t> answeredCount{0};
     std::mutex rpcMtx;
-    RpcHandler rpcHandler;
+    std::vector<std::pair<const void*, RpcHandler>> rpcHandlers;
     std::vector<Call> calls;
     uint32_t nextCallId = 1;
     std::array<std::array<uint8_t, 56>, 16> replies{};  // the last replies sent (call id at offset 16, 0 = empty)

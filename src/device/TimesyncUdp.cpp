@@ -474,9 +474,14 @@ TimesyncUdpResponder::~TimesyncUdpResponder() {
     }
 }
 
-void TimesyncUdpResponder::setRpcHandler(RpcHandler handler) {
+void TimesyncUdpResponder::setRpcHandler(const void* key, RpcHandler handler) {
     std::lock_guard<std::mutex> lock(rpcMtx);
-    rpcHandler = std::move(handler);
+    rpcHandlers.erase(std::remove_if(rpcHandlers.begin(), rpcHandlers.end(), [key](const auto& h) { return h.first == key; }), rpcHandlers.end());
+    if(handler) rpcHandlers.emplace_back(key, std::move(handler));
+}
+
+bool TimesyncUdpResponder::withDevice(const void* device, const std::function<void(TimesyncUdpResponder&)>& fn) {
+    return withResponder(device, fn);
 }
 
 bool TimesyncUdpResponder::sendPacket(const void* packet, size_t size) {
@@ -549,7 +554,7 @@ void TimesyncUdpResponder::receiveRpc(const void* packet) {
         if(done) done(true, m.status, payload);
         return;
     }
-    RpcHandler handler;
+    std::vector<std::pair<const void*, RpcHandler>> handlers;
     {
         std::lock_guard<std::mutex> lock(rpcMtx);
         for(const auto& r : replies) {
@@ -560,12 +565,16 @@ void TimesyncUdpResponder::receiveRpc(const void* packet) {
                 return;
             }
         }
-        handler = rpcHandler;
+        handlers = rpcHandlers;
     }
     RpcPayload out{};
     UdpRpc reply = m;
     reply.type = UDP_RPC_REPLY;
-    reply.status = handler ? handler(m.method, payload, out) : RPC_UNKNOWN_METHOD;
+    reply.status = RPC_UNKNOWN_METHOD;
+    for(const auto& handler : handlers) {
+        reply.status = handler.second(m.method, payload, out);
+        if(reply.status != RPC_UNKNOWN_METHOD) break;
+    }
     memcpy(reply.payload, out.data(), sizeof(reply.payload));
     {
         std::lock_guard<std::mutex> lock(rpcMtx);
@@ -846,21 +855,22 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
     if(group->members.empty()) return;
     const std::weak_ptr<SyncStartGroup> weak = group;
     for(size_t i = 0; i < group->members.size(); i++) {
-        withResponder(group->members[i].device, [&weak, i](TimesyncUdpResponder& responder) {
-            responder.setRpcHandler([weak, i](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload&) -> uint16_t {
-                if(method != sync_start::READY) return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
-                const auto g = weak.lock();
-                if(!g) return sync_start::STALE;
-                sync_start::Ready ready;
-                memcpy(&ready, in.data(), sizeof(ready));
-                std::lock_guard<std::mutex> lock(g->mtx);
-                if(ready.generation != g->generation) return sync_start::STALE;
-                g->members[i].ready = true;
-                g->members[i].gridMilliFps = ready.gridMilliFps;
-                g->members[i].ptpMinusHostNs = ready.ptpMinusHostNs;
-                g->cv.notify_all();
-                return sync_start::OK;
-            });
+        withResponder(group->members[i].device, [&weak, &group, i](TimesyncUdpResponder& responder) {
+            responder.setRpcHandler(group.get(),
+                                    [weak, i](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload&) -> uint16_t {
+                                        if(method != sync_start::READY) return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
+                                        const auto g = weak.lock();
+                                        if(!g) return sync_start::STALE;
+                                        sync_start::Ready ready;
+                                        memcpy(&ready, in.data(), sizeof(ready));
+                                        std::lock_guard<std::mutex> lock(g->mtx);
+                                        if(ready.generation != g->generation) return sync_start::STALE;
+                                        g->members[i].ready = true;
+                                        g->members[i].gridMilliFps = ready.gridMilliFps;
+                                        g->members[i].ptpMinusHostNs = ready.ptpMinusHostNs;
+                                        g->cv.notify_all();
+                                        return sync_start::OK;
+                                    });
         });
     }
     group->thread = std::thread([g = group.get()]() { g->coordinate(); });
@@ -944,7 +954,7 @@ SyncStartGroup::~SyncStartGroup() {
     }
     cv.notify_all();
     if(thread.joinable()) thread.join();
-    for(auto& m : members) withResponder(m.device, [](TimesyncUdpResponder& responder) { responder.setRpcHandler(nullptr); });
+    for(auto& m : members) withResponder(m.device, [this](TimesyncUdpResponder& responder) { responder.setRpcHandler(this, nullptr); });
 }
 
 #else
@@ -961,7 +971,10 @@ bool TimesyncUdpResponder::ok() const {
 uint64_t TimesyncUdpResponder::answered() const {
     return 0;
 }
-void TimesyncUdpResponder::setRpcHandler(RpcHandler) {}
+void TimesyncUdpResponder::setRpcHandler(const void*, RpcHandler) {}
+bool TimesyncUdpResponder::withDevice(const void*, const std::function<void(TimesyncUdpResponder&)>&) {
+    return false;
+}
 void TimesyncUdpResponder::call(uint16_t, const RpcPayload&, std::chrono::milliseconds, RpcDone done) {
     if(done) done(false, 0, RpcPayload{});
 }
