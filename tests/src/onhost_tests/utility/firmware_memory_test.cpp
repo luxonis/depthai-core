@@ -95,7 +95,7 @@ TEST_CASE("the RVC2 firmware cache returns the embedded bytes and repairs invali
         fs::last_write_time(cachedFile, fs::file_time_type::clock::now() - std::chrono::hours(24));
         const auto timestamp = fs::last_write_time(cachedFile);
         REQUIRE((resources.getDeviceFirmware(false) == unpacked));
-        REQUIRE(fs::last_write_time(cachedFile) == timestamp);
+        REQUIRE((fs::last_write_time(cachedFile) == timestamp));
     }
     SECTION("a truncated file is replaced") {
         fs::resize_file(cachedFile, 1);
