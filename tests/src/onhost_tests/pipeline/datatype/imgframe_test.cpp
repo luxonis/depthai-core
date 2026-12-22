@@ -1028,7 +1028,8 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
 
     static constexpr size_t kExtraStep = 64;
     struct PaddedAllocator : cv::MatAllocator {
-        cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+        cv::UMatData* allocate(
+            int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
             if(dims == 2 && data == nullptr && step != nullptr) {
                 const size_t paddedStep = static_cast<size_t>(sizes[1]) * CV_ELEM_SIZE(type) + kExtraStep;
                 const size_t total = paddedStep * static_cast<size_t>(sizes[0]);
@@ -1052,24 +1053,24 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
 
     const int threadsBefore = cv::getNumThreads();
     const std::vector<std::pair<int, int>> resolutions = {
-        {12, 4},      // < 16px width fallback
-        {16, 2},      // minimum AVX2 size
-        {18, 4},      // AVX2 + 2px tail
-        {300, 300},   // NN preview (non-multiple of 16)
-        {416, 416},   // YOLO preview
-        {640, 400},   // THE_400_P
-        {640, 480},   // THE_480_P
-        {804, 672},   // VD55H1 (non-multiple of 16)
-        {1280, 720},  // THE_720_P
-        {1280, 800},  // THE_800_P
-        {1920, 1080}, // THE_1080_P
-        {1920, 1200}, // THE_1200_P
-        {2592, 1944}, // THE_5_MP
-        {3840, 2160}, // THE_4_K
-        {4000, 3000}, // THE_4000X3000
-        {4056, 3040}, // THE_12_MP (non-multiple of 16)
-        {4208, 3120}, // THE_13_MP
-        {4224, 3136}, // THE_4224X3136
+        {12, 4},       // < 16px width fallback
+        {16, 2},       // minimum AVX2 size
+        {18, 4},       // AVX2 + 2px tail
+        {300, 300},    // NN preview (non-multiple of 16)
+        {416, 416},    // YOLO preview
+        {640, 400},    // THE_400_P
+        {640, 480},    // THE_480_P
+        {804, 672},    // VD55H1 (non-multiple of 16)
+        {1280, 720},   // THE_720_P
+        {1280, 800},   // THE_800_P
+        {1920, 1080},  // THE_1080_P
+        {1920, 1200},  // THE_1200_P
+        {2592, 1944},  // THE_5_MP
+        {3840, 2160},  // THE_4_K
+        {4000, 3000},  // THE_4000X3000
+        {4056, 3040},  // THE_12_MP (non-multiple of 16)
+        {4208, 3120},  // THE_13_MP
+        {4224, 3136},  // THE_4224X3136
     };
 
     cv::RNG rng(12345);

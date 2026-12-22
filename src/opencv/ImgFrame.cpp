@@ -54,43 +54,55 @@ __attribute__((target("avx2"))) inline void convertNv12RowAvx2(const uint8_t* yR
     const __m128i g8 = _mm_packus_epi16(_mm256_castsi256_si128(g16), _mm256_extracti128_si256(g16, 1));
     const __m128i r8 = _mm_packus_epi16(_mm256_castsi256_si128(r16), _mm256_extracti128_si256(r16, 1));
 
-    const __m128i out0 = _mm_or_si128(
-        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1, 5)),
-                     _mm_shuffle_epi8(g8, _mm_setr_epi8(-1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1))),
-        _mm_shuffle_epi8(r8, _mm_setr_epi8(-1, -1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1)));
-    const __m128i out1 = _mm_or_si128(
-        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(-1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10, -1)),
-                     _mm_shuffle_epi8(g8, _mm_setr_epi8(5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10))),
-        _mm_shuffle_epi8(r8, _mm_setr_epi8(-1, 5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1)));
-    const __m128i out2 = _mm_or_si128(
-        _mm_or_si128(_mm_shuffle_epi8(b8, _mm_setr_epi8(-1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1, -1)),
-                     _mm_shuffle_epi8(g8, _mm_setr_epi8(-1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1))),
-        _mm_shuffle_epi8(r8, _mm_setr_epi8(10, -1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15)));
+    // Pack 16 B, G, R bytes into 48 interleaved BGR bytes across three 16-byte stores.
+    const __m128i shufB0 = _mm_setr_epi8(0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1, 5);
+    const __m128i shufG0 = _mm_setr_epi8(-1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1);
+    const __m128i shufR0 = _mm_setr_epi8(-1, -1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1);
+    const __m128i shufB1 = _mm_setr_epi8(-1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10, -1);
+    const __m128i shufG1 = _mm_setr_epi8(5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10);
+    const __m128i shufR1 = _mm_setr_epi8(-1, 5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1);
+    const __m128i shufB2 = _mm_setr_epi8(-1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1, -1);
+    const __m128i shufG2 = _mm_setr_epi8(-1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1);
+    const __m128i shufR2 = _mm_setr_epi8(10, -1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15);
+
+    const __m128i out0 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB0), _mm_shuffle_epi8(g8, shufG0)), _mm_shuffle_epi8(r8, shufR0));
+    const __m128i out1 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB1), _mm_shuffle_epi8(g8, shufG1)), _mm_shuffle_epi8(r8, shufR1));
+    const __m128i out2 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB2), _mm_shuffle_epi8(g8, shufG2)), _mm_shuffle_epi8(r8, shufR2));
 
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 0), out0);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 16), out1);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 32), out2);
 }
 
+inline void convertNv12TailBlock(const uint8_t* y0, const uint8_t* y1, uint8_t* d0, uint8_t* d1, int col, int u, int v) {
+    const int ruv = kBt601Cvr * v + kBt601Round;
+    const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
+    const int buv = kBt601Cub * u + kBt601Round;
+    for(int dr = 0; dr < 2; ++dr) {
+        const uint8_t* yr = dr == 0 ? y0 : y1;
+        uint8_t* d = dr == 0 ? d0 : d1;
+        for(int dc = 0; dc < 2; ++dc) {
+            const int yy = std::max(0, static_cast<int>(yr[col + dc]) - 16) * kBt601Cy;
+            d[(col + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
+            d[(col + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
+            d[(col + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
+        }
+    }
+}
+
 template <bool IsNv21>
-__attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(const uint8_t* yPtr,
-                                                             size_t yStep,
-                                                             const uint8_t* uvPtr,
-                                                             size_t uvStep,
-                                                             uint8_t* dstPtr,
-                                                             size_t dstStep,
-                                                             int width,
-                                                             int height) {
+__attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(
+    const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, uint8_t* dstPtr, size_t dstStep, int width, int height) {
     const __m256i vCub = _mm256_set1_epi32(kBt601Cub);
     const __m256i vCug = _mm256_set1_epi32(kBt601Cug);
     const __m256i vCvg = _mm256_set1_epi32(kBt601Cvg);
     const __m256i vCvr = _mm256_set1_epi32(kBt601Cvr);
     const __m256i vRnd = _mm256_set1_epi32(kBt601Round);
     const __m128i v128 = _mm_set1_epi8(static_cast<char>(128));
-    const __m128i shufU = IsNv21 ? _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15)
-                                 : _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14);
-    const __m128i shufV = IsNv21 ? _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14)
-                                 : _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15);
+    const __m128i shufU =
+        IsNv21 ? _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15) : _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14);
+    const __m128i shufV =
+        IsNv21 ? _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14) : _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15);
 
     for(int r = 0; r < height; r += 2) {
         const uint8_t* y0 = yPtr + static_cast<size_t>(r) * yStep;
@@ -123,26 +135,13 @@ __attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(const uint8_t* yPtr
         for(; c < width; c += 2) {
             const int u = (IsNv21 ? uv[c + 1] : uv[c]) - 128;
             const int v = (IsNv21 ? uv[c] : uv[c + 1]) - 128;
-            const int ruv = kBt601Cvr * v + kBt601Round;
-            const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
-            const int buv = kBt601Cub * u + kBt601Round;
-            for(int dr = 0; dr < 2; ++dr) {
-                const uint8_t* yr = dr == 0 ? y0 : y1;
-                uint8_t* d = dr == 0 ? d0 : d1;
-                for(int dc = 0; dc < 2; ++dc) {
-                    const int yy = std::max(0, static_cast<int>(yr[c + dc]) - 16) * kBt601Cy;
-                    d[(c + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
-                    d[(c + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
-                    d[(c + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
-                }
-            }
+            convertNv12TailBlock(y0, y1, d0, d1, c, u, v);
         }
     }
 }
 #endif
 
-bool tryConvertTwoPlaneAvx2(
-    const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
+bool tryConvertTwoPlaneAvx2(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
 #ifdef DEPTHAI_HAVE_NV12_AVX2
     static const bool hasAvx2 = __builtin_cpu_supports("avx2");
     if(!hasAvx2 || width < 16 || height < 2 || (width % 2 != 0) || (height % 2 != 0)) {
