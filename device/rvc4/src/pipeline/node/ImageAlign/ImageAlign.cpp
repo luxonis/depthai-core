@@ -128,7 +128,11 @@ std::pair<bool, std::string> ImageAlign::allocatePools(
     }
 
     uint32_t frameSize = std::max(static_cast<uint32_t>(roundf(width * height * bpp)), warp1MinSize);
-    up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
+    if(inputFrameType == ImgFrame::Type::RAW16 && warp1MinSize == 0) {
+        up_plgWarpPool1.reset();  // Fused RAW16 depth align never reads warpPool1; skip allocating unused buffers
+    } else {
+        up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
+    }
 
     uint32_t outFrameSize = std::max(static_cast<uint32_t>(roundf(alignWidth * alignHeight * bpp)), warp2MinSize);
     up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(poolFrames, outFrameSize);
@@ -519,7 +523,8 @@ void ImageAlign::run() {
             logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
         }
 
-        if(properties.backend == Backend::GPU && gpuEligible && !gpuAttempted) {
+        const bool wantGpu = (properties.backend == Backend::GPU || properties.backend == Backend::AUTO);
+        if(wantGpu && gpuEligible && !gpuAttempted) {
             gpuAttempted = true;
             if(dai::utils::hasGPU()) {
                 try {
@@ -528,7 +533,7 @@ void ImageAlign::run() {
                 } catch(const std::exception& error) {
                     logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead. ({})", error.what());
                 }
-            } else {
+            } else if(properties.backend == Backend::GPU) {
                 logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
             }
         }
@@ -557,6 +562,9 @@ void ImageAlign::run() {
         if(fusedDepth && !useGpu) {
             fusedCpuShift();
         } else if(!useGpu) {
+            if(!up_plgWarpPool1) {
+                up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, static_cast<uint32_t>(map_x_1.cols) * static_cast<uint32_t>(map_x_1.rows) * 2U);
+            }
             auto depthImgRectified = up_plgWarpPool1->get();
 
             depthImgRectified->setMetadata(*inputImg);
