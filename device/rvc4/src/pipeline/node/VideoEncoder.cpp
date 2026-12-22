@@ -36,7 +36,7 @@ namespace dai {
 namespace gate {
 
 #define DEFAULT_PROP_MIN_BUFFERS 2
-#define DEFAULT_PROP_MAX_BUFFERS 10
+#define DEFAULT_PROP_MAX_BUFFERS 4
 
 static GstBufferPool* createPool(GstCaps* caps, int width, int height) {
     GstBufferPool* pool = NULL;
