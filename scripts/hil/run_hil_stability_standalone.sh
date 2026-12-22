@@ -47,8 +47,9 @@ remove_apps() {
         oak app uninstall "$id" > /dev/null
     done
 }
-# Removes the app also when the run is closed (Ctrl+C) or fails, and the app of an earlier run that was cut off
-trap 'remove_apps; rm -rf "$APP_DIR"' EXIT
+# Removes the app also when the run is closed (Ctrl+C) or fails, and the app of an earlier run that was cut off.
+# The cleanup ignores further signals (a second Ctrl+C, the SIGHUP of a closed session), and so do its oakctl calls.
+trap 'trap "" INT TERM HUP; remove_apps; rm -rf "$APP_DIR"' EXIT
 trap 'exit 130' INT TERM HUP
 remove_apps
 

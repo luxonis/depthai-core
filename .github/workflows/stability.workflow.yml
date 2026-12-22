@@ -135,18 +135,18 @@ jobs:
             fi
           fi
 
-          # A standalone run needs agent 0.30.0 (OS 1.51.1), the first that reports the exit code of an app
+          # A standalone run needs agent 0.30.0 (OS 1.51.1), the first that reports the exit code of an app.
+          # Without luxonis_os it gets the BOM OS, as the peripheral runs do.
           if [[ "$INPUT_MODE" == standalone ]]; then
             if [[ "$INPUT_PLATFORM/$INPUT_PROTOCOL" != rvc4/tcpip ]]; then
               echo "::error::standalone mode needs platform rvc4 and protocol tcpip"
               exit 1
             fi
             LUXONIS_OS="${{ github.event.inputs.luxonis_os }}"
-            if [[ $(printf '%s\n' 1.51.1 "${LUXONIS_OS:-1.51.1}" | sort -V | head -n1) != 1.51.1 ]]; then
+            if [[ -n "$LUXONIS_OS" && $(printf '%s\n' 1.51.1 "$LUXONIS_OS" | sort -V | head -n1) != 1.51.1 ]]; then
               echo "::error::standalone mode needs luxonis_os 1.51.1 or newer"
               exit 1
             fi
-            UPDATE_LUXONIS_OS="--rvc4-os-version ${LUXONIS_OS:-1.51.1}"
             STABILITY_NAME="depthai-stability-standalone$SUFFIX"
           fi
 
