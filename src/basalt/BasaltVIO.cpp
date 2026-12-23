@@ -1,5 +1,7 @@
 #include "depthai/basalt/BasaltVIO.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <limits>
 #include <cmath>
@@ -160,6 +162,13 @@ basalt::PoseState<double>::SE3 toSE3(const Matrix& m) {
     for(int r = 0; r < 3; r++)
         for(int c = 0; c < 3; c++) R(r, c) = m[r][c];
     return {Eigen::Quaterniond(R).normalized(), Eigen::Vector3d(m[0][3], m[1][3], m[2][3])};
+}
+
+std::array<std::array<float, 3>, 3> toMatrix3(const std::vector<std::vector<float>>& m) {
+    std::array<std::array<float, 3>, 3> out{};
+    for(int r = 0; r < 3; r++)
+        for(int c = 0; c < 3; c++) out[r][c] = m[r][c];
+    return out;
 }
 
 // Yaw + translation (Basalt world is gravity-aligned, z up) that maps pose `now` onto `target`: roll and pitch stay
@@ -457,9 +466,19 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
             auto T_c0_ck = toSE3(calibHandler.getCameraExtrinsics(camID, firstCamera, false, LengthUnit::METER));
             pimpl->calib->T_i_c.push_back(pimpl->calib->T_i_c.front() * T_c0_ck);
         }
-        auto intrinsics = calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight());
-        auto model = calibHandler.getDistortionModel(camID);
-        auto distCoeffs = calibHandler.getDistortionCoefficients(camID);
+        // The frame's own transformation holds the intrinsics of this output (crop and scale included); a host-made
+        // frame without one falls back to the calibration scaled to the frame size.
+        const auto& transformation = frame->getTransformation();
+        const bool fromFrame = transformation.isValid();
+        auto intrinsics = fromFrame ? transformation.getIntrinsicMatrix()
+                                    : toMatrix3(calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight()));
+        auto model = fromFrame ? transformation.getDistortionModel() : calibHandler.getDistortionModel(camID);
+        auto distCoeffs = fromFrame ? transformation.getDistortionCoefficients() : calibHandler.getDistortionCoefficients(camID);
+        distCoeffs.resize(std::max<size_t>(distCoeffs.size(), 8), 0.0f);  // an undistorted frame may carry no coefficients
+        ThreadedNode::pimpl->logger->debug("BasaltVIO camera {} {}x{}: fx={} fy={} cx={} cy={} ({})",
+                                           static_cast<int>(camID), frame->getWidth(), frame->getHeight(),
+                                           intrinsics[0][0], intrinsics[1][1], intrinsics[0][2], intrinsics[1][2],
+                                           fromFrame ? "frame transformation" : "calibration");
         basalt::GenericCamera<Scalar> camera;
         if(model == CameraModel::Perspective) {
             basalt::PinholeRadtan8Camera<Scalar>::VecN params;
