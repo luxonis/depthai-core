@@ -22,6 +22,9 @@ class GPUStereo : public ::dai::node::GPUStereo {
     }
 
     void run() override;
+
+    // Warm the default GPU_ONLY OpenCL binary cache in the background on daemon startup.
+    static void startCacheWarmup();
 };
 
 }  // namespace gate

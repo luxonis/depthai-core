@@ -10,12 +10,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <spdlog/async_logger.h>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "camera/HalBufferMemory.hpp"
@@ -216,11 +219,88 @@ namespace gate {
 // Disparity is in 1/16 px of the input resolution at any size (above 1080p the engine matches on a capped cell=2
 // grid and guide-upsamples back to native input resolution), so depth = baseline * fx / disparity uses the input
 // frame's own focal length.
+void GPUStereo::startCacheWarmup() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            try {
+                const std::string cacheDir = classicalCacheDir(nullptr);
+                if(cacheDir.empty()) return;
+                cl_context context = nullptr;
+                cl_device_id deviceId = nullptr;
+                createGpuContext(context, deviceId);
+                ScopeGuard contextGuard([&] {
+                    if(context) clReleaseContext(context);
+                });
+                classical::Config cfg;
+                cfg.width = 1280;
+                cfg.height = 800;
+                cfg.mode = classical::Mode::GPU_ONLY;
+                cfg.kernelCacheDir = cacheDir;
+                const auto t0 = std::chrono::steady_clock::now();
+                const bool compiled = classical::ClassicalStereo::warmupCache(context, deviceId, cfg);
+                if(compiled) {
+                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    spdlog::info("GPUStereo: warmed default GPU_ONLY OpenCL cache in '{}' ({:.0f} ms)", cacheDir, ms);
+                }
+            } catch(const std::exception& ex) {
+                spdlog::debug("GPUStereo: background OpenCL cache warmup skipped: {}", ex.what());
+            } catch(...) {
+            }
+        }).detach();
+    });
+}
+
 void GPUStereo::run() {
     using classical::ClassicalStereo;
     const int confidenceThreshold = properties.initialConfig.confidenceThreshold;
     constexpr int kSubpixelBits = 4;                  // RAW16 disparity units: 1/16 px
     constexpr double kDepthUnitMultiplier = 1000.0;   // depth in mm
+
+    auto resolveMode = [&]() {
+        auto m = properties.initialConfig.computeMode == GPUStereoConfig::ComputeMode::GPU_ONLY ? classical::Mode::GPU_ONLY : classical::Mode::GPU_CPU;
+        if(const char* modeEnv = std::getenv("DEPTHAI_GPUSTEREO_MODE")) {
+            const std::string ms(modeEnv);
+            if(ms == "gpu_only") m = classical::Mode::GPU_ONLY;
+            else if(ms == "gpu_cpu") m = classical::Mode::GPU_CPU;
+        }
+        return m;
+    };
+    const classical::Mode configuredMode = resolveMode();
+    int configuredMaxDisparity = properties.initialConfig.maxDisparity;
+    if(const char* md = std::getenv("DEPTHAI_GPUSTEREO_MAX_DISPARITY")) configuredMaxDisparity = std::max(0, std::atoi(md));
+    const std::string cacheDir = classicalCacheDir(logger);
+
+    // Overlap OpenCL context creation and kernel program load/compile with camera/ISP/Rectification bring-up.
+    cl_context context = nullptr;
+    cl_device_id deviceId = nullptr;
+    classical::PrewarmedPrograms prewarmed;
+    std::exception_ptr prewarmErr;
+    double prewarmMs = 0.0;
+    std::thread prewarmThread([&] {
+        const auto t0 = std::chrono::steady_clock::now();
+        try {
+            createGpuContext(context, deviceId);
+            classical::Config pcfg;
+            pcfg.width = 1280;
+            pcfg.height = 800;
+            pcfg.mode = configuredMode;
+            pcfg.maxDisparity = configuredMaxDisparity;
+            pcfg.kernelCacheDir = cacheDir;
+            prewarmed = ClassicalStereo::prewarmPrograms(context, deviceId, pcfg);
+        } catch(...) {
+            prewarmErr = std::current_exception();
+        }
+        prewarmMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    });
+    ScopeGuard prewarmJoinGuard([&] {
+        if(prewarmThread.joinable()) prewarmThread.join();
+    });
+    ScopeGuard contextGuard([&] {
+        if(prewarmThread.joinable()) prewarmThread.join();
+        prewarmed = {};
+        if(context) clReleaseContext(context);
+    });
 
     std::shared_ptr<ImgFrame> leftFrame;
     std::shared_ptr<ImgFrame> rightFrame;
@@ -248,22 +328,16 @@ void GPUStereo::run() {
     classical::Config cfg;
     cfg.width = width;
     cfg.height = height;
-    cfg.mode = properties.initialConfig.computeMode == GPUStereoConfig::ComputeMode::GPU_ONLY ? classical::Mode::GPU_ONLY : classical::Mode::GPU_CPU;
-    if(const char* modeEnv = std::getenv("DEPTHAI_GPUSTEREO_MODE")) {
-        const std::string m(modeEnv);
-        if(m == "gpu_only") cfg.mode = classical::Mode::GPU_ONLY;
-        else if(m == "gpu_cpu") cfg.mode = classical::Mode::GPU_CPU;
-    }
+    cfg.mode = configuredMode;
     const bool validatedSize = (width == 1280 && height == 800) || (width == 640 && height == 400);
     if(cfg.mode == classical::Mode::GPU_CPU && !validatedSize) {
         throw std::runtime_error("GPUStereo GPU_CPU mode supports 1280x800 and 640x400 inputs, got " + std::to_string(width) + "x" + std::to_string(height) +
                                  " (GPU_ONLY supports any input size)");
     }
     cfg.temporal = properties.initialConfig.temporalFilter;
-    cfg.maxDisparity = properties.initialConfig.maxDisparity;
-    if(const char* md = std::getenv("DEPTHAI_GPUSTEREO_MAX_DISPARITY")) cfg.maxDisparity = std::max(0, std::atoi(md));
+    cfg.maxDisparity = configuredMaxDisparity;
     if(const char* fif = std::getenv("DEPTHAI_GPUSTEREO_FRAMES_IN_FLIGHT")) cfg.framesInFlight = std::max(0, std::atoi(fif));
-    cfg.kernelCacheDir = classicalCacheDir(logger);
+    cfg.kernelCacheDir = cacheDir;
 
     const bool depthConnected = !depth.getConnections().empty();
     const bool disparityConnected = !disparity.getConnections().empty();
@@ -279,15 +353,13 @@ void GPUStereo::run() {
         rightExtr = rightFrame->transformation.getExtrinsics();
     }
 
-    cl_context context = nullptr;
-    cl_device_id deviceId = nullptr;
-    createGpuContext(context, deviceId);
-    ScopeGuard contextGuard([&] { clReleaseContext(context); });
+    if(prewarmThread.joinable()) prewarmThread.join();
+    if(prewarmErr) std::rethrow_exception(prewarmErr);
     const auto tEngineInit = std::chrono::steady_clock::now();
-    auto engine = std::make_unique<ClassicalStereo>(context, deviceId, cfg);
+    auto engine = std::make_unique<ClassicalStereo>(context, deviceId, cfg, &prewarmed);
     const double initMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tEngineInit).count();
     logger->info("{}: classical stereo, mode {}, {} frames in flight (requested {}; {} MiB device memory per pipeline, budget {} MiB), {}x{}, maxDisparity {}, "
-                 "threshold {}, temporal filter {}, kernel cache '{}', init {:.0f} ms",
+                 "threshold {}, temporal filter {}, kernel cache '{}', prewarm {:.0f} ms, init {:.0f} ms",
                  this->getName(),
                  cfg.mode == classical::Mode::GPU_CPU ? "GPU+CPU" : "GPU-only",
                  engine->framesInFlight(),
@@ -300,6 +372,7 @@ void GPUStereo::run() {
                  confidenceThreshold,
                  cfg.temporal ? "on" : "off",
                  cfg.kernelCacheDir,
+                 prewarmMs,
                  initMs);
     logger->info("{}: {}", this->getName(), engine->geometryInfo());
 
@@ -450,19 +523,28 @@ void GPUStereo::run() {
            || static_cast<int>(r->getHeight()) != height) {
             throw std::runtime_error("GPUStereo frame dimensions changed mid-stream");
         }
-        if(l->getData().size() < pixels || r->getData().size() < pixels) {  // tightly packed RAW8/GRAY8 expected
-            throw std::runtime_error("GPUStereo input frame smaller than width*height");
+        const size_t strideL = l->fb.stride ? static_cast<size_t>(l->fb.stride) : static_cast<size_t>(width);
+        const size_t strideR = r->fb.stride ? static_cast<size_t>(r->fb.stride) : static_cast<size_t>(width);
+        if(strideL < static_cast<size_t>(width) || strideR < static_cast<size_t>(width)) {
+            throw std::runtime_error("GPUStereo expects RAW8/GRAY8 inputs with stride >= width");
         }
-        if((l->fb.stride != 0 && static_cast<int>(l->fb.stride) != width) || (r->fb.stride != 0 && static_cast<int>(r->fb.stride) != width)) {
-            throw std::runtime_error("GPUStereo expects tightly packed RAW8/GRAY8 inputs (stride == width)");
+        const size_t minBytesL = height > 0 ? static_cast<size_t>(height - 1) * strideL + static_cast<size_t>(width) : 0;
+        const size_t minBytesR = height > 0 ? static_cast<size_t>(height - 1) * strideR + static_cast<size_t>(width) : 0;
+        if(l->getData().size() < minBytesL || r->getData().size() < minBytesR) {
+            throw std::runtime_error("GPUStereo input frame smaller than required strided RAW8/GRAY8 image");
         }
         classical::FrameInput in;
+        in.leftStride = strideL;
+        in.rightStride = strideR;
         Job job;
         job.left = l;
         job.right = r;
         in.userTag = l->getSequenceNum();
-        in.extLeft = dmaImage(*l);
-        in.extRight = dmaImage(*r);
+        const bool packedInputs = (strideL == static_cast<size_t>(width)) && (strideR == static_cast<size_t>(width));
+        if(packedInputs) {
+            in.extLeft = dmaImage(*l);
+            in.extRight = dmaImage(*r);
+        }
         if(in.extLeft.fd < 0 || in.extRight.fd < 0) {  // copied at submit: keep only the metadata, the input buffers return at once
             in.extLeft = in.extRight = classical::ExternalImage{};
             in.left = l->getData().data();

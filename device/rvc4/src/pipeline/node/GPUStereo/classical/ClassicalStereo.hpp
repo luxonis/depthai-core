@@ -92,6 +92,8 @@ struct EncodeParams {
 struct FrameInput {
     const uint8_t* left = nullptr;
     const uint8_t* right = nullptr;
+    size_t leftStride = 0;   // row stride in bytes for host inputs (0 = tightly packed width)
+    size_t rightStride = 0;
     ExternalImage extLeft, extRight;
     float fx = 0.f, baselineMm = 0.f;
     uint64_t userTag = 0;
@@ -119,14 +121,32 @@ struct Stats {
     uint64_t importFailures = 0;                        // failed dma-buf imports (fallback to copies / CPU encode)
 };
 
+struct PrewarmedPrograms {
+    struct State;
+    std::unique_ptr<State> state;
+    PrewarmedPrograms();
+    ~PrewarmedPrograms();
+    PrewarmedPrograms(PrewarmedPrograms&&) noexcept;
+    PrewarmedPrograms& operator=(PrewarmedPrograms&&) noexcept;
+};
+
 class ClassicalStereo {
    public:
     // ctx/dev are borrowed (must outlive the engine). Throws std::runtime_error on errors
     // (unsupported resolution, OpenCL failures, kernel build log on build failure).
-    ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg);
+    // If prewarmed matches this engine's compiled program parameters, its cl_programs and
+    // cached binaries are adopted directly instead of rebuilding/reloading.
+    ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed = nullptr);
     ~ClassicalStereo();
     ClassicalStereo(const ClassicalStereo&) = delete;
     ClassicalStereo& operator=(const ClassicalStereo&) = delete;
+
+    // Build or load OpenCL programs for cfg ahead of frame #1 (e.g. while cameras/ISP start up).
+    static PrewarmedPrograms prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg);
+    // Compile any missing binaries for cfg into cfg.kernelCacheDir if not already present in
+    // cfg.kernelCacheDir or a read-only system prebuilt cache (/usr/share/depthai/gpustereo,
+    // /vendor/share/depthai/gpustereo). Returns immediately when already cached.
+    static bool warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg);
 
     // Queue one frame (images are copied; the caller may reuse its buffers after return).
     // Returns false (nothing queued) when framesInFlight frames are already pending: call
