@@ -137,7 +137,7 @@ void createGpuContext(cl_context& context, cl_device_id& deviceId) {
 }
 
 // Program-binary cache for the classical engine: env DEPTHAI_GPUSTEREO_CACHE_DIR, default
-// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile every start, ~4 s) if it
+// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile once per start) if it
 // cannot be created.
 std::string classicalCacheDir(const std::shared_ptr<spdlog::async_logger>& logger) {
     const char* env = std::getenv("DEPTHAI_GPUSTEREO_CACHE_DIR");
@@ -283,9 +283,11 @@ void GPUStereo::run() {
     cl_device_id deviceId = nullptr;
     createGpuContext(context, deviceId);
     ScopeGuard contextGuard([&] { clReleaseContext(context); });
+    const auto tEngineInit = std::chrono::steady_clock::now();
     auto engine = std::make_unique<ClassicalStereo>(context, deviceId, cfg);
+    const double initMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tEngineInit).count();
     logger->info("{}: classical stereo, mode {}, {} frames in flight (requested {}; {} MiB device memory per pipeline, budget {} MiB), {}x{}, maxDisparity {}, "
-                 "threshold {}, temporal filter {}, kernel cache '{}'",
+                 "threshold {}, temporal filter {}, kernel cache '{}', init {:.0f} ms",
                  this->getName(),
                  cfg.mode == classical::Mode::GPU_CPU ? "GPU+CPU" : "GPU-only",
                  engine->framesInFlight(),
@@ -297,7 +299,8 @@ void GPUStereo::run() {
                  cfg.maxDisparity,
                  confidenceThreshold,
                  cfg.temporal ? "on" : "off",
-                 cfg.kernelCacheDir);
+                 cfg.kernelCacheDir,
+                 initMs);
     logger->info("{}: {}", this->getName(), engine->geometryInfo());
 
     const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
