@@ -1956,7 +1956,6 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 #endif
@@ -2158,8 +2157,8 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
         }
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
-            memset(outputFrame->getOffsetData().data() + dstSpecs.p2Offset, 128, dstSpecs.p2Stride * dstSpecs.height / 2);
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            imgproc::setTo(planeOf(outputFrame, dstSpecs, 1, 2, 2), {128, 128, 0, 0});
             done = true;
             break;
         case ImgFrame::Type::YUV422i:

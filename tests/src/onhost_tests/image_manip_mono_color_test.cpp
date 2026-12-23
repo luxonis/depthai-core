@@ -180,3 +180,10 @@ TEST_CASE("ImageManip RGB888p to BGR888p ignores the bytes after the third input
     REQUIRE(std::vector<uint8_t>(out.bytes.begin(), out.bytes.begin() + 30) == expected);
     REQUIRE(out.guardIntact(30));
 }
+
+TEST_CASE("ImageManip GRAY8 to NV12 rejects an output without room for the chroma", "[ImageManip][ColorConversion]") {
+    GuardedOutput out(10);
+    REQUIRE_THROWS_AS(convert({4, 2, 0, 0, 0, 4, 0, 0}, {4, 2, 0, 8, 8, 4, 4, 4}, ImgFrame::Type::GRAY8, ImgFrame::Type::NV12, filledInput(8), out.memory),
+                      std::runtime_error);
+    REQUIRE(out.guardIntact(10));
+}
