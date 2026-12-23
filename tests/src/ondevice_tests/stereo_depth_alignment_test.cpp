@@ -24,6 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <opencv2/imgproc.hpp>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -333,4 +334,80 @@ TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel 
             CHECK(std::hypot(shift.x, shift.y) < tolerance);
         }
     }
+}
+
+namespace {
+/** Matcher costs far from the defaults, so a config that reaches the matcher changes the disparity of the synthetic pair. */
+dai::StereoDepthConfig changedMatcherConfig(const dai::StereoDepthConfig& base, bool extended) {
+    auto config = base;
+    config.costAggregation.p1Config.enableAdaptive = false;
+    config.costAggregation.p1Config.defaultValue = 255;
+    config.costAggregation.p2Config.enableAdaptive = false;
+    config.costAggregation.p2Config.defaultValue = 255;
+    config.algorithmControl.enableExtended = extended;
+    return config;
+}
+
+/** Disparity of the same synthetic pair before and after a runtime config, one output per pair. */
+std::pair<std::vector<std::vector<std::uint8_t>>, std::vector<std::vector<std::uint8_t>>> disparityAroundRuntimeConfig(bool extended) {
+    constexpr int pairs = 3;
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("RVC4 refuses a runtime config that turns extended disparity on");
+    pipeline.setCalibrationData(calibration());
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    configureStereo(*stereo, 1);
+    using DepthAlign = dai::StereoDepthConfig::AlgorithmControl::DepthAlign;
+    stereo->setDepthAlign(DepthAlign::RECTIFIED_LEFT);
+    const auto base = *stereo->initialConfig;
+    auto leftQueue = stereo->left.createInputQueue();
+    auto rightQueue = stereo->right.createInputQueue();
+    auto configQueue = stereo->inputConfig.createInputQueue();
+    auto disparityQueue = stereo->disparity.createOutputQueue();
+    pipeline.start();
+    const auto images = stereoImages();
+    std::int64_t sequence = 0;
+    const auto runPairs = [&]() {
+        std::vector<std::vector<std::uint8_t>> outputs;
+        for(int index = 0; index < pairs; ++index) {
+            auto left = frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], true);
+            auto right = frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], true);
+            for(auto& input : {left, right}) {
+                input->setSequenceNum(++sequence);
+                input->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::milliseconds(100 * sequence)));
+            }
+            right->setSequenceNum(left->getSequenceNum());
+            right->setTimestamp(left->getTimestamp());
+            leftQueue->send(left);
+            rightQueue->send(right);
+            bool timedOut = false;
+            auto disparity = disparityQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            CAPTURE(index);
+            REQUIRE_FALSE(timedOut);
+            const auto data = disparity->getData();
+            outputs.emplace_back(data.begin(), data.end());
+        }
+        return outputs;
+    };
+    auto before = runPairs();
+    configQueue->send(std::make_shared<dai::StereoDepthConfig>(changedMatcherConfig(base, extended)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    auto after = runPairs();
+    pipeline.stop();
+    return {before, after};
+}
+}  // namespace
+
+TEST_CASE("RVC4 StereoDepth ignores a runtime config that turns extended disparity on and keeps its frame", "[stereo-runtime-config]") {
+    const auto [before, after] = disparityAroundRuntimeConfig(true);
+    REQUIRE(after.size() == before.size());
+    for(std::size_t index = 0; index < after.size(); ++index) {
+        CAPTURE(index);
+        CHECK(after[index] == before[index]);
+    }
+}
+
+TEST_CASE("RVC4 StereoDepth applies the same runtime matcher config without extended disparity", "[stereo-runtime-config]") {
+    const auto [before, after] = disparityAroundRuntimeConfig(false);
+    REQUIRE(after.size() == before.size());
+    CHECK(after.back() != before.back());
 }
