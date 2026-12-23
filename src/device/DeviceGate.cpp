@@ -331,7 +331,7 @@ tl::optional<std::vector<uint8_t>> DeviceGate::getFile(const std::string& fileUr
     }
 }
 
-void DeviceGate::waitForSessionEnd(bool saveLogsOnStop) {
+void DeviceGate::waitForSessionEnd() {
     // The firmware bounds its shutdown: at most 30 s, then up to 5 s for a VPU crash dump being saved and 10 s for the
     // VPU restart (depthai-device-kb), so a session normally ends within 45 s. A process that can't exit (e.g. blocked in the VPU IPC driver after a VPU
     // crash) keeps the session RUNNING forever, so give up after a timeout instead of hanging the caller.
@@ -366,11 +366,7 @@ void DeviceGate::waitForSessionEnd(bool saveLogsOnStop) {
                 spdlog::error("DeviceGate session state is in error state - exiting");
                 return;
             case SessionState::STOPPED:
-                // A clean exit after a VPU crash produces no crash archive, but its firmware log is still needed
-                if(saveLogsOnStop) {
-                    saveSessionArchive("Firmware stopped after a VPU crash - getting its logs out");
-                }
-                return;
+                return;  // Session stopped - stop the thread
             case SessionState::CRASHED:
             case SessionState::DESTROYED:
                 saveSessionArchive("FW crashed - trying to get out the crash dump");
