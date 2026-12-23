@@ -1410,8 +1410,8 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         autoFocusKnobsChanged = true;
                     } break;
 
-                    case dai::CameraControl::Command::AF_RESPONSIVE_REFOCUS: {
-                        autoFocusKnobs.autoFocusResponsiveRefocus = control.autoFocusResponsiveRefocus;
+                    case dai::CameraControl::Command::AF_PDAF_REFOCUS: {
+                        autoFocusKnobs.autoFocusPdafRefocus = control.autoFocusPdafRefocus;
                         autoFocusKnobsChanged = true;
                     } break;
 
@@ -1510,12 +1510,12 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
             msg.method = autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::CONTRAST ? LUX_SC_AF_METHOD_CONTRAST
                          : autoFocusKnobs.autoFocusMethod == dai::CameraControl::AutoFocusMethod::PDAF   ? LUX_SC_AF_METHOD_PDAF
                                                                                                          : LUX_SC_AF_METHOD_HYBRID;
-            msg.responsive_refocus = autoFocusKnobs.autoFocusResponsiveRefocus;
+            msg.responsive_refocus = autoFocusKnobs.autoFocusPdafRefocus;
             msg.imu = autoFocusKnobs.autoFocusImu;
             msg.pdaf_offset_learning = autoFocusKnobs.autoFocusPdafOffsetLearning;
             msg.contrast_refocus = autoFocusKnobs.autoFocusContrastRefocus;
             setAutoFocusConfig(msg);
-            logger->debug("Autofocus method {}, responsive refocus {}, contrast refocus {}, IMU {}, PDAF offset learning {}",
+            logger->debug("Autofocus method {}, PDAF refocus {}, contrast refocus {}, IMU {}, PDAF offset learning {}",
                           msg.method,
                           msg.responsive_refocus,
                           msg.contrast_refocus,

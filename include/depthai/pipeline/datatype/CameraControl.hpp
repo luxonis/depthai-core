@@ -127,7 +127,7 @@ class CameraControl : public Buffer {
         AE_MAX_ISO = 57,
         AF_METHOD = 58,               /* [1] af_method: AutoFocusMethod
                                        */
-        AF_RESPONSIVE_REFOCUS = 59,   /* [1] responsiveness: float 0..1
+        AF_PDAF_REFOCUS = 59,         /* [1] responsiveness: float 0..1
                                        */
         AF_IMU = 60,                  /* [1] enable: bool
                                        */
@@ -168,8 +168,8 @@ class CameraControl : public Buffer {
     };
 
     /**
-     * How autofocus finds the focus position. Phase detection (PDAF) needs a sensor module with PDAF enabled and calibrated;
-     * without phase detection data use HYBRID or CONTRAST, which then focus by contrast.
+     * How autofocus finds the focus position. Phase detection (PDAF) needs a sensor module with PDAF enabled and calibrated,
+     * and a sensor mode with phase detection data. Without that data every method focuses by contrast.
      */
     enum class AutoFocusMethod : uint8_t {
         /**
@@ -185,7 +185,7 @@ class CameraControl : public Buffer {
          * Phase detection only, no contrast search: phase detection moves the lens to focus, also in low light where HYBRID
          * falls back to a contrast search. The fastest focus and the least lens movement, for video on moving platforms;
          * HYBRID's final contrast search can land a little sharper. Refocuses only when phase detection reads the scene clearly
-         * out of focus (how far: setAutoFocusResponsiveRefocus), so a small focus error can remain after the scene changes.
+         * out of focus (how far: setAutoFocusPdafRefocus), so a small focus error can remain after the scene changes.
          * Scenes with little texture or very little light give phase detection little to work with; use HYBRID there.
          */
         PDAF,
@@ -539,16 +539,17 @@ class CameraControl : public Buffer {
      * often. Default 0.5: with `HYBRID`, refocus on every scene change, also when phase detection reads the new scene as in
      * focus (e.g. after the camera turns to a new target at a similar distance); scene changes come from the contrast monitor,
      * see setAutoFocusContrastRefocus. With `PDAF` there is no contrast monitor: only a phase detection defocus starts a
-     * refocus, and this sets how large it has to be. No effect with the `CONTRAST` method. RVC4 only.
+     * refocus, and this sets how large it has to be. No effect with the `CONTRAST` method, or in a sensor mode without phase
+     * detection data. RVC4 only.
      */
-    CameraControl& setAutoFocusResponsiveRefocus(float responsiveness);
+    CameraControl& setAutoFocusPdafRefocus(float responsiveness);
 
     /**
      * Set a command to set how readily continuous autofocus refocuses on a scene change seen by the contrast monitor (image
      * change, gyroscope), `0..1` (clamped). 0 refocuses almost never, 1 on the smallest change, i.e. very often. Default 0.5:
      * the camera tuning. It decides with the `CONTRAST` method, and with `HYBRID` while phase detection is unsure or not
-     * confident (dark scenes, bright lights in the focus region), see setAutoFocusResponsiveRefocus. No effect with `PDAF`.
-     * RVC4 only.
+     * confident (dark scenes, bright lights in the focus region), see setAutoFocusPdafRefocus. With `PDAF` it only acts in a
+     * sensor mode without phase detection data. RVC4 only.
      */
     CameraControl& setAutoFocusContrastRefocus(float responsiveness);
 
@@ -857,7 +858,7 @@ class CameraControl : public Buffer {
     uint8_t lensPosAutoInfinity, lensPosAutoMacro;
 
     AutoFocusMethod autoFocusMethod = AutoFocusMethod::HYBRID;
-    float autoFocusResponsiveRefocus = 0.5f;
+    float autoFocusPdafRefocus = 0.5f;
     float autoFocusContrastRefocus = 0.5f;
     bool autoFocusImu = true;
     bool autoFocusPdafOffsetLearning = false;
@@ -948,7 +949,7 @@ class CameraControl : public Buffer {
                            enableHdr,
                            miscControls,
                            autoFocusMethod,
-                           autoFocusResponsiveRefocus,
+                           autoFocusPdafRefocus,
                            autoFocusImu,
                            autoFocusPdafOffsetLearning,
                            autoFocusContrastRefocus);

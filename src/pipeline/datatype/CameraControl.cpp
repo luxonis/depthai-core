@@ -109,9 +109,9 @@ CameraControl& CameraControl::setAutoFocusMethod(AutoFocusMethod method) {
     autoFocusMethod = method;
     return *this;
 }
-CameraControl& CameraControl::setAutoFocusResponsiveRefocus(float responsiveness) {
-    setCommand(Command::AF_RESPONSIVE_REFOCUS);
-    autoFocusResponsiveRefocus = responsiveness;
+CameraControl& CameraControl::setAutoFocusPdafRefocus(float responsiveness) {
+    setCommand(Command::AF_PDAF_REFOCUS);
+    autoFocusPdafRefocus = responsiveness;
     return *this;
 }
 CameraControl& CameraControl::setAutoFocusContrastRefocus(float responsiveness) {

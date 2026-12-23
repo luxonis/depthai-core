@@ -48,7 +48,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .def_readwrite("aeRegion", &CameraControl::aeRegion, DOC(dai, CameraControl, aeRegion))
         .def_readwrite("aeMaxISO", &CameraControl::aeMaxISO, DOC(dai, CameraControl, aeMaxISO))
         .def_readwrite("autoFocusMethod", &CameraControl::autoFocusMethod, DOC(dai, CameraControl, autoFocusMethod))
-        .def_readwrite("autoFocusResponsiveRefocus", &CameraControl::autoFocusResponsiveRefocus, DOC(dai, CameraControl, autoFocusResponsiveRefocus))
+        .def_readwrite("autoFocusPdafRefocus", &CameraControl::autoFocusPdafRefocus, DOC(dai, CameraControl, autoFocusPdafRefocus))
         .def_readwrite("autoFocusContrastRefocus", &CameraControl::autoFocusContrastRefocus, DOC(dai, CameraControl, autoFocusContrastRefocus))
         .def_readwrite("autoFocusImu", &CameraControl::autoFocusImu, DOC(dai, CameraControl, autoFocusImu))
         .def_readwrite("autoFocusPdafOffsetLearning", &CameraControl::autoFocusPdafOffsetLearning, DOC(dai, CameraControl, autoFocusPdafOffsetLearning))
@@ -108,7 +108,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .value("WB_COLOR_TEMP", CameraControl::Command::WB_COLOR_TEMP)
         .value("AE_MAX_ISO", CameraControl::Command::AE_MAX_ISO)
         .value("AF_METHOD", CameraControl::Command::AF_METHOD)
-        .value("AF_RESPONSIVE_REFOCUS", CameraControl::Command::AF_RESPONSIVE_REFOCUS)
+        .value("AF_PDAF_REFOCUS", CameraControl::Command::AF_PDAF_REFOCUS)
         .value("AF_IMU", CameraControl::Command::AF_IMU)
         .value("AF_PDAF_OFFSET_LEARNING", CameraControl::Command::AF_PDAF_OFFSET_LEARNING)
         .value("AF_CONTRAST_REFOCUS", CameraControl::Command::AF_CONTRAST_REFOCUS);
@@ -239,10 +239,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .def("setAutoFocusMode", &CameraControl::setAutoFocusMode, py::arg("mode"), DOC(dai, CameraControl, setAutoFocusMode))
         .def("setAutoFocusTrigger", &CameraControl::setAutoFocusTrigger, DOC(dai, CameraControl, setAutoFocusTrigger))
         .def("setAutoFocusMethod", &CameraControl::setAutoFocusMethod, py::arg("method"), DOC(dai, CameraControl, setAutoFocusMethod))
-        .def("setAutoFocusResponsiveRefocus",
-             &CameraControl::setAutoFocusResponsiveRefocus,
-             py::arg("responsiveness"),
-             DOC(dai, CameraControl, setAutoFocusResponsiveRefocus))
+        .def("setAutoFocusPdafRefocus", &CameraControl::setAutoFocusPdafRefocus, py::arg("responsiveness"), DOC(dai, CameraControl, setAutoFocusPdafRefocus))
         .def("setAutoFocusContrastRefocus",
              &CameraControl::setAutoFocusContrastRefocus,
              py::arg("responsiveness"),
