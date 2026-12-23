@@ -2661,6 +2661,9 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     to = typeTo;
     srcSpecs = srcFrameSpecs;
     dstSpecs = dstFrameSpecs;
+#ifndef DEPTHAI_HAVE_FASTCV_SUPPORT
+    if(from != ImgFrame::Type::YUV420p || (to != ImgFrame::Type::GRAY8 && to != ImgFrame::Type::RAW8)) return;
+#endif
     size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<_ImageManipMemory>(newAuxFrameSize);
 }
