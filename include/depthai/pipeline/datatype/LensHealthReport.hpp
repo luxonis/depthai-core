@@ -31,6 +31,12 @@ class LensHealthReport : public Buffer {
     float intensityStdDev = 0.0f;
     /** Peak normalized tile persistence score for static low-contrast regions during motion (0..1). */
     float dirtScore = 0.0f;
+    /** Column index (0..7) of the flagged dirt tile in the 8x8 analysis grid, when hasDirt is true. */
+    std::optional<std::uint8_t> dirtTileX = std::nullopt;
+    /** Row index (0..7) of the flagged dirt tile in the 8x8 analysis grid, when hasDirt is true. */
+    std::optional<std::uint8_t> dirtTileY = std::nullopt;
+    /** Time spent analyzing this frame in milliseconds (excluding queue waits). */
+    float processingTimeMs = 0.0f;
     /** Fraction of sampled RAW16 depth pixels greater than zero, when inputDepth is connected. */
     std::optional<float> stereoValidFraction = std::nullopt;
     /** Mean sampled stereo confidence normalized to 0..1, when inputConfidence is connected. */
@@ -71,6 +77,9 @@ class LensHealthReport : public Buffer {
                            darkFraction,
                            intensityStdDev,
                            dirtScore,
+                           dirtTileX,
+                           dirtTileY,
+                           processingTimeMs,
                            stereoValidFraction,
                            stereoMeanConfidence,
                            isBlurry,

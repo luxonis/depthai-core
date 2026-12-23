@@ -234,11 +234,19 @@ TEST_CASE("LensHealth detects persistent dirt only during ego-motion", "[LensHea
     auto movingWithFeatures = runSequence(true, 6);
     REQUIRE(movingWithFeatures->hasDirt);
     REQUIRE(movingWithFeatures->dirtScore == Catch::Approx(1.0f));
+    REQUIRE(movingWithFeatures->dirtTileX.has_value());
+    REQUIRE(movingWithFeatures->dirtTileY.has_value());
+    REQUIRE(*movingWithFeatures->dirtTileX == 2);
+    REQUIRE(*movingWithFeatures->dirtTileY == 2);
+    REQUIRE(movingWithFeatures->processingTimeMs >= 0.0f);
+    REQUIRE(std::isfinite(movingWithFeatures->processingTimeMs));
     REQUIRE(movingWithFeatures->status == dai::LensHealthReport::Status::DEGRADED);
 
     auto stationaryWithFeatures = runSequence(true, 0);
     REQUIRE_FALSE(stationaryWithFeatures->hasDirt);
     REQUIRE(stationaryWithFeatures->dirtScore == Catch::Approx(0.0f));
+    REQUIRE_FALSE(stationaryWithFeatures->dirtTileX.has_value());
+    REQUIRE_FALSE(stationaryWithFeatures->dirtTileY.has_value());
 
     auto movingWithoutFeatures = runSequence(false, 6);
     REQUIRE_FALSE(movingWithoutFeatures->hasDirt);
@@ -361,6 +369,9 @@ TEST_CASE("LensHealth datatypes roundtrip through StreamMessageParser and valida
     report.stereoValidFraction = 0.65f;
     report.stereoMeanConfidence = std::nullopt;
     report.hasDirt = true;
+    report.dirtTileX = 2;
+    report.dirtTileY = 3;
+    report.processingTimeMs = 0.37f;
     report.status = dai::LensHealthReport::Status::DEGRADED;
     auto repMeta = dai::StreamMessageParser::serializeMetadata(report);
     auto repRestored = std::dynamic_pointer_cast<dai::LensHealthReport>(dai::StreamMessageParser::parseMessage(repMeta));
@@ -370,5 +381,10 @@ TEST_CASE("LensHealth datatypes roundtrip through StreamMessageParser and valida
     REQUIRE(*repRestored->stereoValidFraction == Catch::Approx(0.65f));
     REQUIRE_FALSE(repRestored->stereoMeanConfidence.has_value());
     REQUIRE(repRestored->hasDirt);
+    REQUIRE(repRestored->dirtTileX.has_value());
+    REQUIRE(*repRestored->dirtTileX == 2);
+    REQUIRE(repRestored->dirtTileY.has_value());
+    REQUIRE(*repRestored->dirtTileY == 3);
+    REQUIRE(repRestored->processingTimeMs == Catch::Approx(0.37f));
     REQUIRE(repRestored->status == dai::LensHealthReport::Status::DEGRADED);
 }

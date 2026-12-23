@@ -264,11 +264,24 @@ struct AnalyzerState {
         }
 
         std::uint32_t maxSuspicion = 0;
+        std::size_t maxTile = 0;
         if(isMoving) {
-            for(std::uint32_t s : suspicion) maxSuspicion = std::max(maxSuspicion, s);
+            for(std::size_t t = 0; t < kNumTiles; ++t) {
+                if(suspicion[t] > maxSuspicion) {
+                    maxSuspicion = suspicion[t];
+                    maxTile = t;
+                }
+            }
         }
         report.dirtScore = isMoving ? std::min(1.0f, static_cast<float>(maxSuspicion) / static_cast<float>(config.dirtPersistenceFrames)) : 0.0f;
         report.hasDirt = isMoving && maxSuspicion >= config.dirtPersistenceFrames;
+        if(report.hasDirt) {
+            report.dirtTileX = static_cast<std::uint8_t>(maxTile % kTileGrid);
+            report.dirtTileY = static_cast<std::uint8_t>(maxTile / kTileGrid);
+        } else {
+            report.dirtTileX = std::nullopt;
+            report.dirtTileY = std::nullopt;
+        }
 
         prevDecimated.swap(decimated);
         prevW = w;
@@ -487,6 +500,7 @@ void LensHealth::run() {
             }
 
             report->setBufferMetadataFrom(inFrame);
+            report->processingTimeMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - tGotInput).count();
         }
 
         const auto tProcessed = std::chrono::steady_clock::now();
