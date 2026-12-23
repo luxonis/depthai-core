@@ -673,7 +673,6 @@ class SpeckleFilterWrapper : public Filter {
 
 class TemporalFilterWrapper : public Filter {
    private:
-    bool isInitialized = false;
     TemporalFilterParams params;
     impl::TemporalFilter temporalFilter;
 
@@ -684,24 +683,21 @@ class TemporalFilterWrapper : public Filter {
 
     void process(std::shared_ptr<dai::ImgFrame>& frame) override {
         if(params.enable) {
-            if(!isInitialized) {
-                size_t bytesPerPixel;
-                auto frameType = frame->getType();
-                if(frameType == ImgFrame::Type::RAW16) {
-                    bytesPerPixel = sizeof(uint16_t);
-                } else if(frameType == ImgFrame::Type::RAW8) {
-                    bytesPerPixel = sizeof(uint8_t);
-                } else {
-                    DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW8 and RAW16.");
-                }
-                const size_t frameSize = frame->getHeight() * frame->getWidth() * bytesPerPixel;
-                const float alpha = params.alpha;
-                const int delta = params.delta;
-                const int persistencyMode = static_cast<int>(params.persistencyMode);
-                int ret = temporalFilter.Init(frameSize, alpha, delta, persistencyMode);
-                DAI_CHECK_V(ret == 0, "Failed to initialize");
-                isInitialized = true;
+            size_t bytesPerPixel;
+            auto frameType = frame->getType();
+            if(frameType == ImgFrame::Type::RAW16) {
+                bytesPerPixel = sizeof(uint16_t);
+            } else if(frameType == ImgFrame::Type::RAW8) {
+                bytesPerPixel = sizeof(uint8_t);
+            } else {
+                DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW8 and RAW16.");
             }
+            const size_t frameSize = frame->getHeight() * frame->getWidth() * bytesPerPixel;
+            const float alpha = params.alpha;
+            const int delta = params.delta;
+            const int persistencyMode = static_cast<int>(params.persistencyMode);
+            int ret = temporalFilter.Init(frameSize, alpha, delta, persistencyMode);
+            DAI_CHECK_V(ret == 0, "Failed to initialize");
 
             temporalFilter.process(frame);
         }
@@ -710,7 +706,6 @@ class TemporalFilterWrapper : public Filter {
     void setParams(const FilterParams& params) override {
         if(std::holds_alternative<TemporalFilterParams>(params)) {
             this->params = std::get<TemporalFilterParams>(params);
-            isInitialized = false;
         } else {
             DAI_CHECK_V(false, "Invalid filter params. Expected TemporalFilterParams, got {}", params.index());
         }
