@@ -106,7 +106,7 @@ TEST_CASE("Camera pool sizes") {
         const char* autoCalibrationEnv = std::getenv("DEPTHAI_AUTOCALIBRATION");
         const bool autoCalibrationOnStartup =
             autoCalibrationEnv != nullptr && (std::string(autoCalibrationEnv) == "ON_START" || std::string(autoCalibrationEnv) == "CONTINUOUS");
-        const int defaultQueueSizeBase = isRvc4 ? 7 : 3;
+        const int defaultQueueSizeBase = isRvc4 ? 10 : 3;
         const int defaultQueueSize = defaultQueueSizeBase + (autoCalibrationOnStartup ? 3 : 0);
         int queueSize = overrideQueueSize == -1 ? defaultQueueSize : overrideQueueSize;
         constexpr unsigned int messageQueueSize = 1000;

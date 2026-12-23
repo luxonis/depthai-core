@@ -654,6 +654,8 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
 
                 outQ.send(prepareSend(dst));
             }
+        } catch(const MessageQueue::QueueException& e) {  // The pipeline stopped
+            logger->debug("Resizer stopped: {}", e.what());
         } catch(const std::exception& e) {
             logger->error("Resizer encountered an error: {}", e.what());
         }
@@ -662,6 +664,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
 
 void ManipResizer::stop() {
     isRunning = false;
+    inQ.close();
 }
 void ManipResizer::join() {
     if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();

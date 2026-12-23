@@ -99,12 +99,9 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
         warpInput->data = staging;
     }
     auto& pool = outputPools[inputIndex];
-    if(!pool) pool = std::make_shared<Pool<ImgFrame>>(4, dispatcher.getMinOutImgSize());
-    if(auto buffer = pool->tryGet()) {
-        output->data = buffer->data;
-    } else {
-        output->data = AcceleratorMemory::create(dispatcher.getMinOutImgSize());
-    }
+    if(!pool) pool = std::make_shared<Pool<ImgFrame>>(MIN_OUTPUT_FRAMES, dispatcher.getMinOutImgSize());
+    const auto buffer = pool->get();
+    output->data = std::shared_ptr<Memory>(buffer, buffer->data.get());
     constexpr uint32_t evaRowStrideAlignment = 128;
     const uint32_t stride = (output->getWidth() + evaRowStrideAlignment - 1) / evaRowStrideAlignment * evaRowStrideAlignment;
     if(output->data->getMaxSize() < static_cast<size_t>(stride) * output->getHeight()) {
@@ -292,6 +289,8 @@ bool Rectification::tryRemapPairHardware(const RemapFrame& left, const RemapFram
     try {
         remapPairHardware(left, right);
         return true;
+    } catch(const MessageQueue::QueueException&) {  // The pipeline stopped: not a problem of the hardware
+        throw;
     } catch(const std::runtime_error& error) {
         markHardwareUnavailable(error.what());
         return false;

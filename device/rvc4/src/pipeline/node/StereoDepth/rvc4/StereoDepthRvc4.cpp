@@ -244,8 +244,8 @@ void StereoDepth::_ThreadWarp() {
     std::shared_ptr<Pool<ImgFrame>> rectifiedFrameLeftPool, rectifiedFrameRightPool;
 
     if(enableRectification) {
-        rectifiedFrameLeftPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
-        rectifiedFrameRightPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
+        rectifiedFrameLeftPool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outRectifiedFrameSize);
+        rectifiedFrameRightPool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outRectifiedFrameSize);
 
         if(rectifiedFrameLeftPool == nullptr) {
             throw std::runtime_error(fmt::format("Stereo allocation error for rectified left frame pool"));
@@ -519,12 +519,12 @@ void StereoDepth::confidenceInvalidation(uint16_t* _inDisp, uint8_t* _inConf, ui
 }
 
 void StereoDepth::_ThreadStereo() {
-    auto disparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
+    auto disparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outDisparityFrameSize);
     std::shared_ptr<Pool<ImgFrame>> disparityDsFramePool =
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize) : nullptr;
     std::shared_ptr<Pool<ImgFrame>> confidenceDsFramePool =
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize) : nullptr;
-    auto confidenceFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
+    auto confidenceFramePool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outConfidenceFrameSize);
 
     auto disparityFramePool_RL = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
     auto confidenceFramePool_RL = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
@@ -1150,8 +1150,8 @@ std::array<std::array<float, 3>, 3> getIntrinsicsWithCalibrationFallback(
 }
 
 void StereoDepth::_ThreadPostProcessing() {
-    auto depthFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
-    auto decimatedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
+    auto depthFramePool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outDisparityFrameSize);
+    auto decimatedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outDisparityFrameSize);
 
     DecimationFilter decimationFilter;
     bool decimationFilterInit = false;

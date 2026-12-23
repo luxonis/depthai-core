@@ -131,7 +131,7 @@ std::pair<bool, std::string> ImageAlign::allocatePools(
     up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
 
     uint32_t outFrameSize = std::max(static_cast<uint32_t>(roundf(alignWidth * alignHeight * bpp)), warp2MinSize);
-    up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(poolFrames, outFrameSize);
+    up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outFrameSize);
 
     allocated = true;
     return {true, ""};

@@ -46,6 +46,7 @@ extern "C" {
 #include "luxonis_sidechannel_data.h"
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
+#include "pipeline/Pool.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/CameraDiscovery.hpp"
 #include "utilities/ClockOffset.hpp"
@@ -1311,7 +1312,13 @@ void Camera::buildStage2() {
             orientation,
             properties,
             getParentPipeline().getEepromData(),
-            [this](CameraSensor::FrameCallbackArgs args) { sendBuffer(args); },
+            [this](CameraSensor::FrameCallbackArgs args) {
+                try {
+                    sendBuffer(args);
+                } catch(const MessageQueue::QueueException& ex) {  // The pipeline stopped meanwhile
+                    logger->debug("Frame dropped: {}", ex.what());
+                }
+            },
             logger);
         numRaw = raw.getConnections().size() + raw.getQueueConnections().size();
         if(numRaw > 0) {
@@ -1491,7 +1498,7 @@ void Camera::run() {
         if(cameraOutput.resizer != nullptr) {
             std::optional<ImgFrame::Type> type = properties.outputRequests[cameraOutput.index].type;
             cameraOutput.resizer->runThreadedResizer(
-                properties.numFramesPoolVideo,
+                std::max(MIN_OUTPUT_FRAMES, properties.numFramesPoolVideo),
                 [type](std::shared_ptr<ImgFrame> frame) {
                     if(type && *type != frame->getType()) {
                         return convertToFormat(*type, frame);
@@ -1601,17 +1608,7 @@ void Camera::run() {
 }
 
 void Camera::stop() {
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->stop();
-        }
-    }
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->join();
-        }
-    }
-    ThreadedNode::stop();
+    ThreadedNode::stop();  // run() stops and joins the resizers: here a join would wait for one that sends into a full queue of the app
     if(cameraSensor) cameraSensor->stop();
 }
 

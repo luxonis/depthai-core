@@ -9,7 +9,6 @@
 #include "depthai/log/LogMessage.hpp"
 
 namespace dai {
-class Memory;
 class Node;
 class Pipeline;
 
@@ -27,7 +26,7 @@ class LocalDeviceRuntime {  // The device code that a device build of depthai-co
     virtual std::shared_ptr<Node> createNode(const std::string& name) = 0;  // nullptr: no implementation in this process
     virtual void prepareBuild(Pipeline& pipeline) = 0;                      // Before the build stages of a pipeline with nodes on this device
     virtual void finishBuild(Pipeline& pipeline) = 0;
-    virtual bool lendToApp(const std::shared_ptr<Memory>& memory) = 0;  // The app may keep it as long as it wants. False: the app needs a copy
+    virtual void prepareStop() = 0;  // Before the nodes of the pipeline stop: none waits any more for a buffer that the app holds
     virtual void close() = 0;  // The Device of this process closed: the device code ends with the process, as the firmware ends with its session
 };
 

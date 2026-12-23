@@ -26,8 +26,11 @@ The plan it tests is "depthai-core as one library (dai-to-dai)". It shows:
 - **Custom Python nodes on devices**, fed directly by other devices: links between devices connect
   device to device, never through the master.
 - **Frames without a copy:** an app that runs on the device gets the frame buffers of the device's
-  nodes, not copies. It can keep 20 frames of each stream; more arrive as copies. The device's nodes
-  may still read the same pixels, so write into a copy: `frame.clone()`.
+  nodes, not copies. The buffers are few (10 for a camera output, 6 for most other nodes), and the
+  frames in the app's queues count too: when the app holds them all, the node waits until it releases
+  one. An app that is slower than the camera should have a short queue, or it slows the camera down:
+  `createOutputQueue(maxSize=1, blocking=False)`. The device's nodes may still read the same pixels,
+  so write into a copy: `frame.clone()`.
 - **Failures:** a crash or a lost link anywhere stops the whole pipeline.
 
 It leaves out:

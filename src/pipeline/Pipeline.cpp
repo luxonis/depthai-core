@@ -2422,6 +2422,8 @@ void PipelineImpl::stop() {
 
     flushInputQueues();  // Before the linked nodes stop: a message sent before stop() is not lost
 
+    if(hasLocalDeviceNodes(getAllNodes())) detail::getLocalDeviceRuntime()->prepareStop();
+
     for(const auto& node : getAllNodes()) {  // A failing node is logged and skipped, or run() and wait() never return
         if(node->runOnHost()) {
             try {

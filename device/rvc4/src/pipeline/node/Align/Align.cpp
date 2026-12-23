@@ -346,7 +346,7 @@ std::pair<bool, std::string> Align::allocatePools(int width, int height, int ali
     if(allocated && allocatedIntermediateFrameSize == frameSize && allocatedOutputFrameSize == outFrameSize) return {true, ""};
 
     up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
-    up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(poolFrames, outFrameSize);
+    up_plgWarpPool2 = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outFrameSize);
 
     allocatedIntermediateFrameSize = frameSize;
     allocatedOutputFrameSize = outFrameSize;
@@ -682,7 +682,7 @@ Align::FramePools& Align::groupEntryPools(const std::string& name, ImgFrame::Typ
         pools.intermediateFrameSize = intermediateFrameSize;
     }
     if(pools.outputFrameSize != outputFrameSize) {
-        pools.output = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outputFrameSize);
+        pools.output = std::make_shared<Pool<ImgFrame>>(std::max(MIN_OUTPUT_FRAMES, properties.numFramesPool), outputFrameSize);
         pools.outputFrameSize = outputFrameSize;
     }
     return pools;

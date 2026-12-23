@@ -643,11 +643,6 @@ target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/
 target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 
-# Buffer pools of the RVC4 device nodes, with the buffers that an app on the device keeps
-dai_add_test(rvc4_memory_pool_test src/onhost_tests/rvc4_memory_pool_test.cpp)
-target_include_directories(rvc4_memory_pool_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-dai_set_test_labels(rvc4_memory_pool_test onhost ci)
-
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)

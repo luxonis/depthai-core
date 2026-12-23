@@ -8,7 +8,6 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/utility/VectorMemory.hpp"
-#include "device/LocalDeviceRuntime.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/ErrorMacros.hpp"
 
@@ -38,12 +37,8 @@ std::shared_ptr<ADatatype> toAppMessage(const std::shared_ptr<ADatatype>& messag
         return message;
     }
     auto appMessage = StreamMessageParser::parseMessage(StreamMessageParser::serializeMetadata(*message));
-    if(detail::getLocalDeviceRuntime()->lendToApp(message->data)) {
-        appMessage->data = message->data;
-    } else {
-        const auto data = message->data->getData();
-        appMessage->data = std::make_shared<VectorMemory>(std::vector<std::uint8_t>(data.begin(), data.end()));
-    }
+    const auto deviceMessage = std::make_shared<std::pair<std::shared_ptr<ADatatype>, std::shared_ptr<Memory>>>(message, message->data);
+    appMessage->data = std::shared_ptr<Memory>(deviceMessage, message->data.get());  // Keeps the message too: its buffer is in use until the app releases it
     return appMessage;
 }
 

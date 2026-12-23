@@ -45,10 +45,6 @@ class HalBufferMemory : public Memory {
         DAI_TRACE("Released buffer %p", static_cast<void*>(getData().data()));
     }
 
-    bool lend() {
-        return pool->lend(&buf);
-    }
-
     span<std::uint8_t> getData() override {
         return {data, size};
     }

@@ -149,8 +149,8 @@ void ToFStereoFusion::ensureBuffers(uint32_t width, uint32_t height) {
     const auto pixels = static_cast<size_t>(width) * height;
     nnData = std::make_shared<NNData>(pixels * 7);
     nnData->data->setSize(0);
-    depthFrames = std::make_shared<Pool<ImgFrame>>(4, pixels * sizeof(uint16_t));
-    confidenceFrames = std::make_shared<Pool<ImgFrame>>(4, pixels);
+    depthFrames = std::make_shared<Pool<ImgFrame>>(MIN_OUTPUT_FRAMES, pixels * sizeof(uint16_t));
+    confidenceFrames = std::make_shared<Pool<ImgFrame>>(MIN_OUTPUT_FRAMES, pixels);
     bufferWidth = width;
     bufferHeight = height;
 }

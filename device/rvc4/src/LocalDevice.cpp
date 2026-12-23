@@ -10,17 +10,14 @@
 #include <stdexcept>
 
 #include "DeviceRuntime.hpp"
-#include "camera/HalBufferMemory.hpp"
 #include "depthai/device/Device.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Script.hpp"
 #include "device/LocalDeviceRuntime.hpp"
-#include "pipeline/MemoryPool.hpp"
 #include "pipeline/PipelineBuilder.hpp"
-#include "utilities/AcceleratorMemory.hpp"
+#include "pipeline/Pool.hpp"
 #include "utilities/DeviceTelemetry.hpp"
-#include "utilities/GstBufferMemory.hpp"
 #include "utilities/OSUtils.hpp"
 
 namespace dai {
@@ -105,11 +102,8 @@ class LocalDevice final : public LocalDeviceRuntime {
         gate::PipelineBuilder::getInstance().finishLocalBuild();
     }
 
-    bool lendToApp(const std::shared_ptr<Memory>& memory) override {
-        if(auto* lease = std::get_deleter<gate::MemoryPool::Lease>(memory)) return lease->lend();
-        if(auto* cameraBuffer = dynamic_cast<gate::HalBufferMemory*>(memory.get())) return cameraBuffer->lend();
-        if(auto* view = dynamic_cast<AcceleratorMemory*>(memory.get()); view != nullptr && view->getSource() != nullptr) return lendToApp(view->getSource());
-        return dynamic_cast<gate::GstBufferMemory*>(memory.get()) == nullptr;  // A decoder has a fixed set of buffers; other memory is made for its message
+    void prepareStop() override {
+        gate::stopBufferWaits = true;
     }
 
     void close() override {

@@ -4,13 +4,15 @@ import subprocess
 import sys
 import time
 import zlib
+from datetime import timedelta
 
 import depthai as dai
 import numpy as np
 
 TIMEOUT_SECONDS = 90
 SKIPPED = 77
-LENT_FRAMES = 20  # MAX_LENT_BUFFERS: the frames of one stream that the app can keep without a copy
+CAMERA_FRAMES = 10  # CameraPool::maxFrames: the buffers of a camera output
+NODE_FRAMES = 6  # MIN_OUTPUT_FRAMES: the buffers of an output of the other device nodes
 XLINK = os.environ.get("DAI_TEST_XLINK") == "1"  # The tests against the firmware package of a running gate session, over XLink
 
 
@@ -66,15 +68,27 @@ def camera_output(pipeline, size):
     return camera_outputs(pipeline, size)[0]
 
 
+def stereo_pair_outputs(pipeline):
+    sockets = (dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
+    require_sockets(pipeline.getDefaultDevice(), *sockets)
+    return [pipeline.create(dai.node.Camera).build(socket).requestOutput((640, 400), dai.ImgFrame.Type.GRAY8) for socket in sockets]
+
+
 def stereo_depth_output(pipeline):
-    require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
-    left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
-    right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+    left, right = stereo_pair_outputs(pipeline)
     stereo = pipeline.create(dai.node.StereoDepth)
-    left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
-    right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
+    left.link(stereo.left)
+    right.link(stereo.right)
     stereo.setRectification(True)
     return stereo.depth
+
+
+def rectification_output(pipeline):
+    left, right = stereo_pair_outputs(pipeline)
+    rectification = pipeline.create(dai.node.Rectification)
+    left.link(rectification.input1)
+    right.link(rectification.input2)
+    return rectification.output1
 
 
 def image_manip_output(pipeline, frames):
@@ -84,8 +98,9 @@ def image_manip_output(pipeline, frames):
     return manip.out
 
 
-def get_messages(queue, count):
-    return [queue.get() for _ in range(count)]
+def messages(queue, count):  # One by one: a node waits when the app holds all of its frames
+    for _ in range(count):
+        yield queue.get()
 
 
 def shares_device_memory(message):
@@ -120,46 +135,80 @@ def test_camera_frames():
     with new_pipeline() as pipeline:
         queue = camera_output(pipeline, (640, 480)).createOutputQueue()
         pipeline.start()
-        frames = get_messages(queue, 30)
-        latency = dai.Clock.now() - frames[-1].getTimestamp()
-    for frame in frames:
-        check((frame.getWidth(), frame.getHeight(), frame.getType()) == (640, 480, dai.ImgFrame.Type.NV12), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
-        check(len(frame.getData()) >= frame.getStride() * 480 * 3 // 2, f"frame data of {len(frame.getData())} bytes")
-    sequences = [frame.getSequenceNum() for frame in frames]
+        sequences = []
+        for frame in messages(queue, 30):
+            check((frame.getWidth(), frame.getHeight(), frame.getType()) == (640, 480, dai.ImgFrame.Type.NV12), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
+            check(len(frame.getData()) >= frame.getStride() * 480 * 3 // 2, f"frame data of {len(frame.getData())} bytes")
+            sequences.append(frame.getSequenceNum())
+        latency = dai.Clock.now() - frame.getTimestamp()
     check(sequences == sorted(set(sequences)), f"sequence numbers {sequences}")
     check(latency.total_seconds() < 0.5, f"latency {latency.total_seconds():.3f} s")
 
 
-def test_app_keeps_camera_frames():
+def hold_until_stall(queue):  # Views of the pixels, as an app keeps them without the frame objects
+    views, message = [], queue.get()
+    while message is not None:
+        check(shares_device_memory(message), "a frame arrived as a copy")
+        views.append(message.getData())
+        message = queue.get(timedelta(seconds=1))
+    return views
+
+
+def check_stop(pipeline):
+    begin = time.monotonic()
+    pipeline.stop()
+    pipeline.wait()
+    check(time.monotonic() - begin < 5, f"the pipeline stopped after {time.monotonic() - begin:.1f} s")
+
+
+def check_held_frames(make_output, buffers):
+    require_in_process()
     with new_pipeline() as pipeline:
-        queue = camera_output(pipeline, (1280, 720)).createOutputQueue()
+        queue = make_output(pipeline).createOutputQueue()
         pipeline.start()
-        kept = get_messages(queue, 2 * LENT_FRAMES)
-        checksums = [zlib.crc32(frame.getData()) for frame in kept]
-        sequences = [frame.getSequenceNum() for frame in kept + get_messages(queue, 60)]
-        unchanged = [zlib.crc32(frame.getData()) for frame in kept] == checksums
-        shared = [shares_device_memory(frame) for frame in kept]
-        kept = kept[:1]
-        shared_later = [shares_device_memory(queue.get()) for _ in range(30)]
-    check(unchanged, "the pixels of a kept frame changed")
-    check(zlib.crc32(kept[0].getData()) == checksums[0], "the pixels of a kept frame changed after its pipeline closed")
-    check(sequences == list(range(sequences[0], sequences[0] + len(sequences))), f"the camera skipped frames: {sequences}")
-    if not XLINK:
-        check(shared == [True] * LENT_FRAMES + [False] * LENT_FRAMES, f"frames in device memory: {shared}")
-        check(shared_later[-1], "copies after the app released its frames")
+        held = hold_until_stall(queue)
+        checksums = [zlib.crc32(view) for view in held]
+        check(len(held) == buffers, f"the device stopped after {len(held)} held frames, not {buffers}")
+        del held[:2]
+        newer = hold_until_stall(queue)
+        check(len(newer) == 2, f"{len(newer)} frames for 2 released ones")
+        check([zlib.crc32(view) for view in held] == checksums[2:], "the pixels of a held frame changed")
+        held.clear()
+        newer.clear()
+        for _ in messages(queue, 60):
+            pass
+        held = hold_until_stall(queue)
+        checksums = [zlib.crc32(view) for view in held]
+        check_stop(pipeline)
+    check([zlib.crc32(view) for view in held] == checksums, "the pixels of a held frame changed after its pipeline closed")
 
 
-def test_app_keeps_views_of_pooled_frames():
+def test_app_holds_camera_frames():
+    check_held_frames(lambda pipeline: camera_output(pipeline, (640, 480)), CAMERA_FRAMES)
+
+
+def test_app_holds_resized_camera_frames():
+    check_held_frames(lambda pipeline: camera_output(pipeline, (300, 300)), NODE_FRAMES)
+
+
+def test_app_holds_depth_frames():
+    check_held_frames(stereo_depth_output, NODE_FRAMES)
+
+
+def test_app_holds_rectified_frames():
+    check_held_frames(rectification_output, NODE_FRAMES)
+
+
+def test_stop_with_full_queues():
     with new_pipeline() as pipeline:
-        resized = image_manip_output(pipeline, camera_output(pipeline, (1280, 720)))
-        queues = [output.createOutputQueue() for output in (resized, stereo_depth_output(pipeline))]
+        camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+        outputs = [camera.requestOutput((300, 300), dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, fps) for fps in (30, 10)]
+        queues = [output.createOutputQueue(maxSize=1, blocking=True) for output in outputs]
         pipeline.start()
         for queue in queues:
-            views = [frame.getData() for frame in get_messages(queue, 10)]
-            checksums = [zlib.crc32(view) for view in views]
-            frames = get_messages(queue, 40)
-            check([zlib.crc32(view) for view in views] == checksums, "the pixels behind a kept view changed")
-            check(XLINK or all(shares_device_memory(frame) for frame in frames[:5]), "the frames are copies")
+            queue.get()
+        time.sleep(1)  # The queues are full and the camera waits to send
+        check_stop(pipeline)
 
 
 def test_app_writes_into_frames():
@@ -190,9 +239,8 @@ def test_python_node_between_device_nodes():
         passthrough.output.link(manip.inputImage)
         queue = manip.out.createOutputQueue()
         pipeline.start()
-        frames = get_messages(queue, 20)
+        check(all((frame.getWidth(), frame.getHeight()) == (320, 240) for frame in messages(queue, 20)), "ImageManip output size")
     check(passthrough.frames >= 20, f"the Python node saw {passthrough.frames} frames")
-    check(all((frame.getWidth(), frame.getHeight()) == (320, 240) for frame in frames), "ImageManip output size")
 
 
 def test_input_queue_to_device_node():
@@ -223,9 +271,8 @@ def test_image_manip():
         camera_output(pipeline, (1280, 720)).link(manip.inputImage)
         queue = manip.out.createOutputQueue()
         pipeline.start()
-        frames = get_messages(queue, 20)
-    for frame in frames:
-        check((frame.getWidth(), frame.getHeight(), frame.getType()) == (300, 300, dai.ImgFrame.Type.BGR888p), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
+        for frame in messages(queue, 20):
+            check((frame.getWidth(), frame.getHeight(), frame.getType()) == (300, 300, dai.ImgFrame.Type.BGR888p), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
 
 
 def test_video_encoder():
@@ -233,7 +280,7 @@ def test_video_encoder():
         encoder = pipeline.create(dai.node.VideoEncoder).build(camera_output(pipeline, (1280, 720)), frameRate=30, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
         queue = encoder.out.createOutputQueue()
         pipeline.start()
-        packets = get_messages(queue, 30)
+        packets = list(messages(queue, 30))
     check(all(isinstance(packet, dai.EncodedFrame) for packet in packets), "not an EncodedFrame")
     check(any(packet.getFrameType() == dai.EncodedFrame.FrameType.I for packet in packets), "no I frame")
     check(all(len(packet.getData()) > 0 for packet in packets), "empty packet")
@@ -243,8 +290,8 @@ def test_stereo_depth():
     with new_pipeline() as pipeline:
         queue = stereo_depth_output(pipeline).createOutputQueue()
         pipeline.start()
-        frames = get_messages(queue, 20)
-    last = frames[-1]
+        for last in messages(queue, 20):
+            pass
     check((last.getWidth(), last.getHeight(), last.getType()) == (640, 400, dai.ImgFrame.Type.RAW16), f"depth {last.getWidth()}x{last.getHeight()} {last.getType()}")
     data = last.getData()
     valid = sum(1 for index in range(0, len(data), 2) if data[index] or data[index + 1])
@@ -260,8 +307,8 @@ def test_neural_depth():
                                                                    dai.DeviceModelZoo.NEURAL_DEPTH_480X300)
         queue = neural_depth.depth.createOutputQueue()
         pipeline.start()
-        frames = get_messages(queue, 10)
-    last = frames[-1]
+        for last in messages(queue, 10):
+            pass
     check((last.getWidth(), last.getHeight(), last.getType()) == (480, 300, dai.ImgFrame.Type.RAW16), f"depth {last.getWidth()}x{last.getHeight()} {last.getType()}")
     data = last.getData()
     valid = sum(1 for index in range(0, len(data), 2) if data[index] or data[index + 1])
@@ -274,7 +321,7 @@ def test_point_cloud():
         stereo_depth_output(pipeline).link(point_cloud.inputDepth)
         queue = point_cloud.outputPointCloud.createOutputQueue()
         pipeline.start()
-        clouds = get_messages(queue, 5)
+        clouds = list(messages(queue, 5))
     check(all(isinstance(cloud, dai.PointCloudData) for cloud in clouds), "not a PointCloudData")
     points = clouds[-1].getPoints()
     check(len(points) > 1000, f"only {len(points)} points")
@@ -290,11 +337,11 @@ def test_detection_network():
         passthrough = network.passthrough.createOutputQueue()
         configQueue = network.detectionParser.inputConfig.createInputQueue()
         pipeline.start()
-        results = get_messages(detections, 10)
+        results = list(messages(detections, 10))
         config = network.detectionParser.initialConfig
         config.setConfidenceThreshold(0.99)
         configQueue.send(config)
-        results += get_messages(detections, 10)
+        results += messages(detections, 10)
         frame = passthrough.get()
     check(all(isinstance(result, dai.ImgDetections) for result in results), "not ImgDetections")
     check(frame.getWidth() > 0 and frame.getHeight() > 0, "empty passthrough frame")

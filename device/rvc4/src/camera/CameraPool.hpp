@@ -60,7 +60,6 @@ class CameraPool {
 
     camera3_stream_buffer_t getFreeBuffer(camera3_stream_t* stream);
     void returnBuffer(const camera3_stream_buffer_t* buffer);
-    bool lend(const camera3_stream_buffer_t* buffer);  // To the app, which may keep it: another buffer takes its place. False: the app has too many already
     struct gbm_bo* getBo(const camera3_stream_buffer_t* buffer);
     size_t getCurrentReservedBuffers();
     void printBufferStats();
@@ -71,13 +70,12 @@ class CameraPool {
         struct gbm_bo* bo;
         std::chrono::time_point<std::chrono::steady_clock> lastUsed;
         bool inHal{false};  // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
-        bool lent{false};   // The app has it: it does not count against maxFrames and maxSize
     };
 
     std::mutex bufferPoolLock;
     std::vector<BufferWrap> bufferPool;
     size_t maxSize{10ul * 1024 * 1024 * 1024};  // Default to 10GB per stream max
-    int maxFrames{7};                           // Default to lucky 7 frames max
+    int maxFrames{10};                          // An app on the device holds some of them
     std::condition_variable freeBufferWait;
 
     static buffer_handle_t* allocateBuffer(int32_t buf_width, int32_t buf_height, int format, BufferWrap& buf);
