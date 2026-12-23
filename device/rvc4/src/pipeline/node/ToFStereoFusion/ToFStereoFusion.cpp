@@ -5,33 +5,34 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Calib.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
+#include "utilities/ImageRemap.hpp"
 
 namespace dai::gate {
 
 namespace {
 
-cv::Rect largestOverlapRectangle(const cv::Mat& mask) {
-    std::vector<int> heights(mask.cols + 1, 0), stack;
-    cv::Rect best;
-    for(int y = 0; y < mask.rows; ++y) {
-        for(int x = 0; x < mask.cols; ++x) heights[x] = mask.at<uint8_t>(y, x) ? heights[x] + 1 : 0;
+imgproc::RectI largestOverlapRectangle(const imgproc::ConstImageView& mask) {
+    std::vector<int> heights(mask.width() + 1, 0), stack;
+    imgproc::RectI best;
+    for(int y = 0; y < mask.height(); ++y) {
+        for(int x = 0; x < mask.width(); ++x) heights[x] = mask.row<uint8_t>(y)[x] ? heights[x] + 1 : 0;
         stack.clear();
-        for(int x = 0; x <= mask.cols; ++x) {
+        for(int x = 0; x <= mask.width(); ++x) {
             while(!stack.empty() && heights[stack.back()] > heights[x]) {
                 const int height = heights[stack.back()];
                 stack.pop_back();
                 const int left = stack.empty() ? 0 : stack.back() + 1;
-                const cv::Rect candidate(left, y - height + 1, x - left, height);
-                if(candidate.area() > best.area()) best = candidate;
+                const imgproc::RectI candidate{left, y - height + 1, x - left, height};
+                if(candidate.width * candidate.height > best.width * best.height) best = candidate;
             }
             stack.push_back(x);
         }
@@ -160,7 +161,7 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
     const auto height = depthNeural.getHeight();
     const auto tofWidth = tofImage.getWidth();
     const auto tofHeight = tofImage.getHeight();
-    const cv::Size tofSize(tofWidth, tofHeight), neuralSize(width, height);
+    const imgproc::Size tofSize{static_cast<int>(tofWidth), static_cast<int>(tofHeight)}, neuralSize{static_cast<int>(width), static_cast<int>(height)};
     if(alignmentInitialized
        && (tofSize != previousTofSize || neuralSize != previousNeuralSize || !tofImage.transformation.isEqualTransformation(previousTofTransformation)
            || !depthNeural.transformation.isEqualTransformation(previousNeuralTransformation))) {
@@ -176,40 +177,30 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         }
         neuralToTofRotation = neuralTransform.getRotationMatrixTo(tofTransform);
         neuralToTofTranslation = neuralTransform.getTranslationVectorTo(tofTransform, false, LengthUnit::MILLIMETER);
-        auto neuralIntrinsics = neuralTransform.getIntrinsicMatrix();
-        auto tofIntrinsics = tofTransform.getIntrinsicMatrix();
-        cv::Mat neuralK(3, 3, CV_32F, neuralIntrinsics[0].data());
-        cv::Mat tofK(3, 3, CV_32F, tofIntrinsics[0].data());
-        cv::Mat rotation(3, 3, CV_32F, neuralToTofRotation.data());
-        cv::Mat translation(1, 3, CV_32F, neuralToTofTranslation.data());
+        const auto neuralK = detail::toMat3(neuralTransform.getIntrinsicMatrix());
+        const auto tofK = detail::toMat3(tofTransform.getIntrinsicMatrix());
+        const auto rotation = detail::toMat3(neuralToTofRotation);
+        const std::array<double, 3> translation{neuralToTofTranslation[0], neuralToTofTranslation[1], neuralToTofTranslation[2]};
         const auto neuralDistortion = neuralTransform.getDistortionCoefficients();
-        cv::Mat neuralDist = neuralDistortion.empty() ? cv::Mat{} : cv::Mat(1, neuralDistortion.size(), CV_32F, const_cast<float*>(neuralDistortion.data()));
-        cv::Mat tofDist;
-        neuralK.convertTo(neuralK, CV_64F);
-        tofK.convertTo(tofK, CV_64F);
-        rotation.convertTo(rotation, CV_64F);
-        translation.convertTo(translation, CV_64F);
-        neuralDist.convertTo(neuralDist, CV_64F);
-        cv::Mat r1, r2, p1, p2, q;
-        cv::stereoRectify(
-            neuralK, neuralDist, tofK, tofDist, {static_cast<int>(width), static_cast<int>(height)}, rotation, translation.t(), r1, r2, p1, p2, q);
-        cv::initUndistortRectifyMap(
-            neuralK, neuralDist, r1, neuralK, {static_cast<int>(width), static_cast<int>(height)}, CV_32FC1, neuralRectificationMapX, neuralRectificationMapY);
-        cv::Mat newRotation = r2 * (rotation * r1.t());
-        cv::Mat newTranslation = r2 * translation.t();
-        newRotation.convertTo(newRotation, CV_32F);
-        newTranslation.convertTo(newTranslation, CV_32F);
-        newRotation.copyTo(rotation);
-        newTranslation.copyTo(translation);
-        std::memcpy(neuralToTofRotation.data(), rotation.data, sizeof(neuralToTofRotation));
-        std::memcpy(neuralToTofTranslation.data(), translation.data, sizeof(neuralToTofTranslation));
-        cv::initUndistortRectifyMap(
-            neuralK, tofDist, r2.t(), tofK, {static_cast<int>(tofWidth), static_cast<int>(tofHeight)}, CV_32FC1, tofRectificationMapX, tofRectificationMapY);
+        const std::vector<double> neuralDist(neuralDistortion.begin(), neuralDistortion.end());
+        const auto rectification = imgproc::stereoRectify(neuralK, neuralDist, tofK, {}, neuralSize, rotation, translation);
+        imgproc::UndistortParams neuralParams{neuralK, neuralDist, rectification.r1, {neuralK.values().begin(), neuralK.values().end()}};
+        neuralRectificationMap = rectificationGatherMap(neuralParams, neuralSize, neuralSize);
+        const auto newRotation = rectification.r2 * (rotation * rectification.r1.transposed());
+        const auto newTranslation = rectification.r2 * imgproc::Mat3({translation[0], 0, 0, translation[1], 0, 0, translation[2], 0, 0});
+        for(int row = 0; row < 3; ++row) {
+            for(int col = 0; col < 3; ++col) neuralToTofRotation[row][col] = static_cast<float>(newRotation(row, col));
+            neuralToTofTranslation[row] = static_cast<float>(newTranslation(row, 0));
+        }
+        imgproc::UndistortParams tofParams{neuralK, {}, rectification.r2.transposed(), {tofK.values().begin(), tofK.values().end()}};
+        tofRectificationMap = rectificationGatherMap(tofParams, tofSize, neuralSize);
         if(initialConfig->cropToOverlap) {
-            cv::Mat support(neuralSize, CV_8UC1, cv::Scalar(255)), rectifiedSupport, overlap;
-            cv::remap(support, rectifiedSupport, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-            cv::remap(rectifiedSupport, overlap, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-            overlapCrop = largestOverlapRectangle(overlap);
+            imgproc::Image support(neuralSize.width, neuralSize.height, imgproc::Elem::U8, 1),
+                rectifiedSupport(neuralSize.width, neuralSize.height, imgproc::Elem::U8, 1), overlap(tofSize.width, tofSize.height, imgproc::Elem::U8, 1);
+            imgproc::setTo(support.view(), {255});
+            imgproc::gather(neuralRectificationMap.view(), support.view(), rectifiedSupport.view());
+            imgproc::gather(tofRectificationMap.view(), rectifiedSupport.view(), overlap.view());
+            overlapCrop = largestOverlapRectangle(overlap.view());
             if(overlapCrop.empty()) throw std::runtime_error("ToFStereoFusion: ToF and NeuralDepth images have no geometric overlap");
             croppedTransformation = tofTransform;
             croppedTransformation.addCrop(overlapCrop.x, overlapCrop.y, overlapCrop.width, overlapCrop.height);
@@ -220,31 +211,60 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         previousNeuralTransformation = depthNeural.transformation;
         alignmentInitialized = true;
     }
-    cv::Mat rectifiedDepth, rectifiedConfidence;
-    const cv::Mat neuralDepthImage(height, width, CV_16UC1, const_cast<uint8_t*>(depthNeural.getData().data()));
-    const cv::Mat neuralConfidenceImage(height, width, CV_8UC1, const_cast<uint8_t*>(confidenceNeural.getData().data()));
-    cv::remap(neuralDepthImage, rectifiedDepth, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(neuralConfidenceImage, rectifiedConfidence, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::Mat shiftedDepth = cv::Mat::zeros(height, width, CV_16UC1);
-    cv::Mat shiftedConfidence = cv::Mat::zeros(height, width, CV_8UC1);
+    const auto neuralDepthImage = imgproc::ConstImageView::wrap(depthNeural.getData().data(),
+                                                                depthNeural.getData().size(),
+                                                                neuralSize.width,
+                                                                neuralSize.height,
+                                                                2 * static_cast<std::int64_t>(width),
+                                                                imgproc::Elem::U16,
+                                                                1);
+    const auto neuralConfidenceImage = imgproc::ConstImageView::wrap(confidenceNeural.getData().data(),
+                                                                     confidenceNeural.getData().size(),
+                                                                     neuralSize.width,
+                                                                     neuralSize.height,
+                                                                     static_cast<std::int64_t>(width),
+                                                                     imgproc::Elem::U8,
+                                                                     1);
+    imgproc::ensureImage(rectifiedDepth, neuralSize.width, neuralSize.height, imgproc::Elem::U16, 1);
+    imgproc::ensureImage(rectifiedConfidence, neuralSize.width, neuralSize.height, imgproc::Elem::U8, 1);
+    imgproc::ensureImage(shiftedDepth, neuralSize.width, neuralSize.height, imgproc::Elem::U16, 1);
+    imgproc::ensureImage(shiftedConfidence, neuralSize.width, neuralSize.height, imgproc::Elem::U8, 1);
+    const std::array<imgproc::GatherPlane, 2> rectify{{{neuralDepthImage, rectifiedDepth.view(), {}}, {neuralConfidenceImage, rectifiedConfidence.view(), {}}}};
+    imgproc::gather(neuralRectificationMap.view(), rectify.data(), rectify.size());
     const auto shift = neuralToTofTranslation[0] * depthNeural.transformation.getIntrinsicMatrix()[0][0];
+    imgproc::setTo(shiftedDepth.view(), {0});
+    imgproc::setTo(shiftedConfidence.view(), {0});
+    const auto depthIn = rectifiedDepth.view(), depthOut = shiftedDepth.view();
+    const auto confidenceIn = rectifiedConfidence.view(), confidenceOut = shiftedConfidence.view();
     for(uint32_t y = 0; y < height; ++y)
         for(int x = shift > 0 ? width - 1 : 0; x >= 0 && x < static_cast<int>(width); x += shift > 0 ? -1 : 1) {
-            const auto z = rectifiedDepth.at<uint16_t>(y, x);
+            const auto z = depthIn.row<uint16_t>(y)[x];
             if(!z) continue;
             const auto u = x + static_cast<int>(shift / z + 0.5f);
             for(const auto xx : {u, u + (shift > 0 ? 1 : -1)})
                 if(xx >= 0 && xx < static_cast<int>(width)) {
-                    shiftedDepth.at<uint16_t>(y, xx) = z;
-                    shiftedConfidence.at<uint8_t>(y, xx) = rectifiedConfidence.at<uint8_t>(y, x);
+                    depthOut.row<uint16_t>(y)[xx] = z;
+                    confidenceOut.row<uint8_t>(y)[xx] = confidenceIn.row<uint8_t>(y)[x];
                 }
         }
     alignedNeuralDepth.resize(static_cast<size_t>(tofHeight) * tofWidth);
     alignedNeuralConfidence.resize(static_cast<size_t>(tofHeight) * tofWidth);
-    cv::Mat outputDepth(tofHeight, tofWidth, CV_16UC1, alignedNeuralDepth.data());
-    cv::Mat outputConfidence(tofHeight, tofWidth, CV_8UC1, alignedNeuralConfidence.data());
-    cv::remap(shiftedDepth, outputDepth, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(shiftedConfidence, outputConfidence, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+    const auto outputDepth = imgproc::ImageView::wrap(alignedNeuralDepth.data(),
+                                                      alignedNeuralDepth.size() * sizeof(uint16_t),
+                                                      tofSize.width,
+                                                      tofSize.height,
+                                                      2 * static_cast<std::int64_t>(tofWidth),
+                                                      imgproc::Elem::U16,
+                                                      1);
+    const auto outputConfidence = imgproc::ImageView::wrap(alignedNeuralConfidence.data(),
+                                                           alignedNeuralConfidence.size(),
+                                                           tofSize.width,
+                                                           tofSize.height,
+                                                           static_cast<std::int64_t>(tofWidth),
+                                                           imgproc::Elem::U8,
+                                                           1);
+    const std::array<imgproc::GatherPlane, 2> align{{{shiftedDepth.view(), outputDepth, {}}, {shiftedConfidence.view(), outputConfidence, {}}}};
+    imgproc::gather(tofRectificationMap.view(), align.data(), align.size());
 }
 
 ToFStereoFusion::FusionOutputs ToFStereoFusion::alphaNetwork(MessageGroup& group, bool confidenceConnected) {
@@ -319,7 +339,7 @@ ToFStereoFusion::FusionOutputs ToFStereoFusion::alphaNetwork(MessageGroup& group
     if(logitsAName.empty() || logitsSpecName.empty()) return {};
     const auto postprocessStart = std::chrono::steady_clock::now();
 
-    const cv::Rect outputRegion = initialConfig->cropToOverlap ? overlapCrop : cv::Rect(0, 0, width, height);
+    const imgproc::RectI outputRegion = initialConfig->cropToOverlap ? overlapCrop : imgproc::RectI{0, 0, static_cast<int>(width), static_cast<int>(height)};
     FusionOutputs outputs;
     outputs.depth = depthFrames->get();
     prepareFrame(*outputs.depth, outputRegion.width, outputRegion.height, ImgFrame::Type::RAW16, *tofDepth);

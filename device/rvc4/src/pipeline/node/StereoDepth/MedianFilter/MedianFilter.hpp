@@ -17,8 +17,7 @@ namespace dai2
         ~MedianFilter();
         int Init();
 
-        void process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int medianSize);
-
+        void process(const dai::ImgFrame& disparityFrame, dai::ImgFrame& outFrame, int medianSize);
     };
 
 }

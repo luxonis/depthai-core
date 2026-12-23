@@ -18,6 +18,10 @@
 #include "fastcv/fastcv.h"
 #include "gpu/ImageManipGPUMat.hpp"
 #include "gpu/ImageManipGPUMesh.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Remap.hpp"
+#include "imgproc/Resize.hpp"
+#include "imgproc/Warp.hpp"
 #include "pipeline/DmaFramePool.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
@@ -400,6 +404,16 @@ class WarpQ : public Warp {
     std::shared_ptr<DmaHeapMemory> auxFrame;
 
     std::unique_ptr<Undistort> undistortImpl;
+
+    struct WarpMap {
+        std::array<float, 9> matrix{};
+        bool perspective = false;
+        std::size_t width = 0;
+        std::size_t height = 0;
+        imgproc::FixedMap map;
+    };
+    std::array<WarpMap, 2> warpMaps;
+    std::array<imgproc::ResizePlan, 2> resizePlans;
 
     void transform(const std::shared_ptr<OffsetMemory> srcData,
                    std::shared_ptr<OffsetMemory> dstData,
@@ -1746,33 +1760,50 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         std::min(std::max(fabs(scaleY * (float)appliedSrcHeight - (float)dstHeight) <= 0.5f ? dstHeight : roundf(scaleY * (float)appliedSrcHeight), 1.f),
                  (float)dstHeight - offsetY);
 
-    auto type = CV_8UC1;
-    switch(numChannels) {
-        case 1:
-            switch(bpp) {
-                case 1:
-                    type = CV_8UC1;
-                    break;
-                case 2:
-                    type = CV_16UC1;
-                    break;
-                default:
-                    assert(false);
-            }
-            break;
-        case 2:
-            assert(bpp == 1);
-            type = CV_8UC2;
-            break;
-        case 3:
-            assert(bpp == 1);
-            type = CV_8UC3;
-            break;
-        default:
-            assert(false);
-    }
-    auto bg = numChannels == 1 ? cv::Scalar(background[0])
-                               : (numChannels == 2 ? cv::Scalar(background[0], background[1]) : cv::Scalar(background[0], background[1], background[2]));
+    assert((numChannels == 1 && (bpp == 1 || bpp == 2)) || ((numChannels == 2 || numChannels == 3) && bpp == 1));
+    const auto elem = bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
+    imgproc::BorderValue bg{};
+    for(size_t c = 0; c < numChannels; ++c) bg[c] = background[c];
+    const size_t srcBytes = srcData->getData().size();
+    const size_t dstBytes = dstData->getData().size();
+    imgproc::Image alignedSrc;
+    const auto srcView = [&]() {
+        if(srcOffset > srcBytes) throw std::runtime_error("Warp: the source plane is smaller than its crop");
+        return imgproc::alignedView(imgproc::ConstImageView::wrap(src + srcOffset,
+                                                                  srcBytes - srcOffset,
+                                                                  static_cast<int>(appliedSrcWidth),
+                                                                  static_cast<int>(appliedSrcHeight),
+                                                                  static_cast<std::int64_t>(srcStride),
+                                                                  elem,
+                                                                  numChannels),
+                                    alignedSrc);
+    };
+    const auto dstView = [&](size_t offset, size_t width, size_t height) {
+        if(offset > dstBytes) throw std::runtime_error("Warp: the destination plane is smaller than its content");
+        return imgproc::ImageView::wrap(
+            dst + offset, dstBytes - offset, static_cast<int>(width), static_cast<int>(height), static_cast<std::int64_t>(dstStride), elem, numChannels);
+    };
+    const auto warp = [&](bool perspective) {  // TODO(asahtik): Add support for different border types
+        const imgproc::GatherPlane plane{srcView(), dstView(0, dstWidth, dstHeight), bg};
+        const auto& m = appliedMatrix;
+        if(!perspective && m[1] == 0.f && m[3] == 0.f) {
+            imgproc::warpAffine(&plane, 1, {m[0], m[1], m[2], m[3], m[4], m[5]});
+            return;
+        }
+        auto& cached = warpMaps[ssF > 1];
+        std::array<float, 9> key{m[0], m[1], m[2], m[3], m[4], m[5], perspective ? m[6] : 0.f, perspective ? m[7] : 0.f, perspective ? m[8] : 1.f};
+        if(cached.map.empty() || cached.matrix != key || cached.perspective != perspective || cached.width != dstWidth || cached.height != dstHeight) {
+            const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
+            cached.map = {};
+            cached.map = perspective ? imgproc::warpPerspectiveMap(size, imgproc::Mat3({m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]}))
+                                     : imgproc::warpAffineMap(size, {m[0], m[1], m[2], m[3], m[4], m[5]});
+            cached.matrix = key;
+            cached.perspective = perspective;
+            cached.width = dstWidth;
+            cached.height = dstHeight;
+        }
+        imgproc::remapLinear(plane.src, plane.dst, cached.map.view(), imgproc::Border::Constant, bg);
+    };
 
     auto planeOp = optOp;
     if(planeOp == OptOp::CROP
@@ -1851,29 +1882,25 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
             if(useOpenCV) {
                 if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                     throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
-                const cv::Mat cvSrc(appliedSrcHeight, appliedSrcWidth, type, const_cast<uint8_t*>(src + srcOffset), srcStride);
-                cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
                 if(dstContentHeight == 0 || dstContentWidth == 0 || dstStride == 0)
                     throw std::runtime_error(fmt::format("Destination dimension is zero ({}x{}, {})", dstContentWidth, dstContentHeight, dstStride));
-                cv::Mat cvDst2(dstContentHeight, dstContentWidth, type, dst + dstOffset, dstStride);
 
                 bool fallbackToWarp = false;
                 try {
-                    cv::resize(cvSrc, cvDst2, cv::Size(dstContentWidth, dstContentHeight));
-                } catch(const cv::Exception& e) {
+                    auto& plan = resizePlans[ssF > 1];
+                    plan.prepare({static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)},
+                                 {static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)},
+                                 elem,
+                                 numChannels,
+                                 imgproc::Interp::Linear);
+                    imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
+                } catch(const std::runtime_error& e) {
                     fallbackToWarp = true;
                 }
                 if(fallbackToWarp) {
-                    cv::Mat cvAffine(2, 3, CV_32F, appliedMatrix);
                     try {
-                        cv::warpAffine(cvSrc,
-                                       cvDst,
-                                       cvAffine,
-                                       cv::Size(dstWidth, dstHeight),
-                                       cv::INTER_AREA,
-                                       cv::BORDER_CONSTANT,
-                                       bg);  // TODO(asahtik): Add support for different border types
-                    } catch(const cv::Exception& e) {
+                        warp(false);
+                    } catch(const std::runtime_error& e) {
                         throw std::runtime_error(fmt::format("cv::warpAffine failed: {}", e.what()));
                     }
                 }
@@ -1882,36 +1909,18 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         case OptOp::AFFINE: {
             if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                 throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
-            const cv::Mat cvSrc(appliedSrcHeight, appliedSrcWidth, type, const_cast<uint8_t*>(src + srcOffset), srcStride);
-            cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
-            cv::Mat cvAffine(2, 3, CV_32F, appliedMatrix);
             try {
-                cv::warpAffine(cvSrc,
-                               cvDst,
-                               cvAffine,
-                               cv::Size(dstWidth, dstHeight),
-                               cv::INTER_AREA,
-                               cv::BORDER_CONSTANT,
-                               bg);  // TODO(asahtik): Add support for different border types
-            } catch(const cv::Exception& e) {
+                warp(false);
+            } catch(const std::runtime_error& e) {
                 throw std::runtime_error(fmt::format("cv::warpAffine failed: {}", e.what()));
             }
         } break;
         case OptOp::PERSPECTIVE: {
             if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                 throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
-            const cv::Mat cvSrc(appliedSrcHeight, appliedSrcWidth, type, const_cast<uint8_t*>(src + srcOffset), srcStride);
-            cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
-            cv::Mat cvPerspective(3, 3, CV_32F, appliedMatrix);
             try {
-                cv::warpPerspective(cvSrc,
-                                    cvDst,
-                                    cvPerspective,
-                                    cv::Size(dstWidth, dstHeight),
-                                    cv::INTER_AREA,
-                                    cv::BORDER_CONSTANT,
-                                    bg);  // TODO(asahtik): Add support for different border types
-            } catch(const cv::Exception& e) {
+                warp(true);
+            } catch(const std::runtime_error& e) {
                 throw std::runtime_error(fmt::format("cv::warpPerspective failed: {}", e.what()));
             }
         } break;

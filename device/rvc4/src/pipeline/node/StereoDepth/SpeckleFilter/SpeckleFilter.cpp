@@ -1,11 +1,5 @@
 #include "SpeckleFilter.hpp"
 
-#include <cassert>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <opencv2/calib3d.hpp>
-
 namespace dai {
 
 SpeckleFilter::SpeckleFilter() {}
@@ -17,8 +11,11 @@ int SpeckleFilter::Init() {
 SpeckleFilter::~SpeckleFilter() {}
 
 void SpeckleFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int speckleRange, int maxDiff) {
-    cv::Mat cvDisparity = cv::Mat(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16SC1, disparityFrame->data->getData().data());
-    cv::filterSpeckles(cvDisparity, 0, speckleRange, maxDiff);
+    auto data = disparityFrame->data->getData();
+    const int width = static_cast<int>(disparityFrame->getWidth()), height = static_cast<int>(disparityFrame->getHeight());
+    if(width == 0 || height == 0) return;
+    imgproc::filterSpeckles(
+        imgproc::ImageView::wrap(data.data(), data.size(), width, height, std::int64_t{width} * 2, imgproc::Elem::S16, 1), speckleRange, maxDiff, work);
 }
 
 }  // namespace dai

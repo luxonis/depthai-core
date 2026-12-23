@@ -1,9 +1,8 @@
 #include "ThresholdFilter.hpp"
 
-#include <cassert>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
+
+#include "imgproc/Depth.hpp"
 
 namespace dai {
 
@@ -18,13 +17,10 @@ ThresholdFilter::~ThresholdFilter() {}
 void ThresholdFilter::process(std::shared_ptr<dai::ImgFrame>& depthFrame, int minDepth, int maxDepth) {
     if(minDepth == 0 && maxDepth == UINT16_MAX) return;
     if(maxDepth < minDepth) return;
-    uint16_t* data = (uint16_t*)depthFrame->data->getData().data();
-
-    for(int i = 0; i < depthFrame->getWidth() * depthFrame->getHeight(); i++) {
-        if(data[i] < minDepth || data[i] > maxDepth) {
-            data[i] = 0;
-        }
-    }
+    auto data = depthFrame->data->getData();
+    const int width = static_cast<int>(depthFrame->getWidth()), height = static_cast<int>(depthFrame->getHeight());
+    if(width == 0 || height == 0) return;
+    imgproc::rangeMask(imgproc::ImageView::wrap(data.data(), data.size(), width, height, std::int64_t{width} * 2, imgproc::Elem::U16, 1), minDepth, maxDepth);
 }
 
 }  // namespace dai

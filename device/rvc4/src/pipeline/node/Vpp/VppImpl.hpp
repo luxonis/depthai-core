@@ -1,10 +1,14 @@
 #ifndef MAIN_H_
 #define MAIN_H_
 
-#include <opencv2/opencv.hpp>
+#include <array>
+#include <cstdint>
 #include <random>
+#include <vector>
 
 #include "depthai/pipeline/datatype/VppConfig.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/ImageView.hpp"
 
 namespace dai {
 namespace gate {
@@ -21,7 +25,10 @@ class VppImpl {
 
     VppImpl(const VppConfig& parameters) : parameters(parameters) {}
 
-    void process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& disparity, const cv::Mat& confidence);
+    void process(const imgproc::ImageView& imgLeft,
+                 const imgproc::ImageView& imgRight,
+                 const imgproc::ConstImageView& disparity,
+                 const imgproc::ConstImageView& confidence);
 
    private:
     struct UniformPatch {
@@ -33,38 +40,53 @@ class VppImpl {
     };
 
     struct NonuniformPatch {
-        cv::Mat colors;
+        uint8_t* colors;
+        int rows;
+        int cols;
         int startX;
         int startY;
     };
 
-    static uint8_t findFarthestColor(const cv::Mat& img, cv::Mat& hist, float sigma = 1.0);
+    using Bins = std::array<uint16_t, 256>;
+
+    static uint8_t findFarthestColor(const imgproc::ConstImageView& img, Bins& bins);
 
     uint8_t getRandomGrayValue();
 
-    uint8_t getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType, cv::Mat& hist);
+    uint8_t getPatchColor(const imgproc::ConstImageView& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType, Bins& bins);
 
     void randomColorPatch(NonuniformPatch& patch);
 
-    static bool markOccupied(cv::Mat& occupancyMask, int startX, int startY, int width, int height, float dispDiff);
+    static bool markOccupied(const imgproc::ImageView& occupancyMask, int startX, int startY, int width, int height, float dispDiff);
 
-    void drawPatch(cv::Mat& img, const UniformPatch& patch);
+    void drawPatch(const imgproc::ImageView& img, const UniformPatch& patch);
 
-    void drawPatch(cv::Mat& img, const UniformPatch& patch, float subpixelShift);
+    void drawPatch(const imgproc::ImageView& img, const UniformPatch& patch, float subpixelShift);
 
-    void drawPatch(cv::Mat& img, const NonuniformPatch& patch);
+    void drawPatch(const imgproc::ImageView& img, const NonuniformPatch& patch);
 
-    void drawPatch(cv::Mat& img, const NonuniformPatch& patch, float subpixelShift);
+    void drawPatch(const imgproc::ImageView& img, const NonuniformPatch& patch, float subpixelShift);
 
     static bool markSinglePixelOccupied(uint8_t* occupied, int width, int startX, float subpixelShift);
     void drawSinglePixel(uint8_t& left, uint8_t* right, int width, int startX, float subpixelShift, uint8_t color);
-    void processSinglePixel(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& disparity, const cv::Mat& mask);
+    void processSinglePixel(const imgproc::ImageView& imgLeft,
+                            const imgproc::ImageView& imgRight,
+                            const imgproc::ConstImageView& disparity,
+                            const imgproc::ConstImageView& mask);
 
-    cv::Mat getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, const cv::Mat& neuralConfidence);
+    imgproc::ConstImageView getDisparityMask(const imgproc::ConstImageView& disparity,
+                                             const imgproc::ConstImageView& img,
+                                             const imgproc::ConstImageView& neuralConfidence);
 
-    virtual cv::Mat getEnergyMap(const cv::Mat& img);
+    imgproc::ConstImageView getEnergyMap(const imgproc::ConstImageView& img);
 
-    cv::Mat allValidMask;
+    void updateBlendTable();
+
+    imgproc::Image allValidMask;
+    imgproc::Image energyMap, textureMask, highTextureMask, lowConfidenceMask, combinedMask, morphologyMask;
+    imgproc::Image usedRight;
+    std::vector<uint8_t> blendTable;
+    float blendTableBlending = 0.0f;
     VppConfig parameters;
 
     friend class VppImplTestable;

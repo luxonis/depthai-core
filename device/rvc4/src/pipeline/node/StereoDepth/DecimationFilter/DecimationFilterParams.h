@@ -9,9 +9,6 @@ enum DecimationMode {
 };
 
 struct DecimationFilterParams {
-    std::shared_ptr<dai::ImgFrame> currentFrame;
-    std::shared_ptr<dai::ImgFrame> destFrame;
-
     int decimationFactor = 2;
     enum DecimationMode decimationMode = PIXEL_SKIPPING;
 };

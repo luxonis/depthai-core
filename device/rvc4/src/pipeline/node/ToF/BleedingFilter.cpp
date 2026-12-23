@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <opencv2/imgproc.hpp>
 #include <stdexcept>
+
+#include "imgproc/Filter.hpp"
+#include "imgproc/Region.hpp"
 
 namespace dai {
 namespace gate {
@@ -47,20 +49,23 @@ void BleedingFilter::filterDepth(uint16_t* depth, const uint8_t* amplitude, size
         throw std::invalid_argument("Invalid ToF bleeding filter image dimensions or strides");
     }
     if(meanWeight == 0 || parameters.lambdaA == 0) return;
-    exterior.create(static_cast<int>(height + 2), static_cast<int>(width + 2), CV_8UC1);
-    std::memset(exterior.ptr(0), 0, width + 2);
-    std::memset(exterior.ptr(static_cast<int>(height + 1)), 0, width + 2);
+    if(exterior.width() != static_cast<int>(width + 2) || exterior.height() != static_cast<int>(height + 2)) {
+        exterior = imgproc::Image(static_cast<int>(width + 2), static_cast<int>(height + 2), imgproc::Elem::U8, 1);
+    }
+    const auto mask = exterior.view();
+    std::memset(mask.row<uint8_t>(0), 0, width + 2);
+    std::memset(mask.row<uint8_t>(static_cast<int>(height + 1)), 0, width + 2);
     std::array<uint64_t, 256> histogram{};
     std::array<double, depthBins> brightDepth{};
     size_t sourceCount = 0;
     for(size_t y = 0; y < height; ++y) {
-        auto* mask = exterior.ptr(static_cast<int>(y + 1));
-        mask[0] = mask[width + 1] = 0;
+        auto* maskRow = mask.row<uint8_t>(static_cast<int>(y + 1));
+        maskRow[0] = maskRow[width + 1] = 0;
         const auto* z = depth + y * depthStride;
         const auto* a = amplitude + y * amplitudeStride;
         for(size_t x = 0; x < width; ++x) {
             ++histogram[a[x]];
-            mask[x + 1] = a[x] >= parameters.protectAmplitude;
+            maskRow[x + 1] = a[x] >= parameters.protectAmplitude;
             if(a[x] >= parameters.sourceAmplitude && z[x] > 0 && z[x] < maxDepthMm) {
                 ++brightDepth[z[x] / binMm];
                 ++sourceCount;
@@ -76,22 +81,25 @@ void BleedingFilter::filterDepth(uint16_t* depth, const uint8_t* amplitude, size
     const double response = lambda[meanIndex] + (boundedMean - meanIndex) * (lambda[std::min(meanIndex + 1, size_t{255})] - lambda[meanIndex]);
     if(response == 0) return;
 
-    cv::Mat source(1, static_cast<int>(depthBins), CV_64FC1, brightDepth.data());
-    cv::GaussianBlur(source, smoothed, cv::Size(0, 1), parameters.sourceSigmaMm / binMm, 0, cv::BORDER_CONSTANT);
-    const double* density = smoothed.ptr<double>();
-    const size_t sourceBin = std::max_element(density, density + depthBins) - density;
+    const auto bins = static_cast<int>(depthBins);
+    const auto rowBytes = static_cast<std::int64_t>(sizeof(double)) * bins;
+    std::array<double, depthBins> density{};
+    imgproc::gaussianBlurRow(imgproc::ConstImageView::wrap(brightDepth.data(), sizeof(brightDepth), bins, 1, rowBytes, imgproc::Elem::F64, 1),
+                             imgproc::ImageView::wrap(density.data(), sizeof(density), bins, 1, rowBytes, imgproc::Elem::F64, 1),
+                             parameters.sourceSigmaMm / binMm);
+    const size_t sourceBin = std::max_element(density.begin(), density.end()) - density.begin();
     std::array<uint16_t, depthBins> thresholds{};
     for(size_t bin = 0; bin < depthBins - 1; ++bin) {
         thresholds[bin] = static_cast<uint16_t>(std::ceil(response * affinity[bin + depthBins - 1 - sourceBin]));
     }
 
-    cv::floodFill(exterior, cv::Point(0, 0), cv::Scalar(2), nullptr, cv::Scalar(), cv::Scalar(), 4);  // 4-connected: dual of 8-connected bright contours
+    imgproc::floodFill4(mask, {0, 0}, 2);  // 4-connected: dual of 8-connected bright contours
     for(size_t y = 0; y < height; ++y) {
-        const auto* mask = exterior.ptr(static_cast<int>(y + 1)) + 1;
+        const auto* maskRow = mask.row<uint8_t>(static_cast<int>(y + 1)) + 1;
         auto* z = depth + y * depthStride;
         const auto* a = amplitude + y * amplitudeStride;
         for(size_t x = 0; x < width; ++x) {
-            if(mask[x] == 2 && z[x] < maxDepthMm && a[x] < thresholds[z[x] / binMm]) z[x] = 0;
+            if(maskRow[x] == 2 && z[x] < maxDepthMm && a[x] < thresholds[z[x] / binMm]) z[x] = 0;
         }
     }
 }

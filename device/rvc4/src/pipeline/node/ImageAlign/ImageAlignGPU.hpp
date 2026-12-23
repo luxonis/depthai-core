@@ -2,8 +2,9 @@
 
 #include <CL/cl.h>
 
-#include <opencv2/core.hpp>
 #include <vector>
+
+#include "imgproc/ImageView.hpp"
 
 namespace dai::gate {
 
@@ -15,15 +16,15 @@ class ImageAlignGPU {
     ~ImageAlignGPU();
     ImageAlignGPU(const ImageAlignGPU&) = delete;
     ImageAlignGPU& operator=(const ImageAlignGPU&) = delete;
-    void configure(const cv::Mat& x1,
-                   const cv::Mat& y1,
-                   const cv::Mat& x2,
-                   const cv::Mat& y2,
+    void configure(const imgproc::ConstImageView& x1,
+                   const imgproc::ConstImageView& y1,
+                   const imgproc::ConstImageView& x2,
+                   const imgproc::ConstImageView& y2,
                    int inputWidth,
                    int inputHeight,
                    const std::vector<float>& rays,
                    const std::vector<float>& scales);
-    void run(const cv::Mat& input, cv::Mat output, float shift, float offset);
+    void run(const imgproc::ConstImageView& input, const imgproc::ImageView& output, float shift, float offset);
 
    private:
     void release();

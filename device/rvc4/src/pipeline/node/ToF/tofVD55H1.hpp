@@ -42,8 +42,6 @@ class tofVD55H1 {
 
     using Float16ToUint8Lut = std::array<uint8_t, 1 << 16>;
     static Float16ToUint8Lut makeFloat16ToUint8Log1pLut(float outScale, float inScale);
-    static void transposeFloat32ToUint8(const float* src, uint8_t* dst, uint32_t srcW, uint32_t srcH, const Float16ToUint8Lut& lut);
-    static void transposeFloat16ToUint8(const void* src, uint8_t* dst, uint32_t srcW, uint32_t srcH, const Float16ToUint8Lut& lut);
 
    private:
     dai_device_tof_output output() const;  // The plane pointers are valid until the next processFrame

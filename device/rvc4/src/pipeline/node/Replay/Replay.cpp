@@ -16,7 +16,6 @@
 #include <functional>
 #include <limits>
 #include <mutex>
-#include <opencv2/imgproc.hpp>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
@@ -26,6 +25,8 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/utility/Compression.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Resize.hpp"
 #include "opencv/ReplayInternal.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/GstBufferMemory.hpp"
@@ -354,6 +355,11 @@ std::shared_ptr<AcceleratorMemory> memoryFrom(std::size_t size) {
     return AcceleratorMemory::create(size);
 }
 
+imgproc::ImageView u8View(const std::uint8_t* data, int width, int height, int stride, int channels) {
+    const auto bytes = static_cast<std::size_t>(stride) * static_cast<std::size_t>(height - 1) + static_cast<std::size_t>(width) * channels;
+    return imgproc::ImageView::wrap(const_cast<std::uint8_t*>(data), bytes, width, height, stride, imgproc::Elem::U8, channels);
+}
+
 std::shared_ptr<ImgFrame> nativeFromNv12(const std::uint8_t* nv12,
                                          int stride,
                                          int uvOffset,
@@ -391,15 +397,11 @@ std::shared_ptr<ImgFrame> nativeFromNv12(const std::uint8_t* nv12,
             std::memcpy(uv.data() + static_cast<std::size_t>(row) * outW, srcUv + static_cast<std::size_t>(row) * stride, outW);
         }
     } else {
-        const int interpolation = shrink ? cv::INTER_AREA : cv::INTER_LINEAR;
-        cv::Mat ySrc(srcH, srcW, CV_8UC1, const_cast<std::uint8_t*>(nv12), static_cast<std::size_t>(stride));
-        cv::Mat yDst(outH, outW, CV_8UC1, y.data());
-        cv::resize(ySrc, yDst, yDst.size(), 0, 0, interpolation);
+        const auto interpolation = shrink ? imgproc::Interp::Area : imgproc::Interp::Linear;
+        imgproc::resize(u8View(nv12, srcW, srcH, stride, 1), u8View(y.data(), outW, outH, outW, 1), interpolation);
         const int chromaW = srcW / 2 + srcW % 2;
         const int chromaH = srcH / 2 + srcH % 2;
-        cv::Mat uvSrc(chromaH, chromaW, CV_8UC2, const_cast<std::uint8_t*>(nv12 + uvOffset), static_cast<std::size_t>(stride));
-        cv::Mat uvDst(outH / 2, outW / 2, CV_8UC2, uv.data());
-        cv::resize(uvSrc, uvDst, uvDst.size(), 0, 0, interpolation);
+        imgproc::resize(u8View(nv12 + uvOffset, chromaW, chromaH, stride, 2), u8View(uv.data(), outW / 2, outH / 2, outW / 2 * 2, 2), interpolation);
     }
 
     frame->setSize(static_cast<unsigned>(outW), static_cast<unsigned>(outH));
@@ -432,11 +434,12 @@ std::shared_ptr<ImgFrame> nativeFromNv12(const std::uint8_t* nv12,
     } else if(!fullRange) {
         const auto bytes = static_cast<std::size_t>(outW) * outH * 3;
         frame->data = memoryFrom(bytes);
-        cv::Mat yMat(outH, outW, CV_8UC1, y.data());
-        cv::Mat uvMat(outH / 2, outW / 2, CV_8UC2, uv.data());
-        cv::Mat color(outH, outW, CV_8UC3, frame->data->getData().data());
-        const int code = outType == ImgFrame::Type::BGR888i ? cv::COLOR_YUV2BGR_NV12 : cv::COLOR_YUV2RGB_NV12;
-        cv::cvtColorTwoPlane(yMat, uvMat, color, code);
+        const auto order = outType == ImgFrame::Type::BGR888i ? imgproc::ChannelOrder::BGR : imgproc::ChannelOrder::RGB;
+        imgproc::yuv420spToBgr(u8View(y.data(), outW, outH, outW, 1),
+                               u8View(uv.data(), outW / 2, outH / 2, outW / 2 * 2, 2),
+                               {u8View(frame->data->getData().data(), outW, outH, outW * 3, 3)},
+                               imgproc::ChromaOrder::UV,
+                               order);
         frame->setType(outType);
         frame->fb.stride = outW * 3;
     } else {

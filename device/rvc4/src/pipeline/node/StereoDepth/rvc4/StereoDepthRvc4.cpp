@@ -3,20 +3,12 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
-
-#include "../StereoDepth.hpp"
-#include "depthai/common/Extrinsics.hpp"
-#include "depthai/common/ImgTransformations.hpp"
-#include "depthai/pipeline/Assets.hpp"
-#include "depthai/utility/matrixOps.hpp"
-#include "pipeline/PipelineBuilder.hpp"
-
-#include <chrono>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 #include "../BrightnessFilter/BrightnessFilter.hpp"
@@ -24,11 +16,21 @@
 #include "../MedianFilter/MedianFilter.hpp"
 #include "../SpatialFilter/SpatialFilter.hpp"
 #include "../SpeckleFilter/SpeckleFilter.hpp"
+#include "../StereoDepth.hpp"
 #include "../TemporalFilter/TemporalFilter.hpp"
 #include "../ThresholdFilter/ThresholdFilter.hpp"
+#include "depthai/common/Extrinsics.hpp"
+#include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/LockingQueue.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "hexagon/StereoDepthDsp/shared/StereoDepthDspConfig.h"
 #include "hexagon/utilities/utilities.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Depth.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/ImageView.hpp"
+#include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
@@ -49,55 +51,25 @@ static constexpr const int STEREO_HW_CFG_OUT_CS_THR_MAX = 255;
 static constexpr const int STEREO_HW_CFG_OUT_DIFF_THR_MIN = 1;
 static constexpr float CAM_A_PROXIMITY_SWITCH_RATIO = 0.8f;
 
-template <typename T>
-std::vector<T> flatten(const std::vector<std::vector<T>>& orig) {
-    std::vector<T> ret;
-    for(const auto& v : orig) ret.insert(ret.end(), v.begin(), v.end());
-    return ret;
-}
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<std::vector<float>>& orig) {
-    if((int)orig.size() != rows) {
-        throw std::runtime_error(fmt::format("Invalid matrix row count: expected {}, got {}", rows, orig.size()));
+dai::detail::Matrix3x3f matrix3x3(const std::vector<std::vector<float>>& orig) {
+    if((int)orig.size() != 3) {
+        throw std::runtime_error(fmt::format("Invalid matrix row count: expected {}, got {}", 3, orig.size()));
     }
     for(const auto& row : orig) {
-        if((int)row.size() != cols) {
-            throw std::runtime_error(fmt::format("Invalid matrix column count: expected {}, got {}", cols, row.size()));
+        if((int)row.size() != 3) {
+            throw std::runtime_error(fmt::format("Invalid matrix column count: expected {}, got {}", 3, row.size()));
         }
     }
-    std::vector<float> flat = flatten(orig);
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, flat.data(), flat.size() * sizeof(flat[0]));
-    return cvMat;
+    return {{{orig[0][0], orig[0][1], orig[0][2]}, {orig[1][0], orig[1][1], orig[1][2]}, {orig[2][0], orig[2][1], orig[2][2]}}};
 }
 
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    if((int)orig.size() != rows * cols) {
-        throw std::runtime_error(fmt::format("Invalid matrix element count: expected {}, got {}", rows * cols, orig.size()));
-    }
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
+dai::imgproc::ImageView u16View(dai::ImgFrame& frame, int width, int height) {
+    auto data = frame.data->getData();
+    return dai::imgproc::ImageView::wrap(data.data(), data.size(), width, height, std::int64_t{width} * 2, dai::imgproc::Elem::U16, 1);
 }
 
-std::array<std::array<float, 3>, 3> cvMatToArray3x3(const cv::Mat& mat) {
-    if(mat.rows != 3 || mat.cols != 3) {
-        throw std::runtime_error("Expected 3x3 matrix");
-    }
-    cv::Mat mat32f;
-    if(mat.type() == CV_32FC1) {
-        mat32f = mat;
-    } else {
-        mat.convertTo(mat32f, CV_32FC1);
-    }
-
-    std::array<std::array<float, 3>, 3> out{};
-    for(int i = 0; i < 3; ++i) {
-        for(int j = 0; j < 3; ++j) {
-            out[i][j] = mat32f.at<float>(i, j);
-        }
-    }
-    return out;
+dai::imgproc::ImageView u16View(dai::ImgFrame& frame) {
+    return u16View(frame, static_cast<int>(frame.getWidth()), static_cast<int>(frame.getHeight()));
 }
 
 struct MeshPoint {
@@ -111,25 +83,31 @@ struct MeshPoint {
 };
 
 std::vector<MeshPoint> downSampleMesh(
-    int imageWidth, int imageHeight, int meshWidth, int meshHeight, int stepWidth, int stepHeight, const cv::Mat& mapX, const cv::Mat& mapY) {
+    const dai::imgproc::UndistortParams& params, int imageWidth, int imageHeight, int meshWidth, int meshHeight, int stepWidth, int stepHeight) {
+    dai::imgproc::Image mapXImage(imageWidth, imageHeight, dai::imgproc::Elem::F32, 1), mapYImage(imageWidth, imageHeight, dai::imgproc::Elem::F32, 1);
+    dai::imgproc::UndistortMaps maps;
+    maps.x = mapXImage.view();
+    maps.y = mapYImage.view();
+    dai::imgproc::initUndistortRectifyMap(params, maps);
+    const dai::imgproc::ConstImageView mapX = mapXImage.view(), mapY = mapYImage.view();
     std::vector<MeshPoint> mesh;
 
     mesh.reserve(meshWidth * meshHeight);
 
-    for(int y = 0; y <= mapX.rows; y += stepHeight) {
+    for(int y = 0; y <= mapX.height(); y += stepHeight) {
         int insertedX = 0;
-        for(int x = 0; x <= mapX.cols; x += stepWidth) {
-            if(y == mapX.rows && x == mapX.cols) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y - 1, x - 1), mapX.at<float>(y - 1, x - 1));
+        for(int x = 0; x <= mapX.width(); x += stepWidth) {
+            if(y == mapX.height() && x == mapX.width()) {
+                MeshPoint pt = MeshPoint(mapY.row<float>(y - 1)[x - 1], mapX.row<float>(y - 1)[x - 1]);
                 mesh.push_back(pt);
-            } else if(y == mapX.rows) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y - 1, x), mapX.at<float>(y - 1, x));
+            } else if(y == mapX.height()) {
+                MeshPoint pt = MeshPoint(mapY.row<float>(y - 1)[x], mapX.row<float>(y - 1)[x]);
                 mesh.push_back(pt);
-            } else if(x == mapX.cols) {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y, x - 1), mapX.at<float>(y, x - 1));
+            } else if(x == mapX.width()) {
+                MeshPoint pt = MeshPoint(mapY.row<float>(y)[x - 1], mapX.row<float>(y)[x - 1]);
                 mesh.push_back(pt);
             } else {
-                MeshPoint pt = MeshPoint(mapY.at<float>(y, x), mapX.at<float>(y, x));
+                MeshPoint pt = MeshPoint(mapY.row<float>(y)[x], mapX.row<float>(y)[x]);
                 mesh.push_back(pt);
             }
             insertedX++;
@@ -141,56 +119,6 @@ std::vector<MeshPoint> downSampleMesh(
     }
 
     return mesh;
-}
-
-struct RectificationMatrices {
-    cv::Mat R1;
-    cv::Mat R2;
-    cv::Mat KRect1;
-    cv::Mat KRect2;
-};
-
-RectificationMatrices computeRectificationMatrices(cv::Mat M1,
-                                                   cv::Mat d1,
-                                                   cv::Mat M2,
-                                                   cv::Mat d2,
-                                                   cv::Size imageSize,
-                                                   cv::Mat R,
-                                                   cv::Mat T,
-                                                   cv::Size outSize,
-                                                   const std::optional<float>& alphaScaling) {
-    cv::Mat R1, R2, P1, P2, Q;
-    cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
-    M1.convertTo(_cv_M1, CV_64FC1);
-    M2.convertTo(_cv_M2, CV_64FC1);
-    d1.convertTo(_cv_d1, CV_64FC1);
-    d2.convertTo(_cv_d2, CV_64FC1);
-    R.convertTo(_cv_R, CV_64FC1);
-    T.convertTo(_cv_T, CV_64FC1);
-    _cv_T = _cv_T.t();
-
-    cv::stereoRectify(_cv_M1,
-                      _cv_d1,
-                      _cv_M2,
-                      _cv_d2,
-                      imageSize,
-                      _cv_R,
-                      _cv_T,
-                      R1,
-                      R2,
-                      P1,
-                      P2,
-                      Q,
-                      cv::CALIB_ZERO_DISPARITY,
-                      alphaScaling.value_or(-1.0),
-                      outSize);
-
-    RectificationMatrices rectification;
-    R1.convertTo(rectification.R1, CV_32FC1);
-    R2.convertTo(rectification.R2, CV_32FC1);
-    P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
-    P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
-    return rectification;
 }
 
 template <typename T>
@@ -368,8 +296,8 @@ void StereoDepth::_ThreadWarp() {
 
             auto rectifiedLeftTransformation = rectifiedLeftFrame->transformation;
             auto rectifiedRightTransformation = rectifiedRightFrame->transformation;
-            setRectifiedTransformations(rectifiedLeftTransformation, cv_R_left, cv_KRect_left);
-            setRectifiedTransformations(rectifiedRightTransformation, cv_R_right, cv_KRect_right);
+            setRectifiedTransformations(rectifiedLeftTransformation, rectifiedLeftModel);
+            setRectifiedTransformations(rectifiedRightTransformation, rectifiedRightModel);
             setFrameTransformation(*rectifiedLeftFrame, std::move(rectifiedLeftTransformation));
             setFrameTransformation(*rectifiedRightFrame, std::move(rectifiedRightTransformation));
         }
@@ -408,41 +336,12 @@ void StereoDepth::_ThreadWarp() {
     }
 }
 
-template <typename T>
-void StereoDepth::combineLevels(T* reference, T* downScaled, T* out, uint32_t referenceWidth, uint32_t numDisparities) {
-    const int downscaleFactor = 2;
-    numDisparities -= 1;
-    uint32_t half_disp = numDisparities * 16;
-    for(uint32_t hl_col = 0; hl_col < referenceWidth; ++hl_col) {
-        uint32_t ll_col = hl_col / 2;
-        uint16_t expanded = downscaleFactor * downScaled[ll_col];
-        out[hl_col] = expanded > half_disp ? expanded : reference[hl_col];
-    }
-}
-
-void StereoDepth::combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame,
-                                  std::shared_ptr<dai::ImgFrame>& disparityFrameDs,
-                                  std::shared_ptr<dai::ImgFrame>& result,
-                                  uint16_t maxDisp,
-                                  int downscaled) {
-    uint16_t* ref = (std::uint16_t*)disparityFrame->data->getData().data();
-    uint16_t* dscaled = (std::uint16_t*)disparityFrameDs->data->getData().data();
-    uint16_t* out = (std::uint16_t*)result->data->getData().data();
-
-    for(int n = 0; n < outFrameHeight; n++) {
-        combineLevels(ref, dscaled, out, outFrameWidth, maxDisp);
-
-        ref += outFrameWidth;
-        out += outFrameWidth;
-
-        if(n % 2) dscaled += outFrameWidth / downscaled;
-    }
+void StereoDepth::combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& disparityFrameDs, uint16_t maxDisp) {
+    const int width = static_cast<int>(outFrameWidth), height = static_cast<int>(outFrameHeight), lowWidth = width / 2;
+    imgproc::combineLevels(u16View(*disparityFrame, width, height), u16View(*disparityFrameDs, lowWidth, (height + 1) / 2), maxDisp);
 }
 
 void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor) {
-    uint16_t* disp = (std::uint16_t*)disparityFrame->data->getData().data();
-    uint16_t* depth = (std::uint16_t*)depthFrame->data->getData().data();
-
     if(disparityFrame->getWidth() != depthFrame->getWidth()) {
         logger->error("Disparity and depth frame width mismatch!");
         return;
@@ -451,13 +350,13 @@ void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFram
         logger->error("Disparity and depth frame height mismatch!");
         return;
     }
-    for(int i = 0; i < disparityFrame->getWidth() * disparityFrame->getHeight(); i++) {
-        if(disp[i] == 0) {
-            depth[i] = 0;
-        } else {
-            depth[i] = fixedNumerator * 16 * scaleFactor / disp[i];
-        }
+    if(disparityFrame->getWidth() == 0 || disparityFrame->getHeight() == 0) return;
+    if(depthTable.empty() || depthTableKey != std::make_pair(fixedNumerator, scaleFactor)) {
+        depthTable.resize(imgproc::depthTableSize);
+        imgproc::disparityTable(fixedNumerator, scaleFactor, depthTable.data());
+        depthTableKey = {fixedNumerator, scaleFactor};
     }
+    imgproc::disparityToDepth(u16View(*disparityFrame), u16View(*depthFrame), depthTable.data());
 }
 
 void StereoDepth::leftRightCheck(uint16_t* _disp_LR,
@@ -521,6 +420,7 @@ void StereoDepth::confidenceInvalidation(uint16_t* _inDisp, uint8_t* _inConf, ui
 
 void StereoDepth::_ThreadStereo() {
     auto disparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
+    std::shared_ptr<Pool<ImgFrame>> alignedDisparityFramePool = nullptr;
     std::shared_ptr<Pool<ImgFrame>> disparityDsFramePool =
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize) : nullptr;
     std::shared_ptr<Pool<ImgFrame>> confidenceDsFramePool =
@@ -1062,7 +962,7 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                combineDispMaps(disparityFrame, disparityFrameDs, disparityFrame, 64, 2);
+                combineDispMaps(disparityFrame, disparityFrameDs, 64);
             } else {
                 auto inDisparityFrame = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityFrameDs = AcceleratorMemory::convert(disparityFrameDs->data);
@@ -1087,14 +987,15 @@ void StereoDepth::_ThreadStereo() {
         }
 
         if((disparityConnected || depthConnected) && !usesRectifiedOutputAlignment(effectiveAlignment)) {
-            if(!map_x_reverse.empty() && !map_y_reverse.empty()) {
-                cv::remap(disparityFrame->getFrame(),
-                          disparityFrame->getFrame(),
-                          map_x_reverse,
-                          map_y_reverse,
-                          cv::INTER_NEAREST,
-                          cv::BORDER_CONSTANT,
-                          cv::Scalar(0, 0, 0));
+            if(auto map = std::atomic_load(&reverseMap)) {
+                if(!alignedDisparityFramePool) {
+                    alignedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
+                }
+                auto alignedDisparityFrame = alignedDisparityFramePool->get();
+                alignedDisparityFrame->setMetadata(*disparityFrame);
+                const auto size = map->size();
+                map->remapPlane(u16View(*disparityFrame), u16View(*alignedDisparityFrame, size.width, size.height), imgproc::BorderValue{});
+                disparityFrame = alignedDisparityFrame;
             }
         }
 
@@ -1128,9 +1029,9 @@ void StereoDepth::_ThreadStereo() {
         logger->debug("Stereo message push took {} ms", stereoPushTime);
     }
 }
-void StereoDepth::setRectifiedTransformations(dai::ImgTransformation& transformation, const cv::Mat& cv_R, const cv::Mat& cv_KRect) const {
+void StereoDepth::setRectifiedTransformations(dai::ImgTransformation& transformation, const std::optional<RectifiedModel>& model) const {
     const auto toDeviceId = transformation.getExtrinsics().toDeviceId;
-    if(cv_R.empty() || cv_KRect.empty()) {
+    if(!model) {
         transformation = dai::ImgTransformation();  // Custom meshes have no recoverable pinhole model: invalid is better than stale intrinsics
         dai::Extrinsics extrinsics;
         extrinsics.toDeviceId = toDeviceId;
@@ -1142,10 +1043,10 @@ void StereoDepth::setRectifiedTransformations(dai::ImgTransformation& transforma
     auto currentExtrinsics = transformation.getExtrinsics();
     if(!currentExtrinsics.rotationMatrix.empty()) {
         auto currentRotationMat = matrix::vectorMatrixToMatrix3x3(currentExtrinsics.getRotationMatrix());
-        currentExtrinsics.rotationMatrix = matrix::matrix3x3ToVectorMatrix(matrix::matMul(currentRotationMat, cvMatToArray3x3(cv_R.t())));
+        currentExtrinsics.rotationMatrix = matrix::matrix3x3ToVectorMatrix(matrix::matMul(currentRotationMat, dai::detail::transposed(model->rotation)));
     }
 
-    transformation = dai::ImgTransformation(outFrameWidth, outFrameHeight, cvMatToArray3x3(cv_KRect));
+    transformation = dai::ImgTransformation(outFrameWidth, outFrameHeight, model->intrinsics);
     transformation.setExtrinsics(currentExtrinsics);
     transformation.setDistortionCoefficients({});
     transformation.setDistortionModel(distortionModel);
@@ -1186,6 +1087,7 @@ std::array<std::array<float, 3>, 3> getIntrinsicsWithCalibrationFallback(
 void StereoDepth::_ThreadPostProcessing() {
     auto depthFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
     std::shared_ptr<Pool<ImgFrame>> decimatedDisparityFramePool = nullptr;
+    std::shared_ptr<Pool<ImgFrame>> medianDisparityFramePool = nullptr;
 
     DecimationFilter decimationFilter;
     bool decimationFilterInit = false;
@@ -1308,18 +1210,8 @@ void StereoDepth::_ThreadPostProcessing() {
 
             logger->debug("Scaling disparity by factor: {}", scaleFactor);
 
-            uint16_t* data = (uint16_t*)disparityFrame->data->getData().data();
-            const int nPixels = disparityFrame->getWidth() * disparityFrame->getHeight();
-            if(scaleFactor > 1 && (scaleFactor & (scaleFactor - 1)) == 0) {
-                int shift = 0;
-                for(int tmp = scaleFactor; tmp > 1; tmp >>= 1) ++shift;
-                for(int i = 0; i < nPixels; i++) {
-                    data[i] = static_cast<uint16_t>(data[i] << shift);
-                }
-            } else if(scaleFactor != 1) {
-                for(int i = 0; i < nPixels; i++) {
-                    data[i] = static_cast<uint16_t>(data[i] * scaleFactor);
-                }
+            if(scaleFactor != 1) {
+                imgproc::scaleDisparity(u16View(*disparityFrame), scaleFactor);
             }
 
             for(auto filter : filtersToExecute) {
@@ -1412,7 +1304,12 @@ void StereoDepth::_ThreadPostProcessing() {
                         }
                         int medianSize = (int)stereoConfig->postProcessing.median;
                         logger->debug("Executing median filter..");
-                        medianFilter.process(disparityFrame, medianSize);
+                        if(!medianDisparityFramePool) {
+                            medianDisparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
+                        }
+                        auto medianDisparity = medianDisparityFramePool->get();
+                        medianFilter.process(*disparityFrame, *medianDisparity, medianSize);
+                        disparityFrame = medianDisparity;
                     } break;
                     default:
                         break;
@@ -1601,9 +1498,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         nonAlignedTransformation = leftIn->transformation;
     }
 
-    float calib_H1[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    float calib_H2[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-
     float baseline = 0.075;
     float fov = 71.86;
     float focal = 0;
@@ -1663,12 +1557,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     leftRawGridY.clear();
     rightRawGridX.clear();
     rightRawGridY.clear();
-    map_x_reverse.release();
-    map_y_reverse.release();
-    cv_R_left.release();
-    cv_R_right.release();
-    cv_KRect_left.release();
-    cv_KRect_right.release();
+    std::shared_ptr<detail::FrameMap> newReverseMap;
+    rectifiedLeftModel.reset();
+    rectifiedRightModel.reset();
 
     if(enableRectification) {
         if(userMeshRectification) {
@@ -1704,69 +1595,84 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             auto M1 = getIntrinsicsWithCalibrationFallback(leftIn, leftSocket, calib, inWarpWidth, inWarpHeight);
             auto M2 = getIntrinsicsWithCalibrationFallback(rightIn, rightSocket, calib, inWarpWidth, inWarpHeight);
 
-            auto cv_M1 = vecToCvMat(3, 3, CV_32FC1, matrix::matrix3x3ToVectorMatrix(M1));
-            auto cv_M2 = vecToCvMat(3, 3, CV_32FC1, matrix::matrix3x3ToVectorMatrix(M2));
-
             auto d1 = calib.getDistortionCoefficients(leftSocket);  // From calibration, not the transformations: replayed frames can lack metadata
             auto d2 = calib.getDistortionCoefficients(rightSocket);
 
-            auto cv_d1 = vecToCvMat(1, d1.size(), CV_32FC1, d1);
-            auto cv_d2 = vecToCvMat(1, d2.size(), CV_32FC1, d2);
-
-            std::vector<std::vector<float>> R = calib.getCameraRotationMatrix(leftSocket, rightSocket);
-
-            auto cv_R = vecToCvMat(3, 3, CV_32FC1, R);
+            auto R = matrix3x3(calib.getCameraRotationMatrix(leftSocket, rightSocket));
             auto T = calib.getCameraTranslationVector(leftSocket, rightSocket, false);
-            auto cv_T = vecToCvMat(1, 3, CV_32FC1, {T[0], T[1], T[2]});
 
-            cv::Size imageSize = cv::Size(inWarpWidth, inWarpHeight);
-            auto rectification = computeRectificationMatrices(
-                cv_M1, cv_d1, cv_M2, cv_d2, imageSize, cv_R, cv_T, cv::Size(outFrameWidth, outFrameHeight), properties.alphaScaling);
-            auto cv_meshSize = cv::Size(outFrameWidth, outFrameHeight);
-            auto cv_R1 = rectification.R1.clone();
-            auto cv_R2 = rectification.R2.clone();
-            auto cv_targetCamMatrix = usesRightPrimaryAlignment(requestedAlignment) ? rectification.KRect2.clone() : rectification.KRect1.clone();
+            const imgproc::Size meshSize{static_cast<int>(outFrameWidth), static_cast<int>(outFrameHeight)};
+            auto rectification = detail::computeRectificationMatrices(M1,
+                                                                      d1,
+                                                                      M2,
+                                                                      d2,
+                                                                      {static_cast<int>(inWarpWidth), static_cast<int>(inWarpHeight)},
+                                                                      R,
+                                                                      {T[0], T[1], T[2]},
+                                                                      properties.alphaScaling.value_or(-1.0),
+                                                                      meshSize);
+            auto R1 = rectification.r1;
+            auto R2 = rectification.r2;
+            auto targetCamMatrix = usesRightPrimaryAlignment(requestedAlignment) ? rectification.k2 : rectification.k1;
 
             if(isVertical) {
                 // TODO rather rotate matrix to avoid floating point errors
-                std::vector<std::vector<float>> rot90_cw = {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-                auto cv_rot90cw = vecToCvMat(3, 3, CV_32FC1, rot90_cw);
-                cv_R1 = cv_R1 * cv_rot90cw;
-                cv_R2 = cv_R2 * cv_rot90cw;
+                const detail::Matrix3x3f rot90cw = {{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}};
+                R1 = matrix::matMul(R1, rot90cw);
+                R2 = matrix::matMul(R2, rot90cw);
 
                 // TODO swap or extract from iamge width/height
-                auto* targetCamMatrixData = cv_targetCamMatrix.ptr<float>();
-                std::swap(targetCamMatrixData[2], targetCamMatrixData[5]);
-                std::swap(targetCamMatrixData[0], targetCamMatrixData[4]);
+                std::swap(targetCamMatrix[0][2], targetCamMatrix[1][2]);
+                std::swap(targetCamMatrix[0][0], targetCamMatrix[1][1]);
             }
 
             if(depthConnected && isCalib) {
-                focal = cv_targetCamMatrix.at<float>(baselineIndex, baselineIndex);
+                focal = targetCamMatrix[baselineIndex][baselineIndex];
                 fixedNumerator = baseline * customMultiplier * focal;
                 logger->debug("Using rectified focal for depth conversion: {}", focal);
                 logger->debug("Updated fixedNumerator after rectification: {}", fixedNumerator);
             }
 
-            cv_R_left = cv_R1.clone();
-            cv_R_right = cv_R2.clone();
-            cv_KRect_left = cv_targetCamMatrix.clone();
-            cv_KRect_right = cv_targetCamMatrix.clone();
+            rectifiedLeftModel = RectifiedModel{R1, targetCamMatrix};
+            rectifiedRightModel = RectifiedModel{R2, targetCamMatrix};
 
             if(!usesRectifiedOutputAlignment(requestedAlignment)) {
-                if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT) {
-                    cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R1.inv(), cv_M1, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
-                } else if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT) {
-                    cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R2.inv(), cv_M2, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
+                const bool left = requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT;
+                if(left || requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT) {
+                    detail::Matrix3x3f inverseRotation{};
+                    imgproc::invert(left ? R1 : R2, inverseRotation);
+                    imgproc::UndistortParams reverse;
+                    reverse.camera = detail::toMat3(targetCamMatrix);
+                    reverse.rotation = detail::toMat3(inverseRotation);
+                    reverse.newCamera = detail::cameraValues(left ? M1 : M2);
+                    const auto owned = std::make_shared<std::tuple<imgproc::Image, imgproc::Image, detail::FrameMap>>();
+                    auto& [mapX, mapY, frameMap] = *owned;
+                    mapX = imgproc::Image(meshSize.width, meshSize.height, imgproc::Elem::F32, 1);
+                    mapY = imgproc::Image(meshSize.width, meshSize.height, imgproc::Elem::F32, 1);
+                    imgproc::UndistortMaps maps;
+                    maps.x = mapX.view();
+                    maps.y = mapY.view();
+                    imgproc::initUndistortRectifyMap(reverse, maps);
+                    detail::FrameMapOptions options;
+                    options.interp = imgproc::Interp::Nearest;
+                    frameMap = detail::FrameMap(mapX.view(), mapY.view(), options);
+                    newReverseMap = std::shared_ptr<detail::FrameMap>(owned, &frameMap);
                 }
             }
 
-            cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_l, map_y_l);
+            imgproc::UndistortParams leftParams;
+            leftParams.camera = detail::toMat3(M1);
+            leftParams.distortion.assign(d1.begin(), d1.end());
+            leftParams.rotation = detail::toMat3(R1);
+            leftParams.newCamera = detail::cameraValues(targetCamMatrix);
+            auto leftMesh = downSampleMesh(leftParams, outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight);
 
-            auto leftMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_l, map_y_l);
-
-            cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
-
-            auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+            imgproc::UndistortParams rightParams;
+            rightParams.camera = detail::toMat3(M2);
+            rightParams.distortion.assign(d2.begin(), d2.end());
+            rightParams.rotation = detail::toMat3(R2);
+            rightParams.newCamera = detail::cameraValues(targetCamMatrix);
+            auto rightMesh = downSampleMesh(rightParams, outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight);
 
             for(auto& p : leftMesh) {
                 leftRawGridX.push_back(p.x);
@@ -1778,49 +1684,27 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 rightRawGridY.push_back(p.y);
             }
 
-            if(1) {
-                cv::Mat cv_H1 = (cv_targetCamMatrix * cv_R1) * cv_M1.inv();
-                cv::Mat cv_H2 = (cv_targetCamMatrix * cv_R2) * cv_M2.inv();
-
-                if(!cv_H1.isContinuous()) {
-                    cv_H1 = cv_H1.clone();
-                }
-                if(!cv_H2.isContinuous()) {
-                    cv_H2 = cv_H2.clone();
-                }
-
-                for(int i = 0; i < 9; i++) {
-                    calib_H1[i] = cv_H1.at<float>(i);
-                    calib_H2[i] = cv_H2.at<float>(i);
-                }
-            }
-
         } else {
-            auto cv_meshSize = cv::Size(outFrameWidth, outFrameHeight);
+            detail::Matrix3x3f identityR = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
-            float dummy_d[4] = {0, 0, 0, 0};
-            auto d = cv::Mat(1, 4, CV_32FC1, dummy_d);
+            const detail::Matrix3x3f M = {{{854, 0, inWarpWidth / 2.f}, {0, 854, inWarpHeight / 2.f}, {0, 0, 1}}};
 
-            auto identity_R = cv::Mat(cv::Mat::eye(3, 3, CV_32FC1));
-
-            std::vector<std::vector<float>> dummy_M = {{854, 0, inWarpWidth / 2.f}, {0, 854, inWarpHeight / 2.f}, {0, 0, 1}};
-
-            auto M = vecToCvMat(3, 3, CV_32FC1, dummy_M);
-
-            auto targetCamMatrix = M.clone();
+            auto targetCamMatrix = M;
 
             if(isVertical) {
-                std::vector<std::vector<float>> rot90_cw = {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-                auto cv_rot90cw = vecToCvMat(3, 3, CV_32FC1, rot90_cw);
-                identity_R = identity_R * cv_rot90cw;
+                const detail::Matrix3x3f rot90cw = {{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}};
+                identityR = matrix::matMul(identityR, rot90cw);
                 // TODO substract or swap?
-                std::swap(targetCamMatrix.at<float>(0, 2), targetCamMatrix.at<float>(1, 2));
-                std::swap(targetCamMatrix.at<float>(0, 0), targetCamMatrix.at<float>(1, 1));
+                std::swap(targetCamMatrix[0][2], targetCamMatrix[1][2]);
+                std::swap(targetCamMatrix[0][0], targetCamMatrix[1][1]);
             }
 
-            cv::Mat map_x, map_y;
-            cv::initUndistortRectifyMap(M, d, identity_R, targetCamMatrix, cv_meshSize, CV_32FC1, map_x, map_y);
-            auto identityMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x, map_y);
+            imgproc::UndistortParams params;
+            params.camera = detail::toMat3(M);
+            params.distortion = {0, 0, 0, 0};
+            params.rotation = detail::toMat3(identityR);
+            params.newCamera = detail::cameraValues(targetCamMatrix);
+            auto identityMesh = downSampleMesh(params, outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight);
 
             for(auto& p : identityMesh) {
                 leftRawGridX.push_back(p.x);
@@ -1830,13 +1714,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 rightRawGridY.push_back(p.y);
             }
 
-            cv_KRect_left = targetCamMatrix.clone();
-            cv_KRect_right = targetCamMatrix.clone();
-
-            cv_R_left = identity_R.clone();
-            cv_R_right = identity_R.clone();
+            rectifiedLeftModel = RectifiedModel{identityR, targetCamMatrix};
+            rectifiedRightModel = RectifiedModel{identityR, targetCamMatrix};
         }
     }
+    std::atomic_store(&reverseMap, newReverseMap);
 
     dai::WarpProperties warpConfig;
     warpConfig.outputWidth = outFrameWidth;

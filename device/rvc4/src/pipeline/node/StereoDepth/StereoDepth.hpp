@@ -1,17 +1,18 @@
 #pragma once
 #include <stdint.h>
 
-#include "depthai/pipeline/node/StereoDepth.hpp"
-
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/properties/Properties.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/StereoDepth/PyrImgDispatcher.hpp"
 #include "pipeline/node/StereoDepth/rvc4/StereoDepthDispatcherRvc4.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 
 namespace dai {
@@ -89,7 +90,11 @@ class StereoDepth : public dai::node::StereoDepth {
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
     void setFixedNumerator(dai::ImgTransformation& alignedTransformation, dai::ImgTransformation& nonAlignedTransformation);
-    void setRectifiedTransformations(dai::ImgTransformation& transformation, const cv::Mat& cv_R, const cv::Mat& cv_KRect) const;
+    struct RectifiedModel {
+        detail::Matrix3x3f rotation{};    // rectified extrinsic rotation
+        detail::Matrix3x3f intrinsics{};  // rectified intrinsics
+    };
+    void setRectifiedTransformations(dai::ImgTransformation& transformation, const std::optional<RectifiedModel>& model) const;
 
     std::vector<double> leftRawGridX, leftRawGridY;
     std::vector<double> rightRawGridX, rightRawGridY;
@@ -140,15 +145,11 @@ class StereoDepth : public dai::node::StereoDepth {
     dai::LockingQueue<DescriptorOut> descriptorOut;
     dai::LockingQueue<StereoOut> stereoOut;
 
-    template <typename T>
-    void combineLevels(T* reference, T* downScaled, T* out, uint32_t referenceWidth, uint32_t numDisparities = 64);
-    void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame,
-                         std::shared_ptr<dai::ImgFrame>& disparityFrameDs,
-                         std::shared_ptr<dai::ImgFrame>& out,
-                         uint16_t maxDisp,
-                         int downscaled);
+    void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& disparityFrameDs, uint16_t maxDisp);
 
     void disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor);
+    std::vector<uint16_t> depthTable;
+    std::pair<float, int> depthTableKey{0.f, 0};
 
     void leftRightCheck(
         uint16_t* disp_LR,
@@ -162,12 +163,9 @@ class StereoDepth : public dai::node::StereoDepth {
         bool primarySearchR2L);
     void confidenceInvalidation(uint16_t* inDisp, uint8_t* inConf, uint16_t* outDisp, uint32_t width, uint32_t height, uint32_t threshold);
 
-    cv::Mat map_x_l, map_y_l;
-    cv::Mat map_x_r, map_y_r;
-    cv::Mat map_x_reverse, map_y_reverse;
+    std::shared_ptr<detail::FrameMap> reverseMap;
     bool rectifiedTransformValid = false;
-    cv::Mat cv_R_left, cv_R_right;          // rectified extrinsic rotations
-    cv::Mat cv_KRect_left, cv_KRect_right;  // rectified intrinsics
+    std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
     float fixedNumerator = 0;
     bool extendedMode = false;
     dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment =

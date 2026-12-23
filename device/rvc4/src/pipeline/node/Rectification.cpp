@@ -48,16 +48,13 @@ bool Rectification::WarpState::matches(const RemapFrame& frame) const {
 void Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputIndex) {
     const auto& input = frame.input;
     const auto& output = frame.output;
-    const auto& mapX = frame.mapX;
-    const auto& mapY = frame.mapY;
     if(pending) throw std::logic_error("Hardware remap: wait for the previous image before submitting another");
     if(!input || !output) throw std::invalid_argument("Hardware remap requires input and output frames");
     constexpr uint32_t step = 8;
     const auto width = output->getWidth();
     const auto height = output->getHeight();
 
-    if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1 || mapX.size() != mapY.size() || mapX.cols != static_cast<int>(width + 1)
-       || mapX.rows != static_cast<int>(height + 1)) {
+    if(frame.map.size != imgproc::Size{static_cast<int>(width), static_cast<int>(height)}) {
         throw std::invalid_argument("Hardware remap requires float maps including the output's last mesh row and column");
     }
     if(!matches(frame)) reset();
@@ -78,7 +75,9 @@ void Rectification::WarpState::prepare(const RemapFrame& frame, size_t inputInde
         this->height = height;
     }
     if(!meshesLoaded[inputIndex]) {
-        warp->SetWarpMeshFromMaps(mapX, mapY, width, height, step, 0.5f, inputIndex);  // The maps are at pixel centers, the mesh at pixel corners
+        const auto maps = frame.map.floatMaps();
+        warp->SetWarpMeshFromMaps(
+            maps[0].view(), maps[1].view(), width, height, step, 0.5f, inputIndex);  // The maps are at pixel centers, the mesh at pixel corners
         meshesLoaded[inputIndex] = true;
     }
 }
@@ -178,12 +177,6 @@ std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertI
     Inputs inputs;
     for(size_t side = 0; side < frames.size(); ++side) {
         const auto& frame = *frames[side];
-        const auto width = frame.output->getWidth();
-        const auto height = frame.output->getHeight();
-        if(frame.mapX.type() != CV_32FC1 || frame.mapY.type() != CV_32FC1 || frame.mapX.size() != frame.mapY.size() || frame.mapX.cols < static_cast<int>(width)
-           || frame.mapX.rows < static_cast<int>(height)) {
-            throw std::invalid_argument("Rectification: invalid GPU remapping maps");
-        }
         inputs.frames[side] = frame.input;
         if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
         auto image = frame.input->getCvFrame();
@@ -220,7 +213,10 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
             config.dstHeight = height;
             config.dstStrideBytes = width * channels;
             config.channels = channels;
-            if(!warp->setDenseMap(static_cast<int>(side), config, frame.mapX.ptr<float>(), frame.mapY.ptr<float>(), frame.mapX.step1(), mapVersion)) {
+            const auto maps = frame.map.floatMaps();
+            const auto mapX = maps[0].view();
+            const auto mapY = maps[1].view();
+            if(!warp->setDenseMap(static_cast<int>(side), config, mapX.row<float>(0), mapY.row<float>(0), mapX.stride() / sizeof(float), mapVersion)) {
                 throw std::runtime_error("failed to build GPU maps");
             }
             warp->enqueueWarpPlane(static_cast<int>(side), sources[side], destinations[side]);
