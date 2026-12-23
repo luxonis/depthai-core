@@ -8,7 +8,7 @@ namespace dai {
 /**
  * Odometry message: pose, velocity and tracking health of the tracked body.
  *
- * Pose (inherited from TransformData): the body frame expressed in the reference frame, see "Frames" in BasaltVIO.hpp.
+ * Pose (inherited from TransformData): the body frame expressed in the reference frame (see OkvisSLAM.hpp).
  * NO COVARIANCE: the message carries no uncertainty. The estimator's covariance is not statistically consistent yet,
  * so none is published. Do not derive one from status.
  */

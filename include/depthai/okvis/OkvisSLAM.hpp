@@ -25,6 +25,8 @@ namespace node {
  * Performs tightly-coupled stereo visual-inertial odometry with integrated DBoW2 loop closure and
  * pose-graph / full-graph optimization. Runs on host or on-device (RVC4 / OAK4).
  *
+ * On Linux ARM64, initialization and run() intersect the caller's CPU affinity with big/prime cores.
+ *
  * Frames (REP-105 / REP-103, metres, right-handed):
  *  - body ("base_link"): the camera linked to `left`, axes x forward (optical axis), y left, z up.
  *  - map: gravity-aligned world frame (z up).
@@ -90,10 +92,10 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
         properties.configPath = path;
     }
 
-    /// Apply estimator and frontend configuration overrides.
+    /// Apply estimator and frontend configuration overrides (fields left unset keep their current value).
     void setConfig(const OkvisConfig& config);
 
-    /// Reset configuration fields to their default values.
+    /// Reset all properties (including paths, blocking, numThreads, and localTransform) to their defaults.
     void setDefaultConfig();
 
     /// Directory containing DBoW2 vocabulary file `small_voc.yml.gz`.

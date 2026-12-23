@@ -304,7 +304,7 @@ endif()
 set(THIRDPARTY_OKVIS_LIBRARIES "okvis::okvis_multisensor_processing" CACHE STRING "Optional libraries to link OKVIS2 support")
 set(TARGET_OKVIS_NAME ${PROJECT_NAME}-okvis)
 set(TARGET_OKVIS_ALIAS okvis)
-set(TARGET_OKVIS_SOURCES src/okvis/OkvisSLAM.cpp)
+set(TARGET_OKVIS_SOURCES src/okvis/OkvisSLAM.cpp src/utility/ImuResampler.cpp)
 if(DEPTHAI_OKVIS_SUPPORT)
     if(${okvis_FOUND})
         set(DEPTHAI_HAVE_OKVIS_SUPPORT ON)
@@ -507,7 +507,6 @@ set(TARGET_CORE_SOURCES
     src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
     src/utility/matrixOps.cpp
-    src/utility/ImuResampler.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp
     src/utility/OCVPorts.cpp

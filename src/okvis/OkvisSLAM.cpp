@@ -21,7 +21,7 @@
 #include <okvis/cameras/RadialTangentialDistortion8.hpp>
 #include <opencv2/core.hpp>
 #include <thread>
-#ifdef __aarch64__
+#if defined(__linux__) && defined(__aarch64__)
     #include <pthread.h>
     #include <sched.h>
 #endif
@@ -123,13 +123,14 @@ void ensureGlogInitialized() {
     });
 }
 
-#ifdef __aarch64__
+#if defined(__linux__) && defined(__aarch64__)
 class BigCoreAffinity {
     cpu_set_t callerSet;
     bool active = false;
 
    public:
     BigCoreAffinity() {
+        if(pthread_getaffinity_np(pthread_self(), sizeof(callerSet), &callerSet) != 0) return;
         std::vector<std::pair<int, int>> caps;
         int maxCap = 0;
         for(int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
@@ -151,7 +152,10 @@ class BigCoreAffinity {
             }
         }
         if(bigCount == 0 || static_cast<size_t>(bigCount) >= caps.size()) return;
-        if(pthread_getaffinity_np(pthread_self(), sizeof(callerSet), &callerSet) == 0 && pthread_setaffinity_np(pthread_self(), sizeof(big), &big) == 0) {
+        cpu_set_t effective;
+        CPU_AND(&effective, &big, &callerSet);
+        if(CPU_COUNT(&effective) == 0 || CPU_EQUAL(&effective, &callerSet)) return;
+        if(pthread_setaffinity_np(pthread_self(), sizeof(effective), &effective) == 0) {
             active = true;
         }
     }
@@ -282,18 +286,20 @@ void OkvisSLAM::onStart() {
 }
 
 void OkvisSLAM::setConfig(const OkvisConfig& config) {
-    properties.doLoopClosures = config.doLoopClosures;
-    properties.doFinalBa = config.doFinalBa;
-    properties.enforceRealtime = config.enforceRealtime;
-    properties.onlineExtrinsics = config.onlineExtrinsics;
-    properties.maxKeypoints = config.maxKeypoints;
-    properties.detectionThreshold = config.detectionThreshold;
-    properties.absoluteThreshold = config.absoluteThreshold;
-    properties.numKeyframes = config.numKeyframes;
+    if(config.doLoopClosures.has_value()) properties.doLoopClosures = config.doLoopClosures;
+    if(config.doFinalBa.has_value()) properties.doFinalBa = config.doFinalBa;
+    if(config.enforceRealtime.has_value()) properties.enforceRealtime = config.enforceRealtime;
+    if(config.onlineExtrinsics.has_value()) properties.onlineExtrinsics = config.onlineExtrinsics;
+    if(config.maxKeypoints > 0) properties.maxKeypoints = config.maxKeypoints;
+    if(config.detectionThreshold > 0.0) properties.detectionThreshold = config.detectionThreshold;
+    if(config.absoluteThreshold > 0.0) properties.absoluteThreshold = config.absoluteThreshold;
+    if(config.numKeyframes > 0) properties.numKeyframes = config.numKeyframes;
 }
 
 void OkvisSLAM::setDefaultConfig() {
     properties = OkvisSLAMProperties{};
+    pimpl->localTransform = Eigen::Isometry3d::Identity();
+    pimpl->localTransform.linear() = Eigen::AngleAxisd(-M_PI / 2.0, Eigen::Vector3d::UnitZ()).toRotationMatrix();
 }
 
 void OkvisSLAM::setLocalTransform(const std::shared_ptr<TransformData>& transform) {
@@ -498,7 +504,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
     }
 
     const std::string vocDir = findVocabularyDir(properties.vocabularyDir);
-#ifdef __aarch64__
+#if defined(__linux__) && defined(__aarch64__)
     BigCoreAffinity bigCores;
 #endif
     d.estimator = std::make_unique<okvis::ThreadedSlam>(d.params, vocDir);
@@ -556,9 +562,10 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             std::vector<Point3f> pts;
             pts.reserve(landmarks->size());
             for(const auto& lm : *landmarks) {
-                if(std::abs(lm.point[3]) < 1e-6) continue;
+                if(lm.quality < 0.01 || std::abs(lm.point[3]) < 1e-6) continue;
                 const Eigen::Vector3d pW = lm.point.head<3>() / lm.point[3];
                 const Eigen::Vector3d pMap = impl.localTransform * pW;
+                if(!pMap.allFinite()) continue;
                 pts.emplace_back(static_cast<float>(pMap.x()), static_cast<float>(pMap.y()), static_cast<float>(pMap.z()));
             }
             if(!pts.empty()) {
@@ -689,7 +696,7 @@ void OkvisSLAM::imuCB(std::shared_ptr<ADatatype> imuData) {
 
 void OkvisSLAM::run() {
     auto& d = *pimpl;
-#ifdef __aarch64__
+#if defined(__linux__) && defined(__aarch64__)
     BigCoreAffinity bigCores;
 #endif
     auto drainPublishQueue = [&]() {
@@ -726,7 +733,7 @@ void OkvisSLAM::run() {
     }
     if(d.estimator && !d.estimatorStopped.exchange(true)) {
         d.estimator->stopThreading();
-        if(d.params.estimator.do_final_ba) {
+        if(d.params.estimator.do_final_ba && d.haveLastGoodPose) {
             d.estimator->doFinalBa();
         }
     }

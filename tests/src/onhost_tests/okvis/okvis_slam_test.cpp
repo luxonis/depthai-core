@@ -61,6 +61,11 @@ TEST_CASE("OkvisSLAM public API defaults and setters work without a device") {
     REQUIRE(slam->properties.localTransform.has_value());
     REQUIRE(slam->properties.imuExtrinsics.has_value());
 
+    // Unset fields in setConfig() must preserve previous setter values
+    slam->setLoopClosure(false);
+    slam->setConfig(dai::node::OkvisSLAM::OkvisConfig{});
+    REQUIRE(slam->properties.doLoopClosures == false);
+
     dai::node::OkvisSLAM::OkvisConfig cfg;
     cfg.doLoopClosures = true;
     cfg.doFinalBa = true;
