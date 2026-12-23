@@ -51,3 +51,36 @@ TEST_CASE("CameraControl regions mapped from a frame survive a device roundtrip"
     received->setTimestampSystem(control->getTimestampSystem());
     REQUIRE(dai::utility::serialize(*received) == dai::utility::serialize(*control));
 }
+
+TEST_CASE("CameraControl autofocus settings survive a device roundtrip", "[CameraControl]") {
+    dai::Pipeline pipeline;
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript("while True:\n    node.io['out'].send(node.io['in'].get())\n");
+    auto input = script->inputs["in"].createInputQueue();
+    auto output = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+
+    auto control = std::make_shared<dai::CameraControl>();
+    control->setAutoFocusMethod(dai::CameraControl::AutoFocusMethod::PDAF);
+    control->setAutoFocusPdafRefocus(0.25f);
+    control->setAutoFocusContrastRefocus(0.75f);
+    control->setAutoFocusImu(false);
+    control->setAutoFocusPdafOffsetLearning(true);
+    input->send(control);
+
+    bool timedOut = false;
+    const auto received = output->get<dai::CameraControl>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(received != nullptr);
+    REQUIRE(received->autoFocusMethod == dai::CameraControl::AutoFocusMethod::PDAF);
+    REQUIRE(received->autoFocusPdafRefocus == 0.25f);
+    REQUIRE(received->autoFocusContrastRefocus == 0.75f);
+    REQUIRE_FALSE(received->autoFocusImu);
+    REQUIRE(received->autoFocusPdafOffsetLearning);
+    REQUIRE(received->getCommand(dai::CameraControl::Command::AF_METHOD));
+    REQUIRE(received->getCommand(dai::CameraControl::Command::AF_PDAF_REFOCUS));
+    REQUIRE(received->getCommand(dai::CameraControl::Command::AF_CONTRAST_REFOCUS));
+    REQUIRE(received->getCommand(dai::CameraControl::Command::AF_IMU));
+    REQUIRE(received->getCommand(dai::CameraControl::Command::AF_PDAF_OFFSET_LEARNING));
+    REQUIRE(received->cmdMask == control->cmdMask);
+}
