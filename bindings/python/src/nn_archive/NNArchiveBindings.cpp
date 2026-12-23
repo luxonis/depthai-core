@@ -2,14 +2,13 @@
 
 #include <pybind11/functional.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl_bind.h>
 
 #include <filesystem>
 
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/nn_archive/NNArchiveEntry.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-
-// v1 nn_archive bindings
 #include "depthai/nn_archive/v1/Config.hpp"
 #include "depthai/nn_archive/v1/DataType.hpp"
 #include "depthai/nn_archive/v1/Head.hpp"
@@ -21,24 +20,23 @@
 #include "depthai/nn_archive/v1/Output.hpp"
 #include "depthai/nn_archive/v1/PreprocessingBlock.hpp"
 
+PYBIND11_MAKE_OPAQUE(std::vector<dai::nn_archive::v1::RuntimeImplementation>);
+PYBIND11_MAKE_OPAQUE(std::vector<dai::nn_archive::v1::SNPEUDOPackage>);
+
 void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::nn_archive;
 
-    // NNArchive
     py::class_<NNArchive> nnArchive(m, "NNArchive", DOC(dai, NNArchive));
     py::class_<NNArchiveOptions> nnArchiveOptions(m, "NNArchiveOptions", DOC(dai, NNArchiveOptions));
 
-    // NNArchiveVersionedConfig
     py::class_<NNArchiveVersionedConfig> nnArchiveVersionedConfig(m, "NNArchiveVersionedConfig", DOC(dai, NNArchiveVersionedConfig));
     py::enum_<NNArchiveConfigVersion> nnArchiveConfigVersion(m, "NNArchiveConfigVersion", DOC(dai, NNArchiveConfigVersion));
 
-    // NNArchiveEntry
     py::class_<NNArchiveEntry> nnArchiveEntry(m, "NNArchiveEntry", DOC(dai, NNArchiveEntry));
     py::enum_<NNArchiveEntry::Compression> archiveEntryCompression(nnArchiveEntry, "Compression");
     py::enum_<NNArchiveEntry::Seek> archiveEntrySeek(nnArchiveEntry, "Seek");
 
-    // NNArchive v1
     auto v1m = m.def_submodule("nn_archive").def_submodule("v1");
     py::class_<v1::Config> v1config(v1m, "Config", DOC(dai, nn_archive, v1, Config));
     py::class_<v1::Model> v1model(v1m, "Model", DOC(dai, nn_archive, v1, Model));
@@ -50,21 +48,26 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<v1::MetadataClass> v1metadataClass(v1m, "MetadataClass", DOC(dai, nn_archive, v1, MetadataClass));
     py::class_<v1::Output> v1output(v1m, "Output", DOC(dai, nn_archive, v1, Output));
     py::class_<v1::PreprocessingBlock> v1preprocessingBlock(v1m, "PreprocessingBlock", DOC(dai, nn_archive, v1, PreprocessingBlock));
+    py::class_<v1::RuntimeImplementation> v1runtimeImplementation(v1m, "RuntimeImplementation", DOC(dai, nn_archive, v1, RuntimeImplementation));
+    py::class_<v1::SNPEUDOPackage> v1udoPackage(v1m, "SNPEUDOPackage", DOC(dai, nn_archive, v1, SNPEUDOPackage));
+    py::class_<v1::RuntimeDependencies> v1runtimeDependencies(v1m, "RuntimeDependencies", DOC(dai, nn_archive, v1, RuntimeDependencies));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Bind NNArchive
+    py::bind_vector<std::vector<v1::RuntimeImplementation>>(v1m, "RuntimeImplementationVector");
+    py::bind_vector<std::vector<v1::SNPEUDOPackage>>(v1m, "SNPEUDOPackageVector");
+    py::implicitly_convertible<py::list, std::vector<v1::RuntimeImplementation>>();
+    py::implicitly_convertible<py::list, std::vector<v1::SNPEUDOPackage>>();
+    v1runtimeImplementation.def(py::init<>())
+        .def_readwrite("runtime", &v1::RuntimeImplementation::runtime, DOC(dai, nn_archive, v1, RuntimeImplementation, runtime))
+        .def_readwrite("path", &v1::RuntimeImplementation::path, DOC(dai, nn_archive, v1, RuntimeImplementation, path));
+    v1udoPackage.def(py::init<>())
+        .def_readwrite("registration", &v1::SNPEUDOPackage::registration, DOC(dai, nn_archive, v1, SNPEUDOPackage, registration))
+        .def_readwrite("implementations", &v1::SNPEUDOPackage::implementations, DOC(dai, nn_archive, v1, SNPEUDOPackage, implementations));
+    v1runtimeDependencies.def(py::init<>()).def_readwrite("snpeUdo", &v1::RuntimeDependencies::snpeUdo, DOC(dai, nn_archive, v1, RuntimeDependencies, snpeUdo));
     nnArchive.def(py::init([](const std::filesystem::path& archivePath, NNArchiveEntry::Compression compression) {
                       NNArchiveOptions options;
                       options.compression(compression);
@@ -93,6 +96,16 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     nnArchive.def("getConfig", &NNArchive::getConfig<NNArchiveConfig>, DOC(dai, NNArchive, getConfig));
     nnArchive.def("getConfigV1", &NNArchive::getConfig<v1::Config>, DOC(dai, NNArchive, getConfig));
     nnArchive.def("getModelType", &NNArchive::getModelType, DOC(dai, NNArchive, getModelType));
+    nnArchive.def(
+        "getRuntimeLibraries",
+        [](const NNArchive& archive) {
+            py::dict libraries;
+            for(const auto& library : archive.getRuntimeLibraries()) {
+                libraries[py::str(library.first)] = py::bytes(reinterpret_cast<const char*>(library.second.data()), library.second.size());
+            }
+            return libraries;
+        },
+        DOC(dai, NNArchive, getRuntimeLibraries));
     nnArchive.def("getInputSize", &NNArchive::getInputSize, py::arg("index") = 0, DOC(dai, NNArchive, getInputSize));
     nnArchive.def("getInputWidth", &NNArchive::getInputWidth, py::arg("index") = 0, DOC(dai, NNArchive, getInputWidth));
     nnArchive.def("getInputHeight", &NNArchive::getInputHeight, py::arg("index") = 0, DOC(dai, NNArchive, getInputHeight));
@@ -100,14 +113,12 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     nnArchive.def("getHeadConfig", &NNArchive::getHeadConfig, py::arg("index") = 0, DOC(dai, NNArchive, getHeadConfig));
     nnArchive.def("getSupportedPlatforms", &NNArchive::getSupportedPlatforms, DOC(dai, NNArchive, getSupportedPlatforms));
 
-    // Bind NNArchive options
     nnArchiveOptions.def(py::init<>());
     nnArchiveOptions.def_property(
         "compression",
         [](const NNArchiveOptions& opt) { return opt.compression(); },
         [](NNArchiveOptions& opt, NNArchiveEntry::Compression compression) { opt.compression(compression); });
 
-    // Bind NNArchiveVersionedConfig
     nnArchiveVersionedConfig.def(py::init<const std::filesystem::path&, NNArchiveEntry::Compression>(),
                                  py::arg("path"),
                                  py::arg("compression") = NNArchiveEntry::Compression::AUTO,
@@ -126,12 +137,10 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
         return NNArchiveVersionedConfig(openCallback, readCallbackWrapper, seekCallback, skipCallback, closeCallback, compression);
     }));
 
-    // Bind NNArchiveVersionedConfig.
     nnArchiveVersionedConfig.def("getConfig", &NNArchiveVersionedConfig::getConfig<NNArchiveConfig>, DOC(dai, NNArchiveVersionedConfig, getConfig));
     nnArchiveVersionedConfig.def("getConfigV1", &NNArchiveVersionedConfig::getConfig<v1::Config>, DOC(dai, NNArchiveVersionedConfig, getConfig));
     nnArchiveVersionedConfig.def("getVersion", &NNArchiveVersionedConfig::getVersion, DOC(dai, NNArchiveVersionedConfig, getVersion));
 
-    // Bind NNArchiveConfigVersion
     nnArchiveConfigVersion.value("V1", NNArchiveConfigVersion::V1);
 
     archiveEntryCompression.value("AUTO", NNArchiveEntry::Compression::AUTO);
@@ -154,6 +163,7 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     v1model.def_readwrite("inputs", &v1::Model::inputs, DOC(dai, nn_archive, v1, Model, inputs));
     v1model.def_readwrite("metadata", &v1::Model::metadata, DOC(dai, nn_archive, v1, Model, metadata));
     v1model.def_readwrite("outputs", &v1::Model::outputs, DOC(dai, nn_archive, v1, Model, outputs));
+    v1model.def_readwrite("runtimeDependencies", &v1::Model::runtimeDependencies, DOC(dai, nn_archive, v1, Model, runtimeDependencies));
 
     v1head.def(py::init<>());
     v1head.def(py::pickle([](const v1::Head& value) { return nlohmann::json(value).dump(); },

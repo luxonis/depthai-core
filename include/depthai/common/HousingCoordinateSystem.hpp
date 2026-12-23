@@ -6,6 +6,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "depthai/config/config.hpp"
+
 namespace dai {
 /**
  * Which Housing to use.
@@ -133,7 +135,6 @@ static inline const std::unordered_map<std::string, std::unordered_map<dai::Hous
 
 }  // namespace dai
 
-// Global namespace
 inline std::ostream& operator<<(std::ostream& out, const dai::HousingCoordinateSystem& housing) {
     return out << dai::toString(housing);
 }

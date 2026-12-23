@@ -3,6 +3,31 @@
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
+namespace {
+std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
+    std::vector<float> points;
+    for(int y = 0; y <= height; y += step) {
+        for(int x = 0; x <= width; x += step) {
+            points.push_back(static_cast<float>(y));
+            points.push_back(static_cast<float>(x));
+        }
+    }
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(points.data());
+    return {bytes, bytes + points.size() * sizeof(float)};
+}
+
+std::shared_ptr<dai::node::StereoDepth> stereoWithMesh(dai::Pipeline& p, int meshStep, int stereoMeshStep) {
+    auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto stereo = p.create<dai::node::StereoDepth>()->build(*left->requestOutput(std::make_pair(640, 400)), *right->requestOutput(std::make_pair(640, 400)));
+    const auto mesh = identityMesh(640, 400, meshStep);
+    stereo->loadMeshData(mesh, mesh);
+    stereo->setMeshStep(stereoMeshStep, stereoMeshStep);
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT);
+    return stereo;
+}
+}  // namespace
+
 void testStereoDepthPreset(dai::node::StereoDepth::PresetMode preset, dai::ProcessorType backend = dai::ProcessorType::CPU) {
     dai::Pipeline p;
     auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
@@ -105,4 +130,47 @@ TEST_CASE("StereoDepth running while repeatedly setting calibration does not cra
     }
 
     REQUIRE(receivedFrames == kNumFrames);
+}
+TEST_CASE("StereoDepth mesh that does not match the input size and step fails the pipeline build") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 32);
+    REQUIRE_THROWS_WITH(stereo->setMeshStep(0, 16), Catch::Matchers::ContainsSubstring("got width 0, height 16"));
+    REQUIRE_THROWS(stereo->setMeshStep(16, 65536));
+    REQUIRE_THROWS(stereo->setMeshStep(65536, 16));
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 8528 does not match the 640x400 input with mesh step 32x32: expected 2184 bytes."));
+}
+
+TEST_CASE("StereoDepth mesh made for the transposed size fails the build of a horizontal pair") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 16);
+    const std::vector<std::uint8_t> transposed((400 / 32 + 1) * (640 / 16 + 1) * 2 * sizeof(float));
+    stereo->loadMeshData(transposed, transposed);
+    stereo->setMeshStep(32, 16);
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 4264 does not match the 640x400 input with mesh step 32x16: expected 4368 bytes."));
+}
+
+TEST_CASE("StereoDepth mesh that does not match the input runs when the device ignores the mesh") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 32);
+    if(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+        stereo->setRectification(false);
+    } else {
+        stereo->useHomographyRectification(true);
+    }
+    auto depthQueue = stereo->depth.createOutputQueue();
+    p.start();
+    for(int i = 0; i < 10; ++i) {
+        REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
+    }
+}
+
+TEST_CASE("StereoDepth mesh that matches the input size and step runs") {
+    dai::Pipeline p;
+    auto depthQueue = stereoWithMesh(p, 16, 16)->depth.createOutputQueue();
+    p.start();
+    for(int i = 0; i < 10; ++i) {
+        REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
+    }
 }

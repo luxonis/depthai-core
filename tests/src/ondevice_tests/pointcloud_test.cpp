@@ -1,6 +1,7 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstring>
 #include <depthai/depthai.hpp>
 
@@ -67,13 +68,18 @@ TEST_CASE("sparse pointcloud") {
 }
 
 TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping distorted pointcloud test: PointCloud node is not supported on RVC2.");
+    const auto [useDevice, runOnHost] = GENERATE(table<bool, bool>({{false, true}, {true, true}, {true, false}}));
+    CAPTURE(useDevice, runOnHost);
+    dai::Pipeline pipeline(useDevice);
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
 
     auto pointcloud = pipeline.create<dai::node::PointCloud>();
+    if(useDevice) {
+        pointcloud->setRunOnHost(runOnHost);
+    }
     pointcloud->initialConfig->setOrganized(true);
     pointcloud->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
 
@@ -102,9 +108,13 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     depthFrame->setTransformation(transformation);
 
     pipeline.start();
+    REQUIRE(pointcloud->runOnHost() == runOnHost);
+    REQUIRE(pointcloud->sync->runOnHost() == runOnHost);
     depthInQ->send(depthFrame);
 
-    auto pointCloudData = outQ->get<dai::PointCloudData>();
+    bool timedOut = false;
+    auto pointCloudData = outQ->get<dai::PointCloudData>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
     REQUIRE(pointCloudData != nullptr);
     REQUIRE(pointCloudData->isOrganized());
 

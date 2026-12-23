@@ -9,34 +9,29 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // Node and Properties declare upfront
     auto stereoDepth = ADD_NODE(StereoDepth);
     py::class_<StereoDepthProperties> stereoDepthProperties(m, "StereoDepthProperties", DOC(dai, StereoDepthProperties));
     py::class_<StereoDepthProperties::RectificationMesh> rectificationMesh(
         stereoDepthProperties, "RectificationMesh", DOC(dai, StereoDepthProperties, RectificationMesh));
     py::enum_<StereoDepth::PresetMode> stereoDepthPresetMode(stereoDepth, "PresetMode", DOC(dai, node, StereoDepth, PresetMode));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
 
-    // Properties
     rectificationMesh
         .def_readwrite("meshLeftUri", &StereoDepthProperties::RectificationMesh::meshLeftUri, DOC(dai, StereoDepthProperties, RectificationMesh, meshLeftUri))
         .def_readwrite(
             "meshRightUri", &StereoDepthProperties::RectificationMesh::meshRightUri, DOC(dai, StereoDepthProperties, RectificationMesh, meshRightUri))
         .def_readwrite("meshSize", &StereoDepthProperties::RectificationMesh::meshSize, DOC(dai, StereoDepthProperties, RectificationMesh, meshSize))
         .def_readwrite("stepWidth", &StereoDepthProperties::RectificationMesh::stepWidth, DOC(dai, StereoDepthProperties, RectificationMesh, stepWidth))
-        .def_readwrite("stepHeight", &StereoDepthProperties::RectificationMesh::stepHeight, DOC(dai, StereoDepthProperties, RectificationMesh, stepHeight));
+        .def_readwrite("stepHeight", &StereoDepthProperties::RectificationMesh::stepHeight, DOC(dai, StereoDepthProperties, RectificationMesh, stepHeight))
+        .def("expectedSize",
+             &StereoDepthProperties::RectificationMesh::expectedSize,
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, StereoDepthProperties, RectificationMesh, expectedSize));
 
     stereoDepthProperties.def(py::init<>());
 
@@ -85,24 +80,7 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
         .value("DENSITY", StereoDepth::PresetMode::DENSITY)
         .value("ACCURACY", StereoDepth::PresetMode::ACCURACY);
 
-    // Node
-    stereoDepth
-        .def(py::init([](Node::Output& left, Node::Output& right, StereoDepth::PresetMode presetMode) {
-                 auto self = getImplicitPipeline()->create<StereoDepth>();
-                 self->build(left, right, presetMode);
-                 return self;
-             }),
-             py::arg("left"),
-             py::arg("right"),
-             py::arg("presetMode") = StereoDepth::PresetMode::DEFAULT)
-        .def(py::init([](bool autoCreateCameras, StereoDepth::PresetMode presetMode) {
-                 auto self = getImplicitPipeline()->create<StereoDepth>();
-                 self->build(autoCreateCameras, presetMode);
-                 return self;
-             }),
-             py::arg("autoCreateCameras"),
-             py::arg("presetMode") = StereoDepth::PresetMode::DEFAULT)
-        .def("setFrameSync", &dai::node::StereoDepth::setFrameSync, py::arg("enableFrameSync"), DOC(dai, node, StereoDepth, setFrameSync))
+    stereoDepth.def("setFrameSync", &dai::node::StereoDepth::setFrameSync, py::arg("enableFrameSync"), DOC(dai, node, StereoDepth, setFrameSync))
         .def("build",
              static_cast<std::shared_ptr<StereoDepth> (StereoDepth::*)(Node::Output&, Node::Output&, StereoDepth::PresetMode)>(&StereoDepth::build),
              py::arg("left"),
@@ -189,6 +167,5 @@ void bind_stereodepth(pybind11::module& m, void* pCallstack) {
              &StereoDepth::setDepthAlignmentUseSpecTranslation,
              DOC(dai, node, StereoDepth, setDepthAlignmentUseSpecTranslation))
         .def("setAlphaScaling", &StereoDepth::setAlphaScaling, DOC(dai, node, StereoDepth, setAlphaScaling));
-    // ALIAS
     daiNodeModule.attr("StereoDepth").attr("Properties") = stereoDepthProperties;
 }

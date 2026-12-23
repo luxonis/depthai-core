@@ -152,11 +152,14 @@ set(SOURCE_LIST
     src/pipeline/datatype/EdgeDetectorConfigBindings.cpp
     src/pipeline/datatype/FeatureTrackerConfigBindings.cpp
     src/pipeline/datatype/GateControlBindings.cpp
+    src/pipeline/datatype/RecordControlBindings.cpp
+    src/pipeline/datatype/RecordStatusBindings.cpp
     src/pipeline/datatype/ThermalConfigBindings.cpp
     src/pipeline/datatype/ToFConfigBindings.cpp
     src/pipeline/datatype/ImageManipConfigBindings.cpp
     src/pipeline/datatype/ImgDetectionsBindings.cpp
     src/pipeline/datatype/DetectionParserConfigBindings.cpp
+    src/pipeline/datatype/SyncConfigBindings.cpp
     src/pipeline/datatype/SegmentationParserConfigBindings.cpp
     src/pipeline/datatype/SegmentationMaskBindings.cpp
     src/pipeline/datatype/ImgFrameBindings.cpp
@@ -287,6 +290,9 @@ set_property(SOURCE src/py_bindings.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
 if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
     add_library(${TARGET_NAME} ${SOURCE_LIST})
+    # pybind11_add_module sets this for the normal module. pybind11 declares its namespace with hidden visibility,
+    # and without this preset GCC warns for each class that derives from a pybind11 class (-Wattributes).
+    set_target_properties(${TARGET_NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden)
 else()
     # pybind11 adds -flto to Release builds, and GCC then runs all LTO code generation of the module
     # in one process ("using serial compilation of 128 LTRANS jobs"). -flto=auto runs it in parallel.
@@ -326,6 +332,7 @@ if(DEPTHAI_UNITY_BUILD)
     # HostNodeBindings.cpp has a file-scope using-directive. NNDataBindings.cpp must define
     # FORCE_IMPORT_ARRAY before its first include.
     set_source_files_properties(src/pipeline/node/HostNodeBindings.cpp src/pipeline/datatype/NNDataBindings.cpp
+        external/pybind11_opencv_numpy/ndarray_converter.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
@@ -517,6 +524,15 @@ execute_process(COMMAND ${PYTHON_EXECUTABLE} "-c" "${version_command}"
 
 
 string(TIMESTAMP BUILD_DATETIME "%Y-%m-%d %H:%M:%S +0000" UTC)
+# Keep the BUILD_DATETIME of the last configure while the version and the commit are the same. A new time at each
+# configure would compile py_bindings.cpp again and then link the module again, also when no source changed.
+set(_python_build_info "${DEPTHAI_PYTHON_VERSION} ${BUILD_COMMIT} ${BUILD_COMMIT_DATETIME}")
+if(DEPTHAI_PYTHON_BUILD_DATETIME AND "${DEPTHAI_PYTHON_BUILD_INFO}" STREQUAL "${_python_build_info}")
+    set(BUILD_DATETIME "${DEPTHAI_PYTHON_BUILD_DATETIME}")
+else()
+    set(DEPTHAI_PYTHON_BUILD_DATETIME "${BUILD_DATETIME}" CACHE INTERNAL "Build time that the Python module reports")
+    set(DEPTHAI_PYTHON_BUILD_INFO "${_python_build_info}" CACHE INTERNAL "Version and commit of DEPTHAI_PYTHON_BUILD_DATETIME")
+endif()
 # Only py_bindings.cpp uses these values. As target definitions, a new BUILD_DATETIME at each configure
 # would compile all binding sources again.
 set_property(SOURCE src/py_bindings.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -537,15 +553,13 @@ if(SANITIZE_ADDRESS OR SANITIZE_MEMORY OR SANITIZE_THREAD OR SANITIZE_UNDEFINED)
         execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.so OUTPUT_VARIABLE LIBSTDCXX_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
     endif()
     # Set preload env variable
-    # detect_container_overflow=0: vcpkg dependencies are built without ASan, see test_env in tests/CMakeLists.txt
-    # TODO: remove detect_container_overflow=0 when the vcpkg dependencies are built with ASan
     if(APPLE)
-        set(ASAN_ENVIRONMENT_VARS "DYLD_INSERT_LIBRARIES=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
+        set(ASAN_ENVIRONMENT_VARS "DYLD_INSERT_LIBRARIES=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
     elseif(UNIX)
         if(LIBSTDCXX_PATH)
-            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}:${LIBSTDCXX_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
+            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}:${LIBSTDCXX_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
         else()
-            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
+            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
         endif()
     endif()
     # UBSan reports have no stack trace by default

@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import argparse
 import re
@@ -98,8 +99,9 @@ def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=N
         "tail",
     ]
 
+    excluded_labels = list(excluded_labels or [])
     if os.name == "nt":
-        cmd.extend(["-LE", "^nowindows$"])
+        excluded_labels.append("nowindows")
 
     if excluded_labels:
         excluded_pattern = "|".join(f"^{label}$" for label in excluded_labels)
@@ -123,6 +125,8 @@ def compute_or_result(results):
 
 
 if __name__ == "__main__":
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser()
     # Positional argument for the path to the test directory
     default_path = pathlib.Path(__file__) / ".." / ".." / "build"
@@ -259,17 +263,19 @@ if __name__ == "__main__":
             "env": {"DEPTHAI_PLATFORM": "rvc2", "DEPTHAI_PROTOCOL": "usb"},
             "labels": ["rvc2", "usb"],
             "excluded_labels": ["nousb"],
+            "replay_excluded_labels": ["noreplayrvc2"],
         },
         {
             "name": "RVC2 - POE",
             "env": {"DEPTHAI_PLATFORM": "rvc2", "DEPTHAI_PROTOCOL": "tcpip"},
             "labels": ["rvc2", "poe"],
+            "replay_excluded_labels": ["noreplayrvc2", "noreplayrvc2poe"],
         },
     ]
 
     # List to keep track of results
     resultThreads = []
-    replay_excluded_labels = ["noreplayci"]
+    replay_common_excluded_labels = ["noreplayci"]
 
     # Filter configurations based on command-line arguments
     if args.rvc4:
@@ -311,7 +317,9 @@ if __name__ == "__main__":
         name = config["name"]
         env_vars = config["env"]
         labels = config.get("labels")
-        excluded_labels = config.get("excluded_labels", []) + (replay_excluded_labels if args.rvc4replay or args.rvc2replay else [])
+        excluded_labels = config.get("excluded_labels", [])
+        if args.rvc4replay or args.rvc2replay:
+            excluded_labels = excluded_labels + replay_common_excluded_labels + config.get("replay_excluded_labels", [])
 
         print(f"Running tests for configuration: {name}, on platform: {env_vars['DEPTHAI_PLATFORM'] if 'DEPTHAI_PLATFORM' in env_vars else 'HOST'}, on protocol: {env_vars['DEPTHAI_PROTOCOL'] if 'DEPTHAI_PROTOCOL' in env_vars else 'HOST'}, with labels: {",".join(labels) if labels is not None else ""}")
         resultThread = run_ctest(env_vars, labels, args.test_label, args.timeout, excluded_labels=excluded_labels, blocking=False, name=name)

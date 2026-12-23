@@ -101,21 +101,7 @@ class StereoDepthConfig : public Buffer {
          */
         std::int32_t disparityShift = 0;
 
-        /*
-         * Used only for debug purposes. centerAlignmentShiftFactor is set automatically in firmware,
-         * from camera extrinsics when depth alignment to camera is enabled.
-         * Center alignment is achieved by shifting the obtained disparity map by a scale factor.
-         * It's used to align to a different camera that is on the same horizontal baseline as the two stereo cameras.
-         * E.g. if we have a device with 10 cm stereo baseline, and we have another camera in between,
-         * 9cm from the LEFT camera and 1 cm from the RIGHT camera we can align the obtained disparity map using a scale factor of 0.9.
-         * Note that aligning disparity map to a different camera involves 2 steps:
-         * 1. Shifting obtained disparity map.
-         * 2. Warping the image to counter rotate and scaling to match the FOV.
-         * Center alignment factor 1 is equivalent to RECTIFIED_RIGHT
-         * Center alignment factor 0 is equivalent to RECTIFIED_LEFT
-         * RVC2 only.
-         */
-        std::optional<float> centerAlignmentShiftFactor;
+        std::optional<float> centerAlignmentShiftFactor;  // Debug only, RVC2 only; firmware sets it. 1 = RECTIFIED_RIGHT, 0 = RECTIFIED_LEFT
 
         /**
          * Invalidate X amount of pixels at the edge of disparity frame.
@@ -725,8 +711,10 @@ class StereoDepthConfig : public Buffer {
     bool getLeftRightCheck() const;
 
     /**
-     * Disparity range increased from 95 to 190, combined from full resolution and downscaled images.
-     * Suitable for short range objects
+     * Doubles the disparity range, combined from full resolution and downscaled images.
+     * The range increases from 0-95 to 0-190 pixels on RVC2 (default disparity search) and from 0-63 to 0-126 pixels on RVC4.
+     *
+     * Suitable for short range objects.
      */
     StereoDepthConfig& setExtendedDisparity(bool enable);
 
@@ -736,9 +724,11 @@ class StereoDepthConfig : public Buffer {
     bool getExtendedDisparity() const;
 
     /**
-     * Computes disparity with sub-pixel interpolation (3 fractional bits by default).
+     * Computes disparity with sub-pixel interpolation (by default 3 fractional bits on RVC2, 4 on RVC4).
+     * On RVC2, set the number of fractional bits with setSubpixelFractionalBits.
      *
-     * Suitable for long range. Currently incompatible with extended disparity
+     * Suitable for long range.
+     * On RVC4, subpixel is always enabled with 4 fractional bits.
      */
     StereoDepthConfig& setSubpixel(bool enable);
 
@@ -749,7 +739,8 @@ class StereoDepthConfig : public Buffer {
 
     /**
      * Number of fractional bits for subpixel mode.
-     * Default value: 3.
+     * Default value: 5. On RVC2, the DEFAULT and ROBOTICS presets set 3
+     * (StereoDepth::build() uses the DEFAULT preset by default).
      * Valid values: 3,4,5.
      * Defines the number of fractional disparities: 2^x.
      * Median filter postprocessing is supported only for 3 fractional bits.

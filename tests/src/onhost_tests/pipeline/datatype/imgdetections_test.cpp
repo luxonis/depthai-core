@@ -450,22 +450,10 @@ TEST_CASE("ImgDetections segmentation mask operations", "[ImgDetections][Segment
         REQUIRE(byIndex.cols == mask.cols);
         REQUIRE(byIndex.type() == CV_8UC1);
 
-        int expectedMatches = 0;
-        for(int r = 0; r < rows; ++r) {
-            for(int c = 0; c < cols; ++c) {
-                if(mask.at<uint8_t>(r, c) == targetIndex) {
-                    ++expectedMatches;
-                }
-            }
-        }
-        REQUIRE(cv::countNonZero(byIndex) == expectedMatches);
-        if(expectedMatches > 0) {
-            double minVal = 0.0;
-            double maxVal = 0.0;
-            cv::minMaxLoc(byIndex, &minVal, &maxVal);
-            REQUIRE(minVal == 0.0);
-            REQUIRE(maxVal == 255.0);
-        }
+        const int expectedMatches = cv::countNonZero(mask == targetIndex);
+        REQUIRE(expectedMatches > 0);
+        REQUIRE(cv::countNonZero((byIndex == 0) != (mask == targetIndex)) == 0);
+        REQUIRE(cv::countNonZero(byIndex == 255) == rows * cols - expectedMatches);
 
         detections.detections.clear();
         detections.detections.resize(3);
@@ -500,6 +488,16 @@ TEST_CASE("ImgDetections segmentation mask operations", "[ImgDetections][Segment
         cv::Mat allBackground;
         cv::compare(missingClass, 255, allBackground, cv::CmpTypes::CMP_EQ);
         REQUIRE(cv::countNonZero(allBackground) == missingClass.rows * missingClass.cols);
+
+        cv::Mat backgroundMask(rows, cols, CV_8UC1, cv::Scalar(255));
+        backgroundMask.at<uint8_t>(0, 0) = 0;
+        detections.setCvSegmentationMask(backgroundMask);
+        detections.detections.assign(300, ImgDetection{});
+        detections.detections[0].label = 5;
+        detections.detections[255].label = 5;
+        std::optional<cv::Mat> optManyDetections = detections.getCvSegmentationMaskByClass(5);
+        REQUIRE(optManyDetections.has_value());
+        REQUIRE(cv::countNonZero(*optManyDetections == 0) == 1);
     }
 #endif
 }

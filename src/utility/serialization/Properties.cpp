@@ -24,7 +24,10 @@
 #include "depthai/properties/ObjectTrackerProperties.hpp"
 #include "depthai/properties/PointCloudProperties.hpp"
 #include "depthai/properties/PoolProperties.hpp"
+#include "depthai/properties/RecordVideoProperties.hpp"
 #include "depthai/properties/RectificationProperties.hpp"
+#include "depthai/properties/ReplayMetadataOnlyProperties.hpp"
+#include "depthai/properties/ReplayVideoProperties.hpp"
 #include "depthai/properties/SPIInProperties.hpp"
 #include "depthai/properties/SPIOutProperties.hpp"
 #include "depthai/properties/ScriptProperties.hpp"
@@ -46,7 +49,6 @@
 #include "depthai/properties/internal/XLinkOutProperties.hpp"
 #include "utility/serialization/SerializationDefine.hpp"
 
-// RVC2_FW does not need these properties
 #ifndef RVC2_FW
     #include "depthai/properties/ImageFiltersProperties.hpp"
 
@@ -82,6 +84,7 @@ namespace dai {
 
 DEPTHAI_SERIALIZE_DEFINE(ColorCameraProperties::IspScale)
 DEPTHAI_SERIALIZE_EXT_DEFINE(IMUSensorConfig)
+DEPTHAI_SERIALIZE_EXT_DEFINE(NeuralNetworkProperties::UDOPackage)
 DEPTHAI_SERIALIZE_EXT_DEFINE(PoolProperties)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthProperties::RectificationMesh)
 DEPTHAI_SERIALIZE_EXT_DEFINE(StitchingProperties::Plane)
@@ -89,8 +92,7 @@ DEPTHAI_SERIALIZE_EXT_DEFINE(StitchingProperties::VirtualCamera)
 
 }  // namespace dai
 
-// ToFStereoFusion is built also without DEPTHAI_BUILD_BETA (CMakeLists.txt), so its properties and config are not in the beta block.
-namespace dai {
+namespace dai {  // ToFStereoFusion builds also without DEPTHAI_BUILD_BETA, so it is not in the beta block
 namespace beta {
 
 DEPTHAI_SERIALIZE_EXT_DEFINE(ToFStereoFusionConfig)
@@ -124,7 +126,10 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, NeuralNetworkProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ObjectTrackerProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, PipelineEventAggregationProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, PointCloudProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, RecordVideoProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, RectificationProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ReplayMetadataOnlyProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ReplayVideoProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, SPIInProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, SPIOutProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ScriptProperties)
@@ -145,7 +150,6 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::internal, XLinkInProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::internal, XLinkOutProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, ToFStereoFusionProperties)
 
-// RVC2_FW does not need these properties
 #ifndef RVC2_FW
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ImageFiltersProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ToFDepthConfidenceFilterProperties)

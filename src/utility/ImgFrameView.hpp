@@ -9,9 +9,23 @@
 namespace dai {
 namespace utility {
 
-// The caller must keep the frame buffer alive and use the returned pixels read-only.
-inline cv::Mat getCvFrameView(const ImgFrame& frame) {
-    ImgFrame view = frame;  // OpenCV accessors are logically const but have no const overload.
+    #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        #define DEPTHAI_HAVE_NV12_AVX2 1
+    #endif
+
+inline bool hasTwoPlaneAvx2FastPath(int width, int height) {
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
+    static const bool hasAvx2 = __builtin_cpu_supports("avx2");
+    return hasAvx2 && width >= 16 && height >= 2 && (width % 2 == 0) && (height % 2 == 0);
+    #else
+    (void)width;
+    (void)height;
+    return false;
+    #endif
+}
+
+inline cv::Mat getCvFrameView(const ImgFrame& frame) {  // Caller keeps the frame buffer alive; the pixels are read-only
+    ImgFrame view = frame;                              // OpenCV accessors are logically const but have no const overload.
     const auto type = frame.getType();
     if(type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::BGRF16F16F16i || type == ImgFrame::Type::RGB161616 || type == ImgFrame::Type::RAW8
        || type == ImgFrame::Type::RAW10 || type == ImgFrame::Type::RAW12 || type == ImgFrame::Type::RAW14 || type == ImgFrame::Type::RAW16

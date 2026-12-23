@@ -92,6 +92,7 @@ function(add_python_example example_name python_script_path)
             ${CMAKE_COMMAND}
             -DFORCE_TIMEOUT_SECONDS=300
             -P ${CMAKE_CURRENT_LIST_DIR}/../cpp/cmake/ExecuteTestTimeout.cmake
+            --
             $<TARGET_FILE:test_wrapper>
             40 # A timeout to terminate the test when sucessful
             ${PYTHON_EXECUTABLE}
@@ -151,7 +152,7 @@ if(DEPTHAI_PYTHON_TEST_EXAMPLES AND DEPTHAI_PYTHON_INSTALL_EXAMPLE_REQUIREMENTS)
         "PYTHONPATH=$<TARGET_FILE_DIR:${TARGET_NAME}>${SYS_PATH_SEPARATOR}$ENV{PYTHONPATH}"
         # ASAN in case of sanitizers
         ${ASAN_ENVIRONMENT_VARS}
-        ${CMAKE_COMMAND} -DFORCE_TIMEOUT_SECONDS=300 -P ${CMAKE_CURRENT_LIST_DIR}/../cpp/cmake/ExecuteTestTimeout.cmake
+        ${CMAKE_COMMAND} -DFORCE_TIMEOUT_SECONDS=300 -P ${CMAKE_CURRENT_LIST_DIR}/../cpp/cmake/ExecuteTestTimeout.cmake --
 
         # Actual script to run
         ${PYTHON_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/install_requirements.py" "--skip_depthai"
@@ -268,6 +269,13 @@ dai_set_example_test_labels(reconnect_callback ondevice rvc2_all rvc4 rvc4rgb ci
 
 add_python_example(health_check Misc/HealthCheck/health_check.py)
 dai_set_example_test_labels(health_check ondevice rvc2_all rvc4 rvc4rgb ci)
+# The power supply check drives the IR dot projector and flood light to full intensity. On boards with a combined IR
+# power budget (OAK-D Pro PoE), the firmware caps the sum and logs a [warning] for each step. Fail only on host warnings.
+if(DEPTHAI_PYTHON_TEST_EXAMPLES AND TEST py_health_check)
+    set_tests_properties(py_health_check PROPERTIES
+        FAIL_REGULAR_EXPRESSION "\\[(depthai|host)\\] \\[warning\\];AutoCalibration is initialized;${RELAXED_EXAMPLE_TEST_FAIL_REGEX}"
+        ENVIRONMENT "DEPTHAI_LEVEL=info")
+endif()
 
 add_python_example(get_pipeline_state Misc/PipelineDebugging/get_pipeline_state.py)
 dai_set_example_test_labels(get_pipeline_state ondevice rvc2_all rvc4 ci)
@@ -352,6 +360,8 @@ add_python_example(img_detections_align Align/img_detections_align.py)
 dai_set_example_test_labels(img_detections_align ondevice rvc4 ci)
 add_python_example(custom_message_align Align/custom_message_align.py)
 dai_set_example_test_labels(custom_message_align ondevice rvc2_all rvc4 ci)
+add_python_example(depth_image_align Align/depth_image_align.py)
+dai_set_example_test_labels(depth_image_align ondevice rvc2_all rvc4 ci)
 
 ## Visualizer
 
@@ -381,6 +391,10 @@ dai_example_test_relax_fail_regex(script_simple)
 add_python_example(script_all_cameras Script/script_switch_all_cameras.py)
 dai_set_example_test_labels(script_all_cameras ondevice rvc2_all rvc4 rvc4rgb ci)
 
+## Sync node
+add_python_example(sync_runtime_config Sync/sync_runtime_config.py)
+dai_set_example_test_labels(sync_runtime_config ondevice rvc2_all rvc4 ci)
+
 ## Benchmark node
 add_python_example(benchmark_node Benchmark/benchmark_simple.py)
 dai_set_example_test_labels(benchmark_node ondevice rvc2_all rvc4 rvc4rgb ci)
@@ -401,6 +415,10 @@ dai_example_test_relax_fail_regex(imu_gyroscope_accelerometer)
 
 add_python_example(imu_rotation_vector IMU/imu_rotation_vector.py)
 dai_set_example_test_labels(imu_rotation_vector ondevice rvc2_all rvc4 rvc4rgb ci)
+
+## Rectification
+add_python_example(rectification Rectification/rectification.py)
+dai_set_example_test_labels(rectification ondevice rvc2_all rvc4 ci)
 
 # Warp node
 add_python_example(warp_mesh Warp/warp_mesh.py)
@@ -456,6 +474,11 @@ dai_set_example_test_labels(pointcloud_visualizer ondevice rvc4 ci nowindows)
 if(DEPTHAI_BUILD_BETA)
     add_python_example(multi_device_point_cloud PointCloud/multi_device_point_cloud.py)
 endif()
+
+# Replay examples. No CI labels: replay_on_camera needs a device and a recording,
+# and replay_to_processing needs a recording path.
+add_python_example(replay_on_camera RecordReplay/replay_on_camera.py)
+add_python_example(replay_to_processing RecordReplay/replay_to_processing.py)
 
 # Multi-device examples: registered without labels so they never run in CI
 # (they need at least two devices; the CI test wrapper pins to a single device)

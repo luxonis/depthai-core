@@ -3,10 +3,23 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <opencv2/opencv.hpp>
+#include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/pipeline/node/Gate.hpp"
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool SANITIZER_BUILD = true;
+#elif defined(__has_feature)
+    #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool SANITIZER_BUILD = true;
+    #else
+constexpr bool SANITIZER_BUILD = false;
+    #endif
+#else
+constexpr bool SANITIZER_BUILD = false;
+#endif
 
 TEST_CASE("ImgFrame metadata survives a device round trip") {
     constexpr unsigned int FRAME_WIDTH = 128;
@@ -121,15 +134,16 @@ TEST_CASE("Test Gate Timing and Data Flow") {
     const double periodDuration = 2.0;  // 2 seconds per state
     const double waitDelay = 0.05;      // 0.05s stabilization wait
     bool currentGateState = true;       // Start with Gate ON as requested
+    const int minOpenFrames = SANITIZER_BUILD ? 15 : 30;
 
     auto startTime = std::chrono::steady_clock::now();
+    auto closeTime = std::chrono::steady_clock::now();
     int cycleCount = 0;
     int framesInPeriod = 0;
-    bool isMeasuring = false;
+    int framesCapturedBeforeClose = 0;
 
     // Initial Gate Control (On)
-    auto ctrl = std::make_shared<dai::GateControl>(currentGateState, -1, -1);
-    gateControlQueue->send(ctrl);
+    gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
     std::cout << "--- Starting Test: Gate is ON ---" << std::endl;
 
@@ -140,35 +154,39 @@ TEST_CASE("Test Gate Timing and Data Flow") {
         if(elapsed.count() >= periodDuration) {
             std::cout << "\n--- Cycle " << cycleCount << ": Toggling Gate to " << (currentGateState ? "ON" : "OFF") << " ---" << std::endl;
             if(currentGateState) {
-                CHECK(framesInPeriod > 30);
+                CHECK(framesInPeriod > minOpenFrames);
                 std::cout << "[VERIFY] Gate ON period finished. Frames received: " << framesInPeriod << std::endl;
             } else {
                 CHECK(framesInPeriod == 0);
-                std::cout << "[VERIFY] Gate OFF period finished. Frames received: " << framesInPeriod << std::endl;
+                std::cout << "[VERIFY] Gate OFF period finished. Frames captured after the close: " << framesInPeriod
+                          << ", before the close: " << framesCapturedBeforeClose << std::endl;
             }
 
             // Toggle State
             currentGateState = !currentGateState;
-            ctrl->open = currentGateState;
-            gateControlQueue->send(ctrl);
+            closeTime = std::chrono::steady_clock::now();
+            gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
             // Reset Period
             startTime = now;
             framesInPeriod = 0;
-            isMeasuring = false;
+            framesCapturedBeforeClose = 0;
             cycleCount++;
             continue;
         }
         auto frame = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(elapsed.count() >= waitDelay) {
-            isMeasuring = true;
+        if(!frame) {
+            continue;
         }
 
-        if(isMeasuring) {
-            if(frame) {
+        if(currentGateState) {
+            if(elapsed.count() >= waitDelay) {
                 framesInPeriod++;
             }
+        } else if(frame->getTimestamp() > closeTime) {
+            framesInPeriod++;
+        } else {
+            framesCapturedBeforeClose++;
         }
     }
 }
@@ -235,8 +253,8 @@ TEST_CASE("Two Queue from one camera") {
 
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    auto cameraOutGate = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
-    auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOutGate = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOut = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
 
@@ -266,15 +284,9 @@ TEST_CASE("Two Queue from one camera") {
             break;
         }
 
-        auto msgFromGate = cameraGateQueue->tryGet<dai::ImgFrame>();
-        auto msgFromCamera = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(msgFromGate) {
-            msgsFromGateCount += 1;
-        }
-        if(msgFromCamera) {
-            msgsFromCameraCount += 1;
-        }
+        msgsFromGateCount += static_cast<int>(cameraGateQueue->tryGetAll<dai::ImgFrame>().size());
+        msgsFromCameraCount += static_cast<int>(cameraQueue->tryGetAll<dai::ImgFrame>().size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     CHECK(msgsFromGateCount == 0);
@@ -288,8 +300,8 @@ TEST_CASE("FPS regulation") {
 
     auto camera = pipeline.create<dai::node::Camera>()->build();
 
-    auto cameraOutGate = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
-    auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOutGate = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
+    auto cameraOut = camera->requestOutput(std::make_pair(320, 200), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
 
@@ -320,15 +332,9 @@ TEST_CASE("FPS regulation") {
             break;
         }
 
-        auto msgFromGate = cameraGateQueue->tryGet<dai::ImgFrame>();
-        auto msgFromCamera = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(msgFromGate) {
-            msgsFromGateCount += 1;
-        }
-        if(msgFromCamera) {
-            msgsFromCameraCount += 1;
-        }
+        msgsFromGateCount += static_cast<int>(cameraGateQueue->tryGetAll<dai::ImgFrame>().size());
+        msgsFromCameraCount += static_cast<int>(cameraQueue->tryGetAll<dai::ImgFrame>().size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     CHECK(msgsFromGateCount > 30);

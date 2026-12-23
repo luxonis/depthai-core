@@ -1,4 +1,5 @@
 """Exercise Python access to the public C++ APIs covered by the binding audit."""
+import inspect
 from datetime import timedelta
 
 import depthai as dai
@@ -41,6 +42,28 @@ def test_pipeline_and_state_json():
         first.out.link(second.inputImage)
         assert isinstance(pipeline.serializeToJson(), dict)
     assert dai.PipelineState().toJson() == {"nodeStates": []}
+
+
+def test_json_keeps_uint64_values_above_int64_max():
+    timing = dai.NodeState.Timing()
+    timing.durationStats.maxMicros = 1 << 63
+    node_state = dai.NodeState()
+    node_state.mainLoopTiming = timing
+    state = dai.PipelineState()
+    state.nodeStates = {7: node_state}
+
+    [[node_id, node_json]] = state.toJson()["nodeStates"]
+    stats = node_json["mainLoopTiming"]["durationStats"]
+    assert node_id == 7
+    assert stats["maxMicros"] == 1 << 63
+    assert stats["minMicros"] == 2**64 - 1
+
+
+def test_json_argument_with_circular_reference_is_rejected():
+    config = {}
+    config["self"] = config
+    with pytest.raises(TypeError):
+        dai.DeviceBootloader.Config.fromJson(config)
 
 
 def test_device_properties_copy():
@@ -91,6 +114,8 @@ def test_object_tracker_config_is_registered_and_mutable():
     (dai.ImgFrame, dai.DatatypeEnum.ImgFrame),
     (dai.EncodedFrame, dai.DatatypeEnum.EncodedFrame),
     (dai.GateControl, dai.DatatypeEnum.GateControl),
+    (dai.RecordControl, dai.DatatypeEnum.RecordControl),
+    (dai.RecordStatus, dai.DatatypeEnum.RecordStatus),
 ])
 def test_virtual_datatype_dispatch(factory, datatype):
     assert factory().getDatatype() == datatype
@@ -366,7 +391,8 @@ def test_image_coordinate_remapping():
 def test_host_camera_and_display_connections():
     with dai.Pipeline(False) as pipeline:
         camera = pipeline.create(dai.node.HostCamera)
-        display = dai.node.Display("binding test")
+        display = pipeline.create(dai.node.Display)
+        display.setWindowName("binding test")
         camera.out.link(display.input)
         assert display.input.isConnected()
         assert len(pipeline.getConnections()) == 1
@@ -387,10 +413,19 @@ def test_record_configuration_enums():
     config = dai.RecordConfig()
     assert config.state == dai.RecordConfig.RecordReplayState.NONE
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.DEFAULT
+    assert config.replayOnEnd is None
     config.state = dai.RecordConfig.RecordReplayState.RECORD
     config.compressionLevel = dai.RecordConfig.CompressionLevel.FASTEST
+    config.replayOnEnd = dai.HolisticReplayOnEnd.STOP
     assert config.state == dai.RecordConfig.RecordReplayState.RECORD
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.FASTEST
+    assert config.replayOnEnd == dai.HolisticReplayOnEnd.STOP
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.LOOP) == "loop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.STOP) == "stop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.NOTHING) == "nothing"
+    assert dai.holisticReplayOnEndFromString(" STOP ") == dai.HolisticReplayOnEnd.STOP
+    with pytest.raises(ValueError, match="loop, stop, or nothing"):
+        dai.holisticReplayOnEndFromString("sideways")
 
 
 def test_binary_asset_overloads():
@@ -440,3 +475,41 @@ def test_camera_control_parameters():
     control.setAutoExposureRegion(dai.Rect(0.5, 0.5, 0.25, 0.25), binned)
     assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (4000, 3000, 2000, 1500)
     control.setStrobeExternal(3, 1)
+
+
+def test_external_frame_sync_role_isolated():
+    assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
+    assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
+
+
+def test_host_node_link_args_is_documented_on_host_node():
+    link_args = dai.node.HostNode.__dict__["link_args"]
+    assert "process" in link_args.__doc__
+    assert list(inspect.signature(link_args).parameters) == ["self", "args"]
+
+
+def test_host_node_link_args_links_and_checks_types():
+    class FrameSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    class NNDataSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, data: dai.NNData):
+            pass
+
+    with dai.Pipeline(False) as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.setRunOnHost()
+        sink = pipeline.create(FrameSink)
+        assert sink.build(manip.out) is sink
+        assert sink.inputs["frame"].isConnected()
+        with pytest.raises(AssertionError, match="Number of arguments"):
+            sink.link_args(manip.out, manip.out)
+        with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
+            pipeline.create(NNDataSink).build(manip.out)

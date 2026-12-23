@@ -1,48 +1,42 @@
 // IWYU pragma: private, include "depthai/depthai.hpp"
 #pragma once
 
-// std
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
 #include <type_traits>
 #include <vector>
 
-// project
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/device/Version.hpp"
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "depthai/pipeline/Pipeline.hpp"
 #endif  // DEPTHAI_DEVICE_MANAGER_ONLY
-#include "depthai/xlink/XLinkConnection.hpp"
-#include "depthai/xlink/XLinkStream.hpp"
-
-// shared
 #include "depthai-bootloader-shared/Config.hpp"
 #include "depthai-bootloader-shared/Memory.hpp"
 #include "depthai-bootloader-shared/Section.hpp"
 #include "depthai-bootloader-shared/Type.hpp"
+#include "depthai/xlink/XLinkConnection.hpp"
+#include "depthai/xlink/XLinkStream.hpp"
 
 namespace dai {
 
 namespace fs = std::filesystem;
-// DeviceBootloader (RAII), connects to device and maintains watchdog ...
 
 /**
  * Represents the DepthAI bootloader with the methods to interact with it.
  */
 class DeviceBootloader {
    public:
-    // Alias
     using Type = dai::bootloader::Type;
     using Memory = dai::bootloader::Memory;
     using Section = dai::bootloader::Section;
     using UsbConfig = dai::bootloader::UsbConfig;
     using NetworkConfig = dai::bootloader::NetworkConfig;
 
-    // Derive and extend bootloader::Config for easier usage
     struct Config : public bootloader::Config {
         /// Setting a static IPv4 won't start DHCP client
         void setStaticIPv4(const std::string& ip, const std::string& mask, const std::string& gateway);
@@ -93,7 +87,6 @@ class DeviceBootloader {
         nlohmann::json data;
     };
 
-    // Add an alias to Version
     using Version = dai::Version;
 
     struct ApplicationInfo {
@@ -109,12 +102,9 @@ class DeviceBootloader {
         std::string info;
     };
 
-    // constants
-
     /// Default Bootloader type
     static constexpr const Type DEFAULT_TYPE{Type::USB};
 
-    // Static API
     /**
      * Searches for connected devices in either UNBOOTED or BOOTLOADER states and returns first available.
      * @returns Tuple of boolean and DeviceInfo. If found boolean is true and DeviceInfo describes the device. Otherwise false
@@ -345,8 +335,8 @@ class DeviceBootloader {
     MemoryInfo getMemoryInfo(Memory memory);
 
     /**
-     * Checks whether User Bootloader is supported with current bootloader
-     * @returns true of User Bootloader is supported, false otherwise
+     * Checks whether the bootloader flashed on the device supports User Bootloader
+     * @returns true if User Bootloader is supported, false otherwise or when the flashed bootloader version is unknown
      */
     bool isUserBootloaderSupported();
 
@@ -372,6 +362,15 @@ class DeviceBootloader {
      * @returns Version of current running bootloader
      */
     Version getVersion() const;
+
+    /**
+     * @returns Version of the bootloader that ran from flash when connecting, read before the bootloader
+     * integrated in the library is booted. On a NETWORK device running its User Bootloader this is the
+     * User Bootloader version, not the factory one. Updated by a successful flashBootloader().
+     * Nullopt when the device was not running a flashed bootloader (X_LINK_UNBOOTED state), or after
+     * flashBootloader() with a custom path.
+     */
+    std::optional<Version> getFlashedVersion() const;
 
     /**
      * @returns True when bootloader was booted using latest bootloader integrated in the library.
@@ -406,9 +405,6 @@ class DeviceBootloader {
     bool isClosed() const;
 
    private:
-    // private static
-
-    // private methods
     void init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std::optional<bootloader::Type> type, bool allowBlFlash);
     template <typename T>
     bool sendRequest(const T& request);
@@ -430,38 +426,31 @@ class DeviceBootloader {
     void createWatchdog();
     void destroyWatchdog();
 
-    // private variables
     std::shared_ptr<XLinkConnection> connection;
     DeviceInfo deviceInfo = {};
 
     bool isEmbedded = false;
     Type bootloaderType;
 
-    // closed
     std::atomic<bool> closed{false};
 
-    // Watchdog thread
     std::thread watchdogThread;
     std::atomic<bool> watchdogRunning{true};
 
-    // Monitor thread
     std::thread monitorThread;
     std::mutex lastWatchdogPingTimeMtx;
     std::chrono::steady_clock::time_point lastWatchdogPingTime;
 
-    // bootloader stream
     std::unique_ptr<XLinkStream> stream;
 
-    // Allow flashing bootloader flag
     bool allowFlashingBootloader = false;
 
-    // Current connected bootloader version
     Version version{0, 0, 2};
+    std::optional<Version> flashedVersion;
 };
 
 }  // namespace dai
 
-// Global namespace
 inline std::ostream& operator<<(std::ostream& out, const dai::DeviceBootloader::Type& type) {
     switch(type) {
         case dai::DeviceBootloader::Type::AUTO:

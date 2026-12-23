@@ -1,3 +1,6 @@
+# (scripts/hil/build_and_push.sh)
+FROM scratch AS rvc4-fwp
+
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -103,9 +106,13 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 ENV PATH="/workspace/venv/bin:$PATH"
 
 RUN --mount=type=cache,target=/opt/vcpkg-downloads \
-    curl -fL --retry 5 --retry-delay 2 \
-      https://mirrors.kernel.org/gnu/gperf/gperf-3.1.tar.gz \
+    echo "855ebce5ff36753238a44f14c95be7afdc3990b085960345ca2caf1a2db884f7db74d406ce9eec2f4a52abb8a063d4ed000a36b317c9a353ef4e25e2cca9a3f4  /opt/vcpkg-downloads/gperf-3.1.tar.gz" | sha512sum -c --status || \
+    curl -fL --retry 5 --retry-delay 2 --retry-all-errors \
+      https://www.mirrorservice.org/sites/ftp.gnu.org/gnu/gperf/gperf-3.1.tar.gz \
       -o /opt/vcpkg-downloads/gperf-3.1.tar.gz
+
+COPY --from=rvc4-fwp / /rvc4-fwp/
+ARG DEPTHAI_DEVICE_RVC4_FWP_PATH=""
 
 RUN --mount=type=cache,target=/opt/vcpkg-downloads \
     --mount=type=cache,target=/opt/vcpkg-bincache \

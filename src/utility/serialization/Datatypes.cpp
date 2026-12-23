@@ -7,7 +7,6 @@
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/CameraControl.hpp"
 #include "depthai/pipeline/datatype/DetectionParserConfig.hpp"
-// Dynamic calibration messages are not built into RVC2 firmware.
 #ifndef RVC2_FW
     #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
     #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
@@ -43,6 +42,7 @@
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorData.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
+#include "depthai/pipeline/datatype/SyncConfig.hpp"
 #include "depthai/pipeline/datatype/SystemInformation.hpp"
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
@@ -78,6 +78,7 @@ DEPTHAI_SERIALIZE_DEFINE(DynamicCalibrationControl::Commands::CalibrationQuality
 DEPTHAI_SERIALIZE_DEFINE(DynamicCalibrationControl::Commands::StartCalibration)
 DEPTHAI_SERIALIZE_DEFINE(DynamicCalibrationControl::Commands::ApplyCalibration)
 DEPTHAI_SERIALIZE_DEFINE(DynamicCalibrationControl::Commands::SetPerformanceMode)
+DEPTHAI_SERIALIZE_DEFINE(DynamicCalibrationControl)
 DEPTHAI_SERIALIZE_DEFINE(CoverageData::MarkerCoverage)
 DEPTHAI_SERIALIZE_DEFINE(CoverageData)
 DEPTHAI_SERIALIZE_DEFINE(CalibrationQuality::Data)
@@ -174,11 +175,15 @@ DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation::P1Config)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation::P2Config)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig::CostAggregation)
 DEPTHAI_SERIALIZE_DEFINE(StereoDepthConfig)
+DEPTHAI_SERIALIZE_DEFINE(SyncConfig)
 DEPTHAI_SERIALIZE_DEFINE(SystemInformation)
 DEPTHAI_SERIALIZE_DEFINE(SystemInformationRVC4)
 DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalAmbientParams)
 DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalFFCParams)
 DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalImageParams)
+DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalHistEqParams)
+DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalAGCParams)
+DEPTHAI_SERIALIZE_DEFINE(ThermalConfig::ThermalFSCParams)
 DEPTHAI_SERIALIZE_DEFINE(ThermalConfig)
 DEPTHAI_SERIALIZE_DEFINE(ToFConfig)
 DEPTHAI_SERIALIZE_EXT_DEFINE(TrackedFeature)
