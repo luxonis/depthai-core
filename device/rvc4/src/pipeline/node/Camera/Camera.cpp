@@ -1506,10 +1506,10 @@ void Camera::run() {
         }
     }
 
-    if(!mockIspEnabled) {
-        cameraSensor->run();
-    }
     try {
+        if(!mockIspEnabled) {
+            cameraSensor->run();
+        }
         while(isRunning()) {
             if(!mockIspEnabled) {
                 std::shared_ptr<CameraControl> pControl;
