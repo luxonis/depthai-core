@@ -1,0 +1,17 @@
+calib/invert3/regular	dcf1da1fa8eb6d5a
+calib/invert3/singular	e6b811254f6f9f13
+calib/solve_svd/17x8	a129fdbbde36b087
+calib/svd_solve_z/12x4	c7305ee37f27336c
+calib/undistort_map/xy/d5/r1/33x17	ca8981318e28b2f1
+calib/undistort_map/xy/d0/r0/7x5	29178f5196eb3158
+calib/undistort_map/interleaved/d8/r1/40x30	47e7243a8b4d4917
+calib/undistort_map/fixed/d4/r0/1x1	1857cbba79ea06e0
+calib/undistort_map/fixed/d12/r1/64x48	be37e28fff85455f
+calib/undistort_map/xy/d8/r1/1280x800	67403c15f269bc8e
+calib/undistort_points/f64/d5/i5/70	915ee51ed1f9b81c
+calib/undistort_points/f32/d8/i30/37	05922df08b3c90de
+calib/undistort_points/f64/d0/i5/9	0f5d1d5b32dd2b2f
+calib/undistort_points/f64/d12/i5/4000	416ba0f3f10afd39
+calib/perspective	3aa392e4b539784e
+calib/optimal/d5/a0	e55d10943d53aab2
+calib/optimal/d8/a0.5	53a2c6e7f6587575

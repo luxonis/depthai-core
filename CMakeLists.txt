@@ -337,11 +337,26 @@ set(DEPTHAI_SERIALIZATION_SOURCES
 )
 
 set(DEPTHAI_IMGPROC_SOURCES
+    src/imgproc/Arith.cpp
+    src/imgproc/Calib.cpp
+    src/imgproc/Color.cpp
+    src/imgproc/Contour.cpp
+    src/imgproc/Convert.cpp
+    src/imgproc/Depth.cpp
+    src/imgproc/Estimate.cpp
+    src/imgproc/Features.cpp
+    src/imgproc/Filter.cpp
     src/imgproc/FrameViews.cpp
     src/imgproc/Geometry.cpp
     src/imgproc/Image.cpp
     src/imgproc/ImageView.cpp
+    src/imgproc/Lut.cpp
+    src/imgproc/Region.cpp
+    src/imgproc/Remap.cpp
+    src/imgproc/Resize.cpp
     src/imgproc/Runtime.cpp
+    src/imgproc/Stitch.cpp
+    src/imgproc/Warp.cpp
 )
 
 set(TARGET_CORE_SOURCES

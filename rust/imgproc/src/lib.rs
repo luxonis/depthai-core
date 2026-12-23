@@ -1,14 +1,30 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod abi;
+mod arith;
 mod border;
+mod calib;
+mod color;
+mod contour;
+mod convert;
+mod depth;
+mod estimate;
+mod features;
+mod filter;
 mod interp;
+mod linalg;
+mod lut;
 mod mat3;
 mod num;
 mod par;
 mod plane;
+mod region;
+mod remap;
+mod resize;
 mod rng;
 mod simd;
+mod stitch;
+mod warp;
 
 use abi::{export, Error};
 

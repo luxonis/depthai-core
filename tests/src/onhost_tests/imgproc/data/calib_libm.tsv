@@ -1,0 +1,12 @@
+calib/rodrigues/a	0a152c125f4ad4e6
+calib/rodrigues/small	c2d28a4820efcd86
+calib/rodrigues/half_turn	054294e1ecaf401c
+calib/rodrigues/out_of_range	0ded8f685cc356ba
+calib/undistort_map/xy/d14/r1/64x48	6f366177bcf68df2
+calib/undistort_points/f64/d14/i5/70	d9f8bf65839b5cfb
+calib/fisheye_undistort_points/f64/70	86474ca00985d5c1
+calib/fisheye_undistort_points/f32/37	5d906487f2513843
+calib/stereo_rectify/horizontal/matrix	a26f7fffa56eb73d
+calib/stereo_rectify/vertical/matrix	0fbfe0c6a5b2b077
+calib/stereo_rectify/horizontal/matrix/a0.5/960x600	a2825e39ad405ddb
+calib/optimal/d14/a1	024a9df81ec4a83d
