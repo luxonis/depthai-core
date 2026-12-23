@@ -102,6 +102,39 @@ TEST_CASE("ImageManip rejects invalid mono source views before writing color out
     REQUIRE(std::all_of(dst->getData().begin(), dst->getData().end(), [sentinel](uint8_t value) { return value == sentinel; }));
 }
 
+namespace {
+
+constexpr uint8_t guardByte = 0x5A;
+
+struct GuardedOutput {
+    std::vector<uint8_t> bytes;
+    std::shared_ptr<_ImageManipMemory> memory;
+    GuardedOutput(size_t size, size_t guard = 16)
+        : bytes(size + guard, guardByte), memory(std::make_shared<_ImageManipMemory>(dai::span<uint8_t>(bytes.data(), size))) {}
+    bool guardIntact(size_t size) const {
+        return std::all_of(bytes.begin() + static_cast<std::ptrdiff_t>(size), bytes.end(), [](uint8_t value) { return value == guardByte; });
+    }
+};
+
+std::shared_ptr<_ImageManipMemory> filledInput(size_t size, uint8_t first = 1) {
+    auto memory = std::make_shared<_ImageManipMemory>(size);
+    for(size_t i = 0; i < size; ++i) memory->getData()[i] = static_cast<uint8_t>(first + i);
+    return memory;
+}
+
+void convert(const FrameSpecs& src,
+             const FrameSpecs& dst,
+             ImgFrame::Type from,
+             ImgFrame::Type to,
+             const std::shared_ptr<dai::OffsetMemory>& in,
+             const std::shared_ptr<dai::OffsetMemory>& out) {
+    ColorChangeH conversion;
+    conversion.build(src, dst, from, to);
+    conversion.apply(in, out);
+}
+
+}  // namespace
+
 TEST_CASE("ImageManip rejects NV12 frame specs of height 0 without a stride and YUV420p below 2 rows", "[ImageManip]") {
     ImgFrame::Specs specs{};
     specs.width = 4;
@@ -114,4 +147,15 @@ TEST_CASE("ImageManip rejects NV12 frame specs of height 0 without a stride and 
         specs.stride = 4;
     }
     REQUIRE_THROWS_AS(getSrcFrameSpecs(specs), std::runtime_error);
+}
+
+TEST_CASE("ImageManip mono-to-color conversion rejects an output that is too small", "[ImageManip][ColorConversion]") {
+    const bool planar = GENERATE(false, true);
+    const FrameSpecs srcSpecs{5, 2, 0, 0, 0, 5, 0, 0};
+    const FrameSpecs dstSpecs = planar ? FrameSpecs{5, 2, 0, 10, 20, 5, 5, 5} : FrameSpecs{5, 2, 0, 0, 0, 15, 15, 15};
+    GuardedOutput out(29);
+    REQUIRE_THROWS_AS(
+        convert(srcSpecs, dstSpecs, ImgFrame::Type::GRAY8, planar ? ImgFrame::Type::RGB888p : ImgFrame::Type::RGB888i, filledInput(10), out.memory),
+        std::runtime_error);
+    REQUIRE(out.guardIntact(29));
 }

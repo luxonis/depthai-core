@@ -1042,6 +1042,15 @@ static bool colorConvertMono8ToColor(const ColorChangeArgs& args, bool planar) {
     }
     const auto* src = srcView.data() + srcSpecs.p1Offset;
     auto* dst = args.outputFrame->getOffsetData().data();
+    const size_t lastRow = srcSpecs.height - 1;
+    const size_t outputEnd = planar ? std::max({dstSpecs.p1Offset + lastRow * dstSpecs.p1Stride,
+                                                dstSpecs.p2Offset + lastRow * dstSpecs.p2Stride,
+                                                dstSpecs.p3Offset + lastRow * dstSpecs.p3Stride})
+                                          + srcSpecs.width
+                                    : dstSpecs.p1Offset + lastRow * dstSpecs.p1Stride + 3 * srcSpecs.width;
+    if(outputEnd > args.outputFrame->getOffsetSize()) {
+        throw std::runtime_error("ImageManip mono-to-color conversion output view is too small for the image specs");
+    }
     if(planar) {
         const std::array<uint32_t, 3> offsets{dstSpecs.p1Offset, dstSpecs.p2Offset, dstSpecs.p3Offset};
         const std::array<uint32_t, 3> strides{dstSpecs.p1Stride, dstSpecs.p2Stride, dstSpecs.p3Stride};
