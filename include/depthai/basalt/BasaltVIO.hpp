@@ -274,6 +274,7 @@ class BasaltVIO : public DeviceNodeCRTP<DeviceNode, BasaltVIO, BasaltVIOProperti
     void stop() override;
     Input inSync{*this, {"inSync", DEFAULT_GROUP, false, 0, {{DatatypeEnum::MessageGroup, true}}}};
     bool initialized = false;
+    bool initFailed = false;  ///< initialize() threw: the error is logged and the pipeline stops
 };
 
 /// Backend-neutral name. Code that uses only the portable subset keeps compiling if the backend changes.
