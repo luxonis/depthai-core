@@ -41,9 +41,10 @@ inline void convertNv12TailRow(const uint8_t* y0, const uint8_t* y1, const uint8
             uint8_t* d = dr == 0 ? d0 : d1;
             for(int dc = 0; dc < 2; ++dc) {
                 const int yy = std::max(0, static_cast<int>(yr[col + dc]) - 16) * kBt601Cy;
-                d[(col + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
-                d[(col + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
-                d[(col + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
+                const size_t dstIdx = static_cast<size_t>(col + dc) * 3;
+                d[dstIdx + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
+                d[dstIdx + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
+                d[dstIdx + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
             }
         }
     }
@@ -253,6 +254,12 @@ bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uv
        || uvStep < static_cast<size_t>(width)) {
         return false;
     }
+    #if defined(DEPTHAI_HAVE_NV12_NEON) && defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    constexpr int64_t kMaxRvc4NeonPixels = 1920LL * 1200LL;
+    if(static_cast<int64_t>(width) * static_cast<int64_t>(height) > kMaxRvc4NeonPixels) {
+        return false;
+    }
+    #endif
     output.create(height, width, CV_8UC3);
     if(isNv21) {
         convertTwoPlaneSimdImpl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
