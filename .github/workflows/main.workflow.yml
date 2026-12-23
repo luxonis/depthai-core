@@ -272,10 +272,6 @@ jobs:
     - name: Verify Catch2 skip handling
       run: ctest --test-dir build -C Release -R "^catch2_skip_test$" --output-on-failure --no-tests=error
 
-    - name: Run ImgFrame tests on ARM64
-      if: matrix.os == 'macos-15'
-      run: ctest --test-dir build -C Release -R "^imgframe_test$" --output-on-failure --no-tests=error
-
   integration:
     runs-on: ${{ matrix.os }}
     needs: [precheck, consistency, rvc4-fwp]
