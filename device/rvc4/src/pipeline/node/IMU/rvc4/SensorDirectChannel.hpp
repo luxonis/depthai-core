@@ -94,6 +94,7 @@ class SensorEventReader {
     const char* buffer;
     size_t size;
     size_t offset = 0;
+    uint64_t lastTimestamp = 0;
 };
 
 }  // namespace gate
