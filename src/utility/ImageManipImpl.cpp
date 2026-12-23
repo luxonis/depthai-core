@@ -1997,7 +1997,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2042,7 +2042,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2078,7 +2078,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2112,7 +2112,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2245,7 +2245,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2292,7 +2292,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2330,7 +2330,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }
@@ -2366,7 +2366,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                     float Y, U, V;
                     YUVfromRGB(Y, U, V, R, G, B);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
+                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
                         outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
                         outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
                     }

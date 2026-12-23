@@ -187,3 +187,25 @@ TEST_CASE("ImageManip GRAY8 to NV12 rejects an output without room for the chrom
                       std::runtime_error);
     REQUIRE(out.guardIntact(10));
 }
+
+TEST_CASE("ImageManip RGB888i to YUV420p of an odd size writes chroma only inside its planes", "[ImageManip][ColorConversion]") {
+    auto in = filledInput(27, 40);
+    GuardedOutput odd(11);
+    convert({3, 3, 0, 0, 0, 9, 9, 9}, {3, 3, 0, 9, 10, 3, 1, 1}, ImgFrame::Type::RGB888i, ImgFrame::Type::YUV420p, in, odd.memory);
+    REQUIRE(odd.guardIntact(11));
+    GuardedOutput even(6);
+    convert({2, 2, 0, 0, 0, 9, 9, 9}, {2, 2, 0, 4, 5, 2, 1, 1}, ImgFrame::Type::RGB888i, ImgFrame::Type::YUV420p, in, even.memory);
+    REQUIRE(odd.bytes[9] == even.bytes[4]);
+    REQUIRE(odd.bytes[10] == even.bytes[5]);
+}
+
+TEST_CASE("ImageManip RGB888i to NV12 of an odd size writes chroma only inside its plane", "[ImageManip][ColorConversion]") {
+    auto in = filledInput(27, 40);
+    GuardedOutput odd(11);
+    convert({3, 3, 0, 0, 0, 9, 9, 9}, {3, 3, 0, 9, 9, 3, 2, 2}, ImgFrame::Type::RGB888i, ImgFrame::Type::NV12, in, odd.memory);
+    REQUIRE(odd.guardIntact(11));
+    GuardedOutput even(6);
+    convert({2, 2, 0, 0, 0, 9, 9, 9}, {2, 2, 0, 4, 4, 2, 2, 2}, ImgFrame::Type::RGB888i, ImgFrame::Type::NV12, in, even.memory);
+    REQUIRE(odd.bytes[9] == even.bytes[4]);
+    REQUIRE(odd.bytes[10] == even.bytes[5]);
+}
