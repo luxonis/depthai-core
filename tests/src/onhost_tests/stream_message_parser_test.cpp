@@ -77,6 +77,21 @@ TEST_CASE("Odometry stream metadata keeps the legacy structure readable") {
     REQUIRE(restored.status == dai::Odometry::TrackingStatus::OK);
 }
 
+TEST_CASE("Odometry serialization replaces previous metadata in a reused buffer") {
+    const dai::Odometry first(1, 2, 3, 0, 0, 0, 1, {4, 5, 6});
+    dai::Odometry second(7, 8, 9, 0, 0, 0, 1, {10, 11, 12});
+    second.status = dai::Odometry::TrackingStatus::DEGRADED;
+
+    dai::DatatypeEnum datatype;
+    std::vector<std::uint8_t> reused;
+    first.serialize(reused, datatype);
+    second.serialize(reused, datatype);
+
+    std::vector<std::uint8_t> expected;
+    second.serialize(expected, datatype);
+    REQUIRE(reused == expected);
+}
+
 TEST_CASE("Correct message") {
     dai::ImgFrame frm;
     auto ser = dai::StreamMessageParser::serializeMetadata(frm);

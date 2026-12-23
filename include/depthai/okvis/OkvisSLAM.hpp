@@ -73,12 +73,13 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
 
     /// Live map-corrected Odometry (map -> body), stamped with the left frame mid-exposure time.
     Output transform{*this, {"transform", DEFAULT_GROUP, {{DatatypeEnum::Odometry, true}}}};
-    /// Left ImgFrame passthrough corresponding to each `transform` message.
+    /// Left ImgFrame for matching `transform` messages whose source image is still available.
+    /// Match by sequence number and the image's mid-exposure timestamp.
     Output passthrough{*this, {"imgPassthrough", DEFAULT_GROUP, {{DatatypeEnum::ImgFrame, true}}}};
     /**
      * Odometry at IMU rate (200+ Hz): latest SLAM pose propagated with bias-corrected IMU measurements.
      * Same frames as `transform` (map -> body). Status follows the latest frame (LOST if the frame is over 1 s old or an IMU gap exceeds 200 ms).
-     * Never blocks the node: a slow reader drops messages.
+     * Delivery runs separately from estimation. The publication queue drops old messages under load.
      */
     Output imuOdom{*this, {"imuOdom", DEFAULT_GROUP, {{DatatypeEnum::Odometry, true}}}};
     /// Sparse 3D SLAM landmarks in the map frame (emitted when setPublishMapPoints(true)).

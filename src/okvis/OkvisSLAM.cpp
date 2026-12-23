@@ -34,6 +34,7 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/Odometry.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
+#include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/ImuResampler.hpp"
@@ -197,6 +198,7 @@ class OkvisSLAM::Impl {
     std::condition_variable publishCv;
     std::deque<PublishedResult> publishQueue;
     static constexpr size_t MAX_PUBLISH_QUEUE = 16;
+    LockingQueue<std::shared_ptr<Odometry>> imuPublishQueue{MAX_PUBLISH_QUEUE, false};
 
     std::atomic<bool> ready{false};
     std::atomic<bool> stopping{false};
@@ -237,25 +239,11 @@ class OkvisSLAM::Impl {
 
     std::shared_ptr<ImgFrame> takeFrame(int64_t tNs) {
         std::lock_guard<std::mutex> lck(framesMtx);
-        std::shared_ptr<ImgFrame> f;
-        auto it = frames.find(tNs);
-        if(it != frames.end()) {
-            f = it->second;
-            frames.erase(frames.begin(), std::next(it));
-        } else if(!frames.empty()) {
-            auto lb = frames.lower_bound(tNs);
-            if(lb != frames.end() && std::abs(lb->first - tNs) < 2'000'000) {
-                f = lb->second;
-                frames.erase(frames.begin(), std::next(lb));
-            } else if(lb != frames.begin()) {
-                auto prev = std::prev(lb);
-                if(std::abs(prev->first - tNs) < 2'000'000) {
-                    f = prev->second;
-                    frames.erase(frames.begin(), std::next(prev));
-                }
-            }
-        }
-        return f;
+        const auto it = frames.find(tNs);
+        if(it == frames.end()) return nullptr;
+        auto frame = it->second;
+        frames.erase(frames.begin(), std::next(it));
+        return frame;
     }
 };
 
@@ -634,7 +622,8 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
                 impl.imuOdometry.restart(tNs, T_WS, state.v_W, state.b_g, state.b_a, false);
             }
         }
-        auto out = impl.makeOdometry(poseToSend, velToSend, omegaToSend, tNs, tNs + impl.deviceMinusHostNs.load(), status);
+        const auto captureTimeNs = static_cast<int64_t>((state.timestamp + okvis::Duration(impl.params.camera.image_delay)).toNSec());
+        auto out = impl.makeOdometry(poseToSend, velToSend, omegaToSend, captureTimeNs, captureTimeNs + impl.deviceMinusHostNs.load(), status);
         if(frame) {
             out->setTimestampDevice(frame->getTimestampDevice(CameraExposureOffset::MIDDLE));
             out->setSequenceNum(frame->getSequenceNum());
@@ -715,17 +704,18 @@ void OkvisSLAM::stereoCB(std::shared_ptr<ADatatype> in) {
     if(tNs <= 0 || tNs <= d.lastFrameTsNs) return;
     d.lastFrameTsNs = tNs;
 
+    okvis::Time stamp;
+    stamp.fromNSec(static_cast<uint64_t>(tNs));
     {
         std::lock_guard<std::mutex> lck(d.framesMtx);
-        d.frames[tNs] = leftFrame;
+        const auto corrected = stamp - okvis::Duration(d.params.camera.image_delay);
+        d.frames[static_cast<int64_t>(corrected.toNSec())] = leftFrame;
         if(d.frames.size() > MAX_FRAMES_IN_FLIGHT) d.frames.erase(d.frames.begin());
     }
 
     std::map<size_t, cv::Mat> images;
     images[0] = toGray8(leftFrame);
     images[1] = toGray8(rightFrame);
-    okvis::Time stamp;
-    stamp.fromNSec(static_cast<uint64_t>(tNs));
     d.estimator->addImages(stamp, images);
 }
 
@@ -775,7 +765,7 @@ void OkvisSLAM::imuCB(std::shared_ptr<ADatatype> imuData) {
                                          status);
             }
         }
-        if(odomOut) imuOdom.trySend(odomOut);
+        if(odomOut && !d.stopping) d.imuPublishQueue.push(std::move(odomOut));
     }
 }
 
@@ -802,20 +792,42 @@ void OkvisSLAM::run() {
         }
     };
 
-    while(mainLoop() && !d.stopping) {
-        if(!d.ready.load(std::memory_order_acquire)) {
-            std::unique_lock<std::mutex> lck(d.publishMtx);
-            d.publishCv.wait_for(
-                lck, std::chrono::milliseconds(5), [&]() { return d.ready.load(std::memory_order_acquire) || d.stopping.load() || !mainLoop(); });
-            continue;
+    JoiningThread imuPublisher([this, &d] {
+        ThreadedNode::Impl::current() = this;
+        std::shared_ptr<Odometry> odom;
+        try {
+            while(d.imuPublishQueue.waitAndPop(odom)) {
+                imuOdom.trySend(odom);
+            }
+        } catch(const MessageQueue::QueueException&) {
+        } catch(const std::exception& e) {
+            ThreadedNode::pimpl->logger->error("OkvisSLAM: IMU odometry subscriber failed: {}", e.what());
+            stopPipeline();
+        } catch(...) {
+            ThreadedNode::pimpl->logger->error("OkvisSLAM: IMU odometry subscriber failed");
+            stopPipeline();
         }
-        const bool processed = d.estimator->processFrame();
-        drainPublishQueue();
-        if(!processed) {
-            std::unique_lock<std::mutex> lck(d.publishMtx);
-            d.publishCv.wait_for(lck, std::chrono::milliseconds(1), [&]() { return !d.publishQueue.empty() || d.stopping.load() || !mainLoop(); });
+    });
+    try {
+        while(mainLoop() && !d.stopping) {
+            if(!d.ready.load(std::memory_order_acquire)) {
+                std::unique_lock<std::mutex> lck(d.publishMtx);
+                d.publishCv.wait_for(
+                    lck, std::chrono::milliseconds(5), [&]() { return d.ready.load(std::memory_order_acquire) || d.stopping.load() || !mainLoop(); });
+                continue;
+            }
+            const bool processed = d.estimator->processFrame();
+            drainPublishQueue();
+            if(!processed) {
+                std::unique_lock<std::mutex> lck(d.publishMtx);
+                d.publishCv.wait_for(lck, std::chrono::milliseconds(1), [&]() { return !d.publishQueue.empty() || d.stopping.load() || !mainLoop(); });
+            }
         }
+    } catch(...) {
+        d.imuPublishQueue.destruct();
+        throw;
     }
+    d.imuPublishQueue.destruct();
     d.stopping = true;
     okvis::ThreadedSlam* estimator;
     {
@@ -833,6 +845,7 @@ void OkvisSLAM::run() {
 void OkvisSLAM::stop() {
     auto& d = *pimpl;
     d.stopping = true;
+    d.imuPublishQueue.destruct();
     {
         std::lock_guard<std::mutex> lck(d.publishMtx);
         d.publishQueue.clear();

@@ -16,6 +16,7 @@ Odometry::Odometry(double x, double y, double z, double qx, double qy, double qz
 Odometry::~Odometry() = default;
 
 void Odometry::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const {
+    metadata.clear();
     nop::Serializer<utility::VectorWriter> serializer{std::move(metadata)};
     auto result = serializer.Write(*this);
     if(result && (angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0 || status != TrackingStatus::OK || mapStatus != MapStatus::NONE)) {

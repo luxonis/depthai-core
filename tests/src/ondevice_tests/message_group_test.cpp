@@ -161,7 +161,7 @@ TEST_CASE("MessageGroup ping-pong without XLink") {
     REQUIRE(out2->getHeight() == 6);
 }
 
-TEST_CASE("Odometry tracking fields survive a device roundtrip", "[Odometry]") {
+TEST_CASE("Serialized Odometry metadata survives a device Buffer roundtrip", "[Odometry]") {
     dai::Pipeline pipeline;
     auto script = pipeline.create<dai::node::Script>();
     script->setScript("while True:\n    node.io['out'].send(node.io['in'].get())\n");
@@ -169,7 +169,7 @@ TEST_CASE("Odometry tracking fields survive a device roundtrip", "[Odometry]") {
     auto output = script->outputs["out"].createOutputQueue();
     pipeline.start();
 
-    auto pose = std::make_shared<dai::Odometry>();
+    auto pose = std::make_shared<dai::Odometry>(1, 2, 3, 0, 0, 0, 1, dai::Point3d{4, 5, 6});
     pose->angularVelocity = {0.4, -0.5, 0.6};
     pose->status = dai::Odometry::TrackingStatus::DEGRADED;
     pose->mapStatus = dai::Odometry::MapStatus::LOCALIZED;
@@ -184,6 +184,10 @@ TEST_CASE("Odometry tracking fields survive a device roundtrip", "[Odometry]") {
     const auto bytes = receivedPacket->getData();
     const auto received = std::dynamic_pointer_cast<dai::Odometry>(dai::StreamMessageParser::parseMessage(std::vector<uint8_t>(bytes.begin(), bytes.end())));
     REQUIRE(received != nullptr);
+    REQUIRE(received->transform.matrix == pose->transform.matrix);
+    REQUIRE(received->velocity.x == pose->velocity.x);
+    REQUIRE(received->velocity.y == pose->velocity.y);
+    REQUIRE(received->velocity.z == pose->velocity.z);
     REQUIRE(received->angularVelocity.x == pose->angularVelocity.x);
     REQUIRE(received->angularVelocity.y == pose->angularVelocity.y);
     REQUIRE(received->angularVelocity.z == pose->angularVelocity.z);
