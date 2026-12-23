@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <initializer_list>
 #include <optional>
 #include <stdexcept>
@@ -678,4 +679,33 @@ TEST_CASE("Test IMU streams with empty runtime calibration") {
     const auto result = runImuWithCalibration(dai::CalibrationHandler());
 
     REQUIRE(result.packetCount > 0);
+}
+
+TEST_CASE("Test IMU closes its threads when the pipeline stops on the device") {
+    std::promise<void> threadsClosed;
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    auto imu = p.create<dai::node::IMU>();
+    imu->enableIMUSensor(dai::IMUSensor::ACCELEROMETER_RAW, 100);
+    imu->setBatchReportThreshold(1);
+    imu->setMaxBatchReports(1);
+    auto script = p.create<dai::node::Script>();
+    script->inputs["in"].setBlocking(true);
+    script->inputs["in"].setMaxSize(1);
+    imu->out.link(script->inputs["in"]);
+    script->setScript(R"(
+import os, time
+node.inputs['in'].get()
+time.sleep(1)
+nodeThread = min(int(t) for t in os.listdir('/proc/self/task') if open(f'/proc/self/task/{t}/comm').read().startswith('IMU('))
+node.stopPipeline()
+while os.path.exists(f'/proc/self/task/{nodeThread}'): time.sleep(0.1)
+node.warn('THREADS CLOSED')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.payload == "THREADS CLOSED") threadsClosed.set_value();
+    });
+    p.build();
+    REQUIRE(device->startPipeline(p));
+    REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
 }

@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -124,4 +125,30 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
         INFO("Output " << i << " shares no sequence number with output 0");
         REQUIRE(!common.empty());
     }
+}
+
+TEST_CASE("Camera: closes its threads when the pipeline stops on the device") {
+    std::promise<void> threadsClosed;
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, std::nullopt, 30.0f);
+    auto script = p.create<dai::node::Script>();
+    script->inputs["in"].setBlocking(true);
+    script->inputs["in"].setMaxSize(1);
+    camera->requestFullResolutionOutput(std::nullopt, 10.0f)->link(script->inputs["in"]);
+    script->setScript(R"(
+import os, time
+node.inputs['in'].get()
+time.sleep(1)
+nodeThread = min(int(t) for t in os.listdir('/proc/self/task') if open(f'/proc/self/task/{t}/comm').read().startswith('Camera('))
+node.stopPipeline()
+while os.path.exists(f'/proc/self/task/{nodeThread}'): time.sleep(0.1)
+node.warn('THREADS CLOSED')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.payload == "THREADS CLOSED") threadsClosed.set_value();
+    });
+    p.build();
+    REQUIRE(device->startPipeline(p));
+    REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
 }

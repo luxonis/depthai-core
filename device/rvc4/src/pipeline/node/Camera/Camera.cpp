@@ -1605,11 +1605,6 @@ void Camera::stop() {
             cameraOutput.resizer->stop();
         }
     }
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->join();
-        }
-    }
     ThreadedNode::stop();
     if(cameraSensor) cameraSensor->stop();
 }

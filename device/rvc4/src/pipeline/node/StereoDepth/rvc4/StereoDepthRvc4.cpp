@@ -2053,14 +2053,13 @@ void StereoDepth::run() {
             (this->*func)();
         } catch(const dai::MessageQueue::QueueException& e) {
             logger->debug("Queue closed - {}", e.what());
-            this->threadsRunning = false;
-            this->warpOut.destruct();
-            this->descriptorOut.destruct();
-            this->stereoOut.destruct();
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
-            this->threadsRunning = false;
         }
+        this->threadsRunning = false;
+        this->warpOut.destruct();
+        this->descriptorOut.destruct();
+        this->stereoOut.destruct();
     };
 
     std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
@@ -2069,6 +2068,7 @@ void StereoDepth::run() {
 
     if(threadWarp.joinable()) threadWarp.join();
     if(threadStereo.joinable()) threadStereo.join();
+    if(threadPostProcessing.joinable()) threadPostProcessing.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);
