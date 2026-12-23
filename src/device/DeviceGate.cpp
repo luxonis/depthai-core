@@ -332,8 +332,8 @@ tl::optional<std::vector<uint8_t>> DeviceGate::getFile(const std::string& fileUr
 }
 
 void DeviceGate::waitForSessionEnd(bool saveLogsOnStop) {
-    // The firmware bounds its shutdown: at most 30 s, then up to 10 s for the VPU restart (depthai-device-kb), so a
-    // session normally ends within 40 s. A process that can't exit (e.g. blocked in the VPU IPC driver after a VPU
+    // The firmware bounds its shutdown: at most 30 s, then up to 5 s for a VPU crash dump being saved and 10 s for the
+    // VPU restart (depthai-device-kb), so a session normally ends within 45 s. A process that can't exit (e.g. blocked in the VPU IPC driver after a VPU
     // crash) keeps the session RUNNING forever, so give up after a timeout instead of hanging the caller.
     auto timeout = std::chrono::seconds(DEFAULT_SESSION_END_TIMEOUT_S);
     auto timeoutStr = utility::getEnv("DEPTHAI_GATE_SESSION_END_TIMEOUT");
