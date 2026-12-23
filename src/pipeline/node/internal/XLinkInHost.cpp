@@ -1,5 +1,7 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 
+#include <XLink/XLink.h>
+
 #include "../../datatype/PacketizedData.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
@@ -66,14 +68,17 @@ StreamPacketDesc XLinkInHost::readStreamMessage() const {
 std::shared_ptr<ADatatype> XLinkInHost::readData() const {
     while(true) {
         auto packet = readStreamMessage();
-#if defined(__linux__)
+#if defined(__linux__) && defined(XLINK_HAS_LOCAL_SHM_RING_SUPPORT)
         ShmRingFrameDesc desc{};
         if(localShm && packet.length >= sizeof(desc)) {
             std::memcpy(&desc, packet.data + packet.length - sizeof(desc), sizeof(desc));
         }
         if(localShm && packet.length >= sizeof(desc) && desc.marker == SHM_RING_MARKER) {
-            if(packet.fd >= 0) {
-                shmRingReader = ShmRingReader::open(static_cast<int>(std::exchange(packet.fd, -1)), desc.generation);
+            if(packet.length == sizeof(desc) && desc.size == 0) {
+                shmRingReader = ShmRingReader::open(static_cast<int>(std::exchange(packet.fd, -1)));
+                const uint8_t status = shmRingReader ? SHM_RING_MAPPED : 0;
+                stream->write(&status, 1);
+                continue;
             }
             if(!shmRingReader) continue;
             auto view = std::make_shared<ShmRingSlotView>(shmRingReader, desc);
@@ -138,11 +143,14 @@ void XLinkInHost::run() {
             currentConn = conn;
         }
         try {
-#if defined(__linux__)
-            localShm = currentConn->getDeviceInfo().protocol == X_LINK_LOCAL_SHDMEM;
+#if defined(__linux__) && defined(XLINK_HAS_LOCAL_SHM_RING_SUPPORT)
+            localShm = currentConn && currentConn->getDeviceInfo().protocol == X_LINK_LOCAL_SHDMEM;
             shmRingReader.reset();
 #endif
             stream = std::make_unique<XLinkStream>(currentConn, streamName, 1);
+#if defined(__linux__) && defined(XLINK_HAS_LOCAL_SHM_RING_SUPPORT)
+            if(localShm) stream->write(&SHM_RING_SUPPORTED, 1);
+#endif
         } catch(const std::exception& ex) {
             logger::error("Cannot open stream '{}': {}", streamName, ex.what());
             if(!parkUntilReconnect(currentConn, true)) {

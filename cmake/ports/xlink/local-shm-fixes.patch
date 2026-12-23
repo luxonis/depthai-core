@@ -1,8 +1,8 @@
 diff --git a/include/XLink/XLink.h b/include/XLink/XLink.h
-index 1b7d1a5..f8853d7 100644
+index 1b7d1a5..edc1d12 100644
 --- a/include/XLink/XLink.h
 +++ b/include/XLink/XLink.h
-@@ -221,6 +221,12 @@ UsbSpeed_t XLinkGetUSBSpeed(linkId_t id);
+@@ -221,6 +221,13 @@ UsbSpeed_t XLinkGetUSBSpeed(linkId_t id);
   */
  const char* XLinkGetMxSerial(linkId_t id);
  
@@ -10,6 +10,7 @@ index 1b7d1a5..f8853d7 100644
 + * @brief Returns negotiated protocol for a connected link
 + * @return XLinkProtocol_t for the link, or X_LINK_ANY_PROTOCOL if invalid
 + */
++#define XLINK_HAS_LOCAL_SHM_RING_SUPPORT 1
 +XLinkProtocol_t XLinkGetProtocol(linkId_t id);
 +
  /**
@@ -29,7 +30,7 @@ index f3b1070..7f84ea0 100644
      *out_amountOfFoundDevices = 0;
  
 diff --git a/src/pc/protocols/local_memshd.cpp b/src/pc/protocols/local_memshd.cpp
-index 74811f9..074dbf9 100644
+index 74811f9..482f6f3 100644
 --- a/src/pc/protocols/local_memshd.cpp
 +++ b/src/pc/protocols/local_memshd.cpp
 @@ -25,25 +25,58 @@ int shdmem_initialize() {
@@ -102,54 +103,83 @@ index 74811f9..074dbf9 100644
      }
  
      // Store the socket and create a "unique" key instead
-@@ -54,26 +87,35 @@ int shdmemPlatformConnect(const char *devPathRead, const char *devPathWrite, voi
+@@ -53,47 +86,39 @@ int shdmemPlatformConnect(const char *devPathRead, const char *devPathWrite, voi
+     return X_LINK_SUCCESS;
  }
  
- int shdmemPlatformServer(const char *devPathRead, const char *devPathWrite, void **desc, long *sockFd) {
+-int shdmemPlatformServer(const char *devPathRead, const char *devPathWrite, void **desc, long *sockFd) {
 -    const char *socketPath = devPathWrite;
-+    (void)devPathRead;
-+    const char *socketPath = (devPathWrite != NULL && devPathWrite[0] != '\0') ? devPathWrite : SHDMEM_DEFAULT_SOCKET;
-     mvLog(MVLOG_DEBUG, "Shared memory server invoked with socket path %s\n", socketPath);
- 
-+    struct sockaddr_un addrUn;
-+    socklen_t addrLen = 0;
-+    int isAbstract = 0;
-+    if (buildSockAddrUn(socketPath, &addrUn, &addrLen, &isAbstract) != X_LINK_SUCCESS) {
-+        mvLog(MVLOG_FATAL, "Invalid socket path: %s", socketPath ? socketPath : "(null)");
-+        return X_LINK_ERROR;
-+    }
-+
-     int socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
-     if (socketFd < 0) {
+-    mvLog(MVLOG_DEBUG, "Shared memory server invoked with socket path %s\n", socketPath);
+-
+-    int socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
+-    if (socketFd < 0) {
 -	    mvLog(MVLOG_FATAL, "Socket creation failed");
 -	    return X_LINK_ERROR;
-+        mvLog(MVLOG_FATAL, "Socket creation failed");
-+        return X_LINK_ERROR;
++int shdmemPlatformListen(const char *socketPath) {
++    struct sockaddr_un addr;
++    socklen_t length = 0;
++    int isAbstract = 0;
++    if (buildSockAddrUn(socketPath, &addr, &length, &isAbstract) != X_LINK_SUCCESS) return -1;
++    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (fd < 0) return -1;
++    if (!isAbstract) unlink(socketPath);
++    if (bind(fd, (struct sockaddr *)&addr, length) < 0) {
++        close(fd);
++        return -1;
      }
- 
-     if (sockFd != nullptr) *sockFd = socketFd;
- 
+-
+-    if (sockFd != nullptr) *sockFd = socketFd;
+-
 -    struct sockaddr_un addrUn;
 -    memset(&addrUn, 0, sizeof(addrUn));
 -    addrUn.sun_family = AF_UNIX;
 -    strcpy(addrUn.sun_path, socketPath);
 -    unlink(socketPath);
-+    if (!isAbstract) {
-+        unlink(socketPath);
-+    }
- 
+-
 -    if (bind(socketFd, (struct sockaddr *)&addrUn, sizeof(addrUn)) < 0) {
 -	    mvLog(MVLOG_FATAL, "Socket bind failed");
 -	    return X_LINK_ERROR;
-+    if (bind(socketFd, (struct sockaddr *)&addrUn, addrLen) < 0) {
-+        mvLog(MVLOG_FATAL, "Socket bind failed: %s", strerror(errno));
-+        close(socketFd);
-+        if (sockFd != nullptr) *sockFd = -1;
-+        return X_LINK_ERROR;
++    if (listen(fd, 1) < 0) {
++        close(fd);
++        if (!isAbstract) unlink(socketPath);
++        return -1;
      }
++    return fd;
++}
  
-     listen(socketFd, 1);
-@@ -110,61 +152,72 @@ int shdmemPlatformClose(void **desc) {
+-    listen(socketFd, 1);
+-    mvLog(MVLOG_DEBUG, "Waiting for a connection...\n");
+-    int clientFd = accept(socketFd, NULL, NULL);
+-    close(socketFd);
++int shdmemPlatformServer(const char *devPathRead, const char *devPathWrite, void **desc, long *sockFd) {
++    (void)devPathRead;
++    const char *path = (devPathWrite != nullptr && devPathWrite[0] != '\0') ? devPathWrite : SHDMEM_DEFAULT_SOCKET;
++    const int listener = shdmemPlatformListen(path);
++    if (listener < 0) return X_LINK_PLATFORM_ERROR;
++    if (sockFd != nullptr) *sockFd = listener;
++    const int client = accept(listener, nullptr, nullptr);
+     if (sockFd != nullptr) *sockFd = -1;
+-    if (clientFd < 0) {
+-	    mvLog(MVLOG_FATAL, "Socket accept failed");
+-	    return X_LINK_ERROR;
+-    }
+-
+-
+-    // Store the socket and create a "unique" key instead
+-    // (as file descriptors are reused and can cause a clash with lookups between scheduler and link)
+-    *desc = createPlatformDeviceFdKey((void*) (uintptr_t) clientFd);
+-
+-    printf("XLink SHDMEM connected\n");
++    close(listener);
++    if (path[0] != '@') unlink(path);
++    if (client < 0) return X_LINK_PLATFORM_ERROR;
++    *desc = createPlatformDeviceFdKey(reinterpret_cast<void*>(static_cast<uintptr_t>(client)));
+     return X_LINK_SUCCESS;
+-
+ }
+ 
+ int shdmemPlatformClose(void **desc) {
+@@ -110,61 +135,72 @@ int shdmemPlatformClose(void **desc) {
  
  int shdmemPlatformRead(void *desc, void *data, int size, long *fd) {
      long socketFd = 0;
@@ -265,7 +295,7 @@ index 74811f9..074dbf9 100644
      }
  
      return 0;
-@@ -174,7 +227,7 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
+@@ -174,7 +210,7 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
      long socketFd = 0;
      if(getPlatformDeviceFdFromKey(desc, (void**)&socketFd)) {
      	mvLog(MVLOG_ERROR, "Failed to get the socket FD\n");
@@ -274,7 +304,7 @@ index 74811f9..074dbf9 100644
      }
  
      struct msghdr msg = {};
-@@ -193,23 +246,41 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
+@@ -193,23 +229,41 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
      msg.msg_iov = &iov;
      msg.msg_iovlen = 1;
  
@@ -328,7 +358,7 @@ index 74811f9..074dbf9 100644
      }
  
      return 0;
-@@ -223,8 +294,8 @@ int shdmemSetProtocol(XLinkProtocol_t *protocol, const char* devPathRead, const
+@@ -223,8 +277,8 @@ int shdmemSetProtocol(XLinkProtocol_t *protocol, const char* devPathRead, const
  
  
  xLinkPlatformErrorCode_t shdmemGetDevices(const deviceDesc_t in_deviceRequirements, deviceDesc_t* out_foundDevices, int sizeFoundDevices, unsigned int *out_amountOfFoundDevices) {
@@ -340,7 +370,7 @@ index 74811f9..074dbf9 100644
  
      // Status
 diff --git a/src/pc/protocols/local_memshd.h b/src/pc/protocols/local_memshd.h
-index 866c609..5dd13ff 100644
+index 866c609..aeb9d15 100644
 --- a/src/pc/protocols/local_memshd.h
 +++ b/src/pc/protocols/local_memshd.h
 @@ -16,6 +16,11 @@
@@ -348,27 +378,196 @@ index 866c609..5dd13ff 100644
  
  #define SHDMEM_DEFAULT_SOCKET "/tmp/xlink.sock"
 +#if defined(__linux__)
-+#define SHDMEM_GATE_SOCKET "@depthai-xlink-rvc4-v1"
++#define SHDMEM_GATE_SOCKET "@depthai-xlink-rvc4-v2"
 +#else
 +#define SHDMEM_GATE_SOCKET SHDMEM_DEFAULT_SOCKET
 +#endif
  
  #ifdef __cplusplus
  extern "C" {
+@@ -26,6 +31,7 @@ extern "C" {
+ int shdmem_initialize();
+ 
+ int shdmemPlatformConnect(const char *devPathRead, const char *devPathWrite, void **desc);
++int shdmemPlatformListen(const char *socketPath);
+ int shdmemPlatformServer(const char *devPathRead, const char *devPathWrite, void **desc, long *sockFd);
+ int shdmemPlatformClose(void **desc);
+ 
 diff --git a/src/pc/protocols/tcpip_memshd.cpp b/src/pc/protocols/tcpip_memshd.cpp
-index b31a6c7..162ed54 100644
+index b31a6c7..e68e452 100644
 --- a/src/pc/protocols/tcpip_memshd.cpp
 +++ b/src/pc/protocols/tcpip_memshd.cpp
-@@ -33,7 +33,7 @@ int tcpipOrLocalShdmemPlatformServer(XLinkProtocol_t *protocol, const char *devP
- 				     &retShdmem,
- 				     &fdShdmem,
- 				     &shdmemSockFd](){
+@@ -5,119 +5,75 @@
+ #define MVLOG_UNIT_NAME tcpip_memshd
+ #include "XLinkLog.h"
+ 
+-#include <signal.h>
+-
+-#include <atomic>
+-#include <condition_variable>
+-#include <thread>
+-
+-#include <cstdio>
+-
+ #if defined(__unix__)
+ 
++#include "../PlatformDeviceFd.h"
++#include <cerrno>
++#include <poll.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
+ int tcpipOrLocalShdmemPlatformServer(XLinkProtocol_t *protocol, const char *devPathRead, const char *devPathWrite, void **fd)
+ {
+-    std::mutex connectionMutex;
+-    std::condition_variable cv;
+-
+-    bool isShdmemThreadFinished = false;
+-    bool isTcpIpThreadFinished = false;
+-
+-    int retTcpIp = -1, retShdmem = -1;
+-    void *fdTcpIp = nullptr, *fdShdmem = nullptr;
+-    long tcpIpSockFd = -1, shdmemSockFd = -1;
+-
+-    auto threadShdmem = std::thread([&connectionMutex,
+-		                     &cv,
+-				     &isShdmemThreadFinished,
+-				     &retShdmem,
+-				     &fdShdmem,
+-				     &shdmemSockFd](){
 -        auto ret = shdmemPlatformServer(SHDMEM_DEFAULT_SOCKET, SHDMEM_DEFAULT_SOCKET, &fdShdmem, &shdmemSockFd);
-+        auto ret = shdmemPlatformServer(SHDMEM_GATE_SOCKET, SHDMEM_GATE_SOCKET, &fdShdmem, &shdmemSockFd);
-         {
-             std::unique_lock<std::mutex> l(connectionMutex);
-             retShdmem = ret;
-@@ -117,7 +117,7 @@ int tcpipOrLocalShdmemPlatformServer(XLinkProtocol_t *protocol, const char *devP
+-        {
+-            std::unique_lock<std::mutex> l(connectionMutex);
+-            retShdmem = ret;
+-            isShdmemThreadFinished = true;
+-        }
+-        cv.notify_one();
+-    });
+-
+-    auto threadTcpip = std::thread([&connectionMutex,
+-		                    &cv,
+-				    &isTcpIpThreadFinished,
+-				    &retTcpIp,
+-				    &devPathRead,
+-				    &devPathWrite,
+-				    &fdTcpIp,
+-				    &tcpIpSockFd]() {
+-        auto ret = tcpipPlatformServer(devPathRead, devPathWrite, &fdTcpIp, &tcpIpSockFd);
+-        {
+-            std::unique_lock<std::mutex> l(connectionMutex);
+-            retTcpIp = ret;
+-            isTcpIpThreadFinished = true;
++    (void)devPathRead;
++    const int gateListener = shdmemPlatformListen(SHDMEM_GATE_SOCKET);
++#if defined(__linux__)
++    const int legacyListener = shdmemPlatformListen(SHDMEM_DEFAULT_SOCKET);
++#endif
++    struct pollfd listeners[] = {
++        {gateListener, POLLIN, 0},
++#if defined(__linux__)
++        {legacyListener, POLLIN, 0},
++#endif
++        {static_cast<int>(tcpipPlatformListen(devPathWrite)), POLLIN, 0},
++    };
++    constexpr auto count = sizeof(listeners) / sizeof(*listeners);
++    int available = 0;
++    for (const auto& listener : listeners) available += listener.fd >= 0;
++
++    int status = X_LINK_PLATFORM_ERROR;
++    while (available > 0 && status != X_LINK_SUCCESS) {
++        const int ready = poll(listeners, count, -1);
++        if (ready < 0 && errno == EINTR) continue;
++        if (ready < 0) break;
++        for (size_t i = 0; i < count; ++i) {
++            auto& listener = listeners[i];
++            if (!listener.revents) continue;
++            if (listener.revents & POLLIN) {
++                if (i == count - 1) {
++                    status = tcpipPlatformAccept(listener.fd, fd);
++                    if (status == X_LINK_SUCCESS) *protocol = X_LINK_TCP_IP;
++                } else {
++                    int client;
++                    do {
++                        client = accept(listener.fd, nullptr, nullptr);
++                    } while (client < 0 && errno == EINTR);
++                    if (client >= 0) {
++                        *fd = createPlatformDeviceFdKey(reinterpret_cast<void*>(static_cast<uintptr_t>(client)));
++                        *protocol = X_LINK_LOCAL_SHDMEM;
++                        status = X_LINK_SUCCESS;
++                    }
++                }
++            }
++            if (status == X_LINK_SUCCESS) break;
++            close(listener.fd);
++            listener.fd = -1;
++            --available;
+         }
+-        cv.notify_one();
+-    });
+-
+-    {
+-        std::unique_lock<std::mutex> lock(connectionMutex);
+-        cv.wait(lock, [&isShdmemThreadFinished, &isTcpIpThreadFinished]{ return isShdmemThreadFinished || isTcpIpThreadFinished; });
+-
+     }
+-
+-    // As soon as either one finishes, the other can be cleaned
+-    // Use signals, as "accept" cannot be unblocked by "close"ing the underlying socket
+-    if(!isTcpIpThreadFinished) {
+-	if(tcpIpSockFd >= 0) {
+-	    shutdown(tcpIpSockFd, SHUT_RDWR);
+-            #if defined(SO_LINGER)
+-        	const int set = 0;
+-		setsockopt(tcpIpSockFd, SOL_SOCKET, SO_LINGER, (const char*)&set, sizeof(set));
+-            #endif
+-	    close(tcpIpSockFd);
+-	}
+-	
+-	mvLog(MVLOG_ERROR, "Failed to start server with TCP/IP");
+-    }
+-
+-    if(!isShdmemThreadFinished) {
+-	if(shdmemSockFd >= 0) {
+-	    shutdown(shdmemSockFd, SHUT_RDWR);
+-            #if defined(SO_LINGER)
+-        	const int set = 0;
+-		setsockopt(shdmemSockFd, SOL_SOCKET, SO_LINGER, (const char*)&set, sizeof(set));
+-            #endif
+-	    close(shdmemSockFd);
+-	}
+-	
+-	mvLog(MVLOG_ERROR, "Failed to start server with SHDMEM");
+-    }
+-
+-    // Wait for both threads to wrap up
+-    if(threadTcpip.joinable()) threadTcpip.join();
+-    if(threadShdmem.joinable()) threadShdmem.join();
+-
+-    // Asign the final protocol (once both threads finalize)
+-    if(retTcpIp == 0) {
+-        *fd = fdTcpIp;
+-	*protocol = X_LINK_TCP_IP;
++    for (const auto& listener : listeners) {
++        if (listener.fd >= 0) close(listener.fd);
+     }
+-
+-    if(retShdmem == X_LINK_SUCCESS) {
+-        *fd = fdShdmem;
+-	shdmemSetProtocol(protocol, devPathRead, devPathWrite);
+-    }
+-
+-    // if both connected, close TCP_IP
+-    if(retTcpIp == 0 && retShdmem == X_LINK_SUCCESS) {
+-        tcpipPlatformClose(fdTcpIp);
+-    }
+-
+-    return X_LINK_SUCCESS;
++#if defined(__linux__)
++    if (legacyListener >= 0) unlink(SHDMEM_DEFAULT_SOCKET);
++#else
++    if (gateListener >= 0) unlink(SHDMEM_GATE_SOCKET);
++#endif
++    return status;
  }
  
  int tcpipOrLocalShdmemPlatformConnect(XLinkProtocol_t *protocol, const char *devPathRead, const char *devPathWrite, void **fd) {
@@ -377,7 +576,7 @@ index b31a6c7..162ed54 100644
  	return shdmemSetProtocol(protocol, devPathRead, devPathWrite);
      }
  
-@@ -126,7 +126,7 @@ int tcpipOrLocalShdmemPlatformConnect(XLinkProtocol_t *protocol, const char *dev
+@@ -126,7 +82,7 @@ int tcpipOrLocalShdmemPlatformConnect(XLinkProtocol_t *protocol, const char *dev
  	return X_LINK_SUCCESS;
      }
  

@@ -3,10 +3,10 @@
 #include <XLink/XLinkPublicDefines.h>
 #include <spdlog/async_logger.h>
 
+#include "ShmRingWriter.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
-#include "depthai/utility/ShmRing.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 namespace dai {
 namespace gate {
@@ -44,15 +44,11 @@ class XLinkOut : public dai::node::internal::XLinkOut {
                                  std::shared_ptr<dai::ADatatype> message,
                                  size_t& currentStreamSize,
                                  const std::string& streamName,
-                                 bool ringEligible = true) const;
+                                 ShmRingWriter* ring = nullptr) const;
 
     void ensureStreamSize(streamId_t& streamId, size_t& currentSize, size_t requiredSize, const std::string& name) const;
 
     bool fpsLimitEnabled = false;
-    bool useLocalShmRing = false;
-#if defined(__linux__)
-    mutable ShmRingWriter shmRingWriter;
-#endif
 
     friend XLinkOutTestable;
 };

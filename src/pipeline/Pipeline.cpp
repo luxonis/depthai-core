@@ -1464,7 +1464,6 @@ void PipelineImpl::build() {
     std::unordered_map<dai::Node::Output*, dai::node::internal::XLinkOutBridge> bridgesOut;
     std::unordered_map<dai::Node::Input*, dai::node::internal::XLinkInBridge> bridgesIn;
     std::unordered_set<std::string> uniqueStreamNames;
-    std::unordered_set<Node::Output*> blockingOutputs;
     xlinkBridges.clear();
     bridgeHostDevices.clear();
     fatalDevices.clear();
@@ -1482,7 +1481,6 @@ void PipelineImpl::build() {
                 throw std::runtime_error("Device-to-device connection found with an unassigned device");
             }
             if(outDevice != inDevice) {
-                blockingOutputs.insert(connection.out);
                 if(bridgesOut.count(connection.out) == 0) {
                     bridgesOut[connection.out] = dai::node::internal::XLinkOutBridge{
                         create<node::internal::XLinkOut>(shared_from_this(), outDevice),
@@ -1537,7 +1535,6 @@ void PipelineImpl::build() {
                                                    inDevice->getDeviceInfo().getDeviceId());
             }
         } else if(!outNode->runOnHost() && inNode->runOnHost()) {
-            if(connection.in->getBlocking()) blockingOutputs.insert(connection.out);
             auto outDevice = getAssignedDevice(outNode);
             if(outDevice == nullptr) {
                 throw std::runtime_error(fmt::format("Device node '{}' has no assigned device", outNode->getName()));
@@ -1606,7 +1603,6 @@ void PipelineImpl::build() {
         }
         for(auto* output : node->getOutputRefs()) {
             for(auto& queueConnection : output->getQueueConnections()) {
-                if(queueConnection.queue->getBlocking()) blockingOutputs.insert(output);
                 auto outputDevice = getAssignedDevice(node);
                 if(outputDevice == nullptr) {
                     throw std::runtime_error(fmt::format("Device node '{}' has no assigned device", node->getName()));
@@ -1636,12 +1632,6 @@ void PipelineImpl::build() {
                 queueConnection.output->unlink(queueConnection.queue);  // Unlink the original connection
                 xLinkBridge.xLinkInHost->out.link(queueConnection.queue);
             }
-        }
-    }
-
-    for(const auto& [output, bridge] : bridgesOut) {
-        if(blockingOutputs.count(output) == 0 && bridgeHostDevices.at(bridge.xLinkInHost->id)->getDeviceInfo().protocol == X_LINK_LOCAL_SHDMEM) {
-            bridge.xLinkOut->input.setBlocking(false);
         }
     }
 

@@ -467,6 +467,10 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      */
     ImgFrame& setCvFrame(cv::Mat frame, Type type);
 
+   private:
+    friend struct ImgFramePythonBinding;
+    cv::Mat makeFrameMat(span<const uint8_t> pixels, bool ignoreShortStride) const;
+
 #else
 
     template <typename... T>

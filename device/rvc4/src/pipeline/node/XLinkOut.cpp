@@ -22,6 +22,16 @@ namespace gate {
 const bool PRINT_DEBUG = false;
 const std::chrono::milliseconds DELAY_AFTER_XLINK_CONNECTION{50};
 
+static bool readShmRingStatus(streamId_t streamId, uint8_t expected) {
+    streamPacketDesc_t response{};
+    response.fd = -1;
+    if(XLinkReadMoveDataWithTimeout(streamId, &response, 500) != X_LINK_SUCCESS) return false;
+    const bool accepted = response.length == 1 && response.data[0] == expected && response.fd < 0;
+    if(response.fd >= 0) close(response.fd);
+    XLinkDeallocateMoveData(response.data, response.length);
+    return accepted;
+}
+
 XLinkError_t XLinkOut::writeData(streamId_t streamId, const uint8_t* data, size_t size) const {
     return XLinkWriteData(streamId, data, size);
 }
@@ -109,18 +119,18 @@ bool XLinkOut::shouldSkipFrame(double maxFps,
 }
 
 XLinkError_t XLinkOut::transmitMessage(
-    streamId_t& streamId, std::shared_ptr<dai::ADatatype> message, size_t& currentStreamSize, const std::string& streamName, bool ringEligible) const {
+    streamId_t& streamId, std::shared_ptr<dai::ADatatype> message, size_t& currentStreamSize, const std::string& streamName, ShmRingWriter* ring) const {
     auto metadata = StreamMessageParser::serializeMetadata(message);
     auto dataSize = message->data->getSize();
-    const bool sendViaRing = ringEligible && useLocalShmRing && properties.packetSize <= 0 && !properties.metadataOnly && dataSize > 0
-                             && dynamic_cast<const dai::ImgFrame*>(message.get()) != nullptr;
+    const bool sendViaRing =
+        ring && properties.packetSize <= 0 && !properties.metadataOnly && dataSize > 0 && dynamic_cast<const dai::ImgFrame*>(message.get()) != nullptr;
     if(!sendViaRing) ensureStreamSize(streamId, currentStreamSize, dataSize, streamName);
 
     if(auto msgGroupPtr = std::dynamic_pointer_cast<dai::MessageGroup>(message)) {
         XLinkError_t status = writeData(streamId, metadata);
         for(auto& pair : msgGroupPtr->group) {
             if(status != X_LINK_SUCCESS) break;
-            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName, false);
+            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);
         }
         return status;
     }
@@ -128,27 +138,25 @@ XLinkError_t XLinkOut::transmitMessage(
     if(dataSize == 0 || properties.metadataOnly) {
         return writeData(streamId, metadata);
     }
-#if defined(__linux__)
-    if(sendViaRing) {
-        const auto data = std::as_const(*message->data).getData();
-        if(shmRingWriter.ensureCapacity(data.size())) {
-            if(const auto desc = shmRingWriter.write(data)) {
-                const auto* bytes = reinterpret_cast<const uint8_t*>(&*desc);
-                const auto fd = shmRingWriter.pendingFd();
-                if(fd >= 0) {
-                    metadata.insert(metadata.end(), bytes, bytes + sizeof(*desc));
-                    const auto status = XLinkWriteFdData(streamId, fd, metadata.data(), metadata.size());
-                    if(status == X_LINK_SUCCESS) shmRingWriter.markFdSent();
-                    return status;
-                }
-                return XLinkWriteData2(streamId, metadata.data(), metadata.size(), bytes, sizeof(*desc));
+    if(sendViaRing && ring->ensureCapacity(dataSize)) {
+        if(const auto fd = ring->pendingFd(); fd >= 0) {
+            const ShmRingFrameDesc setup{};
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&setup);
+            if(XLinkWriteFdData(streamId, fd, bytes, sizeof(setup)) != X_LINK_SUCCESS || !readShmRingStatus(streamId, SHM_RING_MAPPED)) {
+                ring->disable();
+            } else {
+                ring->markMapped();
             }
-            if(!input.getBlocking()) return X_LINK_SUCCESS;
+        }
+        if(const auto desc = ring->write(std::as_const(*message->data).getData())) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&*desc);
+            const auto status = XLinkWriteData2(streamId, metadata.data(), metadata.size(), bytes, sizeof(*desc));
+            if(status != X_LINK_SUCCESS) ring->disable();
+            return status;
         }
     }
-#endif
     if(sendViaRing) ensureStreamSize(streamId, currentStreamSize, dataSize, streamName);
-    return sendPacketizedFrame(streamId, message->data->getData(), metadata);
+    return sendPacketizedFrame(streamId, std::as_const(*message->data).getData(), metadata);
 }
 
 void XLinkOut::ensureStreamSize(streamId_t& streamId, size_t& currentStreamSize, size_t requiredSize, const std::string& name) const {
@@ -182,10 +190,11 @@ void XLinkOut::run() {
         return;
     }
 
-    useLocalShmRing = (XLinkGetProtocol(0) == X_LINK_LOCAL_SHDMEM);
-    if(useLocalShmRing) {
-        logger->info("XLinkOut '{}': using pre-mapped local SHM ring transport", streamName);
-    }
+    ShmRingWriter* ring = nullptr;
+#if defined(XLINK_HAS_LOCAL_SHM_RING_SUPPORT)
+    ShmRingWriter shmRing;
+    if(XLinkGetProtocol(0) == X_LINK_LOCAL_SHDMEM && readShmRingStatus(streamId, SHM_RING_SUPPORTED)) ring = &shmRing;
+#endif
 
     std::this_thread::sleep_for(DELAY_AFTER_XLINK_CONNECTION);
 
@@ -210,7 +219,7 @@ void XLinkOut::run() {
         }
 
         auto tBeforeSend = steady_clock::now();
-        XLinkError_t status = transmitMessage(streamId, message, currentStreamSize, streamName);
+        XLinkError_t status = transmitMessage(streamId, message, currentStreamSize, streamName, ring);
         auto tAbsoluteEnd = steady_clock::now();
 
         if(status == X_LINK_SUCCESS) {
