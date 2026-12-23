@@ -368,14 +368,11 @@ void DeviceGate::waitForSessionEnd(bool saveLogsOnStop) {
             case SessionState::STOPPED:
                 // A clean exit after a VPU crash produces no crash archive, but its firmware log is still needed
                 if(saveLogsOnStop) {
-                    // The gate writes the log file when the process output ends, which can be after the session stopped
-                    std::this_thread::sleep_for(std::chrono::seconds(3));
                     saveSessionArchive("Firmware stopped after a VPU crash - getting its logs out");
                 }
                 return;
             case SessionState::CRASHED:
             case SessionState::DESTROYED:
-                std::this_thread::sleep_for(std::chrono::seconds(3));  // Allow for the generation of the crash dump and the log file
                 saveSessionArchive("FW crashed - trying to get out the crash dump");
                 return;
         }
@@ -399,6 +396,9 @@ void DeviceGate::saveSessionArchive(const std::string& reason) {
         return;
     }
     spdlog::warn("{}", reason);
+    // The gate writes the crash dump and the log file when the process output ends, which can be after the session
+    // state changed. Wait only when the archive will be fetched.
+    std::this_thread::sleep_for(std::chrono::seconds(3));
     std::string crashDumpName;
     spdlog::warn("Getting the crash dump out - this can take up to a minute, because it first needs to be compressed.");
     auto crashDump = getCrashDump(crashDumpName);
