@@ -9,6 +9,10 @@ publish = false
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = ["gpu"]
+gpu = []
+
 [profile.release]
 codegen-units = 1
 lto = "fat"

@@ -11,6 +11,8 @@ mod depth;
 mod estimate;
 mod features;
 mod filter;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod interp;
 mod linalg;
 mod lut;

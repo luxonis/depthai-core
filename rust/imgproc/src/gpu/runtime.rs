@@ -1,0 +1,360 @@
+use std::collections::HashMap;
+use std::ffi::{c_void, CString};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use super::cl::{self, Api, Handle, Int};
+use super::memory::{Slab, Staging};
+use crate::abi::{Error, Result};
+
+pub fn ok(e: Int) -> Result {
+    if e == cl::SUCCESS {
+        Ok(())
+    } else {
+        Err(Error::Gpu)
+    }
+}
+
+pub struct DeviceInfo {
+    pub extensions: String,
+    pub max_work_group: usize,
+    pub max_alloc: u64,
+    pub page_size: usize,
+    pub ext_padding: usize,
+}
+
+impl DeviceInfo {
+    pub fn has(&self, ext: &str) -> bool {
+        self.extensions.split_whitespace().any(|e| e == ext)
+    }
+}
+
+pub struct Family {
+    pub name: &'static str,
+    pub source: &'static str,
+    pub probe: fn(&mut Ctx) -> Result<bool>,
+    binary: OnceLock<Option<Vec<u8>>>,
+}
+
+impl Family {
+    pub const fn new(name: &'static str, source: &'static str, probe: fn(&mut Ctx) -> Result<bool>) -> Family {
+        Family { name, source, probe, binary: OnceLock::new() }
+    }
+}
+
+pub struct Program {
+    handle: Handle,
+    kernels: HashMap<&'static str, (Handle, usize)>,
+}
+
+impl Program {
+    fn new(handle: Handle) -> Program {
+        Program { handle, kernels: HashMap::new() }
+    }
+}
+
+const SCRATCH_SLOTS: usize = 4;
+
+pub struct State {
+    programs: HashMap<&'static str, Option<Program>>,
+    pub buffers: Slab,
+    pub staging: Staging,
+    consts: HashMap<&'static str, Handle>,
+    scratch: [(Handle, usize); SCRATCH_SLOTS],
+}
+
+pub struct Runtime {
+    pub api: Api,
+    pub device: Handle,
+    pub context: Handle,
+    pub queue: Handle,
+    pub info: DeviceInfo,
+    state: Mutex<State>,
+}
+
+unsafe impl Sync for Runtime {}
+unsafe impl Send for Runtime {}
+
+pub const RUNTIMES: usize = 16;
+
+static RUNTIME: [OnceLock<Option<&'static Runtime>>; RUNTIMES] = [const { OnceLock::new() }; RUNTIMES];
+static THREADS: Mutex<[usize; RUNTIMES]> = Mutex::new([0; RUNTIMES]);
+static LOST: AtomicBool = AtomicBool::new(false);
+
+struct Slot(usize);
+
+impl Slot {
+    fn take() -> Slot {
+        let mut threads = THREADS.lock().unwrap_or_else(|e| e.into_inner());
+        let i = (0..RUNTIMES).min_by_key(|&i| threads[i]).unwrap_or(0);
+        threads[i] += 1;
+        Slot(i)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        THREADS.lock().unwrap_or_else(|e| e.into_inner())[self.0] -= 1;
+    }
+}
+
+thread_local! {
+    static SLOT: Slot = Slot::take();
+}
+
+pub fn lose() {
+    LOST.store(true, Ordering::SeqCst);
+}
+
+pub fn lost() -> bool {
+    LOST.load(Ordering::SeqCst)
+}
+
+pub fn get() -> Result<&'static Runtime> {
+    at(SLOT.try_with(|s| s.0).unwrap_or(0)).or_else(|_| at(0))
+}
+
+pub fn at(index: usize) -> Result<&'static Runtime> {
+    let index = index % RUNTIMES;
+    match RUNTIME[index].get_or_init(|| Runtime::create(index).map(|r| &*Box::leak(Box::new(r)))) {
+        Some(r) if !lost() => Ok(r),
+        _ => Err(Error::Gpu),
+    }
+}
+
+impl Runtime {
+    fn create(index: usize) -> Option<Runtime> {
+        cl::LIBRARIES.iter().find_map(|name| {
+            let api = Api::load(name)?;
+            let (platform, device) = first_device(&api)?;
+            Self::with_device(index, api, platform, device)
+        })
+    }
+
+    fn with_device(index: usize, api: Api, platform: Handle, device: Handle) -> Option<Runtime> {
+        let props = [cl::CONTEXT_PLATFORM, platform as isize, 0];
+        let mut e = 0;
+        let context = unsafe { (api.create_context)(props.as_ptr(), 1, &device, std::ptr::null(), std::ptr::null_mut(), &mut e) };
+        if e != cl::SUCCESS || context.is_null() {
+            return None;
+        }
+        let queue = unsafe { (api.create_command_queue)(context, device, 0, &mut e) };
+        if e != cl::SUCCESS || queue.is_null() {
+            return None;
+        }
+        let info = device_info(&api, device);
+        let mut buffers = Slab::default();
+        buffers.last = index as u64;
+        let state = State {
+            programs: HashMap::new(),
+            buffers,
+            staging: Staging::default(),
+            consts: HashMap::new(),
+            scratch: [(std::ptr::null_mut(), 0); SCRATCH_SLOTS],
+        };
+        Some(Runtime { api, device, context, queue, info, state: Mutex::new(state) })
+    }
+
+    pub fn lock(&'static self) -> Ctx {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ctx { rt: self, st }
+    }
+}
+
+fn first_device(api: &Api) -> Option<(Handle, Handle)> {
+    let mut n = 0u32;
+    if unsafe { (api.get_platform_ids)(0, std::ptr::null_mut(), &mut n) } != cl::SUCCESS || n == 0 {
+        return None;
+    }
+    let mut platforms = vec![std::ptr::null_mut(); n as usize];
+    if unsafe { (api.get_platform_ids)(n, platforms.as_mut_ptr(), std::ptr::null_mut()) } != cl::SUCCESS {
+        return None;
+    }
+    platforms.into_iter().find_map(|p| {
+        let mut d: Handle = std::ptr::null_mut();
+        let mut found = 0u32;
+        let e = unsafe { (api.get_device_ids)(p, cl::DEVICE_TYPE_ALL, 1, &mut d, &mut found) };
+        (e == cl::SUCCESS && found > 0 && !d.is_null()).then_some((p, d))
+    })
+}
+
+fn device_info(api: &Api, d: Handle) -> DeviceInfo {
+    let mut info = DeviceInfo {
+        extensions: cl::info_string(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_EXTENSIONS, n, v, r) }),
+        max_work_group: cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_MAX_WORK_GROUP_SIZE, n, v, r) }),
+        max_alloc: cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_MAX_MEM_ALLOC_SIZE, n, v, r) }),
+        page_size: 0,
+        ext_padding: 0,
+    };
+    if info.has("cl_qcom_ext_host_ptr") {
+        info.page_size = cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_PAGE_SIZE_QCOM, n, v, r) });
+        info.ext_padding = cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_EXT_MEM_PADDING_IN_BYTES_QCOM, n, v, r) });
+    }
+    info
+}
+
+pub struct Ctx {
+    pub rt: &'static Runtime,
+    pub st: MutexGuard<'static, State>,
+}
+
+pub enum Arg<'a> {
+    Mem(Handle),
+    I32(i32),
+    U32(u32),
+    Bytes(&'a [u8]),
+}
+
+impl Ctx {
+    pub fn api(&self) -> &'static Api {
+        &self.rt.api
+    }
+
+    fn program(&mut self, f: &Family) -> Result<&mut Program> {
+        if !self.st.programs.contains_key(f.name) {
+            let binary = f.binary.get_or_init(|| self.compile(f));
+            if !self.st.programs.contains_key(f.name) {
+                let handle = binary.as_ref().and_then(|b| self.build(f, b).or_else(|_| self.build(f, &[])).ok());
+                self.st.programs.insert(f.name, handle.map(Program::new));
+            }
+        }
+        self.st.programs.get_mut(f.name).and_then(Option::as_mut).ok_or(Error::Gpu)
+    }
+
+    fn compile(&mut self, f: &Family) -> Option<Vec<u8>> {
+        let handle = self.build(f, &[]).ok()?;
+        self.st.programs.insert(f.name, Some(Program::new(handle)));
+        if matches!((f.probe)(self), Ok(true)) {
+            return Some(self.binary(handle));
+        }
+        if let Some(Some(p)) = self.st.programs.insert(f.name, None) {
+            release_program(&self.rt.api, p);
+        }
+        None
+    }
+
+    fn binary(&self, program: Handle) -> Vec<u8> {
+        let api = &self.rt.api;
+        let bytes = cl::info_value(|n, v, r| unsafe { (api.get_program_info)(program, cl::PROGRAM_BINARY_SIZES, n, v, r) });
+        let mut data = vec![0u8; bytes];
+        let mut p = data.as_mut_ptr();
+        let (size, at) = (std::mem::size_of::<*mut u8>(), &mut p as *mut *mut u8 as *mut c_void);
+        if bytes == 0 || unsafe { (api.get_program_info)(program, cl::PROGRAM_BINARIES, size, at, std::ptr::null_mut()) } != cl::SUCCESS {
+            data.clear();
+        }
+        data
+    }
+
+    pub fn ensure(&mut self, f: &Family) -> bool {
+        self.program(f).is_ok()
+    }
+
+    fn build(&self, f: &Family, binary: &[u8]) -> Result<Handle> {
+        let api = &self.rt.api;
+        let options = c"-cl-std=CL1.2";
+        let mut e = 0;
+        let prog = if binary.is_empty() {
+            let src = CString::new(f.source).map_err(|_| Error::Gpu)?;
+            unsafe { (api.create_program_with_source)(self.rt.context, 1, &src.as_ptr(), std::ptr::null(), &mut e) }
+        } else {
+            let (size, data) = (binary.len(), binary.as_ptr());
+            unsafe { (api.create_program_with_binary)(self.rt.context, 1, &self.rt.device, &size, &data, std::ptr::null_mut(), &mut e) }
+        };
+        ok(e)?;
+        let built = unsafe { (api.build_program)(prog, 1, &self.rt.device, options.as_ptr(), std::ptr::null(), std::ptr::null_mut()) };
+        if built != cl::SUCCESS {
+            unsafe { (api.release_program)(prog) };
+            return Err(Error::Gpu);
+        }
+        Ok(prog)
+    }
+
+    pub fn kernel(&mut self, f: &Family, name: &'static str) -> Result<(Handle, usize)> {
+        let api = &self.rt.api;
+        let device = self.rt.device;
+        let p = self.program(f)?;
+        if let Some(k) = p.kernels.get(name) {
+            return Ok(*k);
+        }
+        let c = CString::new(name).map_err(|_| Error::Gpu)?;
+        let mut e = 0;
+        let k = unsafe { (api.create_kernel)(p.handle, c.as_ptr(), &mut e) };
+        ok(e)?;
+        let wg = cl::info_value::<usize>(|n, v, r| unsafe { (api.get_kernel_work_group_info)(k, device, cl::KERNEL_WORK_GROUP_SIZE, n, v, r) }).max(1);
+        p.kernels.insert(name, (k, wg));
+        Ok((k, wg))
+    }
+
+    pub fn run(&mut self, f: &Family, name: &'static str, args: &[Arg], global: [usize; 2]) -> Result {
+        self.run_local(f, name, args, global, None)
+    }
+
+    pub fn run_local(&mut self, f: &Family, name: &'static str, args: &[Arg], global: [usize; 2], local: Option<[usize; 2]>) -> Result {
+        if global[0] == 0 || global[1] == 0 {
+            return Ok(());
+        }
+        let (k, max_wg) = self.kernel(f, name)?;
+        let api = self.api();
+        for (i, a) in args.iter().enumerate() {
+            let (size, ptr): (usize, *const c_void) = match a {
+                Arg::Mem(m) => (std::mem::size_of::<Handle>(), m as *const Handle as *const c_void),
+                Arg::I32(v) => (4, v as *const i32 as *const c_void),
+                Arg::U32(v) => (4, v as *const u32 as *const c_void),
+                Arg::Bytes(b) => (b.len(), b.as_ptr() as *const c_void),
+            };
+            ok(unsafe { (api.set_kernel_arg)(k, i as cl::Uint, size, ptr) })?;
+        }
+        let max_wg = max_wg.min(self.rt.info.max_work_group.max(1));
+        let local = local.unwrap_or_else(|| {
+            let mut l = [32, 4];
+            while l[0] * l[1] > max_wg && l[1] > 1 {
+                l[1] /= 2;
+            }
+            while l[0] * l[1] > max_wg && l[0] > 1 {
+                l[0] /= 2;
+            }
+            [l[0].min(global[0].next_power_of_two()), l[1].min(global[1].next_power_of_two())]
+        });
+        let g = [global[0].div_ceil(local[0]) * local[0], global[1].div_ceil(local[1]) * local[1]];
+        ok(unsafe {
+            (api.enqueue_nd_range_kernel)(self.rt.queue, k, 2, std::ptr::null(), g.as_ptr(), local.as_ptr(), 0, std::ptr::null(), std::ptr::null_mut())
+        })
+    }
+
+    pub fn constant(&mut self, key: &'static str, make: impl FnOnce() -> Vec<u8>) -> Result<Handle> {
+        if let Some(h) = self.st.consts.get(key) {
+            return Ok(*h);
+        }
+        let bytes = make();
+        let mut e = 0;
+        let m = unsafe {
+            (self.api().create_buffer)(self.rt.context, cl::MEM_READ_ONLY | cl::MEM_COPY_HOST_PTR, bytes.len(), bytes.as_ptr() as *mut c_void, &mut e)
+        };
+        ok(e)?;
+        self.st.consts.insert(key, m);
+        Ok(m)
+    }
+
+    pub fn scratch(&mut self, slot: usize, bytes: usize) -> Result<Handle> {
+        let (h, n) = self.st.scratch[slot];
+        if !h.is_null() && n >= bytes {
+            return Ok(h);
+        }
+        let size = bytes.div_ceil(1 << 20) << 20;
+        let mut e = 0;
+        let m = unsafe { (self.api().create_buffer)(self.rt.context, cl::MEM_READ_WRITE, size, std::ptr::null_mut(), &mut e) };
+        ok(e)?;
+        if !h.is_null() {
+            unsafe { (self.api().release_mem_object)(h) };
+        }
+        self.st.scratch[slot] = (m, size);
+        Ok(m)
+    }
+}
+
+fn release_program(api: &Api, p: Program) {
+    for (k, _) in p.kernels.values() {
+        unsafe { (api.release_kernel)(*k) };
+    }
+    unsafe { (api.release_program)(p.handle) };
+}

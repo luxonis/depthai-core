@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 enum { DAI_ELEM_U8 = 0, DAI_ELEM_S8 = 1, DAI_ELEM_U16 = 2, DAI_ELEM_S16 = 3, DAI_ELEM_F16 = 4, DAI_ELEM_S32 = 5, DAI_ELEM_F32 = 6, DAI_ELEM_F64 = 7 };
-enum { DAI_ERROR_NULL = -1, DAI_ERROR_SIZE = -2, DAI_ERROR_TYPE = -3, DAI_ERROR_STRIDE = -4, DAI_ERROR_OVERLAP = -5, DAI_ERROR_ARG = -6, DAI_ERROR_PANIC = -7 };
+enum { DAI_ERROR_NULL = -1, DAI_ERROR_SIZE = -2, DAI_ERROR_TYPE = -3, DAI_ERROR_STRIDE = -4, DAI_ERROR_OVERLAP = -5, DAI_ERROR_ARG = -6, DAI_ERROR_PANIC = -7, DAI_ERROR_GPU = -8 };
 
 typedef struct DaiImage {
     uint8_t* data;
@@ -102,6 +102,15 @@ int32_t dai_filter_morph(const DaiImage* src_img, const DaiImage* dst_img, int32
 int32_t dai_filter_pyr_down(const DaiImage* src_img, const DaiImage* dst_img);
 int32_t dai_filter_pyr_up(const DaiImage* src_img, const DaiImage* dst_img);
 int32_t dai_filter_sobel_magnitude(const DaiImage* src_img, const DaiImage* dst_img, int32_t ksize);
+
+int32_t dai_gpu_depth_chain(const int32_t* params, uint32_t params_len, const DaiImage* images, const uint64_t* bufs, const uint16_t* table, uint64_t table_buf);
+int32_t dai_gpu_median(const DaiImage* src_img, uint64_t src_buf, const DaiImage* dst_img, uint64_t dst_buf, int32_t ksize);
+int32_t dai_gpu_available(int32_t* available);
+int32_t dai_gpu_import(int32_t fd, uint8_t* host, uint64_t bytes, int32_t copy, uint64_t* handle);
+int32_t dai_gpu_release(uint64_t handle, int32_t* keep_memory);
+int32_t dai_gpu_planes(int32_t count, const int32_t* kinds, const DaiImage* srcs, const uint64_t* src_bufs, const DaiImage* dsts, const uint64_t* dst_bufs, const DaiImage* maps, const uint64_t* map_bufs, const uint64_t* aux, const uint32_t* aux_lens, const uint64_t* aux_bufs, const double* values);
+int32_t dai_gpu_affine_tables(const double* m, int32_t dst_w, int32_t dst_h, int32_t* out);
+int32_t dai_gpu_vpp_mask(const DaiImage* img, uint64_t img_buf, const DaiImage* conf, uint64_t conf_buf, const DaiImage* mask_img, uint64_t mask_buf, int32_t ksize, double texture_thr, double confidence_thr, int32_t morph_iterations);
 
 int32_t dai_lut_colorize_depth(const DaiImage* src_img, const DaiImage* dst_img, float min, float max, int32_t map, int32_t use_log, uint64_t* state);
 uint32_t dai_lut_colorize_state_bytes(void);

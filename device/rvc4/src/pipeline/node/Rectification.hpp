@@ -1,18 +1,18 @@
 #pragma once
 
-#include <tbb/task_arena.h>
-
 #include <cstdint>
 #include <optional>
 #include <string>
 
 #include "depthai/pipeline/node/Rectification.hpp"
+#include "imgproc/Gpu.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.hpp"
 #include "pipeline/node/RectificationRemapFrame.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaHeapMemory.hpp"
 
 namespace dai {
 namespace gate {
@@ -43,13 +43,20 @@ class Rectification : public dai::node::Rectification {
         struct Inputs {
             std::array<std::shared_ptr<ImgFrame>, 2> frames;
             std::array<bool, 2> color{};
+            std::array<bool, 2> converted{};
         };
 
-        std::unique_ptr<WarpGPUMesh> warp;
+        bool ready = false;
         uint64_t mapVersion = 1;
+        uint64_t mapsVersion = 0;
+        std::array<imgproc::FixedMap, 2> maps;
+        std::array<imgproc::gpu::MapCopy, 2> mapCopies;
+        imgproc::gpu::ImportCache imports;
+        std::array<std::shared_ptr<DmaHeapMemory>, 2> inputBgr, outputBgr;
 
-        static std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
+        std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
         void remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
+        void convertOutputs(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
     };
 
     WarpState warp;
@@ -57,23 +64,11 @@ class Rectification : public dai::node::Rectification {
     bool hardwareUnavailable = false;
     bool gpuUnavailable = false;
     bool gpuInputWarned = false;
-    static constexpr uint64_t CPU_ALL_THREADS_PIXELS = 2'000'000;
-    tbb::task_arena cpuArena{4};
-
-    template <typename Function>
-    void runOnCpu(uint64_t pixels, Function&& function) {
-        if(pixels > CPU_ALL_THREADS_PIXELS) {
-            function();
-        } else {
-            cpuArena.execute(function);
-        }
-    }
     static bool hardwareSupportsPair(const RemapFrame& left, const RemapFrame& right);
     void markHardwareUnavailable(const std::string& reason);
     void markGpuUnavailable(const std::string& reason);
     bool gpuReady();
 
-    void remapPairCpu(const RemapFrame& left, const RemapFrame& right, bool mapsChanged);
     void remapPairHardware(const RemapFrame& left, const RemapFrame& right);
     bool tryRemapPairHardware(const RemapFrame& left, const RemapFrame& right);
     bool tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right);

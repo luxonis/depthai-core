@@ -1,6 +1,8 @@
 mod cubic;
 mod gather;
 mod linear;
+#[cfg(feature = "gpu")]
+pub(crate) use linear::dai_remap_linear;
 mod maps;
 mod src;
 

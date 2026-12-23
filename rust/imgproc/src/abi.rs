@@ -50,6 +50,8 @@ pub enum Error {
     Overlap = -5,
     Arg = -6,
     Panic = -7,
+    #[cfg(feature = "gpu")]
+    Gpu = -8,
 }
 
 pub type Result<T = ()> = std::result::Result<T, Error>;

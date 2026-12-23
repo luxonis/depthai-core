@@ -16,9 +16,9 @@
 #include "depthai/utility/RectificationAlpha.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "fastcv/fastcv.h"
-#include "gpu/ImageManipGPUMat.hpp"
-#include "gpu/ImageManipGPUMesh.hpp"
-#include "imgproc/Image.hpp"
+#include "gpu/ImageManipGPU.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Gpu.hpp"
 #include "imgproc/Remap.hpp"
 #include "imgproc/Resize.hpp"
 #include "imgproc/Warp.hpp"
@@ -96,75 +96,41 @@ uint32_t getNumPlanes(ImgFrame::Type imgType) {
 
 namespace {
 
-constexpr std::size_t UNDISTORT_MESH_STEP = 8;
-
 bool validUndistortMatrix(const std::array<float, 9>& matrix, float epsilon = 1e-6) {
     auto floatEq = [epsilon](float a, float b) { return std::fabs(a - b) <= epsilon; };
     return !floatEq(matrix[0], 0.f) && floatEq(matrix[1], 0.f) && floatEq(matrix[3], 0.f) && !floatEq(matrix[4], 0.f) && floatEq(matrix[6], 0.f)
            && floatEq(matrix[7], 0.f) && floatEq(matrix[8], 1.f);
 }
 
-std::size_t getUndistortMeshDimension(std::size_t dstSize) {
-    if(dstSize < 2) {
-        throw std::runtime_error("WarpGPUMesh undistortion requires output dimensions of at least 2 pixels");
-    }
-
-    const auto meshCells = (dstSize - 1 + UNDISTORT_MESH_STEP - 1) / UNDISTORT_MESH_STEP;
-    return std::min(dstSize, meshCells + 1);
+imgproc::UndistortParams undistortParams(const std::array<float, 9>& cameraMatrix,
+                                         const std::array<float, 9>& newCameraMatrix,
+                                         const std::vector<float>& distCoeffs,
+                                         float scale) {
+    const auto& k = cameraMatrix;
+    const auto& n = newCameraMatrix;
+    imgproc::UndistortParams params;
+    params.camera = imgproc::Mat3({k[0] / scale, k[1], k[2] / scale, k[3], k[4] / scale, k[5] / scale, k[6], k[7], k[8]});
+    params.distortion.assign(distCoeffs.begin(), distCoeffs.end());
+    params.newCamera = {n[0] / scale, n[1], n[2] / scale, n[3], n[4] / scale, n[5] / scale, n[6], n[7], n[8]};
+    return params;
 }
 
-float sampleFloatMap(const cv::Mat& map, float x, float y) {
-    const int width = map.cols;
-    const int height = map.rows;
-    const int x0 = static_cast<int>(std::floor(x));
-    const int y0 = static_cast<int>(std::floor(y));
-    const int x1 = std::min(x0 + 1, width - 1);
-    const int y1 = std::min(y0 + 1, height - 1);
-    const float tx = x - static_cast<float>(x0);
-    const float ty = y - static_cast<float>(y0);
-    const float v00 = map.at<float>(y0, x0);
-    const float v10 = map.at<float>(y0, x1);
-    const float v01 = map.at<float>(y1, x0);
-    const float v11 = map.at<float>(y1, x1);
-    return v00 * (1.0f - tx) * (1.0f - ty) + v10 * tx * (1.0f - ty) + v01 * (1.0f - tx) * ty + v11 * tx * ty;
+imgproc::FixedMap undistortMap(const imgproc::UndistortParams& params, uint32_t width, uint32_t height) {
+    imgproc::FixedMap map({static_cast<int>(width), static_cast<int>(height)});
+    imgproc::UndistortMaps out;
+    out.fixedXY = map.xy();
+    out.fixedFrac = map.frac();
+    imgproc::initUndistortRectifyMap(params, out);
+    return map;
 }
 
-std::pair<std::shared_ptr<const std::vector<float>>, std::shared_ptr<const std::vector<float>>> getMeshFromUndistortMaps(const cv::Mat& mapX,
-                                                                                                                         const cv::Mat& mapY,
-                                                                                                                         std::size_t meshWidth,
-                                                                                                                         std::size_t meshHeight) {
-    if(mapX.empty() || mapY.empty()) {
-        throw std::runtime_error("Empty undistortion maps for WarpGPUMesh");
-    }
-    if(mapX.size() != mapY.size()) {
-        throw std::runtime_error("Different sizes of undistortion maps for WarpGPUMesh");
-    }
-    if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1) {
-        throw std::runtime_error("Invalid undistortion map types for WarpGPUMesh");
-    }
-
-    auto meshX = std::make_shared<std::vector<float>>();
-    auto meshY = std::make_shared<std::vector<float>>();
-    meshX->reserve(meshWidth * meshHeight);
-    meshY->reserve(meshWidth * meshHeight);
-    const auto dstWidth = static_cast<std::size_t>(mapX.cols);
-    const auto dstHeight = static_cast<std::size_t>(mapX.rows);
-
-    for(std::size_t y = 0; y < meshHeight; ++y) {
-        const float dstY = meshHeight > 1 ? static_cast<float>(y) * static_cast<float>(dstHeight - 1) / static_cast<float>(meshHeight - 1) : 0.0f;
-        for(std::size_t x = 0; x < meshWidth; ++x) {
-            const float dstX = meshWidth > 1 ? static_cast<float>(x) * static_cast<float>(dstWidth - 1) / static_cast<float>(meshWidth - 1) : 0.0f;
-            meshX->push_back(sampleFloatMap(mapX, dstX, dstY));
-            meshY->push_back(sampleFloatMap(mapY, dstX, dstY));
-        }
-    }
-
-    return {meshX, meshY};
-}
-
-class UndistortWarpMeshImpl : public Undistort {
-    WarpGPUMesh warpGpu;
-    std::vector<MeshConfig> planeConfigs;
+class UndistortGpuImpl : public Undistort {
+    imgproc::FixedMap full, half;
+    imgproc::gpu::MapCopy fullCopy, halfCopy;
+    imgproc::gpu::ImportCache imports;
+    std::vector<imgproc::gpu::PlaneJob> jobs;
+    std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> held;
+    bool gpuFailed = false;
 
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
@@ -182,100 +148,15 @@ class UndistortWarpMeshImpl : public Undistort {
         this->srcHeight = srcHeight;
         this->dstWidth = dstWidth;
         this->dstHeight = dstHeight;
-        this->planeConfigs.clear();
-
-        cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
-        cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-
-        cv::Mat mapX;
-        cv::Mat mapY;
-        cv::initUndistortRectifyMap(cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
-
-        auto addPlaneConfig = [&](const cv::Mat& planeMapX,
-                                  const cv::Mat& planeMapY,
-                                  std::size_t planeSrcWidth,
-                                  std::size_t planeSrcHeight,
-                                  std::size_t planeDstWidth,
-                                  std::size_t planeDstHeight,
-                                  std::uint32_t channels,
-                                  std::uint32_t bytesPerChannel,
-                                  std::array<std::uint16_t, 4> borderValue) {
-            MeshConfig config;
-            config.meshWidth = getUndistortMeshDimension(planeDstWidth);
-            config.meshHeight = getUndistortMeshDimension(planeDstHeight);
-            auto [meshX, meshY] = getMeshFromUndistortMaps(planeMapX, planeMapY, config.meshWidth, config.meshHeight);
-            config.meshX = std::move(meshX);
-            config.meshY = std::move(meshY);
-            config.srcWidth = planeSrcWidth;
-            config.srcHeight = planeSrcHeight;
-            config.dstWidth = planeDstWidth;
-            config.dstHeight = planeDstHeight;
-            config.channels = channels;
-            config.bytesPerChannel = bytesPerChannel;
-            config.borderValue = borderValue;
-            planeConfigs.push_back(std::move(config));
-            return planeConfigs.back();
-        };
-
-        switch(type) {
-            case ImgFrame::Type::RGB888i:
-            case ImgFrame::Type::BGR888i:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 3, 1, {0, 0, 0, 0});
-                break;
-            case ImgFrame::Type::BGR888p:
-            case ImgFrame::Type::RGB888p: {
-                auto config = addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
-                planeConfigs.push_back(config);
-                planeConfigs.push_back(config);
-                break;
-            }
-            case ImgFrame::Type::YUV420p:
-            case ImgFrame::Type::NV12: {
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
-
-                cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
-                cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
-                cvCameraMatrixHalf.at<float>(0, 0) /= 2;
-                cvCameraMatrixHalf.at<float>(1, 1) /= 2;
-                cvCameraMatrixHalf.at<float>(0, 2) /= 2;
-                cvCameraMatrixHalf.at<float>(1, 2) /= 2;
-                cvNewCameraMatrixHalf.at<float>(0, 0) /= 2;
-                cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
-                cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
-                cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-
-                cv::Mat mapXHalf;
-                cv::Mat mapYHalf;
-                cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                            this->distCoeffs,
-                                            cv::Mat(),
-                                            cvNewCameraMatrixHalf,
-                                            cv::Size(dstWidth / 2, dstHeight / 2),
-                                            CV_32FC1,
-                                            mapXHalf,
-                                            mapYHalf);
-                if(type == ImgFrame::Type::NV12) {
-                    addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
-                } else {
-                    auto config = addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 1, 1, {127, 0, 0, 0});
-                    planeConfigs.push_back(config);
-                }
-                break;
-            }
-            case ImgFrame::Type::RAW8:
-            case ImgFrame::Type::GRAY8:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
-                break;
-            case ImgFrame::Type::RAW16:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 2, {0, 0, 0, 0});
-                break;
-            default:
-                throw std::runtime_error("Unsupported image format for GPU undistortion backend");
-        }
-
-        warpGpu.setLogger(this->logger);
-        if(!warpGpu.init(static_cast<int>(planeConfigs.size()))) {
-            throw std::runtime_error("Failed initializing WarpGPUMesh for undistortion");
+        full = {};
+        fullCopy = {};
+        half = {};
+        halfCopy = {};
+        full = undistortMap(undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, 1.f), dstWidth, dstHeight);
+        fullCopy = imgproc::gpu::MapCopy(full.view());
+        if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p) {
+            half = undistortMap(undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, 2.f), dstWidth / 2, dstHeight / 2);
+            halfCopy = imgproc::gpu::MapCopy(half.view());
         }
     }
 
@@ -290,11 +171,7 @@ class UndistortWarpMeshImpl : public Undistort {
                       uint32_t srcHeight,
                       uint32_t dstWidth,
                       uint32_t dstHeight) override {
-        if(distCoeffs.empty()) {
-            planeConfigs.clear();
-            return BuildStatus::NOT_USED;
-        }
-
+        if(distCoeffs.empty()) return BuildStatus::NOT_USED;
         if(!validUndistortMatrix(cameraMatrix)) {
             logger->error("Invalid camera matrix provided for undistortion, will not be applied ({},{},{},{},{},{},{},{},{})",
                           cameraMatrix[0],
@@ -306,57 +183,72 @@ class UndistortWarpMeshImpl : public Undistort {
                           cameraMatrix[6],
                           cameraMatrix[7],
                           cameraMatrix[8]);
-            planeConfigs.clear();
             return BuildStatus::ERROR;
         }
-
-        try {
-            if(!validUndistortMatrix(newCameraMatrix)) {
-                if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
-                   || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
-                   || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
-                    initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
-                    return BuildStatus::TWO_SHOT;
-                }
-                return BuildStatus::NOT_BUILT;
-            }
-
-            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-               || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
-                initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
-                return BuildStatus::ONE_SHOT;
+        if(!validUndistortMatrix(newCameraMatrix)) {
+            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
+               || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
+               || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
+                initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
+                return BuildStatus::TWO_SHOT;
             }
             return BuildStatus::NOT_BUILT;
-        } catch(const std::exception& ex) {
-            logger->warn("ImageManip | Undistort WarpGPUMesh | {}", ex.what());
-            planeConfigs.clear();
-            return BuildStatus::ERROR;
         }
+        if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
+           || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
+            initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
+            return BuildStatus::ONE_SHOT;
+        }
+        return BuildStatus::NOT_BUILT;
     }
 
-    void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t plane) override {
-        if(planeConfigs.empty()) {
-            throw std::runtime_error("UndistortWarpMeshImpl: mesh configuration is not initialized");
+    void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t) override {
+        const bool isHalf = !half.empty() && dstI.width == dstWidth / 2 && dstI.height == dstHeight / 2;
+        if(full.empty() || (!isHalf && (dstI.width != dstWidth || dstI.height != dstHeight))) {
+            throw std::runtime_error("UndistortGpuImpl: the maps of this output size are not initialized");
         }
-
-        MeshConfig config = planeConfigs[plane];
-        if(srcI.width != config.srcWidth || srcI.height != config.srcHeight || dstI.width != config.dstWidth || dstI.height != config.dstHeight
-           || srcI.channels != config.channels || dstI.channels != config.channels || srcI.bpp != config.bytesPerChannel
-           || dstI.bpp != config.bytesPerChannel) {
-            throw std::runtime_error("UndistortWarpMeshImpl: plane shape does not match the configured mesh");
+        const auto elem = srcI.bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
+        const auto s = srcI.data->getOffsetData();
+        const auto d = dstI.data->getOffsetData();
+        const auto src = imgproc::ConstImageView::wrap(s.data(),
+                                                       s.size(),
+                                                       static_cast<int>(srcI.width),
+                                                       static_cast<int>(srcI.height),
+                                                       static_cast<std::int64_t>(srcI.stride),
+                                                       elem,
+                                                       static_cast<int>(srcI.channels));
+        const auto dst = imgproc::ImageView::wrap(d.data(),
+                                                  d.size(),
+                                                  static_cast<int>(dstI.width),
+                                                  static_cast<int>(dstI.height),
+                                                  static_cast<std::int64_t>(dstI.stride),
+                                                  elem,
+                                                  static_cast<int>(dstI.channels));
+        const imgproc::BorderValue value = isHalf ? imgproc::BorderValue{127, 127, 0, 0} : imgproc::BorderValue{0, 0, 0, 0};
+        const auto& copy = isHalf ? halfCopy : fullCopy;
+        if(elem != imgproc::Elem::U8 || gpuFailed) {
+            imgproc::Image alignedSrc;
+            imgproc::remapLinear(imgproc::alignedView(src, alignedSrc), dst, copy.view(), imgproc::Border::Constant, value);
+            return;
         }
-
-        config.srcStrideBytes = srcI.stride;
-        config.dstStrideBytes = dstI.stride;
-
-        if(!warpGpu.buildPlane(static_cast<int>(plane), config)) {
-            throw std::runtime_error("UndistortWarpMeshImpl: failed to build GPU mesh plane");
-        }
-        warpGpu.enqueueWarpPlane(static_cast<int>(plane), srcI.data, dstI.data);
+        imgproc::gpu::PlaneJob job;
+        job.src = src;
+        job.dst = dst;
+        job.value = value;
+        job.remap = &copy;
+        if(auto b = gpu::importOf(imports, srcI.data)) job.srcBuffer = held.emplace_back(std::move(b)).get();
+        if(auto b = gpu::importOf(imports, dstI.data)) job.dstBuffer = held.emplace_back(std::move(b)).get();
+        jobs.push_back(job);
     }
 
     void finish() override {
-        warpGpu.warp();
+        auto pending = std::move(jobs);
+        jobs.clear();
+        if(!pending.empty() && !imgproc::gpu::planes(pending.data(), pending.size())) {
+            gpuFailed = true;
+            logger->warn("ImageManip | Undistort on the GPU failed, falling back to the CPU");
+        }
+        held.clear();
     }
 };
 
@@ -377,7 +269,9 @@ class WarpQ : public Warp {
     Backend backend;
 
     bool gpuEnabled = false;
-    std::variant<std::monostate, WarpGPUMat, WarpGPUMesh> warpGpu = std::monostate{};
+    imgproc::gpu::ImportCache gpuImports;
+    std::vector<imgproc::gpu::PlaneJob> gpuJobs;
+    std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> gpuHeld;
 
     bool hwScalerEnabled = true;
     bool dsImgInitialized = false;
@@ -414,6 +308,15 @@ class WarpQ : public Warp {
     };
     std::array<WarpMap, 2> warpMaps;
     std::array<imgproc::ResizePlan, 2> resizePlans;
+    struct GpuCopies {
+        imgproc::gpu::MapCopy map;
+        imgproc::gpu::AffineTables tables;
+    };
+    std::array<GpuCopies, 2> gpuCopies;
+    struct GpuPlane {
+        const imgproc::gpu::Buffer* src = nullptr;
+        const imgproc::gpu::Buffer* dst = nullptr;
+    };
 
     void transform(const std::shared_ptr<OffsetMemory> srcData,
                    std::shared_ptr<OffsetMemory> dstData,
@@ -426,22 +329,10 @@ class WarpQ : public Warp {
                    const uint16_t numChannels,
                    const uint16_t bpp,
                    const std::array<std::array<float, 3>, 3> matrix,
-                   const std::vector<uint32_t>& backgroundColor);
+                   const std::vector<uint32_t>& backgroundColor,
+                   const GpuPlane* gpu = nullptr);
     bool shouldUseGpuForFrame(std::size_t dstFrameWidth, std::size_t dstFrameHeight) const;
     bool shouldUseGpuWarp() const;
-    bool enqueueGpuTransform(int plane,
-                             const std::shared_ptr<OffsetMemory> srcData,
-                             std::shared_ptr<OffsetMemory> dstData,
-                             const size_t srcWidth,
-                             const size_t srcHeight,
-                             const size_t srcStride,
-                             const size_t dstWidth,
-                             const size_t dstHeight,
-                             const size_t dstStride,
-                             const uint16_t numChannels,
-                             const uint16_t bpp,
-                             const std::array<std::array<float, 3>, 3> matrix,
-                             const std::vector<uint32_t>& backgroundColor);
 
    public:
     void init(ImageManipProperties& props) override {
@@ -466,10 +357,6 @@ class WarpQ : public Warp {
         gpuEnabled = props.backend == ImageManipProperties::Backend::GPU || props.backend == ImageManipProperties::Backend::AUTO && utils::hasGPU();
         hwScalerEnabled = props.backend == ImageManipProperties::Backend::HW;
         if(hwScalerEnabled) dsImg.registerNode();
-        if(gpuEnabled) {
-            warpGpu.emplace<WarpGPUMat>();
-            std::get<WarpGPUMat>(warpGpu).setLogger(this->logger);
-        }
         logger->info("GPU enabled: {}, hardware accelerator enabled: {}", gpuEnabled, hwScalerEnabled);
     }
     void build(const FrameSpecs srcFrameSpecs,
@@ -767,7 +654,7 @@ void WarpQ::build(const FrameSpecs srcFrameSpecs,
     }
 
     if(gpuEnabled && shouldUseGpuForFrame(this->dstSpecs.width, this->dstSpecs.height)) {
-        gpuEnabled = std::get<WarpGPUMat>(warpGpu).init(getNumPlanes(this->type));
+        gpuEnabled = gpu::ready();
         if(!gpuEnabled) {
             logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
         }
@@ -803,19 +690,19 @@ void WarpQ::buildUndistort(bool enable,
 
         Undistort::BuildStatus undistortStatus = Undistort::BuildStatus::NOT_USED;
         if(gpuEnabled && shouldUseGpuForFrame(dstWidth, dstHeight)) {
-            if(dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) == nullptr) {
-                undistortImpl = std::make_unique<UndistortWarpMeshImpl>(this->logger);
+            if(dynamic_cast<UndistortGpuImpl*>(undistortImpl.get()) == nullptr) {
+                undistortImpl = std::make_unique<UndistortGpuImpl>(this->logger);
             }
             undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
             if(undistortStatus == Undistort::BuildStatus::ERROR) {
-                this->logger->warn("ImageManip | Undistort WarpGPUMesh unavailable, falling back to OpenCV");
+                this->logger->warn("ImageManip | Undistort on the GPU unavailable, falling back to the CPU");
                 undistortStatus = buildWithOpenCv();
             }
         } else {
             undistortStatus = buildWithOpenCv();
         }
         if(undistortStatus == Undistort::BuildStatus::ONE_SHOT || undistortStatus == Undistort::BuildStatus::TWO_SHOT) {
-            const bool onGpu = dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) != nullptr;
+            const bool onGpu = dynamic_cast<UndistortGpuImpl*>(undistortImpl.get()) != nullptr;
             this->logger->debug("ImageManip | Undistortion backend: {}", onGpu ? "GPU" : "CPU");
         }
 
@@ -1200,8 +1087,8 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
         this->isIdentityWarp() || this->undistortOneShot ? this->dstSpecs : getDstFrameSpecs(this->srcSpecs.width, this->srcSpecs.height, this->type);
     auto warpSrc = this->enableUndistort ? auxFrame : src;
     auto warpSrcSpecs = this->enableUndistort ? undistortSpecs : this->srcSpecs;
-    bool gpuWarpPending = false;
-    int gpuPlane = 0;
+    gpuJobs.clear();
+    gpuHeld.clear();
     auto transformPlane = [&](const std::shared_ptr<OffsetMemory>& srcPlane,
                               std::shared_ptr<OffsetMemory> dstPlane,
                               const size_t planeSrcWidth,
@@ -1214,21 +1101,23 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                               const uint16_t planeBpp,
                               const std::array<std::array<float, 3>, 3>& planeMatrix,
                               const std::vector<uint32_t>& planeBackground) {
-        if(shouldUseGpuWarp()
-           && enqueueGpuTransform(gpuPlane,
-                                  srcPlane,
-                                  dstPlane,
-                                  planeSrcWidth,
-                                  planeSrcHeight,
-                                  planeSrcStride,
-                                  planeDstWidth,
-                                  planeDstHeight,
-                                  planeDstStride,
-                                  planeNumChannels,
-                                  planeBpp,
-                                  planeMatrix,
-                                  planeBackground)) {
-            gpuWarpPending = true;
+        if(shouldUseGpuWarp() && planeBpp == 1) {
+            GpuPlane gpuPlane;
+            if(auto b = gpu::importOf(gpuImports, srcPlane)) gpuPlane.src = gpuHeld.emplace_back(std::move(b)).get();
+            if(auto b = gpu::importOf(gpuImports, dstPlane)) gpuPlane.dst = gpuHeld.emplace_back(std::move(b)).get();
+            transform(srcPlane,
+                      dstPlane,
+                      planeSrcWidth,
+                      planeSrcHeight,
+                      planeSrcStride,
+                      planeDstWidth,
+                      planeDstHeight,
+                      planeDstStride,
+                      planeNumChannels,
+                      planeBpp,
+                      planeMatrix,
+                      planeBackground,
+                      &gpuPlane);
         } else {
             auto srcOffset = srcPlane->getOffset();  // ConvertedOffsetMemory drops the offset: set it again on the accelerator buffer
             auto accelSrcPlane = AcceleratorMemory::convert(ConvertedOffsetMemory::cast<Memory>(srcPlane));
@@ -1255,7 +1144,6 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                       planeMatrix,
                       planeBackground);
         }
-        ++gpuPlane;
     };
     try {
         switch(this->type) {
@@ -1585,10 +1473,12 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                 throw std::runtime_error("Unsupported image format. Only YUV420p, RGB888p, BGR888p, RGB888i, BGR888i, RAW8, NV12, GRAY8 are supported");
                 break;
         }
-        if(gpuWarpPending) {
-            std::get<WarpGPUMat>(warpGpu).warp();
-            gpuWarpPending = false;
+        if(!gpuJobs.empty() && !imgproc::gpu::planes(gpuJobs.data(), gpuJobs.size())) {
+            gpuEnabled = false;
+            this->logger->warn("ImageManip | Error in GPU warp, falling back to CPU");
         }
+        gpuJobs.clear();
+        gpuHeld.clear();
     } catch(...) {
         if(this->enableUndistort) {  // Drain queued mesh work while src, dst and undistortDst still own the imported allocations
             try {
@@ -1599,16 +1489,8 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                 this->logger->error("ImageManip undistort cleanup after error failed");
             }
         }
-        if(gpuWarpPending) {
-            try {
-                std::get<WarpGPUMat>(warpGpu).warp();
-            } catch(const std::exception& ex) {
-                this->logger->error("ImageManip GPU cleanup after error failed: {}", ex.what());
-            } catch(...) {
-                this->logger->error("ImageManip GPU cleanup after error failed");
-            }
-            gpuWarpPending = false;
-        }
+        gpuJobs.clear();
+        gpuHeld.clear();
         throw;
     }
     if(hwScalerEnabled && !dsImgInitialized && !firstFrameOver) {
@@ -1643,78 +1525,6 @@ bool WarpQ::shouldUseGpuForFrame(std::size_t dstFrameWidth, std::size_t dstFrame
     return dstFrameWidth > AUTO_GPU_MIN_FRAME_WIDTH && dstFrameHeight > AUTO_GPU_MIN_FRAME_HEIGHT;
 }
 
-bool WarpQ::enqueueGpuTransform(int plane,
-                                const std::shared_ptr<OffsetMemory> srcData,
-                                std::shared_ptr<OffsetMemory> dstData,
-                                const size_t srcWidth,
-                                const size_t srcHeight,
-                                const size_t srcStride,
-                                const size_t dstWidth,
-                                const size_t dstHeight,
-                                const size_t dstStride,
-                                const uint16_t numChannels,
-                                const uint16_t bpp,
-                                const std::array<std::array<float, 3>, 3> matrix,
-                                const std::vector<uint32_t>& background) {
-    assert(background.size() == 0 || background.size() == numChannels);
-    int ssF = this->srcSpecs.width / srcWidth;
-    assert(ssF == (int)(this->srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));
-    const std::size_t planeSourceMinX = this->sourceMinX / ssF;
-    const std::size_t planeSourceMinY = this->sourceMinY / ssF;
-    const std::size_t planeSourceMaxX = std::min(ceilDiv(this->sourceMaxX, static_cast<std::size_t>(ssF)), srcWidth);
-    const std::size_t planeSourceMaxY = std::min(ceilDiv(this->sourceMaxY, static_cast<std::size_t>(ssF)), srcHeight);
-
-    std::array<std::array<float, 3>, 3> appliedMatrix = matrix;
-    appliedMatrix[0][2] /= ssF;
-    appliedMatrix[1][2] /= ssF;
-    if(this->sourceMinX != 0 || this->sourceMinY != 0) {
-        appliedMatrix[0][2] += appliedMatrix[0][0] * static_cast<float>(planeSourceMinX) + appliedMatrix[0][1] * static_cast<float>(planeSourceMinY);
-        appliedMatrix[1][2] += appliedMatrix[1][0] * static_cast<float>(planeSourceMinX) + appliedMatrix[1][1] * static_cast<float>(planeSourceMinY);
-        appliedMatrix[2][2] += appliedMatrix[2][0] * static_cast<float>(planeSourceMinX) + appliedMatrix[2][1] * static_cast<float>(planeSourceMinY);
-    }
-
-    size_t srcOffset = planeSourceMinY * srcStride + planeSourceMinX * bpp * numChannels;
-    size_t appliedSrcWidth = std::max(planeSourceMaxX - planeSourceMinX, 1ul);
-    size_t appliedSrcHeight = std::max(planeSourceMaxY - planeSourceMinY, 1ul);
-
-    MatConfig config;
-    config.matrix = appliedMatrix;
-    config.srcWidth = appliedSrcWidth;
-    config.srcHeight = appliedSrcHeight;
-    config.srcStrideBytes = srcStride;
-    config.dstWidth = dstWidth;
-    config.dstHeight = dstHeight;
-    config.dstStrideBytes = dstStride;
-    config.channels = numChannels;
-    config.bytesPerChannel = bpp;
-    config.borderValue.fill(0);
-    for(size_t channel = 0; channel < background.size() && channel < config.borderValue.size(); ++channel) {
-        config.borderValue[channel] = static_cast<std::uint16_t>(std::min(background[channel], static_cast<uint32_t>(UINT16_MAX)));
-    }
-
-    if(!std::get<WarpGPUMat>(warpGpu).buildPlane(plane, config)) {
-        gpuEnabled = false;
-        this->logger->warn("ImageManip | GPU warp unavailable, falling back to CPU/OpenCV");
-        return false;
-    }
-
-    try {
-        std::get<WarpGPUMat>(warpGpu).enqueueWarpPlane(plane, srcData->offset(srcOffset), dstData);
-    } catch(const std::runtime_error& e) {
-        try {  // Enqueue can fail after it submitted work: drain while srcData and dstData still own the buffers
-            std::get<WarpGPUMat>(warpGpu).warp();
-        } catch(const std::exception& ex) {
-            this->logger->error("ImageManip GPU cleanup after enqueue error failed: {}", ex.what());
-        } catch(...) {
-            this->logger->error("ImageManip GPU cleanup after enqueue error failed");
-        }
-        this->logger->error("ImageManip | Error in GPU warp, falling back to CPU: {}", e.what());
-        gpuEnabled = false;
-        return false;
-    }
-    return true;
-}
-
 void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                       std::shared_ptr<OffsetMemory> dstData,
                       const size_t srcWidth,
@@ -1726,10 +1536,11 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                       const uint16_t numChannels,
                       const uint16_t bpp,
                       const std::array<std::array<float, 3>, 3> matrix,
-                      const std::vector<uint32_t>& background) {
+                      const std::vector<uint32_t>& background,
+                      const GpuPlane* gpu) {
     assert(background.size() == 0 || background.size() == numChannels);
-    const uint8_t* src = srcData->getData().data();
-    uint8_t* dst = dstData->getData().data();
+    const uint8_t* src = srcData->getOffsetData().data();
+    uint8_t* dst = dstData->getOffsetData().data();
     int ssF = this->srcSpecs.width / srcWidth;
     assert(ssF == (int)(this->srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
     const std::size_t planeSourceMinX = this->sourceMinX / ssF;
@@ -1764,8 +1575,18 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     const auto elem = bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
     imgproc::BorderValue bg{};
     for(size_t c = 0; c < numChannels; ++c) bg[c] = background[c];
-    const size_t srcBytes = srcData->getData().size();
-    const size_t dstBytes = dstData->getData().size();
+    const size_t srcBytes = srcData->getOffsetSize();
+    const size_t dstBytes = dstData->getOffsetSize();
+    auto& copies = gpuCopies[ssF > 1];
+    const auto gpuJob = [&](const imgproc::ConstImageView& from, const imgproc::ImageView& to) -> imgproc::gpu::PlaneJob& {
+        auto& job = gpuJobs.emplace_back();
+        job.src = from;
+        job.srcBuffer = gpu->src;
+        job.dst = to;
+        job.dstBuffer = gpu->dst;
+        job.value = bg;
+        return job;
+    };
     imgproc::Image alignedSrc;
     const auto srcView = [&]() {
         if(srcOffset > srcBytes) throw std::runtime_error("Warp: the source plane is smaller than its crop");
@@ -1786,8 +1607,15 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     const auto warp = [&](bool perspective) {  // TODO(asahtik): Add support for different border types
         const imgproc::GatherPlane plane{srcView(), dstView(0, dstWidth, dstHeight), bg};
         const auto& m = appliedMatrix;
-        if(!perspective && m[1] == 0.f && m[3] == 0.f) {
-            imgproc::warpAffine(&plane, 1, {m[0], m[1], m[2], m[3], m[4], m[5]});
+        if(!perspective && (gpu != nullptr || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
+            const imgproc::Affine affine{m[0], m[1], m[2], m[3], m[4], m[5]};
+            if(gpu != nullptr) {
+                const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
+                if(!copies.tables.fits(affine, size)) copies.tables = imgproc::gpu::AffineTables(affine, size);
+                gpuJob(plane.src, plane.dst).warp = &copies.tables;
+                return;
+            }
+            imgproc::warpAffine(&plane, 1, affine);
             return;
         }
         auto& cached = warpMaps[ssF > 1];
@@ -1795,6 +1623,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         if(cached.map.empty() || cached.matrix != key || cached.perspective != perspective || cached.width != dstWidth || cached.height != dstHeight) {
             const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
             cached.map = {};
+            copies.map = {};
             cached.map = perspective ? imgproc::warpPerspectiveMap(size, imgproc::Mat3({m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]}))
                                      : imgproc::warpAffineMap(size, {m[0], m[1], m[2], m[3], m[4], m[5]});
             cached.matrix = key;
@@ -1802,10 +1631,16 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
             cached.width = dstWidth;
             cached.height = dstHeight;
         }
+        if(gpu != nullptr) {
+            if(copies.map.view().xy.empty()) copies.map = imgproc::gpu::MapCopy(cached.map.view());
+            gpuJob(plane.src, plane.dst).remap = &copies.map;
+            return;
+        }
         imgproc::remapLinear(plane.src, plane.dst, cached.map.view(), imgproc::Border::Constant, bg);
     };
 
     auto planeOp = optOp;
+    if(gpu != nullptr && planeOp != OptOp::PERSPECTIVE) planeOp = OptOp::AFFINE;
     if(planeOp == OptOp::CROP
        && (appliedMatrix[2] / appliedMatrix[8] != offsetX || appliedMatrix[5] / appliedMatrix[8] != offsetY || offsetX != std::floor(offsetX)
            || offsetY != std::floor(offsetY) || appliedSrcWidth > dstWidth - static_cast<size_t>(offsetX)

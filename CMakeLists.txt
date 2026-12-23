@@ -354,6 +354,9 @@ set(DEPTHAI_IMGPROC_SOURCES
     src/imgproc/Stitch.cpp
     src/imgproc/Warp.cpp
 )
+if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_BUILD_TESTS)
+    list(APPEND DEPTHAI_IMGPROC_SOURCES src/imgproc/Gpu.cpp)
+endif()
 
 set(TARGET_CORE_SOURCES
     # depthai-bootloader-shared sources

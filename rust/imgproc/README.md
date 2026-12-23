@@ -2,7 +2,7 @@
 
 The internal pixel work of depthai-core (host library and RVC4 firmware) runs on these Rust kernels instead of OpenCV.
 Each kernel gives exactly the bytes of OpenCV 4.11.0 as the nightly wheel builds it (x86-64, no intrinsics), at every
-SIMD level and on arm64.
+SIMD level and on arm64. Some kernels also have an OpenCL form (`src/gpu`, RVC4 firmware only) with the same bytes.
 
 ```text
 nodes, ImgFrame.cpp, ...          call dai::imgproc (src/imgproc/*.hpp): views in, std::runtime_error on an error
@@ -27,6 +27,21 @@ tests/src/onhost_tests/imgproc/   golden tests: <module>_test.cpp and the record
 - **SIMD.** A body runs through `simd::dispatch(#[inline(always)] || ..)`: one instance for SSE2 and one for AVX2 on
   x86-64, NEON on arm64. A helper that the body calls in a loop needs `#[inline(always)]`, else it stays an SSE2 call.
   `dispatch_avx512` (a third instance) and hand-written lanes only where they measured 10 % faster.
+
+## GPU (feature `gpu`, Adreno 740 of the RVC4 camera, measured with compiler E031.42.20.00)
+
+- 8-lane `ushort`/`uchar` vector code makes the compiler abort, and after that every program build of the process fails,
+  also those of the nodes. Build each new kernel on a camera before a node uses it; PoCL does not show this.
+- `fma()` is emulated (13 times a multiply and an add). Where the CPU code fuses `a * b + c`, compute the rounding
+  with integers (`fma_cq` in `cl/depth.cl`).
+- One submission costs at least 0.3 ms wall and 0.2 ms CPU, three times more at 30 submissions per second (low clocks):
+  chain the kernels of a node into one submission.
+- The driver shares the GPU equally between contexts, not between queues or threads. Each thread has its own context
+  (`runtime::SLOT`): with one context for all, 13 nodes next to a neural network on the GPU made only a third of the
+  pictures.
+- Shared dma-buf memory is IO-coherent (`cl_qcom_ext_host_ptr_iocoherent`): no map and unmap for each frame, they double
+  the time of a small submission.
+- Load 8 pixels per work-item (`vload8`/`vstore8`): 0.115 ms against 0.40 ms per 1280x800 pass.
 
 ## Build
 

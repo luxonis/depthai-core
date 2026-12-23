@@ -2,16 +2,57 @@
 
 #include <algorithm>
 #include <cstring>
-#include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "utilities/DmaHeapMemory.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utility/ImgFrameView.hpp"
 
 namespace dai {
 namespace gate {
+namespace {
+
+imgproc::ImageView tightView(Memory& memory, int width, int height, int channels) {
+    const auto bytes = memory.getData();
+    return imgproc::ImageView::wrap(bytes.data(), bytes.size(), width, height, static_cast<std::int64_t>(width) * channels, imgproc::Elem::U8, channels);
+}
+
+const std::shared_ptr<DmaHeapMemory>& keptMemory(std::shared_ptr<DmaHeapMemory>& memory, size_t size) {
+    if(!memory || memory->getMaxSize() < size) memory = std::make_shared<DmaHeapMemory>(size);
+    return memory;
+}
+
+void bgrToFrame(const imgproc::ConstImageView& bgr, ImgFrame& frame, ImgFrame::Type type) {
+    using Type = ImgFrame::Type;
+    imgproc::prepareOutput(frame, type, bgr.width(), bgr.height());
+    const auto out = imgproc::planes(frame);
+    switch(type) {
+        case Type::RGB888i:
+            imgproc::swapRb(bgr, out.view[0]);
+            break;
+        case Type::BGR888p:
+            imgproc::split(bgr, {out.view[0], out.view[1], out.view[2]});
+            break;
+        case Type::RGB888p:
+            imgproc::split(bgr, {out.view[2], out.view[1], out.view[0]});
+            break;
+        case Type::NV12:
+        case Type::NV21:
+            imgproc::bgrToYuv420sp(bgr, out.view[0], out.view[1], type == Type::NV21 ? imgproc::ChromaOrder::VU : imgproc::ChromaOrder::UV);
+            break;
+        case Type::YUV420p:
+            imgproc::bgrToYuv420p(bgr, out.view[0], out.view[1], out.view[2]);
+            break;
+        default:
+            throw std::invalid_argument("Rectification: no BGR conversion to frame type " + std::to_string(static_cast<int>(type)));
+    }
+}
+
+}  // namespace
 
 Rectification::WarpState::~WarpState() {
     wait();
@@ -130,7 +171,7 @@ void Rectification::WarpState::runAsync(const RemapFrame& frame, const std::shar
 
 void Rectification::markGpuUnavailable(const std::string& reason) {
     gpuUnavailable = true;
-    gpu.warp.reset();
+    gpu.ready = false;
     if(properties.backend == Backend::GPU) {
         logger->warn("Rectification: GPU backend is selected but the GPU is not available ({}). Using AUTO instead.", reason);
     } else {
@@ -150,7 +191,7 @@ void Rectification::markHardwareUnavailable(const std::string& reason) {
 
 bool Rectification::gpuReady() {
     if(gpuUnavailable) return false;
-    if(gpu.warp) return true;
+    if(gpu.ready) return true;
     if(!utils::hasGPU()) {
         const std::string reason = "Adreno GPU driver unavailable; check that KGSL is enabled in the device OS";
         if(properties.backend == Backend::GPU) {
@@ -161,85 +202,105 @@ bool Rectification::gpuReady() {
         }
         return false;
     }
-    auto warp = std::make_unique<WarpGPUMesh>();
-    warp->setLogger(logger);
-    if(!warp->init(2)) {
+    if(!dai::gate::gpu::ready()) {
         markGpuUnavailable("OpenCL initialization failed");
         return false;
     }
-    gpu.warp = std::move(warp);
-    logger->debug("Rectification using OpenCL GPU with dense maps");
+    gpu.ready = true;
+    logger->debug("Rectification using OpenCL GPU with the fixed-point maps of the CPU");
     return true;
 }
 
 std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertInputs(const RemapFrame& left, const RemapFrame& right) {
+    using Type = ImgFrame::Type;
     const std::array<const RemapFrame*, 2> frames = {&left, &right};
     Inputs inputs;
     for(size_t side = 0; side < frames.size(); ++side) {
         const auto& frame = *frames[side];
+        const auto& input = *frame.input;
+        const auto type = input.getType();
         inputs.frames[side] = frame.input;
-        if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
-        auto image = frame.input->getCvFrame();
-        if(image.type() != CV_8UC1 && image.type() != CV_8UC3) return std::nullopt;
-        inputs.color[side] = image.channels() == 3;
-        inputs.frames[side] = std::make_shared<ImgFrame>();
-        inputs.frames[side]->setCvFrame(image, inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::GRAY8);
+        if(type == Type::RAW8 || type == Type::GRAY8) continue;
+        if(!dai::utility::framePixelsSupported(type, dai::utility::FramePixels::Bgr) || type == Type::YUV422i) return std::nullopt;
+        inputs.color[side] = true;
+        if(type == Type::BGR888i) continue;
+        inputs.converted[side] = true;
+        const auto inWidth = static_cast<int>(input.getWidth());
+        const auto inHeight = static_cast<int>(input.getHeight());
+        auto converted = std::make_shared<ImgFrame>();
+        converted->setSize(input.getWidth(), input.getHeight());
+        converted->setType(Type::BGR888i);
+        converted->setStride(input.getWidth() * 3);
+        converted->data = keptMemory(inputBgr[side], static_cast<size_t>(inWidth) * inHeight * 3);
+        const auto bgr = tightView(*converted->data, inWidth, inHeight, 3);
+        dai::utility::convertFramePixels(input, dai::utility::FramePixels::Bgr, bgr);
+        inputs.frames[side] = converted;
     }
     return inputs;
 }
 
 void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
     const std::array<const RemapFrame*, 2> frames = {&left, &right};
-    std::array<std::shared_ptr<OffsetMemory>, 2> sources, destinations;
-    try {
-        for(size_t side = 0; side < frames.size(); ++side) {
-            const auto& frame = *frames[side];
-            const auto& input = inputs.frames[side];
-            const auto width = frame.output->getWidth();
-            const auto height = frame.output->getHeight();
-            const uint32_t channels = inputs.color[side] ? 3 : 1;
-            sources[side] = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
-            frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height * channels);
-            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : frame.input->getType());
+    std::array<imgproc::gpu::PlaneJob, 2> jobs;
+    std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> held;
+    for(size_t side = 0; side < frames.size(); ++side) {
+        const auto& frame = *frames[side];
+        const auto& input = inputs.frames[side];
+        const auto width = static_cast<int>(frame.output->getWidth());
+        const auto height = static_cast<int>(frame.output->getHeight());
+        const int channels = inputs.color[side] ? 3 : 1;
+        const auto bytes = static_cast<size_t>(width) * height * channels;
+        const auto source = ConvertedOffsetMemory::convert(input->data)->offset(inputs.color[side] ? 0 : input->fb.p1Offset);
+        std::shared_ptr<OffsetMemory> destination;
+        if(inputs.converted[side]) {
+            destination = keptMemory(outputBgr[side], bytes);
+        } else {
+            frame.output->data = std::make_shared<DmaHeapMemory>(bytes);
+            frame.output->setType(frame.input->getType());
             frame.output->setStride(width * channels);
             frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
-            destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);
-
-            DenseMapConfig config;
-            config.srcWidth = input->getWidth();
-            config.srcHeight = input->getHeight();
-            config.srcStrideBytes = input->getStride();
-            config.dstWidth = width;
-            config.dstHeight = height;
-            config.dstStrideBytes = width * channels;
-            config.channels = channels;
-            const auto maps = frame.map.floatMaps();
-            const auto mapX = maps[0].view();
-            const auto mapY = maps[1].view();
-            if(!warp->setDenseMap(static_cast<int>(side), config, mapX.row<float>(0), mapY.row<float>(0), mapX.stride() / sizeof(float), mapVersion)) {
-                throw std::runtime_error("failed to build GPU maps");
-            }
-            warp->enqueueWarpPlane(static_cast<int>(side), sources[side], destinations[side]);
+            destination = ConvertedOffsetMemory::convert(frame.output->data);
         }
-        warp->warp();
-    } catch(...) {
-        try {
-            warp->warp();
-        } catch(...) {
+        const imgproc::Size size{width, height};
+        if(mapsVersion != mapVersion || maps[side].view().size() != size) {
+            const imgproc::RectI area{0, 0, width, height};
+            const auto floats = frame.map.floatMaps();
+            maps[side] = imgproc::FixedMap::fromFloat(floats[0].view().roi(area), floats[1].view().roi(area));
+            mapCopies[side] = imgproc::gpu::MapCopy(maps[side].view());
         }
-        throw;
+        const auto s = source->getOffsetData();
+        const auto d = destination->getOffsetData();
+        auto& job = jobs[side];
+        job.src = imgproc::ConstImageView::wrap(s.data(),
+                                                s.size(),
+                                                static_cast<int>(input->getWidth()),
+                                                static_cast<int>(input->getHeight()),
+                                                static_cast<std::int64_t>(input->getStride()),
+                                                imgproc::Elem::U8,
+                                                channels);
+        job.dst = imgproc::ImageView::wrap(d.data(), d.size(), width, height, static_cast<std::int64_t>(width) * channels, imgproc::Elem::U8, channels);
+        job.remap = &mapCopies[side];
+        if(auto b = dai::gate::gpu::importOf(imports, source)) job.srcBuffer = held.emplace_back(std::move(b)).get();
+        if(auto b = dai::gate::gpu::importOf(imports, destination)) job.dstBuffer = held.emplace_back(std::move(b)).get();
     }
+    mapsVersion = mapVersion;
+    imgproc::gpu::planes(jobs.data(), jobs.size());
+}
+
+void Rectification::GpuState::convertOutputs(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
+    const std::array<const RemapFrame*, 2> frames = {&left, &right};
     for(size_t side = 0; side < frames.size(); ++side) {
-        if(inputs.color[side]) {
-            auto& frame = *frames[side];
-            frame.output->setCvFrame(frame.output->getCvFrame(), frame.input->getType());
-        }
+        if(!inputs.converted[side]) continue;
+        auto& frame = *frames[side];
+        bgrToFrame(tightView(*outputBgr[side], static_cast<int>(frame.output->getWidth()), static_cast<int>(frame.output->getHeight()), 3),
+                   *frame.output,
+                   frame.input->getType());
     }
 }
 
 bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right) {
     if(!gpuReady()) return false;
-    const auto inputs = GpuState::convertInputs(left, right);
+    const auto inputs = gpu.convertInputs(left, right);
     if(!inputs) {
         if(properties.backend == Backend::GPU && !gpuInputWarned) {
             gpuInputWarned = true;
@@ -253,6 +314,7 @@ bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& ri
         markGpuUnavailable(error.what());
         return false;
     }
+    gpu.convertOutputs(left, right, *inputs);
     return true;
 }
 
@@ -294,11 +356,6 @@ bool Rectification::tryRemapPairHardware(const RemapFrame& left, const RemapFram
     }
 }
 
-void Rectification::remapPairCpu(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) {
-    const auto pixels = [](const RemapFrame& frame) { return static_cast<uint64_t>(frame.output->getWidth()) * frame.output->getHeight(); };
-    runOnCpu(std::max(pixels(left), pixels(right)), [&] { dai::node::Rectification::remapPair(left, right, mapsChanged); });
-}
-
 void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) {
     if(mapsChanged) {
         warp.reset();
@@ -319,7 +376,7 @@ void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, b
         default:
             throw std::invalid_argument("Rectification: unknown backend");
     }
-    remapPairCpu(left, right, mapsChanged);
+    dai::node::Rectification::remapPair(left, right, mapsChanged);
 }
 
 }  // namespace gate

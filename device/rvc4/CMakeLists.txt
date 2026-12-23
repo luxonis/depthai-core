@@ -560,8 +560,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMat.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.cpp
     src/pipeline/node/PointCloud/PointCloudGpu.cpp
     src/pipeline/node/SystemLogger.cpp
     src/pipeline/node/Measurements.cpp
@@ -899,8 +897,6 @@ target_link_libraries(depthai-device-core
     # eigen
     Eigen3::Eigen
     SNPE
-    opencv_core
-    opencv_calib3d
     fastcvopt
 
     # HAL usage dependencies
