@@ -1037,11 +1037,8 @@ void Depth::buildInternal() {
                 }
                 fps = std::min(fps, maxFps);
             }
-            DAI_CHECK_V(fps <= maxFps,
-                        "Depth: TOF_STEREO_FUSION with model {} runs at most {} FPS (requested {} FPS).",
-                        deviceModelZooName(model),
-                        maxFps,
-                        fps);
+            DAI_CHECK_V(
+                fps <= maxFps, "Depth: TOF_STEREO_FUSION with model {} runs at most {} FPS (requested {} FPS).", deviceModelZooName(model), maxFps, fps);
             if(!left) left = pipeline.create<Camera>(device)->build(pair.left, std::nullopt, fps);
             if(!right) right = pipeline.create<Camera>(device)->build(pair.right, std::nullopt, fps);
             tofStereoFusionBackend_ = beta::node::ToFStereoFusion::create(device);
