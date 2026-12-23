@@ -662,6 +662,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
 
 void ManipResizer::stop() {
     isRunning = false;
+    inQ.close();
 }
 void ManipResizer::join() {
     if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();
