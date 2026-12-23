@@ -101,3 +101,17 @@ TEST_CASE("ImageManip rejects invalid mono source views before writing color out
     REQUIRE_THROWS_AS(conversion.apply(src, dst), std::runtime_error);
     REQUIRE(std::all_of(dst->getData().begin(), dst->getData().end(), [sentinel](uint8_t value) { return value == sentinel; }));
 }
+
+TEST_CASE("ImageManip rejects NV12 frame specs of height 0 without a stride and YUV420p below 2 rows", "[ImageManip]") {
+    ImgFrame::Specs specs{};
+    specs.width = 4;
+    SECTION("NV12 of height 0") {
+        specs.type = ImgFrame::Type::NV12;
+    }
+    SECTION("YUV420p of height 1") {
+        specs.type = ImgFrame::Type::YUV420p;
+        specs.height = 1;
+        specs.stride = 4;
+    }
+    REQUIRE_THROWS_AS(getSrcFrameSpecs(specs), std::runtime_error);
+}

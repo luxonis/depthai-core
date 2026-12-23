@@ -288,6 +288,7 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
         case dai::ImgFrame::Type::NV12:
             specs.p2Offset = srcSpecs.p2Offset > 0 ? srcSpecs.p2Offset : specs.width * specs.height;
             specs.p3Offset = specs.p2Offset;
+            if(srcSpecs.stride < specs.width && specs.height == 0) throw std::runtime_error("ImageManip: an NV12 frame of height 0 has no stride");
             specs.p1Stride = srcSpecs.stride >= specs.width ? srcSpecs.stride : (specs.p2Offset - specs.p1Offset) / specs.height;
             specs.p2Stride = specs.p1Stride;
             specs.p3Stride = specs.p1Stride;
@@ -295,6 +296,7 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
         case dai::ImgFrame::Type::YUV420p:
             specs.p2Offset = srcSpecs.p2Offset > 0 ? srcSpecs.p2Offset : specs.width * specs.height;
             specs.p3Offset = srcSpecs.p3Offset > srcSpecs.p2Offset ? srcSpecs.p3Offset : specs.p2Offset + (specs.width * specs.height) / 4;
+            if(specs.height < 2) throw std::runtime_error("ImageManip: a YUV420p frame needs a height of at least 2");
             specs.p1Stride = srcSpecs.stride >= specs.width ? srcSpecs.stride : (specs.p2Offset - specs.p1Offset) / specs.height;
             specs.p2Stride = (specs.p3Offset - specs.p2Offset) / (specs.height / 2);
             specs.p3Stride = specs.p2Stride;
