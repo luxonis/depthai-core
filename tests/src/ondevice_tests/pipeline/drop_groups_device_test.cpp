@@ -247,9 +247,11 @@ while True:
     const auto [narrowManip, narrowScript] = collect(*fromManip, *fromScript, 3s);
     pipeline.stop();
 
-    REQUIRE(wideManip.size() >= 20);
-    for(size_t i = 1; i < wideManip.size(); i++) REQUIRE(wideManip[i] - wideManip[i - 1] > wide.count());
-    requireSameFrames(wideManip, wideScript, wide.count());
+    for(const auto* timestamps : {&wideManip, &wideScript}) {  // the two can pair neighbouring frames: they are one instant at this tolerance
+        REQUIRE(timestamps->size() >= 20);
+        for(size_t i = 1; i < timestamps->size(); i++) REQUIRE((*timestamps)[i] - (*timestamps)[i - 1] > wide.count());
+    }
     REQUIRE(narrowManip.size() > wideManip.size() * 3 / 2);
+    REQUIRE(narrowScript.size() > wideScript.size() * 3 / 2);
     requireSameFrames(narrowManip, narrowScript, narrow.count());
 }

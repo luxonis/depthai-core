@@ -585,7 +585,7 @@ class Pipeline {
 
     /**
      * Set the tolerance of a drop group, before or while the pipeline runs. A running pipeline uses it from the group's next set on,
-     * on the host and on the devices.
+     * on the host and on the devices. While it runs, each device with inputs of the group needs its UDP timesync link.
      *
      * @param group The group, as createDropGroup returned it. Its toleranceNs changes too.
      * @param tolerance Frames whose timestamps differ by at most this much belong to one set
