@@ -845,14 +845,17 @@ void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
 }
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
-    nlohmann::json j = eepromData;
     std::ofstream ob(destPath);
-    ob << std::setw(4) << j << std::endl;
+    ob << std::setw(4) << eepromToJson() << std::endl;
     return true;
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
-    return eepromData;
+    nlohmann::json data = eepromData;
+    if(eepromData.distortionRefinements.empty()) {
+        data.erase("distortionRefinements");
+    }
+    return data;
 }
 
 std::vector<std::vector<float>> CalibrationHandler::computeExtrinsicMatrix(CameraBoardSocket srcCamera,

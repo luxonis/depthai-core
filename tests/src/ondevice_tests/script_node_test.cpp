@@ -1,6 +1,9 @@
+#include <algorithm>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -51,6 +54,21 @@ while True:
     src = node.inputs["in"].get()
     if src is None:
         break
+
+    # Spatial detections must supply timestamps that other Script messages accept.
+    cfg = ImageManipConfig()
+    host_ts = src.getTimestamp()
+    if not host_ts:
+        raise RuntimeError("Expected a nonzero host timestamp")
+    cfg.setTimestamp(host_ts)
+    if cfg.getTimestamp() != host_ts:
+        raise RuntimeError("SpatialImgDetections timestamp copy failed")
+    device_ts = src.getTimestampDevice()
+    if not device_ts or device_ts == host_ts:
+        raise RuntimeError("Expected a nonzero device timestamp distinct from the host timestamp")
+    cfg.setTimestampDevice(device_ts)
+    if cfg.getTimestampDevice() != device_ts:
+        raise RuntimeError("SpatialImgDetections device timestamp copy failed")
 
     # Reuse source message to preserve existing payload allocation for segmask data.
     dst = src
@@ -344,6 +362,7 @@ void setCommonMessageFields(dai::ImgDetections& msg, int seqNo, int timestampMs)
 void setCommonMessageFields(dai::SpatialImgDetections& msg, int seqNo, int timestampMs) {
     msg.setSequenceNum(seqNo);
     msg.setTimestamp(std::chrono::steady_clock::now() + std::chrono::milliseconds{timestampMs});
+    msg.setTimestampDevice(msg.getTimestamp() + std::chrono::milliseconds{500});
     dai::ImgTransformation transform(640, 400);
     transform.addCrop(10, 8, 300, 180).addScale(0.8F, 0.75F);
     msg.transformation = transform;
@@ -419,6 +438,41 @@ TEST_CASE("Missing script exception test") {
     auto script = pipeline.create<dai::node::Script>();
 
     REQUIRE_THROWS_AS(pipeline.build(), std::runtime_error);
+}
+
+TEST_CASE("A Script error stops the pipeline and logs where it failed", "[script]") {
+    using namespace std::chrono_literals;
+    auto device = std::make_shared<dai::Device>();
+    device->setMaxReconnectionAttempts(0);
+    std::mutex errorsMtx;
+    std::vector<std::string> errors;
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.level < dai::LogLevel::ERR) return;
+        std::lock_guard<std::mutex> lock(errorsMtx);
+        errors.push_back(message.payload);
+    });
+
+    dai::Pipeline pipeline(device);
+    std::atomic<bool> deviceLost{false};
+    pipeline.setDeviceStateCallback([&](std::shared_ptr<dai::Device>, dai::DeviceState state) {
+        if(state != dai::DeviceState::RUNNING) deviceLost = true;
+    });
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript("import time\ntime.sleep(1)\nraise RuntimeError('script error test')\n");
+    pipeline.start();
+
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while(pipeline.isRunning() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(100ms);
+    }
+    REQUIRE_FALSE(pipeline.isRunning());
+    REQUIRE_FALSE(deviceLost);
+
+    std::lock_guard<std::mutex> lock(errorsMtx);
+    CAPTURE(errors);
+    REQUIRE(std::any_of(errors.begin(), errors.end(), [](const std::string& error) {
+        return error.find("RuntimeError: script error test") != std::string::npos && error.find("(3)") != std::string::npos;
+    }));
 }
 
 TEST_CASE("Script bindings smoke: keypoint and spatial detection types") {
