@@ -22,6 +22,7 @@
 #include "depthai/properties/NeuralDepthProperties.hpp"
 #include "depthai/properties/NeuralNetworkProperties.hpp"
 #include "depthai/properties/ObjectTrackerProperties.hpp"
+#include "depthai/properties/OkvisSLAMProperties.hpp"
 #include "depthai/properties/PointCloudProperties.hpp"
 #include "depthai/properties/PoolProperties.hpp"
 #include "depthai/properties/RecordVideoProperties.hpp"
@@ -124,6 +125,7 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, MonoCameraProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, NeuralDepthProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, NeuralNetworkProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ObjectTrackerProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, OkvisSLAMProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, PipelineEventAggregationProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, PointCloudProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, RecordVideoProperties)

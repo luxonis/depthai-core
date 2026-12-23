@@ -302,6 +302,8 @@ endif()
 # OKVIS2 Support 1
 ########################
 set(THIRDPARTY_OKVIS_LIBRARIES "okvis::okvis_multisensor_processing" CACHE STRING "Optional libraries to link OKVIS2 support")
+set(TARGET_OKVIS_NAME ${PROJECT_NAME}-okvis)
+set(TARGET_OKVIS_ALIAS okvis)
 set(TARGET_OKVIS_SOURCES src/okvis/OkvisSLAM.cpp)
 if(DEPTHAI_OKVIS_SUPPORT)
     if(${okvis_FOUND})
@@ -1598,6 +1600,32 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 endif()
 
 ########################
+# OKVIS2 Support 2
+########################
+if(DEPTHAI_HAVE_OKVIS_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
+    add_library(${TARGET_OKVIS_NAME} ${TARGET_OKVIS_SOURCES})
+    add_library("${PROJECT_NAME}::${TARGET_OKVIS_ALIAS}" ALIAS ${TARGET_OKVIS_NAME})
+    set_target_properties(${TARGET_OKVIS_NAME} PROPERTIES EXPORT_NAME ${TARGET_OKVIS_ALIAS})
+
+    add_default_flags(${TARGET_OKVIS_NAME})
+    add_flag(${TARGET_OKVIS_NAME} -Wno-switch-enum)
+
+    target_link_libraries(${TARGET_OKVIS_NAME} PRIVATE ${THIRDPARTY_OKVIS_LIBRARIES} glog::glog ${TARGET_OPENCV_NAME} spdlog::spdlog)
+    target_include_directories(${TARGET_OKVIS_NAME} PRIVATE "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>")
+    target_compile_definitions(${TARGET_OKVIS_NAME} PUBLIC DEPTHAI_TARGET_OKVIS)
+    target_compile_definitions(${TARGET_OKVIS_NAME} PUBLIC DEPTHAI_HAVE_OKVIS_SUPPORT)
+    target_link_libraries(${TARGET_OKVIS_NAME} PUBLIC ${TARGET_CORE_NAME})
+
+    if(COMMAND target_clangformat_setup)
+        target_clangformat_setup(${TARGET_OKVIS_NAME} "")
+    endif()
+
+    list(APPEND targets_to_export ${TARGET_OKVIS_NAME})
+
+    message(STATUS "OKVIS2 found. Target ${TARGET_OKVIS_NAME} enabled")
+endif()
+
+########################
 # Combined target
 ########################
 set(TARGET_ALL_ALIAS all)
@@ -1634,6 +1662,9 @@ if(DEPTHAI_SANITIZE)
     endif()
     if(DEPTHAI_HAVE_BASALT_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
         add_sanitizers(${TARGET_BASALT_NAME})
+    endif()
+    if(DEPTHAI_HAVE_OKVIS_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
+        add_sanitizers(${TARGET_OKVIS_NAME})
     endif()
     if(DEPTHAI_HAVE_PCL_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
         add_sanitizers(${TARGET_PCL_NAME})
