@@ -77,7 +77,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     Output passthrough{*this, {"imgPassthrough", DEFAULT_GROUP, {{DatatypeEnum::ImgFrame, true}}}};
     /**
      * Odometry at IMU rate (200+ Hz): latest SLAM pose propagated with bias-corrected IMU measurements.
-     * Same frames as `transform` (map -> body). Status = latest frame status (LOST if frame pose is > 1 s old).
+     * Same frames as `transform` (map -> body). Status follows the latest frame (LOST if the frame is over 1 s old or an IMU gap exceeds 200 ms).
      * Never blocks the node: a slow reader drops messages.
      */
     Output imuOdom{*this, {"imuOdom", DEFAULT_GROUP, {{DatatypeEnum::Odometry, true}}}};
@@ -98,7 +98,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     /// Reset all properties (including paths, blocking, numThreads, and localTransform) to their defaults.
     void setDefaultConfig();
 
-    /// Directory containing DBoW2 vocabulary file `small_voc.yml.gz`.
+    /// Directory containing DBoW2 vocabulary file `small_voc.yml.gz`. Leave empty to search the environment and default locations.
     void setVocabularyDir(const std::string& dir) {
         properties.vocabularyDir = dir;
     }
@@ -141,7 +141,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     /// World-frame transform applied to output poses. Default: -90 deg yaw (FLU world).
     void setLocalTransform(const std::shared_ptr<TransformData>& transform);
 
-    /// Override IMU -> left camera extrinsics.
+    /// Override the left optical camera-to-IMU transform, with translation in metres.
     void setImuExtrinsics(const std::shared_ptr<TransformData>& imuExtr);
 
     /// Run internal stereo Sync node on host (set true for offline dataset replay).
@@ -158,8 +158,6 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     void imuCB(std::shared_ptr<ADatatype> imuData);
 
     Input inSync{*this, {"inSync", DEFAULT_GROUP, false, 0, {{DatatypeEnum::MessageGroup, true}}}};
-
-    bool initialized = false;
 };
 
 }  // namespace node

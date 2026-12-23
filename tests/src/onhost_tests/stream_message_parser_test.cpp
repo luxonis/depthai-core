@@ -27,6 +27,56 @@ TEST_CASE("Promoted ImgDetectionsFilterConfig parses without beta dispatch") {
     REQUIRE(dai::StreamMessageParser::serializeMetadata(restored) == metadata);
 }
 
+TEST_CASE("Odometry decodes JSON written before tracking and angular velocity fields") {
+    const dai::Odometry pose(1, 2, 3, 0, 0, 0, 1, {4, 5, 6});
+    nlohmann::json legacy = pose;
+    legacy.erase("angularVelocity");
+    legacy.erase("status");
+    legacy.erase("mapStatus");
+
+    const auto restored = legacy.get<dai::Odometry>();
+    REQUIRE(restored.velocity.x == 4);
+    REQUIRE(restored.angularVelocity.x == 0);
+    REQUIRE(restored.angularVelocity.y == 0);
+    REQUIRE(restored.angularVelocity.z == 0);
+    REQUIRE(restored.status == dai::Odometry::TrackingStatus::OK);
+    REQUIRE(restored.mapStatus == dai::Odometry::MapStatus::NONE);
+}
+
+TEST_CASE("Odometry tracking fields roundtrip through stream metadata") {
+    dai::Odometry pose;
+    pose.angularVelocity = {0.4, -0.5, 0.6};
+    pose.status = dai::Odometry::TrackingStatus::DEGRADED;
+    pose.mapStatus = dai::Odometry::MapStatus::LOCALIZED;
+
+    auto restored = std::dynamic_pointer_cast<dai::Odometry>(dai::StreamMessageParser::parseMessage(dai::StreamMessageParser::serializeMetadata(pose)));
+    REQUIRE(restored != nullptr);
+    REQUIRE(restored->angularVelocity.x == pose.angularVelocity.x);
+    REQUIRE(restored->angularVelocity.y == pose.angularVelocity.y);
+    REQUIRE(restored->angularVelocity.z == pose.angularVelocity.z);
+    REQUIRE(restored->status == pose.status);
+    REQUIRE(restored->mapStatus == pose.mapStatus);
+}
+
+TEST_CASE("Odometry stream metadata keeps the legacy structure readable") {
+    dai::Odometry pose(1, 2, 3, 0, 0, 0, 1, {4, 5, 6});
+    const auto legacy = dai::utility::serialize(pose);
+    pose.angularVelocity = {0.4, -0.5, 0.6};
+    pose.status = dai::Odometry::TrackingStatus::DEGRADED;
+
+    dai::DatatypeEnum datatype;
+    std::vector<std::uint8_t> metadata;
+    pose.serialize(metadata, datatype);
+    REQUIRE(datatype == dai::DatatypeEnum::Odometry);
+    REQUIRE(metadata.size() > legacy.size());
+    REQUIRE(std::equal(legacy.begin(), legacy.end(), metadata.begin()));
+
+    dai::Odometry restored;
+    REQUIRE(dai::utility::deserialize(metadata, restored));
+    REQUIRE(restored.velocity.x == 4);
+    REQUIRE(restored.status == dai::Odometry::TrackingStatus::OK);
+}
+
 TEST_CASE("Correct message") {
     dai::ImgFrame frm;
     auto ser = dai::StreamMessageParser::serializeMetadata(frm);

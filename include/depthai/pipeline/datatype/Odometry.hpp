@@ -11,6 +11,7 @@ namespace dai {
  * Pose (inherited from TransformData): the body frame expressed in the reference frame (see OkvisSLAM.hpp).
  * NO COVARIANCE: the message carries no uncertainty. The estimator's covariance is not statistically consistent yet,
  * so none is published. Do not derive one from status.
+ * Legacy firmware can forward the pose and linear velocity. Re-encoding on legacy firmware also resets the tracking fields to their defaults.
  */
 class Odometry : public TransformData {
    public:
@@ -72,7 +73,11 @@ class Odometry : public TransformData {
         return DatatypeEnum::Odometry;
     }
 
-    DEPTHAI_SERIALIZE_DECL(Odometry, sequenceNum, ts, tsDevice, tsSystem, transform, velocity, angularVelocity, status, mapStatus);
+    DEPTHAI_SERIALIZE_DECL(Odometry, sequenceNum, ts, tsDevice, tsSystem, transform, velocity);
+
+   private:
+    friend class StreamMessageParser;
+    void deserializeMetadata(const std::uint8_t* metadata, std::size_t size);
 };
 
 }  // namespace dai

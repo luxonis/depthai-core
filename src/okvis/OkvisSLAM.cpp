@@ -98,14 +98,14 @@ cv::Mat toGray8(const std::shared_ptr<ImgFrame>& frame) {
 
 std::string findVocabularyDir(const std::string& explicitDir) {
     std::vector<std::string> candidates;
-    if(!explicitDir.empty()) candidates.push_back(explicitDir);
-    if(const char* envDir = std::getenv("OKVIS_VOCABULARY_DIR")) {
-        if(*envDir) candidates.emplace_back(envDir);
+    if(!explicitDir.empty()) {
+        candidates.push_back(explicitDir);
+    } else {
+        if(const char* envDir = std::getenv("OKVIS_VOCABULARY_DIR")) {
+            if(*envDir) candidates.emplace_back(envDir);
+        }
+        candidates.insert(candidates.end(), {".", "/app", "/app/libs", "/usr/local/share/okvis"});
     }
-    candidates.emplace_back(".");
-    candidates.emplace_back("/app");
-    candidates.emplace_back("/app/libs");
-    candidates.emplace_back("/usr/local/share/okvis");
     for(const auto& dir : candidates) {
         std::ifstream f(dir + "/small_voc.yml.gz");
         if(f.good()) return dir;
@@ -200,7 +200,8 @@ class OkvisSLAM::Impl {
 
     std::atomic<bool> ready{false};
     std::atomic<bool> stopping{false};
-    std::atomic<bool> estimatorStopped{false};
+    std::mutex initializationMtx;
+    std::string vocabularyDir;
 
     bool haveLastGoodPose = false;
     Eigen::Isometry3d lastGoodPose = Eigen::Isometry3d::Identity();
@@ -222,7 +223,7 @@ class OkvisSLAM::Impl {
         const Eigen::Isometry3d pose = localTransform * T_ws * T_i_body;
         const Eigen::Quaterniond q(pose.linear());
         const Eigen::Vector3d t = pose.translation();
-        const Eigen::Vector3d vel = localTransform.linear() * v_w;
+        const Eigen::Vector3d vel = localTransform.linear() * (v_w + T_ws.linear() * omega_s.cross(T_i_body.translation()));
         const Eigen::Vector3d gyro = T_i_body.linear().transpose() * omega_s;
 
         auto out = std::make_shared<Odometry>(t.x(), t.y(), t.z(), q.x(), q.y(), q.z(), q.w(), Point3d(vel.x(), vel.y(), vel.z()));
@@ -272,16 +273,40 @@ void OkvisSLAM::buildInternal() {
 }
 
 void OkvisSLAM::onStart() {
-    findVocabularyDir(properties.vocabularyDir);
-    if(properties.configPath.empty()) {
-        auto pipeline = getParentPipeline();
-        if(pipeline.isCalibrationDataAvailable()) {
-            const auto calibHandler = pipeline.getCalibrationData();
-            if(!properties.imuExtrinsics && static_cast<int>(calibHandler.getEepromData().imuExtrinsics.toCameraSocket) < 0) {
-                throw std::runtime_error(
-                    "OkvisSLAM: no camera-to-IMU extrinsics in device calibration. Calibrate IMU extrinsics, pass setImuExtrinsics(), or provide a YAML via "
-                    "setConfigPath().");
+    auto& d = *pimpl;
+    d.vocabularyDir = findVocabularyDir(properties.vocabularyDir);
+    ensureGlogInitialized();
+    if(!properties.configPath.empty()) {
+        cv::FileStorage config(properties.configPath, cv::FileStorage::READ);
+        const auto cameras = config["cameras"];
+        if(!cameras.isSeq() || cameras.size() != 2) {
+            throw std::runtime_error("OkvisSLAM: expected two camera entries in " + properties.configPath);
+        }
+        for(const auto& camera : cameras) {
+            const auto type = camera["distortion_type"];
+            const auto distortion = static_cast<std::string>(type);
+            const size_t coefficientCount = (distortion == "radialtangential8" || distortion == "plumb_bob8") ? 8 : 4;
+            const auto coefficients = camera["distortion_coefficients"];
+            const auto isSequence = [&](const char* name, size_t count) {
+                const auto field = camera[name];
+                return field.isSeq() && field.size() == count;
+            };
+            if(!isSequence("T_SC", 16) || !isSequence("image_dimension", 2) || !isSequence("focal_length", 2) || !isSequence("principal_point", 2)
+               || !type.isString() || !coefficients.isSeq() || coefficients.size() < coefficientCount) {
+                throw std::runtime_error("OkvisSLAM: incomplete camera calibration in " + properties.configPath);
             }
+        }
+        okvis::ViParametersReader reader(properties.configPath);
+        reader.getParameters(d.params);
+        if(d.params.nCameraSystem.numCameras() != 2 || d.params.nCameraSystem.distortionType(0) != d.params.nCameraSystem.distortionType(1)) {
+            throw std::runtime_error("OkvisSLAM: configure two cameras with the same distortion type in " + properties.configPath);
+        }
+    } else if(auto pipeline = getParentPipeline(); pipeline.isCalibrationDataAvailable()) {
+        const auto calibHandler = pipeline.getCalibrationData();
+        if(!properties.imuExtrinsics && static_cast<int>(calibHandler.getEepromData().imuExtrinsics.toCameraSocket) < 0) {
+            throw std::runtime_error(
+                "OkvisSLAM: no camera-to-IMU extrinsics in device calibration. Calibrate IMU extrinsics, pass setImuExtrinsics(), or provide a YAML via "
+                "setConfigPath().");
         }
     }
 }
@@ -317,17 +342,12 @@ void OkvisSLAM::runSyncOnHost(bool runOnHost) {
 }
 
 void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames) {
-    ensureGlogInitialized();
     auto& d = *pimpl;
     if(properties.localTransform) {
         d.localTransform = toIsometry(properties.localTransform->matrix);
     }
 
-    if(!properties.configPath.empty()) {
-        okvis::ViParametersReader reader(properties.configPath);
-        reader.getParameters(d.params);
-    } else {
-        auto pipeline = getParentPipeline();
+    if(properties.configPath.empty()) {
         CalibrationHandler calibHandler = getParentPipeline().getCalibrationData();
 
         d.params = okvis::ViParameters();
@@ -411,7 +431,12 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             specs.push_back(std::move(spec));
         }
 
-        const bool allPerspective = std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.model == CameraModel::Perspective; });
+        const auto model = specs.front().model;
+        if(std::any_of(specs.begin(), specs.end(), [&](const CamSpec& s) { return s.model != model; })) {
+            throw std::runtime_error("OkvisSLAM: configure matching distortion models for " + toString(specs.front().camID) + " and "
+                                     + toString(specs.back().camID) + ", or provide a YAML via setConfigPath().");
+        }
+        const bool allPerspective = model == CameraModel::Perspective;
         const bool allEqFit = allPerspective && std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.eqFit.has_value(); });
         const bool allRt4Fit = allPerspective && !allEqFit && std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.rt4Fit.has_value(); });
 
@@ -556,11 +581,10 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         d.imuOdometry.setGravity(d.params.imu.g);
     }
 
-    const std::string vocDir = findVocabularyDir(properties.vocabularyDir);
 #if defined(__linux__) && defined(__aarch64__)
     BigCoreAffinity bigCores;
 #endif
-    d.estimator = std::make_unique<okvis::ThreadedSlam>(d.params, vocDir);
+    d.estimator = std::make_unique<okvis::ThreadedSlam>(d.params, d.vocabularyDir);
     d.estimator->setBlocking(properties.blocking);
 
     d.estimator->setOptimisedGraphCallback([this](const okvis::State& state,
@@ -621,7 +645,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             std::vector<Point3f> pts;
             pts.reserve(landmarks->size());
             for(const auto& lm : *landmarks) {
-                if(lm.quality < 0.0 || std::abs(lm.point[3]) < 1e-6) continue;
+                if(std::abs(lm.point[3]) < 1e-6) continue;
                 const Eigen::Vector3d pW = lm.point.head<3>() / lm.point[3];
                 const Eigen::Vector3d pMap = impl.localTransform * pW;
                 if(!pMap.allFinite()) continue;
@@ -647,7 +671,6 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         impl.publishCv.notify_one();
     });
 
-    initialized = true;
     d.ready.store(true, std::memory_order_release);
     d.publishCv.notify_all();
 }
@@ -658,8 +681,10 @@ void OkvisSLAM::stereoCB(std::shared_ptr<ADatatype> in) {
     auto& d = *pimpl;
     if(d.stopping) return;
 
-    if(!initialized) {
+    if(!d.ready.load(std::memory_order_acquire)) {
         if(!d.imuStarted) return;
+        std::lock_guard<std::mutex> lock(d.initializationMtx);
+        if(d.stopping) return;
         std::vector<std::shared_ptr<ImgFrame>> imgFrames;
         if(auto l = group->get<ImgFrame>(leftInputName)) imgFrames.push_back(l);
         if(auto r = group->get<ImgFrame>(rightInputName)) imgFrames.push_back(r);
@@ -670,8 +695,9 @@ void OkvisSLAM::stereoCB(std::shared_ptr<ADatatype> in) {
             }
         }
         if(imgFrames.size() < 2) return;
-        initialize(imgFrames);
+        if(!d.ready) initialize(imgFrames);
     }
+    if(d.stopping) return;
 
     auto leftFrame = group->get<ImgFrame>(leftInputName);
     auto rightFrame = group->get<ImgFrame>(rightInputName);
@@ -790,10 +816,16 @@ void OkvisSLAM::run() {
             d.publishCv.wait_for(lck, std::chrono::milliseconds(1), [&]() { return !d.publishQueue.empty() || d.stopping.load() || !mainLoop(); });
         }
     }
-    if(d.estimator && !d.estimatorStopped.exchange(true)) {
-        d.estimator->stopThreading();
+    d.stopping = true;
+    okvis::ThreadedSlam* estimator;
+    {
+        std::lock_guard<std::mutex> lock(d.initializationMtx);
+        estimator = d.estimator.get();
+    }
+    if(estimator) {
+        estimator->stopThreading();
         if(d.params.estimator.do_final_ba && d.haveLastGoodPose) {
-            d.estimator->doFinalBa();
+            estimator->doFinalBa();
         }
     }
 }

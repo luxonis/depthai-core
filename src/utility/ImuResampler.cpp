@@ -45,9 +45,6 @@ std::vector<ImuResampler::Sample> ImuResampler::add(const IMUData& data) {
             gyro.emplace_back(tg, gyroCal.M * Eigen::Vector3d(g.x, g.y, g.z) + gyroCal.b);
         }
     }
-    while(accel.size() > MAX_QUEUED) accel.pop_front();
-    while(gyro.size() > MAX_QUEUED) gyro.pop_front();
-
     std::vector<Sample> out;
     while(!gyro.empty() && accel.size() >= 2) {
         const auto [t, w] = gyro.front();
@@ -62,6 +59,8 @@ std::vector<ImuResampler::Sample> ImuResampler::add(const IMUData& data) {
         if(prevPoint) out.push_back({t + timeOffsetNs, 0.5 * (acc + prevPoint->first), 0.5 * (w + prevPoint->second)});
         prevPoint.emplace(acc, w);
     }
+    while(accel.size() > MAX_QUEUED) accel.pop_front();
+    while(gyro.size() > MAX_QUEUED) gyro.pop_front();
     return out;
 }
 

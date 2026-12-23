@@ -205,6 +205,31 @@ To iterate on a local checkout of Basalt instead of letting vcpkg fetch it from 
 
 > ℹ️ By default (`DEPTHAI_VCPKG_INTERNAL_ONLY=ON`), vcpkg does not pull `basalt` and CMake resolves `basalt-headers` and `basalt_sdk` from `CMAKE_PREFIX_PATH`. If you build with `-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, vcpkg enables the `basalt` feature automatically; remove `"basalt"` from `vcpkg.json` (or `cmake/depthaiVcpkgFeatures.cmake`) while iterating locally.
 
+### Building with OKVIS2
+
+Enable `DEPTHAI_OKVIS_SUPPORT` to build `OkvisSLAM`. The node needs DepthAI OpenCV support and an installed OKVIS2 CMake package.
+
+For OKVIS2 revision [`b3481626`](https://github.com/smartroboticslab/okvis2/commit/b3481626), initialize the recursive submodules and build with the same OpenCV, Eigen, and glog packages as DepthAI. Point `CMAKE_PREFIX_PATH` at the matching vcpkg triplet prefix and enable `GFLAGS_USE_TARGET_NAMESPACE` when using a gflags-enabled glog. Use glog 0.7.1 with the DepthAI vcpkg build, including when building the Python module.
+
+The OKVIS2 install must export `DBoW2::DBoW2` and `opengv`. For this upstream revision, make its `okvisConfig.cmake.in` load the installed DBoW2 targets after `find_dependency(DBoW2)`, add `find_dependency(opengv)`, and replace `find_dependency(Glog)` with `find_dependency(glog CONFIG)`. When using the bundled submodules, install their targets and headers alongside OKVIS2.
+
+```bash
+cmake -S /path/to/okvis2 -B /path/to/okvis-build \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DBUILD_APPS=OFF -DBUILD_TESTS=OFF -DBUILD_ROS2=OFF -DUSE_NN=OFF \
+    -DGFLAGS_USE_TARGET_NAMESPACE=TRUE -DCMAKE_PREFIX_PATH=/path/to/vcpkg_installed/triplet \
+    -DCMAKE_INSTALL_PREFIX=/path/to/okvis-install
+cmake --build /path/to/okvis-build --target install --parallel 8
+
+cmake -S . -B build -DDEPTHAI_OKVIS_SUPPORT=ON -DDEPTHAI_OPENCV_SUPPORT=ON \
+    -DDEPTHAI_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH=/path/to/okvis-install
+cmake --build build --target okvis_slam_test --parallel 8
+ctest --test-dir build -R '^okvis_slam_test$' --output-on-failure
+```
+
+With `DEPTHAI_MERGED_TARGET=OFF`, link applications against `depthai::okvis`.
+At runtime, pass the directory containing OKVIS2's `resources/small_voc.yml.gz` to `setVocabularyDir()` or set `OKVIS_VOCABULARY_DIR`.
+
 ## Building the FW
 
 The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from

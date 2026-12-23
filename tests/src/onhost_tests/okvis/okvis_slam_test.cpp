@@ -11,6 +11,7 @@
 #include "depthai/properties/OkvisSLAMProperties.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "okvis/OkvisHelpers.hpp"
+#include "utility/ImuResampler.hpp"
 
 namespace {
 
@@ -222,6 +223,44 @@ TEST_CASE("OkvisSLAM start throws when vocabulary is missing") {
     REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("small_voc.yml.gz"));
 }
 
+TEST_CASE("OkvisImuOdometry holds after a discontinuity until a new frame") {
+    dai::okvis_slam::OkvisImuOdometry odom(GRAVITY);
+    const auto pose = Eigen::Isometry3d::Identity();
+    const auto zero = Eigen::Vector3d::Zero();
+    odom.restart(0, pose, Eigen::Vector3d::UnitX(), zero, zero, false);
+    REQUIRE(odom.add(restingSample(300 * MS)));
+    REQUIRE(odom.stale());
+    REQUIRE(odom.add(restingSample(305 * MS)));
+    REQUIRE(odom.pose().translation().isZero());
+    odom.restart(300 * MS, pose, Eigen::Vector3d::UnitX(), zero, zero, false);
+    REQUIRE_FALSE(odom.stale());
+    REQUIRE(odom.pose().translation().x() == Catch::Approx(0.005));
+}
+
+TEST_CASE("ImuResampler processes complete intervals in batches larger than its pending queue") {
+    dai::IMUData data;
+    for(int i = 1; i <= 2000; ++i) {
+        dai::IMUPacket packet{};
+        packet.acceleroMeter.timestamp.nsec = 5 * MS * i;
+        packet.gyroscope.timestamp = packet.acceleroMeter.timestamp;
+        data.packets.push_back(packet);
+    }
+    const auto samples = dai::utility::ImuResampler{}.add(data);
+    REQUIRE(samples.size() == 1999);
+    REQUIRE(samples.front().tNs == 10 * MS);
+}
+
+TEST_CASE("Distortion refits reject models that miss visible edge rays") {
+    const std::vector<float> noDistortion(8, 0.0f);
+    REQUIRE_FALSE(dai::okvis_slam::tryRefitRationalToEquidistant(noDistortion, 640, 400, 100, 100, 320, 200));
+    const std::vector<float> cancellingDistortion{1, 0, 0.0015f, 0, 0, 1, 0, 0};
+    const auto exactFit = dai::okvis_slam::tryRefitRationalToRadTan4(cancellingDistortion, 640, 400, 400, 400, 320, 200);
+    REQUIRE(exactFit);
+    REQUIRE(std::get<2>(*exactFit) < 1e-6);
+    const std::vector<float> barrelDistortion{0.5f, 0, 0.01f, 0, 0, 1, 0, 0};
+    REQUIRE_FALSE(dai::okvis_slam::tryRefitRationalToRadTan4(barrelDistortion, 640, 400, 400, 400, 320, 200));
+}
+
 TEST_CASE("OkvisSLAM rapid start and stop exits cleanly") {
     const auto tempDir =
         std::filesystem::temp_directory_path() / ("dai_okvis_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -235,15 +274,27 @@ TEST_CASE("OkvisSLAM rapid start and stop exits cleanly") {
         }
     } guard{tempDir};
 
-    for(int cycle = 0; cycle < 3; ++cycle) {
+    SECTION("Incomplete YAML throws from pipeline.start()") {
+        const auto yaml = tempDir / "incomplete.yaml";
+        { std::ofstream(yaml) << "%YAML:1.0\ncameras: [ {}, {} ]\n"; }
         dai::Pipeline p(false);
         auto slam = p.create<dai::node::OkvisSLAM>();
         slam->setVocabularyDir(tempDir.string());
+        slam->setConfigPath(yaml.string());
         slam->runSyncOnHost(true);
-        p.start();
-        REQUIRE(p.isRunning());
-        p.stop();
-        p.wait();
-        REQUIRE_FALSE(p.isRunning());
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("incomplete camera calibration"));
+    }
+    SECTION("Without frames the estimator shuts down cleanly") {
+        for(int cycle = 0; cycle < 3; ++cycle) {
+            dai::Pipeline p(false);
+            auto slam = p.create<dai::node::OkvisSLAM>();
+            slam->setVocabularyDir(tempDir.string());
+            slam->runSyncOnHost(true);
+            p.start();
+            REQUIRE(p.isRunning());
+            p.stop();
+            p.wait();
+            REQUIRE_FALSE(p.isRunning());
+        }
     }
 }

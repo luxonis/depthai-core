@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <opencv2/calib3d.hpp>
 #include <optional>
 #include <tuple>
 #include <vector>
@@ -41,8 +42,12 @@ class OkvisImuOdometry {
         bg = b_g;
         ba = b_a;
         held = hold;
+        discontinuity = false;
         if(!held) {
-            for(const auto& s : samples) integrate(s);
+            for(const auto& s : samples) {
+                integrate(s);
+                if(discontinuity) break;
+            }
         }
     }
 
@@ -55,7 +60,7 @@ class OkvisImuOdometry {
     }
 
     bool stale() const {
-        return !samples.empty() && samples.back().tNs - frameTNs > MAX_AGE_NS;
+        return discontinuity || (!samples.empty() && samples.back().tNs - frameTNs > MAX_AGE_NS);
     }
 
     int64_t timestampNs() const {
@@ -80,8 +85,12 @@ class OkvisImuOdometry {
    private:
     void integrate(const ImuSample& s) {
         const double dt = static_cast<double>(s.tNs - stateTNs) * 1e-9;
+        if(dt <= 0.0) return;
+        if(dt > 0.2) {
+            discontinuity = true;
+            return;
+        }
         stateTNs = s.tNs;
-        if(dt <= 0.0 || dt > 0.2) return;
         const Eigen::Vector3d omega = s.gyro - bg;
         const Eigen::Vector3d accBody = s.accel - ba;
         const double theta = omega.norm() * dt;
@@ -103,6 +112,7 @@ class OkvisImuOdometry {
     int64_t frameTNs = -1;
     int64_t stateTNs = -1;
     bool held = false;
+    bool discontinuity = false;
     Eigen::Vector3d pW = Eigen::Vector3d::Zero();
     Eigen::Quaterniond qWS = Eigen::Quaterniond::Identity();
     Eigen::Vector3d vW = Eigen::Vector3d::Zero();
@@ -111,135 +121,106 @@ class OkvisImuOdometry {
     std::deque<ImuSample> samples;
 };
 
+struct DistortionSample {
+    cv::Point2d ray;
+    cv::Point2d pixel;
+};
+
+inline std::vector<DistortionSample> sampleVisibleRays(const std::vector<float>& rawDist, int width, int height, double fx, double fy, double cx, double cy) {
+    if(width < 2 || height < 2 || !(fx > 0.0) || !(fy > 0.0)) return {};
+    if(!std::all_of(rawDist.begin(), rawDist.end(), [](float value) { return std::isfinite(value); })) return {};
+
+    const cv::Matx33d K(fx, 0, cx, 0, fy, cy, 0, 0, 1);
+    std::array<double, 14> coefficients{};
+    std::copy_n(rawDist.begin(), std::min(rawDist.size(), coefficients.size()), coefficients.begin());
+    const cv::Mat dist = cv::Mat(coefficients).reshape(1, 1);
+    constexpr int NX = 33;
+    constexpr int NY = 21;
+    std::vector<cv::Point2d> pixels;
+    pixels.reserve(NX * NY);
+    for(int y = 0; y < NY; ++y) {
+        for(int x = 0; x < NX; ++x) {
+            pixels.emplace_back(double(x) * (width - 1) / (NX - 1), double(y) * (height - 1) / (NY - 1));
+        }
+    }
+
+    std::vector<cv::Point2d> rays;
+    cv::undistortPoints(pixels, rays, K, dist, cv::noArray(), cv::noArray(), {cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-8});
+    std::vector<cv::Point3d> points;
+    points.reserve(rays.size());
+    for(const auto& ray : rays) points.emplace_back(ray.x, ray.y, 1.0);
+    std::vector<cv::Point2d> reprojected;
+    cv::projectPoints(points, cv::Vec3d{}, cv::Vec3d{}, K, dist, reprojected);
+
+    std::vector<DistortionSample> samples;
+    samples.reserve(pixels.size());
+    for(size_t i = 0; i < pixels.size(); ++i) {
+        if(!(cv::norm(reprojected[i] - pixels[i]) <= 0.01)) return {};
+        samples.push_back({rays[i], pixels[i]});
+    }
+    return samples;
+}
+
 inline std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefitRationalToEquidistant(
     const std::vector<float>& rawDist, int width, int height, double fx, double fy, double cx, double cy) {
-    constexpr std::array<double, 7> FIT_LIMITS_DEG = {75.0, 72.5, 70.0, 67.5, 65.0, 62.5, 60.0};
-    constexpr double FIT_MAX_ERROR_PX = 0.2;
-    constexpr int NUM_SAMPLES = 3000;
-    constexpr double PI = 3.14159265358979323846;
-
-    std::array<double, 8> d{};
-    for(size_t i = 0; i < std::min<size_t>(rawDist.size(), 8); ++i) d[i] = static_cast<double>(rawDist[i]);
-    if(std::max(std::abs(d[2]), std::abs(d[3])) > 1e-3) return std::nullopt;
+    if(rawDist.size() > 3 && std::max(std::abs(rawDist[2]), std::abs(rawDist[3])) > 1e-3) return std::nullopt;
     for(size_t i = 8; i < rawDist.size(); ++i) {
-        if(std::abs(static_cast<double>(rawDist[i])) > 1e-9) return std::nullopt;
+        if(std::abs(rawDist[i]) > 1e-9) return std::nullopt;
     }
-
-    const double k1 = d[0], k2 = d[1], k3 = d[4], k4 = d[5], k5 = d[6], k6 = d[7];
-    double rCorner = 0.0;
-    for(double u : {0.0, static_cast<double>(width)}) {
-        for(double v : {0.0, static_cast<double>(height)}) {
-            rCorner = std::max(rCorner, std::hypot((u - cx) / fx, (v - cy) / fy));
-        }
+    const auto samples = sampleVisibleRays(rawDist, width, height, fx, fy, cx, cy);
+    if(samples.empty()) return std::nullopt;
+    const auto n = static_cast<Eigen::Index>(samples.size());
+    Eigen::MatrixXd A(2 * n, 4);
+    Eigen::VectorXd b(2 * n);
+    double maxTheta = 0.0;
+    for(Eigen::Index i = 0; i < n; ++i) {
+        const auto& [ray, pixel] = samples[static_cast<size_t>(i)];
+        const double r = std::hypot(ray.x, ray.y);
+        const double theta = std::atan(r);
+        const double theta2 = theta * theta;
+        const double scale = r > 0.0 ? theta / r : 1.0;
+        const Eigen::RowVector4d terms(theta2, theta2 * theta2, theta2 * theta2 * theta2, std::pow(theta2, 4));
+        const double u = fx * ray.x * scale;
+        const double v = fy * ray.y * scale;
+        A.row(i) = u * terms;
+        A.row(n + i) = v * terms;
+        b(i) = pixel.x - cx - u;
+        b(n + i) = pixel.y - cy - v;
+        maxTheta = std::max(maxTheta, theta);
     }
-    const double fMax = std::max(fx, fy);
-
-    for(double limitDeg : FIT_LIMITS_DEG) {
-        const double limitRad = limitDeg * PI / 180.0;
-        std::vector<double> thetas;
-        std::vector<double> rds;
-        thetas.reserve(NUM_SAMPLES);
-        rds.reserve(NUM_SAMPLES);
-        double prevRd = 0.0;
-        for(int i = 0; i < NUM_SAMPLES; ++i) {
-            const double th = 1e-3 + (limitRad - 1e-3) * static_cast<double>(i) / static_cast<double>(NUM_SAMPLES - 1);
-            const double t = std::tan(th);
-            const double r2 = t * t;
-            const double r4 = r2 * r2;
-            const double r6 = r4 * r2;
-            const double den = 1.0 + k4 * r2 + k5 * r4 + k6 * r6;
-            if(den <= 0.0) break;
-            const double rd = t * (1.0 + k1 * r2 + k2 * r4 + k3 * r6) / den;
-            if(rd <= prevRd || rd > rCorner) break;
-            prevRd = rd;
-            thetas.push_back(th);
-            rds.push_back(rd);
-        }
-        const Eigen::Index n = static_cast<Eigen::Index>(thetas.size());
-        if(n < 100) continue;
-
-        Eigen::MatrixXd A(n, 4);
-        Eigen::VectorXd b(n);
-        for(Eigen::Index i = 0; i < n; ++i) {
-            const double th = thetas[static_cast<size_t>(i)];
-            const double th2 = th * th;
-            const double th3 = th2 * th;
-            A(i, 0) = th3;
-            A(i, 1) = th3 * th2;
-            A(i, 2) = th3 * th2 * th2;
-            A(i, 3) = th3 * th2 * th2 * th2;
-            b(i) = rds[static_cast<size_t>(i)] - th;
-        }
-        const Eigen::Vector4d k = A.colPivHouseholderQr().solve(b);
-        const double errPx = (A * k - b).cwiseAbs().maxCoeff() * fMax;
-        if(errPx <= FIT_MAX_ERROR_PX) {
-            const double fovDeg = thetas.back() * 180.0 / PI;
-            return std::make_tuple(std::array<double, 4>{k(0), k(1), k(2), k(3)}, errPx, fovDeg);
-        }
-    }
-    return std::nullopt;
+    const Eigen::Vector4d k = A.colPivHouseholderQr().solve(b);
+    const Eigen::VectorXd res = A * k - b;
+    const double maxPx = (res.head(n).cwiseAbs2() + res.tail(n).cwiseAbs2()).maxCoeff();
+    if(!res.allFinite() || maxPx > 0.2 * 0.2) return std::nullopt;
+    constexpr double PI = 3.14159265358979323846;
+    return std::make_tuple(std::array<double, 4>{k(0), k(1), k(2), k(3)}, std::sqrt(maxPx), maxTheta * 180.0 / PI);
 }
 
 inline std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefitRationalToRadTan4(
     const std::vector<float>& rawDist, int width, int height, double fx, double fy, double cx, double cy) {
-    if(rawDist.size() < 8 || fx <= 0.0 || fy <= 0.0 || width <= 0 || height <= 0) return std::nullopt;
-    std::array<double, 8> d{};
-    for(size_t i = 0; i < 8; ++i) d[i] = static_cast<double>(rawDist[i]);
-    const double k1 = d[0], k2 = d[1], p1 = d[2], p2 = d[3], k3 = d[4], k4 = d[5], k5 = d[6], k6 = d[7];
-    if(std::max({std::abs(k4), std::abs(k5), std::abs(k6)}) <= 0.5) return std::nullopt;
-
-    constexpr int NX = 33;
-    constexpr int NY = 21;
-    std::vector<std::array<double, 4>> samples;
-    samples.reserve(NX * NY);
-    for(int iy = 0; iy < NY; ++iy) {
-        const double v = static_cast<double>(iy) * static_cast<double>(height - 1) / static_cast<double>(NY - 1);
-        const double y = (v - cy) / fy;
-        for(int ix = 0; ix < NX; ++ix) {
-            const double u = static_cast<double>(ix) * static_cast<double>(width - 1) / static_cast<double>(NX - 1);
-            const double x = (u - cx) / fx;
-            const double r2 = x * x + y * y;
-            const double r4 = r2 * r2;
-            const double r6 = r4 * r2;
-            const double den = 1.0 + k4 * r2 + k5 * r4 + k6 * r6;
-            if(den <= 0.05) continue;
-            const double radial = (1.0 + k1 * r2 + k2 * r4 + k3 * r6) / den;
-            const double xy2 = 2.0 * x * y;
-            const double xd = x * radial + xy2 * p1 + p2 * (r2 + 2.0 * x * x);
-            const double yd = y * radial + p1 * (r2 + 2.0 * y * y) + xy2 * p2;
-            if(!std::isfinite(xd) || !std::isfinite(yd)) continue;
-            samples.push_back({x, y, xd, yd});
-        }
-    }
-    const Eigen::Index n = static_cast<Eigen::Index>(samples.size());
-    if(n < 200) return std::nullopt;
+    if(rawDist.size() < 8 || std::max({std::abs(rawDist[5]), std::abs(rawDist[6]), std::abs(rawDist[7])}) <= 0.5) return std::nullopt;
+    const auto samples = sampleVisibleRays(rawDist, width, height, fx, fy, cx, cy);
+    if(samples.empty()) return std::nullopt;
+    const auto n = static_cast<Eigen::Index>(samples.size());
 
     Eigen::MatrixXd A(2 * n, 4);
     Eigen::VectorXd b(2 * n);
     for(Eigen::Index i = 0; i < n; ++i) {
-        const auto& s = samples[static_cast<size_t>(i)];
-        const double x = s[0], y = s[1], xd = s[2], yd = s[3];
+        const auto& [ray, pixel] = samples[static_cast<size_t>(i)];
+        const double x = ray.x, y = ray.y;
         const double r2 = x * x + y * y;
         const double r4 = r2 * r2;
         const double xy2 = 2.0 * x * y;
-        A(i, 0) = x * r2;
-        A(i, 1) = x * r4;
-        A(i, 2) = xy2;
-        A(i, 3) = r2 + 2.0 * x * x;
-        b(i) = xd - x;
-        A(n + i, 0) = y * r2;
-        A(n + i, 1) = y * r4;
-        A(n + i, 2) = r2 + 2.0 * y * y;
-        A(n + i, 3) = xy2;
-        b(n + i) = yd - y;
+        A.row(i) = fx * Eigen::RowVector4d(x * r2, x * r4, xy2, r2 + 2.0 * x * x);
+        b(i) = pixel.x - cx - fx * x;
+        A.row(n + i) = fy * Eigen::RowVector4d(y * r2, y * r4, r2 + 2.0 * y * y, xy2);
+        b(n + i) = pixel.y - cy - fy * y;
     }
     const Eigen::Vector4d c = A.colPivHouseholderQr().solve(b);
-    if(!c.allFinite() || std::max(std::abs(c(0)), std::abs(c(1))) > 1.0) return std::nullopt;
     const Eigen::VectorXd res = A * c - b;
-    const double fMax = std::max(fx, fy);
-    const double rmsPx = std::sqrt(res.squaredNorm() / static_cast<double>(n)) * fMax;
-    const double maxPx = res.cwiseAbs().maxCoeff() * fMax;
-    if(maxPx > 1.0) return std::nullopt;
+    const double maxPx = std::sqrt((res.head(n).cwiseAbs2() + res.tail(n).cwiseAbs2()).maxCoeff());
+    if(!res.allFinite() || maxPx > 1.0 || std::max(std::abs(c(0)), std::abs(c(1))) > 1.0) return std::nullopt;
+    const double rmsPx = std::sqrt(res.squaredNorm() / static_cast<double>(n));
     return std::make_tuple(std::array<double, 4>{c(0), c(1), c(2), c(3)}, rmsPx, maxPx);
 }
 
