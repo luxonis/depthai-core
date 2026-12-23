@@ -588,7 +588,8 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         Eigen::Isometry3d poseToSend = T_WS;
         Eigen::Vector3d velToSend = state.v_W;
         Eigen::Vector3d omegaToSend = state.omega_S;
-        if(!T_WS.matrix().allFinite() || !state.v_W.allFinite() || !state.omega_S.allFinite() || state.v_W.norm() > 35.0) {
+        const bool nonFinite = !T_WS.matrix().allFinite() || !state.v_W.allFinite() || !state.omega_S.allFinite();
+        if(nonFinite) {
             status = Odometry::TrackingStatus::LOST;
         }
         {
@@ -597,6 +598,8 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             if(status == Odometry::TrackingStatus::LOST) {
                 if(impl.haveLastGoodPose) {
                     poseToSend = impl.lastGoodPose;
+                } else if(nonFinite) {
+                    poseToSend = Eigen::Isometry3d::Identity();
                 }
                 velToSend.setZero();
                 omegaToSend.setZero();

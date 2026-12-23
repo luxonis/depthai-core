@@ -123,7 +123,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
         properties.publishMapPoints = publish;
     }
 
-    /// Apply device EEPROM IMU calibration (when not using a YAML config). Default: false.
+    /// Apply device EEPROM IMU calibration (when not using a YAML config). Default: true.
     void setUseImuCalibration(bool use) {
         properties.useImuCalibration = use;
     }

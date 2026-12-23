@@ -239,7 +239,7 @@ inline std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefit
     const double fMax = std::max(fx, fy);
     const double rmsPx = std::sqrt(res.squaredNorm() / static_cast<double>(n)) * fMax;
     const double maxPx = res.cwiseAbs().maxCoeff() * fMax;
-    if(rmsPx > 2.5) return std::nullopt;
+    if(maxPx > 1.0) return std::nullopt;
     return std::make_tuple(std::array<double, 4>{c(0), c(1), c(2), c(3)}, rmsPx, maxPx);
 }
 
