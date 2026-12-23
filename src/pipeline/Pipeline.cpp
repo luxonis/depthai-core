@@ -639,11 +639,7 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
                 info.deviceId = device->getDeviceInfo().getDeviceId();  // Must match the deviceId filter of DeviceBase::startPipelineImpl; no RPC
             }
             deviceNode->getProperties().serialize(info.properties, type);
-            if(std::string(deviceNode->getName()) == "DeviceNodeGroup") {
-                info.logLevel = LogLevel::OFF;
-            } else {
-                info.logLevel = deviceNode->getLogLevel();
-            }
+            info.logLevel = deviceNode->ThreadedNode::getLogLevel();
         }
         const auto inputs = node->getInputRefs();
         const auto outputs = node->getOutputRefs();
