@@ -18,6 +18,7 @@
 #include <okvis/ViParametersReader.hpp>
 #include <okvis/cameras/EquidistantDistortion.hpp>
 #include <okvis/cameras/PinholeCamera.hpp>
+#include <okvis/cameras/RadialTangentialDistortion.hpp>
 #include <okvis/cameras/RadialTangentialDistortion8.hpp>
 #include <opencv2/core.hpp>
 #include <thread>
@@ -333,6 +334,23 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         CameraBoardSocket firstCam = CameraBoardSocket::AUTO;
         Eigen::Isometry3d T_SC_0 = Eigen::Isometry3d::Identity();
 
+        struct CamSpec {
+            CameraBoardSocket camID;
+            int w;
+            int h;
+            double fx;
+            double fy;
+            double cx;
+            double cy;
+            CameraModel model;
+            std::vector<float> dist;
+            std::shared_ptr<const okvis::kinematics::Transformation> T_SC_ptr;
+            std::optional<std::tuple<std::array<double, 4>, double, double>> eqFit;
+            std::optional<std::tuple<std::array<double, 4>, double, double>> rt4Fit;
+        };
+        std::vector<CamSpec> specs;
+        specs.reserve(frames.size());
+
         for(size_t idx = 0; idx < frames.size(); ++idx) {
             const auto& frame = frames[idx];
             const int w = static_cast<int>(frame->getWidth());
@@ -358,60 +376,95 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
                 T_SC = T_SC_0 * T_c0_ck;
             }
 
-            const auto frameK = frame->getTransformation().getIntrinsicMatrix();
-            const bool haveFrameK = frameK[0][0] > 0.0f && frameK[1][1] > 0.0f;
+            const bool haveFrameK = frame->getTransformation().isValid();
+            const auto frameK = haveFrameK ? frame->getTransformation().getIntrinsicMatrix() : std::array<std::array<float, 3>, 3>{};
             const auto K = haveFrameK ? std::vector<std::vector<float>>{{frameK[0][0], frameK[0][1], frameK[0][2]},
                                                                         {frameK[1][0], frameK[1][1], frameK[1][2]},
                                                                         {frameK[2][0], frameK[2][1], frameK[2][2]}}
                                       : calibHandler.getCameraIntrinsics(camID, w, h);
             const auto model = calibHandler.getDistortionModel(camID);
+            if(model != CameraModel::Perspective && model != CameraModel::Fisheye) {
+                throw std::runtime_error("OkvisSLAM: unsupported camera distortion model for " + toString(camID));
+            }
             const auto dist = calibHandler.getDistortionCoefficients(camID);
             const double fx = double(K[0][0]);
             const double fy = double(K[1][1]);
             const double cx = double(K[0][2]);
             const double cy = double(K[1][2]);
 
-            auto T_SC_ptr = std::make_shared<const okvis::kinematics::Transformation>(toOkvisTransform(T_SC));
+            CamSpec spec{camID,
+                         w,
+                         h,
+                         fx,
+                         fy,
+                         cx,
+                         cy,
+                         model,
+                         dist,
+                         std::make_shared<const okvis::kinematics::Transformation>(toOkvisTransform(T_SC)),
+                         std::nullopt,
+                         std::nullopt};
+            if(model == CameraModel::Perspective) {
+                spec.eqFit = okvis_slam::tryRefitRationalToEquidistant(dist, w, h, fx, fy, cx, cy);
+                spec.rt4Fit = okvis_slam::tryRefitRationalToRadTan4(dist, w, h, fx, fy, cx, cy);
+            }
+            specs.push_back(std::move(spec));
+        }
+
+        const bool allPerspective = std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.model == CameraModel::Perspective; });
+        const bool allEqFit = allPerspective && std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.eqFit.has_value(); });
+        const bool allRt4Fit = allPerspective && !allEqFit && std::all_of(specs.begin(), specs.end(), [](const CamSpec& s) { return s.rt4Fit.has_value(); });
+
+        for(const auto& s : specs) {
             okvis::cameras::NCameraSystem::CameraType camType;
             camType.isColour = false;
             camType.depthType.isDepthCamera = false;
             camType.isUsed = true;
 
-            if(model == CameraModel::Perspective) {
-                if(const auto fit = okvis_slam::tryRefitRationalToEquidistant(dist, w, h, fx, fy, cx, cy)) {
-                    const auto& [k, errPx, fovDeg] = *fit;
-                    LOG(INFO) << "OkvisSLAM: " << toString(camID) << " rational distortion refitted as equidistant within " << fovDeg << " deg (max error "
-                              << errPx << " px)";
-                    auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::EquidistantDistortion>>(
-                        w, h, fx, fy, cx, cy, okvis::cameras::EquidistantDistortion(k[0], k[1], k[2], k[3]));
-                    cam->initialiseUndistortMaps();
-                    cam->initialiseCameraAwarenessMaps();
-                    d.params.nCameraSystem.addCamera(
-                        T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
-                } else {
-                    std::array<double, 8> dc{};
-                    for(size_t i = 0; i < std::min<size_t>(dist.size(), 8); ++i) dc[i] = double(dist[i]);
-                    auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::RadialTangentialDistortion8>>(
-                        w, h, fx, fy, cx, cy, okvis::cameras::RadialTangentialDistortion8(dc[0], dc[1], dc[2], dc[3], dc[4], dc[5], dc[6], dc[7]));
-                    cam->initialiseUndistortMaps();
-                    cam->initialiseCameraAwarenessMaps();
-                    d.params.nCameraSystem.addCamera(T_SC_ptr,
-                                                     std::static_pointer_cast<const okvis::cameras::CameraBase>(cam),
-                                                     okvis::cameras::NCameraSystem::RadialTangential8,
-                                                     true,
-                                                     camType);
-                }
-            } else if(model == CameraModel::Fisheye) {
+            if(s.model == CameraModel::Fisheye) {
                 std::array<double, 4> dc{};
-                for(size_t i = 0; i < std::min<size_t>(dist.size(), 4); ++i) dc[i] = double(dist[i]);
+                for(size_t i = 0; i < std::min<size_t>(s.dist.size(), 4); ++i) dc[i] = double(s.dist[i]);
                 auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::EquidistantDistortion>>(
-                    w, h, fx, fy, cx, cy, okvis::cameras::EquidistantDistortion(dc[0], dc[1], dc[2], dc[3]));
+                    s.w, s.h, s.fx, s.fy, s.cx, s.cy, okvis::cameras::EquidistantDistortion(dc[0], dc[1], dc[2], dc[3]));
                 cam->initialiseUndistortMaps();
                 cam->initialiseCameraAwarenessMaps();
                 d.params.nCameraSystem.addCamera(
-                    T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
+                    s.T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
+            } else if(allEqFit) {
+                const auto& [k, errPx, fovDeg] = *s.eqFit;
+                LOG(INFO) << "OkvisSLAM: " << toString(s.camID) << " rational distortion refitted as equidistant within " << fovDeg << " deg (max error "
+                          << errPx << " px)";
+                auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::EquidistantDistortion>>(
+                    s.w, s.h, s.fx, s.fy, s.cx, s.cy, okvis::cameras::EquidistantDistortion(k[0], k[1], k[2], k[3]));
+                cam->initialiseUndistortMaps();
+                cam->initialiseCameraAwarenessMaps();
+                d.params.nCameraSystem.addCamera(
+                    s.T_SC_ptr, std::static_pointer_cast<const okvis::cameras::CameraBase>(cam), okvis::cameras::NCameraSystem::Equidistant, true, camType);
+            } else if(allRt4Fit) {
+                const auto& [k, rmsPx, maxPx] = *s.rt4Fit;
+                LOG(INFO) << "OkvisSLAM: " << toString(s.camID) << " rational distortion refitted as radialtangential (rms " << rmsPx << " px, max " << maxPx
+                          << " px)";
+                auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::RadialTangentialDistortion>>(
+                    s.w, s.h, s.fx, s.fy, s.cx, s.cy, okvis::cameras::RadialTangentialDistortion(k[0], k[1], k[2], k[3]));
+                cam->initialiseUndistortMaps();
+                cam->initialiseCameraAwarenessMaps();
+                d.params.nCameraSystem.addCamera(s.T_SC_ptr,
+                                                 std::static_pointer_cast<const okvis::cameras::CameraBase>(cam),
+                                                 okvis::cameras::NCameraSystem::RadialTangential,
+                                                 true,
+                                                 camType);
             } else {
-                throw std::runtime_error("OkvisSLAM: unsupported camera distortion model for " + toString(camID));
+                std::array<double, 8> dc{};
+                for(size_t i = 0; i < std::min<size_t>(s.dist.size(), 8); ++i) dc[i] = double(s.dist[i]);
+                auto cam = std::make_shared<okvis::cameras::PinholeCamera<okvis::cameras::RadialTangentialDistortion8>>(
+                    s.w, s.h, s.fx, s.fy, s.cx, s.cy, okvis::cameras::RadialTangentialDistortion8(dc[0], dc[1], dc[2], dc[3], dc[4], dc[5], dc[6], dc[7]));
+                cam->initialiseUndistortMaps();
+                cam->initialiseCameraAwarenessMaps();
+                d.params.nCameraSystem.addCamera(s.T_SC_ptr,
+                                                 std::static_pointer_cast<const okvis::cameras::CameraBase>(cam),
+                                                 okvis::cameras::NCameraSystem::RadialTangential8,
+                                                 true,
+                                                 camType);
             }
         }
 
@@ -535,6 +588,9 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         Eigen::Isometry3d poseToSend = T_WS;
         Eigen::Vector3d velToSend = state.v_W;
         Eigen::Vector3d omegaToSend = state.omega_S;
+        if(!T_WS.matrix().allFinite() || !state.v_W.allFinite() || !state.omega_S.allFinite() || state.v_W.norm() > 35.0) {
+            status = Odometry::TrackingStatus::LOST;
+        }
         {
             std::lock_guard<std::mutex> lck(impl.propMtx);
             impl.frameStatus = status;
@@ -562,7 +618,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             std::vector<Point3f> pts;
             pts.reserve(landmarks->size());
             for(const auto& lm : *landmarks) {
-                if(lm.quality < 0.01 || std::abs(lm.point[3]) < 1e-6) continue;
+                if(lm.quality < 0.0 || std::abs(lm.point[3]) < 1e-6) continue;
                 const Eigen::Vector3d pW = lm.point.head<3>() / lm.point[3];
                 const Eigen::Vector3d pMap = impl.localTransform * pW;
                 if(!pMap.allFinite()) continue;

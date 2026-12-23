@@ -10,7 +10,6 @@ int64_t toNs(const IMUReport& r) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(r.getTimestamp().time_since_epoch()).count();
 }
 
-// EEPROM [M | b] (camera-aligned frame) -> R^T M R, R^T b (raw IMU frame).
 void toRawFrame(const std::vector<std::vector<float>>& m, const Eigen::Matrix3d& R, Eigen::Matrix3d& M, Eigen::Vector3d& b) {
     if(m.size() != 3 || m[0].size() < 4 || m[1].size() < 4 || m[2].size() < 4) return;
     for(int r = 0; r < 3; r++) {
@@ -49,7 +48,6 @@ std::vector<ImuResampler::Sample> ImuResampler::add(const IMUData& data) {
     while(accel.size() > MAX_QUEUED) accel.pop_front();
     while(gyro.size() > MAX_QUEUED) gyro.pop_front();
 
-    // Emit every gyro sample bracketed by two accel samples, with accel interpolated to its time.
     std::vector<Sample> out;
     while(!gyro.empty() && accel.size() >= 2) {
         const auto [t, w] = gyro.front();

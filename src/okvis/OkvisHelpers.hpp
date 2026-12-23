@@ -180,5 +180,68 @@ inline std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefit
     return std::nullopt;
 }
 
+inline std::optional<std::tuple<std::array<double, 4>, double, double>> tryRefitRationalToRadTan4(
+    const std::vector<float>& rawDist, int width, int height, double fx, double fy, double cx, double cy) {
+    if(rawDist.size() < 8 || fx <= 0.0 || fy <= 0.0 || width <= 0 || height <= 0) return std::nullopt;
+    std::array<double, 8> d{};
+    for(size_t i = 0; i < 8; ++i) d[i] = static_cast<double>(rawDist[i]);
+    const double k1 = d[0], k2 = d[1], p1 = d[2], p2 = d[3], k3 = d[4], k4 = d[5], k5 = d[6], k6 = d[7];
+    if(std::max({std::abs(k4), std::abs(k5), std::abs(k6)}) <= 0.5) return std::nullopt;
+
+    constexpr int NX = 33;
+    constexpr int NY = 21;
+    std::vector<std::array<double, 4>> samples;
+    samples.reserve(NX * NY);
+    for(int iy = 0; iy < NY; ++iy) {
+        const double v = static_cast<double>(iy) * static_cast<double>(height - 1) / static_cast<double>(NY - 1);
+        const double y = (v - cy) / fy;
+        for(int ix = 0; ix < NX; ++ix) {
+            const double u = static_cast<double>(ix) * static_cast<double>(width - 1) / static_cast<double>(NX - 1);
+            const double x = (u - cx) / fx;
+            const double r2 = x * x + y * y;
+            const double r4 = r2 * r2;
+            const double r6 = r4 * r2;
+            const double den = 1.0 + k4 * r2 + k5 * r4 + k6 * r6;
+            if(den <= 0.05) continue;
+            const double radial = (1.0 + k1 * r2 + k2 * r4 + k3 * r6) / den;
+            const double xy2 = 2.0 * x * y;
+            const double xd = x * radial + xy2 * p1 + p2 * (r2 + 2.0 * x * x);
+            const double yd = y * radial + p1 * (r2 + 2.0 * y * y) + xy2 * p2;
+            if(!std::isfinite(xd) || !std::isfinite(yd)) continue;
+            samples.push_back({x, y, xd, yd});
+        }
+    }
+    const Eigen::Index n = static_cast<Eigen::Index>(samples.size());
+    if(n < 200) return std::nullopt;
+
+    Eigen::MatrixXd A(2 * n, 4);
+    Eigen::VectorXd b(2 * n);
+    for(Eigen::Index i = 0; i < n; ++i) {
+        const auto& s = samples[static_cast<size_t>(i)];
+        const double x = s[0], y = s[1], xd = s[2], yd = s[3];
+        const double r2 = x * x + y * y;
+        const double r4 = r2 * r2;
+        const double xy2 = 2.0 * x * y;
+        A(i, 0) = x * r2;
+        A(i, 1) = x * r4;
+        A(i, 2) = xy2;
+        A(i, 3) = r2 + 2.0 * x * x;
+        b(i) = xd - x;
+        A(n + i, 0) = y * r2;
+        A(n + i, 1) = y * r4;
+        A(n + i, 2) = r2 + 2.0 * y * y;
+        A(n + i, 3) = xy2;
+        b(n + i) = yd - y;
+    }
+    const Eigen::Vector4d c = A.colPivHouseholderQr().solve(b);
+    if(!c.allFinite() || std::max(std::abs(c(0)), std::abs(c(1))) > 1.0) return std::nullopt;
+    const Eigen::VectorXd res = A * c - b;
+    const double fMax = std::max(fx, fy);
+    const double rmsPx = std::sqrt(res.squaredNorm() / static_cast<double>(n)) * fMax;
+    const double maxPx = res.cwiseAbs().maxCoeff() * fMax;
+    if(rmsPx > 2.5) return std::nullopt;
+    return std::make_tuple(std::array<double, 4>{c(0), c(1), c(2), c(3)}, rmsPx, maxPx);
+}
+
 }  // namespace okvis_slam
 }  // namespace dai

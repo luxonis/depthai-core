@@ -26,7 +26,7 @@ struct OkvisSLAMProperties : PropertiesSerializable<Properties, OkvisSLAMPropert
     double absoluteThreshold = 0.0;
     std::int32_t numKeyframes = 0;
     bool publishMapPoints = false;
-    bool useImuCalibration = true;
+    bool useImuCalibration = false;
     bool useSpecTranslation = true;
     std::int64_t imuTimeOffsetNs = 0;
     std::optional<Transform> imuExtrinsics;
