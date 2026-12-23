@@ -43,6 +43,7 @@
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
 #include "device/DeviceReplayCache.hpp"
+#include "device/LocalDeviceRuntime.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
@@ -230,6 +231,9 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
 }
 
 std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::milliseconds timeout, const std::function<void()>& cb) {
+    if(detail::hasLocalDeviceRuntime()) {
+        return {true, DeviceInfo(detail::LOCAL_DEVICE_NAME, "", X_LINK_BOOTED, X_LINK_LOCAL_SHDMEM, X_LINK_RVC4, X_LINK_SUCCESS)};
+    }
     using namespace std::chrono;
     constexpr auto POOL_SLEEP_TIME = milliseconds(100);
 
@@ -428,6 +432,7 @@ class DeviceBase::Impl {
     std::mutex rpcMutex;
     std::shared_ptr<XLinkStream> rpcStream;
     std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+    std::shared_ptr<detail::LocalDeviceRuntime> localRuntime;
 
     std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
     std::shared_ptr<XLinkConnection> replayUploadConnection;
@@ -877,6 +882,12 @@ unsigned int getRPCWriteTimeout() {
 void DeviceBase::closeImpl() {
     using namespace std::chrono;
     isClosing = true;
+    if(pimpl->localRuntime) {
+        pimpl->localRuntime->close();
+        std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
+        watchdogRunning = false;
+        return;
+    }
     auto t1 = steady_clock::now();
     const DeviceInfo info = getDeviceInfo();  // Locked: the monitor thread rewrites deviceInfo until it is joined below
     auto timeout = getCrashdumpTimeout(info.protocol);
@@ -989,6 +1000,10 @@ void DeviceBase::setMaxReconnectionAttempts(int maxAttempts, std::function<void(
     reconnectionCallback = std::move(callback);
 }
 
+bool DeviceBase::isLocal() const {
+    return pimpl->localRuntime != nullptr;
+}
+
 bool DeviceBase::isClosed() const {  // The result can be stale as soon as it returns
     std::unique_lock<std::mutex> lock(closedMtx);
     return closed || !watchdogRunning;
@@ -1019,6 +1034,28 @@ void DeviceBase::init(const Config& config, UsbSpeed maxUsbSpeed, const std::fil
     init2(cfg, pathToMvcmd, {});
 }
 
+void DeviceBase::initLocal() {
+    auto runtime = detail::getLocalDeviceRuntime();
+    if(runtime == nullptr) throw std::runtime_error("This depthai build does not run on a device, so it has no local device");
+    {
+        std::lock_guard<std::mutex> lock(deviceInfoMtx);
+        deviceInfo = DeviceInfo(detail::LOCAL_DEVICE_NAME, runtime->getDeviceId(), X_LINK_BOOTED, X_LINK_LOCAL_SHDMEM, X_LINK_RVC4, X_LINK_SUCCESS);
+    }
+    std::atomic_store(&pimpl->rpcClient,
+                      std::make_shared<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>(
+                          [runtime](nanorpc::core::type::buffer request) { return runtime->call(std::move(request)); }));
+    pimpl->localRuntime = runtime;
+    watchdogRunning = true;
+    runtime->setLogCallback([this](LogMessage msg) {
+        pimpl->logger.logMessage(msg);
+        std::unique_lock<std::mutex> lock(logCallbackMapMtx);
+        for(const auto& kv : logCallbackMap) {
+            if(kv.second) kv.second(msg);
+        }
+    });
+    setLogLevel(config.logLevel.value_or(spdlogLevelToLogLevel(logger::get_level())));
+}
+
 void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect) {
     if(!dumpOnly) initialize();
 
@@ -1037,6 +1074,11 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     {
         auto deviceLogLevel = config.logLevel.value_or(spdlogLevelToLogLevel(logger::get_level()));
         setLogOutputLevel(config.outputLogLevel.value_or(deviceLogLevel));
+    }
+
+    if(deviceInfo.name == detail::LOCAL_DEVICE_NAME) {
+        initLocal();
+        return;
     }
 
     XLinkDeviceState_t expectedBootState = X_LINK_BOOTED;
@@ -2064,7 +2106,7 @@ bool DeviceBase::hasCrashDump() {
 }
 
 ProfilingData DeviceBase::getProfilingData() {
-    return connection->getProfilingData();
+    return connection ? connection->getProfilingData() : ProfilingData{};  // A local device has no XLink connection to profile
 }
 
 int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) {

@@ -105,7 +105,6 @@ bool isSocketAlreadyConnected(const Pipeline& pipeline, CameraBoardSocket boardS
 }  // namespace
 
 void ToF::postBuildStage() {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     auto& logger = pimpl->logger;
     if(device->getPlatform() == Platform::RVC2) {
         if(tofBase->properties.enableUndistortion) {
@@ -125,7 +124,6 @@ void ToF::postBuildStage() {
             throw std::runtime_error("ToF on RVC4 does not support Phase output.");
         }
     }
-#endif
 }
 
 ToF::ToF(const std::shared_ptr<Device>& device)
@@ -135,25 +133,20 @@ ToF::ToF(const std::shared_ptr<Device>& device)
       imageFilters{usesImageFilters(device) ? std::make_unique<Subnode<ImageFilters>>(*this, "imageFilter") : nullptr}
 #endif
       ,
-      autoCamera{usesAutoCamera(device) ? std::make_unique<Subnode<Camera>>(*this, "autoCamera") : nullptr}
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-      ,
+      autoCamera{usesAutoCamera(device) ? std::make_unique<Subnode<Camera>>(*this, "autoCamera") : nullptr},
       rawDepth{device && device->getPlatform() == Platform::RVC2 ? tofBase->depth : rawDepthPlaceholder}
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
       ,
       depth{usesImageFilters(device) ? (*imageFilters)->output : tofBase->depth}
-    #else
+#else
       ,
       depth{tofBase->depth}
-    #endif
 #endif
 {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(imageFilters) {
         imageFiltersNode = &**imageFilters;
-    #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         imageFiltersInputConfig = &(*imageFilters)->inputConfig;
-    #endif
     }
 #endif
 }

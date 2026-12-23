@@ -49,7 +49,7 @@
 #include "node/NodeBindings.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
 
-std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
+py::object createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
     auto nodeCreateMap = NodeBindings::getNodeCreateMap();
     for(auto& kv : nodeCreateMap) {
         auto& node = kv.first;
@@ -58,7 +58,7 @@ std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const
             return create(p, class_, device);
         }
     }
-    return nullptr;
+    return py::object();
 }
 
 static std::mutex startedPipelinesMtx;
@@ -576,11 +576,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                     if(!found) {
                         throw std::invalid_argument("Internal error: Node wasn't added to the pipeline");
                     }
-                    return hostNode;
+                    return py::cast(hostNode);
                 }
                 const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);  // Strict: a wrong argument raises, never a silent default device
                 auto node = createNode(p, class_, explicitDevice);
-                if(node == nullptr) {
+                if(!node) {
                     throw std::invalid_argument(std::string(py::str(class_)) + " is not a subclass of depthai.node");
                 }
                 return node;

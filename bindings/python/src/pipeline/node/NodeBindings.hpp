@@ -14,8 +14,7 @@ void delImplicitPipeline();
 
 struct NodeBindings {
     static void addToCallstack(std::deque<StackFunction>& callstack);
-    static std::vector<
-        std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
+    static std::vector<std::pair<py::handle, std::function<py::object(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
     getNodeCreateMap();
 
    private:

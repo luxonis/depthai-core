@@ -33,9 +33,7 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
 
     Subnode<node::Gate> gate{*this, "gate"};
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    InputMap& inputs = sync->inputs;  // Host only: the firmware makes Sync a separate pipeline node
-#endif
+    InputMap& inputs = sync->inputs;
 
     std::string leftInputName = "left";
     std::string rightInputName = "right";
@@ -115,13 +113,11 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
         std::vector<std::pair<double, double>> coveragesAcquired;
         std::map<std::pair<CameraBoardSocket, CameraBoardSocket>, std::vector<float>> pairwiseRotationDifference;
     };
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     Input& left = inputs[leftInputName];
 
     Input& right = inputs[rightInputName];
 
     InputMap& syncedInput = sync->inputs;
-#endif
 
     void postBuildStage() override;
 

@@ -17,13 +17,8 @@ NeuralDepth::NeuralDepth(std::unique_ptr<Properties> props)
       initialConfig(std::make_shared<decltype(properties.initialConfig)>(properties.initialConfig)) {}
 
 std::shared_ptr<NeuralDepth> NeuralDepth::build(Output& leftInput, Output& rightInput, DeviceModelZoo model) {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftInput.link(left);
     rightInput.link(right);
-#else
-    (void)leftInput;
-    (void)rightInput;
-#endif
     neuralNetwork->setModelFromDeviceZoo(model);
     rectification->setOutputSize(getInputSize(model));
     return std::static_pointer_cast<NeuralDepth>(shared_from_this());

@@ -148,7 +148,7 @@ void GPUStereo::run() {
         throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
     }
 
-    const bool depthConnected = !depth.getConnections().empty();
+    const bool depthConnected = !depth.getConnections().empty() || !depth.getQueueConnections().empty();
 
     StereoGeometry stereoGeom{};
     dai::CalibrationHandler calib;
@@ -190,8 +190,8 @@ void GPUStereo::run() {
     checkOpenClStatus(status, "clCreateCommandQueueWithProperties");
     ScopeGuard queueGuard([&] { clReleaseCommandQueue(commandQueue); });
 
-    const bool disparityConnected = !disparity.getConnections().empty();
-    const bool confidenceConnected = !confidenceMap.getConnections().empty();
+    const bool disparityConnected = !disparity.getConnections().empty() || !disparity.getQueueConnections().empty();
+    const bool confidenceConnected = !confidenceMap.getConnections().empty() || !confidenceMap.getQueueConnections().empty();
 
     const size_t monoBytes = static_cast<size_t>(width) * static_cast<size_t>(height);
     const size_t disparityBytes = monoBytes * sizeof(uint16_t);

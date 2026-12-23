@@ -32,7 +32,6 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
         .def_readwrite("gpuDevice", &PointCloudProperties::gpuDevice, DOC(dai, PointCloudProperties, gpuDevice));
 
     node.def_readonly("inputConfig", &PointCloud::inputConfig, DOC(dai, node, PointCloud, inputConfig), DOC(dai, node, PointCloud, inputConfig))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         .def("getColorInput",
              py::overload_cast<>(&PointCloud::getColorInput),
              py::return_value_policy::reference_internal,
@@ -54,7 +53,6 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
             py::return_value_policy::reference_internal,
             DOC(dai, node, PointCloud, getColorInput, 2))
         .def("getDepthInputNames", &PointCloud::getDepthInputNames, DOC(dai, node, PointCloud, getDepthInputNames))
-#endif
         .def_static("getDepthInputKey", &PointCloud::getDepthInputKey, py::arg("name"), DOC(dai, node, PointCloud, getDepthInputKey))
         .def_static("getColorInputKey", &PointCloud::getColorInputKey, py::arg("name"), DOC(dai, node, PointCloud, getColorInputKey))
         .def_property_readonly(

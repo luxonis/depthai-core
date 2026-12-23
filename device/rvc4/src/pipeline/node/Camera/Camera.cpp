@@ -616,6 +616,7 @@ void Camera::refreshMultiDeviceCalibration() {
 }
 
 void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
+    if(!isRunning()) return;  // The sensor streams on after the pipeline stops; an app on the device may have destroyed the pipeline
     auto mainBlockEvent = this->blockEvent(PipelineEvent::Type::LOOP, "_mainLoop");
     refreshMultiDeviceCalibration();
     dai::CameraBoardSocket socket = properties.boardSocket;
@@ -1312,7 +1313,7 @@ void Camera::buildStage2() {
             getParentPipeline().getEepromData(),
             [this](CameraSensor::FrameCallbackArgs args) { sendBuffer(args); },
             logger);
-        numRaw = raw.getConnections().size();
+        numRaw = raw.getConnections().size() + raw.getQueueConnections().size();
         if(numRaw > 0) {
             cameraSensor->setupRawOutput();
         }

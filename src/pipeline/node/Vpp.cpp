@@ -10,17 +10,10 @@ namespace node {
 Vpp::~Vpp() = default;
 
 std::shared_ptr<Vpp> Vpp::build(Output& leftInput, Output& rightInput, Output& disparityInput, Output& confidenceInput) {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     leftInput.link(left);
     rightInput.link(right);
     disparityInput.link(disparity);
     confidenceInput.link(confidence);
-#else
-    (void)leftInput;
-    (void)rightInput;
-    (void)disparityInput;
-    (void)confidenceInput;
-#endif
     return std::static_pointer_cast<Vpp>(shared_from_this());
 }
 
@@ -44,7 +37,7 @@ void Vpp::buildInternal() {
 }
 
 void Vpp::postBuildStage() {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(configureMode) return;  // Built from a schema: Sync is a node of its own there, linked as the host built it
     sync->inputs.merge(unusedSyncInputs);
     auto isConnected = [&](const std::string& name) { return sync->inputs.has(name) && sync->inputs[name].isConnected(); };
     const bool hasDisparity = isConnected(disparityName);
@@ -62,11 +55,11 @@ void Vpp::postBuildStage() {
             unusedSyncInputs.insert(sync->inputs.extract(it));
         }
     }
-#endif
 }
 
 void Vpp::buildStage1() {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(configureMode) return;  // Built from a schema: Sync is a node of its own there, linked as the host built it
+
     for(const auto& connection : sync->out.getConnections()) {  // Must run before host/device bridges replace the original connections
         if(connection.in == &syncedInputs) {
             sync->out.unlink(syncedInputs);
@@ -76,7 +69,6 @@ void Vpp::buildStage1() {
         }
     }
     hasDirectSyncedInput = syncedInputs.isConnected();
-#endif
 }
 
 }  // namespace node

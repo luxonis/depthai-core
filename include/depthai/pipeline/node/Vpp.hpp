@@ -44,14 +44,11 @@ class Vpp : public DeviceNodeCRTP<DeviceNode, Vpp, VppProperties> {
 
     Subnode<node::Sync> sync{*this, "sync"};
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
    private:
     std::unordered_map<InputMap::key_type, Input, InputMap::hasher> unusedSyncInputs;  // Inactive inputs, kept out of Sync so public references stay valid
     bool hasDirectSyncedInput = false;
 
    public:
-#endif
-
     /**
      * Synchronised left and right images with either disparity or depth, and optional confidence.
      */
@@ -62,8 +59,6 @@ class Vpp : public DeviceNodeCRTP<DeviceNode, Vpp, VppProperties> {
     const std::string disparityName = "disparity";
     const std::string depthName = "depth";
     const std::string confidenceName = "confidence";
-
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
 
     /**
      * Input for left rectified ImgFrame
@@ -90,7 +85,6 @@ class Vpp : public DeviceNodeCRTP<DeviceNode, Vpp, VppProperties> {
      * Confidence of the dispatiry (in integers - 16 times bigger).
      */
     Input& confidence{sync->inputs["confidence"]};
-#endif
 
     Input inputConfig{*this, {"inputConfig", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::VppConfig, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 

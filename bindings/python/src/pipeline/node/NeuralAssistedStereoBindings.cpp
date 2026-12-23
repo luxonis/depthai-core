@@ -15,7 +15,6 @@ void bind_neuralassistedstereo(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     node.def_property_readonly(
             "left",
             [](const NeuralAssistedStereo& n) { return &n.rectification->input1; },
@@ -99,5 +98,4 @@ void bind_neuralassistedstereo(pybind11::module& m, void* pCallstack) {
             [](NeuralAssistedStereo& n) { return &(*n.stereoDepth); },
             py::return_value_policy::reference_internal,
             DOC(dai, node, NeuralAssistedStereo, stereoDepth));
-#endif
 }

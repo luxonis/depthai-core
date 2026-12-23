@@ -34,8 +34,7 @@ void delImplicitPipeline() {
         implicitPipelines.pop();
     }
 }
-std::vector<std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
-    pyNodeCreateMap;
+std::vector<std::pair<py::handle, std::function<py::object(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>> pyNodeCreateMap;
 py::handle daiNodeModule;
 py::handle daiNodeInternalModule;
 py::handle daiBetaNodeModule;
@@ -62,7 +61,7 @@ static void addMovedBetaNames(py::handle oldModule, std::string oldModulePath, s
 }
 #endif
 
-std::vector<std::pair<py::handle, std::function<std::shared_ptr<dai::Node>(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
+std::vector<std::pair<py::handle, std::function<py::object(dai::Pipeline&, py::object class_, const std::shared_ptr<dai::Device>& device)>>>
 NodeBindings::getNodeCreateMap() {
     return pyNodeCreateMap;
 }

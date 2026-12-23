@@ -218,7 +218,6 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
      */
     static std::string getColorInputKey(const std::string& name);
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     InputMap& syncInputs = sync->inputs;
 
     /**
@@ -274,7 +273,6 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
      * Moves the Sync subnode to the host when depth streams come from more than one device.
      */
     void buildStage1() override;
-#endif
 
     /**
      * Outputs PointCloudData message
@@ -399,9 +397,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
 
     bool runOnHost() const override;
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     void buildInternal() override;
-#endif
 
    private:
     Pimpl<Impl> pimplPointCloud;

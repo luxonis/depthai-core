@@ -47,10 +47,8 @@ class GPUStereo : public DeviceNodeCRTP<DeviceNode, GPUStereo, GPUStereoProperti
     Subnode<MessageDemux> messageDemux{*this, "messageDemux"};
     std::unique_ptr<Subnode<Rectification>> rectification;
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     Input& left{sync->inputs["left"]};
     Input& right{sync->inputs["right"]};
-#endif
 
     Input leftInternal{*this, {"leftFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};
     Input rightInternal{*this, {"rightFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};

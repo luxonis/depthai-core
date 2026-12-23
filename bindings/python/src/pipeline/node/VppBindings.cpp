@@ -21,7 +21,6 @@ void bind_vpp(pybind11::module& m, void* pCallstack) {
         .def_readwrite("numFramesPool", &VppProperties::numFramesPool, DOC(dai, VppProperties, numFramesPool));
 
     vpp.def_readonly("inputConfig", &Vpp::inputConfig, DOC(dai, node, Vpp, inputConfig))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         .def_property_readonly(
             "left", [](Vpp& node) -> Node::Input& { return node.left; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
@@ -33,7 +32,6 @@ void bind_vpp(pybind11::module& m, void* pCallstack) {
         .def_property_readonly(
             "confidence", [](Vpp& node) -> Node::Input& { return node.confidence; }, py::return_value_policy::reference_internal)
         .def("build", &Vpp::build, py::arg("leftInput"), py::arg("rightInput"), py::arg("disparity"), py::arg("confidence"), DOC(dai, node, Vpp, build))
-#endif
         .def_readonly("syncedInputs", &Vpp::syncedInputs, DOC(dai, node, Vpp, syncedInputs))
         .def_readonly("leftOut", &Vpp::leftOut, DOC(dai, node, Vpp, leftOut))
         .def_readonly("rightOut", &Vpp::rightOut, DOC(dai, node, Vpp, rightOut))

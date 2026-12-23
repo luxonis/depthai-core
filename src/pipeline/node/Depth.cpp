@@ -1012,13 +1012,8 @@ void Depth::buildInternal() {
             tofBackend_ = ToF::create(device);
             add(tofBackend_);
             tofBackend_->build(CameraBoardSocket::AUTO, ToFConfig::Profile::MID_RANGE, stereoOutputFps_);
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-            depthOut_ = &tofBackend_->tofBaseNode.depth;
-            confidenceOut_ = &tofBackend_->tofBaseNode.confidence;
-#else
             depthOut_ = &tofBackend_->depth;
             confidenceOut_ = &tofBackend_->confidence;
-#endif
             break;
         case Algorithm::TOF_STEREO_FUSION: {
             const auto& pair = *stereoPair;
@@ -1100,11 +1095,7 @@ void Depth::buildInternal() {
             add(nasBackend_);
             const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, size, wiredFps);
             nasBackend_->build(*stereo.left, *stereo.right, nasModel, DEFAULT_NAS_RECTIFY);
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-            depthOut_ = &(*nasBackend_->stereoDepth).depth;
-#else
             depthOut_ = &nasBackend_->depth;
-#endif
             confidenceOut_ = &(*nasBackend_->stereoDepth).confidenceMap;
             rectifiedLeftOut_ = &nasBackend_->rectification->output1;
             rectifiedRightOut_ = &nasBackend_->rectification->output2;

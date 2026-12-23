@@ -12,17 +12,13 @@ namespace node {
 
 SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& device)
     : DeviceNodeGroup(device, std::make_unique<Properties>(), false),
-      properties(static_cast<Properties&>(*propertiesHolder))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-      ,
+      properties(static_cast<Properties&>(*propertiesHolder)),
       input{neuralNetwork->input},
       outNetwork{neuralNetwork->out},
       passthrough{neuralNetwork->passthrough},
       inputDepth{spatialLocationCalculator->inputDepth},
       out{spatialLocationCalculator->outputDetections},
-      passthroughDepth{spatialLocationCalculator->passthroughDepth}
-#endif
-{
+      passthroughDepth{spatialLocationCalculator->passthroughDepth} {
     if(device) {
         auto platform = device->getPlatform();
         if(platform == Platform::RVC4) {
@@ -33,17 +29,13 @@ SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& 
 
 SpatialDetectionNetwork::SpatialDetectionNetwork(std::unique_ptr<Properties> props)
     : DeviceNodeGroup(std::move(props), true),
-      properties(static_cast<Properties&>(*propertiesHolder))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-      ,
+      properties(static_cast<Properties&>(*propertiesHolder)),
       input{neuralNetwork->input},
       outNetwork{neuralNetwork->out},
       passthrough{neuralNetwork->passthrough},
       inputDepth{spatialLocationCalculator->inputDepth},
       out{spatialLocationCalculator->outputDetections},
-      passthroughDepth{spatialLocationCalculator->passthroughDepth}
-#endif
-{
+      passthroughDepth{spatialLocationCalculator->passthroughDepth} {
     auto device = getDevice();
     if(device) {
         auto platform = device->getPlatform();
@@ -55,17 +47,13 @@ SpatialDetectionNetwork::SpatialDetectionNetwork(std::unique_ptr<Properties> pro
 
 SpatialDetectionNetwork::SpatialDetectionNetwork(std::unique_ptr<Properties> props, bool confMode)
     : DeviceNodeGroup(std::move(props), confMode),
-      properties(static_cast<Properties&>(*propertiesHolder))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-      ,
+      properties(static_cast<Properties&>(*propertiesHolder)),
       input{neuralNetwork->input},
       outNetwork{neuralNetwork->out},
       passthrough{neuralNetwork->passthrough},
       inputDepth{spatialLocationCalculator->inputDepth},
       out{spatialLocationCalculator->outputDetections},
-      passthroughDepth{spatialLocationCalculator->passthroughDepth}
-#endif
-{
+      passthroughDepth{spatialLocationCalculator->passthroughDepth} {
     auto device = getDevice();
     if(device) {
         auto platform = device->getPlatform();
@@ -77,17 +65,13 @@ SpatialDetectionNetwork::SpatialDetectionNetwork(std::unique_ptr<Properties> pro
 
 SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& device, std::unique_ptr<Properties> props, bool confMode)
     : DeviceNodeGroup(device, std::move(props), confMode),
-      properties(static_cast<Properties&>(*propertiesHolder))
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-      ,
+      properties(static_cast<Properties&>(*propertiesHolder)),
       input{neuralNetwork->input},
       outNetwork{neuralNetwork->out},
       passthrough{neuralNetwork->passthrough},
       inputDepth{spatialLocationCalculator->inputDepth},
       out{spatialLocationCalculator->outputDetections},
-      passthroughDepth{spatialLocationCalculator->passthroughDepth}
-#endif
-{
+      passthroughDepth{spatialLocationCalculator->passthroughDepth} {
     if(device) {
         auto platform = device->getPlatform();
         if(platform == Platform::RVC4) {

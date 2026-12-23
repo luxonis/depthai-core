@@ -70,10 +70,8 @@ void NeuralAssistedStereo::setInitialValues() {
 
 std::shared_ptr<NeuralAssistedStereo> NeuralAssistedStereo::build(Output& leftInput, Output& rightInput, DeviceModelZoo neuralModel, bool rectifyImages) {
     if(rectifyImages) {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         leftInput.link(left);
         rightInput.link(right);
-#endif
         neuralDepth->build(rectification->output1, rectification->output2, neuralModel);
         vpp->build(rectification->output1, rectification->output2, neuralDepth->disparity, neuralDepth->confidence);
     } else {

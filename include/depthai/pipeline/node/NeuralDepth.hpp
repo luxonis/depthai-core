@@ -45,7 +45,6 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
     Subnode<Rectification> rectification{*this, "rectification"};
     Subnode<NeuralNetwork> neuralNetwork{*this, "neuralNetwork"};
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
      * Input for left ImgFrame of left-right pair
      */
@@ -64,7 +63,6 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
      * Output for rectified right ImgFrame
      */
     Output& rectifiedRight{rectification->output2};
-#endif
 
     /**
      * Input config to modify parameters in runtime.

@@ -1,12 +1,50 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <memory>
 
+#include "depthai/device/Device.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/pipeline/datatype/StreamMessageParser.hpp"
+#include "depthai/utility/VectorMemory.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
+
+namespace {
+
+bool runsOnLocalDevice(const Node& node) {  // A node of the device that is this process (an app built with the device code)
+    const auto* deviceNode = dynamic_cast<const DeviceNode*>(&node);
+    if(deviceNode == nullptr) return false;
+    const auto device = deviceNode->getDevice();
+    return device != nullptr && device->isLocal();
+}
+
+bool isAppQueue(MessageQueue* queue) {  // An output queue, or the input of a node that is not a node of the device
+    const auto* input = dynamic_cast<const Node::Input*>(queue);
+    return input == nullptr || !runsOnLocalDevice(input->getParent());
+}
+
+std::shared_ptr<ADatatype> copyToAppMemory(const std::shared_ptr<ADatatype>& message) {  // As XLink delivers it: device pools stay free for the device
+    if(const auto group = std::dynamic_pointer_cast<MessageGroup>(message)) {
+        auto copy = std::make_shared<MessageGroup>(*group);
+        for(auto& member : copy->group) member.second = copyToAppMemory(member.second);
+        return copy;
+    }
+    if(message == nullptr || message->data == nullptr || message->data->getSize() == 0 || dynamic_cast<VectorMemory*>(message->data.get()) != nullptr) {
+        return message;
+    }
+    const auto data = message->data->getData();
+    const auto metadata = StreamMessageParser::serializeMetadata(*message);
+    std::vector<std::uint8_t> packet;
+    packet.reserve(data.size() + metadata.size());
+    packet.insert(packet.end(), data.begin(), data.end());
+    packet.insert(packet.end(), metadata.begin(), metadata.end());
+    return StreamMessageParser::parseMessage(std::move(packet));
+}
+
+}  // namespace
 
 const Pipeline Node::getParentPipeline() const {
     auto impl = parent.lock();
@@ -219,8 +257,15 @@ void Node::Output::unlink(Input& in) {
 
 void Node::Output::send(const std::shared_ptr<ADatatype>& msg) {
     auto sendToInputs = [this, &msg]() {
+        const bool fromLocalDevice = runsOnLocalDevice(getParent());
+        std::shared_ptr<ADatatype> appCopy;
         for(auto& messageQueue : connectedInputs) {
-            messageQueue->send(msg);
+            if(fromLocalDevice && isAppQueue(messageQueue)) {
+                if(appCopy == nullptr) appCopy = copyToAppMemory(msg);
+                messageQueue->send(appCopy);
+            } else {
+                messageQueue->send(msg);
+            }
         }
     };
     if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
@@ -235,8 +280,15 @@ bool Node::Output::trySend(const std::shared_ptr<ADatatype>& msg) {
     bool success = true;
 
     auto sendToInputs = [this, &msg, &success]() {
+        const bool fromLocalDevice = runsOnLocalDevice(getParent());
+        std::shared_ptr<ADatatype> appCopy;
         for(auto& messageQueue : connectedInputs) {
-            success &= messageQueue->trySend(msg);
+            if(fromLocalDevice && isAppQueue(messageQueue)) {
+                if(appCopy == nullptr) appCopy = copyToAppMemory(msg);
+                success &= messageQueue->trySend(appCopy);
+            } else {
+                success &= messageQueue->trySend(msg);
+            }
         }
     };
     if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {

@@ -40,8 +40,12 @@ void DeviceTelemetry::stop() {
     closeStreamLocked();
 }
 
+void DeviceTelemetry::disable() {
+    disabled = true;
+}
+
 void DeviceTelemetry::event(std::string eventName, nlohmann::json properties) {
-    if(eventName.empty()) {
+    if(eventName.empty() || disabled) {
         return;
     }
     if(!properties.is_object()) {

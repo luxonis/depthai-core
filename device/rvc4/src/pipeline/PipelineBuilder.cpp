@@ -243,70 +243,75 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
     return nullptr;
 }
 
+template <typename N>
+PipelineBuilder::NodeType nodeType() {
+    return {nodeHelper<N>, []() -> std::shared_ptr<ThreadedNode> { return std::make_shared<N>(std::make_unique<typename N::Properties>()); }};
+}
+
 PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     NodeHandler handler;
-    handler[XLinkOut::NAME] = nodeHelper<XLinkOut>;
-    handler[NeuralNetwork::NAME] = nodeHelper<NeuralNetwork>;
-    handler[DetectionParser::NAME] = nodeHelper<DetectionParser>;
-    handler[SegmentationParser::NAME] = nodeHelper<SegmentationParser>;
-    handler[ImgDetectionsFilter::NAME] = nodeHelper<ImgDetectionsFilter>;
+    handler[XLinkOut::NAME] = nodeType<XLinkOut>();
+    handler[NeuralNetwork::NAME] = nodeType<NeuralNetwork>();
+    handler[DetectionParser::NAME] = nodeType<DetectionParser>();
+    handler[SegmentationParser::NAME] = nodeType<SegmentationParser>();
+    handler[ImgDetectionsFilter::NAME] = nodeType<ImgDetectionsFilter>();
 #ifdef DEPTHAI_HAVE_BETA
-    handler[ClassificationParser::NAME] = nodeHelper<ClassificationParser>;
-    handler[ClassificationSequenceParser::NAME] = nodeHelper<ClassificationSequenceParser>;
-    handler[EmbeddingsParser::NAME] = nodeHelper<EmbeddingsParser>;
-    handler[FastSAMParser::NAME] = nodeHelper<FastSAMParser>;
-    handler[HRNetParser::NAME] = nodeHelper<HRNetParser>;
-    handler[ImageOutputParser::NAME] = nodeHelper<ImageOutputParser>;
-    handler[KeypointParser::NAME] = nodeHelper<KeypointParser>;
-    handler[LaneDetectionParser::NAME] = nodeHelper<LaneDetectionParser>;
-    handler[MLSDParser::NAME] = nodeHelper<MLSDParser>;
-    handler[MPPalmDetectionParser::NAME] = nodeHelper<MPPalmDetectionParser>;
-    handler[MapOutputParser::NAME] = nodeHelper<MapOutputParser>;
-    handler[PPTextDetectionParser::NAME] = nodeHelper<PPTextDetectionParser>;
-    handler[RFDETRParser::NAME] = nodeHelper<RFDETRParser>;
-    handler[RegressionParser::NAME] = nodeHelper<RegressionParser>;
-    handler[SCRFDParser::NAME] = nodeHelper<SCRFDParser>;
-    handler[SuperAnimalParser::NAME] = nodeHelper<SuperAnimalParser>;
-    handler[XFeatMonoParser::NAME] = nodeHelper<XFeatMonoParser>;
-    handler[XFeatStereoParser::NAME] = nodeHelper<XFeatStereoParser>;
-    handler[YuNetParser::NAME] = nodeHelper<YuNetParser>;
-    handler[ToFStereoFusion::NAME] = nodeHelper<ToFStereoFusion>;
+    handler[ClassificationParser::NAME] = nodeType<ClassificationParser>();
+    handler[ClassificationSequenceParser::NAME] = nodeType<ClassificationSequenceParser>();
+    handler[EmbeddingsParser::NAME] = nodeType<EmbeddingsParser>();
+    handler[FastSAMParser::NAME] = nodeType<FastSAMParser>();
+    handler[HRNetParser::NAME] = nodeType<HRNetParser>();
+    handler[ImageOutputParser::NAME] = nodeType<ImageOutputParser>();
+    handler[KeypointParser::NAME] = nodeType<KeypointParser>();
+    handler[LaneDetectionParser::NAME] = nodeType<LaneDetectionParser>();
+    handler[MLSDParser::NAME] = nodeType<MLSDParser>();
+    handler[MPPalmDetectionParser::NAME] = nodeType<MPPalmDetectionParser>();
+    handler[MapOutputParser::NAME] = nodeType<MapOutputParser>();
+    handler[PPTextDetectionParser::NAME] = nodeType<PPTextDetectionParser>();
+    handler[RFDETRParser::NAME] = nodeType<RFDETRParser>();
+    handler[RegressionParser::NAME] = nodeType<RegressionParser>();
+    handler[SCRFDParser::NAME] = nodeType<SCRFDParser>();
+    handler[SuperAnimalParser::NAME] = nodeType<SuperAnimalParser>();
+    handler[XFeatMonoParser::NAME] = nodeType<XFeatMonoParser>();
+    handler[XFeatStereoParser::NAME] = nodeType<XFeatStereoParser>();
+    handler[YuNetParser::NAME] = nodeType<YuNetParser>();
+    handler[ToFStereoFusion::NAME] = nodeType<ToFStereoFusion>();
 #endif
-    handler[XLinkIn::NAME] = nodeHelper<XLinkIn>;
-    handler[VideoEncoder::NAME] = nodeHelper<VideoEncoder>;
-    handler[SpatialLocationCalculator::NAME] = nodeHelper<SpatialLocationCalculator>;
-    handler[StereoDepth::NAME] = nodeHelper<StereoDepth>;
-    handler[Vpp::NAME] = nodeHelper<Vpp>;
-    handler[Gate::NAME] = nodeHelper<Gate>;
-    handler[PointCloud::NAME] = nodeHelper<PointCloud>;
-    handler[SystemLogger::NAME] = nodeHelper<SystemLogger>;
-    handler[Camera::NAME] = nodeHelper<Camera>;
-    handler[RecordVideo::NAME] = nodeHelper<RecordVideo>;
-    handler[ReplayVideo::NAME] = nodeHelper<ReplayVideo>;
-    handler[ReplayMetadataOnly::NAME] = nodeHelper<ReplayMetadataOnly>;
-    handler[Thermal::NAME] = nodeHelper<Thermal>;
-    handler[Stitching::NAME] = nodeHelper<Stitching>;
-    handler[DynamicCalibration::NAME] = nodeHelper<DynamicCalibration>;
-    handler[AutoCalibration::NAME] = nodeHelper<AutoCalibration>;
-    handler[Sync::NAME] = nodeHelper<Sync>;
-    handler[ImageManip::NAME] = nodeHelper<ImageManip>;
-    handler[IMU::NAME] = nodeHelper<IMU>;
-    handler[BenchmarkOut::NAME] = nodeHelper<BenchmarkOut>;
-    handler[BenchmarkIn::NAME] = nodeHelper<BenchmarkIn>;
-    handler[Script::NAME] = nodeHelper<Script>;
-    handler[FeatureTracker::NAME] = nodeHelper<FeatureTracker>;
-    handler[ObjectTracker::NAME] = nodeHelper<ObjectTracker>;
-    handler[Rectification::NAME] = nodeHelper<Rectification>;
-    handler[NeuralDepth::NAME] = nodeHelper<NeuralDepth>;
-    handler[GPUStereo::NAME] = nodeHelper<GPUStereo>;
+    handler[XLinkIn::NAME] = nodeType<XLinkIn>();
+    handler[VideoEncoder::NAME] = nodeType<VideoEncoder>();
+    handler[SpatialLocationCalculator::NAME] = nodeType<SpatialLocationCalculator>();
+    handler[StereoDepth::NAME] = nodeType<StereoDepth>();
+    handler[Vpp::NAME] = nodeType<Vpp>();
+    handler[Gate::NAME] = nodeType<Gate>();
+    handler[PointCloud::NAME] = nodeType<PointCloud>();
+    handler[SystemLogger::NAME] = nodeType<SystemLogger>();
+    handler[Camera::NAME] = nodeType<Camera>();
+    handler[RecordVideo::NAME] = nodeType<RecordVideo>();
+    handler[ReplayVideo::NAME] = nodeType<ReplayVideo>();
+    handler[ReplayMetadataOnly::NAME] = nodeType<ReplayMetadataOnly>();
+    handler[Thermal::NAME] = nodeType<Thermal>();
+    handler[Stitching::NAME] = nodeType<Stitching>();
+    handler[DynamicCalibration::NAME] = nodeType<DynamicCalibration>();
+    handler[AutoCalibration::NAME] = nodeType<AutoCalibration>();
+    handler[Sync::NAME] = nodeType<Sync>();
+    handler[ImageManip::NAME] = nodeType<ImageManip>();
+    handler[IMU::NAME] = nodeType<IMU>();
+    handler[BenchmarkOut::NAME] = nodeType<BenchmarkOut>();
+    handler[BenchmarkIn::NAME] = nodeType<BenchmarkIn>();
+    handler[Script::NAME] = nodeType<Script>();
+    handler[FeatureTracker::NAME] = nodeType<FeatureTracker>();
+    handler[ObjectTracker::NAME] = nodeType<ObjectTracker>();
+    handler[Rectification::NAME] = nodeType<Rectification>();
+    handler[NeuralDepth::NAME] = nodeType<NeuralDepth>();
+    handler[GPUStereo::NAME] = nodeType<GPUStereo>();
 
-    handler[ToFBase::NAME] = nodeHelper<ToFBase>;
-    handler[Warp::NAME] = nodeHelper<Warp>;
-    handler[ImageAlign::NAME] = nodeHelper<ImageAlign>;
-    handler[Align::NAME] = nodeHelper<Align>;
-    handler[AprilTag::NAME] = nodeHelper<AprilTag>;
-    handler[MessageDemux::NAME] = nodeHelper<MessageDemux>;
-    handler[PipelineEventAggregation::NAME] = nodeHelper<PipelineEventAggregation>;
+    handler[ToFBase::NAME] = nodeType<ToFBase>();
+    handler[Warp::NAME] = nodeType<Warp>();
+    handler[ImageAlign::NAME] = nodeType<ImageAlign>();
+    handler[Align::NAME] = nodeType<Align>();
+    handler[AprilTag::NAME] = nodeType<AprilTag>();
+    handler[MessageDemux::NAME] = nodeType<MessageDemux>();
+    handler[PipelineEventAggregation::NAME] = nodeType<PipelineEventAggregation>();
 
     return handler;
 }
@@ -322,7 +327,7 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
     for(const auto& kv : schema.nodes) {
         const auto& nodeInfo = kv.second;
         if(nodeHandler.count(nodeInfo.name) > 0) {
-            auto node = nodeHandler.at(nodeInfo.name)(pipeline, nodeInfo);
+            auto node = nodeHandler.at(nodeInfo.name).build(pipeline, nodeInfo);
             std::string loggerName = fmt::format("{}({})", node->getName(), nodeInfo.id);
             node->pimpl->logger =
                 std::make_shared<spdlog::async_logger>(loggerName, sinks.begin(), sinks.end(), spdlog::thread_pool(), spdlog::async_overflow_policy::block);
@@ -372,6 +377,20 @@ void PipelineBuilder::start(Pipeline& pipeline) {
     validateFsync2();
 
     pipeline.start();
+}
+
+std::shared_ptr<ThreadedNode> PipelineBuilder::createNode(const std::string& name) const {
+    auto it = nodeHandler.find(name);
+    return it == nodeHandler.end() ? nullptr : it->second.create();
+}
+
+void PipelineBuilder::prepareLocalBuild(const Pipeline& pipeline) {
+    installMultiDeviceCalibration(pipeline);
+    validateFsync1();
+}
+
+void PipelineBuilder::finishLocalBuild() {
+    validateFsync2();
 }
 
 void PipelineBuilder::init() {

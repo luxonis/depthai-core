@@ -459,6 +459,8 @@ set(TARGET_DEVICE_KB_ALIAS device-rvc4)
 # ---------------------------------------------------------------------
 
 set(DEPTHAI_COMMON_SOURCES
+    src/DeviceRuntime.cpp
+    src/LocalDevice.cpp
     src/XLinkRpc.cpp
     src/Logging.cpp
     src/SpdlogDaiConversion.cpp
@@ -662,6 +664,9 @@ target_link_libraries(depthai-device-core
         depthai-device-vendor-api
 )
 add_dependencies(depthai-device-core depthai-device-vendor-api-check)
+# depthai-core calls dai::detail::createLocalDeviceRuntime() of LocalDevice.cpp when Device() opens this process as the
+# device. depthai-core comes after this library on the link command, so the linker has to take that object file first.
+target_link_options(depthai-device-core INTERFACE "LINKER:--undefined=_ZN3dai6detail24createLocalDeviceRuntimeEv")
 
 add_subdirectory(src/pipeline/node/IMU)
 add_library("${PROJECT_NAME}::${TARGET_DEVICE_KB_ALIAS}" ALIAS depthai-device-core)
@@ -1077,6 +1082,17 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
 
 target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
+
+# Programs that are a device themselves: Device() opens the device in their own process, and the device nodes run there
+function(depthai_device_app target)
+    add_executable(${target} EXCLUDE_FROM_ALL ${ARGN} src/utilities/GpioLine.cpp src/pipeline/node/Script/GPIOBindings.cpp)
+    set_target_properties(${target} PROPERTIES BUILD_RPATH "$ORIGIN")
+    target_include_directories(${target} PRIVATE ${GST_INCLUDE_DIRS} "${CMAKE_CURRENT_LIST_DIR}/src" "${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/include/python3.10/")
+    target_link_libraries(${target} PRIVATE ${GST_LIBRARIES} depthai-device-core)
+    target_link_options(${target} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
+endfunction()
+depthai_device_app(depthai-python apps/depthai_python.cpp)
+depthai_device_app(depthai-camera-benchmark apps/camera_benchmark.cpp)
 
 # ---------------------------------------------------------------------
 # Post-build packaging and debug info stripping

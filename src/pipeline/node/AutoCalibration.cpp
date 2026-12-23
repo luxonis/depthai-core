@@ -281,19 +281,14 @@ DynamicCalibrationThreadPolicy AutoCalibration::getThreadPolicy() const {
 }
 
 CalibrationHandler AutoCalibration::readCurrentCalibration() {
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    return getParentPipeline().getCalibrationData();  // Not cached: DynamicCalibration or setCalibration() can replace it
-#else
+    if(configureMode)
+        return getParentPipeline().getCalibrationData();  // Built from a schema: not cached, DynamicCalibration or setCalibration() can replace it
     return device->getCalibration();
-#endif
 }
 
 int AutoCalibration::gateFps() const {
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    return GATE_FPS_DEFAULT;  // No gate subnode in the firmware; build() sets the host gate to this rate
-#else
+    if(configureMode) return GATE_FPS_DEFAULT;  // Built from a schema, where the gate is a node of its own; build() sets the host gate to this rate
     return gate->initialConfig->fps;
-#endif
 }
 
 void addPoolsForAutoCalibration(const std::shared_ptr<Camera>& camera, int additionalPools) {
@@ -306,11 +301,6 @@ void addPoolsForAutoCalibration(const std::shared_ptr<Camera>& camera, int addit
 }
 
 std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Camera>& cameraLeft, const std::shared_ptr<Camera>& cameraRight) {
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    (void)cameraLeft;
-    (void)cameraRight;
-    throw std::runtime_error("AutoCalibration::build is only available on the host");
-#else
     if(!cameraLeft || !cameraRight) {
         throw std::invalid_argument("AutoCalibration::build requires non-null camera pointers");
     }
@@ -342,7 +332,6 @@ std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Ca
     right.setMaxSize(1);
     dynamicCalibration->syncInput.setMaxSize(1);
     return std::static_pointer_cast<AutoCalibration>(shared_from_this());
-#endif
 }
 
 bool AutoCalibration::runOnHost() const {
@@ -637,12 +626,8 @@ bool AutoCalibration::validateIncomingData() {
 }
 
 void AutoCalibration::run() {
-#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    setUp();  // The firmware constructs the node without buildInternal()
-    logger->info("{} running on device.", this->getName());
-#else
+    if(configureMode) setUp();  // Built from a schema, without buildInternal()
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-#endif
     logger->info("AutoCalibration started to work!");
     if(!validateIncomingData()) {
         return;

@@ -479,8 +479,9 @@ void DynamicCalibration::buildInternal() {
 }
 
 void DynamicCalibration::postBuildStage() {
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // Checked again here: setRunOnHost() cannot check a node without a device
-    DAI_CHECK_V(runOnHostVar || (device && device->getPlatform() == Platform::RVC4), "DynamicCalibration: running on device requires an RVC4 device");
+    if(configureMode) return;  // Built from a schema: Sync is a node of its own there, linked as the host built it
+    const bool canRun = runOnHostVar || (device && device->getPlatform() == Platform::RVC4);  // Again here: setRunOnHost() cannot check a node without a device
+    DAI_CHECK_V(canRun, "DynamicCalibration: running on device requires an RVC4 device");
     auto eraseIfUnused = [&](const std::string& name) {
         auto it = inputs.find({inputs.name, name});
         if(it != inputs.end() && !it->second.isConnected() && inputs.size() > 1) {
@@ -492,7 +493,6 @@ void DynamicCalibration::postBuildStage() {
     eraseIfUnused(leftInputName);
     eraseIfUnused(rightInputName);
     eraseIfUnused(rgbInputName);
-#endif
 }
 
 std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToDcl(const CalibrationHandler& currentCalibration,

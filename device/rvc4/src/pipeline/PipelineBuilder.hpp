@@ -22,7 +22,11 @@ namespace gate {
 class PipelineBuilder {
    public:
     using NodeBuildCb = std::function<std::shared_ptr<ThreadedNode>(Pipeline&, const NodeObjInfo&)>;
-    using NodeHandler = std::unordered_map<std::string, NodeBuildCb>;
+    struct NodeType {
+        NodeBuildCb build;
+        std::function<std::shared_ptr<ThreadedNode>()> create;
+    };
+    using NodeHandler = std::unordered_map<std::string, NodeType>;
 
     static PipelineBuilder& getInstance();
 
@@ -51,6 +55,9 @@ class PipelineBuilder {
     void init();
     void build(const PipelineSchema& schema, Pipeline& pipeline);
     void start(Pipeline& pipeline);
+    std::shared_ptr<ThreadedNode> createNode(const std::string& name) const;
+    void prepareLocalBuild(const Pipeline& pipeline);
+    void finishLocalBuild();
 
     std::shared_ptr<spdlog::logger> getSystemLogger();
 

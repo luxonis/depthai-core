@@ -50,9 +50,9 @@ void Thermal::buildStage2() {
     if(cam.id == -1 || !isThermalSensor(features) || features.configs.empty()) {
         throw std::invalid_argument(fmt::format("No thermal camera on socket {}", dai::toString(socket)));
     }
-    const bool temperatureOut = !temperature.getConnections().empty();
-    const bool colorOut = !color.getConnections().empty();
-    const bool rawOut = !raw.getConnections().empty();
+    const bool temperatureOut = !temperature.getConnections().empty() || !temperature.getQueueConnections().empty();
+    const bool colorOut = !color.getConnections().empty() || !color.getQueueConnections().empty();
+    const bool rawOut = !raw.getConnections().empty() || !raw.getQueueConnections().empty();
     if(!temperatureOut && !colorOut && !rawOut) {
         logger->warn("Thermal node on socket {} has no output linked, the camera is not started", dai::toString(socket));
         return;

@@ -262,9 +262,7 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
         return node;
     }
     [[nodiscard]] static std::shared_ptr<Camera> create(std::shared_ptr<Device>& defaultDevice) {
-        auto node = std::make_shared<Camera>(defaultDevice);
-        node->buildInternal();
-        return node;
+        return DeviceNodeCRTP::create(defaultDevice);
     }
     OutputMap dynamicOutputs{*this, "dynamicOutputs", {"", "", {{DatatypeEnum::ImgFrame, false}}}};
     Camera();

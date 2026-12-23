@@ -7,6 +7,7 @@
 #include "depthai/beta/device/LocalCalibrationOrigin.hpp"
 #include "depthai/beta/device/MultiDeviceCalibrationHandler.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
+#include "device/LocalDeviceRuntime.hpp"
 #include "device/Platform.hpp"
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "depthai/pipeline/node/AutoCalibration.hpp"
@@ -78,6 +79,13 @@ namespace dai {
 namespace {
 
 constexpr auto INPUT_QUEUE_FLUSH_TIMEOUT = std::chrono::seconds(1);
+
+bool hasLocalDeviceNodes(const std::vector<std::shared_ptr<Node>>& nodes) {
+    return std::any_of(nodes.begin(), nodes.end(), [](const std::shared_ptr<Node>& node) {
+        const auto deviceNode = std::dynamic_pointer_cast<DeviceNode>(node);
+        return deviceNode != nullptr && deviceNode->getDevice() != nullptr && deviceNode->getDevice()->isLocal();
+    });
+}
 
 std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
     if(node->runOnHost()) {  // A host-run device node has no device presence: its device is not started, monitored or counted for it
@@ -1267,6 +1275,10 @@ void PipelineImpl::build() {
     std::unique_lock<std::mutex> lock(pipelineBuildMutex);
     if(isBuild) return;
 
+    Pipeline self(shared_from_this());
+    const bool localDevice = hasLocalDeviceNodes(getAllNodes());
+    if(localDevice) detail::getLocalDeviceRuntime()->prepareBuild(self);
+
     utility::PipelineImplHelper::setupHolisticRecordAndReplay(shared_from_this());  // Before AutoCalibration: replay setup can update the runtime calibration
 
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
@@ -1598,6 +1610,7 @@ void PipelineImpl::build() {
 
     utility::PipelineImplHelper::setupPipelineDebuggingPost(shared_from_this(), bridgesOut, bridgesIn);
 
+    if(localDevice) detail::getLocalDeviceRuntime()->finishBuild(self);
     isBuild = true;
 }
 
@@ -2510,7 +2523,7 @@ std::vector<uint8_t> PipelineImpl::loadResourceCwd(fs::path uri, fs::path cwd, b
                  }
                  return asset->getData();
              }
-             for(auto& node : p.nodes) {
+             for(auto& node : p.getAllNodes()) {  // With the subnodes: their assets reach a device in the pipeline's assets, but not in this process
                  auto& assetManager = node->getAssetManager();
                  auto asset = assetManager.get(uriString);
                  if(asset != nullptr) {

@@ -175,7 +175,7 @@ void VideoEncoder::send_buffer(const uint8_t* buffer, const int buffer_size, con
 
 void VideoEncoder::sendBuffer(const PassthroughMessage& passthroughMessage, const uint8_t* buffer, const int buffer_size, const int width, const int height) {
     DAI_LOG_TIME_START(sendBuffer);
-    if(!bitstream.getConnections().empty()) {
+    if(!bitstream.getConnections().empty() || !bitstream.getQueueConnections().empty()) {
         auto bitstream_frame = std::make_shared<dai::ImgFrame>();
         bitstream_frame->setMetadata(passthroughMessage.frame);
         bitstream_frame->setSize(passthroughMessage.frame.getWidth(), passthroughMessage.frame.getHeight());
@@ -188,7 +188,7 @@ void VideoEncoder::sendBuffer(const PassthroughMessage& passthroughMessage, cons
             bitstream.send(bitstream_frame);
         }
     }
-    if(!out.getConnections().empty()) {
+    if(!out.getConnections().empty() || !out.getQueueConnections().empty()) {
         auto bitstream_frame = std::make_shared<dai::EncodedFrame>();
         bitstream_frame->setBufferMetadataFrom(&passthroughMessage.frame);
 

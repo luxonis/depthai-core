@@ -1266,6 +1266,11 @@ class DeviceBase {
     bool isClosed() const;
 
     /**
+     * Is this device the process itself: a depthai build that runs on the device opens it with Device(), and its nodes run in this process
+     */
+    bool isLocal() const;
+
+    /**
      * Register a callback that will be called when the device crashes.
      * The callback receives a shared pointer to the CrashDump, which can be modified
      * before it is stored. Only one callback can be registered at a time.
@@ -1429,6 +1434,7 @@ class DeviceBase {
    private:
     std::vector<std::tuple<std::int64_t, std::vector<std::uint8_t>>> prepareRecordingDownloadWithStatus();
     void init2(Config cfg, const std::filesystem::path& pathToMvcmd, bool hasPipeline, bool reconnect = false);
+    void initLocal();
     void tryGetDevice();
     void startTelemetryLifecycle(bool reconnect);
     void stopTelemetryLifecycle();

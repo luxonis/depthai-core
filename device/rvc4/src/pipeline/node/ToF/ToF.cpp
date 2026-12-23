@@ -263,9 +263,9 @@ bool ToFBase::initialize(const std::shared_ptr<ImgFrame>& inImage,
 
     logger->debug("ToF: first frame received — {}x{}, type={}, dataSize={}", rawW, rawH, static_cast<int>(inImage->getType()), dataSize);
 
-    wantAmplitude = !amplitude.getConnections().empty();
-    wantConfidence = !confidence.getConnections().empty();
-    wantIntensity = !intensity.getConnections().empty();
+    wantAmplitude = !amplitude.getConnections().empty() || !amplitude.getQueueConnections().empty();
+    wantConfidence = !confidence.getConnections().empty() || !confidence.getQueueConnections().empty();
+    wantIntensity = !intensity.getConnections().empty() || !intensity.getQueueConnections().empty();
     logger->info("ToF: optional outputs — amplitude={} confidence={} intensity={}", wantAmplitude, wantConfidence, wantIntensity);
 
     try {

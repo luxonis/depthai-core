@@ -23,9 +23,7 @@ class DeviceNode : public ThreadedNode {
     virtual ~DeviceNode() = default;
     virtual void run() override;
 
-    bool runOnHost() const override {
-        return false;
-    }
+    bool runOnHost() const override;
 
     /**
      * @brief Get device for this node
@@ -49,6 +47,9 @@ class DeviceNode : public ThreadedNode {
                    std::chrono::steady_clock::time_point tAbsoluteEnd);
     DeviceNode(const std::shared_ptr<Device>& device, std::unique_ptr<Properties> props, bool conf);
     DeviceNode(std::unique_ptr<Properties> props, bool conf);
+
+    /// The implementation that runs the node named name in this process, when device is the process itself (nullptr otherwise)
+    static std::shared_ptr<DeviceNode> createLocal(const char* name, const std::shared_ptr<Device>& device);
 
     template <typename T>
     friend class Subnode;
@@ -89,7 +90,11 @@ class DeviceNodeCRTP : public Base {
 
     template <typename... Args>
     [[nodiscard]] static std::shared_ptr<Derived> create(std::shared_ptr<Device> device, Args&&... args) {
-        auto nodePtr = std::shared_ptr<Derived>(new Derived(device, std::forward<Args>(args)...));
+        std::shared_ptr<Derived> nodePtr;
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+        if constexpr(sizeof...(Args) == 0) nodePtr = std::dynamic_pointer_cast<Derived>(DeviceNode::createLocal(Derived::NAME, device));
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+        if(nodePtr == nullptr) nodePtr = std::shared_ptr<Derived>(new Derived(device, std::forward<Args>(args)...));
         nodePtr->buildInternal();
         return nodePtr;
     }

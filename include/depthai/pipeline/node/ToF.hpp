@@ -141,7 +141,6 @@ class ToF : public DeviceNodeGroup {
     Output rawDepthPlaceholder{*this, {"rawDepth", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}, false};
 
    public:
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
      * Raw depth output from ToF sensor.
      * On RVC2 this is connected to the unfiltered base depth output.
@@ -193,12 +192,11 @@ class ToF : public DeviceNodeGroup {
      */
     Input& tofBaseInputConfig{tofBase->inputConfig};
 
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     /**
      * Input config for image filters
      */
     Input* imageFiltersInputConfig = nullptr;
-    #endif
 #endif
 
     /**

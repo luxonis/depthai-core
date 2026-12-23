@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,7 @@ class DeviceTelemetry {
 
     void start();
     void stop();
+    void disable();  // No host to send events to: an app process that is the device drops them
 
     void event(std::string eventName, nlohmann::json properties = {});  // Prefix depthai-only events with depthai_; do not prefix global (stack-wide) events
 
@@ -39,6 +41,7 @@ class DeviceTelemetry {
     std::mutex aggregateMetricsMtx;
     std::vector<std::shared_ptr<AggregateMetricsCallback>> aggregateMetricsCallbacks;
     streamId_t streamId{INVALID_STREAM_ID};
+    std::atomic<bool> disabled{false};
 };
 
 }  // namespace dai

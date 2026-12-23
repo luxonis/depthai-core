@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+import time
+
+import depthai as dai
+
+TIMEOUT_SECONDS = 90
+SKIPPED = 77
+XLINK = os.environ.get("DAI_TEST_XLINK") == "1"  # The tests against the firmware package of a running gate session, over XLink
+
+
+class Skip(Exception):
+    pass
+
+
+class Passthrough(dai.node.ThreadedHostNode):
+    def __init__(self):
+        super().__init__()
+        self.input = self.createInput()
+        self.output = self.createOutput()
+        self.frames = 0
+
+    def run(self):
+        while self.mainLoop():
+            frame = self.input.get()
+            self.frames += 1
+            self.output.send(frame)
+
+
+def new_device():
+    return dai.Device(dai.DeviceInfo.local()) if XLINK else dai.Device()
+
+
+def new_pipeline():
+    return dai.Pipeline(new_device()) if XLINK else dai.Pipeline()
+
+
+def require_in_process():
+    if XLINK:
+        raise Skip("checks the app that is the device")
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def require_sockets(device, *sockets):
+    connected = {features.socket for features in device.getConnectedCameraFeatures()}
+    missing = [socket for socket in sockets if socket not in connected]
+    if missing:
+        raise Skip(f"no camera on {missing}")
+
+
+def camera_output(pipeline, size, frame_type=dai.ImgFrame.Type.NV12, socket=dai.CameraBoardSocket.CAM_A):
+    camera = pipeline.create(dai.node.Camera).build(socket)
+    return camera.requestOutput(size, frame_type, dai.ImgResizeMode.CROP, 30)
+
+
+def get_messages(queue, count):
+    return [queue.get() for _ in range(count)]
+
+
+def test_device_calls():
+    device = new_device()
+    check(device.isLocal() != XLINK, "Device() in an app on the device opens this process as the device")
+    check(device.getPlatform() == dai.Platform.RVC4, f"platform {device.getPlatform()}")
+    check(device.getDeviceId() != "", "empty device id")
+    check(len(device.getConnectedCameraFeatures()) > 0, "no connected cameras")
+    device.readCalibration()
+    check(len(device.getCameraSensorNames()) > 0, "no camera sensor names")
+    device.getConnectedIMU()
+    check(not device.isPipelineRunning(), "a pipeline runs before any start")
+
+
+def test_implicit_device():
+    require_in_process()
+    pipeline = dai.Pipeline()
+    check(pipeline.getDefaultDevice().isLocal(), "the implicit device of a pipeline is not this process")
+
+
+def test_camera_frames():
+    with new_pipeline() as pipeline:
+        queue = camera_output(pipeline, (640, 480)).createOutputQueue()
+        pipeline.start()
+        frames = get_messages(queue, 30)
+        latency = dai.Clock.now() - frames[-1].getTimestamp()
+    for frame in frames:
+        check((frame.getWidth(), frame.getHeight(), frame.getType()) == (640, 480, dai.ImgFrame.Type.NV12), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
+        check(len(frame.getData()) >= frame.getStride() * 480 * 3 // 2, f"frame data of {len(frame.getData())} bytes")
+    sequences = [frame.getSequenceNum() for frame in frames]
+    check(sequences == sorted(set(sequences)), f"sequence numbers {sequences}")
+    check(latency.total_seconds() < 0.5, f"latency {latency.total_seconds():.3f} s")
+
+
+def test_python_node_between_device_nodes():
+    with new_pipeline() as pipeline:
+        passthrough = pipeline.create(Passthrough)
+        camera_output(pipeline, (1280, 720)).link(passthrough.input)
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.initialConfig.setOutputSize(320, 240, dai.ImageManipConfig.ResizeMode.STRETCH)
+        passthrough.output.link(manip.inputImage)
+        queue = manip.out.createOutputQueue()
+        pipeline.start()
+        frames = get_messages(queue, 20)
+    check(passthrough.frames >= 20, f"the Python node saw {passthrough.frames} frames")
+    check(all((frame.getWidth(), frame.getHeight()) == (320, 240) for frame in frames), "ImageManip output size")
+
+
+def test_input_queue_to_device_node():
+    with new_pipeline() as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.initialConfig.setOutputSize(100, 50, dai.ImageManipConfig.ResizeMode.STRETCH)
+        inputQueue = manip.inputImage.createInputQueue()
+        outputQueue = manip.out.createOutputQueue()
+        pipeline.start()
+        frame = dai.ImgFrame()
+        frame.setWidth(640)
+        frame.setHeight(480)
+        frame.setType(dai.ImgFrame.Type.GRAY8)
+        frame.setData([128] * (640 * 480))
+        inputQueue.send(frame)
+        result = outputQueue.get()
+    check((result.getWidth(), result.getHeight()) == (100, 50), f"output {result.getWidth()}x{result.getHeight()}")
+    data, stride = result.getData(), result.getStride()
+    pixels = {int(data[row * stride + column]) for row in range(50) for column in range(100)}
+    check(pixels == {128}, f"output pixels {sorted(pixels)[:8]}")
+
+
+def test_image_manip():
+    with new_pipeline() as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.initialConfig.setOutputSize(300, 300, dai.ImageManipConfig.ResizeMode.STRETCH)
+        manip.initialConfig.setFrameType(dai.ImgFrame.Type.BGR888p)
+        camera_output(pipeline, (1280, 720)).link(manip.inputImage)
+        queue = manip.out.createOutputQueue()
+        pipeline.start()
+        frames = get_messages(queue, 20)
+    for frame in frames:
+        check((frame.getWidth(), frame.getHeight(), frame.getType()) == (300, 300, dai.ImgFrame.Type.BGR888p), f"frame {frame.getWidth()}x{frame.getHeight()} {frame.getType()}")
+
+
+def test_video_encoder():
+    with new_pipeline() as pipeline:
+        encoder = pipeline.create(dai.node.VideoEncoder).build(camera_output(pipeline, (1280, 720)), frameRate=30, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
+        queue = encoder.out.createOutputQueue()
+        pipeline.start()
+        packets = get_messages(queue, 30)
+    check(all(isinstance(packet, dai.EncodedFrame) for packet in packets), "not an EncodedFrame")
+    check(any(packet.getFrameType() == dai.EncodedFrame.FrameType.I for packet in packets), "no I frame")
+    check(all(len(packet.getData()) > 0 for packet in packets), "empty packet")
+
+
+def test_stereo_depth():
+    with new_pipeline() as pipeline:
+        require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
+        left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+        right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+        stereo = pipeline.create(dai.node.StereoDepth)
+        left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
+        right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
+        stereo.setRectification(True)
+        queue = stereo.depth.createOutputQueue()
+        pipeline.start()
+        frames = get_messages(queue, 20)
+    last = frames[-1]
+    check((last.getWidth(), last.getHeight(), last.getType()) == (640, 400, dai.ImgFrame.Type.RAW16), f"depth {last.getWidth()}x{last.getHeight()} {last.getType()}")
+    data = last.getData()
+    valid = sum(1 for index in range(0, len(data), 2) if data[index] or data[index + 1])
+    check(valid > len(data) // 200, f"only {valid} depth pixels")
+
+
+def test_neural_depth():
+    with new_pipeline() as pipeline:
+        require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
+        left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+        right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+        neural_depth = pipeline.create(dai.node.NeuralDepth).build(left.requestFullResolutionOutput(), right.requestFullResolutionOutput(),
+                                                                   dai.DeviceModelZoo.NEURAL_DEPTH_480X300)
+        queue = neural_depth.depth.createOutputQueue()
+        pipeline.start()
+        frames = get_messages(queue, 10)
+    last = frames[-1]
+    check((last.getWidth(), last.getHeight(), last.getType()) == (480, 300, dai.ImgFrame.Type.RAW16), f"depth {last.getWidth()}x{last.getHeight()} {last.getType()}")
+    data = last.getData()
+    valid = sum(1 for index in range(0, len(data), 2) if data[index] or data[index + 1])
+    check(valid > len(data) // 200, f"only {valid} depth pixels")
+
+
+def test_point_cloud():
+    with new_pipeline() as pipeline:
+        require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
+        left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+        right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+        stereo = pipeline.create(dai.node.StereoDepth)
+        left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
+        right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
+        point_cloud = pipeline.create(dai.node.PointCloud)
+        stereo.depth.link(point_cloud.inputDepth)
+        queue = point_cloud.outputPointCloud.createOutputQueue()
+        pipeline.start()
+        clouds = get_messages(queue, 5)
+    check(all(isinstance(cloud, dai.PointCloudData) for cloud in clouds), "not a PointCloudData")
+    points = clouds[-1].getPoints()
+    check(len(points) > 1000, f"only {len(points)} points")
+
+
+def test_detection_network():
+    archive = os.environ.get("DAI_TEST_NN_ARCHIVE")
+    model = dai.NNArchive(archive) if archive else dai.NNModelDescription("yolov6-nano")
+    with new_pipeline() as pipeline:
+        camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+        network = pipeline.create(dai.node.DetectionNetwork).build(camera, model)
+        detections = network.out.createOutputQueue()
+        passthrough = network.passthrough.createOutputQueue()
+        configQueue = network.detectionParser.inputConfig.createInputQueue()
+        pipeline.start()
+        results = get_messages(detections, 10)
+        config = network.detectionParser.initialConfig
+        config.setConfidenceThreshold(0.99)
+        configQueue.send(config)
+        results += get_messages(detections, 10)
+        frame = passthrough.get()
+    check(all(isinstance(result, dai.ImgDetections) for result in results), "not ImgDetections")
+    check(frame.getWidth() > 0 and frame.getHeight() > 0, "empty passthrough frame")
+
+
+def test_script_is_rejected():
+    require_in_process()
+    with dai.Pipeline() as pipeline:
+        try:
+            pipeline.create(dai.node.Script)
+        except RuntimeError as error:
+            check("host node" in str(error), f"unexpected error: {error}")
+            return
+    raise AssertionError("creating a Script node did not fail")
+
+
+def run_test(name):
+    try:
+        globals()[name]()
+    except Skip as skip:
+        print(f"skipped: {skip}")
+        sys.exit(SKIPPED)
+
+
+def run_all(names):
+    failed = []
+    for name in names:
+        start = time.monotonic()
+        try:
+            result = subprocess.run([os.path.realpath("/proc/self/exe"), os.path.abspath(__file__), "--single", name],
+                                    timeout=TIMEOUT_SECONDS,
+                                    capture_output=True,
+                                    text=True)
+            status = {0: "PASS", SKIPPED: "SKIP"}.get(result.returncode, "FAIL")
+            output = result.stdout + result.stderr
+        except subprocess.TimeoutExpired:
+            status, output = "FAIL", f"timed out after {TIMEOUT_SECONDS} s"
+        print(f"{status} {name} ({time.monotonic() - start:.1f} s)", flush=True)
+        if status == "SKIP":
+            print(output.strip().splitlines()[-1])
+        if status == "FAIL":
+            failed.append(name)
+            print(output[-4000:], flush=True)
+    print(f"{len(names) - len(failed)}/{len(names)} without failure")
+    return 1 if failed else 0
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--single":
+        run_test(sys.argv[2])
+        return 0
+    names = [name for name in globals() if name.startswith("test_")]
+    unknown = [name for name in sys.argv[1:] if name not in names]
+    if unknown:
+        print(f"unknown tests {unknown}, available: {names}")
+        return 2
+    return run_all(sys.argv[1:] or names)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

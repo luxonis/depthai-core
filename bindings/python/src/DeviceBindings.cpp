@@ -424,6 +424,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
                 return d.isClosed();
             },
             DOC(dai, DeviceBase, isClosed))
+        .def("isLocal", &DeviceBase::isLocal, DOC(dai, DeviceBase, isLocal))
         .def("hasCrashed", &DeviceBase::hasCrashed, DOC(dai, DeviceBase, hasCrashed))
         .def("setMaxReconnectionAttempts",
              &DeviceBase::setMaxReconnectionAttempts,

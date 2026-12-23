@@ -565,7 +565,6 @@ std::string PointCloud::getColorInputKey(const std::string& name) {
     return makeStreamKey(colorInputName, name);
 }
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
 Node::Input& PointCloud::getSyncInput(const std::string& key) {
     const bool created = !syncInputs.has(key);
     auto& input = syncInputs[key];
@@ -601,6 +600,7 @@ std::vector<std::string> PointCloud::getDepthInputNames() const {
 
 void PointCloud::buildStage1() {
     DeviceNodeCRTP::buildStage1();
+    if(configureMode) return;  // Built from a schema: Sync is a node of its own there, linked as the host built it
 
     std::set<const Device*> sourceDevices;  // Several devices need comparable clocks: with DEFAULT timestamps Sync runs on host
     for(const auto& entry : syncInputs.getSourceDevices()) {
@@ -621,7 +621,6 @@ void PointCloud::buildInternal() {
     inSync.setBlocking(false);
     inSync.setMaxSize(4);
 }
-#endif
 
 PointCloud::Properties& PointCloud::getProperties() {
     if(device && !runOnHostVar) {

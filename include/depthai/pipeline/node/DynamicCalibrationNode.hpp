@@ -129,8 +129,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     std::string rightInputName = "right";
     std::string rgbInputName = "rgb";
     std::vector<std::string> names;
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    InputMap& inputs = sync->inputs;  // Firmware runs Sync as a separate node: this input map exists only on host
+    InputMap& inputs = sync->inputs;
     /**
      * Input left image
      */
@@ -145,7 +144,6 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
      * Input rgb image
      */
     Input& rgb = inputs[rgbInputName];
-#endif
 
     /**
      * Specify whether to run on host or device.

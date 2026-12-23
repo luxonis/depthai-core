@@ -1830,20 +1830,20 @@ void StereoDepth::run() {
         throw std::runtime_error("inputAlignTo is not supported!");
     }
 
-    disparityConnected = disparity.getConnections().size();
-    depthConnected = depth.getConnections().size();
-    syncedLeftConnected = syncedLeft.getConnections().size();
-    syncedRightConnected = syncedRight.getConnections().size();
-    rectifiedLeftConnected = rectifiedLeft.getConnections().size();
-    rectifiedRightConnected = rectifiedRight.getConnections().size();
-    confidenceMapConnected = confidenceMap.getConnections().size();
+    disparityConnected = disparity.getConnections().size() + disparity.getQueueConnections().size();
+    depthConnected = depth.getConnections().size() + depth.getQueueConnections().size();
+    syncedLeftConnected = syncedLeft.getConnections().size() + syncedLeft.getQueueConnections().size();
+    syncedRightConnected = syncedRight.getConnections().size() + syncedRight.getQueueConnections().size();
+    rectifiedLeftConnected = rectifiedLeft.getConnections().size() + rectifiedLeft.getQueueConnections().size();
+    rectifiedRightConnected = rectifiedRight.getConnections().size() + rectifiedRight.getQueueConnections().size();
+    confidenceMapConnected = confidenceMap.getConnections().size() + confidenceMap.getQueueConnections().size();
 
-    outConfigConnected = outConfig.getConnections().size();
-    debugDispLrCheckIt1Connected = debugDispLrCheckIt1.getConnections().size();
-    debugDispLrCheckIt2Connected = debugDispLrCheckIt2.getConnections().size();
-    debugExtDispLrCheckIt1Connected = debugExtDispLrCheckIt1.getConnections().size();
-    debugExtDispLrCheckIt2Connected = debugExtDispLrCheckIt2.getConnections().size();
-    debugDispCostDumpConnected = debugDispCostDump.getConnections().size();
+    outConfigConnected = outConfig.getConnections().size() + outConfig.getQueueConnections().size();
+    debugDispLrCheckIt1Connected = debugDispLrCheckIt1.getConnections().size() + debugDispLrCheckIt1.getQueueConnections().size();
+    debugDispLrCheckIt2Connected = debugDispLrCheckIt2.getConnections().size() + debugDispLrCheckIt2.getQueueConnections().size();
+    debugExtDispLrCheckIt1Connected = debugExtDispLrCheckIt1.getConnections().size() + debugExtDispLrCheckIt1.getQueueConnections().size();
+    debugExtDispLrCheckIt2Connected = debugExtDispLrCheckIt2.getConnections().size() + debugExtDispLrCheckIt2.getQueueConnections().size();
+    debugDispCostDumpConnected = debugDispCostDump.getConnections().size() + debugDispCostDump.getQueueConnections().size();
 
     if(debugDispLrCheckIt1Connected) {
         throw std::runtime_error(fmt::format("'{}' output is not supported!", debugDispLrCheckIt1.toString()));
@@ -2022,6 +2022,7 @@ void StereoDepth::run() {
 
     if(threadWarp.joinable()) threadWarp.join();
     if(threadStereo.joinable()) threadStereo.join();
+    if(threadPostProcessing.joinable()) threadPostProcessing.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);

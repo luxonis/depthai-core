@@ -77,12 +77,10 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
     /** Confidence output produced by the ToF-neural fusion network, with the same optional crop and transformation as depth. */
     Output confidence{*this, {"confidence", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    /** Left camera input used when the node runs outside the RVC4 device build. */
+    /** Left camera input. */
     Input& inputLeft{neuralDepth->sync->inputs["left"]};
-    /** Right camera input used when the node runs outside the RVC4 device build. */
+    /** Right camera input. */
     Input& inputRight{neuralDepth->sync->inputs["right"]};
-#endif
 
    protected:
     Input syncedInputs{*this, {"syncedInputs", DEFAULT_GROUP, false, 4, {{{DatatypeEnum::MessageGroup, false}}}, DEFAULT_WAIT_FOR_MESSAGE}};
