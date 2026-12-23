@@ -6,6 +6,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/utility/OCVPorts.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Arith.hpp"
 #include "imgproc/Calib.hpp"
 #include "imgproc/Color.hpp"
 #include "imgproc/Image.hpp"
@@ -1087,7 +1088,6 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1096,13 +1096,11 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888p:
-            std::copy(src + srcSpecs.p1Offset, src + srcSpecs.p2Offset, outputFrame->getOffsetData().data() + dstSpecs.p3Offset);
-            std::copy(src + srcSpecs.p2Offset, src + srcSpecs.p3Offset, outputFrame->getOffsetData().data() + dstSpecs.p2Offset);
-            std::copy(src + srcSpecs.p3Offset, src + inputSize, outputFrame->getOffsetData().data() + dstSpecs.p1Offset);
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, 2 - p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
@@ -1363,7 +1361,6 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1372,13 +1369,11 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
-            std::copy(src + srcSpecs.p1Offset, src + srcSpecs.p2Offset, outputFrame->getOffsetData().data() + dstSpecs.p3Offset);
-            std::copy(src + srcSpecs.p2Offset, src + srcSpecs.p3Offset, outputFrame->getOffsetData().data() + dstSpecs.p2Offset);
-            std::copy(src + srcSpecs.p3Offset, src + inputSize, outputFrame->getOffsetData().data() + dstSpecs.p1Offset);
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, 2 - p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
@@ -1637,7 +1632,6 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1684,7 +1678,7 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
             break;
         }
         case dai::ImgFrame::Type::RGB888i:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888i: {
@@ -1795,7 +1789,6 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 #endif
@@ -1858,7 +1851,7 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
             done = true;
             break;
         case dai::ImgFrame::Type::NV12: {
@@ -2130,7 +2123,8 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::NV12:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 1, 2, 2), planeOf(outputFrame, dstSpecs, 1, 2, 2));
             done = true;
             break;
         case dai::ImgFrame::Type::YUV420p: {
@@ -2209,7 +2203,6 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 #endif
@@ -2429,7 +2422,8 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
             break;
         }
         case dai::ImgFrame::Type::YUV420p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            for(int p = 1; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1, 2), planeOf(outputFrame, dstSpecs, p, 1, 2));
             done = true;
             break;
         case ImgFrame::Type::YUV422i:
@@ -2475,7 +2469,6 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
     auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -2629,7 +2622,7 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
         }
         case dai::ImgFrame::Type::RAW8:
         case dai::ImgFrame::Type::GRAY8:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
             done = true;
             break;
         case ImgFrame::Type::YUV422i:

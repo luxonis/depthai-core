@@ -159,3 +159,24 @@ TEST_CASE("ImageManip mono-to-color conversion rejects an output that is too sma
         std::runtime_error);
     REQUIRE(out.guardIntact(29));
 }
+
+TEST_CASE("ImageManip same-type conversion copies a padded input row by row into a tight output", "[ImageManip][ColorConversion]") {
+    auto in = filledInput(40);
+    GuardedOutput out(30);
+    convert({5, 2, 0, 0, 0, 20, 20, 20}, {5, 2, 0, 0, 0, 15, 15, 15}, ImgFrame::Type::RGB888i, ImgFrame::Type::RGB888i, in, out.memory);
+    std::vector<uint8_t> expected(in->getData().begin(), in->getData().begin() + 15);
+    expected.insert(expected.end(), in->getData().begin() + 20, in->getData().begin() + 35);
+    REQUIRE(std::vector<uint8_t>(out.bytes.begin(), out.bytes.begin() + 30) == expected);
+    REQUIRE(out.guardIntact(30));
+}
+
+TEST_CASE("ImageManip RGB888p to BGR888p ignores the bytes after the third input plane", "[ImageManip][ColorConversion]") {
+    const FrameSpecs specs{5, 2, 0, 10, 20, 5, 5, 5};
+    auto in = filledInput(40);
+    GuardedOutput out(30);
+    convert(specs, specs, ImgFrame::Type::RGB888p, ImgFrame::Type::BGR888p, in, out.memory);
+    std::vector<uint8_t> expected;
+    for(const size_t plane : {20, 10, 0}) expected.insert(expected.end(), in->getData().begin() + plane, in->getData().begin() + plane + 10);
+    REQUIRE(std::vector<uint8_t>(out.bytes.begin(), out.bytes.begin() + 30) == expected);
+    REQUIRE(out.guardIntact(30));
+}
