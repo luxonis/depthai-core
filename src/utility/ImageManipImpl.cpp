@@ -2603,7 +2603,7 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                 const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
                 const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = srcSpecs.p1Offset + i * auxStride + 3 * j;
+                    const uint32_t pos = i * auxStride + 3 * j;
                     float Y = src[lineStartY + j];
                     float U = src[lineStartU + (uint32_t)(j / 2)];
                     float V = src[lineStartV + (uint32_t)(j / 2)];

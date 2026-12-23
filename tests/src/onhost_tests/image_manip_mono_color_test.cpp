@@ -209,3 +209,20 @@ TEST_CASE("ImageManip RGB888i to NV12 of an odd size writes chroma only inside i
     REQUIRE(odd.bytes[9] == even.bytes[4]);
     REQUIRE(odd.bytes[10] == even.bytes[5]);
 }
+
+TEST_CASE("ImageManip YUV420p to GRAY8 does not depend on the offset of the first plane", "[ImageManip][ColorConversion]") {
+    constexpr uint32_t offset = 5;
+    auto plain = filledInput(12, 60);
+    auto shifted = std::make_shared<_ImageManipMemory>(offset + 12);
+    std::copy(plain->getData().begin(), plain->getData().end(), shifted->getData().begin() + offset);
+    GuardedOutput fromPlain(8);
+    GuardedOutput fromShifted(8);
+    convert({4, 2, 0, 8, 10, 4, 2, 2}, {4, 2, 0, 0, 0, 4, 0, 0}, ImgFrame::Type::YUV420p, ImgFrame::Type::GRAY8, plain, fromPlain.memory);
+    convert({4, 2, offset, offset + 8, offset + 10, 4, 2, 2},
+            {4, 2, 0, 0, 0, 4, 0, 0},
+            ImgFrame::Type::YUV420p,
+            ImgFrame::Type::GRAY8,
+            shifted,
+            fromShifted.memory);
+    REQUIRE(fromShifted.bytes == fromPlain.bytes);
+}
