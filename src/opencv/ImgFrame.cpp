@@ -9,9 +9,10 @@
 #include <opencv2/imgproc.hpp>
 #include <utility>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+#include "utility/ImgFrameView.hpp"
+
+#ifdef DEPTHAI_HAVE_NV12_AVX2
     #include <immintrin.h>
-    #define DEPTHAI_HAVE_NV12_AVX2 1
 #elif defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
     #include <arm_neon.h>
     #define DEPTHAI_HAVE_NV12_NEON 1
@@ -246,12 +247,11 @@ void convertTwoPlaneSimdImpl(const uint8_t* yPtr, size_t yStep, const uint8_t* u
 bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
 #if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
     #if defined(DEPTHAI_HAVE_NV12_AVX2)
-    static const bool hasSimd = __builtin_cpu_supports("avx2");
+    const bool canConvert = utility::hasTwoPlaneAvx2FastPath(width, height);
     #else
-    static constexpr bool hasSimd = true;
+    const bool canConvert = width >= 16 && height >= 2 && (width % 2 == 0) && (height % 2 == 0);
     #endif
-    if(!hasSimd || width < 16 || height < 2 || (width % 2 != 0) || (height % 2 != 0) || yStep < static_cast<size_t>(width)
-       || uvStep < static_cast<size_t>(width)) {
+    if(!canConvert || yStep < static_cast<size_t>(width) || uvStep < static_cast<size_t>(width)) {
         return false;
     }
     #if defined(DEPTHAI_HAVE_NV12_NEON) && defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
