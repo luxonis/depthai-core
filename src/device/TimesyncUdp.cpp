@@ -10,6 +10,7 @@
 #include <numeric>
 #include <optional>
 
+#include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
 
 #if defined(__linux__) || defined(__APPLE__)
@@ -25,6 +26,11 @@
     #ifdef __linux__
         #include <linux/errqueue.h>
         #include <linux/net_tstamp.h>
+        #include <sched.h>
+    #else
+        #include <pthread.h>
+        #include <sys/event.h>
+        #include <sys/qos.h>
     #endif
     #define DAI_TIMESYNC_UDP 1
 #elif defined(_WIN32)
@@ -226,6 +232,203 @@ int64_t steadyNs() {
 }
 
 constexpr auto UDP_NO_SOCKET = static_cast<TimesyncUdpResponder::Socket>(-1);  // -1, INVALID_SOCKET on Windows
+
+constexpr auto SPIN_LEAD = std::chrono::microseconds(1500);  // the responder busy-polls its socket from this long before the expected REQ
+constexpr auto SPIN_LATE = std::chrono::microseconds(2500);  // until the REQ comes, at most until this long after the expected time
+constexpr double SPIN_MARGIN_MIN_US = 300;                   // and starts earlier by this plus how late its timed waits end
+constexpr double SPIN_MARGIN_MAX_US = 20000;
+
+class SpinWindow {  // keeps the CPU awake around each REQ: no deep idle state between the packet and its timestamp
+   public:
+    using Clock = std::chrono::steady_clock;
+
+    explicit SpinWindow(TimesyncUdpResponder::Socket socketFd)
+        : sock(socketFd), mode(utility::getEnvAs<int>("DEPTHAI_TIMESYNC_SPIN", 2)) {  // 0 = off, 1 = spin, 2 = spin on the CPU that receives the REQs
+    #ifdef __APPLE__
+        if(mode > 0) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);  // the class whose timers macOS coalesces least
+    #endif
+    }
+    ~SpinWindow() {
+    #ifdef __APPLE__
+        if(kq >= 0) close(kq);
+    #elif defined(_WIN32)
+        if(readable != WSA_INVALID_EVENT) {
+            WSAEventSelect(sock, nullptr, 0);
+            WSACloseEvent(readable);
+        }
+        if(timer != nullptr) CloseHandle(timer);
+    #endif
+    }
+    SpinWindow(const SpinWindow&) = delete;
+    SpinWindow& operator=(const SpinWindow&) = delete;
+    SpinWindow(SpinWindow&&) = delete;
+    SpinWindow& operator=(SpinWindow&&) = delete;
+
+    bool before(Clock::time_point now, int& timeoutMs) {  // true = spin now; else the wait may end early, when the window opens
+        wakeAt = {};
+        if(mode <= 0 || expected == Clock::time_point{}) return false;
+        const double marginUs = std::clamp(lateUs + SPIN_MARGIN_MIN_US, SPIN_MARGIN_MIN_US, SPIN_MARGIN_MAX_US);
+        const auto open = expected - SPIN_LEAD - std::chrono::microseconds(static_cast<int64_t>(marginUs));
+        closeAt = expected + SPIN_LATE;
+        if(now >= closeAt) return false;
+        if(now + std::chrono::milliseconds(1) > open) return true;
+        const int ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(open - now).count());
+        if(ms < timeoutMs) {
+            timeoutMs = ms;
+            wakeAt = open;
+        }
+        return false;
+    }
+
+    template <class Poll>
+    int wait(Poll pollFn, bool spinNow, int timeoutMs) {
+        if(spinNow) {
+            int r = 0;
+            while((r = pollFn(0)) == 0 && Clock::now() < closeAt) {
+            }
+            return r;
+        }
+        if(wakeAt == Clock::time_point{}) return pollFn(timeoutMs);
+        int r = preciseWait(timeoutMs);
+        if(r == NO_PRECISE_WAIT) r = pollFn(timeoutMs);
+        if(r >= 0) lateUs = std::max(std::chrono::duration<double, std::micro>(Clock::now() - wakeAt).count(), lateUs * 0.98);
+        return r;
+    }
+
+    void request(Clock::time_point at) {
+        if(mode <= 0) return;
+        const auto interval = at - lastReq;
+        if(lastReq != Clock::time_point{} && interval > Clock::duration::zero() && interval < std::chrono::seconds(1)) {
+            if(period == Clock::duration::zero() || interval > period * 13 / 10 || interval < period * 7 / 10) {
+                period = interval;  // the firmware's fast start, or a lost REQ: start over
+            } else {
+                period += (interval - period) / 10;
+            }
+        }
+        lastReq = at;
+        if(period != Clock::duration::zero()) expected = at + period;
+        if(mode >= 2) pin();
+    }
+
+   private:
+    static constexpr int NO_PRECISE_WAIT = -2;
+
+    #ifdef __APPLE__
+    int preciseWait(int) {  // a poll() timeout ends up to 2 ms late (timer coalescing), a NOTE_CRITICAL kqueue timer on time
+        if(kq < 0) {
+            if(noPreciseWait) return NO_PRECISE_WAIT;
+            kq = kqueue();
+            struct kevent readEvent;
+            EV_SET(&readEvent, sock, EVFILT_READ, EV_ADD, 0, 0, nullptr);
+            if(kq < 0 || kevent(kq, &readEvent, 1, nullptr, 0, nullptr) < 0) {
+                if(kq >= 0) close(kq);
+                kq = -1;
+                noPreciseWait = true;
+                return NO_PRECISE_WAIT;
+            }
+        }
+        const int64_t us = std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::microseconds>(wakeAt - Clock::now()).count());
+        struct kevent timerEvent;
+        EV_SET(&timerEvent, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, us, nullptr);
+        struct kevent fired[2];
+        const int n = kevent(kq, &timerEvent, 1, fired, 2, nullptr);
+        bool isReadable = false, timedOut = false;
+        for(int i = 0; i < n; ++i) {
+            isReadable = isReadable || fired[i].filter == EVFILT_READ;
+            timedOut = timedOut || fired[i].filter == EVFILT_TIMER;
+        }
+        if(!timedOut) {
+            EV_SET(&timerEvent, 1, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+            kevent(kq, &timerEvent, 1, nullptr, 0, nullptr);
+        }
+        return n < 0 ? -1 : (isReadable ? 1 : 0);
+    }
+    #elif defined(_WIN32)
+    int preciseWait(int timeoutMs) {  // a WSAPoll timeout ends up to a timer tick (15.6 ms) late, a high resolution timer within about 1 ms
+        if(timer == nullptr) {
+            if(noPreciseWait) return NO_PRECISE_WAIT;
+            timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            readable = WSACreateEvent();
+            if(timer == nullptr || readable == WSA_INVALID_EVENT || WSAEventSelect(sock, readable, FD_READ) != 0) {
+                if(readable != WSA_INVALID_EVENT) WSACloseEvent(readable);
+                if(timer != nullptr) CloseHandle(timer);
+                readable = WSA_INVALID_EVENT;
+                timer = nullptr;
+                noPreciseWait = true;
+                return NO_PRECISE_WAIT;
+            }
+        }
+        WSAResetEvent(readable);
+        WSAPOLLFD p = {sock, POLLIN, 0};
+        if(WSAPoll(&p, 1, 0) > 0) return 1;
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(wakeAt - Clock::now()).count() / 100);
+        if(!SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) return NO_PRECISE_WAIT;
+        const HANDLE handles[] = {readable, timer};
+        const DWORD w = WaitForMultipleObjects(2, handles, FALSE, static_cast<DWORD>(timeoutMs) + 20);
+        if(w != WAIT_OBJECT_0 + 1) CancelWaitableTimer(timer);
+        return w == WAIT_OBJECT_0 ? 1 : (w == WAIT_FAILED ? -1 : 0);
+    }
+    #else
+    static int preciseWait(int) {  // a poll() timeout ends within the timer slack (50 us)
+        return NO_PRECISE_WAIT;
+    }
+    #endif
+
+    int incomingCpu() const {  // the CPU that receives the REQs and takes their kernel timestamp, -1 = unknown (macOS)
+    #ifdef __linux__
+        int cpu = -1;
+        socklen_t len = sizeof(cpu);
+        return getsockopt(sock, SOL_SOCKET, SO_INCOMING_CPU, &cpu, &len) == 0 ? cpu : -1;
+    #elif defined(_WIN32)
+        SOCKET_PROCESSOR_AFFINITY rss{};
+        DWORD bytes = 0;
+        if(WSAIoctl(sock, SIO_QUERY_RSS_PROCESSOR_INFO, nullptr, 0, &rss, sizeof(rss), &bytes, nullptr, nullptr) != 0) return -1;
+        return rss.Processor.Group * 64 + rss.Processor.Number;
+    #else
+        return -1;
+    #endif
+    }
+
+    static bool runOn(int cpu) {
+    #ifdef __linux__
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(cpu, &set);
+        return sched_setaffinity(0, sizeof(set), &set) == 0;
+    #elif defined(_WIN32)
+        GROUP_AFFINITY affinity{};
+        affinity.Group = static_cast<WORD>(cpu / 64);
+        affinity.Mask = static_cast<KAFFINITY>(1) << (cpu % 64);
+        return SetThreadGroupAffinity(GetCurrentThread(), &affinity, nullptr) != 0;
+    #else
+        (void)cpu;
+        return false;
+    #endif
+    }
+
+    void pin() {
+        const int cpu = incomingCpu();
+        if(cpu < 0 || cpu == pinnedCpu || !runOn(cpu)) return;
+        pinnedCpu = cpu;
+        logger::debug("UDP timesync: the responder runs on CPU {}, which receives the device's requests", cpu);
+    }
+
+    TimesyncUdpResponder::Socket sock;
+    int mode;
+    Clock::time_point lastReq, expected, closeAt, wakeAt;
+    Clock::duration period = Clock::duration::zero();
+    double lateUs = 0;
+    int pinnedCpu = -1;
+    #ifdef __APPLE__
+    int kq = -1;
+    bool noPreciseWait = false;
+    #elif defined(_WIN32)
+    HANDLE timer = nullptr;
+    WSAEVENT readable = WSA_INVALID_EVENT;
+    bool noPreciseWait = false;
+    #endif
+};
 
     #ifdef _WIN32
 bool winsockReady() {  // once per process, never cleaned up
@@ -589,6 +792,7 @@ void TimesyncUdpResponder::run() {
     bool gotReq = false;
     uint32_t txKey = 0;  // SOF_TIMESTAMPING_OPT_ID numbers the packets that request a TX stamp from 0
     UdpMsg hello = {UDP_MAGIC, UDP_VERSION, UDP_HELLO, token, 0, 0, 0, 0, 0, 0};
+    SpinWindow spin(fd);
     while(!stopRequested) {
         auto now = steady_clock::now();
         if(!gotReq && now >= nextHello) {
@@ -602,12 +806,13 @@ void TimesyncUdpResponder::run() {
         if(callDue != steady_clock::time_point::max()) {
             timeoutMs = std::min(timeoutMs, static_cast<int>(std::max<int64_t>(0, duration_cast<milliseconds>(callDue - now).count() + 1)));
         }
+        const bool spinNow = spin.before(now, timeoutMs);
     #ifdef _WIN32
         WSAPOLLFD p = {fd, POLLIN, 0};
-        if(WSAPoll(&p, 1, timeoutMs) <= 0) continue;
+        if(spin.wait([&](int ms) { return WSAPoll(&p, 1, ms); }, spinNow, timeoutMs) <= 0) continue;
     #else
         struct pollfd p = {fd, POLLIN, 0};
-        if(poll(&p, 1, timeoutMs) <= 0) continue;
+        if(spin.wait([&](int ms) { return poll(&p, 1, ms); }, spinNow, timeoutMs) <= 0) continue;
     #endif
     #ifdef __linux__
         if(!(p.revents & POLLIN)) {
@@ -640,6 +845,7 @@ void TimesyncUdpResponder::run() {
         }
         if(m.type != UDP_REQ) continue;
         gotReq = true;
+        spin.request(steady_clock::time_point(duration_cast<steady_clock::duration>(nanoseconds(t2app))));
 
         int64_t t2 = t2app;
         uint32_t flags = 0;

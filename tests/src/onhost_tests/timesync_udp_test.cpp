@@ -55,6 +55,10 @@ static_assert(sizeof(UdpMsg) == 56 && sizeof(UdpRpc) == 56, "wire format");
 
 constexpr uint64_t TEST_TOKEN = 0x1122334455667788;
 
+int64_t steadyNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 struct CallResult {
     bool replied;
     uint16_t status;
@@ -188,4 +192,38 @@ TEST_CASE("UDP timesync answers a device and carries calls both ways", "[timesyn
     CHECK(response.callId == 1000);
     CHECK(response.status == 0);
     CHECK(response.payload[0] == 42);
+}
+
+TEST_CASE("UDP timesync answers every request of the firmware's grid", "[timesync]") {
+    // By default the host busy-polls its socket around each expected request (DEPTHAI_TIMESYNC_SPIN). The device skips one
+    // request in the middle, so one window closes without it and the host has to find the grid again.
+    TimesyncUdpResponder host("127.0.0.1", TEST_TOKEN);
+    REQUIRE(host.ok());
+    FakeDevice device;
+    REQUIRE(device.bound);
+    UdpMsg hello{};
+    REQUIRE(device.receive(hello, UDP_HELLO, 3000ms));
+
+    constexpr int requests = 60;
+    constexpr auto period = 10ms;
+    auto next = std::chrono::steady_clock::now();
+    for(int i = 0; i < requests; ++i) {
+        next += i == requests / 2 ? 3 * period : period;
+        std::this_thread::sleep_until(next);
+        const UdpMsg req{UDP_MAGIC, UDP_VERSION, UDP_REQ, TEST_TOKEN, static_cast<uint64_t>(100 + i), 0, 0, 0, 0, 0};
+        const int64_t t1 = steadyNs();
+        device.send(req);
+        UdpMsg resp{}, fup{};
+        REQUIRE(device.receive(resp, UDP_RESP, 1000ms));
+        const int64_t t4 = steadyNs();
+        REQUIRE(device.receive(fup, UDP_FUP, 1000ms));
+        CHECK(resp.seq == req.seq);
+        CHECK(fup.seq == req.seq);
+        // One steady clock on both ends: the host's stamps lie between the device's send and its receive of the reply
+        CHECK(fup.t2 >= t1);
+        CHECK(fup.t3 >= fup.t2);
+        CHECK(fup.t3 <= t4);
+    }
+    for(int i = 0; i < 100 && host.answered() < requests; ++i) std::this_thread::sleep_for(10ms);
+    CHECK(host.answered() == requests);
 }
