@@ -299,13 +299,22 @@ void BasaltVIO::stereoCB(std::shared_ptr<ADatatype> in) {
     auto group = std::dynamic_pointer_cast<MessageGroup>(in);
     if(group == nullptr) return;
     if(!initialized) {
-        if(!pimpl->imuStarted) return;  // Wait for IMU; else Basalt's first frames have no IMU data
+        if(!pimpl->imuStarted || initFailed) return;  // Wait for IMU; else Basalt's first frames have no IMU data
         std::vector<std::shared_ptr<ImgFrame>> imgFrames;
         for(auto& msg : *group) {
             imgFrames.emplace_back(std::dynamic_pointer_cast<ImgFrame>(msg.second));
         }
 
-        initialize(imgFrames);
+        // This runs on the sender's thread (the XLink reader with the default on-device Sync): an exception would
+        // surface there as a communication error, so report it as this node's error and stop the pipeline.
+        try {
+            initialize(imgFrames);
+        } catch(const std::exception& ex) {
+            initFailed = true;
+            ThreadedNode::pimpl->logger->error("BasaltVIO failed to start, stopping the pipeline: {}", ex.what());
+            stopPipeline();
+            return;
+        }
     }
     int i = 0;
     std::shared_ptr<ImgFrame> left;
@@ -592,6 +601,9 @@ bool BasaltVIO::runOnHost() const {
 }
 
 void BasaltVIO::buildStage1() {
+    if(!properties.calibrationPath.empty() && !std::ifstream(properties.calibrationPath)) {
+        throw std::runtime_error("BasaltVIO: cannot open the calibration " + properties.calibrationPath);
+    }
     if(runOnHost()) return;
     const auto device = getDevice();
     if(!device || device->getPlatform() != Platform::RVC4 || !properties.calibrationPath.empty()) {
