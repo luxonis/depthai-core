@@ -37,8 +37,17 @@
 
 #include "classical_kernels.h"
 #include "classical_native.h"
+#include <CL/cl_ext.h>
 #if __has_include(<CL/cl_ext_qcom.h>)
     #include <CL/cl_ext_qcom.h>  // cl_qcom_dmabuf_host_ptr (Adreno SDK header, not part of this repository)
+#endif
+#if defined(CL_MEM_EXT_HOST_PTR_QCOM) && defined(CL_MEM_HOST_WRITEBACK_QCOM) && !defined(CL_MEM_DMABUF_HOST_PTR_QCOM)
+    #define CL_MEM_DMABUF_HOST_PTR_QCOM 0x411D
+typedef struct _cl_mem_dmabuf_host_ptr {
+    cl_mem_ext_host_ptr ext_host_ptr;
+    int dmabuf_filedesc;
+    void* dmabuf_hostptr;
+} cl_mem_dmabuf_host_ptr;
 #endif
 #if defined(CL_MEM_EXT_HOST_PTR_QCOM) && defined(CL_MEM_DMABUF_HOST_PTR_QCOM) && defined(CL_MEM_HOST_WRITEBACK_QCOM)
     #define CLASSICAL_HAVE_DMABUF 1
@@ -165,12 +174,14 @@ template <typename T>
 void setArg(cl_kernel k, cl_uint idx, const T& v, const char* name) {
     if constexpr(std::is_same<T, LocalArg>::value) {
         cl_int e = clSetKernelArg(k, idx, v.bytes, nullptr);
-        if(e != CL_SUCCESS) throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
+        if(e != CL_SUCCESS)
+            throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
     } else {
         static_assert(std::is_same<T, cl_mem>::value || std::is_same<T, int32_t>::value || std::is_same<T, float>::value,
                       "kernel args: cl_mem, int32_t, float or LocalArg only");
         cl_int e = clSetKernelArg(k, idx, sizeof(T), &v);
-        if(e != CL_SUCCESS) throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
+        if(e != CL_SUCCESS)
+            throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
     }
 }
 
@@ -485,7 +496,6 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     F("RSR", 10.0);
     I("RLAM", 6);
     I("RST", 2);
-    // matching grid cell, pre-census blur, census tap scale, cost / coarse-level normalisation
     I("CELL", g.cell);
     I("BLR", g.BLR);
     {
@@ -556,16 +566,16 @@ std::string ClassicalStereo::buildOptions(cl_device_id dev) {
     return deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos ? "-cl-std=CL2.0" : "";
 }
 
-// The FW x FH input into the padded PW x PH grid input: edge replication (method.py build()._prep).
-static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst) {
-    if(!g.pad) {
+static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst, size_t srcStride = 0) {
+    const size_t stride = srcStride ? srcStride : (size_t)g.FW;
+    if(!g.pad && stride == (size_t)g.FW) {
         std::memcpy(dst, src, g.nOut);
         return;
     }
     for(int y = 0; y < g.FH; y++) {
         uint8_t* d = dst + (size_t)y * g.PW;
-        std::memcpy(d, src + (size_t)y * g.FW, g.FW);
-        std::memset(d + g.FW, d[g.FW - 1], g.PW - g.FW);
+        std::memcpy(d, src + (size_t)y * stride, g.FW);
+        if(g.PW > g.FW) std::memset(d + g.FW, d[g.FW - 1], g.PW - g.FW);
     }
     for(int y = g.FH; y < g.PH; y++) std::memcpy(dst + (size_t)y * g.PW, dst + (size_t)(g.FH - 1) * g.PW, g.PW);
 }
@@ -614,6 +624,8 @@ struct ClassicalStereo::Impl {
 
     std::map<std::string, std::vector<unsigned char>> binCache;  // in-memory compiled binaries shared across pipeline contexts
     bool prunedOldCache = false;
+    std::string kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const;
+    bool hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const;
     cl_program buildProgram(cl_context c, const std::string& src);
     Programs buildPrograms(cl_context c);
 };
@@ -1260,7 +1272,19 @@ void Pipeline::run(const uint8_t* left, const uint8_t* right, Result& out) {
         const int32_t iQW = g.QW, iQH = g.QH;
         const size_t rfq = (size_t)std::max(g.QW, g.QH);
         launch("rf_q_row_fused", {(size_t)g.QH * 64}, {64}, nd, img, X, seed, iW, iH, iQW, LocalArg{rfq * 8}, LocalArg{rfq * 4}, LocalArg{rfq});
-        launch("rf_q_col_robust_fused", {(size_t)g.QW * 64}, {64}, X, nd, seed, iW, iH, iQW, iQH, kRobustFillTau, LocalArg{rfq * 8}, LocalArg{rfq * 4},
+        launch("rf_q_col_robust_fused",
+               {(size_t)g.QW * 64},
+               {64},
+               X,
+               nd,
+               seed,
+               iW,
+               iH,
+               iQW,
+               iQH,
+               kRobustFillTau,
+               LocalArg{rfq * 8},
+               LocalArg{rfq * 4},
                LocalArg{rfq});
         launch("rfrow_m", {ceilDiv(H, 16) * 16, 10}, {16, 10}, nd, XT, img, iW, iH, fk1, fk2, (int32_t)oXT);
         if(H % 16 == 0)  // RFV: 16-row vector loads (the column length must be a multiple of 16)
@@ -1415,16 +1439,51 @@ bool Pipeline::encodeOutputs(cl_mem dsrc, cl_mem csrc) {
     return true;
 }
 
-// ------------------------------------------------------------------------------------------------
-cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string& src) {
+std::vector<std::string> prebuiltCacheDirs() {
+    std::vector<std::string> dirs;
+    if(const char* env = std::getenv("DEPTHAI_GPUSTEREO_PREBUILT_CACHE_DIR"); env && *env) {
+        dirs.emplace_back(env);
+    }
+    dirs.emplace_back("/usr/share/depthai/gpustereo");
+    dirs.emplace_back("/vendor/share/depthai/gpustereo");
+    return dirs;
+}
+
+std::mutex& diskCacheMutex() {
+    static std::mutex mu;
+    return mu;
+}
+
+std::string ClassicalStereo::Impl::kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const {
     const std::string opts = ClassicalStereo::buildOptions(dev);
     const std::string devKey = deviceString(dev, CL_DEVICE_NAME) + "|" + deviceString(dev, CL_DEVICE_VERSION) + "|" + deviceString(dev, CL_DRIVER_VERSION);
     const uint64_t drvHash = fnv1a(devKey);
     const uint64_t srcHash = fnv1a(std::string("\0opts:", 6) + opts, fnv1a(src));
-    char drvDirName[32], fileName[64];
-    std::snprintf(drvDirName, sizeof drvDirName, "drv_%016llx", (unsigned long long)drvHash);
-    std::snprintf(fileName, sizeof fileName, "classical_%016llx.bin", (unsigned long long)srcHash);
-    const std::string memKey = std::string(drvDirName) + "/" + fileName;
+    char drvBuf[32], fileBuf[64];
+    std::snprintf(drvBuf, sizeof drvBuf, "drv_%016llx", (unsigned long long)drvHash);
+    std::snprintf(fileBuf, sizeof fileBuf, "classical_%016llx.bin", (unsigned long long)srcHash);
+    drvDirName = drvBuf;
+    fileName = fileBuf;
+    return drvDirName + "/" + fileName;
+}
+
+bool ClassicalStereo::Impl::hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const {
+    std::error_code ec;
+    if(!cfg.kernelCacheDir.empty()) {
+        if(std::filesystem::is_regular_file(std::filesystem::path(cfg.kernelCacheDir) / drvDirName / fileName, ec)) return true;
+    }
+    for(const auto& dir : prebuiltCacheDirs()) {
+        ec.clear();
+        if(std::filesystem::is_regular_file(std::filesystem::path(dir) / drvDirName / fileName, ec)) return true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------
+cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string& src) {
+    const std::string opts = ClassicalStereo::buildOptions(dev);
+    std::string drvDirName, fileName;
+    const std::string memKey = kernelCacheKey(src, drvDirName, fileName);
 
     auto createFromBinary = [&](const std::vector<unsigned char>& bin) -> cl_program {
         if(bin.empty()) return nullptr;
@@ -1437,24 +1496,33 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
         return nullptr;
     };
 
-    // Reuse binaries already built or loaded in this engine (avoids re-reading disk or recompiling for pipelines 1..N-1).
+    auto tryLoadFile = [&](const std::filesystem::path& path) -> cl_program {
+        std::ifstream f(path, std::ios::binary);
+        if(!f) return nullptr;
+        std::vector<unsigned char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if(cl_program p = createFromBinary(bin)) {
+            binCache[memKey] = std::move(bin);
+            return p;
+        }
+        return nullptr;
+    };
+
     if(auto it = binCache.find(memKey); it != binCache.end()) {
         if(cl_program p = createFromBinary(it->second)) return p;
     }
+
+    std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
 
     std::filesystem::path cacheDir;
     std::filesystem::path cacheFile;
     if(!cfg.kernelCacheDir.empty()) {
         cacheDir = std::filesystem::path(cfg.kernelCacheDir) / drvDirName;
         cacheFile = cacheDir / fileName;
-        std::ifstream f(cacheFile, std::ios::binary);
-        if(f) {
-            std::vector<unsigned char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if(cl_program p = createFromBinary(bin)) {
-                binCache[memKey] = std::move(bin);
-                return p;
-            }
-        }
+        if(cl_program p = tryLoadFile(cacheFile)) return p;
+    }
+
+    for(const auto& dir : prebuiltCacheDirs()) {
+        if(cl_program p = tryLoadFile(std::filesystem::path(dir) / drvDirName / fileName)) return p;
     }
 
     cl_int err = 0;
@@ -1481,7 +1549,6 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                 std::filesystem::create_directories(cacheDir, ec);
                 if(!ec) {
                     if(!prunedOldCache) {
-                        // Drop stale driver-version subdirectories left behind by OS updates.
                         prunedOldCache = true;
                         for(const auto& entry : std::filesystem::directory_iterator(cfg.kernelCacheDir, ec)) {
                             if(ec) break;
@@ -1495,7 +1562,8 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                             }
                         }
                     }
-                    const std::string tmp = cacheFile.string() + ".tmp" + std::to_string((unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id()));
+                    const std::string tmp =
+                        cacheFile.string() + ".tmp" + std::to_string((unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id()));
                     std::ofstream o(tmp, std::ios::binary);
                     o.write(reinterpret_cast<const char*>(bin.data()), (std::streamsize)bin.size());
                     o.close();
@@ -1532,7 +1600,82 @@ Programs ClassicalStereo::Impl::buildPrograms(cl_context c) {
     return p;
 }
 
-ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg) : cfg_(cfg), impl_(new Impl) {
+static std::tuple<Mode, int, int, int, int, int> programKey(const Config& cfg, const Geometry& g) {
+    return std::make_tuple(cfg.mode, g.cell, g.BLR, g.D, g.QTY, g.NT);
+}
+
+struct PrewarmedPrograms::State {
+    cl_context ctx = nullptr;
+    cl_device_id dev = nullptr;
+    std::tuple<Mode, int, int, int, int, int> key{};
+    Programs progs;
+    std::map<std::string, std::vector<unsigned char>> binCache;
+    ~State() {
+        progs.release();
+    }
+};
+
+PrewarmedPrograms::PrewarmedPrograms() = default;
+PrewarmedPrograms::~PrewarmedPrograms() = default;
+PrewarmedPrograms::PrewarmedPrograms(PrewarmedPrograms&&) noexcept = default;
+PrewarmedPrograms& PrewarmedPrograms::operator=(PrewarmedPrograms&&) noexcept = default;
+
+PrewarmedPrograms ClassicalStereo::prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg) {
+    Impl I;
+    I.cfg = cfg;
+    I.ctx = ctx;
+    I.dev = dev;
+    cl_ulong gm = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
+    I.g = geometryFor(cfg, I.budget);
+    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+    PrewarmedPrograms out;
+    out.state = std::make_unique<PrewarmedPrograms::State>();
+    out.state->ctx = ctx;
+    out.state->dev = dev;
+    out.state->key = programKey(cfg, I.g);
+    out.state->progs = I.buildPrograms(ctx);
+    out.state->binCache = std::move(I.binCache);
+    return out;
+}
+
+bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg) {
+    Impl I;
+    I.cfg = cfg;
+    I.ctx = ctx;
+    I.dev = dev;
+    cl_ulong gm = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
+    I.g = geometryFor(cfg, I.budget);
+    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+
+    std::vector<const char*> names = {"main", "bw", "q", "rf"};
+    if(I.adrenoName) {
+        names.push_back("wi");
+        names.push_back("img");
+    }
+    bool allCached = true;
+    for(const char* name : names) {
+        std::string drvDirName, fileName;
+        I.kernelCacheKey(programSource(cfg, I.g, name), drvDirName, fileName);
+        if(!I.hasCachedBinary(drvDirName, fileName)) {
+            allCached = false;
+            break;
+        }
+    }
+    if(allCached) {
+        std::string drvDirName, fileName;
+        I.kernelCacheKey(kEncodeSource, drvDirName, fileName);
+        allCached = I.hasCachedBinary(drvDirName, fileName);
+    }
+    if(allCached) return false;
+
+    Programs p = I.buildPrograms(ctx);
+    p.release();
+    return true;
+}
+
+ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed) : cfg_(cfg), impl_(new Impl) {
     Impl& I = *impl_;
     I.cfg = cfg;
     I.ctx = ctx;
@@ -1553,7 +1696,15 @@ ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config&
     I.dmabuf = CLASSICAL_HAVE_DMABUF && ext.find("cl_qcom_dmabuf_host_ptr") != std::string::npos && ext.find("cl_qcom_ext_host_ptr") != std::string::npos;
     // SPLIT_POST (reference default 2 parts): needs the qcom wave path and the image views (dthb_ir)
     I.splitPost = cfg.mode == Mode::GPU_CPU && I.qcomExt && I.adrenoName;
-    I.progs = I.buildPrograms(ctx);
+    if(prewarmed && prewarmed->state && prewarmed->state->ctx == ctx && prewarmed->state->dev == dev && prewarmed->state->key == programKey(cfg, I.g)) {
+        I.progs = prewarmed->state->progs;
+        prewarmed->state->progs = Programs{};
+        I.binCache = std::move(prewarmed->state->binCache);
+        prewarmed->state.reset();
+    } else {
+        if(prewarmed) prewarmed->state.reset();
+        I.progs = I.buildPrograms(ctx);
+    }
     if(cfg.mode == Mode::GPU_CPU) I.cpu.reset(new CpuSgm(I.g.W, I.g.H, I.g.D, kP1, kP2, cfg.cpuThreads, I.splitPost));
     // frames in flight: as many pipelines (up to the requested number) as fit the memory budget, at least one
     I.pipes.emplace_back(new Pipeline(&I, 0));
@@ -1624,14 +1775,16 @@ bool ClassicalStereo::submit(const FrameInput& in) {
         if(p.state != Pipeline::IDLE) throw std::logic_error("ClassicalStereo: pipeline busy (unconsumed result)");
         const bool ext = in.left == nullptr || in.right == nullptr;
         if(ext && (!in.extLeft.ptr || !in.extRight.ptr)) throw std::invalid_argument("ClassicalStereo::submit: no input images");
-        p.extIn = ext && !I.g.pad;  // zero-copy only when the input needs no padding
+        const bool stridedL = in.leftStride != 0 && in.leftStride != (size_t)I.g.FW;
+        const bool stridedR = in.rightStride != 0 && in.rightStride != (size_t)I.g.FW;
+        p.extIn = ext && !I.g.pad && !stridedL && !stridedR;  // zero-copy only when the input needs no padding or row packing
         if(p.extIn) {
             p.extL = in.extLeft;
             p.extR = in.extRight;
             p.extL.bytes = p.extR.bytes = p.inL.size();
-        } else {  // host copies (padded); dma-buf inputs that need padding are read through their CPU mapping
-            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extLeft.ptr) : in.left, p.inL.data());
-            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extRight.ptr) : in.right, p.inR.data());
+        } else {  // host copies (padded / row-packed); dma-buf inputs that need padding are read through their CPU mapping
+            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extLeft.ptr) : in.left, p.inL.data(), stridedL ? in.leftStride : 0);
+            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extRight.ptr) : in.right, p.inR.data(), stridedR ? in.rightStride : 0);
         }
         p.enc = in.encode;
         p.outD = in.outDisparity;

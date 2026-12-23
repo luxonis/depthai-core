@@ -92,6 +92,8 @@ struct EncodeParams {
 struct FrameInput {
     const uint8_t* left = nullptr;
     const uint8_t* right = nullptr;
+    size_t leftStride = 0;  // row stride in bytes for host inputs (0 = tightly packed width)
+    size_t rightStride = 0;
     ExternalImage extLeft, extRight;
     float fx = 0.f, baselineMm = 0.f;
     uint64_t userTag = 0;
@@ -119,14 +121,24 @@ struct Stats {
     uint64_t importFailures = 0;                        // failed dma-buf imports (fallback to copies / CPU encode)
 };
 
+struct PrewarmedPrograms {
+    struct State;
+    std::unique_ptr<State> state;
+    PrewarmedPrograms();
+    ~PrewarmedPrograms();
+    PrewarmedPrograms(PrewarmedPrograms&&) noexcept;
+    PrewarmedPrograms& operator=(PrewarmedPrograms&&) noexcept;
+};
+
 class ClassicalStereo {
    public:
-    // ctx/dev are borrowed (must outlive the engine). Throws std::runtime_error on errors
-    // (unsupported resolution, OpenCL failures, kernel build log on build failure).
-    ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg);
+    ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed = nullptr);
     ~ClassicalStereo();
     ClassicalStereo(const ClassicalStereo&) = delete;
     ClassicalStereo& operator=(const ClassicalStereo&) = delete;
+
+    static PrewarmedPrograms prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg);
+    static bool warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg);
 
     // Queue one frame (images are copied; the caller may reuse its buffers after return).
     // Returns false (nothing queued) when framesInFlight frames are already pending: call

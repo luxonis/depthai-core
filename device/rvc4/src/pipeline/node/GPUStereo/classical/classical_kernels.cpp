@@ -1,5 +1,3 @@
-// OpenCL sources of the classical stereo engine (pruned to active kernels only).
-// Python %-format templates: substituted at runtime by ClassicalStereo (kernelSource).
 #include "classical_kernels.h"
 
 namespace classical {

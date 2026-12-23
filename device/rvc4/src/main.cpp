@@ -36,6 +36,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 
 #include "XLink/XLink.h"
+#include "pipeline/node/GPUStereo/GPUStereo.hpp"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
 #include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
 #include "spdlog/fmt/chrono.h"
@@ -852,6 +853,7 @@ int main(int argc, char** args) {
         }
     }
     dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
+    dai::gate::GPUStereo::startCacheWarmup();
 
     printf("=== DepthAI Device RVC4 ===\n");
 
