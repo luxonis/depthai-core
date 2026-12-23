@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -563,6 +564,7 @@ void IMU::run() {
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
     std::vector<JoiningThread> activeProducerThreads;
+    const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;
