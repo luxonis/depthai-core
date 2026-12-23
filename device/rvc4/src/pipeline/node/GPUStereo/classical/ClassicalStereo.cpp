@@ -575,11 +575,11 @@ static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst, size_t
         return;
     }
     for(int y = 0; y < g.FH; y++) {
-        uint8_t* d = dst + (size_t)y * g.PW;
+        uint8_t* d = dst + (size_t)y * g.outW;
         std::memcpy(d, src + (size_t)y * stride, g.FW);
-        if(g.PW > g.FW) std::memset(d + g.FW, d[g.FW - 1], g.PW - g.FW);
+        if(g.outW > g.FW) std::memset(d + g.FW, d[g.FW - 1], g.outW - g.FW);
     }
-    for(int y = g.FH; y < g.PH; y++) std::memcpy(dst + (size_t)y * g.PW, dst + (size_t)(g.FH - 1) * g.PW, g.PW);
+    for(int y = g.FH; y < g.outH; y++) std::memcpy(dst + (size_t)y * g.outW, dst + (size_t)(g.FH - 1) * g.outW, g.outW);
 }
 
 // ------------------------------------------------------------------------------------------------
