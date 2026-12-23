@@ -924,6 +924,10 @@ std::shared_ptr<ImgFrame> convertColor(const ImgFrame& frame, ImgFrame::Type out
 
 }  // namespace
 
+std::pair<int, int> imageFileSize(const std::filesystem::path& path) {
+    return lowerExtension(path) == ".png" ? pngSize(path) : jpegSize(path);
+}
+
 std::shared_ptr<ImgFrame> probeDaiHeader(const std::filesystem::path& path) {
     const DaiHeader header = readDaiHeader(path);
     auto frame = std::make_shared<ImgFrame>();
