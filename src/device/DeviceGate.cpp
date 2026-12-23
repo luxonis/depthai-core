@@ -291,7 +291,9 @@ tl::optional<std::string> DeviceGate::saveFileToTemporaryDirectory(std::vector<u
     } else {
         tmpdir = directoryPath;
     }
-    std::string path = std::string(tmpdir) + filename;
+    // DEPTHAI_CRASHDUMP may be given without a trailing separator
+    if(!tmpdir.empty() && tmpdir.back() != '/' && tmpdir.back() != '\\') tmpdir += '/';
+    std::string path = tmpdir + filename;
 
     std::ofstream file(path, std::ios::binary);
     if(!file.is_open()) {
