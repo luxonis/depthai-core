@@ -25,6 +25,9 @@ The plan it tests is "depthai-core as one library (dai-to-dai)". It shows:
   hash, then starts every device's nodes.
 - **Custom Python nodes on devices**, fed directly by other devices: links between devices connect
   device to device, never through the master.
+- **Frames without a copy:** an app that runs on the device gets the frame buffers of the device's
+  nodes, not copies. It can keep 20 frames of each stream; more arrive as copies. The device's nodes
+  may still read the same pixels, so write into a copy: `frame.clone()`.
 - **Failures:** a crash or a lost link anywhere stops the whole pipeline.
 
 It leaves out:

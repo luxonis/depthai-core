@@ -14,7 +14,7 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
     struct Private {};
 
    public:
-    AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<const void> keepAlive);
+    AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<Memory> source);
     ~AcceleratorMemory() override;
     AcceleratorMemory(const AcceleratorMemory&) = delete;
     AcceleratorMemory& operator=(const AcceleratorMemory&) = delete;
@@ -28,6 +28,10 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
 
     dai_device_mem* handle() const noexcept {
         return mem;
+    }
+
+    const std::shared_ptr<Memory>& getSource() const noexcept {
+        return source;
     }
 
     static std::shared_ptr<AcceleratorMemory> create(std::size_t size);
@@ -50,7 +54,7 @@ class AcceleratorMemory final : public OffsetMemory, public std::enable_shared_f
 
    private:
     dai_device_mem* mem = nullptr;
-    std::shared_ptr<const void> keepAlive;  // Must stay valid while registered: the zero-copy source, or the buffer of an offset() view
+    std::shared_ptr<Memory> source;  // Must stay valid while registered: the zero-copy source, or the buffer of an offset() view
     std::uint8_t* base = nullptr;
     std::size_t total = 0;
     std::size_t logicalSize = 0;

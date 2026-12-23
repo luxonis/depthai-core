@@ -45,6 +45,10 @@ class HalBufferMemory : public Memory {
         DAI_TRACE("Released buffer %p", static_cast<void*>(getData().data()));
     }
 
+    bool lend() {
+        return pool->lend(&buf);
+    }
+
     span<std::uint8_t> getData() override {
         return {data, size};
     }
@@ -60,8 +64,8 @@ class HalBufferMemory : public Memory {
     std::size_t getOffset() const override {
         return 0;
     }
-    void setSize(std::size_t newSize) override {
-        fprintf(stderr, "Set size not implemented for HalBufferMemory, ignoring call!!!\n");
+    void setSize(std::size_t) override {
+        DAI_TRACE("Set size not implemented for HalBufferMemory, ignoring call");
     }
 };
 

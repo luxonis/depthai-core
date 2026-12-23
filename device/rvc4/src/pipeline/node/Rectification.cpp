@@ -101,7 +101,7 @@ std::shared_ptr<ImgFrame> Rectification::WarpState::prepareBuffers(const RemapFr
     auto& pool = outputPools[inputIndex];
     if(!pool) pool = std::make_shared<Pool<ImgFrame>>(4, dispatcher.getMinOutImgSize());
     if(auto buffer = pool->tryGet()) {
-        output->data = std::shared_ptr<Memory>(buffer, buffer->data.get());
+        output->data = buffer->data;
     } else {
         output->data = AcceleratorMemory::create(dispatcher.getMinOutImgSize());
     }

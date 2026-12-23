@@ -3,11 +3,14 @@ import os
 import subprocess
 import sys
 import time
+import zlib
 
 import depthai as dai
+import numpy as np
 
 TIMEOUT_SECONDS = 90
 SKIPPED = 77
+LENT_FRAMES = 20  # MAX_LENT_BUFFERS: the frames of one stream that the app can keep without a copy
 XLINK = os.environ.get("DAI_TEST_XLINK") == "1"  # The tests against the firmware package of a running gate session, over XLink
 
 
@@ -54,13 +57,45 @@ def require_sockets(device, *sockets):
         raise Skip(f"no camera on {missing}")
 
 
-def camera_output(pipeline, size, frame_type=dai.ImgFrame.Type.NV12, socket=dai.CameraBoardSocket.CAM_A):
-    camera = pipeline.create(dai.node.Camera).build(socket)
-    return camera.requestOutput(size, frame_type, dai.ImgResizeMode.CROP, 30)
+def camera_outputs(pipeline, *sizes):
+    camera = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+    return [camera.requestOutput(size, dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, 30) for size in sizes]
+
+
+def camera_output(pipeline, size):
+    return camera_outputs(pipeline, size)[0]
+
+
+def stereo_depth_output(pipeline):
+    require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
+    left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+    right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
+    stereo = pipeline.create(dai.node.StereoDepth)
+    left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
+    right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
+    stereo.setRectification(True)
+    return stereo.depth
+
+
+def image_manip_output(pipeline, frames):
+    manip = pipeline.create(dai.node.ImageManip)
+    manip.initialConfig.setOutputSize(320, 240, dai.ImageManipConfig.ResizeMode.STRETCH)
+    frames.link(manip.inputImage)
+    return manip.out
 
 
 def get_messages(queue, count):
     return [queue.get() for _ in range(count)]
+
+
+def shares_device_memory(message):
+    address = message.getData().__array_interface__["data"][0]
+    with open("/proc/self/maps") as maps:
+        for line in maps:
+            start, end = (int(limit, 16) for limit in line.split()[0].split("-"))
+            if start <= address < end:
+                return "dmabuf" in line
+    return False
 
 
 def test_device_calls():
@@ -93,6 +128,57 @@ def test_camera_frames():
     sequences = [frame.getSequenceNum() for frame in frames]
     check(sequences == sorted(set(sequences)), f"sequence numbers {sequences}")
     check(latency.total_seconds() < 0.5, f"latency {latency.total_seconds():.3f} s")
+
+
+def test_app_keeps_camera_frames():
+    with new_pipeline() as pipeline:
+        queue = camera_output(pipeline, (1280, 720)).createOutputQueue()
+        pipeline.start()
+        kept = get_messages(queue, 2 * LENT_FRAMES)
+        checksums = [zlib.crc32(frame.getData()) for frame in kept]
+        sequences = [frame.getSequenceNum() for frame in kept + get_messages(queue, 60)]
+        unchanged = [zlib.crc32(frame.getData()) for frame in kept] == checksums
+        shared = [shares_device_memory(frame) for frame in kept]
+        kept = kept[:1]
+        shared_later = [shares_device_memory(queue.get()) for _ in range(30)]
+    check(unchanged, "the pixels of a kept frame changed")
+    check(zlib.crc32(kept[0].getData()) == checksums[0], "the pixels of a kept frame changed after its pipeline closed")
+    check(sequences == list(range(sequences[0], sequences[0] + len(sequences))), f"the camera skipped frames: {sequences}")
+    if not XLINK:
+        check(shared == [True] * LENT_FRAMES + [False] * LENT_FRAMES, f"frames in device memory: {shared}")
+        check(shared_later[-1], "copies after the app released its frames")
+
+
+def test_app_keeps_views_of_pooled_frames():
+    with new_pipeline() as pipeline:
+        resized = image_manip_output(pipeline, camera_output(pipeline, (1280, 720)))
+        queues = [output.createOutputQueue() for output in (resized, stereo_depth_output(pipeline))]
+        pipeline.start()
+        for queue in queues:
+            views = [frame.getData() for frame in get_messages(queue, 10)]
+            checksums = [zlib.crc32(view) for view in views]
+            frames = get_messages(queue, 40)
+            check([zlib.crc32(view) for view in views] == checksums, "the pixels behind a kept view changed")
+            check(XLINK or all(shares_device_memory(frame) for frame in frames[:5]), "the frames are copies")
+
+
+def test_app_writes_into_frames():
+    require_in_process()
+    marker = np.tile(np.array([0x5A, 0xC3], dtype=np.uint8), 32)
+    with new_pipeline() as pipeline:
+        frames, manip_input = camera_outputs(pipeline, (640, 480), (1280, 720))
+        outputs = {"Camera": frames, "ImageManip": image_manip_output(pipeline, manip_input), "StereoDepth": stereo_depth_output(pipeline)}
+        queues = {name: output.createOutputQueue() for name, output in outputs.items()}
+        found = dict.fromkeys(outputs, 0)
+        pipeline.start()
+        for _ in range(200):
+            for name, queue in queues.items():
+                frame = queue.get()
+                lines_per_row = frame.getWidth() * (2 if frame.getType() == dai.ImgFrame.Type.RAW16 else 1) // len(marker)
+                rows = frame.getData()[: frame.getStride() * frame.getHeight()].reshape(frame.getHeight(), -1)[:, : lines_per_row * len(marker)]
+                found[name] += int((rows.reshape(-1, lines_per_row, len(marker)) == marker).all(axis=2).sum())
+                rows[:] = np.tile(marker, lines_per_row)
+    check(not any(found.values()), f"cache lines that the app wrote are in later frames: {found}")
 
 
 def test_python_node_between_device_nodes():
@@ -155,14 +241,7 @@ def test_video_encoder():
 
 def test_stereo_depth():
     with new_pipeline() as pipeline:
-        require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
-        left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
-        right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
-        stereo = pipeline.create(dai.node.StereoDepth)
-        left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
-        right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
-        stereo.setRectification(True)
-        queue = stereo.depth.createOutputQueue()
+        queue = stereo_depth_output(pipeline).createOutputQueue()
         pipeline.start()
         frames = get_messages(queue, 20)
     last = frames[-1]
@@ -191,14 +270,8 @@ def test_neural_depth():
 
 def test_point_cloud():
     with new_pipeline() as pipeline:
-        require_sockets(pipeline.getDefaultDevice(), dai.CameraBoardSocket.CAM_B, dai.CameraBoardSocket.CAM_C)
-        left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
-        right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
-        stereo = pipeline.create(dai.node.StereoDepth)
-        left.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.left)
-        right.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8).link(stereo.right)
         point_cloud = pipeline.create(dai.node.PointCloud)
-        stereo.depth.link(point_cloud.inputDepth)
+        stereo_depth_output(pipeline).link(point_cloud.inputDepth)
         queue = point_cloud.outputPointCloud.createOutputQueue()
         pipeline.start()
         clouds = get_messages(queue, 5)

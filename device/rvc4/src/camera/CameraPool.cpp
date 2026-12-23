@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "pipeline/MemoryPool.hpp"
 #include "utilities/ErrorMacros.hpp"
 
 using namespace android;
@@ -205,7 +206,7 @@ void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size
     curSize = 0;
     oneSize = 0;
     for(auto& buf : bufferPool) {
-        if(buf.buffer.stream == stream && buf.inHal) {
+        if(buf.buffer.stream == stream && buf.inHal && !buf.lent) {
             if(oneSize == 0) {
                 oneSize = getSize(buf.bo);
             }
@@ -218,19 +219,20 @@ void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size
 camera3_stream_buffer_t CameraPool::getFreeBuffer(camera3_stream_t* stream) {
     while(true) {
         std::unique_lock lock(bufferPoolLock);
+        int usedBufs{0};
+        size_t usedSize{0};
+        size_t oneSize{0};
+        getUsedResources(stream, usedBufs, usedSize, oneSize);
+        const bool withinLimits = usedBufs < maxFrames && (usedSize + oneSize) <= maxSize;
         for(auto& buf : bufferPool) {
-            if(buf.buffer.stream == stream && !buf.inHal) {
+            if(withinLimits && buf.buffer.stream == stream && !buf.inHal) {
                 buf.inHal = true;
                 buf.lastUsed = std::chrono::steady_clock::now();
                 DEBUG("BUF: %p -> true\n", buf.buffer.buffer);
                 return buf.buffer;
             }
         }
-        int usedBufs{0};
-        size_t usedSize{0};
-        size_t oneSize{0};
-        getUsedResources(stream, usedBufs, usedSize, oneSize);
-        if(usedBufs < maxFrames && (usedSize + oneSize) <= maxSize) {
+        if(withinLimits) {
             BufferWrap buf{};
             buf.inHal = true;
             buf.lastUsed = std::chrono::steady_clock::now();
@@ -270,6 +272,7 @@ void CameraPool::returnBuffer(const camera3_stream_buffer_t* buffer) {
     for(auto& buf : bufferPool) {
         if(buf.inHal && buffer->stream == buf.buffer.stream && buf.buffer.buffer == buffer->buffer) {
             buf.inHal = false;
+            buf.lent = false;
             DEBUG("BUF: %p -> false\n", buf.buffer.buffer);
             freeBufferWait.notify_one();
             return;
@@ -281,6 +284,22 @@ void CameraPool::returnBuffer(const camera3_stream_buffer_t* buffer) {
         }
     }
     DAI_CHECK_IN(false);
+}
+
+bool CameraPool::lend(const camera3_stream_buffer_t* buffer) {
+    std::lock_guard lock(bufferPoolLock);
+    BufferWrap* lentBuffer = nullptr;
+    size_t numLent = 0;
+    for(auto& buf : bufferPool) {
+        if(buf.buffer.stream != buffer->stream) continue;
+        if(buf.buffer.buffer == buffer->buffer) lentBuffer = &buf;
+        if(buf.lent) ++numLent;
+    }
+    DAI_CHECK_IN(lentBuffer != nullptr);
+    if(!lentBuffer->lent && numLent == dai::gate::MAX_LENT_BUFFERS) return false;
+    lentBuffer->lent = true;
+    freeBufferWait.notify_one();
+    return true;
 }
 
 struct gbm_bo* CameraPool::getBo(const camera3_stream_buffer_t* buffer) {

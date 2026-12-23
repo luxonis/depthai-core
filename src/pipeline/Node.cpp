@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <memory>
 
@@ -7,6 +8,7 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "device/LocalDeviceRuntime.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/ErrorMacros.hpp"
 
@@ -26,22 +28,28 @@ bool isAppQueue(MessageQueue* queue) {  // An output queue, or the input of a no
     return input == nullptr || !runsOnLocalDevice(input->getParent());
 }
 
-std::shared_ptr<ADatatype> copyToAppMemory(const std::shared_ptr<ADatatype>& message) {  // As XLink delivers it: device pools stay free for the device
+std::shared_ptr<ADatatype> toAppMessage(const std::shared_ptr<ADatatype>& message) {  // A message of its own, as from XLink, with the memory of the device
     if(const auto group = std::dynamic_pointer_cast<MessageGroup>(message)) {
-        auto copy = std::make_shared<MessageGroup>(*group);
-        for(auto& member : copy->group) member.second = copyToAppMemory(member.second);
-        return copy;
+        auto appGroup = std::make_shared<MessageGroup>(*group);
+        for(auto& member : appGroup->group) member.second = toAppMessage(member.second);
+        return appGroup;
     }
     if(message == nullptr || message->data == nullptr || message->data->getSize() == 0 || dynamic_cast<VectorMemory*>(message->data.get()) != nullptr) {
         return message;
     }
-    const auto data = message->data->getData();
-    const auto metadata = StreamMessageParser::serializeMetadata(*message);
-    std::vector<std::uint8_t> packet;
-    packet.reserve(data.size() + metadata.size());
-    packet.insert(packet.end(), data.begin(), data.end());
-    packet.insert(packet.end(), metadata.begin(), metadata.end());
-    return StreamMessageParser::parseMessage(std::move(packet));
+    auto appMessage = StreamMessageParser::parseMessage(StreamMessageParser::serializeMetadata(*message));
+    if(detail::getLocalDeviceRuntime()->lendToApp(message->data)) {
+        appMessage->data = message->data;
+    } else {
+        const auto data = message->data->getData();
+        appMessage->data = std::make_shared<VectorMemory>(std::vector<std::uint8_t>(data.begin(), data.end()));
+    }
+    return appMessage;
+}
+
+std::shared_ptr<ADatatype> messageForApp(const Node& sender, const std::vector<MessageQueue*>& receivers, const std::shared_ptr<ADatatype>& message) {
+    const bool leavesDevice = runsOnLocalDevice(sender) && std::any_of(receivers.begin(), receivers.end(), isAppQueue);
+    return leavesDevice ? toAppMessage(message) : message;
 }
 
 }  // namespace
@@ -257,15 +265,9 @@ void Node::Output::unlink(Input& in) {
 
 void Node::Output::send(const std::shared_ptr<ADatatype>& msg) {
     auto sendToInputs = [this, &msg]() {
-        const bool fromLocalDevice = runsOnLocalDevice(getParent());
-        std::shared_ptr<ADatatype> appCopy;
+        const auto appMsg = messageForApp(getParent(), connectedInputs, msg);  // First: a device node may change the message as soon as it has it
         for(auto& messageQueue : connectedInputs) {
-            if(fromLocalDevice && isAppQueue(messageQueue)) {
-                if(appCopy == nullptr) appCopy = copyToAppMemory(msg);
-                messageQueue->send(appCopy);
-            } else {
-                messageQueue->send(msg);
-            }
+            messageQueue->send(appMsg != msg && isAppQueue(messageQueue) ? appMsg : msg);
         }
     };
     if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
@@ -280,15 +282,9 @@ bool Node::Output::trySend(const std::shared_ptr<ADatatype>& msg) {
     bool success = true;
 
     auto sendToInputs = [this, &msg, &success]() {
-        const bool fromLocalDevice = runsOnLocalDevice(getParent());
-        std::shared_ptr<ADatatype> appCopy;
+        const auto appMsg = messageForApp(getParent(), connectedInputs, msg);
         for(auto& messageQueue : connectedInputs) {
-            if(fromLocalDevice && isAppQueue(messageQueue)) {
-                if(appCopy == nullptr) appCopy = copyToAppMemory(msg);
-                success &= messageQueue->trySend(appCopy);
-            } else {
-                success &= messageQueue->trySend(msg);
-            }
+            success &= messageQueue->trySend(appMsg != msg && isAppQueue(messageQueue) ? appMsg : msg);
         }
     };
     if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {

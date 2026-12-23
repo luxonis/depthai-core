@@ -16,8 +16,8 @@ namespace {
 constexpr const char* UNIT = "Accelerator memory";
 }
 
-AcceleratorMemory::AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<const void> keepAlive)
-    : mem(mem), keepAlive(std::move(keepAlive)), logicalSize(size) {
+AcceleratorMemory::AcceleratorMemory(Private, dai_device_mem* mem, std::size_t size, std::shared_ptr<Memory> source)
+    : mem(mem), source(std::move(source)), logicalSize(size) {
     dai_device_buf buf{};
     std::size_t offset = 0;
     const dai_status status = dai_device_mem_get(mem, &buf, &offset);
