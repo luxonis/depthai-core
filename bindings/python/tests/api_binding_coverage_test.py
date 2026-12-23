@@ -116,6 +116,8 @@ def test_object_tracker_config_is_registered_and_mutable():
     (dai.GateControl, dai.DatatypeEnum.GateControl),
     (dai.RecordControl, dai.DatatypeEnum.RecordControl),
     (dai.RecordStatus, dai.DatatypeEnum.RecordStatus),
+    (dai.LensHealthConfig, dai.DatatypeEnum.LensHealthConfig),
+    (dai.LensHealthReport, dai.DatatypeEnum.LensHealthReport),
 ])
 def test_virtual_datatype_dispatch(factory, datatype):
     assert factory().getDatatype() == datatype

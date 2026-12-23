@@ -385,6 +385,8 @@ bool deserializationSupported(DatatypeEnum datatype) {
         case DatatypeEnum::XFeatStereoParserConfig:
         case DatatypeEnum::RecordControl:
         case DatatypeEnum::RecordStatus:
+        case DatatypeEnum::LensHealthConfig:
+        case DatatypeEnum::LensHealthReport:
         case DatatypeEnum::COUNT:
             return false;
     }

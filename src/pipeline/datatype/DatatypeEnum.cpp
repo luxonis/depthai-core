@@ -89,6 +89,8 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::Odometry,
          DatatypeEnum::RecordControl,
          DatatypeEnum::RecordStatus,
+         DatatypeEnum::LensHealthConfig,
+         DatatypeEnum::LensHealthReport,
      }},
     {DatatypeEnum::Buffer,
      {
@@ -171,6 +173,8 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::Odometry,
          DatatypeEnum::RecordControl,
          DatatypeEnum::RecordStatus,
+         DatatypeEnum::LensHealthConfig,
+         DatatypeEnum::LensHealthReport,
      }},
     {DatatypeEnum::Transformable,
      {
@@ -265,6 +269,8 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
     {DatatypeEnum::XFeatStereoParserConfig, {}},
     {DatatypeEnum::RecordControl, {}},
     {DatatypeEnum::RecordStatus, {}},
+    {DatatypeEnum::LensHealthConfig, {}},
+    {DatatypeEnum::LensHealthReport, {}},
 };
 
 bool isDatatypeSubclassOf(DatatypeEnum parent, DatatypeEnum children) {

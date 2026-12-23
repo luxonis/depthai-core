@@ -472,6 +472,9 @@ set(TARGET_CORE_SOURCES
     src/pipeline/datatype/GateControl.cpp
     src/pipeline/datatype/RecordControl.cpp
     src/pipeline/datatype/RecordStatus.cpp
+    src/pipeline/datatype/LensHealthConfig.cpp
+    src/pipeline/datatype/LensHealthReport.cpp
+    src/pipeline/node/LensHealth.cpp
     src/utility/H26xParsers.cpp
     src/utility/ImageManipImpl.cpp
     src/utility/ObjectTrackerImpl.cpp

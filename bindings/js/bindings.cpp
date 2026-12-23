@@ -73,7 +73,9 @@ EMSCRIPTEN_BINDINGS(depthai_js) {
         .value("TrackedFeatures", dai::DatatypeEnum::TrackedFeatures)
         .value("BenchmarkReport", dai::DatatypeEnum::BenchmarkReport)
         .value("MessageGroup", dai::DatatypeEnum::MessageGroup)
-        .value("ImageFiltersConfig", dai::DatatypeEnum::ImageFiltersConfig);
+        .value("ImageFiltersConfig", dai::DatatypeEnum::ImageFiltersConfig)
+        .value("LensHealthConfig", dai::DatatypeEnum::LensHealthConfig)
+        .value("LensHealthReport", dai::DatatypeEnum::LensHealthReport);
 
     value_object<MessageHeader>("MessageHeader")
         .field("objectType", &MessageHeader::objectType)

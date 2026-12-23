@@ -17,6 +17,7 @@
 #include "depthai/properties/ImageAlignProperties.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
 #include "depthai/properties/ImgDetectionsFilterProperties.hpp"
+#include "depthai/properties/LensHealthProperties.hpp"
 #include "depthai/properties/MessageDemuxProperties.hpp"
 #include "depthai/properties/MonoCameraProperties.hpp"
 #include "depthai/properties/NeuralDepthProperties.hpp"
@@ -119,6 +120,7 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, IMUProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ImageAlignProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ImageManipProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ImgDetectionsFilterProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, LensHealthProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, MessageDemuxProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, MonoCameraProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, NeuralDepthProperties)

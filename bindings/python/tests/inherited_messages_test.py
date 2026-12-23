@@ -13,6 +13,8 @@ message_types = [
     dai.ImgDetections,
     dai.ImgFrame,
     dai.IMUData,
+    dai.LensHealthConfig,
+    dai.LensHealthReport,
     dai.MessageGroup,
     dai.NNData,
     dai.PointCloudConfig,

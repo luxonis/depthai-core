@@ -173,6 +173,7 @@ void bind_replay(pybind11::module& m, void* pCallstack);
 void bind_imagealign(pybind11::module& m, void* pCallstack);
 void bind_stitching(pybind11::module& m, void* pCallstack);
 void bind_imgdetectionsfilter(pybind11::module& m, void* pCallstack);
+void bind_lenshealth(pybind11::module& m, void* pCallstack);
 void bind_align(pybind11::module& m, void* pCallstack);
 void bind_rgbd(pybind11::module& m, void* pCallstack);
 void bind_rectification(pybind11::module& m, void* pCallstack);
@@ -259,6 +260,7 @@ void NodeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_imagealign);
     callstack.push_front(bind_stitching);
     callstack.push_front(bind_imgdetectionsfilter);
+    callstack.push_front(bind_lenshealth);
     callstack.push_front(bind_align);
     callstack.push_front(bind_rgbd);
     callstack.push_front(bind_rectification);

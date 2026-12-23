@@ -24,6 +24,8 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgDetectionsFilterConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/datatype/LensHealthConfig.hpp"
+#include "depthai/pipeline/datatype/LensHealthReport.hpp"
 #include "depthai/pipeline/datatype/MapData.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
@@ -130,6 +132,8 @@ DEPTHAI_SERIALIZE_DEFINE(ImgDetectionsFilterConfig)
 DEPTHAI_SERIALIZE_DEFINE(ImgFrame::Specs)
 DEPTHAI_SERIALIZE_DEFINE(ImgFrame::CameraSettings)
 DEPTHAI_SERIALIZE_DEFINE(ImgFrame)
+DEPTHAI_SERIALIZE_DEFINE(LensHealthConfig)
+DEPTHAI_SERIALIZE_DEFINE(LensHealthReport)
 DEPTHAI_SERIALIZE_DEFINE(MapData)
 DEPTHAI_SERIALIZE_DEFINE(MessageGroup)
 DEPTHAI_SERIALIZE_DEFINE(NNData)

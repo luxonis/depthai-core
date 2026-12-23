@@ -778,6 +778,9 @@ if(DEPTHAI_HAS_APRIL_TAG)
     dai_set_test_labels(apriltag_node_test onhost ci)
 endif()
 
+dai_add_test(lens_health_test src/onhost_tests/pipeline/node/lens_health_test.cpp)
+dai_set_test_labels(lens_health_test onhost ci)
+
 dai_add_test(initial_config_thread_test src/onhost_tests/pipeline/node/initial_config_thread_test.cpp)
 dai_set_test_labels(initial_config_thread_test onhost ci)
 

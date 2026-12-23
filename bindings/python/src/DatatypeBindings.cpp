@@ -16,6 +16,8 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack);
 void bind_tofconfig(pybind11::module& m, void* pCallstack);
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack);
 void bind_imgdetectionsfilterconfig(pybind11::module& m, void* pCallstack);
+void bind_lenshealthconfig(pybind11::module& m, void* pCallstack);
+void bind_lenshealthreport(pybind11::module& m, void* pCallstack);
 void bind_imgdetections(pybind11::module& m, void* pCallstack);
 void bind_imgframe(pybind11::module& m, void* pCallstack);
 void bind_encodedframe(pybind11::module& m, void* pCallstack);
@@ -99,6 +101,8 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_tofconfig);
     callstack.push_front(bind_imagemanipconfig);
     callstack.push_front(bind_imgdetectionsfilterconfig);
+    callstack.push_front(bind_lenshealthconfig);
+    callstack.push_front(bind_lenshealthreport);
     callstack.push_front(bind_imgdetections);
     callstack.push_front(bind_imgframe);
     callstack.push_front(bind_encodedframe);
@@ -183,6 +187,8 @@ void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("GateControl", dai::DatatypeEnum::GateControl)
         .value("RecordControl", dai::DatatypeEnum::RecordControl)
         .value("RecordStatus", dai::DatatypeEnum::RecordStatus)
+        .value("LensHealthConfig", dai::DatatypeEnum::LensHealthConfig)
+        .value("LensHealthReport", dai::DatatypeEnum::LensHealthReport)
         .value("NeuralDepthConfig", dai::DatatypeEnum::NeuralDepthConfig)
         .value("ObjectTrackerConfig", dai::DatatypeEnum::ObjectTrackerConfig)
         .value("PacketizedData", dai::DatatypeEnum::PacketizedData)

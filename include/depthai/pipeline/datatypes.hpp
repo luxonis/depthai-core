@@ -47,4 +47,6 @@
     #include "datatype/DynamicCalibrationResults.hpp"
 #endif
 #include "datatype/ImgDetectionsFilterConfig.hpp"
+#include "datatype/LensHealthConfig.hpp"
+#include "datatype/LensHealthReport.hpp"
 #include "datatype/VppConfig.hpp"

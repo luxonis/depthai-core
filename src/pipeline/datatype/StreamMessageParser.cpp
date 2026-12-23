@@ -73,6 +73,8 @@
 #include "depthai/pipeline/datatype/RGBDData.hpp"
 #include "depthai/pipeline/datatype/RecordControl.hpp"
 #include "depthai/pipeline/datatype/RecordStatus.hpp"
+#include "depthai/pipeline/datatype/LensHealthConfig.hpp"
+#include "depthai/pipeline/datatype/LensHealthReport.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
@@ -463,6 +465,10 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
             return parseDatatype<RecordControl>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::RecordStatus:
             return parseDatatype<RecordStatus>(metadataStart, serializedObjectSize, data);
+        case DatatypeEnum::LensHealthConfig:
+            return parseDatatype<LensHealthConfig>(metadataStart, serializedObjectSize, data);
+        case DatatypeEnum::LensHealthReport:
+            return parseDatatype<LensHealthReport>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::COUNT:
             break;
         default:

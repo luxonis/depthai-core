@@ -40,6 +40,7 @@
 #include "node/Gate/Gate.hpp"
 #include "node/ImageManip/ImageManip.hpp"
 #include "node/ImgDetectionsFilter.hpp"
+#include "node/LensHealth/LensHealth.hpp"
 #include "node/MessageDemux/MessageDemux.hpp"
 #include "node/NeuralNetwork/NeuralNetwork.hpp"
 #include "node/ObjectTracker/ObjectTracker.hpp"
@@ -305,6 +306,7 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[ImageAlign::NAME] = nodeHelper<ImageAlign>;
     handler[Align::NAME] = nodeHelper<Align>;
     handler[AprilTag::NAME] = nodeHelper<AprilTag>;
+    handler[LensHealth::NAME] = nodeHelper<LensHealth>;
     handler[MessageDemux::NAME] = nodeHelper<MessageDemux>;
     handler[PipelineEventAggregation::NAME] = nodeHelper<PipelineEventAggregation>;
 

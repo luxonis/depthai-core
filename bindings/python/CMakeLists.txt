@@ -132,6 +132,9 @@ set(SOURCE_LIST
     src/pipeline/node/StitchingBindings.cpp
     src/pipeline/datatype/ImgDetectionsFilterConfigBindings.cpp
     src/pipeline/node/ImgDetectionsFilterBindings.cpp
+    src/pipeline/datatype/LensHealthConfigBindings.cpp
+    src/pipeline/datatype/LensHealthReportBindings.cpp
+    src/pipeline/node/LensHealthBindings.cpp
     src/pipeline/node/AlignBindings.cpp
     src/pipeline/node/RGBDBindings.cpp
     src/pipeline/node/ImageFiltersBindings.cpp
