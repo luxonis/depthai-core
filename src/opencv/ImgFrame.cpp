@@ -9,9 +9,10 @@
 #include <opencv2/imgproc.hpp>
 #include <utility>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+#include "utility/ImgFrameView.hpp"
+
+#ifdef DEPTHAI_HAVE_NV12_AVX2
     #include <immintrin.h>
-    #define DEPTHAI_HAVE_NV12_AVX2 1
 #endif
 
 namespace dai {
@@ -142,8 +143,7 @@ __attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(
 
 bool tryConvertTwoPlaneAvx2(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
 #ifdef DEPTHAI_HAVE_NV12_AVX2
-    static const bool hasAvx2 = __builtin_cpu_supports("avx2");
-    if(!hasAvx2 || width < 16 || height < 2 || (width % 2 != 0) || (height % 2 != 0)) {
+    if(!utility::hasTwoPlaneAvx2FastPath(width, height)) {
         return false;
     }
     output.create(height, width, CV_8UC3);

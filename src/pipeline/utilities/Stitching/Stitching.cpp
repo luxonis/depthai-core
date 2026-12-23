@@ -531,14 +531,21 @@ void Stitching::run() {
         std::vector<ImgTransformation> transformations;
         frames.reserve(inputNames.size());
         transformations.reserve(inputNames.size());
-        bool hasTwoPlaneInput = false;
+        size_t fastTwoPlaneCount = 0;
+        bool hasSlowTwoPlaneInput = false;
         for(const auto& name : inputNames) {
             const auto entry = group->group.find(name);
             DAI_CHECK_V(entry != group->group.end(), "Stitching input {} is missing from the synchronized group", name);
             auto frame = std::dynamic_pointer_cast<ImgFrame>(entry->second);
             DAI_CHECK_V(frame != nullptr, "Stitching input {} did not receive an ImgFrame", name);
             const auto type = frame->getType();
-            if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21) hasTwoPlaneInput = true;
+            if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21) {
+                if(utility::hasTwoPlaneAvx2FastPath(frame->getWidth(), frame->getHeight())) {
+                    ++fastTwoPlaneCount;
+                } else {
+                    hasSlowTwoPlaneInput = true;
+                }
+            }
             transformations.push_back(frame->getTransformation());
             frames.push_back(std::move(frame));
         }
@@ -557,7 +564,7 @@ void Stitching::run() {
         };
 
         std::vector<cv::Mat> images(frames.size());
-        if(hasTwoPlaneInput && frames.size() >= 2) {
+        if(fastTwoPlaneCount >= 2 && !hasSlowTwoPlaneInput) {
             std::vector<std::future<cv::Mat>> pending;
             pending.reserve(frames.size() - 1);
             for(size_t i = 1; i < frames.size(); ++i) {
