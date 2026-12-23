@@ -44,6 +44,9 @@ class BasaltVIO::Impl {
     }
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::OpticalFlowInput::Ptr>> imageDataQueue;
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::ImuData<double>::Ptr>> imuDataQueue;
+    // Set (release) by initialize() on the stereo thread once the estimator and its queues exist; the IMU thread and
+    // stop() read the queues only after an acquire of it.
+    std::atomic<bool> estimatorReady{false};
     // Created up front so run() blocks on it instead of spinning until initialize().
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>> outStateQueue =
         std::make_shared<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>>();
@@ -372,7 +375,7 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
     for(const auto& s : d.imuResampler.add(*imuPackets)) {
         if(d.numImu++ == 0) d.firstImuTNs = s.tNs;
         d.lastImuTNs = s.tNs;
-        if(!d.imuDataQueue) continue;
+        if(!d.estimatorReady.load(std::memory_order_acquire)) continue;
         auto data = std::make_shared<basalt::ImuData<double>>();
         data->t_ns = s.tNs;
         data->accel = s.accel;
@@ -385,8 +388,10 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
 
 void BasaltVIO::stop() {
     ThreadedNode::stop();
-    if(pimpl->imageDataQueue) pimpl->imageDataQueue->push(nullptr);
-    if(pimpl->imuDataQueue) pimpl->imuDataQueue->push(nullptr);
+    if(pimpl->estimatorReady.load(std::memory_order_acquire)) {
+        pimpl->imageDataQueue->push(nullptr);
+        pimpl->imuDataQueue->push(nullptr);
+    }
     pimpl->outStateQueue->push(nullptr);  // wake run(), which may wait before the estimator exists
 }
 
@@ -578,6 +583,7 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
     pimpl->vio->opt_flow_depth_guess_queue = pimpl->optFlowPtr->input_depth_queue;
     pimpl->vio->opt_flow_state_queue = pimpl->optFlowPtr->input_state_queue;
     pimpl->vio->opt_flow_lm_bundle_queue = pimpl->optFlowPtr->input_lm_bundle_queue;
+    pimpl->estimatorReady.store(true, std::memory_order_release);
     initialized = true;
 }
 void BasaltVIO::setConfigPath(const std::string& path) {
