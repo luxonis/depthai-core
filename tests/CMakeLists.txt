@@ -914,6 +914,12 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT)
     dai_add_test(imu_propagation_test src/onhost_tests/basalt/imu_propagation_test.cpp)
     target_link_libraries(imu_propagation_test PRIVATE ${THIRDPARTY_BASALT_LIBRARIES})
     dai_set_test_labels(imu_propagation_test onhost ci)
+    # BasaltVIO start-up: intrinsics, start-up errors. Not in CI (label vio): ctest -L vio
+    dai_add_test(basalt_vio_test src/ondevice_tests/pipeline/node/basalt_vio_test.cpp)
+    if(NOT DEPTHAI_MERGED_TARGET)
+        target_link_libraries(basalt_vio_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS})
+    endif()
+    dai_set_test_labels(basalt_vio_test ondevice rvc2 rvc4 vio)
 endif()
 
 # VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
