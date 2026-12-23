@@ -48,7 +48,7 @@ class DropGroups {  // The drop state of one place (the host or a device): its d
 
     std::optional<bool> send(MessageQueue& queue, const std::shared_ptr<ADatatype>& msg, std::optional<std::chrono::milliseconds> timeout);  // none: as usual
     void refused(MessageQueue& queue, const std::shared_ptr<ADatatype>& msg);        // a queue did not take a frame
-    void receive(uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs);  // GO, DROP, DOWN or UP from another place
+    void receive(uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs);  // GO, DROP, DOWN, UP or TOLERANCE from another place
     void wake();                                                                     // a member was popped or closed
 
     static void setDeviceLink(Send post);  // device firmware: how it reaches the host
@@ -161,6 +161,7 @@ class DropCollector {  // Host: decides GO or DROP for each set of a spread grou
 
     void ready(size_t place, int32_t group, int64_t slotNs);
     void skip(int32_t group, int64_t slotNs);
+    void setTolerance(int32_t group, int64_t toleranceNs);
     void stop();  // ends the timeouts: the pipeline stops
 
    private:

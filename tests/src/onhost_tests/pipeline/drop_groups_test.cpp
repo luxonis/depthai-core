@@ -184,6 +184,20 @@ TEST_CASE("Closing an input of a drop group wakes a blocked sender") {
     REQUIRE(threw);
 }
 
+TEST_CASE("A drop group matches frames with the tolerance it gets while it runs") {
+    dai::MessageQueue a("a", 4, false), b("b", 4, false);
+    const auto groups = dai::DropGroups::attach({{&a, group(0)}, {&b, group(0)}}, {}, nullptr);
+    a.send(frame(0));
+    b.send(frame(0, 3ms));  // not one instant at the 1 ms tolerance
+    REQUIRE(drain(a).empty());
+    REQUIRE(drain(b).empty());
+    groups->receive(dai::drop_rpc::TOLERANCE, 0, 0, std::chrono::nanoseconds(5ms).count());
+    a.send(frame(1));
+    b.send(frame(1, 3ms));
+    REQUIRE(drain(a) == std::vector<int>{1});
+    REQUIRE(drain(b) == std::vector<int>{1});
+}
+
 TEST_CASE("A spread drop group hands out a set only when every place has it") {
     TwoPlaces p;
     p.a0.send(frame(0));
@@ -219,6 +233,24 @@ TEST_CASE("The collector drops a set that a place does not report in time") {
         p.b1.send(frame(i));
     }
     for(auto* q : {&p.a0, &p.b0, &p.a1, &p.b1}) REQUIRE(drain(*q) == std::vector<int>{1, 2});
+}
+
+TEST_CASE("The collector matches the places' sets with the tolerance it gets while it runs") {
+    std::vector<std::pair<uint16_t, int64_t>> toPlace1;
+    dai::DropCollector collector({{group(7, 10s, true), {0, 1}}}, [&](size_t place, uint16_t method, int32_t, int64_t slotNs) {
+        if(place == 1) toPlace1.emplace_back(method, slotNs);
+    });
+    const int64_t first = std::chrono::nanoseconds(100s).count();
+    const int64_t second = first + std::chrono::nanoseconds(FRAME).count();
+    const int64_t apart = std::chrono::nanoseconds(3ms).count();  // not one instant at the 1 ms tolerance
+    collector.ready(0, 7, first);
+    collector.ready(1, 7, first + apart);
+    collector.setTolerance(7, std::chrono::nanoseconds(5ms).count());
+    collector.ready(0, 7, second);
+    collector.ready(1, 7, second + apart);
+    collector.stop();
+    REQUIRE(toPlace1
+            == std::vector<std::pair<uint16_t, int64_t>>{{dai::drop_rpc::DROP, first}, {dai::drop_rpc::DROP, first + apart}, {dai::drop_rpc::GO, second}});
 }
 
 namespace {
@@ -331,6 +363,23 @@ TEST_CASE("An input can be in one drop group only") {
     REQUIRE_THROWS(pipeline.createDropGroup(-1ms));
 }
 
+TEST_CASE("Setting the tolerance of a drop group sets it on the group and on its inputs") {
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    auto g = pipeline.createDropGroup(1ms);
+    sync->inputs["a"].setDropGroup(g);
+    sync->inputs["b"].setDropGroup(g);
+    pipeline.setDropGroupTolerance(g, 5ms);
+    const int64_t five = std::chrono::nanoseconds(5ms).count();
+    REQUIRE(g.toleranceNs == five);
+    REQUIRE(sync->inputs["a"].getDropGroup().toleranceNs == five);
+    REQUIRE(sync->inputs["b"].getDropGroup().toleranceNs == five);
+    REQUIRE_THROWS(pipeline.setDropGroupTolerance(g, -1ms));
+    dai::DropGroup unknown;
+    unknown.id = g.id + 1;
+    REQUIRE_THROWS(pipeline.setDropGroupTolerance(unknown, 1ms));
+}
+
 namespace {
 
 class Source : public dai::NodeCRTP<dai::node::ThreadedHostNode, Source> {
@@ -391,4 +440,51 @@ TEST_CASE("Node inputs in a drop group get the same frames") {
     pipeline.stop();
     std::lock_guard<std::mutex> lock(sink->mtx);
     REQUIRE(sink->sets == std::vector<std::pair<int, int>>{{0, 0}, {1, 1}, {2, 2}, {4, 4}, {5, 5}});
+}
+
+namespace {
+
+class ShiftedSource : public dai::NodeCRTP<dai::node::ThreadedHostNode, ShiftedSource> {  // b's frames come 3 ms after a's
+   public:
+    constexpr static const char* NAME = "ShiftedSource";
+    Output a{*this, {"a", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, true}}}}};
+    Output b{*this, {"b", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, true}}}}};
+    void run() override {
+        for(int i = 0; mainLoop(); i++) {
+            a.send(frame(i));
+            b.send(frame(i, 3ms));
+            std::this_thread::sleep_for(2ms);
+        }
+    }
+};
+
+}  // namespace
+
+TEST_CASE("A running pipeline matches the frames of a drop group with the tolerance set while it runs") {
+    dai::Pipeline pipeline(false);
+    auto source = pipeline.create<ShiftedSource>();
+    auto sink = pipeline.create<Sink>();
+    source->a.link(sink->a);
+    source->b.link(sink->b);
+    auto g = pipeline.createDropGroup(1ms);
+    sink->a.setDropGroup(g);
+    sink->b.setDropGroup(g);
+    pipeline.start();
+    std::this_thread::sleep_for(200ms);
+    {
+        std::lock_guard<std::mutex> lock(sink->mtx);
+        REQUIRE(sink->sets.empty());
+    }
+    pipeline.setDropGroupTolerance(g, 5ms);
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    size_t sets = 0;
+    while(sets < 5 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(5ms);
+        std::lock_guard<std::mutex> lock(sink->mtx);
+        sets = sink->sets.size();
+    }
+    pipeline.stop();
+    std::lock_guard<std::mutex> lock(sink->mtx);
+    REQUIRE(sink->sets.size() >= 5);
+    for(const auto& [first, second] : sink->sets) REQUIRE(first == second);
 }

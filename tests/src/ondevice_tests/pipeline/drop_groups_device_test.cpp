@@ -61,6 +61,22 @@ void requireSameFrames(const std::vector<int64_t>& first, const std::vector<int6
     }
 }
 
+// The timestamps of the frames that two queues get for a while, after the ones still in them are thrown away
+std::pair<std::vector<int64_t>, std::vector<int64_t>> collect(dai::MessageQueue& first, dai::MessageQueue& second, std::chrono::milliseconds duration) {
+    first.tryGetAll();
+    second.tryGetAll();
+    std::pair<std::vector<int64_t>, std::vector<int64_t>> timestamps;
+    const auto end = std::chrono::steady_clock::now() + duration;
+    while(std::chrono::steady_clock::now() < end) {
+        auto a = first.tryGet<dai::ImgFrame>();
+        auto b = second.tryGet<dai::ImgFrame>();
+        if(a) timestamps.first.push_back(timestampNs(*a));
+        if(b) timestamps.second.push_back(timestampNs(*b));
+        if(!a && !b) std::this_thread::sleep_for(1ms);
+    }
+    return timestamps;
+}
+
 }  // namespace
 
 TEST_CASE("A drop group spread over the host and a device drops the same frames in both places") {
@@ -195,4 +211,45 @@ while True:
     REQUIRE(manipTimestamps.size() <= 4 * 30 * 3 / 4);  // the slow sink takes at most every second frame, so the group drops sets
     requireSameFrames(hostTimestamps, manipTimestamps, tolerance.count());
     requireSameFrames(hostTimestamps, scriptTimestamps, tolerance.count());
+}
+
+TEST_CASE("A drop group on a device uses the tolerance set while the pipeline runs") {
+    dai::Pipeline pipeline;
+    const auto device = pipeline.getDefaultDevice();
+    if(!dai::TimesyncUdpResponder::withDevice(device.get(), [](dai::TimesyncUdpResponder&) {})) {
+        SKIP("A running pipeline changes a drop group on a device over the device's UDP timesync link, which this device does not have");
+    }
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    auto small = camera->requestOutput({320, 240}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30.0f);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->initialConfig->setOutputSize(160, 120);
+    small->link(manip->inputImage);
+    auto script = pipeline.create<dai::node::Script>();  // on RVC2 the group spans both LEONs
+    script->setScript(R"(
+while True:
+    node.outputs["out"].send(node.inputs["in"].get())
+)");
+    small->link(script->inputs["in"]);
+    script->inputs["in"].setBlocking(true);
+    constexpr auto wide = std::chrono::nanoseconds(50ms);  // longer than a frame: each input takes every second frame
+    constexpr auto narrow = std::chrono::nanoseconds(1ms);
+    auto group = pipeline.createDropGroup(wide);
+    manip->inputImage.setDropGroup(group);
+    script->inputs["in"].setDropGroup(group);
+    auto fromManip = manip->out.createOutputQueue(256, false);
+    auto fromScript = script->outputs["out"].createOutputQueue(256, false);
+
+    pipeline.start();
+    std::this_thread::sleep_for(1s);
+    const auto [wideManip, wideScript] = collect(*fromManip, *fromScript, 3s);
+    pipeline.setDropGroupTolerance(group, narrow);
+    std::this_thread::sleep_for(500ms);
+    const auto [narrowManip, narrowScript] = collect(*fromManip, *fromScript, 3s);
+    pipeline.stop();
+
+    REQUIRE(wideManip.size() >= 20);
+    for(size_t i = 1; i < wideManip.size(); i++) REQUIRE(wideManip[i] - wideManip[i - 1] > wide.count());
+    requireSameFrames(wideManip, wideScript, wide.count());
+    REQUIRE(narrowManip.size() > wideManip.size() * 3 / 2);
+    requireSameFrames(narrowManip, narrowScript, narrow.count());
 }

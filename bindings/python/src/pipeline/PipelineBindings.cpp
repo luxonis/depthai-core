@@ -351,6 +351,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
             py::arg("tolerance"),
             py::arg("timeout") = std::optional<std::chrono::nanoseconds>(std::chrono::seconds(1)),
             DOC(dai, Pipeline, createDropGroup))
+        .def("setDropGroupTolerance", &dai::Pipeline::setDropGroupTolerance, py::arg("group"), py::arg("tolerance"), DOC(dai, Pipeline, setDropGroupTolerance))
         .def("setGlobalProperties", &dai::Pipeline::setGlobalProperties, py::arg("globalProperties"), DOC(dai, Pipeline, setGlobalProperties))
         .def("setOpenVINOVersion", &dai::Pipeline::setOpenVINOVersion, py::arg("version"), DOC(dai, Pipeline, setOpenVINOVersion))
         .def("isHolisticRecordEnabled", &dai::Pipeline::isHolisticRecordEnabled, DOC(dai, Pipeline, isHolisticRecordEnabled))

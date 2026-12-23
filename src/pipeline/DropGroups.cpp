@@ -202,6 +202,11 @@ void DropGroups::receive(uint16_t method, int64_t id, int64_t slotNs, int64_t to
     std::unique_lock<std::mutex> lock(mtx);
     if(method == drop_rpc::GO || method == drop_rpc::DROP) applyDecision(id, slotNs, method == drop_rpc::GO);
     if(method == drop_rpc::DOWN || method == drop_rpc::UP) continueWalk(id, slotNs, toleranceNs, method == drop_rpc::DOWN);
+    if(method == drop_rpc::TOLERANCE) {
+        for(auto& part : parts) {
+            if(part->group.id == id) part->group.toleranceNs = toleranceNs;  // the frames it holds are matched with it from now on
+        }
+    }
     flush(lock);
 }
 
@@ -493,6 +498,11 @@ void DropCollector::skip(int32_t group, int64_t slotNs) {
         decide(*state, slotNs, false, out);
     }
     send(out);
+}
+
+void DropCollector::setTolerance(int32_t group, int64_t toleranceNs) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if(State* state = find(group)) state->config.group.toleranceNs = toleranceNs;
 }
 
 DropCollector::State* DropCollector::find(int32_t group) {

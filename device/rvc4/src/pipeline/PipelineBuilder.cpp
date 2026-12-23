@@ -83,7 +83,9 @@ namespace gate {
 namespace {
 
 uint16_t onDropGroupCall(uint16_t method, const Timesync::RpcPayload& in, Timesync::RpcPayload&) {
-    if(method != drop_rpc::GO && method != drop_rpc::DROP && method != drop_rpc::DOWN && method != drop_rpc::UP) return Timesync::RPC_UNKNOWN_METHOD;
+    if(method != drop_rpc::GO && method != drop_rpc::DROP && method != drop_rpc::DOWN && method != drop_rpc::UP && method != drop_rpc::TOLERANCE) {
+        return Timesync::RPC_UNKNOWN_METHOD;
+    }
     drop_rpc::Call call{};
     memcpy(&call, in.data(), sizeof(call));
     DropGroups::receiveOnDevice(method, call.id, call.slotNs, call.toleranceNs);

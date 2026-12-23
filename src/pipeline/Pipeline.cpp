@@ -1148,6 +1148,7 @@ DropBridges mapDropBridges(const std::vector<std::pair<int64_t, int64_t>>& xlink
 void PipelineImpl::setUpDropGroups() {
     dropCollector.reset();
     dropGroups.reset();
+    dropGroupDevices.clear();
     DropGroupInputs groups;
     for(const auto& node : getAllNodes()) {
         for(auto* input : node->getInputRefs()) {
@@ -1190,6 +1191,39 @@ void PipelineImpl::setUpDropGroups() {
     dropGroups = DropGroups::attach(placed.local, walk, hostDropPost(dropCollector, bridges.devices));
     *hostGroups = dropGroups;
     listenToDropCalls(this, getAllAssignedDevices(), placed, dropCollector, hostGroups);
+    for(const auto& [id, members] : groups) {
+        auto& devices = dropGroupDevices[id];
+        for(const auto& member : members) {
+            if(member.second && std::find(devices.begin(), devices.end(), member.second) == devices.end()) devices.push_back(member.second);
+        }
+    }
+}
+
+void PipelineImpl::setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance) {
+    DAI_CHECK_V(tolerance.count() >= 0, "A drop group needs a tolerance of 0 or more");
+    DAI_CHECK_V(group.id >= 0 && group.id < nextDropGroupId, "Drop group {} is not a group of this pipeline", group.id);
+    const bool running = isRunning();
+    const auto devices = dropGroupDevices.find(group.id);
+    if(running && devices != dropGroupDevices.end()) {
+        for(const auto& device : devices->second) {
+            DAI_CHECK_V(
+                TimesyncUdpResponder::withDevice(static_cast<const DeviceBase*>(device.get()), [](TimesyncUdpResponder&) {}),
+                "Drop group {} has inputs on device {}, which a running pipeline reaches only over its UDP timesync link: set the tolerance before start",
+                group.id,
+                device->getDeviceId());
+        }
+    }
+    group.toleranceNs = tolerance.count();
+    for(const auto& node : getAllNodes()) {
+        for(auto* input : node->getInputRefs()) {
+            if(input->dropGroup.id == group.id) input->dropGroup.toleranceNs = group.toleranceNs;  // the next start and getDropGroup() use it
+        }
+    }
+    if(!running) return;
+    if(dropGroups) dropGroups->receive(drop_rpc::TOLERANCE, group.id, 0, group.toleranceNs);
+    if(dropCollector) dropCollector->setTolerance(group.id, group.toleranceNs);
+    if(devices == dropGroupDevices.end()) return;
+    for(const auto& device : devices->second) callDropDevice(static_cast<const DeviceBase*>(device.get()), drop_rpc::TOLERANCE, group.id, 0, group.toleranceNs);
 }
 
 bool PipelineImpl::isHostOnly() const {

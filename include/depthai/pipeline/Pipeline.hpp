@@ -205,9 +205,11 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<std::pair<int64_t, int64_t>> xlinkBridges;
 
     int32_t nextDropGroupId = 0;
-    std::shared_ptr<DropGroups> dropGroups;        // the drop group inputs that run in this process
-    std::shared_ptr<DropCollector> dropCollector;  // host: the decisions of the groups with inputs in more than one place
+    std::shared_ptr<DropGroups> dropGroups;                                              // the drop group inputs that run in this process
+    std::shared_ptr<DropCollector> dropCollector;                                        // host: the decisions of the groups with inputs in more than one place
+    std::unordered_map<int32_t, std::vector<std::shared_ptr<Device>>> dropGroupDevices;  // host: the devices with inputs of each group
     DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout);
+    void setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance);
     void setUpDropGroups();
 
     // TODO(themarpe) - refactor, connections are now carried by nodes instead
@@ -570,7 +572,7 @@ class Pipeline {
     /**
      * Create a drop group. Its inputs (see Node::Input::setDropGroup) get frames only in complete sets: one frame on each input,
      * all with timestamps within the tolerance. A frame that one input of the group loses is dropped on all of them.
-     * The inputs can be on the host and on RVC4 devices.
+     * The inputs can be on the host and on devices.
      *
      * @param tolerance Frames whose timestamps differ by at most this much belong to one set
      * @param timeout How long a frame waits for the rest of its set before the group drops the set with a warning,
@@ -579,6 +581,17 @@ class Pipeline {
      */
     DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout = std::chrono::seconds(1)) {
         return impl()->createDropGroup(tolerance, timeout);
+    }
+
+    /**
+     * Set the tolerance of a drop group, before or while the pipeline runs. A running pipeline uses it from the group's next set on,
+     * on the host and on the devices.
+     *
+     * @param group The group, as createDropGroup returned it. Its toleranceNs changes too.
+     * @param tolerance Frames whose timestamps differ by at most this much belong to one set
+     */
+    void setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance) {
+        impl()->setDropGroupTolerance(group, tolerance);
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
