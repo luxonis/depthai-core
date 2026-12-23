@@ -974,3 +974,101 @@ TEST_CASE("ImgDetectionsFilter boxes land on their calibrated panorama image con
         pipeline.stop();
     }
 }
+
+namespace {
+std::shared_ptr<dai::ImgFrame> toCalibratedNv12Frame(const cv::Mat& bgr, double yawDegrees, int64_t sequenceNum) {
+    cv::Mat i420;
+    cv::cvtColor(bgr, i420, cv::COLOR_BGR2YUV_I420);
+    const int width = bgr.cols;
+    const int height = bgr.rows;
+    const int ySize = width * height;
+    const int uvWidth = width / 2;
+    const int uvHeight = height / 2;
+    std::vector<uint8_t> nv12(static_cast<size_t>(ySize + ySize / 2));
+    std::memcpy(nv12.data(), i420.data, static_cast<size_t>(ySize));
+    const uint8_t* uPlane = i420.data + ySize;
+    const uint8_t* vPlane = uPlane + (ySize / 4);
+    uint8_t* uvDst = nv12.data() + ySize;
+    for(int i = 0; i < uvWidth * uvHeight; ++i) {
+        uvDst[i * 2] = uPlane[i];
+        uvDst[i * 2 + 1] = vPlane[i];
+    }
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setData(std::move(nv12));
+    frame->setType(dai::ImgFrame::Type::NV12);
+    frame->setSize(width, height);
+    frame->setSequenceNum(sequenceNum);
+    frame->setTimestamp(std::chrono::steady_clock::now());
+    frame->setTransformation(calibratedTransformation(yawDegrees));
+    return frame;
+}
+}  // namespace
+
+TEST_CASE("Stitching decodes multi-camera NV12 inputs cleanly", "[Stitching]") {
+    const std::vector<double> yaws = {-15.0, 0.0, 15.0};
+    const std::vector<cv::Vec3b> colors = {{40, 60, 80}, {60, 120, 60}, {80, 60, 40}};
+    std::vector<cv::Mat> views;
+    for(const auto& color : colors) views.emplace_back(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color);
+
+    const auto stitchFrames = [&](bool useNv12) {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+
+        std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
+        for(size_t i = 0; i < views.size(); ++i) {
+            inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
+        }
+        auto output = stitching->out.createOutputQueue();
+
+        pipeline.start();
+        for(size_t i = 0; i < views.size(); ++i) {
+            const bool sendNv12 = useNv12;
+            inputQueues[i]->send(sendNv12 ? toCalibratedNv12Frame(views[i], yaws[i], 3) : toCalibratedFrame(views[i], yaws[i], 3));
+        }
+
+        bool timedOut = false;
+        auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        REQUIRE_FALSE(timedOut);
+        pipeline.stop();
+        REQUIRE(panorama != nullptr);
+        REQUIRE(panorama->getType() == dai::ImgFrame::Type::BGR888i);
+        REQUIRE(panorama->getSequenceNum() == 3);
+        return panorama;
+    };
+
+    const auto bgrPano = stitchFrames(false);
+    const auto nv12Pano = stitchFrames(true);
+    REQUIRE(nv12Pano->getWidth() == bgrPano->getWidth());
+    REQUIRE(nv12Pano->getHeight() == bgrPano->getHeight());
+
+    SECTION("mixed NV12 and BGR888i inputs decode sequentially to the same size") {
+        dai::Pipeline pipeline(false);
+        auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
+        stitching->setUseInputCalibration(true);
+        stitching->setCameraModel(dai::CameraModel::Cylindrical);
+        stitching->setSyncThreshold(std::chrono::seconds(1));
+
+        std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
+        for(size_t i = 0; i < views.size(); ++i) {
+            inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
+        }
+        auto output = stitching->out.createOutputQueue();
+
+        pipeline.start();
+        for(size_t i = 0; i < views.size(); ++i) {
+            inputQueues[i]->send(i == 0 ? toCalibratedNv12Frame(views[i], yaws[i], 4) : toCalibratedFrame(views[i], yaws[i], 4));
+        }
+
+        bool timedOut = false;
+        auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        REQUIRE_FALSE(timedOut);
+        pipeline.stop();
+        REQUIRE(panorama != nullptr);
+        REQUIRE(panorama->getSequenceNum() == 4);
+        REQUIRE(panorama->getWidth() == bgrPano->getWidth());
+        REQUIRE(panorama->getHeight() == bgrPano->getHeight());
+    }
+}

@@ -16,6 +16,7 @@
     #include <optional>
     #include <stdexcept>
     #include <string>
+    #include <system_error>
     #include <utility>
 
     #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -567,14 +568,25 @@ void Stitching::run() {
         if(fastTwoPlaneCount >= 2 && !hasSlowTwoPlaneInput) {
             std::vector<std::future<cv::Mat>> pending;
             pending.reserve(frames.size() - 1);
-            for(size_t i = 1; i < frames.size(); ++i) {
-                pending.push_back(std::async(std::launch::async, [&decodeFrame, &frames, i]() { return decodeFrame(frames[i]); }));
+            size_t launched = 1;
+            try {
+                for(; launched < frames.size(); ++launched) {
+                    pending.push_back(std::async(std::launch::async, [&decodeFrame, &frames, launched]() { return decodeFrame(frames[launched]); }));
+                }
+            } catch(const std::system_error&) {
             }
             std::exception_ptr decodeError;
             try {
                 images[0] = decodeFrame(frames[0]);
             } catch(...) {
                 decodeError = std::current_exception();
+            }
+            for(size_t i = launched; i < frames.size(); ++i) {
+                try {
+                    images[i] = decodeFrame(frames[i]);
+                } catch(...) {
+                    if(!decodeError) decodeError = std::current_exception();
+                }
             }
             for(size_t i = 0; i < pending.size(); ++i) {
                 try {
