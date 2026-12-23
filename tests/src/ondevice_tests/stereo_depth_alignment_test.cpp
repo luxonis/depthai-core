@@ -341,9 +341,9 @@ namespace {
 dai::StereoDepthConfig changedMatcherConfig(const dai::StereoDepthConfig& base, bool extended) {
     auto config = base;
     config.costAggregation.p1Config.enableAdaptive = false;
-    config.costAggregation.p1Config.defaultValue = 255;
+    config.costAggregation.p1Config.defaultValue = 50;
     config.costAggregation.p2Config.enableAdaptive = false;
-    config.costAggregation.p2Config.defaultValue = 255;
+    config.costAggregation.p2Config.defaultValue = 100;
     config.algorithmControl.enableExtended = extended;
     return config;
 }
