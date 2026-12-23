@@ -1,5 +1,7 @@
 #include "depthai/basalt/BasaltVIO.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <limits>
 #include <cmath>
@@ -42,6 +44,9 @@ class BasaltVIO::Impl {
     }
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::OpticalFlowInput::Ptr>> imageDataQueue;
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::ImuData<double>::Ptr>> imuDataQueue;
+    // Set (release) by initialize() on the stereo thread once the estimator and its queues exist; the IMU thread and
+    // stop() read the queues only after an acquire of it.
+    std::atomic<bool> estimatorReady{false};
     // Created up front so run() blocks on it instead of spinning until initialize().
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>> outStateQueue =
         std::make_shared<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>>();
@@ -160,6 +165,13 @@ basalt::PoseState<double>::SE3 toSE3(const Matrix& m) {
     for(int r = 0; r < 3; r++)
         for(int c = 0; c < 3; c++) R(r, c) = m[r][c];
     return {Eigen::Quaterniond(R).normalized(), Eigen::Vector3d(m[0][3], m[1][3], m[2][3])};
+}
+
+std::array<std::array<float, 3>, 3> toMatrix3(const std::vector<std::vector<float>>& m) {
+    std::array<std::array<float, 3>, 3> out{};
+    for(int r = 0; r < 3; r++)
+        for(int c = 0; c < 3; c++) out[r][c] = m[r][c];
+    return out;
 }
 
 // Yaw + translation (Basalt world is gravity-aligned, z up) that maps pose `now` onto `target`: roll and pitch stay
@@ -290,13 +302,22 @@ void BasaltVIO::stereoCB(std::shared_ptr<ADatatype> in) {
     auto group = std::dynamic_pointer_cast<MessageGroup>(in);
     if(group == nullptr) return;
     if(!initialized) {
-        if(!pimpl->imuStarted) return;  // Wait for IMU; else Basalt's first frames have no IMU data
+        if(!pimpl->imuStarted || initFailed) return;  // Wait for IMU; else Basalt's first frames have no IMU data
         std::vector<std::shared_ptr<ImgFrame>> imgFrames;
         for(auto& msg : *group) {
             imgFrames.emplace_back(std::dynamic_pointer_cast<ImgFrame>(msg.second));
         }
 
-        initialize(imgFrames);
+        // This runs on the sender's thread (the XLink reader with the default on-device Sync): an exception would
+        // surface there as a communication error, so report it as this node's error and stop the pipeline.
+        try {
+            initialize(imgFrames);
+        } catch(const std::exception& ex) {
+            initFailed = true;
+            ThreadedNode::pimpl->logger->error("BasaltVIO failed to start, stopping the pipeline: {}", ex.what());
+            stopPipeline();
+            return;
+        }
     }
     int i = 0;
     std::shared_ptr<ImgFrame> left;
@@ -354,7 +375,7 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
     for(const auto& s : d.imuResampler.add(*imuPackets)) {
         if(d.numImu++ == 0) d.firstImuTNs = s.tNs;
         d.lastImuTNs = s.tNs;
-        if(!d.imuDataQueue) continue;
+        if(!d.estimatorReady.load(std::memory_order_acquire)) continue;
         auto data = std::make_shared<basalt::ImuData<double>>();
         data->t_ns = s.tNs;
         data->accel = s.accel;
@@ -367,8 +388,10 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
 
 void BasaltVIO::stop() {
     ThreadedNode::stop();
-    if(pimpl->imageDataQueue) pimpl->imageDataQueue->push(nullptr);
-    if(pimpl->imuDataQueue) pimpl->imuDataQueue->push(nullptr);
+    if(pimpl->estimatorReady.load(std::memory_order_acquire)) {
+        pimpl->imageDataQueue->push(nullptr);
+        pimpl->imuDataQueue->push(nullptr);
+    }
     pimpl->outStateQueue->push(nullptr);  // wake run(), which may wait before the estimator exists
 }
 
@@ -457,9 +480,19 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
             auto T_c0_ck = toSE3(calibHandler.getCameraExtrinsics(camID, firstCamera, false, LengthUnit::METER));
             pimpl->calib->T_i_c.push_back(pimpl->calib->T_i_c.front() * T_c0_ck);
         }
-        auto intrinsics = calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight());
-        auto model = calibHandler.getDistortionModel(camID);
-        auto distCoeffs = calibHandler.getDistortionCoefficients(camID);
+        // The frame's own transformation holds the intrinsics of this output (crop and scale included); a host-made
+        // frame without one falls back to the calibration scaled to the frame size.
+        const auto& transformation = frame->getTransformation();
+        const bool fromFrame = transformation.isValid();
+        auto intrinsics = fromFrame ? transformation.getIntrinsicMatrix()
+                                    : toMatrix3(calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight()));
+        auto model = fromFrame ? transformation.getDistortionModel() : calibHandler.getDistortionModel(camID);
+        auto distCoeffs = fromFrame ? transformation.getDistortionCoefficients() : calibHandler.getDistortionCoefficients(camID);
+        distCoeffs.resize(std::max<size_t>(distCoeffs.size(), 8), 0.0f);  // an undistorted frame may carry no coefficients
+        ThreadedNode::pimpl->logger->debug("BasaltVIO camera {} {}x{}: fx={} fy={} cx={} cy={} ({})",
+                                           static_cast<int>(camID), frame->getWidth(), frame->getHeight(),
+                                           intrinsics[0][0], intrinsics[1][1], intrinsics[0][2], intrinsics[1][2],
+                                           fromFrame ? "frame transformation" : "calibration");
         basalt::GenericCamera<Scalar> camera;
         if(model == CameraModel::Perspective) {
             basalt::PinholeRadtan8Camera<Scalar>::VecN params;
@@ -550,6 +583,7 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
     pimpl->vio->opt_flow_depth_guess_queue = pimpl->optFlowPtr->input_depth_queue;
     pimpl->vio->opt_flow_state_queue = pimpl->optFlowPtr->input_state_queue;
     pimpl->vio->opt_flow_lm_bundle_queue = pimpl->optFlowPtr->input_lm_bundle_queue;
+    pimpl->estimatorReady.store(true, std::memory_order_release);
     initialized = true;
 }
 void BasaltVIO::setConfigPath(const std::string& path) {
@@ -573,6 +607,9 @@ bool BasaltVIO::runOnHost() const {
 }
 
 void BasaltVIO::buildStage1() {
+    if(!properties.calibrationPath.empty() && !std::ifstream(properties.calibrationPath)) {
+        throw std::runtime_error("BasaltVIO: cannot open the calibration " + properties.calibrationPath);
+    }
     if(runOnHost()) return;
     const auto device = getDevice();
     if(!device || device->getPlatform() != Platform::RVC4 || !properties.calibrationPath.empty()) {
