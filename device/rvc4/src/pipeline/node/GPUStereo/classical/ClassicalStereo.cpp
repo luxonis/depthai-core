@@ -773,7 +773,7 @@ Pipeline::Pipeline(ClassicalStereo::Impl* e, int idx) : E(e), index(idx) {
     const size_t bq = 8 * nw, qn = (size_t)g.QW * g.QH;
     const size_t coarseEnd = bq + 2 * qn + 8 * qn + 4 * (size_t)g.QD * qn + 256;  // q images, census, (q_fused2 parts <=) boxes, winners (nV)
     size_t vBytes = std::max(n * g.D, coarseEnd);
-    if(hostC) vBytes = std::max(vBytes, 4 * 20 * n);  // X (10 n floats) + XT (10 n floats) alias V
+    vBytes = std::max(vBytes, 4 * 20 * n);  // X (10 n floats) + XT (10 n floats) alias V (dead after dthb/dth_fb)
     V = buf(vBytes, false);
     C = buf(n * g.D, hostC);
     img = buf(n, false);
@@ -824,15 +824,9 @@ Pipeline::Pipeline(ClassicalStereo::Impl* e, int idx) : E(e), index(idx) {
     nd = buf(8 * n, false);
     hd[1] = buf(4 * nOut, false);
     hc[1] = buf(4 * nOut, false);
-    if(hostC) {
-        X = V;  // fill moments: V is dead after the backward row pass
-        XT = V;
-        oXT = (int)(10 * n);
-    } else {
-        X = buf(4 * 10 * n, false);
-        XT = buf(4 * 10 * n, false);
-        oXT = 0;
-    }
+    X = V;  // fill moments: V is dead after the backward row pass (Vb is C or wLd, never V)
+    XT = V;
+    oXT = (int)(10 * n);
     ex = buf(4 * n, false);
     qb = buf(4 * n, false);
     sp = buf(8 * n, false);  // packed seed_plane taps (halfconf)
