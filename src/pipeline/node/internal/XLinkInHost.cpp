@@ -64,15 +64,34 @@ StreamPacketDesc XLinkInHost::readStreamMessage() const {
 }
 
 std::shared_ptr<ADatatype> XLinkInHost::readData() const {
-    auto packet = readStreamMessage();
-    const auto msg = StreamMessageParser::parseMessage(std::move(packet));
-    if(auto messageGroup = std::dynamic_pointer_cast<MessageGroup>(msg)) {
-        parseMessageGroup(messageGroup);
+    while(true) {
+        auto packet = readStreamMessage();
+#if defined(__linux__)
+        ShmRingFrameDesc desc{};
+        if(localShm && packet.length >= sizeof(desc)) {
+            std::memcpy(&desc, packet.data + packet.length - sizeof(desc), sizeof(desc));
+        }
+        if(localShm && packet.length >= sizeof(desc) && desc.marker == SHM_RING_MARKER) {
+            if(packet.fd >= 0) {
+                shmRingReader = ShmRingReader::open(static_cast<int>(std::exchange(packet.fd, -1)), desc.generation);
+            }
+            if(!shmRingReader) continue;
+            auto view = std::make_shared<ShmRingSlotView>(shmRingReader, desc);
+            if(!view->isValid()) continue;
+            streamPacketDesc_t metadata = packet;
+            metadata.length -= sizeof(desc);
+            return StreamMessageParser::parseMessage(&metadata, view);
+        }
+#endif
+        const auto msg = StreamMessageParser::parseMessage(std::move(packet));
+        if(auto messageGroup = std::dynamic_pointer_cast<MessageGroup>(msg)) {
+            parseMessageGroup(messageGroup);
+        }
+        if(auto packetizedData = std::dynamic_pointer_cast<PacketizedData>(msg)) {
+            return parsePacketizedData(packetizedData);
+        }
+        return msg;
     }
-    if(auto packetizedData = std::dynamic_pointer_cast<PacketizedData>(msg)) {
-        return parsePacketizedData(packetizedData);
-    }
-    return msg;
 }
 
 std::shared_ptr<ADatatype> XLinkInHost::parsePacketizedData(const std::shared_ptr<PacketizedData>& packetizedData) const {
@@ -119,6 +138,10 @@ void XLinkInHost::run() {
             currentConn = conn;
         }
         try {
+#if defined(__linux__)
+            localShm = currentConn->getDeviceInfo().protocol == X_LINK_LOCAL_SHDMEM;
+            shmRingReader.reset();
+#endif
             stream = std::make_unique<XLinkStream>(currentConn, streamName, 1);
         } catch(const std::exception& ex) {
             logger::error("Cannot open stream '{}': {}", streamName, ex.what());

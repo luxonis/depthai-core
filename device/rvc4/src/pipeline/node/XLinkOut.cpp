@@ -1,7 +1,8 @@
 #include "XLinkOut.hpp"
 
-#include "depthai/xlink/XLinkConstants.hpp"
+#include <XLink/XLink.h>
 
+#include <depthai/pipeline/datatype/ImgFrame.hpp>
 #include <depthai/pipeline/datatype/MessageGroup.hpp>
 #include <depthai/pipeline/datatype/StreamMessageParser.hpp>
 #include <depthai/utility/Memory.hpp>
@@ -9,12 +10,11 @@
 #include <depthai/utility/VectorMemory.hpp>
 #include <memory>
 
+#include "depthai/xlink/XLinkConstants.hpp"
+#include "pipeline/NodeTiming.hpp"
 #include "pipeline/datatype/PacketizedData.hpp"
-#include <XLink/XLink.h>
-
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
-#include "pipeline/NodeTiming.hpp"
 
 namespace dai {
 namespace gate {
@@ -108,20 +108,19 @@ bool XLinkOut::shouldSkipFrame(double maxFps,
     return false;
 }
 
-XLinkError_t XLinkOut::transmitMessage(streamId_t& streamId,
-                                       std::shared_ptr<dai::ADatatype> message,
-                                       size_t& currentStreamSize,
-                                       const std::string& streamName) const {
+XLinkError_t XLinkOut::transmitMessage(
+    streamId_t& streamId, std::shared_ptr<dai::ADatatype> message, size_t& currentStreamSize, const std::string& streamName, bool ringEligible) const {
     auto metadata = StreamMessageParser::serializeMetadata(message);
     auto dataSize = message->data->getSize();
-
-    ensureStreamSize(streamId, currentStreamSize, message->data->getSize(), streamName);
+    const bool sendViaRing = ringEligible && useLocalShmRing && properties.packetSize <= 0 && !properties.metadataOnly && dataSize > 0
+                             && dynamic_cast<const dai::ImgFrame*>(message.get()) != nullptr;
+    if(!sendViaRing) ensureStreamSize(streamId, currentStreamSize, dataSize, streamName);
 
     if(auto msgGroupPtr = std::dynamic_pointer_cast<dai::MessageGroup>(message)) {
         XLinkError_t status = writeData(streamId, metadata);
         for(auto& pair : msgGroupPtr->group) {
             if(status != X_LINK_SUCCESS) break;
-            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);  // Recursive for group parts
+            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName, false);
         }
         return status;
     }
@@ -129,6 +128,26 @@ XLinkError_t XLinkOut::transmitMessage(streamId_t& streamId,
     if(dataSize == 0 || properties.metadataOnly) {
         return writeData(streamId, metadata);
     }
+#if defined(__linux__)
+    if(sendViaRing) {
+        const auto data = std::as_const(*message->data).getData();
+        if(shmRingWriter.ensureCapacity(data.size())) {
+            if(const auto desc = shmRingWriter.write(data)) {
+                const auto* bytes = reinterpret_cast<const uint8_t*>(&*desc);
+                const auto fd = shmRingWriter.pendingFd();
+                if(fd >= 0) {
+                    metadata.insert(metadata.end(), bytes, bytes + sizeof(*desc));
+                    const auto status = XLinkWriteFdData(streamId, fd, metadata.data(), metadata.size());
+                    if(status == X_LINK_SUCCESS) shmRingWriter.markFdSent();
+                    return status;
+                }
+                return XLinkWriteData2(streamId, metadata.data(), metadata.size(), bytes, sizeof(*desc));
+            }
+            if(!input.getBlocking()) return X_LINK_SUCCESS;
+        }
+    }
+#endif
+    if(sendViaRing) ensureStreamSize(streamId, currentStreamSize, dataSize, streamName);
     return sendPacketizedFrame(streamId, message->data->getData(), metadata);
 }
 
@@ -161,6 +180,11 @@ void XLinkOut::run() {
     if(streamId == INVALID_STREAM_ID) {
         logger->error("Cannot open stream (Maximum is {} streams)", XLINK_MAX_STREAMS);
         return;
+    }
+
+    useLocalShmRing = (XLinkGetProtocol(0) == X_LINK_LOCAL_SHDMEM);
+    if(useLocalShmRing) {
+        logger->info("XLinkOut '{}': using pre-mapped local SHM ring transport", streamName);
     }
 
     std::this_thread::sleep_for(DELAY_AFTER_XLINK_CONNECTION);

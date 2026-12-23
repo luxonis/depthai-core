@@ -1632,6 +1632,11 @@ if(UNIX)
     dai_set_test_labels(asset_storage_link_drop_test ondevice rvc4 rvc4ffc ci noreplayci nousb)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    dai_add_test(shm_ring_test src/onhost_tests/shm_ring_test.cpp)
+    dai_set_test_labels(shm_ring_test onhost ci)
+endif()
+
 # PoE link reset: the host must close its XLink socket (RVC2 PoE and RVC4 over TCP/IP, connect(AF_UNSPEC) resets a TCP socket only on Linux)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     dai_add_test(poe_link_reset_test src/ondevice_tests/poe_link_reset_test.cpp)

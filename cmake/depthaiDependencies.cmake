@@ -190,6 +190,7 @@ else()
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
         GIT_TAG        a2e27c2c2af6a3ae5b65ad76f6d52179c48e7f58
+        PATCH_COMMAND ${CMAKE_COMMAND} "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P "${CMAKE_CURRENT_LIST_DIR}/ports/xlink/apply-local-shm-fixes.cmake"
     )
 
     FetchContent_MakeAvailable(

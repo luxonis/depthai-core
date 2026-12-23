@@ -1,0 +1,461 @@
+diff --git a/include/XLink/XLink.h b/include/XLink/XLink.h
+index 1b7d1a5..f8853d7 100644
+--- a/include/XLink/XLink.h
++++ b/include/XLink/XLink.h
+@@ -221,6 +221,12 @@ UsbSpeed_t XLinkGetUSBSpeed(linkId_t id);
+  */
+ const char* XLinkGetMxSerial(linkId_t id);
+ 
++/**
++ * @brief Returns negotiated protocol for a connected link
++ * @return XLinkProtocol_t for the link, or X_LINK_ANY_PROTOCOL if invalid
++ */
++XLinkProtocol_t XLinkGetProtocol(linkId_t id);
++
+ /**
+  * @brief Returns enum string value
+  * @return Pointer to null terminated string
+diff --git a/src/pc/PlatformDeviceSearchDynamic.cpp b/src/pc/PlatformDeviceSearchDynamic.cpp
+index f3b1070..7f84ea0 100644
+--- a/src/pc/PlatformDeviceSearchDynamic.cpp
++++ b/src/pc/PlatformDeviceSearchDynamic.cpp
+@@ -20,7 +20,7 @@
+ xLinkPlatformErrorCode_t XLinkPlatformFindDevicesDynamic(const deviceDesc_t in_deviceRequirements,
+                                                      deviceDesc_t* out_foundDevices, unsigned sizeFoundDevices,
+                                                      unsigned int *out_amountOfFoundDevices, int timeoutMs, bool (*cb)(deviceDesc_t*, unsigned int)) {
+-    memset(out_foundDevices, sizeFoundDevices, sizeof(deviceDesc_t));
++    memset(out_foundDevices, 0, sizeFoundDevices * sizeof(deviceDesc_t));
+     unsigned numFoundDevices = 0;
+     *out_amountOfFoundDevices = 0;
+ 
+diff --git a/src/pc/protocols/local_memshd.cpp b/src/pc/protocols/local_memshd.cpp
+index 74811f9..074dbf9 100644
+--- a/src/pc/protocols/local_memshd.cpp
++++ b/src/pc/protocols/local_memshd.cpp
+@@ -25,25 +25,58 @@ int shdmem_initialize() {
+     return X_LINK_SUCCESS;
+ }
+ 
++static int buildSockAddrUn(const char *socketPath, struct sockaddr_un *addr, socklen_t *addrLen, int *isAbstract) {
++    memset(addr, 0, sizeof(*addr));
++    addr->sun_family = AF_UNIX;
++    if (socketPath == NULL || socketPath[0] == '\0') {
++        return X_LINK_ERROR;
++    }
++#if defined(__linux__)
++    if (socketPath[0] == '@') {
++        size_t nameLen = strnlen(socketPath + 1, sizeof(addr->sun_path) - 1);
++        if (nameLen == 0 || nameLen >= sizeof(addr->sun_path) - 1) {
++            return X_LINK_ERROR;
++        }
++        addr->sun_path[0] = '\0';
++        memcpy(addr->sun_path + 1, socketPath + 1, nameLen);
++        *addrLen = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + nameLen);
++        if (isAbstract != NULL) *isAbstract = 1;
++        return X_LINK_SUCCESS;
++    }
++#endif
++    size_t pathLen = strnlen(socketPath, sizeof(addr->sun_path));
++    if (pathLen >= sizeof(addr->sun_path)) {
++        return X_LINK_ERROR;
++    }
++    memcpy(addr->sun_path, socketPath, pathLen + 1);
++    *addrLen = (socklen_t)sizeof(*addr);
++    if (isAbstract != NULL) *isAbstract = 0;
++    return X_LINK_SUCCESS;
++}
++
+ int shdmemPlatformConnect(const char *devPathRead, const char *devPathWrite, void **desc) {
+-    const char *socketPath = devPathWrite;
++    (void)devPathRead;
++    const char *socketPath = (devPathWrite != NULL && devPathWrite[0] != '\0') ? devPathWrite : SHDMEM_DEFAULT_SOCKET;
+ 
+     mvLog(MVLOG_DEBUG, "Shared memory connect invoked with socket path %s\n", socketPath);
+ 
++    struct sockaddr_un sockAddr;
++    socklen_t addrLen = 0;
++    if (buildSockAddrUn(socketPath, &sockAddr, &addrLen, NULL) != X_LINK_SUCCESS) {
++        mvLog(MVLOG_FATAL, "Invalid socket path: %s", socketPath ? socketPath : "(null)");
++        return X_LINK_PLATFORM_ERROR;
++    }
++
+     int socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
+     if (socketFd < 0) {
+-	mvLog(MVLOG_FATAL, "Socket creation failed");
+-	return X_LINK_ERROR;
++        mvLog(MVLOG_FATAL, "Socket creation failed");
++        return X_LINK_PLATFORM_ERROR;
+     }
+ 
+-    struct sockaddr_un sockAddr;
+-    memset(&sockAddr, 0, sizeof(sockAddr));
+-    sockAddr.sun_family = AF_UNIX;
+-    strcpy(sockAddr.sun_path, socketPath);
+-
+-    if (connect(socketFd, (struct sockaddr *)&sockAddr, sizeof(sockAddr)) < 0) {
+-	mvLog(MVLOG_FATAL, "Socket connection failed");
+-	return X_LINK_ERROR;
++    if (connect(socketFd, (struct sockaddr *)&sockAddr, addrLen) < 0) {
++        mvLog(MVLOG_DEBUG, "Socket connection failed: %s", strerror(errno));
++        close(socketFd);
++        return X_LINK_PLATFORM_ERROR;
+     }
+ 
+     // Store the socket and create a "unique" key instead
+@@ -54,26 +87,35 @@ int shdmemPlatformConnect(const char *devPathRead, const char *devPathWrite, voi
+ }
+ 
+ int shdmemPlatformServer(const char *devPathRead, const char *devPathWrite, void **desc, long *sockFd) {
+-    const char *socketPath = devPathWrite;
++    (void)devPathRead;
++    const char *socketPath = (devPathWrite != NULL && devPathWrite[0] != '\0') ? devPathWrite : SHDMEM_DEFAULT_SOCKET;
+     mvLog(MVLOG_DEBUG, "Shared memory server invoked with socket path %s\n", socketPath);
+ 
++    struct sockaddr_un addrUn;
++    socklen_t addrLen = 0;
++    int isAbstract = 0;
++    if (buildSockAddrUn(socketPath, &addrUn, &addrLen, &isAbstract) != X_LINK_SUCCESS) {
++        mvLog(MVLOG_FATAL, "Invalid socket path: %s", socketPath ? socketPath : "(null)");
++        return X_LINK_ERROR;
++    }
++
+     int socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
+     if (socketFd < 0) {
+-	    mvLog(MVLOG_FATAL, "Socket creation failed");
+-	    return X_LINK_ERROR;
++        mvLog(MVLOG_FATAL, "Socket creation failed");
++        return X_LINK_ERROR;
+     }
+ 
+     if (sockFd != nullptr) *sockFd = socketFd;
+ 
+-    struct sockaddr_un addrUn;
+-    memset(&addrUn, 0, sizeof(addrUn));
+-    addrUn.sun_family = AF_UNIX;
+-    strcpy(addrUn.sun_path, socketPath);
+-    unlink(socketPath);
++    if (!isAbstract) {
++        unlink(socketPath);
++    }
+ 
+-    if (bind(socketFd, (struct sockaddr *)&addrUn, sizeof(addrUn)) < 0) {
+-	    mvLog(MVLOG_FATAL, "Socket bind failed");
+-	    return X_LINK_ERROR;
++    if (bind(socketFd, (struct sockaddr *)&addrUn, addrLen) < 0) {
++        mvLog(MVLOG_FATAL, "Socket bind failed: %s", strerror(errno));
++        close(socketFd);
++        if (sockFd != nullptr) *sockFd = -1;
++        return X_LINK_ERROR;
+     }
+ 
+     listen(socketFd, 1);
+@@ -110,61 +152,72 @@ int shdmemPlatformClose(void **desc) {
+ 
+ int shdmemPlatformRead(void *desc, void *data, int size, long *fd) {
+     long socketFd = 0;
+-    if(getPlatformDeviceFdFromKey(desc, (void**)&socketFd)) {
+-    	mvLog(MVLOG_DEBUG, "Failed\n");
+-	return X_LINK_ERROR;
+-    }
+-
+-    struct msghdr msg = {};
+-    struct iovec iov;
+-    if (data != NULL && size > 0) {
+-        iov.iov_base = data;
+-        iov.iov_len = size;
++    if (fd != nullptr) *fd = -1;
++    if (getPlatformDeviceFdFromKey(desc, (void**)&socketFd)) return -1;
++
++    int received = 0;
++    int receivedFd = -1;
++    while (received < size) {
++        struct iovec iov = {static_cast<uint8_t*>(data) + received, static_cast<size_t>(size - received)};
++        alignas(struct cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
++        struct msghdr msg = {};
+         msg.msg_iov = &iov;
+         msg.msg_iovlen = 1;
++        msg.msg_control = control;
++        msg.msg_controllen = sizeof(control);
++#if defined(MSG_CMSG_CLOEXEC)
++        const auto count = recvmsg(socketFd, &msg, MSG_WAITALL | MSG_CMSG_CLOEXEC);
++#else
++        const auto count = recvmsg(socketFd, &msg, MSG_WAITALL);
++#endif
++        if (count < 0 && errno == EINTR) continue;
++        if (count <= 0) {
++            if (receivedFd >= 0) close(receivedFd);
++            return -1;
++        }
++        received += static_cast<int>(count);
++        for (auto *cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
++            if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS || cmsg->cmsg_len < CMSG_LEN(sizeof(int))) continue;
++            const size_t countFds = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++            for (size_t i = 0; i < countFds; ++i) {
++                int nextFd;
++                memcpy(&nextFd, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(nextFd));
++                if (fd != nullptr && receivedFd < 0) {
++                    receivedFd = nextFd;
++                } else {
++                    close(nextFd);
++                }
++            }
++        }
+     }
+-
+-    char ancillaryElementBuffer[CMSG_SPACE(sizeof(long))];
+-    msg.msg_control = ancillaryElementBuffer;
+-    msg.msg_controllen = sizeof(ancillaryElementBuffer);
+-
+-    int bytes;
+-    if(bytes = recvmsg(socketFd, &msg, MSG_WAITALL) < 0) {
+-	mvLog(MVLOG_ERROR, "Failed to recieve message: %s", strerror(errno));
+-        return X_LINK_ERROR;
+-    }
+-
+-    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+-    if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
+-	long recvFd = *((long*)CMSG_DATA(cmsg));
+-	mvLog(MVLOG_DEBUG, "We received ad FD: %d\n", recvFd);
+-	
+-	
+-	/* We have recieved a FD */
+-	*fd = recvFd;
+-    }
+-
++    if (fd != nullptr) *fd = receivedFd;
+     return 0;
+ }
+ 
+ int shdmemPlatformWrite(void *desc, void *data, int size) {
+     long socketFd = 0;
+     if(getPlatformDeviceFdFromKey(desc, (void**)&socketFd)) {
+-    	mvLog(MVLOG_ERROR, "Failed to get the socket FD\n");
+-	return X_LINK_ERROR;
++        mvLog(MVLOG_ERROR, "Failed to get the socket FD\n");
++        return -1;
+     }
+ 
+-    struct msghdr msg = {};
+-    struct iovec iov;
+-    iov.iov_base = data;
+-    iov.iov_len = size;
+-    msg.msg_iov = &iov;
+-    msg.msg_iovlen = 1;
++    int sentTotal = 0;
++    uint8_t *ptr = (uint8_t *)data;
++    while (sentTotal < size) {
++        struct msghdr msg = {};
++        struct iovec iov;
++        iov.iov_base = ptr + sentTotal;
++        iov.iov_len = (size_t)(size - sentTotal);
++        msg.msg_iov = &iov;
++        msg.msg_iovlen = 1;
+ 
+-    int bytes;
+-    if(bytes = sendmsg(socketFd, &msg, 0) < 0) {
+-	mvLog(MVLOG_ERROR, "Failed to send message: %s\n", strerror(errno));
+-        return X_LINK_ERROR;
++        ssize_t bytes = sendmsg(socketFd, &msg, MSG_NOSIGNAL);
++        if (bytes < 0 && errno == EINTR) continue;
++        if (bytes <= 0) {
++            mvLog(MVLOG_ERROR, "Failed to send message: %s\n", strerror(errno));
++            return -1;
++        }
++        sentTotal += (int)bytes;
+     }
+ 
+     return 0;
+@@ -174,7 +227,7 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
+     long socketFd = 0;
+     if(getPlatformDeviceFdFromKey(desc, (void**)&socketFd)) {
+     	mvLog(MVLOG_ERROR, "Failed to get the socket FD\n");
+-	return X_LINK_ERROR;
++	return -1;
+     }
+ 
+     struct msghdr msg = {};
+@@ -193,23 +246,41 @@ int shdmemPlatformWriteFd(void *desc, const long fd, void *data2, int size2) {
+     msg.msg_iov = &iov;
+     msg.msg_iovlen = 1;
+ 
+-    char ancillaryElementBuffer[CMSG_SPACE(sizeof(long))];
++    alignas(struct cmsghdr) char ancillaryElementBuffer[CMSG_SPACE(sizeof(int))] = {};
+     if (fd >= 0) {
+-	msg.msg_control = ancillaryElementBuffer;
+-	msg.msg_controllen = sizeof(ancillaryElementBuffer);
++        int sendFd = (int)fd;
++        msg.msg_control = ancillaryElementBuffer;
++        msg.msg_controllen = sizeof(ancillaryElementBuffer);
+ 
+-	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+-	cmsg->cmsg_level = SOL_SOCKET;
+-	cmsg->cmsg_type = SCM_RIGHTS;
+-	cmsg->cmsg_len = CMSG_LEN(sizeof(long));
++        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
++        cmsg->cmsg_level = SOL_SOCKET;
++        cmsg->cmsg_type = SCM_RIGHTS;
++        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+ 
+-	*((long*)CMSG_DATA(cmsg)) = fd;
++        memcpy(CMSG_DATA(cmsg), &sendFd, sizeof(sendFd));
+     }
+ 
+-    int bytes;
+-    if(bytes = sendmsg(socketFd, &msg, 0) < 0) {
+-	mvLog(MVLOG_ERROR, "Failed to send message: %s", strerror(errno));
+-        return X_LINK_ERROR;
++    ssize_t bytes = sendmsg(socketFd, &msg, MSG_NOSIGNAL);
++    if (bytes <= 0) {
++        mvLog(MVLOG_ERROR, "Failed to send message: %s", strerror(errno));
++        return -1;
++    }
++    int sentTotal = (int)bytes;
++    int totalLen = (int)iov.iov_len;
++    uint8_t *ptr = (uint8_t *)iov.iov_base;
++    while (sentTotal < totalLen) {
++        struct msghdr contMsg = {};
++        struct iovec contIov;
++        contIov.iov_base = ptr + sentTotal;
++        contIov.iov_len = (size_t)(totalLen - sentTotal);
++        contMsg.msg_iov = &contIov;
++        contMsg.msg_iovlen = 1;
++        bytes = sendmsg(socketFd, &contMsg, MSG_NOSIGNAL);
++        if (bytes <= 0) {
++            mvLog(MVLOG_ERROR, "Failed to send remainder: %s", strerror(errno));
++            return -1;
++        }
++        sentTotal += (int)bytes;
+     }
+ 
+     return 0;
+@@ -223,8 +294,8 @@ int shdmemSetProtocol(XLinkProtocol_t *protocol, const char* devPathRead, const
+ 
+ 
+ xLinkPlatformErrorCode_t shdmemGetDevices(const deviceDesc_t in_deviceRequirements, deviceDesc_t* out_foundDevices, int sizeFoundDevices, unsigned int *out_amountOfFoundDevices) {
+-    if (access(SHDMEM_DEFAULT_SOCKET, F_OK) != 0) {
+-	return X_LINK_PLATFORM_ERROR;
++    if (sizeFoundDevices <= 0 || access(SHDMEM_DEFAULT_SOCKET, F_OK) != 0) {
++        return X_LINK_PLATFORM_ERROR;
+     }
+ 
+     // Status
+diff --git a/src/pc/protocols/local_memshd.h b/src/pc/protocols/local_memshd.h
+index 866c609..5dd13ff 100644
+--- a/src/pc/protocols/local_memshd.h
++++ b/src/pc/protocols/local_memshd.h
+@@ -16,6 +16,11 @@
+ #if defined(__unix__)
+ 
+ #define SHDMEM_DEFAULT_SOCKET "/tmp/xlink.sock"
++#if defined(__linux__)
++#define SHDMEM_GATE_SOCKET "@depthai-xlink-rvc4-v1"
++#else
++#define SHDMEM_GATE_SOCKET SHDMEM_DEFAULT_SOCKET
++#endif
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/src/pc/protocols/tcpip_memshd.cpp b/src/pc/protocols/tcpip_memshd.cpp
+index b31a6c7..162ed54 100644
+--- a/src/pc/protocols/tcpip_memshd.cpp
++++ b/src/pc/protocols/tcpip_memshd.cpp
+@@ -33,7 +33,7 @@ int tcpipOrLocalShdmemPlatformServer(XLinkProtocol_t *protocol, const char *devP
+ 				     &retShdmem,
+ 				     &fdShdmem,
+ 				     &shdmemSockFd](){
+-        auto ret = shdmemPlatformServer(SHDMEM_DEFAULT_SOCKET, SHDMEM_DEFAULT_SOCKET, &fdShdmem, &shdmemSockFd);
++        auto ret = shdmemPlatformServer(SHDMEM_GATE_SOCKET, SHDMEM_GATE_SOCKET, &fdShdmem, &shdmemSockFd);
+         {
+             std::unique_lock<std::mutex> l(connectionMutex);
+             retShdmem = ret;
+@@ -117,7 +117,7 @@ int tcpipOrLocalShdmemPlatformServer(XLinkProtocol_t *protocol, const char *devP
+ }
+ 
+ int tcpipOrLocalShdmemPlatformConnect(XLinkProtocol_t *protocol, const char *devPathRead, const char *devPathWrite, void **fd) {
+-    if(shdmemPlatformConnect(SHDMEM_DEFAULT_SOCKET, SHDMEM_DEFAULT_SOCKET, fd) == X_LINK_SUCCESS) {
++    if(shdmemPlatformConnect(SHDMEM_GATE_SOCKET, SHDMEM_GATE_SOCKET, fd) == X_LINK_SUCCESS) {
+ 	return shdmemSetProtocol(protocol, devPathRead, devPathWrite);
+     }
+ 
+@@ -126,7 +126,7 @@ int tcpipOrLocalShdmemPlatformConnect(XLinkProtocol_t *protocol, const char *dev
+ 	return X_LINK_SUCCESS;
+     }
+ 
+-    return X_LINK_ERROR;
++    return X_LINK_PLATFORM_ERROR;
+ }
+ 
+ #else 
+diff --git a/src/shared/XLinkDevice.c b/src/shared/XLinkDevice.c
+index 6ddf811..635804d 100644
+--- a/src/shared/XLinkDevice.c
++++ b/src/shared/XLinkDevice.c
+@@ -213,6 +213,7 @@ XLinkError_t XLinkServerOnly(XLinkHandler_t* handler)
+     link->peerState = XLINK_UP;
+     link->hostClosedFD = 0;
+     handler->linkId = link->id;
++    handler->protocol = link->deviceHandle.protocol;
+     return X_LINK_SUCCESS;
+ }
+ 
+@@ -220,6 +221,15 @@ int XLinkIsDescriptionValid(const deviceDesc_t *in_deviceDesc, const XLinkDevice
+     return XLinkPlatformIsDescriptionValid(in_deviceDesc, state);
+ }
+ 
++XLinkProtocol_t XLinkGetProtocol(linkId_t id)
++{
++    xLinkDesc_t* link = getLinkById(id);
++    if (link == NULL) {
++        return X_LINK_ANY_PROTOCOL;
++    }
++    return link->deviceHandle.protocol;
++}
++
+ XLinkError_t XLinkFindFirstSuitableDevice(const deviceDesc_t in_deviceRequirements, deviceDesc_t *out_foundDevice)
+ {
+     XLINK_RET_IF(out_foundDevice == NULL);
+@@ -309,6 +319,7 @@ XLinkError_t XLinkConnect(XLinkHandler_t* handler)
+ 
+     link->peerState = XLINK_UP;
+     link->hostClosedFD = 0;
++    handler->protocol = link->deviceHandle.protocol;
+     handler->linkId = link->id;
+     return X_LINK_SUCCESS;
+ }
+diff --git a/src/shared/XLinkDispatcherImpl.c b/src/shared/XLinkDispatcherImpl.c
+index e0d8428..d6319f5 100644
+--- a/src/shared/XLinkDispatcherImpl.c
++++ b/src/shared/XLinkDispatcherImpl.c
+@@ -342,10 +342,8 @@ int dispatcherEventSend(xLinkEvent_t *event, XLinkTimespec* sendTime)
+ 
+ int dispatcherEventReceive(xLinkEvent_t* event){
+     // static xLinkEvent_t prevEvent = {0};
+-    long fd = -1;
+     int rc = XLinkPlatformRead(&event->deviceHandle,
+-        &event->header, sizeof(event->header), &fd);
+-    (void)fd;
++        &event->header, sizeof(event->header), NULL);
+     XLinkTimespec treceive;
+     getMonotonicTimestamp(&treceive);
+ 
+@@ -911,6 +909,7 @@ streamPacketDesc_t* movePacketFromStream(streamDesc_t* stream)
+ 
+         // mark packet to no longer own data; keep length for later ack's
+         stream->packets[stream->firstPacketUnused].data = NULL;
++        stream->packets[stream->firstPacketUnused].fd = -1;
+ 
+         // update circular buffer indices
+         stream->availablePackets--;
+@@ -933,6 +932,12 @@ int releasePacketFromStream(streamDesc_t* stream, uint32_t* releasedSize)
+     mvLog(MVLOG_DEBUG, "S%d: Got release of %ld , current local fill level is %ld out of %ld %ld\n",
+           stream->id, currPack->length, stream->localFillLevel, stream->readSize, stream->writeSize);
+ 
++#ifdef __unix__
++    if (currPack->fd >= 0) {
++        close((int)currPack->fd);
++        currPack->fd = -1;
++    }
++#endif
+     XLinkPlatformDeallocateData(currPack->data,
+                                 ALIGN_UP_INT32((int32_t) currPack->length, __CACHE_LINE_SIZE), __CACHE_LINE_SIZE);
+ 
