@@ -335,7 +335,7 @@ class WarpQ : public Warp {
     bool shouldUseGpuWarp() const;
 
    public:
-    void init(ImageManipProperties& props) override {
+    void init(const ImageManipProperties& props) override {
         fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
         if(fastCvEnabled && !fastCvInitialized) {
             fastCvInitialized = true;
