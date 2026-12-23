@@ -1,13 +1,18 @@
 #include "depthai/pipeline/node/ImageFilters.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <nlohmann/json.hpp>
-#include <opencv2/opencv.hpp>
 #include <utility/ErrorMacros.hpp>
 
 #include "depthai/depthai.hpp"
+#include "imgproc/Filter.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Region.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/ImageFiltersConfig.hpp"
 
@@ -26,6 +31,13 @@ class Filter {
 
 namespace impl {
 
+imgproc::ImageView tightView(dai::ImgFrame& frame, imgproc::Elem elem) {
+    const int width = static_cast<int>(frame.getWidth());
+    const int height = static_cast<int>(frame.getHeight());
+    auto data = frame.data->getData();
+    return imgproc::ImageView::wrap(data.data(), data.size(), width, height, static_cast<std::int64_t>(width) * imgproc::elemSize(elem), elem, 1);
+}
+
 class MedianFilter {
    public:
     MedianFilter();
@@ -33,6 +45,9 @@ class MedianFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize);
+
+   private:
+    std::shared_ptr<Memory> spare;
 };
 
 struct SpatialFilterParamsImpl {
@@ -63,6 +78,9 @@ class SpeckleFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRange, int maxDiff);
+
+   private:
+    imgproc::WorkMemory work;
 };
 
 constexpr const size_t PERSISTENCY_LUT_SIZE = 256;
@@ -113,12 +131,12 @@ int MedianFilter::Init() {
 MedianFilter::~MedianFilter() {}
 
 void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize) {
-    int opencvType;
+    imgproc::Elem elem;
     ImgFrame::Type frameType = frame->getType();
     if(frameType == ImgFrame::Type::RAW8) {
-        opencvType = CV_8UC1;
+        elem = imgproc::Elem::U8;
     } else if(frameType == ImgFrame::Type::RAW16) {
-        opencvType = CV_16UC1;
+        elem = imgproc::Elem::U16;
     } else {
         DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW16 and RAW8.");
     }
@@ -126,12 +144,17 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize
     DAI_CHECK_V(medianSize % 2 == 1, "Median filter size must be odd, got %d", medianSize);
     DAI_CHECK_V(medianSize <= 5, "Median filter size must be <= 5, got %d", medianSize);
 
-    cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
-
-    cv::Mat cvFrameFiltered = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType);
-    cv::medianBlur(cvFrame, cvFrameFiltered, medianSize);
-
-    std::memcpy(frame->data->getData().data(), cvFrameFiltered.data, cvFrameFiltered.total() * cvFrameFiltered.elemSize());
+    const auto frameView = tightView(*frame, elem);
+    const std::size_t size = frame->data->getSize();
+    if(!spare || spare.use_count() != 1 || spare->getSize() != size) spare = std::make_shared<imgproc::UninitMemory>(size);
+    auto out = spare->getData();
+    const std::size_t filtered = frameView.spanBytes();
+    std::memcpy(out.data() + filtered, frameView.data() + filtered, size - filtered);
+    imgproc::Image unaligned;
+    const auto src = imgproc::alignedView(frameView, unaligned);
+    imgproc::medianBlur(
+        src, imgproc::ImageView::wrap(out.data(), out.size(), src.width(), src.height(), src.width() * imgproc::elemSize(elem), elem, 1), medianSize);
+    std::swap(frame->data, spare);
 }
 
 template <typename T>
@@ -312,17 +335,18 @@ int SpeckleFilter::Init() {
 SpeckleFilter::~SpeckleFilter() {}
 
 void SpeckleFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRange, int maxDiff) {
-    int opencvType;
+    imgproc::Elem elem;
     ImgFrame::Type frameType = frame->getType();
     if(frameType == ImgFrame::Type::RAW8) {
-        opencvType = CV_8UC1;
+        elem = imgproc::Elem::U8;
     } else if(frameType == ImgFrame::Type::RAW16) {
-        opencvType = CV_16SC1;
+        elem = imgproc::Elem::S16;
     } else {
         DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW16 and RAW8.");
     }
-    cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
-    cv::filterSpeckles(cvFrame, 0, speckleRange, maxDiff);
+    const imgproc::AlignedTarget target(tightView(*frame, elem));
+    imgproc::filterSpeckles(target.view(), speckleRange, maxDiff, work);
+    target.commit();
 }
 
 template <typename T>
@@ -845,54 +869,86 @@ std::shared_ptr<ToFDepthConfidenceFilter> ToFDepthConfidenceFilter::build(ImageF
     return std::static_pointer_cast<ToFDepthConfidenceFilter>(shared_from_this());
 }
 
+namespace {
+
+const std::array<float, 65536>& halfRootTable() {
+    static const std::array<float, 65536> table = [] {
+        std::array<float, 65536> t{};
+        for(std::size_t d = 0; d < t.size(); ++d) t[d] = std::sqrt(static_cast<float>(d) / 2.0f);
+        return t;
+    }();
+    return table;
+}
+
+template <typename D, typename A>
+void depthConfidence(const imgproc::ConstImageView& depth,
+                     const imgproc::ConstImageView& amplitude,
+                     const imgproc::ImageView& filteredDepth,
+                     const imgproc::ImageView& confidence,
+                     float threshold) {
+    const auto& halfRoot = halfRootTable();
+    for(int i = 0; i < depth.height(); i++) {
+        const D* depthRow = depth.row<D>(i);
+        const A* amplitudeRow = amplitude.row<A>(i);
+        std::uint16_t* filteredRow = filteredDepth.row<std::uint16_t>(i);
+        std::uint16_t* confidenceRow = confidence.row<std::uint16_t>(i);
+        for(int j = 0; j < depth.width(); j++) {
+            const float a = static_cast<float>(amplitudeRow[j]);
+            const float d = static_cast<float>(depthRow[j]);
+
+            float conf;
+            if(a < 1e-12f || d < 1e-12f) {
+                conf = static_cast<float>(std::numeric_limits<std::uint16_t>::max()) * 100;
+                confidenceRow[j] = std::numeric_limits<std::uint16_t>::max();
+            } else {
+                conf = a / halfRoot[depthRow[j]] * 100;
+                confidenceRow[j] = static_cast<std::uint16_t>(static_cast<std::int32_t>(conf));
+            }
+
+            filteredRow[j] = conf < threshold ? 0 : static_cast<std::uint16_t>(d);
+        }
+    }
+}
+
+}  // namespace
+
 void ToFDepthConfidenceFilter::applyDepthConfidenceFilter(std::shared_ptr<ImgFrame> depthFrame,
                                                           std::shared_ptr<ImgFrame> amplitudeFrame,
                                                           std::shared_ptr<ImgFrame> filteredDepthFrame,
                                                           std::shared_ptr<ImgFrame> confidenceFrame,
                                                           float threshold) {
-    auto getCvType = [](ImgFrame::Type type) -> int {
+    auto getElem = [](ImgFrame::Type type) -> imgproc::Elem {
         if(type == ImgFrame::Type::RAW8) {
-            return CV_8UC1;
+            return imgproc::Elem::U8;
         }
         if(type == ImgFrame::Type::RAW16) {
-            return CV_16UC1;
+            return imgproc::Elem::U16;
         }
         DAI_CHECK_V(false, "DepthConfidenceFilter: Unsupported frame type. Supported types are RAW8 and RAW16.");
     };
 
     const int height = depthFrame->getHeight();
     const int width = depthFrame->getWidth();
+    auto view = [&](ImgFrame& frame, imgproc::Elem elem) {
+        auto data = frame.data->getData();
+        return imgproc::ImageView::wrap(data.data(), data.size(), width, height, static_cast<std::int64_t>(width) * imgproc::elemSize(elem), elem, 1);
+    };
 
-    cv::Mat depth(height, width, getCvType(depthFrame->getType()), depthFrame->getData().data());
-    cv::Mat amplitude(height, width, getCvType(amplitudeFrame->getType()), amplitudeFrame->getData().data());
-    cv::Mat filteredDepth(height, width, getCvType(filteredDepthFrame->getType()), filteredDepthFrame->getData().data());
-    cv::Mat confidence(height, width, getCvType(confidenceFrame->getType()), confidenceFrame->getData().data());
+    const auto depth = view(*depthFrame, getElem(depthFrame->getType()));
+    const auto amplitude = view(*amplitudeFrame, getElem(amplitudeFrame->getType()));
+    const auto filteredDepth = view(*filteredDepthFrame, imgproc::Elem::U16);
+    const auto confidence = view(*confidenceFrame, imgproc::Elem::U16);
 
-    cv::Mat depthFloat, amplitudeFloat;
-    depth.convertTo(depthFloat, CV_32F);
-    amplitude.convertTo(amplitudeFloat, CV_32F);
-
-    for(int i = 0; i < height; i++) {
-        for(int j = 0; j < width; j++) {
-            const float a = amplitudeFloat.at<float>(i, j);
-            const float d = depthFloat.at<float>(i, j);
-
-            float conf;
-            if(a < 1e-12f || d < 1e-12f) {
-                conf = static_cast<float>(std::numeric_limits<std::uint16_t>::max());
-            } else {
-                conf = a / std::sqrt(d / 2.0f);
-            }
-            conf = conf * 100;
-
-            confidence.at<std::uint16_t>(i, j) = static_cast<std::uint16_t>(conf);
-
-            if(conf < threshold) {
-                filteredDepth.at<std::uint16_t>(i, j) = 0;
-            } else {
-                filteredDepth.at<std::uint16_t>(i, j) = static_cast<std::uint16_t>(d);
-            }
+    if(depth.elem() == imgproc::Elem::U8) {
+        if(amplitude.elem() == imgproc::Elem::U8) {
+            depthConfidence<std::uint8_t, std::uint8_t>(depth, amplitude, filteredDepth, confidence, threshold);
+        } else {
+            depthConfidence<std::uint8_t, std::uint16_t>(depth, amplitude, filteredDepth, confidence, threshold);
         }
+    } else if(amplitude.elem() == imgproc::Elem::U8) {
+        depthConfidence<std::uint16_t, std::uint8_t>(depth, amplitude, filteredDepth, confidence, threshold);
+    } else {
+        depthConfidence<std::uint16_t, std::uint16_t>(depth, amplitude, filteredDepth, confidence, threshold);
     }
 }
 
@@ -943,8 +999,10 @@ void ToFDepthConfidenceFilter::run() {
         filteredDepthFrame->setType(ImgFrame::Type::RAW16);
         confidenceFrame->setType(ImgFrame::Type::RAW16);
 
-        filteredDepthFrame->data->setSize(depthFrame->getData().size() * depthFrame->getBytesPerPixel());
-        confidenceFrame->data->setSize(depthFrame->getData().size() * depthFrame->getBytesPerPixel());
+        const std::size_t outputBytes = std::max(static_cast<std::size_t>(depthFrame->getData().size() * depthFrame->getBytesPerPixel()),
+                                                 static_cast<std::size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * 2);
+        filteredDepthFrame->data->setSize(outputBytes);
+        confidenceFrame->data->setSize(outputBytes);
 
         applyDepthConfidenceFilter(depthFrame, amplitudeFrame, filteredDepthFrame, confidenceFrame, confidenceThreshold);
         auto tProcessed = std::chrono::steady_clock::now();

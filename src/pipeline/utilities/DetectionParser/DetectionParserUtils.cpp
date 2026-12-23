@@ -9,13 +9,6 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/core.hpp>
-    #include <opencv2/core/base.hpp>
-    #include <opencv2/core/mat.hpp>
-    #include <opencv2/opencv.hpp>
-#endif
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +24,8 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/properties/DetectionParserProperties.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Resize.hpp"
 #include "pipeline/utilities/NNDataViewer.hpp"
 #include "utility/ErrorMacros.hpp"
 namespace dai {
@@ -839,10 +834,10 @@ void segmentationDecode(const dai::NNData& nnData,
     int inputHeight = inputSize.second;
 
     constexpr uint8_t unassigned = 255;  // mask value of pixels without a detection, so at most 255 instances
-    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(unassigned));
+    std::vector<std::uint8_t> indexMask(static_cast<size_t>(inputWidth) * static_cast<size_t>(inputHeight), unassigned);
 
     if(detectionCandidates.size() == 0) {
-        outDetections.setCvSegmentationMask(indexMask);
+        outDetections.setSegmentationMask(indexMask, inputWidth, inputHeight);
         return;
     }
 
@@ -873,8 +868,7 @@ void segmentationDecode(const dai::NNData& nnData,
         logger->error("Invalid proto tensor dimensions: channels {}, height {}, width {}.", protoChannels, protoHeight, protoWidth);
         return;
     }
-    cv::Mat maskUp;
-    cv::Mat maskLow(protoHeight, protoWidth, CV_32F);
+    imgproc::Image maskLow(protoWidth, protoHeight, imgproc::Elem::F32, 1);
 
     dai::NNData& nnDataNonConst = const_cast<dai::NNData&>(nnData);
     xt::xarray<float> protoData = nnDataNonConst.getTensor<float>(protoLayerNames[0], true);
@@ -889,7 +883,7 @@ void segmentationDecode(const dai::NNData& nnData,
     auto maskFromCoeffs = [logger, protoHeight, protoWidth, &maskLow](const Eigen::MatrixXf& protos2d, const Eigen::RowVectorXf& coeffs) -> void {
         DAI_CHECK_V(protos2d.rows() == coeffs.size(), "Mask coefficients size does not match proto channels.");
 
-        Eigen::Map<Eigen::RowVectorXf> logits(maskLow.ptr<float>(), protoHeight * protoWidth);
+        Eigen::Map<Eigen::RowVectorXf> logits(maskLow.view().row<float>(0), protoHeight * protoWidth);
         logits.noalias() = coeffs * protos2d;
     };
 
@@ -914,6 +908,9 @@ void segmentationDecode(const dai::NNData& nnData,
                      detectionCandidates.size() - unassigned,
                      unassigned);
     }
+    const auto indexView =
+        imgproc::ImageView::wrap(indexMask.data(), indexMask.size(), inputWidth, inputHeight, static_cast<std::int64_t>(inputWidth), imgproc::Elem::U8, 1);
+    imgproc::ResizePlan plan;
     const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
     for(size_t i = 0; i < maskedCount; ++i) {  // mask value = index in outDetections list
         const auto& c = detectionCandidates[i];
@@ -933,29 +930,19 @@ void segmentationDecode(const dai::NNData& nnData,
         int y1 = std::clamp(static_cast<int>(std::ceil(c.ymax)), 0, inputHeight);
 
         if(x1 <= x0 || y1 <= y0) continue;
-        const cv::Rect roi(x0, y0, x1 - x0, y1 - y0);
+        const imgproc::RectI roi{x0, y0, x1 - x0, y1 - y0};
 
         int protoX0 = x0 * protoWidth / inputWidth;
         int protoY0 = y0 * protoHeight / inputHeight;
         int protoX1 = std::max(x1 * protoWidth / inputWidth, protoX0 + 1);  // a box inside one proto cell still reads that cell
         int protoY1 = std::max(y1 * protoHeight / inputHeight, protoY0 + 1);
-        const cv::Rect protoROI(protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0);
+        const imgproc::RectI protoROI{protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0};
 
-        cv::Mat roiProb;
-        cv::resize(maskLow(protoROI), roiProb, roi.size(), 0, 0, cv::INTER_LINEAR);
-
-        cv::Mat roiBin;
-        cv::compare(roiProb, 0.0, roiBin, cv::CMP_GT);
-        cv::Mat roiOut = indexMask(roi);
-        cv::Mat unassignedPixels;
-        cv::compare(roiOut, unassigned, unassignedPixels, cv::CMP_EQ);
-        cv::Mat paintMask;
-        cv::bitwise_and(roiBin, unassignedPixels, paintMask);
-
-        roiOut.setTo(static_cast<uint8_t>(i), paintMask);
+        plan.prepare(protoROI.size(), roi.size(), imgproc::Elem::F32, 1, imgproc::Interp::Linear);
+        imgproc::paintMask(plan, maskLow.view().roi(protoROI), indexView.roi(roi), unassigned, static_cast<uint8_t>(i));
     }
 
-    outDetections.setCvSegmentationMask(indexMask);
+    outDetections.setSegmentationMask(indexMask, inputWidth, inputHeight);
 }
 #endif
 

@@ -1,69 +1,82 @@
 #pragma once
 
-#include <opencv2/core.hpp>
-#include <opencv2/stitching/detail/seam_finders.hpp>
+#include <array>
+#include <cstddef>
 #include <vector>
+
+#include "imgproc/Geometry.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/ImageView.hpp"
+#include "imgproc/Remap.hpp"
+#include "imgproc/Stitch.hpp"
 
 namespace dai {
 namespace utilities {
 
 class FixedBlender {
    public:
+    using Gain = std::array<double, 4>;
+
     struct Source {
-        cv::Point tl;
-        cv::Mat mask;
-        cv::Mat seamMask;
-        cv::Scalar gain{1.0, 1.0, 1.0, 1.0};
-        cv::Mat map1;
-        cv::Mat map2;
+        imgproc::PointI tl;
+        imgproc::Image mask;
+        imgproc::Image seamMask;
+        Gain gain{1.0, 1.0, 1.0, 1.0};
+        imgproc::FixedMap map;
     };
 
-    void prepare(const cv::Rect& canvas, const std::vector<Source>& sources, int bandWidth, int borderMode);
+    void prepare(const imgproc::RectI& canvas, const std::vector<Source>& sources, int bandWidth, imgproc::Border borderMode);
 
-    std::vector<cv::Mat> prepareBlended(const cv::Rect& canvas,
-                                        std::vector<Source> sources,
-                                        const std::vector<cv::Mat>& images,
-                                        cv::detail::SeamFinder& finder,
-                                        double seamResolution,
-                                        int borderMode);
+    std::vector<imgproc::Image> prepareBlended(const imgproc::RectI& canvas,
+                                               std::vector<Source> sources,
+                                               const std::vector<imgproc::ConstImageView>& images,
+                                               imgproc::SeamMethod seamMethod,
+                                               double seamResolution,
+                                               imgproc::Border borderMode);
 
-    cv::Mat blend(const std::vector<cv::Mat>& images);  // Also moves the exposure gains toward this group's overlaps
+    void blend(const std::vector<imgproc::ConstImageView>& images,
+               const imgproc::ImageView& dst);  // Also moves the exposure gains toward this group's overlaps
 
    private:
     struct Part {
-        size_t piece;
-        cv::Rect rect;
-        cv::Mat weight;
+        std::size_t piece;
+        imgproc::RectI rect;
+        imgproc::Image weight;
     };
     struct Strip {
-        cv::Rect rect;
-        cv::Mat mask;
+        imgproc::RectI rect;
+        imgproc::Image mask;
         std::vector<Part> parts;
+        imgproc::Image sum;
+        imgproc::Image blended;
     };
     struct Piece {
-        size_t source;
-        cv::Rect used;
-        cv::Mat own;
-        cv::Mat map1;
-        cv::Mat map2;
+        std::size_t source;
+        imgproc::RectI used;
+        imgproc::Image own;
+        imgproc::FixedMap map;
+        imgproc::Image exposed;
     };
     struct OverlapSamples {
-        size_t first;
-        size_t second;
+        std::size_t first;
+        std::size_t second;
         double pixels;
-        std::vector<cv::Point> inFirst;
-        std::vector<cv::Point> inSecond;
+        std::vector<imgproc::PointI> inFirst;
+        std::vector<imgproc::PointI> inSecond;
     };
 
-    void updateGains(const std::vector<cv::Mat>& images, double rate);
+    void updateGains(const std::vector<imgproc::ConstImageView>& images, double rate);
+    void compose(const std::vector<imgproc::ConstImageView>& images, const imgproc::ImageView& dst, int channels);
 
-    cv::Rect canvas;
-    size_t sourceCount = 0;
-    int borderMode = cv::BORDER_CONSTANT;
+    imgproc::RectI canvas;
+    std::size_t sourceCount = 0;
+    imgproc::Border borderMode = imgproc::Border::Constant;
     std::vector<Piece> pieces;
     std::vector<Strip> strips;
-    std::vector<cv::Scalar> gains;
+    std::vector<Gain> gains;
     std::vector<OverlapSamples> overlapSamples;
+    std::vector<imgproc::Image> bgr;
+    imgproc::Image gray;
 };
 
 }  // namespace utilities

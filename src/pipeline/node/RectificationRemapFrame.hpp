@@ -1,12 +1,15 @@
 #pragma once
 
+#include <array>
 #include <memory>
-#include <opencv2/core.hpp>
 #include <stdexcept>
 #include <string>
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Image.hpp"
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
 
 namespace dai {
 namespace node {
@@ -32,11 +35,18 @@ inline void requireRectifiableType(ImgFrame::Type type) {
                                 + "; convert the frame first, for example with ImageManip");
 }
 
+struct RectificationMap {
+    imgproc::UndistortParams params;
+    imgproc::Size size;
+    detail::FrameMap frameMap;
+
+    std::array<imgproc::Image, 2> floatMaps() const;
+};
+
 struct Rectification::RemapFrame {
     std::shared_ptr<ImgFrame> input;
     std::shared_ptr<ImgFrame> output;
-    const cv::Mat& mapX;
-    const cv::Mat& mapY;
+    RectificationMap& map;
 };
 
 }  // namespace node

@@ -14,11 +14,9 @@
 
 #ifdef DEPTHAI_HAS_APRIL_TAG
 
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-        #include <opencv2/imgproc.hpp>
-    #endif
-
     #include "depthai/pipeline/datatype/AprilTags.hpp"
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Image.hpp"
     #include "pipeline/datatype/ImgFrame.hpp"
 
 extern "C" {
@@ -256,8 +254,10 @@ void AprilTag::run() {
             imgbuf = pixels.data() + offset;
         } else {
     #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-            cvimgPtr = std::make_unique<cv::Mat>();
-            cv::cvtColor(utility::getCvFrameView(*inFrame), *cvimgPtr, cv::COLOR_BGR2GRAY);
+            const cv::Mat bgr = utility::getCvFrameView(*inFrame);
+            cvimgPtr = std::make_unique<cv::Mat>(bgr.rows, bgr.cols, CV_MAKETYPE(bgr.depth(), 1));
+            imgproc::Image unaligned;
+            imgproc::bgrToGray(imgproc::alignedView(utility::constView(bgr), unaligned), utility::mutableView(*cvimgPtr));
             width = cvimgPtr->cols;
             height = cvimgPtr->rows;
             stride = cvimgPtr->cols;

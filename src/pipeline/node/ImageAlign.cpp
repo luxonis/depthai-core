@@ -1,21 +1,26 @@
 #include "depthai/pipeline/node/ImageAlign.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "depthai/utility/ImageAlignDepth.hpp"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "utility/matrixOps.hpp"
-
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    #include <opencv2/calib3d.hpp>
-    #include <opencv2/imgproc/imgproc.hpp>
-
-    #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
-    #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
-#endif
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
+#include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
 
 namespace dai {
 namespace node {
@@ -82,6 +87,69 @@ void ImageAlign::run() {
 }
 #else  // DEPTHAI_HAVE_OPENCV_SUPPORT
 
+namespace {
+
+using Matrix3x3f = dai::detail::Matrix3x3f;
+
+using dai::detail::doublesOf;
+using dai::detail::product;
+using dai::detail::productTransposedB;
+using dai::detail::transposed;
+
+void initUndistortMap(const Matrix3x3f& camera,
+                      const std::vector<float>& distortion,
+                      const Matrix3x3f& rotation,
+                      const Matrix3x3f& newCamera,
+                      imgproc::Size size,
+                      imgproc::Image& mapX,
+                      imgproc::Image& mapY) {
+    mapX = imgproc::Image(size.width, size.height, imgproc::Elem::F32, 1);
+    mapY = imgproc::Image(size.width, size.height, imgproc::Elem::F32, 1);
+    const auto target = dai::detail::toMat3(newCamera).values();
+    imgproc::UndistortMaps maps;
+    maps.x = mapX.view();
+    maps.y = mapY.view();
+    imgproc::initUndistortRectifyMap({dai::detail::toMat3(camera), doublesOf(distortion), dai::detail::toMat3(rotation), {target.begin(), target.end()}}, maps);
+}
+
+struct DepthLoopParallelFor {
+    template <typename Range, typename Body>
+    void operator()(const Range& range, const Body& body, double stripes) const {
+        detail::ImageAlignCpuParallelFor{}(range, body, stripes * 8.0);
+    }
+};
+
+const int32_t* offsetsOf(const imgproc::GatherMap& map) {
+    return map.view().offsets.row<int32_t>(0);
+}
+
+void yv12Views(uint8_t* data, int width, int height, imgproc::ImageView& y, imgproc::ImageView& u, imgproc::ImageView& v) {
+    const auto lumaBytes = static_cast<size_t>(width) * height;
+    const auto chromaBytes = static_cast<size_t>(width / 2) * (height / 2);
+    y = imgproc::ImageView::wrap(data, lumaBytes, width, height, width, imgproc::Elem::U8, 1);
+    v = imgproc::ImageView::wrap(data + lumaBytes, chromaBytes, width / 2, height / 2, width / 2, imgproc::Elem::U8, 1);
+    u = imgproc::ImageView::wrap(data + lumaBytes + chromaBytes, chromaBytes, width / 2, height / 2, width / 2, imgproc::Elem::U8, 1);
+}
+
+void remapNv12AsYv12(const imgproc::ConstImageView& y,
+                     const imgproc::ConstImageView& uv,
+                     uint8_t* output,
+                     int outputWidth,
+                     int outputHeight,
+                     dai::detail::FrameMap& map,
+                     imgproc::Image& sourceBgr,
+                     imgproc::Image& outputBgr) {
+    if(sourceBgr.width() != y.width() || sourceBgr.height() != y.height()) sourceBgr = imgproc::Image(y.width(), y.height(), imgproc::Elem::U8, 3);
+    if(outputBgr.width() != outputWidth || outputBgr.height() != outputHeight) outputBgr = imgproc::Image(outputWidth, outputHeight, imgproc::Elem::U8, 3);
+    imgproc::yuv420spToBgr(y, uv, {sourceBgr.view()});
+    map.remapPlane(sourceBgr.view(), outputBgr.view(), {});
+    imgproc::ImageView outY, outU, outV;
+    yv12Views(output, outputWidth, outputHeight, outY, outU, outV);
+    imgproc::bgrToYuv420p(outputBgr.view(), outY, outU, outV);
+}
+
+}  // namespace
+
 void ImageAlign::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
@@ -105,14 +173,18 @@ void ImageAlign::run() {
     int alignWidth;
     int alignHeight;
 
-    cv::Mat map_x_1, map_y_1;
-    cv::Mat map_x_2, map_y_2;
+    imgproc::Image map_x_1, map_y_1;
+    imgproc::Image map_x_2, map_y_2;
+    detail::FrameMap frameMap1, frameMap2;
+    bool frameMapsDirty = true;
 
-    cv::Mat depthImgRectifiedFrame, shiftedOutput;
+    ImgFrame depthImgRectifiedFrame;
+    imgproc::Image rectifiedYv12, shiftedOutput;
+    imgproc::Image sourceBgr, rectifiedBgr, alignedBgr;
     std::vector<float> depthShiftLut(detail::kDepthShiftLutSize);  // Heap: 256 KB would overflow small thread stacks
     std::vector<float> rectifiedRayZ, alignedDepthScales;
     float alignedDepthOffset = 0.0f;
-    std::vector<std::ptrdiff_t> rectifiedOffsets, alignedOffsets;
+    imgproc::GatherMap rectifiedOffsets, alignedOffsets;
     size_t cachedInputStride = 0;
     bool depthMapsDirty = true;
 
@@ -131,109 +203,85 @@ void ImageAlign::run() {
     auto extractCalibrationData = [&](int depthWidth, int depthHeight, int alignWidth, int alignHeight) {
         if(calibrationSet) return;
         depthMapsDirty = true;
+        frameMapsDirty = true;
 
         if(depthDistortionCoefficients.empty()) {
             depthDistortionCoefficients.assign(14, 0.0f);
         }
         const auto alignDistortionCoefficients = alignToTransformation.getDistortionCoefficients();
         const auto depthToAlignRotation = depthSourceTransformation.getRotationMatrixTo(alignToTransformation);
-        const auto depthToAlignTranslationArray = depthSourceTransformation.getTranslationVectorTo(alignToTransformation, false, LengthUnit::MILLIMETER);
-        const std::vector<float> depthToAlignTranslation(depthToAlignTranslationArray.begin(), depthToAlignTranslationArray.end());
+        const auto T = depthSourceTransformation.getTranslationVectorTo(alignToTransformation, false, LengthUnit::MILLIMETER);
 
-        auto cv_M1 = dai::matrix::matrix3x3ToCvMat(depthSourceIntrinsics);
-        auto cv_M2 = dai::matrix::matrix3x3ToCvMat(alignSourceIntrinsics);
+        const auto& M1 = depthSourceIntrinsics;
+        const auto& M2 = alignSourceIntrinsics;
+        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);  // No distortion for aligned frame
 
-        auto cv_d1 = dai::matrix::vecToCvMat(depthDistortionCoefficients);
-        cv::Mat cv_dNone = cv::Mat::zeros(1, static_cast<int>(alignDistortionCoefficients.size()), CV_32FC1);  // No distortion for aligned frame
-        auto cv_R = dai::matrix::matrix3x3ToCvMat(depthToAlignRotation);
-        auto cv_T = dai::matrix::vecToCvMat(depthToAlignTranslation);
+        const imgproc::Size imageSize{depthWidth, depthHeight};
+        const auto rectification = detail::computeRectificationMatrices(M1, depthDistortionCoefficients, M2, noDistortion, imageSize, depthToAlignRotation, T);
+        const auto& R1 = rectification.r1;
+        const auto& R2 = rectification.r2;
 
-        cv::Mat cv_R1, cv_R2;
-        cv::Size imageSize = cv::Size(depthWidth, depthHeight);
-        std::tie(cv_R1, cv_R2) = dai::matrix::computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_dNone, imageSize, cv_R, cv_T);
-
-        // dai::CameraModel cameraModel = dai::CameraModel::Perspective;  // todo
-
-        auto cv_targetCamMatrix = cv_M1.clone();
-        const auto bounds = detail::rectifiedBounds(imageSize, cv_M1, cv_d1, cv_R1, {alignWidth, alignHeight}, cv_M2, cv_R2, logger.get());
+        auto targetCamMatrix = M1;
+        const auto bounds = detail::rectifiedBounds(imageSize,
+                                                    detail::toMat3(M1),
+                                                    doublesOf(depthDistortionCoefficients),
+                                                    detail::toMat3(R1),
+                                                    {alignWidth, alignHeight},
+                                                    detail::toMat3(M2),
+                                                    detail::toMat3(R2),
+                                                    logger.get());
         auto rectifiedSize = bounds.size();
         if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {  // Chroma planes need even intermediate dimensions
             rectifiedSize.width += rectifiedSize.width % 2;
             rectifiedSize.height += rectifiedSize.height % 2;
         }
-        cv_targetCamMatrix.at<float>(0, 2) -= bounds.x;
-        cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
-        auto cv_meshSize = rectifiedSize;
+        targetCamMatrix[0][2] -= bounds.x;
+        targetCamMatrix[1][2] -= bounds.y;
 
-        cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+        initUndistortMap(M1, depthDistortionCoefficients, R1, targetCamMatrix, rectifiedSize, map_x_1, map_y_1);
 
-        cv::Mat cv_newR = cv_R2 * (cv_R * cv_R1.t());
-        cv::Mat cv_newT = cv_R2 * cv_T.t();
+        const auto newR = product(R2, productTransposedB(depthToAlignRotation, R1));
+        const auto newT = productTransposedB(R2, T);
 
         for(size_t i = 0; i < 3; i++) {
             for(size_t j = 0; j < 3; j++) {
-                depthToAlignExtrinsics[i][j] = cv_newR.at<float>(i, j);
+                depthToAlignExtrinsics[i][j] = newR[i][j];
             }
         }
         for(size_t i = 0; i < 3; i++) {
-            depthToAlignExtrinsics[i][3] = cv_newT.at<float>(i);
+            depthToAlignExtrinsics[i][3] = newT[i];
         }
 
         detail::fillDepthShiftLut(depthShiftLut, depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0]);
 
-        cv::Mat cv_combinedExtrinsics = cv::Mat::eye(4, 4, CV_32F);
-        cv_newR.copyTo(cv_combinedExtrinsics(cv::Rect(0, 0, 3, 3)));
-        cv_newT.copyTo(cv_combinedExtrinsics(cv::Rect(3, 0, 1, 3)));
+        const auto R_back = transposed(R2);
 
-        cv::Mat cv_R_back = cv_R2.t();
-
-        cv_meshSize = cv::Size(alignWidth, alignHeight);
-
-        cv::initUndistortRectifyMap(cv_targetCamMatrix, cv_dNone, cv_R_back, cv_M2, cv_meshSize, CV_32FC1, map_x_2, map_y_2);
+        initUndistortMap(targetCamMatrix, noDistortion, R_back, M2, {alignWidth, alignHeight}, map_x_2, map_y_2);
 
         if(inputFrameType == ImgFrame::Type::RAW16) {
-            auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, rectifiedSize, cv_R, cv_M2, cv_T, {alignWidth, alignHeight});
+            auto tables = detail::depthAlignTables(R1, targetCamMatrix, rectifiedSize, depthToAlignRotation, M2, T, {alignWidth, alignHeight});
             rectifiedRayZ = std::move(tables.rectifiedRayZ);
             alignedDepthScales = std::move(tables.alignedDepthScales);
             alignedDepthOffset = tables.alignedDepthOffset;
         }
 
-        logger->debug("R = {}", dai::matrix::matToString(cv_R));
-        logger->debug("T = {}", dai::matrix::matToString(cv_T));
-        logger->debug("M1 = {}", dai::matrix::matToString(cv_M1));
-        logger->debug("M2 = {}", dai::matrix::matToString(cv_M2));
-        logger->debug("R1 = {}", dai::matrix::matToString(cv_R1));
-        logger->debug("R2 = {}", dai::matrix::matToString(cv_R2));
-        logger->debug("TARGET_MATRIX = {}", dai::matrix::matToString(cv_targetCamMatrix));
-        logger->debug("newT = {}", dai::matrix::matToString(cv_newT));
-        logger->debug("newR = {}", dai::matrix::matToString(cv_newR));
-        logger->debug("combinedExtrinsics = {}", dai::matrix::matToString(cv_combinedExtrinsics));
-        logger->debug("R_back = {}", dai::matrix::matToString(cv_R_back));
+        const auto combinedExtrinsics = dai::detail::combinedExtrinsics(newR, newT);
+        logger->debug("R = {}", detail::matToString(depthToAlignRotation));
+        logger->debug("T = {}", detail::matToString(std::vector<float>(T.begin(), T.end())));
+        logger->debug("M1 = {}", detail::matToString(M1));
+        logger->debug("M2 = {}", detail::matToString(M2));
+        logger->debug("R1 = {}", detail::matToString(R1));
+        logger->debug("R2 = {}", detail::matToString(R2));
+        logger->debug("TARGET_MATRIX = {}", detail::matToString(targetCamMatrix));
+        logger->debug("newT = {}", detail::matToString(newT.data(), 3, 1));
+        logger->debug("newR = {}", detail::matToString(newR));
+        logger->debug("combinedExtrinsics = {}", detail::matToString(combinedExtrinsics.data(), 4, 4));
+        logger->debug("R_back = {}", detail::matToString(R_back));
 
         calibrationSet = true;
     };
 
-    auto remapNv12 = [&](const cv::Mat& inputNV12, cv::Mat& outputNV12, const cv::Mat& map_x, const cv::Mat& map_y) {
-        cv::Mat bgrFrame;
-        cv::cvtColor(inputNV12, bgrFrame, cv::COLOR_YUV2BGR_NV12);
-
-        cv::Mat remappedBGR;
-        cv::remap(bgrFrame, remappedBGR, map_x, map_y, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-
-        cv::cvtColor(remappedBGR, outputNV12, cv::COLOR_BGR2YUV_YV12);
-    };
-
-    auto remapYuv420 = [&](const cv::Mat& inputYUV420, cv::Mat& outputYUV420, const cv::Mat& map_x, const cv::Mat& map_y) {
-        cv::Mat bgrFrame;
-        cv::cvtColor(inputYUV420, bgrFrame, cv::COLOR_YUV2BGR_IYUV);
-
-        cv::Mat remappedBGR;
-        cv::remap(bgrFrame, remappedBGR, map_x, map_y, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-
-        cv::cvtColor(remappedBGR, outputYUV420, cv::COLOR_BGR2YUV_I420);
-    };
-
-    auto shiftMesh = [](cv::Mat& meshX, int shiftX) { meshX = meshX + cv::Scalar(shiftX); };
+    auto shiftMesh = [](imgproc::Image& meshX, int shiftX) { imgproc::floatOp(meshX.view(), imgproc::FloatOp::Add, shiftX); };
 
     alignWidth = properties.alignWidth;
     alignHeight = properties.alignHeight;
@@ -366,6 +414,7 @@ void ImageAlign::run() {
 
         if(currentShiftFactor != 0) {
             depthMapsDirty = true;
+            frameMapsDirty = true;
             shiftMesh(map_x_1, -currentShiftFactor);
         }
 
@@ -376,27 +425,44 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        const auto inputFrame = inputImg->getFrame();
+        imgproc::Image unalignedInput;
+        const auto inputFrame = imgproc::alignedPlaneView(*inputImg, 0, unalignedInput);
+        const bool yuv = inputFrameBpp == 1.5f;
+        const bool nv12AsYv12 = inputFrameType == ImgFrame::Type::NV12;
+        const imgproc::Size rectifiedSize{map_x_1.width(), map_x_1.height()};
 
         const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
         if(fusedDepth) {
-            if(depthMapsDirty || cachedInputStride != inputFrame.step1()) {
-                rectifiedOffsets = detail::nearestDepthOffsets(map_x_1, map_y_1, inputFrame.size(), inputFrame.step1());
-                alignedOffsets = detail::nearestDepthOffsets(map_x_2, map_y_2, map_x_1.size(), map_x_1.cols);
-                cachedInputStride = inputFrame.step1();
+            const size_t inputStride = inputFrame.stride() / 2;
+            if(depthMapsDirty || cachedInputStride != inputStride) {
+                rectifiedOffsets = imgproc::GatherMap::fromFloat(map_x_1.view(), map_y_1.view(), inputFrame.size(), static_cast<int>(inputStride), 1);
+                alignedOffsets = imgproc::GatherMap::fromFloat(map_x_2.view(), map_y_2.view(), rectifiedSize, rectifiedSize.width, 1);
+                cachedInputStride = inputStride;
                 depthMapsDirty = false;
             }
         } else {
-            if(inputFrameBpp == 1.5f) {
-                if(inputImg->getType() == ImgFrame::Type::NV12) {
-                    remapNv12(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
-                } else if(inputImg->getType() == ImgFrame::Type::YUV420p) {
-                    remapYuv420(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1);
-                } else {
-                    logger->error("Unsupported frame type for NV12/YUV420 remapping: {}", (int)inputImg->getType());
+            if(frameMapsDirty) {
+                detail::FrameMapOptions options;
+                options.interp = yuv ? imgproc::Interp::Linear : imgproc::Interp::Nearest;
+                frameMap1 = detail::FrameMap(map_x_1.view(), map_y_1.view(), options);
+                frameMap2 = detail::FrameMap(map_x_2.view(), map_y_2.view(), options);
+                frameMapsDirty = false;
+            }
+            if(nv12AsYv12) {
+                if(rectifiedYv12.width() != rectifiedSize.width || rectifiedYv12.height() != rectifiedSize.height * 3 / 2) {
+                    rectifiedYv12 = imgproc::Image(rectifiedSize.width, rectifiedSize.height * 3 / 2, imgproc::Elem::U8, 1);
                 }
+                remapNv12AsYv12(inputFrame,
+                                imgproc::planeView(*inputImg, 1),
+                                rectifiedYv12.view().data(),
+                                rectifiedSize.width,
+                                rectifiedSize.height,
+                                frameMap1,
+                                sourceBgr,
+                                rectifiedBgr);
             } else {
-                cv::remap(inputFrame, depthImgRectifiedFrame, map_x_1, map_y_1, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+                imgproc::prepareOutput(depthImgRectifiedFrame, inputFrameType, rectifiedSize.width, rectifiedSize.height);
+                detail::remapFrame(*inputImg, depthImgRectifiedFrame, frameMap1);
             }
         }
 
@@ -410,24 +476,23 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        auto warp2InputFrame = depthImgRectifiedFrame;
-
-        if(inputIsDepth && staticDepthPlane == 0) {
+        if(fusedDepth) {
             auto startProcessing = high_resolution_clock::now();
+            if(shiftedOutput.width() != rectifiedSize.width || shiftedOutput.height() != rectifiedSize.height) {
+                shiftedOutput = imgproc::Image(rectifiedSize.width, rectifiedSize.height, imgproc::Elem::U16, 1);
+            }
             detail::remapAndShiftDepth(inputFrame,
-                                       shiftedOutput,
-                                       map_x_1.size(),
-                                       rectifiedOffsets,
+                                       shiftedOutput.view(),
+                                       offsetsOf(rectifiedOffsets),
                                        depthShiftLut,
                                        depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
-                                       rectifiedRayZ);
+                                       rectifiedRayZ.data(),
+                                       DepthLoopParallelFor{});
 
             auto stopProcessing = high_resolution_clock::now();
 
             auto durationProcessing = duration_cast<microseconds>(stopProcessing - startProcessing);
             logger->debug("ImageAlign depth shift took {} ms.", durationProcessing.count() / 1000.0f);
-
-            warp2InputFrame = shiftedOutput;
         }
 
         if(PRINT_DEBUG) {
@@ -441,7 +506,7 @@ void ImageAlign::run() {
         }
 
         auto alignedImg = std::make_shared<ImgFrame>();
-        alignedImg->setData(std::vector<uint8_t>(static_cast<size_t>(alignWidth * alignHeight * inputFrameBpp)));
+        alignedImg->data = std::make_shared<imgproc::UninitMemory>(static_cast<size_t>(alignWidth * alignHeight * inputFrameBpp));
         if(PRINT_DEBUG) {
             t2 = steady_clock::now();
             auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
@@ -468,19 +533,20 @@ void ImageAlign::run() {
             alignedImg->fb.p3Offset = alignedImg->fb.p2Offset + (alignedImg->fb.stride / 2) * (alignedImg->fb.height / 2);
         }
 
-        auto alignedImgFrame = alignedImg->getFrame();
+        const auto alignedImgFrame = imgproc::planeView(*alignedImg, 0);
         if(fusedDepth) {
-            detail::remapAndConvertDepth(warp2InputFrame, alignedImgFrame, alignedOffsets, alignedDepthScales, alignedDepthOffset);
-        } else if(inputFrameBpp == 1.5f) {
-            if(alignedImg->getType() == ImgFrame::Type::NV12) {
-                remapNv12(warp2InputFrame, alignedImgFrame, map_x_2, map_y_2);
-            } else if(alignedImg->getType() == ImgFrame::Type::YUV420p) {
-                remapYuv420(warp2InputFrame, alignedImgFrame, map_x_2, map_y_2);
-            } else {
-                logger->error("Unsupported frame type for NV12/YUV420 remapping: {}", (int)alignedImg->getType());
-            }
+            detail::remapAndConvertDepth(
+                shiftedOutput.view(), alignedImgFrame, offsetsOf(alignedOffsets), alignedDepthScales.data(), alignedDepthOffset, DepthLoopParallelFor{});
+        } else if(nv12AsYv12) {
+            const auto rectified = rectifiedYv12.view();
+            const auto lumaBytes = static_cast<size_t>(rectifiedSize.width) * rectifiedSize.height;
+            const auto rectifiedY = imgproc::ConstImageView::wrap(
+                rectified.data(), lumaBytes, rectifiedSize.width, rectifiedSize.height, rectifiedSize.width, imgproc::Elem::U8, 1);
+            const auto rectifiedUv = imgproc::ConstImageView::wrap(
+                rectified.data() + lumaBytes, lumaBytes / 2, rectifiedSize.width / 2, rectifiedSize.height / 2, rectifiedSize.width, imgproc::Elem::U8, 2);
+            remapNv12AsYv12(rectifiedY, rectifiedUv, alignedImg->getData().data(), alignWidth, alignHeight, frameMap2, rectifiedBgr, alignedBgr);
         } else {
-            cv::remap(warp2InputFrame, alignedImgFrame, map_x_2, map_y_2, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+            detail::remapFrame(depthImgRectifiedFrame, *alignedImg, frameMap2);
         }
         if(PRINT_DEBUG) {
             t2 = steady_clock::now();
@@ -489,7 +555,8 @@ void ImageAlign::run() {
         }
 
         if(inputIsDepth && !fusedDepth) {
-            impl::imageAlignConvertDepth(alignedImgFrame.data, alignWidth, alignHeight, alignedImgFrame.step, alignedDepthScales.data(), alignedDepthOffset);
+            impl::imageAlignConvertDepth(
+                alignedImgFrame.data(), alignWidth, alignHeight, static_cast<int>(alignedImgFrame.stride()), alignedDepthScales.data(), alignedDepthOffset);
         }
 
         alignedImg->setInstanceNum((uint32_t)alignTo);

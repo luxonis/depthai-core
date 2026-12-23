@@ -1,13 +1,16 @@
 #pragma once
 
 #include <cstdint>
-#include <opencv2/core.hpp>
 #include <optional>
 #include <vector>
 
 #include "FixedBlender.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/node/Stitching.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/ImageView.hpp"
+#include "imgproc/Remap.hpp"
+#include "utility/SmallMatrix.hpp"
 
 namespace dai {
 namespace utilities {
@@ -37,7 +40,8 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
 
     void validateTransformations(const std::vector<ImgTransformation>& transformations) const;
 
-    cv::Mat compose(const std::vector<cv::Mat>& images);  // Images in prepare() order, also ones that miss the plane; returns BGR of the view size
+    void compose(const std::vector<imgproc::ConstImageView>& images,
+                 const imgproc::ImageView& dst);  // Images in prepare() order, also ones that miss the plane; dst: BGR of the view size
 
     const Stitching::VirtualCamera& getResolvedView() const;  // Valid after prepare()
 
@@ -46,16 +50,15 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
    private:
     struct Source {
         size_t index = 0;
-        cv::Mat map1;  // Fixed-point maps of roi from cv::convertMaps
-        cv::Mat map2;
-        cv::Mat mask;
-        cv::Rect roi;
-        cv::Size imageSize;
+        imgproc::FixedMap map;  // Fixed-point map of roi
+        imgproc::Image mask;
+        imgproc::RectI roi;
+        imgproc::Size imageSize;
     };
 
     struct SourcePose {  // In the reference frame, in centimeters
-        cv::Matx33d rotation;
-        cv::Vec3d center;
+        imgproc::Mat3 rotation;
+        detail::Vec3 center;
     };
 
     Stitching::VirtualCamera computeView(const std::vector<ImgTransformation>& transformations, const std::vector<SourcePose>& poses) const;
@@ -68,8 +71,8 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
     std::vector<ImgTransformation> preparedTransformations;
     CameraBoardSocket origin = CameraBoardSocket::AUTO;
     Stitching::VirtualCamera view;
-    cv::Vec3d planePoint;  // Reference frame, centimeters; the normal is a unit vector
-    cv::Vec3d planeNormal;
+    detail::Vec3 planePoint{};  // Reference frame, centimeters; the normal is a unit vector
+    detail::Vec3 planeNormal{};
     std::vector<Source> sources;
     FixedBlender blender;
 };

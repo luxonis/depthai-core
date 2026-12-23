@@ -15,10 +15,6 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ObjectTrackerImpl.hpp"
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/opencv.hpp>
-#endif
-
 namespace dai {
 namespace node {
 
@@ -72,16 +68,6 @@ void ObjectTracker::setRunOnHost(bool runOnHost) {
 bool ObjectTracker::runOnHost() const {
     return runOnHostVar;
 }
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-cv::Rect toCvRect(const Rect& r) {
-    if(r.isNormalized()) throw std::runtime_error("dai::Rect must not be normalized in conversion to cv::Rect");
-    return {(int)r.x, (int)r.y, (int)r.width, (int)r.height};
-}
-Rect fromCvRect(cv::Rect r) {
-    return Rect(r.x, r.y, r.width, r.height);
-}
-#endif
 
 template <typename T>
 bool contains(const std::vector<T>& vec, const T& el) {

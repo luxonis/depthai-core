@@ -3,6 +3,8 @@
 #include "../utility/PimplImpl.hpp"
 #include "RTABMapConversions.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/FrameViews.hpp"
 #include "pcl/filters/filter.h"
 #include "pcl/point_cloud.h"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -19,6 +21,7 @@
 #include "rtabmap/core/util3d.h"
 #include "rtabmap/core/util3d_mapping.h"
 #include "spdlog/spdlog.h"
+#include "utility/CvMatViews.hpp"
 
 namespace dai {
 namespace node {
@@ -47,13 +50,13 @@ class RTABMapSLAM::Impl {
         float xMin, yMin;
         cv::Mat map = occupancyGrid->getMap(xMin, yMin);
         if(!map.empty()) {
-            cv::Mat map8U = rtabmap::util3d::convertMap2Image8U(map);
-            cv::flip(map8U, map8U, 0);
+            const cv::Mat map8U = rtabmap::util3d::convertMap2Image8U(map);
 
             auto mapMsg = std::make_shared<dai::MapData>();
             dai::ImgFrame mapImg;
             mapImg.setTimestamp(std::chrono::steady_clock::now());
-            mapImg.setCvFrame(map8U, ImgFrame::Type::GRAY8);
+            imgproc::prepareOutput(mapImg, ImgFrame::Type::GRAY8, map8U.cols, map8U.rows);
+            imgproc::flipVertical(utility::constView(map8U), imgproc::planeView(mapImg, 0));
             mapMsg->ts = mapImg.ts;
             mapMsg->minX = xMin;
             mapMsg->minY = yMin;

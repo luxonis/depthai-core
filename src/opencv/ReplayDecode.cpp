@@ -7,7 +7,6 @@
 #include <magic_enum/magic_enum.hpp>
 #include <map>
 #include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <set>
 #include <stdexcept>
@@ -15,6 +14,13 @@
 #include "ReplayInternal.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Resize.hpp"
+#include "utility/CvMatViews.hpp"
+#include "utility/ImgFrameView.hpp"
 #include "utility/RecordReplayImpl.hpp"
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -402,9 +408,27 @@ std::shared_ptr<ImgFrame> frameFromPacked(ImgFrame::Type type, int width, int he
     return frame;
 }
 
-std::shared_ptr<ImgFrame> frameFromMat(const cv::Mat& image, ImgFrame::Type type) {
+std::shared_ptr<ImgFrame> frameFromDecoded(const cv::Mat& image, bool grayToBgr) {
+    const int channels = image.channels();
+    if(channels != 1 && channels != 3 && channels != 4) fail("ReplayVideo image has " + std::to_string(channels) + " channels");
+    const bool gray = channels == 1 && !grayToBgr;
     auto frame = std::make_shared<ImgFrame>();
-    frame->setCvFrame(image, type);
+    imgproc::prepareOutput(*frame, gray ? ImgFrame::Type::GRAY8 : ImgFrame::Type::BGR888i, image.cols, image.rows);
+    const auto dst = imgproc::planeView(*frame, 0);
+    auto src = utility::constView(image);
+    imgproc::Image converted;
+    if(src.elem() != imgproc::Elem::U8) {
+        converted = imgproc::Image(image.cols, image.rows, imgproc::Elem::U8, channels);
+        imgproc::convertScale(src, converted.view());
+        src = converted.view();
+    }
+    if(channels == 4) {
+        imgproc::dropAlpha(src, dst);
+    } else if(channels == 1 && !gray) {
+        imgproc::grayToBgr(src, dst);
+    } else {
+        imgproc::copy(src, dst);
+    }
     return frame;
 }
 
@@ -450,9 +474,7 @@ std::shared_ptr<ImgFrame> readDai(const std::filesystem::path& path) {
         cv::Mat buffer(1, static_cast<int>(bytes.size()), CV_8UC1, bytes.data());
         cv::Mat image = cv::imdecode(buffer, cv::IMREAD_UNCHANGED | cv::IMREAD_IGNORE_ORIENTATION);
         if(image.empty()) fail("ReplayVideo jpeg data is not valid: " + path.string());
-        if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);
-        const auto type = image.channels() == 1 ? ImgFrame::Type::GRAY8 : ImgFrame::Type::BGR888i;
-        auto frame = frameFromMat(image, type);
+        auto frame = frameFromDecoded(image, false);
         frame->setSequenceNum(encoded.getSequenceNum());
         frame->setTimestamp(encoded.getTimestamp());
         frame->setTimestampDevice(encoded.getTimestampDevice());
@@ -637,13 +659,6 @@ ListedSource probeOpenCv(const std::filesystem::path& path) {
     return source;
 }
 
-cv::Mat resizeMat(const cv::Mat& image, int width, int height) {
-    if(image.cols == width && image.rows == height) return image;
-    cv::Mat out;
-    cv::resize(image, out, cv::Size(width, height));
-    return out;
-}
-
 int rowBytesOf(ImgFrame::Type type, int width) {
     if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i) return width * 3;
     return width;
@@ -788,14 +803,14 @@ void splitChroma(std::uint8_t* u, std::uint8_t* v, const std::uint8_t* src, int 
     }
 }
 
-void placePlane(const cv::Mat& src, cv::Mat& dst) {
-    if(src.cols == dst.cols && src.rows == dst.rows) {
-        if(src.data == dst.data) return;
-        src.copyTo(dst);
+void placePlane(const imgproc::ConstImageView& src, const imgproc::ImageView& dst) {
+    if(src.width() == dst.width() && src.height() == dst.height()) {
+        if(src.data() == dst.data()) return;
+        imgproc::copy(src, dst);
         return;
     }
-    const bool down = static_cast<std::int64_t>(dst.cols) * dst.rows < static_cast<std::int64_t>(src.cols) * src.rows;
-    cv::resize(src, dst, dst.size(), 0, 0, down ? cv::INTER_AREA : cv::INTER_LINEAR);
+    const bool down = static_cast<std::int64_t>(dst.width()) * dst.height() < static_cast<std::int64_t>(src.width()) * src.height();
+    imgproc::resize(src, dst, down ? imgproc::Interp::Area : imgproc::Interp::Linear);
 }
 
 std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
@@ -809,6 +824,13 @@ std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outT
     const bool srcChroma = srcType == ImgFrame::Type::YUV420p || srcType == ImgFrame::Type::NV12;
     const bool outChroma = outType == ImgFrame::Type::YUV420p || outType == ImgFrame::Type::NV12;
     std::vector<std::uint8_t> packed(packedBytes(outType, outW, outH));
+    const auto source = [&](std::size_t offset, int w, int h, int channels) {
+        return imgproc::ConstImageView::wrap(src + offset, bytes.size() - offset, w, h, static_cast<std::int64_t>(w) * channels, imgproc::Elem::U8, channels);
+    };
+    const auto target = [&](std::size_t offset, int w, int h, int channels) {
+        return imgproc::ImageView::wrap(
+            packed.data() + offset, packed.size() - offset, w, h, static_cast<std::int64_t>(w) * channels, imgproc::Elem::U8, channels);
+    };
 
     if(srcChroma && srcType == ImgFrame::Type::YUV420p && outType == ImgFrame::Type::NV12 && width == outW && height == outH) {
         std::memcpy(packed.data(), src, static_cast<std::size_t>(ySize));
@@ -823,9 +845,7 @@ std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outT
         return finishPacked(outType, outW, outH, std::move(packed), frame);
     }
 
-    cv::Mat ySrc(height, width, CV_8UC1, const_cast<std::uint8_t*>(src));
-    cv::Mat yDst(outH, outW, CV_8UC1, packed.data());
-    placePlane(ySrc, yDst);
+    placePlane(source(0, width, height, 1), target(0, outW, outH, 1));
     if(!outChroma) return finishPacked(outType, outW, outH, std::move(packed), frame);
 
     const int chromaRows = outH / 2;
@@ -838,40 +858,67 @@ std::shared_ptr<ImgFrame> convertLuma(const ImgFrame& frame, ImgFrame::Type outT
     if((width % 2) != 0 || (height % 2) != 0) fail("ReplayVideo frame dimensions are invalid");
 
     if(srcType == ImgFrame::Type::YUV420p && outType == ImgFrame::Type::YUV420p) {
-        cv::Mat uSrc(height / 2, width / 2, CV_8UC1, const_cast<std::uint8_t*>(src + ySize));
-        cv::Mat vSrc(height / 2, width / 2, CV_8UC1, const_cast<std::uint8_t*>(src + ySize + ySize / 4));
-        cv::Mat uDst(chromaRows, chromaCols, CV_8UC1, packed.data() + outY);
-        cv::Mat vDst(chromaRows, chromaCols, CV_8UC1, packed.data() + outY + chroma);
-        placePlane(uSrc, uDst);
-        placePlane(vSrc, vDst);
+        placePlane(source(ySize, width / 2, height / 2, 1), target(outY, chromaCols, chromaRows, 1));
+        placePlane(source(ySize + ySize / 4, width / 2, height / 2, 1), target(outY + chroma, chromaCols, chromaRows, 1));
     } else if(srcType == ImgFrame::Type::NV12 && outType == ImgFrame::Type::NV12) {
-        cv::Mat uvSrc(height / 2, width / 2, CV_8UC2, const_cast<std::uint8_t*>(src + ySize));
-        cv::Mat uvDst(chromaRows, chromaCols, CV_8UC2, packed.data() + outY);
-        placePlane(uvSrc, uvDst);
+        placePlane(source(ySize, width / 2, height / 2, 2), target(outY, chromaCols, chromaRows, 2));
     } else if(srcType == ImgFrame::Type::YUV420p) {
-        cv::Mat uSrc(height / 2, width / 2, CV_8UC1, const_cast<std::uint8_t*>(src + ySize));
-        cv::Mat vSrc(height / 2, width / 2, CV_8UC1, const_cast<std::uint8_t*>(src + ySize + ySize / 4));
-        cv::Mat u(chromaRows, chromaCols, CV_8UC1);
-        cv::Mat v(chromaRows, chromaCols, CV_8UC1);
-        placePlane(uSrc, u);
-        placePlane(vSrc, v);
-        interleaveChroma(packed.data() + outY, u.data, v.data, chroma);
+        imgproc::Image u(chromaCols, chromaRows, imgproc::Elem::U8, 1);
+        imgproc::Image v(chromaCols, chromaRows, imgproc::Elem::U8, 1);
+        placePlane(source(ySize, width / 2, height / 2, 1), u.view());
+        placePlane(source(ySize + ySize / 4, width / 2, height / 2, 1), v.view());
+        interleaveChroma(packed.data() + outY, u.view().data(), v.view().data(), chroma);
     } else {
-        cv::Mat uvSrc(height / 2, width / 2, CV_8UC2, const_cast<std::uint8_t*>(src + ySize));
-        cv::Mat uv(chromaRows, chromaCols, CV_8UC2);
-        placePlane(uvSrc, uv);
-        splitChroma(packed.data() + outY, packed.data() + outY + chroma, uv.data, chroma);
+        imgproc::Image uv(chromaCols, chromaRows, imgproc::Elem::U8, 2);
+        placePlane(source(ySize, width / 2, height / 2, 2), uv.view());
+        splitChroma(packed.data() + outY, packed.data() + outY + chroma, uv.view().data(), chroma);
     }
     return finishPacked(outType, outW, outH, std::move(packed), frame);
 }
 
 std::shared_ptr<ImgFrame> convertColor(const ImgFrame& frame, ImgFrame::Type outType, int outW, int outH) {
+    using Type = ImgFrame::Type;
     ImgFrame packed = frame;  // Shares the payload; a packed frame may leave its plane offsets at 0
     setPackedLayout(packed, frame.getType(), frame.getWidth(), frame.getHeight());
-    cv::Mat bgr = packed.getCvFrame();
-    if(bgr.channels() == 1) cv::cvtColor(bgr, bgr, cv::COLOR_GRAY2BGR);
-    auto out = frameFromMat(resizeMat(bgr, outW, outH), outType);
+    auto out = std::make_shared<ImgFrame>();
+    imgproc::prepareOutput(*out, outType, outW, outH);
     copyPlaybackInfo(*out, frame);
+    const auto p = imgproc::planes(*out);
+    const bool sameSize = static_cast<int>(frame.getWidth()) == outW && static_cast<int>(frame.getHeight()) == outH;
+    const auto interleaved = outType == Type::RGB888i ? utility::FramePixels::Rgb : utility::FramePixels::Bgr;
+    if(sameSize && (outType == Type::BGR888i || outType == Type::RGB888i) && !utility::framePixelsIsView(packed.getType(), interleaved)) {
+        utility::convertFramePixels(packed, interleaved, p.view[0]);
+        return out;
+    }
+    imgproc::Image converted;
+    auto bgr = utility::framePixels(packed, utility::FramePixels::Bgr, converted);
+    imgproc::Image resized;
+    if(!sameSize) {
+        if(outType == Type::BGR888i) {
+            imgproc::resize(bgr, p.view[0]);
+            return out;
+        }
+        resized = imgproc::Image(outW, outH, imgproc::Elem::U8, 3);
+        imgproc::resize(bgr, resized.view());
+        bgr = resized.view();
+    }
+    if(outType == Type::BGR888i) {
+        imgproc::copy(bgr, p.view[0]);
+    } else if(outType == Type::RGB888i) {
+        imgproc::swapRb(bgr, p.view[0]);
+    } else if(outType == Type::GRAY8 || outType == Type::RAW8) {
+        imgproc::bgrToGray(bgr, p.view[0]);
+    } else if(outType == Type::NV12) {
+        imgproc::bgrToYuv420sp(bgr, p.view[0], p.view[1]);
+    } else if(outType == Type::YUV420p) {
+        imgproc::bgrToYuv420p(bgr, p.view[0], p.view[1], p.view[2]);
+    } else if(outType == Type::RGB888p) {
+        imgproc::split(bgr, {p.view[2], p.view[1], p.view[0]});
+    } else if(outType == Type::BGR888p) {
+        imgproc::split(bgr, {p.view[0], p.view[1], p.view[2]});
+    } else {
+        fail(std::string("ReplayVideo output type is not supported: ") + frameTypeName(outType));
+    }
     return out;
 }
 
@@ -985,9 +1032,7 @@ std::shared_ptr<ImgFrame> FrameReader::read(int index) {
             if(ext == ".png") pngSize(path);
             cv::Mat image = cv::imread(path.string(), cv::IMREAD_UNCHANGED | cv::IMREAD_IGNORE_ORIENTATION);
             if(image.empty()) fail("ReplayVideo image cannot be read: " + path.string());
-            if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);
-            const auto type = image.channels() == 1 ? ImgFrame::Type::GRAY8 : ImgFrame::Type::BGR888i;
-            frame = frameFromMat(image, type);
+            frame = frameFromDecoded(image, false);
         }
         state->next = index + 1;
         const auto expected = state->source.frames[static_cast<std::size_t>(index)].path;
@@ -999,9 +1044,7 @@ std::shared_ptr<ImgFrame> FrameReader::read(int index) {
             cv::Mat image;
             if(!state->capture.read(image) || image.empty()) fail("ReplayVideo frame decode failed");
             std::shared_ptr<ImgFrame> frame;
-            if(image.channels() == 4) cv::cvtColor(image, image, cv::COLOR_BGRA2BGR);
-            if(image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
-            frame = frameFromMat(image, ImgFrame::Type::BGR888i);
+            frame = frameFromDecoded(image, true);
             state->next++;
             if(state->next - 1 == index) return frame;
         }

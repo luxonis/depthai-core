@@ -1,43 +1,25 @@
 #include "depthai/utility/ColorizeDepthFrame.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <limits>
-#include <vector>
+#include <cstring>
+#include <memory>
 
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Lut.hpp"
+#include "utility/CvMatViews.hpp"
 #include "utility/ImgFrameView.hpp"
 
 namespace dai {
 namespace utility {
 
-static std::pair<float, float> computeAutoDepthRange(const cv::Mat& depth32f, const cv::Mat& invalidMask) {
-    std::vector<float> values;
-    const int nz = cv::countNonZero(invalidMask == 0);
-    if(nz > 0) {
-        values.reserve(static_cast<size_t>(nz));
-        for(int r = 0; r < depth32f.rows; ++r) {
-            const float* d = depth32f.ptr<float>(r);
-            const uchar* m = invalidMask.ptr<uchar>(r);
-            for(int c = 0; c < depth32f.cols; ++c) {
-                if(!m[c]) {
-                    values.push_back(d[c]);
-                }
-            }
-        }
-    }
+namespace {
 
-    if(values.empty()) {
-        return {0.0f, 0.0f};
-    }
-
-    std::sort(values.begin(), values.end());
-    auto percentile = [&](double p) -> float {
-        const size_t idx = static_cast<size_t>(std::round((p / 100.0) * (values.size() - 1)));
-        return values[idx];
-    };
-
-    return {percentile(3.0), percentile(95.0)};
+void colorize(const imgproc::ConstImageView& depth, const imgproc::ImageView& dst, float minDepth, float maxDepth, int colormap, bool useLog) {
+    thread_local imgproc::DepthColorizer colorizer;
+    colorizer.colorize(depth, dst, minDepth, maxDepth, colormap, useLog);
 }
+
+}  // namespace
 
 cv::Mat colorizeDepthFrame(const cv::Mat& frame, float minDepth, float maxDepth, cv::ColormapTypes colormap, bool useLog) {
     if(frame.empty() || frame.channels() != 1) {
@@ -45,65 +27,44 @@ cv::Mat colorizeDepthFrame(const cv::Mat& frame, float minDepth, float maxDepth,
     }
 
     try {
-        cv::Mat depth32f;
-        frame.convertTo(depth32f, CV_32F);
-
-        cv::Mat invalidMask = depth32f <= 0.0f;
-        cv::Mat finiteMask;
-        cv::inRange(depth32f, -std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), finiteMask);
-        invalidMask |= finiteMask == 0;
-
-        if(maxDepth <= minDepth) {
-            const auto range = computeAutoDepthRange(depth32f, invalidMask);
-            minDepth = range.first;
-            maxDepth = range.second;
-            if(maxDepth <= minDepth) {
-                return cv::Mat::zeros(frame.size(), CV_8UC3);
-            }
-        }
-
-        cv::Mat scaled;
-        if(useLog) {
-            constexpr float EPS = 1e-6f;
-            const float logMinDepth = std::log(minDepth + EPS);
-            const float logMaxDepth = std::log(maxDepth + EPS);
-
-            if(logMaxDepth <= logMinDepth) {
-                return cv::Mat::zeros(frame.size(), CV_8UC3);
-            }
-
-            cv::Mat logDepth = depth32f + EPS;
-            cv::log(logDepth, logDepth);
-
-            logDepth.setTo(logMinDepth, invalidMask);
-
-            scaled = (logDepth - logMinDepth) * (255.0f / (logMaxDepth - logMinDepth));
-        } else {
-            scaled = (depth32f - minDepth) * (255.0f / (maxDepth - minDepth));
-        }
-
-        cv::Mat depth8U;
-        scaled.convertTo(depth8U, CV_8U);
-
-        cv::Mat colored;
-        cv::applyColorMap(depth8U, colored, colormap);
-
-        colored.setTo(cv::Scalar::all(0), invalidMask);
-
+        cv::Mat colored(frame.size(), CV_8UC3);
+        imgproc::Image unaligned;
+        const auto src = imgproc::alignedView(utility::constView(frame), unaligned);
+        const auto dst = utility::mutableView(colored);
+        colorize(src, dst, minDepth, maxDepth, colormap, useLog);
         return colored;
-    } catch(const cv::Exception&) {
+    } catch(const std::exception&) {
         return cv::Mat::zeros(frame.size(), CV_8UC3);
     }
 }
 
 ImgFrame colorizeDepthFrame(const ImgFrame& frame, float minDepth, float maxDepth, cv::ColormapTypes colormap, bool useLog) {
     try {
-        const cv::Mat src = getCvFrameView(frame);
-        cv::Mat colored = colorizeDepthFrame(src, minDepth, maxDepth, colormap, useLog);
+        if(!isNativeFrameView(frame.getType()) || frame.getWidth() == 0 || frame.getHeight() == 0) {
+            const cv::Mat src = getCvFrameView(frame);
+            cv::Mat colored = colorizeDepthFrame(src, minDepth, maxDepth, colormap, useLog);
 
+            ImgFrame output;
+            output.setMetadata(frame);
+            output.setCvFrame(colored, ImgFrame::Type::BGR888i);
+            return output;
+        }
+        imgproc::Image unaligned;
+        const auto src = imgproc::alignedPlaneView(frame, 0, unaligned);
+        const auto width = frame.getWidth();
+        const auto height = frame.getHeight();
         ImgFrame output;
         output.setMetadata(frame);
-        output.setCvFrame(colored, ImgFrame::Type::BGR888i);
+        output.setType(ImgFrame::Type::BGR888i);
+        output.setSize(width, height);
+        output.fb.stride = width * 3;
+        output.data = std::make_shared<imgproc::UninitMemory>(static_cast<std::size_t>(width) * height * 3);
+        const auto dst = imgproc::planeView(output, 0);
+        if(src.channels() == 1) {
+            colorize(src, dst, minDepth, maxDepth, colormap, useLog);
+        } else {
+            std::memset(dst.data(), 0, dst.spanBytes());
+        }
         return output;
     } catch(const std::exception&) {
         ImgFrame output;

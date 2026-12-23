@@ -841,18 +841,18 @@ endif()
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)
 dai_set_test_labels(stitching_device_node_test onhost ci)
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING AND DEPTHAI_FETCH_ARTIFACTS)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(stitching_node_test src/onhost_tests/pipeline/node/stitching_node_test.cpp)
     target_compile_definitions(stitching_node_test PRIVATE KITCHEN_IMAGE_PATH="${kitchen_image}")
     dai_set_test_labels(stitching_node_test onhost ci)
 endif()
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(planar_stitching_node_test src/onhost_tests/pipeline/node/planar_stitching_node_test.cpp)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
-    dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
-    dai_set_test_labels(fixed_blender_test onhost ci)
 endif()
+dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
+dai_set_test_labels(fixed_blender_test onhost ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
@@ -1624,7 +1624,7 @@ foreach(name img_detections_filter_test img_detections_filter_panorama_test img_
 endforeach()
 
 # Stitching is public (not beta) in this tree; this fixture needs no downloaded assets.
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(img_detections_filter_stitching_test ${FILTER_TEST_DIR}/img_detections_filter_stitching_test.cpp)
     dai_set_test_labels(img_detections_filter_stitching_test onhost ci)
     set_tests_properties(img_detections_filter_stitching_test PROPERTIES FIXTURES_REQUIRED img_detections_filter_fixtures)

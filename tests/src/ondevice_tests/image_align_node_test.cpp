@@ -1056,8 +1056,14 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 x2.at<float>(y, x) = x * 2 + .3f;
                 y2.at<float>(y, x) = y * 2 - 1.4f;
             }
-        const auto first = dai::detail::nearestDepthOffsets(x1, y1, input.size(), input.step1());
-        const auto second = dai::detail::nearestDepthOffsets(x2, y2, rectifiedSize, rectifiedSize.width);
+        const auto view = [](const cv::Mat& m, dai::imgproc::Elem elem) {
+            return dai::imgproc::ImageView::wrap(
+                m.data, m.step[0] * (m.rows - 1) + m.cols * m.elemSize(), m.cols, m.rows, static_cast<std::int64_t>(m.step[0]), elem, 1);
+        };
+        const auto first = dai::imgproc::GatherMap::fromFloat(
+            view(x1, dai::imgproc::Elem::F32), view(y1, dai::imgproc::Elem::F32), {input.cols, input.rows}, static_cast<int>(input.step1()), 1);
+        const auto second = dai::imgproc::GatherMap::fromFloat(
+            view(x2, dai::imgproc::Elem::F32), view(y2, dai::imgproc::Elem::F32), {rectifiedSize.width, rectifiedSize.height}, rectifiedSize.width, 1);
         std::vector<float> rays(x1.total()), scales(x2.total());
         for(size_t i = 0; i < rays.size(); ++i) rays[i] = i % 31 ? 1.0f + (i % x1.cols) * .0001f : 0;
         for(size_t i = 0; i < scales.size(); ++i) scales[i] = i % 47 ? 1.01f : 0;
@@ -1084,10 +1090,16 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 }
             cv::remap(shifted, expected, x2, y2, cv::INTER_NEAREST, cv::BORDER_CONSTANT);
             dai::impl::imageAlignConvertDepth(expected.data, expected.cols, expected.rows, expected.step, scales.data(), -30);
-            cv::Mat fusedShift, outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
+            cv::Mat fusedShift(rectifiedSize, CV_16UC1), outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
             auto actual = outputStorage.colRange(0, targetSize.width);
-            dai::detail::remapAndShiftDepth(input, fusedShift, rectifiedSize, first, lut, shift > 0, rays);
-            dai::detail::remapAndConvertDepth(fusedShift, actual, second, scales, -30);
+            dai::detail::remapAndShiftDepth(view(input, dai::imgproc::Elem::U16),
+                                            view(fusedShift, dai::imgproc::Elem::U16),
+                                            first.view().offsets.row<int32_t>(0),
+                                            lut,
+                                            shift > 0,
+                                            rays.data());
+            dai::detail::remapAndConvertDepth(
+                view(fusedShift, dai::imgproc::Elem::U16), view(actual, dai::imgproc::Elem::U16), second.view().offsets.row<int32_t>(0), scales.data(), -30.0f);
             REQUIRE(cv::countNonZero(fusedShift != shifted) == 0);
             REQUIRE(cv::countNonZero(actual != expected) == 0);
             REQUIRE(cv::countNonZero(outputStorage.colRange(targetSize.width, outputStorage.cols) != 123) == 0);

@@ -1,88 +1,173 @@
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <cstdlib>
 #include <vector>
 
+#include "imgproc/Arith.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/utilities/Stitching/FixedBlender.hpp"
 
 namespace {
 
-dai::utilities::FixedBlender::Source flatSource(cv::Point tl, const cv::Mat& seamMask) {
-    cv::Mat map(seamMask.size(), CV_32FC2);
-    map.forEach<cv::Vec2f>([](cv::Vec2f& value, const int* position) { value = cv::Vec2f(static_cast<float>(position[1]), static_cast<float>(position[0])); });
-    return {tl, cv::Mat(seamMask.size(), CV_8U, cv::Scalar(255)), seamMask, cv::Scalar::all(1.0), map, cv::Mat()};
+using dai::imgproc::Elem;
+using dai::imgproc::Image;
+
+using Pixel = std::array<std::uint8_t, 3>;
+
+Image filled(int width, int height, int channels, double value) {
+    Image image(width, height, Elem::U8, channels);
+    dai::imgproc::setTo(image.view(), {value, value, value, value});
+    return image;
+}
+
+Image columns(int width, int height, int begin, int end) {
+    Image image = filled(width, height, 1, 0.0);
+    dai::imgproc::setTo(image.view().roi({begin, 0, end - begin, height}), {255, 255, 255, 255});
+    return image;
+}
+
+dai::utilities::FixedBlender::Source flatSource(dai::imgproc::PointI tl, const Image& seamMask) {
+    const auto size = seamMask.view().size();
+    Image mapX(size.width, size.height, Elem::F32, 1);
+    Image mapY(size.width, size.height, Elem::F32, 1);
+    for(int y = 0; y < size.height; ++y) {
+        for(int x = 0; x < size.width; ++x) {
+            mapX.view().row<float>(y)[x] = static_cast<float>(x);
+            mapY.view().row<float>(y)[x] = static_cast<float>(y);
+        }
+    }
+    dai::utilities::FixedBlender::Source source;
+    source.tl = tl;
+    source.mask = filled(size.width, size.height, 1, 255.0);
+    source.seamMask = Image(size.width, size.height, Elem::U8, 1);
+    dai::imgproc::copy(seamMask.view(), source.seamMask.view());
+    source.map = dai::imgproc::FixedMap::fromFloat(mapX.view(), mapY.view());
+    return source;
+}
+
+std::vector<dai::utilities::FixedBlender::Source> sources(dai::utilities::FixedBlender::Source a, dai::utilities::FixedBlender::Source b) {
+    std::vector<dai::utilities::FixedBlender::Source> list;
+    list.push_back(std::move(a));
+    list.push_back(std::move(b));
+    return list;
+}
+
+Pixel at(const Image& image, int x, int y) {
+    const auto* p = image.view().row<std::uint8_t>(y) + 3 * x;
+    return {p[0], p[1], p[2]};
+}
+
+Image blend(dai::utilities::FixedBlender& blender, const dai::imgproc::RectI& canvas, const std::vector<const Image*>& images) {
+    std::vector<dai::imgproc::ConstImageView> views;
+    for(const auto* image : images) views.push_back(image->view());
+    Image result(canvas.width, canvas.height, Elem::U8, 3);
+    blender.blend(views, result.view());
+    return result;
 }
 
 }  // namespace
 
 TEST_CASE("Fixed blender ramps across an overlap narrower than its band", "[Stitching]") {
-    const cv::Size size(120, 16);
-    cv::Mat leftSeam = cv::Mat::zeros(size, CV_8U);
-    leftSeam.colRange(0, 110).setTo(255);
-    cv::Mat rightSeam = cv::Mat::zeros(size, CV_8U);
-    rightSeam.colRange(10, 120).setTo(255);
+    const dai::imgproc::RectI canvas{0, 0, 220, 16};
+    const Image leftSeam = columns(120, 16, 0, 110);
+    const Image rightSeam = columns(120, 16, 10, 120);
+    const Image dark = filled(120, 16, 3, 50.0);
+    const Image bright = filled(120, 16, 3, 150.0);
 
     dai::utilities::FixedBlender blender;
-    blender.prepare(cv::Rect(0, 0, 220, 16), {flatSource({0, 0}, leftSeam), flatSource({100, 0}, rightSeam)}, 61, cv::BORDER_REFLECT);
-    const cv::Mat result = blender.blend({cv::Mat(size, CV_8UC3, cv::Scalar::all(50)), cv::Mat(size, CV_8UC3, cv::Scalar::all(150))});
+    blender.prepare(canvas, sources(flatSource({0, 0}, leftSeam), flatSource({100, 0}, rightSeam)), 61, dai::imgproc::Border::Reflect);
+    const Image result = blend(blender, canvas, {&dark, &bright});
 
-    REQUIRE(result.at<cv::Vec3b>(8, 0) == cv::Vec3b(50, 50, 50));
-    REQUIRE(result.at<cv::Vec3b>(8, 219) == cv::Vec3b(150, 150, 150));
+    REQUIRE(at(result, 0, 8) == Pixel{50, 50, 50});
+    REQUIRE(at(result, 219, 8) == Pixel{150, 150, 150});
     int largestStep = 0;
-    for(int x = 1; x < result.cols; ++x) {
-        largestStep = std::max(largestStep, std::abs(result.at<cv::Vec3b>(8, x)[0] - result.at<cv::Vec3b>(8, x - 1)[0]));
-    }
+    for(int x = 1; x < canvas.width; ++x) largestStep = std::max(largestStep, std::abs(at(result, x, 8)[0] - at(result, x - 1, 8)[0]));
     REQUIRE(largestStep <= 15);
 }
 
 TEST_CASE("Fixed blender samples a source that contributes at both ends of the canvas", "[Stitching]") {
-    const cv::Size size(300, 8);
-    cv::Mat endsSeam = cv::Mat::zeros(size, CV_8U);
-    endsSeam.colRange(0, 50).setTo(255);
-    endsSeam.colRange(250, 300).setTo(255);
-    const cv::Mat middleSeam = 255 - endsSeam;
+    const dai::imgproc::RectI canvas{0, 0, 300, 8};
+    Image endsSeam = columns(300, 8, 0, 50);
+    dai::imgproc::setTo(endsSeam.view().roi({250, 0, 50, 8}), {255, 255, 255, 255});
+    const Image middleSeam = columns(300, 8, 50, 250);
 
-    cv::Mat ramp(size, CV_8UC3);
-    for(int x = 0; x < size.width; ++x) ramp.col(x).setTo(cv::Scalar::all(x * 255 / (size.width - 1)));
+    Image ramp(300, 8, Elem::U8, 3);
+    for(int x = 0; x < 300; ++x)
+        dai::imgproc::setTo(ramp.view().roi({x, 0, 1, 8}),
+                            {static_cast<double>(x * 255 / 299), static_cast<double>(x * 255 / 299), static_cast<double>(x * 255 / 299), 0});
+    const Image gray = filled(300, 8, 3, 77.0);
 
     dai::utilities::FixedBlender blender;
-    blender.prepare(cv::Rect(0, 0, 300, 8), {flatSource({0, 0}, endsSeam), flatSource({0, 0}, middleSeam)}, 5, cv::BORDER_REFLECT);
-    const cv::Mat result = blender.blend({ramp, cv::Mat(size, CV_8UC3, cv::Scalar::all(77))});
-    for(const int x : {0, 20, 280, 299}) REQUIRE(result.at<cv::Vec3b>(4, x) == ramp.at<cv::Vec3b>(4, x));
-    REQUIRE(result.at<cv::Vec3b>(4, 150) == cv::Vec3b(77, 77, 77));
+    blender.prepare(canvas, sources(flatSource({0, 0}, endsSeam), flatSource({0, 0}, middleSeam)), 5, dai::imgproc::Border::Reflect);
+    const Image result = blend(blender, canvas, {&ramp, &gray});
+    for(const int x : {0, 20, 280, 299}) REQUIRE(at(result, x, 4) == at(ramp, x, 4));
+    REQUIRE(at(result, 150, 4) == Pixel{77, 77, 77});
 }
 
 TEST_CASE("Fixed blender limits the exposure gain of a far darker overlap", "[Stitching]") {
-    const cv::Size size(100, 8);
-    const cv::Mat full(size, CV_8U, cv::Scalar(255));
-    cv::detail::NoSeamFinder noSeams;
+    const dai::imgproc::RectI canvas{0, 0, 150, 8};
+    const Image full = filled(100, 8, 1, 255.0);
+    const Image dark = filled(100, 8, 3, 2.0);
+    const Image bright = filled(100, 8, 3, 120.0);
 
     dai::utilities::FixedBlender blender;
-    const std::vector<cv::Mat> images = {cv::Mat(size, CV_8UC3, cv::Scalar::all(2)), cv::Mat(size, CV_8UC3, cv::Scalar::all(120))};
-    blender.prepareBlended(cv::Rect(0, 0, 150, 8), {flatSource({0, 0}, full), flatSource({50, 0}, full)}, images, noSeams, -1.0, cv::BORDER_REFLECT);
-    const cv::Mat result = blender.blend(images);
+    auto list = sources(flatSource({0, 0}, full), flatSource({50, 0}, full));
+    blender.prepareBlended(canvas, std::move(list), {dark.view(), bright.view()}, dai::imgproc::SeamMethod::None, -1.0, dai::imgproc::Border::Reflect);
+    const Image result = blend(blender, canvas, {&dark, &bright});
 
-    REQUIRE(result.at<cv::Vec3b>(4, 0)[0] <= 4);
-    REQUIRE(result.at<cv::Vec3b>(4, 149)[0] >= 60);
+    REQUIRE(at(result, 0, 4)[0] <= 4);
+    REQUIRE(at(result, 149, 4)[0] >= 60);
 }
 
 TEST_CASE("Fixed blender follows the exposure after a first group captured before it settled", "[Stitching]") {
-    const cv::Size size(100, 8);
-    const cv::Mat full(size, CV_8U, cv::Scalar(255));
-    cv::detail::NoSeamFinder noSeams;
-    const auto flat = [&](int value) { return cv::Mat(size, CV_8UC3, cv::Scalar::all(value)); };
+    const dai::imgproc::RectI canvas{0, 0, 150, 8};
+    const Image full = filled(100, 8, 1, 255.0);
+    const Image light = filled(100, 8, 3, 120.0);
+    const Image half = filled(100, 8, 3, 60.0);
 
     // The second camera starts at half the brightness it has once its auto exposure has settled
     dai::utilities::FixedBlender blender;
-    const std::vector<cv::Mat> unsettled = {flat(120), flat(60)};
-    blender.prepareBlended(cv::Rect(0, 0, 150, 8), {flatSource({0, 0}, full), flatSource({50, 0}, full)}, unsettled, noSeams, -1.0, cv::BORDER_REFLECT);
-    const cv::Mat first = blender.blend(unsettled);
-    REQUIRE(std::abs(first.at<cv::Vec3b>(4, 0)[0] - first.at<cv::Vec3b>(4, 149)[0]) <= 2);
-    REQUIRE(blender.blend(unsettled).at<cv::Vec3b>(4, 0) == first.at<cv::Vec3b>(4, 0));
+    auto list = sources(flatSource({0, 0}, full), flatSource({50, 0}, full));
+    blender.prepareBlended(canvas, std::move(list), {light.view(), half.view()}, dai::imgproc::SeamMethod::None, -1.0, dai::imgproc::Border::Reflect);
+    const Image first = blend(blender, canvas, {&light, &half});
+    REQUIRE(std::abs(at(first, 0, 4)[0] - at(first, 149, 4)[0]) <= 2);
+    REQUIRE(at(blend(blender, canvas, {&light, &half}), 0, 4) == at(first, 0, 4));
 
-    const std::vector<cv::Mat> settled = {flat(120), flat(120)};
-    cv::Mat result;
-    for(int frame = 0; frame < 60; ++frame) result = blender.blend(settled);
-    REQUIRE(std::abs(result.at<cv::Vec3b>(4, 0)[0] - 120) <= 2);
-    REQUIRE(std::abs(result.at<cv::Vec3b>(4, 149)[0] - 120) <= 2);
+    Image result;
+    for(int frame = 0; frame < 60; ++frame) result = blend(blender, canvas, {&light, &light});
+    REQUIRE(std::abs(at(result, 0, 4)[0] - 120) <= 2);
+    REQUIRE(std::abs(at(result, 149, 4)[0] - 120) <= 2);
+}
+
+TEST_CASE("Fixed blender blends gray inputs as their BGR copies", "[Stitching]") {
+    const dai::imgproc::RectI canvas{0, 0, 150, 8};
+    const Image full = filled(100, 8, 1, 255.0);
+    Image grayA(100, 8, Elem::U8, 1);
+    Image grayB(100, 8, Elem::U8, 1);
+    for(int x = 0; x < 100; ++x) {
+        dai::imgproc::setTo(grayA.view().roi({x, 0, 1, 8}), {static_cast<double>(40 + x), 0, 0, 0});
+        dai::imgproc::setTo(grayB.view().roi({x, 0, 1, 8}), {static_cast<double>(200 - x), 0, 0, 0});
+    }
+    Image bgrA(100, 8, Elem::U8, 3);
+    Image bgrB(100, 8, Elem::U8, 3);
+    dai::imgproc::grayToBgr(grayA.view(), bgrA.view());
+    dai::imgproc::grayToBgr(grayB.view(), bgrB.view());
+
+    dai::utilities::FixedBlender grayBlender;
+    auto grayList = sources(flatSource({0, 0}, full), flatSource({50, 0}, full));
+    grayBlender.prepareBlended(
+        canvas, std::move(grayList), {grayA.view(), grayB.view()}, dai::imgproc::SeamMethod::Voronoi, -1.0, dai::imgproc::Border::Reflect);
+    dai::utilities::FixedBlender bgrBlender;
+    auto bgrList = sources(flatSource({0, 0}, full), flatSource({50, 0}, full));
+    bgrBlender.prepareBlended(canvas, std::move(bgrList), {bgrA.view(), bgrB.view()}, dai::imgproc::SeamMethod::Voronoi, -1.0, dai::imgproc::Border::Reflect);
+    for(int frame = 0; frame < 3; ++frame) {
+        const Image fromGray = blend(grayBlender, canvas, {&grayA, &grayB});
+        const Image fromBgr = blend(bgrBlender, canvas, {&bgrA, &bgrB});
+        for(int y = 0; y < canvas.height; ++y)
+            for(int x = 0; x < canvas.width; ++x) REQUIRE(at(fromGray, x, y) == at(fromBgr, x, y));
+    }
 }

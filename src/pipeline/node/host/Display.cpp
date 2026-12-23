@@ -6,6 +6,9 @@
 #include <opencv2/opencv.hpp>
 
 #include "depthai/pipeline/Pipeline.hpp"
+#include "imgproc/Contour.hpp"
+#include "utility/CvMatViews.hpp"
+
 namespace dai {
 namespace node {
 
@@ -59,8 +62,11 @@ void Display::run() {
             using namespace std::chrono;
             auto latencyMs = duration_cast<milliseconds>(steady_clock::now() - imgFrame->getTimestamp());
             auto frame = imgFrame->getCvFrame();
-            cv::putText(frame, fmt::format("FPS: {:.2f}", fps), cv::Point(10, 30), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(0, 255, 0), 2);
-            cv::putText(frame, fmt::format("Latency: {}ms", latencyMs.count()), cv::Point(10, 60), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(0, 255, 0), 2);
+            if(!frame.empty()) {
+                const auto view = utility::mutableView(frame);
+                imgproc::putText(view, fmt::format("FPS: {:.2f}", fps), {10, 30}, {0.0, 255.0, 0.0, 0.0});
+                imgproc::putText(view, fmt::format("Latency: {}ms", latencyMs.count()), {10, 60}, {0.0, 255.0, 0.0, 0.0});
+            }
             cv::imshow(windowName, frame);
             auto key = cv::waitKey(1);
             if(key == 'q') {

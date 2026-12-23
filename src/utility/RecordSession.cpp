@@ -23,8 +23,8 @@
 #include "utility/RecordingStoreInternal.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/imgproc.hpp>
-
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Image.hpp"
     #include "utility/ImgFrameView.hpp"
 #endif
 #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -338,15 +338,19 @@ bool Session::writeVideo(const std::shared_ptr<Buffer>& message) {
                 fail("Record YUV400p frame is smaller than width * height");
             }
             const cv::Mat gray(static_cast<int>(height), static_cast<int>(width), CV_8UC1, image->getData().data());
-            cv::cvtColor(gray, converted, cv::COLOR_GRAY2BGR);
+            converted.create(gray.size(), CV_8UC3);
+            imgproc::grayToBgr(utility::constView(gray), utility::mutableView(converted));
             frame = converted;
         } else {
             const cv::Mat source = utility::getCvFrameView(*image);
             const bool grayscale = image->getType() == ImgFrame::Type::GRAY8 || image->getType() == ImgFrame::Type::RAW8;
             if(grayscale) {
-                cv::cvtColor(source, converted, cv::COLOR_GRAY2BGR);
+                converted.create(source.size(), CV_8UC3);
+                imgproc::grayToBgr(utility::constView(source), utility::mutableView(converted));
             } else if(!source.isContinuous()) {
-                source.copyTo(converted);
+                converted.create(source.size(), source.type());
+                imgproc::Image unaligned;
+                imgproc::copy(imgproc::alignedView(utility::constView(source), unaligned), utility::mutableView(converted));
             }
             frame = converted.empty() ? source : converted;
         }

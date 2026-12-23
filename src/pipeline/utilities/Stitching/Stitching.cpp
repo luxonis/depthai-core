@@ -1,52 +1,91 @@
 #include "depthai/pipeline/node/Stitching.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <numeric>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Runtime.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/Stitching/FixedPanoramaCompositor.hpp"
+#include "pipeline/utilities/Stitching/PanoramaRegistration.hpp"
+#include "pipeline/utilities/Stitching/PlanarStitcher.hpp"
+#include "pipeline/utilities/Stitching/StitchingCompositing.hpp"
+#include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
-
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) && defined(DEPTHAI_HAVE_OPENCV_STITCHING)
-
-    #include <algorithm>
-    #include <cmath>
-    #include <limits>
-    #include <mutex>
-    #include <numeric>
-    #include <opencv2/core.hpp>
-    #include <opencv2/imgproc.hpp>
-    #include <opencv2/stitching.hpp>
-    #include <optional>
-    #include <stdexcept>
-    #include <string>
-    #include <utility>
-
-    #include "depthai/pipeline/datatype/ImgFrame.hpp"
-    #include "depthai/pipeline/datatype/MessageGroup.hpp"
-    #include "depthai/utility/matrixOps.hpp"
-    #include "pipeline/ThreadedNodeImpl.hpp"
-    #include "pipeline/utilities/Stitching/FixedPanoramaCompositor.hpp"
-    #include "pipeline/utilities/Stitching/PlanarStitcher.hpp"
-    #include "pipeline/utilities/Stitching/StitchingCompositing.hpp"
-    #include "utility/ErrorMacros.hpp"
+#include "utility/SmallMatrix.hpp"
 
 namespace dai {
 namespace node {
 
 using utilities::FixedPanoramaCompositor;
+using utilities::PanoramaRegistration;
 using utilities::PlanarStitcher;
 namespace stitching = utilities::stitching;
+using detail::Vec3;
+using imgproc::CameraParams;
+using imgproc::ConstImageView;
+using imgproc::EstimateStatus;
+using imgproc::Mat3;
 
 namespace {
 
-std::string statusToString(cv::Stitcher::Status status) {
+constexpr double PI = 3.1415926535897932384626433832795;
+
+std::string statusToString(EstimateStatus status) {
     switch(status) {
-        case cv::Stitcher::OK:
+        case EstimateStatus::Ok:
             return "OK";
-        case cv::Stitcher::ERR_NEED_MORE_IMGS:
+        case EstimateStatus::NeedMoreImages:
             return "need more images, too few overlapping features";
-        case cv::Stitcher::ERR_HOMOGRAPHY_EST_FAIL:
+        case EstimateStatus::HomographyFailed:
             return "homography estimation failed";
-        case cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL:
+        case EstimateStatus::AdjustFailed:
             return "camera parameters adjustment failed";
     }
     return "unknown error";
+}
+
+ConstImageView decodeInput(const ImgFrame& frame, imgproc::Image& scratch, imgproc::Image& wide) {
+    using Type = ImgFrame::Type;
+    using imgproc::Elem;
+    const auto type = frame.getType();
+    const int width = static_cast<int>(frame.getWidth());
+    const int height = static_cast<int>(frame.getHeight());
+    if(utility::isNativeFrameView(type)) {
+        const auto native = imgproc::alignedView(imgproc::planeView(frame, 0), wide);
+        if(native.elem() == Elem::U8) return native;
+        const auto dst = imgproc::ensureImage(scratch, width, height, Elem::U8, native.channels());
+        imgproc::convertScale(native, dst);
+        return dst;
+    }
+    if(utility::framePixelsSupported(type, utility::FramePixels::Bgr)) return utility::framePixels(frame, utility::FramePixels::Bgr, scratch);
+    const auto dst = imgproc::ensureImage(scratch, width, height, Elem::U8, 3);
+    if(type == Type::RGBF16F16F16i) {
+        imgproc::convertScale(imgproc::alignedView(imgproc::planeView(frame, 0), wide), dst, 1.0, 0.0, imgproc::ChannelSwap::Reverse);
+        return dst;
+    }
+    if(type == Type::RGBF16F16F16p || type == Type::BGRF16F16F16p) {
+        const auto planes = imgproc::planes(frame);
+        const int first = type == Type::RGBF16F16F16p ? 2 : 0;
+        const auto merged = imgproc::ensureImage(wide, width, height, Elem::F16, 3);
+        imgproc::merge({planes.view[first], planes.view[1], planes.view[2 - first]}, merged);
+        imgproc::convertScale(merged, dst);
+        return dst;
+    }
+    throw std::runtime_error("Stitching cannot read input frames of type " + std::to_string(static_cast<int>(type)));
 }
 
 bool isUndistorted(const ImgTransformation& transformation) {
@@ -56,85 +95,84 @@ bool isUndistorted(const ImgTransformation& transformation) {
     });
 }
 
-cv::Vec3d meanCameraYAxis(const std::vector<cv::detail::CameraParams>& cameras) {
+Vec3 meanCameraYAxis(const std::vector<CameraParams>& cameras) {
     DAI_CHECK_V(!cameras.empty(), "Calibrated panorama needs at least one camera to determine its mean Y axis");
-    cv::Vec3d meanYAxis(0.0, 0.0, 0.0);
-    for(const auto& camera : cameras) {
-        cv::Mat rotation;
-        camera.R.convertTo(rotation, CV_64F);
-        meanYAxis += cv::Vec3d(rotation.at<double>(0, 1), rotation.at<double>(1, 1), rotation.at<double>(2, 1));
-    }
+    Vec3 meanYAxis{0.0, 0.0, 0.0};
+    for(const auto& camera : cameras) meanYAxis += Vec3{camera.R(0, 1), camera.R(1, 1), camera.R(2, 1)};
     return meanYAxis / static_cast<double>(cameras.size());
 }
 
-cv::Matx33d alignCamerasToYAxis(std::vector<cv::detail::CameraParams>& cameras,
-                                cv::Vec3d yAxis) {  // Returns the rotation from the input camera frame to the panorama frame
+Mat3 alignCamerasToYAxis(std::vector<CameraParams>& cameras,
+                         Vec3 yAxis) {  // Returns the rotation from the input camera frame to the panorama frame
     constexpr double AXIS_EPSILON = 1e-6;
-    const double norm = cv::norm(yAxis);
+    const double norm = detail::norm(yAxis);
     DAI_CHECK_V(norm > AXIS_EPSILON, "Calibrated panorama camera Y axes have no well-defined mean direction");
     yAxis /= norm;
 
-    const cv::Vec3d panoramaYAxis(0.0, 1.0, 0.0);
-    const cv::Vec3d cross = yAxis.cross(panoramaYAxis);
-    const double sineSquared = cross.dot(cross);
-    const double cosine = yAxis.dot(panoramaYAxis);
+    const Vec3 panoramaYAxis{0.0, 1.0, 0.0};
+    const Vec3 cross = detail::cross(yAxis, panoramaYAxis);
+    const double sineSquared = detail::dot(cross, cross);
+    const double cosine = detail::dot(yAxis, panoramaYAxis);
 
-    cv::Mat alignment = cv::Mat::eye(3, 3, CV_64F);
+    Mat3 alignment = Mat3::identity();
     if(sineSquared > AXIS_EPSILON * AXIS_EPSILON) {
-        const cv::Mat crossMatrix = (cv::Mat_<double>(3, 3) << 0.0, -cross[2], cross[1], cross[2], 0.0, -cross[0], -cross[1], cross[0], 0.0);
-        alignment += crossMatrix + crossMatrix * crossMatrix * ((1.0 - cosine) / sineSquared);
+        const Mat3 crossMatrix({0.0, -cross[2], cross[1], cross[2], 0.0, -cross[0], -cross[1], cross[0], 0.0});
+        const Mat3 square = crossMatrix * crossMatrix;
+        const double scale = (1.0 - cosine) / sineSquared;
+        for(int r = 0; r < 3; ++r)
+            for(int c = 0; c < 3; ++c) alignment(r, c) = alignment(r, c) + (square(r, c) * scale + crossMatrix(r, c) * 1.0);
     } else if(cosine < 0.0) {
-        alignment = (cv::Mat_<double>(3, 3) << 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0);
+        alignment = Mat3({1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0});
     }
 
     for(auto& camera : cameras) {
-        cv::Mat rotation;
-        camera.R.convertTo(rotation, CV_64F);
-        const cv::Mat aligned = alignment * rotation;
-        aligned.convertTo(camera.R, CV_32F);
-        camera.t = alignment * camera.t;
+        camera.R = detail::toFloat(alignment * camera.R);
+        camera.t = detail::gemm(alignment, camera.t);
     }
-    const cv::Matx33d applied = alignment;
-    return applied;
+    return alignment;
 }
 
-cv::Vec3d meanCameraCenter(const std::vector<cv::detail::CameraParams>& cameras) {
-    cv::Vec3d center(0.0, 0.0, 0.0);
-    for(const auto& camera : cameras) center += cv::Vec3d(camera.t);
+Vec3 meanCameraCenter(const std::vector<CameraParams>& cameras) {
+    Vec3 center{0.0, 0.0, 0.0};
+    for(const auto& camera : cameras) center += camera.t;
     return center / static_cast<double>(cameras.size());
 }
 
-std::pair<cv::Matx33d, std::optional<FixedPanoramaCompositor::Ground>> alignCalibratedPanorama(
-    std::vector<cv::detail::CameraParams>& cameras,  // With a plane the panorama is levelled with it and projected onto it
+std::pair<Mat3, std::optional<FixedPanoramaCompositor::Ground>> alignCalibratedPanorama(
+    std::vector<CameraParams>& cameras,  // With a plane the panorama is levelled with it and projected onto it
     const StitchingProperties& properties) {
+    using detail::dot;
     if(!properties.plane) {
-        if(properties.cameraModel != CameraModel::Cylindrical) return {cv::Matx33d::eye(), std::nullopt};
+        if(properties.cameraModel != CameraModel::Cylindrical) return {Mat3::identity(), std::nullopt};
         return {alignCamerasToYAxis(cameras, meanCameraYAxis(cameras)), std::nullopt};
     }
     const auto& plane = *properties.plane;
-    const cv::Vec3d point = getDistanceUnitScale(LengthUnit::CENTIMETER, plane.unit) * cv::Vec3d(plane.point.x, plane.point.y, plane.point.z);
-    cv::Vec3d up = cv::normalize(cv::Vec3d(plane.normal.x, plane.normal.y, plane.normal.z));
-    const cv::Vec3d eye = meanCameraCenter(cameras);
-    if(up.dot(eye - point) < 0.0) up = -up;
-    DAI_CHECK_V(up.dot(eye - point) > 0.0, "The panorama ground plane must lie below the cameras");
+    const Vec3 point = getDistanceUnitScale(LengthUnit::CENTIMETER, plane.unit) * Vec3{plane.point.x, plane.point.y, plane.point.z};
+    Vec3 up = detail::normalize(Vec3{plane.normal.x, plane.normal.y, plane.normal.z});
+    const Vec3 eye = meanCameraCenter(cameras);
+    if(dot(up, eye - point) < 0.0) up = -up;
+    DAI_CHECK_V(dot(up, eye - point) > 0.0, "The panorama ground plane must lie below the cameras");
     for(size_t i = 0; i < cameras.size(); ++i) {
-        const cv::Vec3d center = cameras[i].t;
-        DAI_CHECK_V(up.dot(center - point) > 0.0,
+        const Vec3 center = cameras[i].t;
+        DAI_CHECK_V(dot(up, center - point) > 0.0,
                     "Calibrated panorama input {} is not on the same side of the ground plane as the mean camera center, check the plane of setPlane()",
                     i);
-        const cv::Vec3d offset = center - eye;
-        DAI_CHECK_V(cv::norm(offset - offset.dot(up) * up) < properties.maxRange,
+        const Vec3 offset = center - eye;
+        DAI_CHECK_V(detail::norm(offset - dot(offset, up) * up) < static_cast<double>(properties.maxRange),
                     "The panorama wall at {} cm, see setMaxRange(), must be farther from the mean camera center than every camera",
                     properties.maxRange);
     }
     const auto alignment = alignCamerasToYAxis(cameras, -up);  // The panorama Y axis is the ground's downward normal
-    return {alignment, FixedPanoramaCompositor::Ground{alignment * point, alignment * up, properties.maxRange, alignment * eye}};
+    return {alignment,
+            FixedPanoramaCompositor::Ground{detail::mul(alignment, point), detail::mul(alignment, up), properties.maxRange, detail::mul(alignment, eye)}};
 }
 
-std::array<std::array<float, 4>, 4> toPose(const cv::Matx33d& rotation, const cv::Vec3d& center) {  // rotation: camera to reference directions
-    const cv::Matx33f rotation32 = rotation;
+std::array<std::array<float, 4>, 4> toPose(const Mat3& rotation, const Vec3& center) {  // rotation: camera to reference directions
+    std::array<std::array<float, 3>, 3> rotation32{};
+    for(int r = 0; r < 3; ++r)
+        for(int c = 0; c < 3; ++c) rotation32[r][c] = static_cast<float>(rotation(r, c));
     const Point3f translation(static_cast<float>(center[0]), static_cast<float>(center[1]), static_cast<float>(center[2]));
-    return matrix::createTransformationMatrix(matrix::cvMatToMatrix3x3(cv::Mat(rotation32)), translation);
+    return matrix::createTransformationMatrix(rotation32, translation);
 }
 
 Extrinsics toExtrinsics(const std::array<std::array<float, 4>, 4>& pose, CameraBoardSocket toCameraSocket, const std::string& toDeviceId) {
@@ -143,15 +181,14 @@ Extrinsics toExtrinsics(const std::array<std::array<float, 4>, 4>& pose, CameraB
     return extrinsics;
 }
 
-Extrinsics calibratedPanoramaExtrinsics(const std::vector<cv::detail::CameraParams>& cameras, const cv::Matx33d& alignment, const Extrinsics& destination) {
-    return toExtrinsics(toPose(alignment.t(), alignment.t() * meanCameraCenter(cameras)), destination.toCameraSocket, destination.toDeviceId);
+Extrinsics calibratedPanoramaExtrinsics(const std::vector<CameraParams>& cameras, const Mat3& alignment, const Extrinsics& destination) {
+    return toExtrinsics(
+        toPose(alignment.transposed(), detail::mul(alignment.transposed(), meanCameraCenter(cameras))), destination.toCameraSocket, destination.toDeviceId);
 }
 
-Extrinsics estimatedPanoramaExtrinsics(const cv::detail::CameraParams& referenceCamera, const ImgTransformation& referenceInput) {
-    cv::Mat rotation;
-    referenceCamera.R.convertTo(rotation, CV_64F);
-    const cv::Matx33d cameraToPanorama = rotation;
-    const auto panoramaToCamera = toPose(cameraToPanorama.t(), cv::Vec3d(0.0, 0.0, 0.0));
+Extrinsics estimatedPanoramaExtrinsics(const CameraParams& referenceCamera, const ImgTransformation& referenceInput) {
+    const Mat3 cameraToPanorama = referenceCamera.R;
+    const auto panoramaToCamera = toPose(cameraToPanorama.transposed(), Vec3{0.0, 0.0, 0.0});
 
     const auto inputExtrinsics = referenceInput.getExtrinsics();
     if(!referenceInput.isValid() || !inputExtrinsics.hasValidRotationMatrix()) {
@@ -161,8 +198,8 @@ Extrinsics estimatedPanoramaExtrinsics(const cv::detail::CameraParams& reference
     return toExtrinsics(matrix::matMul(cameraToDestination, panoramaToCamera), inputExtrinsics.toCameraSocket, inputExtrinsics.toDeviceId);
 }
 
-ImgTransformation panoramaTransformation(const cv::Rect& canvas, double scale, CameraModel model, const Extrinsics& extrinsics) {
-    const double offsetY = model == CameraModel::Equirectangular ? scale * CV_PI / 2.0 : 0.0;  // OpenCV spherical: polar angle from -Y; equirect: from XZ plane
+ImgTransformation panoramaTransformation(const imgproc::RectI& canvas, double scale, CameraModel model, const Extrinsics& extrinsics) {
+    const double offsetY = model == CameraModel::Equirectangular ? scale * PI / 2.0 : 0.0;  // OpenCV spherical: polar angle from -Y; equirect: from XZ plane
     const auto focal = static_cast<float>(scale);
     const auto cx = static_cast<float>(-canvas.x);
     const auto cy = static_cast<float>(offsetY - canvas.y);
@@ -170,55 +207,22 @@ ImgTransformation panoramaTransformation(const cv::Rect& canvas, double scale, C
     return {static_cast<size_t>(canvas.width), static_cast<size_t>(canvas.height), intrinsics, model, {}, extrinsics};
 }
 
-void appendMatrix(std::vector<double>& values, const cv::Mat& matrix) {
-    cv::Mat flattened;
-    matrix.reshape(1, 1).convertTo(flattened, CV_64F);
-    const auto* begin = flattened.ptr<double>();
-    values.insert(values.end(), begin, begin + flattened.total());
+std::shared_ptr<ImgFrame> outputFrame(int width, int height, ImgFrame::Type type) {
+    auto frame = std::make_shared<ImgFrame>();
+    imgproc::prepareOutput(*frame, type, width, height);
+    return frame;
 }
 
 }  // namespace
 
 class Stitching::Impl {
    public:
-    class ScoringFeaturesMatcher : public cv::detail::FeaturesMatcher {
-       public:
-        explicit ScoringFeaturesMatcher(cv::Ptr<cv::detail::FeaturesMatcher> matcher)
-            : cv::detail::FeaturesMatcher(matcher->isThreadSafe()), matcher(std::move(matcher)) {}
-
-        void resetScore() {
-            std::lock_guard<std::mutex> lock(scoreMutex);
-            score = 0.0;
-        }
-
-        double getScore() const {
-            std::lock_guard<std::mutex> lock(scoreMutex);
-            return score;
-        }
-
-        void collectGarbage() override {
-            matcher->collectGarbage();
-        }
-
-       protected:
-        void match(const cv::detail::ImageFeatures& features1, const cv::detail::ImageFeatures& features2, cv::detail::MatchesInfo& matchesInfo) override {
-            (*matcher)(features1, features2, matchesInfo);
-            std::lock_guard<std::mutex> lock(scoreMutex);
-            score += std::max(0.0, matchesInfo.confidence) * static_cast<double>(std::max(0, matchesInfo.num_inliers));
-        }
-
-       private:
-        cv::Ptr<cv::detail::FeaturesMatcher> matcher;
-        mutable std::mutex scoreMutex;
-        double score = 0.0;
-    };
-
     struct RegistrationCandidate {
-        RegistrationCandidate(double score, std::vector<cv::detail::CameraParams> cameras) : score(score), cameras(std::move(cameras)) {
+        RegistrationCandidate(double score, std::vector<CameraParams> cameras) : score(score), cameras(std::move(cameras)) {
             for(const auto& camera : this->cameras) {
                 geometryKey.insert(geometryKey.end(), {camera.focal, camera.aspect, camera.ppx, camera.ppy});
-                appendMatrix(geometryKey, camera.R);
-                appendMatrix(geometryKey, camera.t);
+                geometryKey.insert(geometryKey.end(), camera.R.values().begin(), camera.R.values().end());
+                geometryKey.insert(geometryKey.end(), camera.t.begin(), camera.t.end());
             }
         }
 
@@ -228,12 +232,11 @@ class Stitching::Impl {
         }
 
         double score;
-        std::vector<cv::detail::CameraParams> cameras;
+        std::vector<CameraParams> cameras;
         std::vector<double> geometryKey;  // Tie-breaker: picks one geometry deterministically when scores are equal
     };
 
-    cv::Ptr<cv::Stitcher> stitcher;
-    cv::Ptr<ScoringFeaturesMatcher> scoringMatcher;
+    std::optional<PanoramaRegistration> stitcher;
     std::optional<RegistrationCandidate> bestCandidate;
     uint32_t candidatesEvaluated = 0;
     bool registrationWarningEmitted = false;
@@ -242,15 +245,15 @@ class Stitching::Impl {
     std::vector<ImgTransformation> fixedPanoramaTransformations;
     ImgTransformation fixedPanoramaView;  // Virtual camera of the fixedPanorama output; set when the composition is prepared
     PlanarStitcher planar;
+    std::vector<imgproc::Image> decoded, decodedWide;
 
     struct PanoramaGeometry {
-        cv::Rect canvas;     // In warper coordinates; its top-left is panorama pixel (0, 0)
-        double scale = 0.0;  // Radius of the projection surface in pixels
+        imgproc::RectI canvas;  // In warper coordinates; its top-left is panorama pixel (0, 0)
+        double scale = 0.0;     // Radius of the projection surface in pixels
     };
 
     void invalidate() {
-        stitcher.release();
-        scoringMatcher.release();
+        stitcher.reset();
         bestCandidate.reset();
         candidatesEvaluated = 0;
         registrationWarningEmitted = false;
@@ -280,28 +283,14 @@ class Stitching::Impl {
         return {resolved.width, resolved.height, resolved.intrinsics, dai::CameraModel::Perspective, {}, extrinsics};
     }
 
-    void createPanoramaStitcher(const cv::Size& panoSizeHint, const StitchingProperties& properties) {
-        stitcher = cv::Stitcher::create(cv::Stitcher::PANORAMA);
-
-        stitcher->setRegistrationResol(stitching::REGISTRATION_RESOLUTION);
-        stitcher->setSeamEstimationResol(stitching::SEAM_ESTIMATION_RESOLUTION);
-        stitcher->setCompositingResol(stitching::COMPOSITING_RESOLUTION);
-        stitcher->setPanoConfidenceThresh(properties.panoConfidenceThreshold);
-        const bool waveCorrection = properties.cameraModel == CameraModel::Equirectangular || properties.cameraModel == CameraModel::Cylindrical;
-        stitcher->setWaveCorrection(waveCorrection);
-        if(waveCorrection) {
-            stitcher->setWaveCorrectKind(cv::detail::WAVE_CORRECT_HORIZ);
-        }
-        stitcher->setInterpolationFlags(cv::INTER_LINEAR);
-        stitcher->setFeaturesFinder(stitching::createFeaturesFinder());
-        scoringMatcher = cv::makePtr<ScoringFeaturesMatcher>(stitching::createFeaturesMatcher());
-        stitcher->setFeaturesMatcher(scoringMatcher);
-        stitcher->setEstimator(stitching::createEstimator());
-        stitcher->setBundleAdjuster(stitching::createBundleAdjuster());
-        stitcher->setWarper(stitching::createWarper(properties.cameraModel));
-        stitcher->setExposureCompensator(cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN_BLOCKS));
-        stitcher->setSeamFinder(stitching::createSeamFinder(properties.seamFinder));
-        stitcher->setBlender(stitching::createBlender(panoSizeHint));
+    void createPanoramaStitcher(const imgproc::Size& panoSizeHint, const StitchingProperties& properties) {
+        PanoramaRegistration::Config config;
+        config.warper = stitching::warpKind(properties.cameraModel);
+        config.seam = stitching::seamMethod(properties.seamFinder);
+        config.bands = stitching::blenderBands(panoSizeHint);
+        config.panoConfidenceThreshold = properties.panoConfidenceThreshold;
+        config.waveCorrection = properties.cameraModel == CameraModel::Equirectangular || properties.cameraModel == CameraModel::Cylindrical;
+        stitcher.emplace(config);
     }
 
     void validateInputCalibrationOrigins(const std::vector<ImgTransformation>& transformations) const {
@@ -328,10 +317,10 @@ class Stitching::Impl {
         }
     }
 
-    std::vector<cv::detail::CameraParams> camerasFromInputCalibration(const std::vector<ImgTransformation>& transformations) const {
+    std::vector<CameraParams> camerasFromInputCalibration(const std::vector<ImgTransformation>& transformations) const {
         validateInputCalibrationOrigins(transformations);
 
-        std::vector<cv::detail::CameraParams> cameras;
+        std::vector<CameraParams> cameras;
         cameras.reserve(transformations.size());
         for(size_t i = 0; i < transformations.size(); ++i) {
             const auto& transformation = transformations[i];
@@ -348,17 +337,16 @@ class Stitching::Impl {
                         "Calibrated panorama input {} carries invalid intrinsics",
                         i);
 
-            cv::detail::CameraParams camera;
+            CameraParams camera;
             camera.focal = fx;
             camera.aspect = fy / fx;
             camera.ppx = ppx;
             camera.ppy = ppy;
-            camera.R = cv::Mat(3, 3, CV_32F);
             for(int row = 0; row < 3; ++row) {
-                for(int column = 0; column < 3; ++column) camera.R.at<float>(row, column) = extrinsics.rotationMatrix[row][column];
+                for(int column = 0; column < 3; ++column) camera.R(row, column) = extrinsics.rotationMatrix[row][column];
             }
             const auto center = extrinsics.getTranslationVector(false, LengthUnit::CENTIMETER);
-            camera.t = (cv::Mat_<double>(3, 1) << center[0], center[1], center[2]);
+            camera.t = {center[0], center[1], center[2]};
             cameras.push_back(std::move(camera));
         }
         return cameras;
@@ -391,8 +379,8 @@ class Stitching::Impl {
         }
     }
 
-    void prepareFixedPanorama(const std::vector<cv::Mat>& images,
-                              const std::vector<cv::detail::CameraParams>& cameras,
+    void prepareFixedPanorama(const std::vector<ConstImageView>& images,
+                              const std::vector<CameraParams>& cameras,
                               double registrationScale,
                               FixedPanoramaCompositor::Composition composition,
                               const StitchingProperties& properties,
@@ -410,7 +398,7 @@ class Stitching::Impl {
         fixedPanoramaView = panoramaTransformation(fixedPanorama.getCanvas(), fixedPanorama.getWarperScale(), properties.cameraModel, extrinsics);
     }
 
-    void prepareEstimatedPanorama(const std::vector<cv::Mat>& images, const StitchingProperties& properties, const ImgTransformation& referenceInput) {
+    void prepareEstimatedPanorama(const std::vector<ConstImageView>& images, const StitchingProperties& properties, const ImgTransformation& referenceInput) {
         const auto& cameras = stitcher->cameras();
         prepareFixedPanorama(images,
                              cameras,
@@ -420,8 +408,8 @@ class Stitching::Impl {
                              estimatedPanoramaExtrinsics(cameras.front(), referenceInput));
     }
 
-    PanoramaGeometry panoramaGeometry(const std::vector<cv::Mat>& images,  // Derived as cv::Stitcher and FixedPanoramaCompositor do
-                                      const std::vector<cv::detail::CameraParams>& cameras,
+    PanoramaGeometry panoramaGeometry(const std::vector<ConstImageView>& images,  // Derived as cv::Stitcher and FixedPanoramaCompositor do
+                                      const std::vector<CameraParams>& cameras,
                                       double registrationScale,
                                       const StitchingProperties& properties,
                                       const std::optional<FixedPanoramaCompositor::Ground>& ground) const {
@@ -436,33 +424,35 @@ class Stitching::Impl {
 
         double composeScale = 1.0;
         if(stitching::COMPOSITING_RESOLUTION > 0.0) {
-            composeScale = std::min(1.0, std::sqrt(stitching::COMPOSITING_RESOLUTION * 1e6 / static_cast<double>(images.front().size().area())));
+            composeScale = std::min(1.0,
+                                    std::sqrt(stitching::COMPOSITING_RESOLUTION * 1e6
+                                              / static_cast<double>(static_cast<long long>(images.front().width()) * images.front().height())));
         }
         const double composeWorkAspect = composeScale / registrationScale;
         PanoramaGeometry geometry;
         geometry.scale = warpedImageScale * composeWorkAspect;
-        auto warper = stitching::createWarper(properties.cameraModel)->create(static_cast<float>(geometry.scale));
+        const auto warper = stitching::warpKind(properties.cameraModel);
 
         for(size_t i = 0; i < images.size(); ++i) {
             auto camera = cameras[i];
             camera.focal *= composeWorkAspect;
             camera.ppx *= composeWorkAspect;
             camera.ppy *= composeWorkAspect;
-            cv::Mat intrinsics;
-            camera.K().convertTo(intrinsics, CV_32F);
-            const cv::Size imageSize(cvRound(images[i].cols * composeScale), cvRound(images[i].rows * composeScale));
-            const auto roi = ground ? FixedPanoramaCompositor::groundRoi(properties.cameraModel, geometry.scale, *ground, camera, imageSize)
-                                    : warper->warpRoi(imageSize, intrinsics, camera.R);
-            geometry.canvas = i == 0 ? roi : geometry.canvas | roi;
+            const imgproc::Size imageSize{static_cast<int>(std::lrint(images[i].width() * composeScale)),
+                                          static_cast<int>(std::lrint(images[i].height() * composeScale))};
+            const auto roi =
+                ground ? FixedPanoramaCompositor::groundRoi(properties.cameraModel, geometry.scale, *ground, camera, imageSize)
+                       : imgproc::warpRoi(warper, static_cast<float>(geometry.scale), detail::toMat3f(camera.K()), detail::toMat3f(camera.R), imageSize);
+            geometry.canvas = i == 0 ? roi : geometry.canvas.unite(roi);
         }
         return geometry;
     }
 
-    PanoramaGeometry estimatedPanoramaGeometry(const std::vector<cv::Mat>& images, const StitchingProperties& properties) const {
+    PanoramaGeometry estimatedPanoramaGeometry(const std::vector<ConstImageView>& images, const StitchingProperties& properties) const {
         return panoramaGeometry(images, stitcher->cameras(), stitcher->workScale(), properties, std::nullopt);
     }
 
-    bool panoramaFits(const cv::Size& size, const StitchingProperties& properties) const {
+    bool panoramaFits(const imgproc::Size& size, const StitchingProperties& properties) const {
         return size.width > 0 && size.height > 0 && static_cast<uint32_t>(size.width) <= properties.maxPanoramaWidth
                && static_cast<uint32_t>(size.height) <= properties.maxPanoramaHeight;
     }
@@ -477,6 +467,7 @@ void Stitching::run() {
     DAI_CHECK_V(!inputNames.empty(), "Stitching node was not built, call build() with the sources to stitch");
     auto& logger = pimpl->logger;
     bool modeLogged = false;
+    std::uint64_t rngState = 0xffffffffu;
     std::vector<std::pair<size_t, Node::Output*>> sourceMaskOutputs;
     for(auto& entry : outSourceMasks) {
         auto& output = entry.second;
@@ -526,10 +517,11 @@ void Stitching::run() {
             modeLogged = true;
         }
 
-        std::vector<cv::Mat> images;
+        std::vector<std::shared_ptr<ImgFrame>> frames;
         std::vector<ImgTransformation> transformations;
         std::shared_ptr<ImgFrame> first;
-        images.reserve(inputNames.size());
+        double pixels = 0.0;
+        frames.reserve(inputNames.size());
         transformations.reserve(inputNames.size());
         for(const auto& name : inputNames) {
             const auto entry = group->group.find(name);
@@ -537,25 +529,28 @@ void Stitching::run() {
             auto frame = std::dynamic_pointer_cast<ImgFrame>(entry->second);
             DAI_CHECK_V(frame != nullptr, "Stitching input {} did not receive an ImgFrame", name);
             if(first == nullptr) first = frame;
-
-            auto image = (currentProperties.mode == Mode::PLANAR_PROJECTION || currentProperties.useInputCalibration) ? utility::getCvFrameView(*frame)
-                                                                                                                      : frame->getCvFrame();
-            if(image.depth() != CV_8U) image.convertTo(image, CV_8U);  // Saturates like the BGR888i output always did
-            if(image.channels() == 1) {
-                cv::Mat bgr;
-                cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
-                images.push_back(std::move(bgr));
-            } else {
-                images.push_back(image);
-            }
+            frames.push_back(frame);
             transformations.push_back(frame->getTransformation());
+            pixels += static_cast<double>(frame->getWidth()) * frame->getHeight();
+        }
+        std::vector<ConstImageView> images(frames.size());
+        impl->decoded.resize(frames.size());
+        impl->decodedWide.resize(frames.size());
+        try {
+            constexpr double decodeNsPerPixel = 0.25;
+            imgproc::parallelFor(static_cast<int>(frames.size()), decodeNsPerPixel * pixels, [&](int i) {
+                images[i] = decodeInput(*frames[i], impl->decoded[i], impl->decodedWide[i]);
+            });
+        } catch(const std::exception& e) {
+            if(logger) logger->warn("Stitching cannot read the input group: {}", e.what());
+            continue;
         }
 
         if(currentProperties.mode == Mode::PLANAR_PROJECTION) {
-            cv::Mat projected;
             if(!impl->planar.isPrepared()) {
                 impl->configurePlanar(currentProperties);  // Outside the try: configuration failures are fatal
             }
+            std::shared_ptr<ImgFrame> stitched;
             try {
                 if(!impl->planar.isPrepared()) {
                     impl->planar.prepare(transformations);
@@ -569,19 +564,15 @@ void Stitching::run() {
                 } else {
                     impl->planar.validateTransformations(transformations);
                 }
-                projected = impl->planar.compose(images);
-            } catch(const cv::Exception& e) {
-                if(logger) logger->warn("Planar projection failed: {}", e.what());
-                impl->planar.reset();
-                continue;
-            } catch(const std::runtime_error& e) {
+                const auto& resolved = impl->planar.getResolvedView();
+                stitched = outputFrame(static_cast<int>(resolved.width), static_cast<int>(resolved.height), ImgFrame::Type::BGR888i);
+                impl->planar.compose(images, imgproc::planeView(*stitched, 0));
+            } catch(const std::exception& e) {
                 if(logger) logger->warn("Planar projection rejected the current input group: {}", e.what());
                 impl->planar.reset();
                 continue;
             }
 
-            auto stitched = std::make_shared<ImgFrame>();
-            stitched->setCvFrame(projected, ImgFrame::Type::BGR888i);
             stitched->setBufferMetadataFrom(first);
             stitched->setTransformation(impl->viewTransformation());
             out.send(stitched);
@@ -589,7 +580,7 @@ void Stitching::run() {
         }
 
         if(currentProperties.useInputCalibration) {
-            cv::Mat pano;
+            std::shared_ptr<ImgFrame> stitched;
             try {
                 if(!impl->fixedPanorama.isPrepared()) {
                     auto cameras = impl->camerasFromInputCalibration(transformations);
@@ -615,29 +606,28 @@ void Stitching::run() {
                                                calibratedPanoramaExtrinsics(cameras, alignment, transformations.front().getExtrinsics()),
                                                ground);
                     impl->fixedPanoramaTransformations = transformations;
+                    const auto canvas = impl->fixedPanorama.getCanvasSize();
                     for(const auto& output : sourceMaskOutputs) {
-                        auto mask = std::make_shared<ImgFrame>();
-                        mask->setCvFrame(impl->fixedPanorama.getSourceMask(output.first), ImgFrame::Type::GRAY8);
+                        auto mask = outputFrame(canvas.width, canvas.height, ImgFrame::Type::GRAY8);
+                        impl->fixedPanorama.getSourceMask(output.first, imgproc::planeView(*mask, 0));
                         mask->setBufferMetadataFrom(first);
                         mask->setTransformation(impl->fixedPanoramaView);
                         auto blockEvent = outputBlockEvent();
                         output.second->send(mask);
                     }
                     if(logger) {
-                        const auto size = impl->fixedPanorama.getCanvasSize();
                         const auto* compositionName = composition == FixedPanoramaCompositor::Composition::DIRECT ? "direct" : "blended";
-                        logger->info(
-                            "Calibrated panorama composition fixed at {}x{}; reusing warp maps with {} composition", size.width, size.height, compositionName);
+                        logger->info("Calibrated panorama composition fixed at {}x{}; reusing warp maps with {} composition",
+                                     canvas.width,
+                                     canvas.height,
+                                     compositionName);
                     }
                 } else {
                     impl->validatePreparedInputCalibration(transformations, currentProperties.plane.has_value());
                 }
-                pano = impl->fixedPanorama.compose(images);
-            } catch(const cv::Exception& e) {
-                if(logger) logger->warn("Calibrated panorama stitching failed: {}", e.what());
-                impl->fixedPanorama.reset();
-                impl->fixedPanoramaTransformations.clear();
-                continue;
+                const auto canvas = impl->fixedPanorama.getCanvasSize();
+                stitched = outputFrame(canvas.width, canvas.height, ImgFrame::Type::BGR888i);
+                impl->fixedPanorama.compose(images, imgproc::planeView(*stitched, 0));
             } catch(const std::exception& e) {
                 if(logger) logger->warn("Calibrated panorama stitching rejected the current input group: {}", e.what());
                 impl->fixedPanorama.reset();
@@ -645,8 +635,6 @@ void Stitching::run() {
                 continue;
             }
 
-            auto stitched = std::make_shared<ImgFrame>();
-            stitched->setCvFrame(pano, ImgFrame::Type::BGR888i);
             stitched->setBufferMetadataFrom(first);
             stitched->setTransformation(impl->fixedPanoramaView);
             out.send(stitched);
@@ -654,12 +642,12 @@ void Stitching::run() {
         }
 
         if(!impl->stitcher) {
-            impl->createPanoramaStitcher(cv::Size(images.front().cols * static_cast<int>(images.size()), images.front().rows), currentProperties);
+            impl->createPanoramaStitcher({images.front().width() * static_cast<int>(images.size()), images.front().height()}, currentProperties);
         }
 
-        cv::Mat pano;
+        std::shared_ptr<ImgFrame> stitched;
         ImgTransformation view;
-        cv::Stitcher::Status status = cv::Stitcher::OK;
+        EstimateStatus status = EstimateStatus::Ok;
         bool usedAllInputs = true;
         const auto recordRegistrationFailure = [&](const std::string& reason) {
             if(logger && !impl->registrationWarningEmitted) {
@@ -670,7 +658,13 @@ void Stitching::run() {
                     reason);
             }
         };
-        const auto composePanorama = [&](const std::vector<cv::Mat>& contributing, size_t referenceInput) -> std::optional<cv::Stitcher::Status> {
+        const auto composeFixedPanorama = [&]() {
+            const auto canvas = impl->fixedPanorama.getCanvasSize();
+            stitched = outputFrame(canvas.width, canvas.height, ImgFrame::Type::BGR888i);
+            impl->fixedPanorama.compose(images, imgproc::planeView(*stitched, 0));
+            view = impl->fixedPanoramaView;
+        };
+        const auto composePanorama = [&](const std::vector<ConstImageView>& contributing, size_t referenceInput) -> std::optional<EstimateStatus> {
             const auto geometry = impl->estimatedPanoramaGeometry(contributing, currentProperties);
             if(!impl->panoramaFits(geometry.canvas.size(), currentProperties)) {
                 if(logger) {
@@ -682,18 +676,24 @@ void Stitching::run() {
                 }
                 return std::nullopt;
             }
-            view = panoramaTransformation(geometry.canvas,  // Before composePanorama: cv::Stitcher may rescale cameras to compositing resolution
+            view = panoramaTransformation(geometry.canvas,
                                           geometry.scale,
                                           currentProperties.cameraModel,
                                           estimatedPanoramaExtrinsics(impl->stitcher->cameras().front(), transformations[referenceInput]));
-            return impl->stitcher->composePanorama(contributing, pano);
+            std::vector<imgproc::Image> colored(contributing.size());
+            std::vector<ConstImageView> color(contributing.size());
+            for(size_t i = 0; i < contributing.size(); ++i) color[i] = stitching::toBgr(contributing[i], colored[i]);
+            const auto pano = impl->stitcher->composePanorama(color);
+            stitched = outputFrame(pano.width(), pano.height(), ImgFrame::Type::BGR888i);
+            imgproc::copy(pano.view(), imgproc::planeView(*stitched, 0));
+            return EstimateStatus::Ok;
         };
-        const auto estimateAndComposePanorama = [&](std::vector<cv::Mat> contributing) -> std::optional<cv::Stitcher::Status> {
+        const auto estimateAndComposePanorama = [&](std::vector<ConstImageView> contributing) -> std::optional<EstimateStatus> {
             std::vector<size_t> contributingInputs(contributing.size());
             std::iota(contributingInputs.begin(), contributingInputs.end(), size_t{0});
             while(true) {
-                const auto estimationStatus = impl->stitcher->estimateTransform(contributing);
-                if(estimationStatus != cv::Stitcher::OK) return estimationStatus;
+                const auto estimationStatus = impl->stitcher->estimateTransform(contributing, rngState);
+                if(estimationStatus != EstimateStatus::Ok) return estimationStatus;
 
                 const auto component = impl->stitcher->component();
                 if(component.size() == contributing.size()) return composePanorama(contributing, contributingInputs.front());
@@ -703,7 +703,7 @@ void Stitching::run() {
                     usedAllInputs = false;
                 }
 
-                std::vector<cv::Mat> matched;
+                std::vector<ConstImageView> matched;
                 std::vector<size_t> matchedInputs;
                 matched.reserve(component.size());
                 matchedInputs.reserve(component.size());
@@ -717,17 +717,14 @@ void Stitching::run() {
         };
         try {
             if(currentProperties.continuous) {
-                impl->scoringMatcher->resetScore();
                 const auto stitchingStatus = estimateAndComposePanorama(images);
                 if(!stitchingStatus.has_value()) continue;
                 status = *stitchingStatus;
             } else if(impl->transformFixed) {
-                pano = impl->fixedPanorama.compose(images);
-                view = impl->fixedPanoramaView;
+                composeFixedPanorama();
             } else {
-                impl->scoringMatcher->resetScore();
-                status = impl->stitcher->estimateTransform(images);
-                if(status == cv::Stitcher::OK) {
+                status = impl->stitcher->estimateTransform(images, rngState);
+                if(status == EstimateStatus::Ok) {
                     const auto component = impl->stitcher->component();
                     if(component.size() != images.size()) {
                         if(logger) {
@@ -749,7 +746,7 @@ void Stitching::run() {
                         continue;
                     }
 
-                    Impl::RegistrationCandidate candidate(impl->scoringMatcher->getScore(), impl->stitcher->cameras());
+                    Impl::RegistrationCandidate candidate(impl->stitcher->score(), impl->stitcher->cameras());
                     if(!impl->bestCandidate.has_value() || candidate.isBetterThan(*impl->bestCandidate)) {
                         impl->bestCandidate = std::move(candidate);
                     }
@@ -757,10 +754,9 @@ void Stitching::run() {
                     if(impl->candidatesEvaluated < currentProperties.estimationFrames) continue;
 
                     status = impl->stitcher->setTransform(images, impl->bestCandidate->cameras);
-                    if(status == cv::Stitcher::OK) {
+                    if(status == EstimateStatus::Ok) {
                         impl->prepareEstimatedPanorama(images, currentProperties, transformations.front());
-                        pano = impl->fixedPanorama.compose(images);
-                        view = impl->fixedPanoramaView;
+                        composeFixedPanorama();
                         impl->transformFixed = true;
                         if(logger) {
                             const auto size = impl->fixedPanorama.getCanvasSize();
@@ -769,11 +765,6 @@ void Stitching::run() {
                     }
                 }
             }
-        } catch(const cv::Exception& e) {
-            if(logger) logger->warn("Stitching failed: {}", e.what());
-            impl->transformFixed = false;
-            impl->fixedPanorama.reset();
-            continue;
         } catch(const std::exception& e) {
             if(logger) logger->warn("Stitching failed: {}", e.what());
             impl->transformFixed = false;
@@ -781,20 +772,14 @@ void Stitching::run() {
             continue;
         }
 
-        if(status != cv::Stitcher::OK || pano.empty()) {
-            if(status != cv::Stitcher::OK) {
+        if(status != EstimateStatus::Ok || stitched == nullptr) {
+            if(status != EstimateStatus::Ok) {
                 if(usedAllInputs) recordRegistrationFailure(statusToString(status));
             }
             if(logger) logger->debug("Stitching failed: {}", statusToString(status));
             continue;
         }
 
-        if(pano.depth() != CV_8U) {
-            pano.convertTo(pano, CV_8U);
-        }
-
-        auto stitched = std::make_shared<ImgFrame>();
-        stitched->setCvFrame(pano, ImgFrame::Type::BGR888i);
         stitched->setBufferMetadataFrom(first);
         stitched->setTransformation(view);
         out.send(stitched);
@@ -803,5 +788,3 @@ void Stitching::run() {
 
 }  // namespace node
 }  // namespace dai
-
-#endif

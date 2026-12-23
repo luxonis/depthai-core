@@ -18,7 +18,6 @@
 #include "utility/ImgFrameView.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/calib3d.hpp>
     #include <opencv2/core.hpp>
 #endif
 
@@ -29,6 +28,7 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Calib.hpp"
 #include "pipeline/node/DynamicCalibrationUtils.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -486,32 +486,28 @@ Extrinsics makeLocalOriginEdge(const MultiDeviceTransform& transform, const std:
 }
 
 MultiDeviceTransform transformFromDclPose(const dcl::MultiDevicePose& pose) {
-    cv::Mat rotationVector(3, 1, CV_64F);
-    for(std::size_t axis = 0; axis < 3; ++axis) rotationVector.at<double>(static_cast<int>(axis)) = pose.rvec[axis];
-    cv::Mat rotation;
-    cv::Rodrigues(rotationVector, rotation);
+    const auto rotation = imgproc::rodriguesToMatrix({pose.rvec[0], pose.rvec[1], pose.rvec[2]});
 
     MultiDeviceTransform transform = detail::identityTransform();
     for(std::size_t row = 0; row < 3; ++row) {
         for(std::size_t column = 0; column < 3; ++column)
-            transform[row][column] = static_cast<float>(rotation.at<double>(static_cast<int>(row), static_cast<int>(column)));
+            transform[row][column] = static_cast<float>(rotation(static_cast<int>(row), static_cast<int>(column)));
         transform[row][3] = static_cast<float>(pose.tvecMeters[row]);
     }
     return transform;
 }
 
 dcl::MultiDevicePose makeDclPose(const std::shared_ptr<const dcl::Device>& device, const MultiDeviceTransform& transform) {
-    cv::Mat rotation(3, 3, CV_64F);
+    imgproc::Mat3 rotation;
     for(std::size_t row = 0; row < 3; ++row) {
-        for(std::size_t column = 0; column < 3; ++column) rotation.at<double>(static_cast<int>(row), static_cast<int>(column)) = transform[row][column];
+        for(std::size_t column = 0; column < 3; ++column) rotation(static_cast<int>(row), static_cast<int>(column)) = transform[row][column];
     }
-    cv::Mat rotationVector;
-    cv::Rodrigues(rotation, rotationVector);
+    const auto rotationVector = imgproc::rodriguesToVector(rotation);
 
     dcl::MultiDevicePose pose;
     pose.device = device;
     for(std::size_t axis = 0; axis < 3; ++axis) {
-        pose.rvec[axis] = rotationVector.at<double>(static_cast<int>(axis));
+        pose.rvec[axis] = rotationVector[axis];
         pose.tvecMeters[axis] = transform[axis][3];
     }
     return pose;

@@ -261,14 +261,5 @@ Stitching::SeamFinder Stitching::getSeamFinder() const {
     return properties.seamFinder;
 }
 
-#ifndef DEPTHAI_HAVE_OPENCV_STITCHING
-void Stitching::initializeHostState() {}
-
-void Stitching::run() {
-    throw std::runtime_error(
-        "Stitching requires OpenCV stitching support to run on the host. Enable OpenCV stitching support or use setRunOnHost(false) with an RVC4 device.");
-}
-#endif
-
 }  // namespace node
 }  // namespace dai

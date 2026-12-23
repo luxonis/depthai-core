@@ -3,12 +3,14 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/calib3d.hpp>
-    #include <opencv2/core.hpp>
+    #include "imgproc/Calib.hpp"
+    #include "imgproc/Geometry.hpp"
+    #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 #endif
 
 namespace dai {
@@ -31,30 +33,39 @@ bool epipolarErrorContradictsConstraints(double currentPx, double newPx) {
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 namespace {
+using Point2 = std::array<double, 2>;
+using Vec3 = dai::detail::Vec3;
+using dai::detail::dot;
+using dai::detail::norm;
+using dai::detail::normalize;
+
 struct ReconstructionCamera {
-    cv::Matx33d intrinsics;
+    imgproc::Mat3 intrinsics;
     std::vector<double> distortion;
     bool fisheye = false;
-    cv::Matx33d rotation;  // base to camera
-    cv::Vec3d translation;
+    imgproc::Mat3 rotation;  // base to camera
+    Vec3 translation{};
 
-    std::vector<cv::Point2d> normalized(const std::vector<cv::Point2d>& pixels) const {
-        std::vector<cv::Point2d> points;
+    std::vector<Point2> normalized(const std::vector<Point2>& pixels) const {
+        std::vector<Point2> points(pixels.size());
         if(pixels.empty()) {
             return points;
         }
+        const auto source = imgproc::pointsView(pixels[0].data(), pixels.size());
+        const auto target = imgproc::pointsView(points[0].data(), points.size());
         if(fisheye) {
-            cv::fisheye::undistortPoints(pixels, points, intrinsics, distortion);
+            imgproc::fisheyeUndistortPoints(source, target, intrinsics, {distortion[0], distortion[1], distortion[2], distortion[3]});
         } else {
-            cv::undistortPoints(pixels, points, intrinsics, distortion);
+            imgproc::undistortPoints(source, target, intrinsics, distortion);
         }
         return points;
     }
-    cv::Vec3d toCamera(const cv::Vec3d& basePoint) const {
-        return rotation * basePoint + translation;
+    Vec3 toCamera(const Vec3& basePoint) const {
+        return dai::detail::mul(rotation, basePoint) + translation;
     }
-    cv::Vec3d center() const {
-        return -(rotation.t() * translation);
+    Vec3 center() const {
+        const auto rotated = dai::detail::mul(rotation.transposed(), translation);
+        return {-rotated[0], -rotated[1], -rotated[2]};
     }
 };
 
@@ -86,26 +97,26 @@ ReconstructionCamera reconstructionCamera(const CalibrationHandler& calibration,
     return camera;
 }
 
-std::optional<cv::Vec3d> triangulate(const std::vector<std::pair<const ReconstructionCamera*, cv::Point2d>>& views) {  // nullopt: < 2 views or behind a camera
+std::optional<Vec3> triangulate(const std::vector<std::pair<const ReconstructionCamera*, Point2>>& views) {  // nullopt: < 2 views or behind a camera
     if(views.size() < 2) {
         return std::nullopt;
     }
-    cv::Mat system(static_cast<int>(2 * views.size()), 4, CV_64F);
+    std::vector<double> system(8 * views.size());
     for(size_t idx = 0; idx < views.size(); ++idx) {
         const auto& [camera, point] = views[idx];
         for(int col = 0; col < 4; ++col) {
             const auto entry = [&](int row) { return col < 3 ? camera->rotation(row, col) : camera->translation[row]; };
-            system.at<double>(static_cast<int>(2 * idx), col) = point.x * entry(2) - entry(0);
-            system.at<double>(static_cast<int>(2 * idx + 1), col) = point.y * entry(2) - entry(1);
+            system[(2 * idx) * 4 + col] = point[0] * entry(2) - entry(0);
+            system[(2 * idx + 1) * 4 + col] = point[1] * entry(2) - entry(1);
         }
     }
-    cv::Mat solution;
-    cv::SVD::solveZ(system, solution);
-    const double w = solution.at<double>(3);
+    std::array<double, 4> solution{};
+    imgproc::svdSolveZ(system, solution);
+    const double w = solution[3];
     if(std::abs(w) < 1e-12) {
         return std::nullopt;
     }
-    const cv::Vec3d point(solution.at<double>(0) / w, solution.at<double>(1) / w, solution.at<double>(2) / w);
+    const Vec3 point{solution[0] / w, solution[1] / w, solution[2] / w};
     for(const auto& view : views) {
         if(!(view.first->toCamera(point)[2] > 0.0)) {
             return std::nullopt;
@@ -150,10 +161,10 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
         }
     }
     const auto toPixels = [](const std::vector<std::array<float, 2>>& points) {
-        std::vector<cv::Point2d> pixels;
+        std::vector<Point2> pixels;
         pixels.reserve(points.size());
         for(const auto& point : points) {
-            pixels.emplace_back(point[0], point[1]);
+            pixels.push_back({point[0], point[1]});
         }
         return pixels;
     };
@@ -162,13 +173,13 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
     std::vector<std::vector<double>> socketDistances(constraints.socketDistances.size());
     std::vector<std::vector<double>> markerSizes(constraints.markerSizes.size());
     for(const auto& set : observationSets) {
-        std::map<int32_t, cv::Vec3d> points;
+        std::map<int32_t, Vec3> points;
         for(const auto& [markerId, centers] : set.centers) {
-            std::vector<std::pair<const ReconstructionCamera*, cv::Point2d>> views;
+            std::vector<std::pair<const ReconstructionCamera*, Point2>> views;
             for(const auto& [socket, center] : centers) {
                 const auto camera = converted.find(socket);
                 if(camera != converted.end()) {
-                    views.emplace_back(&camera->second, camera->second.normalized({cv::Point2d(center[0], center[1])}).front());
+                    views.emplace_back(&camera->second, camera->second.normalized({Point2{center[0], center[1]}}).front());
                 }
             }
             if(const auto point = triangulate(views)) {
@@ -179,14 +190,14 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
             const auto a = points.find(constraints.markerDistances[idx].markerA);
             const auto b = points.find(constraints.markerDistances[idx].markerB);
             if(a != points.end() && b != points.end()) {
-                markerDistances[idx].push_back(cv::norm(a->second - b->second));
+                markerDistances[idx].push_back(norm(a->second - b->second));
             }
         }
         for(size_t idx = 0; idx < constraints.socketDistances.size(); ++idx) {
             const auto point = points.find(constraints.socketDistances[idx].marker);
             const auto camera = converted.find(constraints.socketDistances[idx].socket);
             if(point != points.end() && camera != converted.end()) {
-                socketDistances[idx].push_back(cv::norm(point->second - camera->second.center()));
+                socketDistances[idx].push_back(norm(point->second - camera->second.center()));
             }
         }
         for(size_t idx = 0; idx < constraints.markerSizes.size(); ++idx) {
@@ -197,9 +208,9 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
                 continue;
             }
             if(constraints.markerType == MarkerType::ARUCO) {
-                std::vector<cv::Vec3d> corners;
+                std::vector<Vec3> corners;
                 for(size_t corner = 0; corner < 4; ++corner) {
-                    std::vector<std::pair<const ReconstructionCamera*, cv::Point2d>> views;
+                    std::vector<std::pair<const ReconstructionCamera*, Point2>> views;
                     for(const auto& [socket, outline] : outlines->second) {
                         const auto camera = converted.find(socket);
                         if(camera != converted.end() && outline.corners.size() == 4) {
@@ -213,7 +224,7 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
                 if(corners.size() == 4) {
                     double perimeter = 0.0;
                     for(size_t corner = 0; corner < 4; ++corner) {
-                        perimeter += cv::norm(corners[corner] - corners[(corner + 1) % 4]);
+                        perimeter += norm(corners[corner] - corners[(corner + 1) % 4]);
                     }
                     markerSizes[idx].push_back(perimeter / 4.0);
                 }
@@ -226,14 +237,14 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
                         continue;
                     }
                     const auto& centerPx = centers->second.at(socket);
-                    const auto centerPoint = camera->second.normalized({cv::Point2d(centerPx[0], centerPx[1])}).front();
-                    const auto centerRay = cv::normalize(cv::Vec3d(centerPoint.x, centerPoint.y, 1.0));
+                    const auto centerPoint = camera->second.normalized({Point2{centerPx[0], centerPx[1]}}).front();
+                    const auto centerRay = normalize({centerPoint[0], centerPoint[1], 1.0});
                     double largestAngle = 0.0;
                     for(const auto& edge : camera->second.normalized(toPixels(outline.outerEdge))) {
-                        const auto ray = cv::normalize(cv::Vec3d(edge.x, edge.y, 1.0));
-                        largestAngle = std::max(largestAngle, std::acos(std::clamp(ray.dot(centerRay), -1.0, 1.0)));
+                        const auto ray = normalize({edge[0], edge[1], 1.0});
+                        largestAngle = std::max(largestAngle, std::acos(std::clamp(dot(ray, centerRay), -1.0, 1.0)));
                     }
-                    diameters.push_back(2.0 * cv::norm(camera->second.toCamera(point->second)) * std::tan(largestAngle));
+                    diameters.push_back(2.0 * norm(camera->second.toCamera(point->second)) * std::tan(largestAngle));
                 }
                 if(!diameters.empty()) {
                     markerSizes[idx].push_back(std::accumulate(diameters.begin(), diameters.end(), 0.0) / static_cast<double>(diameters.size()));

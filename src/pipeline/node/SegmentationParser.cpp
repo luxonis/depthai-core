@@ -20,10 +20,6 @@
 #include "properties/Properties.hpp"
 #include "utility/ErrorMacros.hpp"
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/imgproc.hpp>
-#endif
-
 namespace dai {
 namespace node {
 

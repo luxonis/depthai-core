@@ -40,7 +40,7 @@ model of the output:
 | `Perspective`       | `cv::PlaneWarper`      | pinhole plane, no distortion coefficients  |
 | `Fisheye`, `RadialDivision` | rejected       | they are distortions of the pinhole plane, there is no surface to render onto |
 
-The mapping lives in `createWarper()` in [`StitchingCompositing.hpp`](StitchingCompositing.hpp).
+The mapping lives in `warpKind()` in [`StitchingCompositing.hpp`](StitchingCompositing.hpp).
 
 The **inputs** are ordinary camera frames and may use any pinhole model. Calibrated composition (the default) reads
 the input intrinsics and rotations and requires the inputs to be undistorted, since the warper only models the

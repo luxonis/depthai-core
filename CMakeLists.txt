@@ -243,10 +243,6 @@ if(DEPTHAI_OPENCV_SUPPORT)
     if(OPENCV_SUPPORT_AVAILABLE)
         # Add public compile definition indicating that OpenCV support is available
         set(DEPTHAI_HAVE_OPENCV_SUPPORT ON)
-        if("opencv_stitching" IN_LIST OpenCV_LIBS)
-            set(DEPTHAI_HAVE_OPENCV_STITCHING ON)
-            set(OPTIONAL_OPENCV_LIBRARIES "opencv_stitching")
-        endif()
 
         message(STATUS "OpenCV and required libraries (${REQUIRED_OPENCV_LIBRARIES}) found. OpenCV Support enabled")
     else()
@@ -419,12 +415,19 @@ set(TARGET_CORE_SOURCES
     src/pipeline/node/Align.cpp
     src/pipeline/node/ImageAlign.cpp
     src/pipeline/node/Stitching.cpp
+    src/pipeline/utilities/Stitching/Stitching.cpp
+    src/pipeline/utilities/Stitching/FixedBlender.cpp
+    src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
+    src/pipeline/utilities/Stitching/PanoramaRegistration.cpp
+    src/pipeline/utilities/Stitching/PlanarStitcher.cpp
     src/pipeline/node/ToF.cpp
     src/pipeline/node/DetectionParser.cpp
     src/pipeline/node/SegmentationParser.cpp
     src/pipeline/utilities/DetectionParser/DetectionParserUtils.cpp
     src/pipeline/utilities/SpatialLocationCalculator/SpatialUtils.cpp
     src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
+    src/pipeline/utilities/Alignment/FrameRemap.cpp
+    src/pipeline/utilities/Alignment/StereoMatrices.cpp
     src/pipeline/utilities/SegmentationParser/SegmentationParserUtils.cpp
     src/pipeline/node/UVC.cpp
     src/pipeline/node/internal/XLinkInHost.cpp
@@ -649,15 +652,6 @@ set(TARGET_OPENCV_SOURCES
     src/opencv/HolisticRecordReplay.cpp
 )
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
-    list(APPEND TARGET_OPENCV_SOURCES
-        src/pipeline/utilities/Stitching/Stitching.cpp
-        src/pipeline/utilities/Stitching/FixedBlender.cpp
-        src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
-        src/pipeline/utilities/Stitching/PlanarStitcher.cpp
-    )
-endif()
-
 set(TARGET_PCL_SOURCES src/pcl/PointCloudData.cpp)
 
 set(TARGET_BASALT_SOURCES src/basalt/BasaltVIO.cpp)
@@ -720,9 +714,6 @@ add_library("${PROJECT_NAME}::${TARGET_CORE_ALIAS}" ALIAS ${TARGET_CORE_NAME})
 target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_CORE)
 if(DEPTHAI_BUILD_BETA)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_BETA)
-endif()
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
-    target_compile_definitions(${TARGET_CORE_NAME} PRIVATE DEPTHAI_HAVE_OPENCV_STITCHING)
 endif()
 # Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(${TARGET_CORE_NAME} PROPERTIES EXPORT_NAME ${TARGET_CORE_ALIAS})
@@ -901,7 +892,7 @@ endif()
 # Link merged target libraries and add compile definitions
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     # Link to OpenCV (publicly)
-    target_link_libraries(${TARGET_CORE_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
+    target_link_libraries(${TARGET_CORE_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
@@ -1454,16 +1445,13 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     add_default_flags(${TARGET_OPENCV_NAME})
 
     # Link to OpenCV (publicly)
-    target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
+    target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
     if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
         target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
-    endif()
-    if(DEPTHAI_HAVE_OPENCV_STITCHING)
-        target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()
     # Add public dependency to depthai::core library
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${TARGET_CORE_NAME})

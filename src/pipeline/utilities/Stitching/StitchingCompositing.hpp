@@ -2,18 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <opencv2/core.hpp>
-#include <opencv2/features2d.hpp>
-#include <opencv2/stitching/detail/blenders.hpp>
-#include <opencv2/stitching/detail/exposure_compensate.hpp>
-#include <opencv2/stitching/detail/matchers.hpp>
-#include <opencv2/stitching/detail/motion_estimators.hpp>
-#include <opencv2/stitching/detail/seam_finders.hpp>
-#include <opencv2/stitching/warpers.hpp>
 #include <stdexcept>
 #include <string>
 
 #include "depthai/pipeline/node/Stitching.hpp"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Geometry.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Stitch.hpp"
 
 namespace dai {
 namespace utilities {
@@ -29,30 +26,14 @@ constexpr float MATCH_CONFIDENCE = 0.3f;
 constexpr float BLEND_STRENGTH = 5.0f;
 constexpr int ORB_FEATURE_BUDGET = 1500;
 
-inline cv::Ptr<cv::Feature2D> createFeaturesFinder() {
-    return cv::ORB::create(ORB_FEATURE_BUDGET);
-}
-
-inline cv::Ptr<cv::detail::FeaturesMatcher> createFeaturesMatcher() {
-    return cv::makePtr<cv::detail::BestOf2NearestMatcher>(false, MATCH_CONFIDENCE);
-}
-
-inline cv::Ptr<cv::detail::Estimator> createEstimator() {
-    return cv::makePtr<cv::detail::HomographyBasedEstimator>();
-}
-
-inline cv::Ptr<cv::detail::BundleAdjusterBase> createBundleAdjuster() {
-    return cv::makePtr<cv::detail::BundleAdjusterRay>();
-}
-
-inline cv::Ptr<cv::WarperCreator> createWarper(CameraModel model) {  // Fisheye/RadialDivision have no projection surface (only pinhole distortion)
+inline imgproc::WarpKind warpKind(CameraModel model) {  // Fisheye/RadialDivision have no projection surface (only pinhole distortion)
     switch(model) {
         case CameraModel::Equirectangular:
-            return cv::makePtr<cv::SphericalWarper>();
+            return imgproc::WarpKind::Spherical;
         case CameraModel::Perspective:
-            return cv::makePtr<cv::PlaneWarper>();
+            return imgproc::WarpKind::Plane;
         case CameraModel::Cylindrical:
-            return cv::makePtr<cv::CylindricalWarper>();
+            return imgproc::WarpKind::Cylindrical;
         case CameraModel::Fisheye:
         case CameraModel::RadialDivision:
             break;
@@ -60,37 +41,52 @@ inline cv::Ptr<cv::WarperCreator> createWarper(CameraModel model) {  // Fisheye/
     throw std::invalid_argument(std::string("Stitching cannot warp onto the ") + std::string(toString(model)) + " camera model");
 }
 
-inline cv::Ptr<cv::detail::SeamFinder> createSeamFinder(Stitching::SeamFinder finder) {
+inline imgproc::SeamMethod seamMethod(Stitching::SeamFinder finder) {
     switch(finder) {
         case Stitching::SeamFinder::NONE:
-            return cv::makePtr<cv::detail::NoSeamFinder>();
+            return imgproc::SeamMethod::None;
         case Stitching::SeamFinder::VORONOI:
-            return cv::makePtr<cv::detail::VoronoiSeamFinder>();
+            return imgproc::SeamMethod::Voronoi;
         case Stitching::SeamFinder::DP_COLOR:
-            return cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR);
+            return imgproc::SeamMethod::DpColor;
         case Stitching::SeamFinder::DP_COLOR_GRAD:
-            return cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
+            return imgproc::SeamMethod::DpColorGrad;
         case Stitching::SeamFinder::GRAPHCUT_COLOR:
-            return cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR);
+            return imgproc::SeamMethod::GraphCutColor;
         case Stitching::SeamFinder::GRAPHCUT_COLOR_GRAD:
-            return cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+            return imgproc::SeamMethod::GraphCutColorGrad;
     }
-    return cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR);
+    return imgproc::SeamMethod::GraphCutColor;
 }
 
-inline float blendWidth(const cv::Size& panoSize) {  // As in OpenCV stitching_detailed sample
-    return std::sqrt(static_cast<float>(panoSize.area())) * BLEND_STRENGTH / 100.0f;
+inline float blendWidth(const imgproc::Size& panoSize) {  // As in OpenCV stitching_detailed sample
+    return std::sqrt(static_cast<float>(panoSize.width * panoSize.height)) * BLEND_STRENGTH / 100.0f;
 }
 
-inline cv::Ptr<cv::detail::Blender> createBlender(const cv::Size& panoSizeHint) {
+inline int blenderBands(const imgproc::Size& panoSizeHint) {
     const float blendWidth = stitching::blendWidth(panoSizeHint);
-    if(blendWidth < 1.0f) {
-        return cv::detail::Blender::createDefault(cv::detail::Blender::NO, false);
-    }
-    auto multiBand = cv::makePtr<cv::detail::MultiBandBlender>();
+    if(blendWidth < 1.0f) return 0;
     const int numBands = static_cast<int>(std::ceil(std::log(static_cast<double>(blendWidth)) / std::log(2.0)) - 1.0);
-    multiBand->setNumBands(std::max(1, numBands));
-    return multiBand;
+    return std::max(1, numBands);
+}
+
+inline imgproc::Image cloneImage(const imgproc::ConstImageView& src) {
+    imgproc::Image copy(src.width(), src.height(), src.elem(), src.channels());
+    imgproc::copy(src, copy.view());
+    return copy;
+}
+
+inline imgproc::ConstImageView toBgr(const imgproc::ConstImageView& image, imgproc::Image& scratch) {
+    if(image.channels() == 3) return image;
+    const auto bgr = imgproc::ensureImage(scratch, image.width(), image.height(), imgproc::Elem::U8, 3);
+    imgproc::grayToBgr(image, bgr);
+    return bgr;
+}
+
+inline imgproc::Image filledImage(int width, int height, imgproc::Elem elem, int channels, double value) {
+    imgproc::Image image(width, height, elem, channels);
+    imgproc::setTo(image.view(), {value, value, value, value});
+    return image;
 }
 
 }  // namespace stitching

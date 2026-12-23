@@ -17,6 +17,8 @@
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Image.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 
@@ -341,14 +343,9 @@ void RGBD::run() {
                     auto destination = converted->getFrame();
                     const auto source = utility::getCvFrameView(*colorFrame);
                     CV_Assert(source.channels() == 3);
-                    cv::Mat depthConverted;
-                    if(source.depth() != CV_8U) source.convertTo(depthConverted, CV_8UC3);
-                    const cv::Mat& bgr8 = depthConverted.empty() ? source : depthConverted;
-                    if(colorFrame->getType() == ImgFrame::Type::RGB161616) {
-                        bgr8.copyTo(destination);
-                    } else {
-                        cv::cvtColor(bgr8, destination, cv::COLOR_BGR2RGB);
-                    }
+                    imgproc::Image unaligned;
+                    const auto swap = colorFrame->getType() == ImgFrame::Type::RGB161616 ? imgproc::ChannelSwap::None : imgproc::ChannelSwap::Reverse;
+                    imgproc::convertScale(imgproc::alignedView(utility::constView(source), unaligned), utility::mutableView(destination), 1.0, 0.0, swap);
                     colorFrame = std::move(converted);
                 } catch(const std::exception& e) {
                     throw std::runtime_error("Color space conversion to RGB888i failed: " + std::string(e.what()));
