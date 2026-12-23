@@ -52,6 +52,12 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
             if(pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_2
                || pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_X
                || pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_RVC4) {
+                const bool replayRequestedByApi =
+                    pipeline->enableHolisticRecordReplay && pipeline->recordConfig.state == RecordConfig::RecordReplayState::REPLAY;
+                const auto replayFailed = [&](const char* warning) {
+                    if(replayRequestedByApi) throw std::runtime_error(warning);
+                    Logging::getInstance().logger.warn(warning);
+                };
                 try {
 #ifdef DEPTHAI_MERGED_TARGET
                     if(pipeline->enableHolisticRecordReplay) {
@@ -112,10 +118,11 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
                                 }
                                 Logging::getInstance().logger.info("Replay enabled.");
                             } else {
-                                Logging::getInstance().logger.warn("Could not set up holistic replay. Record and replay disabled.");
+                                replayFailed("Could not set up holistic replay. Record and replay disabled.");
                             }
                         } else {
-                            Logging::getInstance().logger.warn("DEPTHAI_REPLAY path does not exist or is invalid. Replay disabled.");
+                            replayFailed(replayRequestedByApi ? "Replay path does not exist or is invalid."
+                                                              : "DEPTHAI_REPLAY path does not exist or is invalid. Replay disabled.");
                         }
                     }
 #else
@@ -125,6 +132,8 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
                     }
 #endif
                 } catch(std::runtime_error& e) {
+                    if(replayRequestedByApi)
+                        throw std::runtime_error("Holistic replay of " + pipeline->recordConfig.outputDir.string() + " cannot start: " + e.what());
                     Logging::getInstance().logger.warn("Could not set up record / replay: {}", e.what());
                 }
             } else if(pipeline->enableHolisticRecordReplay || !recordPath.empty() || !replayPath.empty()) {
