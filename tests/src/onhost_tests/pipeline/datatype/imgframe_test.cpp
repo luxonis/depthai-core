@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -1143,5 +1145,96 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
     }
 
     REQUIRE(cv::getNumThreads() == threadsBefore);
+}
+
+TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][OpenCV][NV12][benchmark]") {
+    using Type = dai::ImgFrame::Type;
+
+    auto procCpuMs = []() -> double {
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+        timespec ts{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+        return static_cast<double>(ts.tv_sec) * 1e3 + static_cast<double>(ts.tv_nsec) * 1e-6;
+#else
+        return 0.0;
+#endif
+    };
+
+    struct BenchCase {
+        const char* name;
+        int w;
+        int h;
+        int iters;
+    };
+    const BenchCase cases[] = {
+        {"1080p NV12", 1920, 1080, 100},
+        {"4K NV12", 3840, 2160, 60},
+    };
+
+    const int origThreads = cv::getNumThreads();
+    std::printf("OpenCV %s, default numThreads=%d\n", CV_VERSION, origThreads);
+
+    cv::RNG rng(42);
+    for(const auto& cs : cases) {
+        const size_t yBytes = static_cast<size_t>(cs.w) * static_cast<size_t>(cs.h);
+        const size_t uvBytes = static_cast<size_t>(cs.w) * static_cast<size_t>(cs.h / 2);
+        std::vector<uint8_t> raw(yBytes + uvBytes);
+        cv::Mat rawView(1, static_cast<int>(raw.size()), CV_8UC1, raw.data());
+        rng.fill(rawView, cv::RNG::UNIFORM, 0, 256);
+
+        cv::Mat frameY(cs.h, cs.w, CV_8UC1, raw.data(), static_cast<size_t>(cs.w));
+        cv::Mat frameUV(cs.h / 2, cs.w / 2, CV_8UC2, raw.data() + yBytes, static_cast<size_t>(cs.w));
+
+        dai::ImgFrame img;
+        img.setSize(cs.w, cs.h);
+        img.setType(Type::NV12);
+        img.setData(raw);
+
+        cv::Mat expected;
+        cv::cvtColorTwoPlane(frameY, frameUV, expected, cv::COLOR_YUV2BGR_NV12);
+        cv::Mat actual = img.getCvFrame();
+        REQUIRE(cv::norm(actual, expected, cv::NORM_INF) == 0);
+
+        struct Result {
+            double wallMs;
+            double cpuMs;
+        };
+        auto measure = [&](auto&& fn) -> Result {
+            for(int i = 0; i < 5; ++i) fn();
+            const double c0 = procCpuMs();
+            const auto t0 = std::chrono::steady_clock::now();
+            for(int i = 0; i < cs.iters; ++i) fn();
+            const auto t1 = std::chrono::steady_clock::now();
+            const double c1 = procCpuMs();
+            return {
+                std::chrono::duration<double, std::milli>(t1 - t0).count() / cs.iters,
+                (c1 - c0) / cs.iters,
+            };
+        };
+
+        cv::Mat cvOut;
+        cv::setNumThreads(origThreads);
+        const Result cvDefault = measure([&] { cv::cvtColorTwoPlane(frameY, frameUV, cvOut, cv::COLOR_YUV2BGR_NV12); });
+        cv::setNumThreads(1);
+        const Result cvSingle = measure([&] { cv::cvtColorTwoPlane(frameY, frameUV, cvOut, cv::COLOR_YUV2BGR_NV12); });
+        cv::setNumThreads(origThreads);
+        const Result fastPath = measure([&] {
+            cv::Mat out = img.getCvFrame();
+            (void)out;
+        });
+
+        REQUIRE(cv::getNumThreads() == origThreads);
+
+        const double cpuDeltaDefaultPct = cvDefault.cpuMs > 0.0 ? (fastPath.cpuMs - cvDefault.cpuMs) / cvDefault.cpuMs * 100.0 : 0.0;
+        const double cpuDeltaSinglePct = cvSingle.cpuMs > 0.0 ? (fastPath.cpuMs - cvSingle.cpuMs) / cvSingle.cpuMs * 100.0 : 0.0;
+        std::printf("  %-12s cv default (%2dT)  wall=%.3f ms  cpu=%.3f ms\n", cs.name, origThreads, cvDefault.wallMs, cvDefault.cpuMs);
+        std::printf("  %-12s cv single  ( 1T)  wall=%.3f ms  cpu=%.3f ms\n", cs.name, cvSingle.wallMs, cvSingle.cpuMs);
+        std::printf("  %-12s getCvFrame (SIMD) wall=%.3f ms  cpu=%.3f ms  (cpu vs default: %+.1f%%, vs 1T: %+.1f%%)\n",
+                    cs.name,
+                    fastPath.wallMs,
+                    fastPath.cpuMs,
+                    cpuDeltaDefaultPct,
+                    cpuDeltaSinglePct);
+    }
 }
 #endif

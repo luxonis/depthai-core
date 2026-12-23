@@ -13,11 +13,14 @@
 
 #ifdef DEPTHAI_HAVE_NV12_AVX2
     #include <immintrin.h>
+#elif defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    #include <arm_neon.h>
+    #define DEPTHAI_HAVE_NV12_NEON 1
 #endif
 
 namespace dai {
 namespace {
-#ifdef DEPTHAI_HAVE_NV12_AVX2
+#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
 constexpr int kBt601Cy = 1220542;
 constexpr int kBt601Cub = 2116026;
 constexpr int kBt601Cug = -409993;
@@ -25,6 +28,31 @@ constexpr int kBt601Cvg = -852492;
 constexpr int kBt601Cvr = 1673527;
 constexpr int kBt601Shift = 20;
 constexpr int kBt601Round = 1 << (kBt601Shift - 1);
+
+template <bool IsNv21>
+inline void convertNv12TailRow(const uint8_t* y0, const uint8_t* y1, const uint8_t* uv, uint8_t* d0, uint8_t* d1, int col, int width) {
+    for(; col < width; col += 2) {
+        const int u = (IsNv21 ? uv[col + 1] : uv[col]) - 128;
+        const int v = (IsNv21 ? uv[col] : uv[col + 1]) - 128;
+        const int ruv = kBt601Cvr * v + kBt601Round;
+        const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
+        const int buv = kBt601Cub * u + kBt601Round;
+        for(int dr = 0; dr < 2; ++dr) {
+            const uint8_t* yr = dr == 0 ? y0 : y1;
+            uint8_t* d = dr == 0 ? d0 : d1;
+            for(int dc = 0; dc < 2; ++dc) {
+                const int yy = std::max(0, static_cast<int>(yr[col + dc]) - 16) * kBt601Cy;
+                const size_t dstIdx = static_cast<size_t>(col + dc) * 3;
+                d[dstIdx + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
+                d[dstIdx + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
+                d[dstIdx + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
+            }
+        }
+    }
+}
+#endif
+
+#ifdef DEPTHAI_HAVE_NV12_AVX2
 
 __attribute__((target("avx2"))) inline void convertNv12RowAvx2(const uint8_t* yRow,
                                                                const __m256i& ruvLo,
@@ -74,24 +102,8 @@ __attribute__((target("avx2"))) inline void convertNv12RowAvx2(const uint8_t* yR
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 32), out2);
 }
 
-inline void convertNv12TailBlock(const uint8_t* y0, const uint8_t* y1, uint8_t* d0, uint8_t* d1, int col, int u, int v) {
-    const int ruv = kBt601Cvr * v + kBt601Round;
-    const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
-    const int buv = kBt601Cub * u + kBt601Round;
-    for(int dr = 0; dr < 2; ++dr) {
-        const uint8_t* yr = dr == 0 ? y0 : y1;
-        uint8_t* d = dr == 0 ? d0 : d1;
-        for(int dc = 0; dc < 2; ++dc) {
-            const int yy = std::max(0, static_cast<int>(yr[col + dc]) - 16) * kBt601Cy;
-            d[(col + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
-            d[(col + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
-            d[(col + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
-        }
-    }
-}
-
 template <bool IsNv21>
-__attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(
+__attribute__((target("avx2"))) void convertTwoPlaneSimdImpl(
     const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, uint8_t* dstPtr, size_t dstStep, int width, int height) {
     const __m256i vCub = _mm256_set1_epi32(kBt601Cub);
     const __m256i vCug = _mm256_set1_epi32(kBt601Cug);
@@ -132,25 +144,127 @@ __attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(
             convertNv12RowAvx2(y0 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d0 + static_cast<size_t>(c) * 3);
             convertNv12RowAvx2(y1 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d1 + static_cast<size_t>(c) * 3);
         }
-        for(; c < width; c += 2) {
-            const int u = (IsNv21 ? uv[c + 1] : uv[c]) - 128;
-            const int v = (IsNv21 ? uv[c] : uv[c + 1]) - 128;
-            convertNv12TailBlock(y0, y1, d0, d1, c, u, v);
-        }
+        convertNv12TailRow<IsNv21>(y0, y1, uv, d0, d1, c, width);
     }
 }
 #endif
 
-bool tryConvertTwoPlaneAvx2(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
-#ifdef DEPTHAI_HAVE_NV12_AVX2
-    if(!utility::hasTwoPlaneAvx2FastPath(width, height)) {
+#ifdef DEPTHAI_HAVE_NV12_NEON
+inline uint8x16_t packChannelNeon(int32x4_t c0, int32x4_t c1, int32x4_t c2, int32x4_t c3) {
+    const uint16x8_t lo = vqmovun_high_s32(vqmovun_s32(vshrq_n_s32(c0, kBt601Shift)), vshrq_n_s32(c1, kBt601Shift));
+    const uint16x8_t hi = vqmovun_high_s32(vqmovun_s32(vshrq_n_s32(c2, kBt601Shift)), vshrq_n_s32(c3, kBt601Shift));
+    return vqmovn_high_u16(vqmovn_u16(lo), hi);
+}
+
+inline void convertNv12RowNeon(const uint8_t* yRow,
+                               int32x4_t ruv0,
+                               int32x4_t ruv1,
+                               int32x4_t ruv2,
+                               int32x4_t ruv3,
+                               int32x4_t guv0,
+                               int32x4_t guv1,
+                               int32x4_t guv2,
+                               int32x4_t guv3,
+                               int32x4_t buv0,
+                               int32x4_t buv1,
+                               int32x4_t buv2,
+                               int32x4_t buv3,
+                               uint8_t* dst) {
+    const int32x4_t vCy = vdupq_n_s32(kBt601Cy);
+    const uint8x16_t ySub = vqsubq_u8(vld1q_u8(yRow), vdupq_n_u8(16));
+    const uint16x8_t yLo16 = vmovl_u8(vget_low_u8(ySub));
+    const uint16x8_t yHi16 = vmovl_high_u8(ySub);
+
+    const int32x4_t cy0 = vmulq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(yLo16))), vCy);
+    const int32x4_t cy1 = vmulq_s32(vreinterpretq_s32_u32(vmovl_high_u16(yLo16)), vCy);
+    const int32x4_t cy2 = vmulq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(yHi16))), vCy);
+    const int32x4_t cy3 = vmulq_s32(vreinterpretq_s32_u32(vmovl_high_u16(yHi16)), vCy);
+
+    uint8x16x3_t bgr;
+    bgr.val[0] = packChannelNeon(vaddq_s32(cy0, buv0), vaddq_s32(cy1, buv1), vaddq_s32(cy2, buv2), vaddq_s32(cy3, buv3));
+    bgr.val[1] = packChannelNeon(vaddq_s32(cy0, guv0), vaddq_s32(cy1, guv1), vaddq_s32(cy2, guv2), vaddq_s32(cy3, guv3));
+    bgr.val[2] = packChannelNeon(vaddq_s32(cy0, ruv0), vaddq_s32(cy1, ruv1), vaddq_s32(cy2, ruv2), vaddq_s32(cy3, ruv3));
+    vst3q_u8(dst, bgr);
+}
+
+template <bool IsNv21>
+void convertTwoPlaneSimdImpl(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, uint8_t* dstPtr, size_t dstStep, int width, int height) {
+    const int32x4_t vCub = vdupq_n_s32(kBt601Cub);
+    const int32x4_t vCug = vdupq_n_s32(kBt601Cug);
+    const int32x4_t vCvg = vdupq_n_s32(kBt601Cvg);
+    const int32x4_t vCvr = vdupq_n_s32(kBt601Cvr);
+    const int32x4_t vRnd = vdupq_n_s32(kBt601Round);
+    const uint8x8_t vSignFlip = vdup_n_u8(0x80);
+
+    for(int r = 0; r < height; r += 2) {
+        const uint8_t* y0 = yPtr + static_cast<size_t>(r) * yStep;
+        const uint8_t* y1 = y0 + yStep;
+        const uint8_t* uv = uvPtr + static_cast<size_t>(r >> 1) * uvStep;
+        uint8_t* d0 = dstPtr + static_cast<size_t>(r) * dstStep;
+        uint8_t* d1 = d0 + dstStep;
+
+        int c = 0;
+        for(; c + 16 <= width; c += 16) {
+            const uint8x8x2_t uvPair = vld2_u8(uv + c);
+            const int16x8_t u16 = vmovl_s8(vreinterpret_s8_u8(veor_u8(IsNv21 ? uvPair.val[1] : uvPair.val[0], vSignFlip)));
+            const int16x8_t v16 = vmovl_s8(vreinterpret_s8_u8(veor_u8(IsNv21 ? uvPair.val[0] : uvPair.val[1], vSignFlip)));
+
+            const int32x4_t uLo = vmovl_s16(vget_low_s16(u16));
+            const int32x4_t uHi = vmovl_high_s16(u16);
+            const int32x4_t vLo = vmovl_s16(vget_low_s16(v16));
+            const int32x4_t vHi = vmovl_high_s16(v16);
+
+            const int32x4_t ruvLo = vmlaq_s32(vRnd, vLo, vCvr);
+            const int32x4_t ruvHi = vmlaq_s32(vRnd, vHi, vCvr);
+            const int32x4_t guvLo = vmlaq_s32(vmlaq_s32(vRnd, uLo, vCug), vLo, vCvg);
+            const int32x4_t guvHi = vmlaq_s32(vmlaq_s32(vRnd, uHi, vCug), vHi, vCvg);
+            const int32x4_t buvLo = vmlaq_s32(vRnd, uLo, vCub);
+            const int32x4_t buvHi = vmlaq_s32(vRnd, uHi, vCub);
+
+            const int32x4_t ruv0 = vzip1q_s32(ruvLo, ruvLo);
+            const int32x4_t ruv1 = vzip2q_s32(ruvLo, ruvLo);
+            const int32x4_t ruv2 = vzip1q_s32(ruvHi, ruvHi);
+            const int32x4_t ruv3 = vzip2q_s32(ruvHi, ruvHi);
+
+            const int32x4_t guv0 = vzip1q_s32(guvLo, guvLo);
+            const int32x4_t guv1 = vzip2q_s32(guvLo, guvLo);
+            const int32x4_t guv2 = vzip1q_s32(guvHi, guvHi);
+            const int32x4_t guv3 = vzip2q_s32(guvHi, guvHi);
+
+            const int32x4_t buv0 = vzip1q_s32(buvLo, buvLo);
+            const int32x4_t buv1 = vzip2q_s32(buvLo, buvLo);
+            const int32x4_t buv2 = vzip1q_s32(buvHi, buvHi);
+            const int32x4_t buv3 = vzip2q_s32(buvHi, buvHi);
+
+            convertNv12RowNeon(y0 + c, ruv0, ruv1, ruv2, ruv3, guv0, guv1, guv2, guv3, buv0, buv1, buv2, buv3, d0 + static_cast<size_t>(c) * 3);
+            convertNv12RowNeon(y1 + c, ruv0, ruv1, ruv2, ruv3, guv0, guv1, guv2, guv3, buv0, buv1, buv2, buv3, d1 + static_cast<size_t>(c) * 3);
+        }
+        convertNv12TailRow<IsNv21>(y0, y1, uv, d0, d1, c, width);
+    }
+}
+#endif
+
+bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
+#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
+    #if defined(DEPTHAI_HAVE_NV12_AVX2)
+    const bool canConvert = utility::hasTwoPlaneAvx2FastPath(width, height);
+    #else
+    const bool canConvert = width >= 16 && height >= 2 && (width % 2 == 0) && (height % 2 == 0);
+    #endif
+    if(!canConvert || yStep < static_cast<size_t>(width) || uvStep < static_cast<size_t>(width)) {
         return false;
     }
+    #if defined(DEPTHAI_HAVE_NV12_NEON) && defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    constexpr int64_t kMaxRvc4NeonPixels = 1920LL * 1200LL;
+    if(static_cast<int64_t>(width) * static_cast<int64_t>(height) > kMaxRvc4NeonPixels) {
+        return false;
+    }
+    #endif
     output.create(height, width, CV_8UC3);
     if(isNv21) {
-        convertTwoPlaneAvx2Impl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+        convertTwoPlaneSimdImpl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
     } else {
-        convertTwoPlaneAvx2Impl<false>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+        convertTwoPlaneSimdImpl<false>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
     }
     return true;
 #else
@@ -408,7 +522,7 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
             cv::Mat frameY(s, CV_8UC1, getData().data(), step);
             cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
-            if(!tryConvertTwoPlaneAvx2(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
+            if(!tryConvertTwoPlaneSimd(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
                 cv::cvtColorTwoPlane(frameY, frameUV, output, code);
             }
         } break;

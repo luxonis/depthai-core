@@ -9,7 +9,7 @@
 namespace dai {
 namespace utility {
 
-    #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
         #define DEPTHAI_HAVE_NV12_AVX2 1
     #endif
 
