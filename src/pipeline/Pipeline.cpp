@@ -620,7 +620,7 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
             auto ioKey = std::make_tuple(io.group, io.name);
 
             io.waitForMessage = input.getWaitForMessage();
-            io.dropGroup = input.getDropGroup();
+            if(input.getDropGroup().getId() >= 0) io.dropGroup = getDropGroupConfig(input.getDropGroup().getId());
             schema.globalProperties.dropGroups = schema.globalProperties.dropGroups || io.dropGroup.id >= 0;
             switch(input.getType()) {
                 case Node::Input::Type::MReceiver:
@@ -1002,14 +1002,54 @@ DeviceProperties PipelineImpl::getDeviceProperties(const std::shared_ptr<Device>
     return resolvePipelineDevice(device)->getProperties();
 }
 
+DropGroup::DropGroup(int32_t id, std::weak_ptr<PipelineImpl> pipeline) : id(id), pipeline(std::move(pipeline)) {}
+
+int32_t DropGroup::getId() const {
+    return id;
+}
+
+std::shared_ptr<PipelineImpl> DropGroup::getPipeline() const {
+    auto impl = pipeline.lock();
+    DAI_CHECK_V(impl, "Drop group {} has no pipeline: it is no group, or its pipeline is gone", id);
+    return impl;
+}
+
+std::chrono::nanoseconds DropGroup::getTolerance() const {
+    return std::chrono::nanoseconds(getPipeline()->getDropGroupConfig(id).toleranceNs);
+}
+
+void DropGroup::setTolerance(std::chrono::nanoseconds tolerance) {
+    getPipeline()->setDropGroupTolerance(id, tolerance);
+}
+
 DropGroup PipelineImpl::createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout) {
     DAI_CHECK_V(tolerance.count() >= 0, "A drop group needs a tolerance of 0 or more");
     DAI_CHECK_V(timeout.count() > 0, "A drop group needs a timeout above 0");
-    DropGroup group;
-    group.id = nextDropGroupId++;
-    group.toleranceNs = tolerance.count();
-    group.timeoutNs = timeout.count();
-    return group;
+    DropGroupConfig config;
+    config.toleranceNs = tolerance.count();
+    config.timeoutNs = timeout.count();
+    {
+        std::lock_guard<std::mutex> lock(dropGroupMtx);
+        config.id = nextDropGroupId++;
+    }
+    return addDropGroup(config);
+}
+
+DropGroup PipelineImpl::addDropGroup(const DropGroupConfig& config) {
+    std::lock_guard<std::mutex> lock(dropGroupMtx);
+    dropGroupConfigs[config.id] = config;
+    return DropGroup(config.id, weak_from_this());
+}
+
+bool PipelineImpl::hasDropGroup(const DropGroup& group) const {
+    return group.id >= 0 && group.pipeline.lock().get() == this;
+}
+
+DropGroupConfig PipelineImpl::getDropGroupConfig(int32_t id) const {
+    std::lock_guard<std::mutex> lock(dropGroupMtx);
+    const auto config = dropGroupConfigs.find(id);
+    DAI_CHECK_V(config != dropGroupConfigs.end(), "Drop group {} is not a group of this pipeline", id);
+    return config->second;
 }
 
 namespace {
@@ -1024,26 +1064,21 @@ struct DropPlaces {
     std::vector<DropGroups::Member> local;                 // the group inputs that run here
 };
 
-DropPlaces placeDropGroups(const DropGroupInputs& groups, bool onHost) {
+DropPlaces placeDropGroups(const DropGroupInputs& groups, std::map<int32_t, DropGroupConfig>& configs, bool onHost) {
     DropPlaces placed;
     for(const auto& [id, members] : groups) {
-        auto first = members.front().first->getDropGroup();
+        const auto config = configs.find(id);
+        DAI_CHECK_V(config != configs.end(), "Drop group {} is not a group of this pipeline", id);
+        auto& group = config->second;
         std::vector<size_t> where;
         for(const auto& [input, device] : members) {
-            const auto group = input->getDropGroup();
-            DAI_CHECK_V(
-                group.toleranceNs == first.toleranceNs && group.timeoutNs == first.timeoutNs, "The inputs of drop group {} have different settings", id);
             auto place = std::find(placed.places.begin(), placed.places.end(), device);
             if(place == placed.places.end()) place = placed.places.insert(placed.places.end(), device);
             const auto index = static_cast<size_t>(place - placed.places.begin());
             if(std::find(where.begin(), where.end(), index) == where.end()) where.push_back(index);
         }
+        if(onHost) group.spread = where.size() > 1;  // the schemas take it to the devices
         for(const auto& [input, device] : members) {
-            auto group = input->getDropGroup();
-            if(onHost) {  // a device has the host's verdict in its schema
-                group.spread = where.size() > 1;
-                input->setDropGroup(group);
-            }
             if(!device) placed.local.push_back({input, group});
         }
         if(!onHost || where.size() < 2) continue;
@@ -1054,8 +1089,7 @@ DropPlaces placeDropGroups(const DropGroupInputs& groups, bool onHost) {
                 id,
                 placed.places[place]->getDeviceId());
         }
-        first.spread = true;
-        placed.spread.push_back({first, where});
+        placed.spread.push_back({group, where});
     }
     DAI_CHECK_V(placed.places.size() <= 64, "Drop groups support up to 63 devices");
     return placed;
@@ -1153,11 +1187,13 @@ void PipelineImpl::setUpDropGroups() {
     for(const auto& node : getAllNodes()) {
         for(auto* input : node->getInputRefs()) {
             DropGroups::detach(*input);
-            if(input->dropGroup.id >= 0) groups[input->dropGroup.id].emplace_back(input, getAssignedDevice(node));
+            if(input->dropGroup.getId() >= 0) groups[input->dropGroup.getId()].emplace_back(input, getAssignedDevice(node));
         }
     }
     if(groups.empty() && !globalProperties.dropGroups) return;  // a device learns from its schema that other places have groups
-    const auto placed = placeDropGroups(groups, buildingOnHost);
+    std::unique_lock<std::mutex> lock(dropGroupMtx);
+    const auto placed = placeDropGroups(groups, dropGroupConfigs, buildingOnHost);
+    lock.unlock();
 
     const auto bridges = mapDropBridges(xlinkBridges, bridgeHostDevices);
     std::vector<DropGroups::Node> walk;  // the nodes that run here
@@ -1199,31 +1235,29 @@ void PipelineImpl::setUpDropGroups() {
     }
 }
 
-void PipelineImpl::setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance) {
+void PipelineImpl::setDropGroupTolerance(int32_t id, std::chrono::nanoseconds tolerance) {
     DAI_CHECK_V(tolerance.count() >= 0, "A drop group needs a tolerance of 0 or more");
-    DAI_CHECK_V(group.id >= 0 && group.id < nextDropGroupId, "Drop group {} is not a group of this pipeline", group.id);
+    std::lock_guard<std::mutex> lock(dropGroupMtx);  // every place gets concurrent changes in the same order
+    const auto config = dropGroupConfigs.find(id);
+    DAI_CHECK_V(config != dropGroupConfigs.end(), "Drop group {} is not a group of this pipeline", id);
     const bool running = isRunning();
-    const auto devices = dropGroupDevices.find(group.id);
+    const auto devices = dropGroupDevices.find(id);
     if(running && devices != dropGroupDevices.end()) {
         for(const auto& device : devices->second) {
             DAI_CHECK_V(
                 TimesyncUdpResponder::withDevice(static_cast<const DeviceBase*>(device.get()), [](TimesyncUdpResponder&) {}),
                 "Drop group {} has inputs on device {}, which a running pipeline reaches only over its UDP timesync link: set the tolerance before start",
-                group.id,
+                id,
                 device->getDeviceId());
         }
     }
-    group.toleranceNs = tolerance.count();
-    for(const auto& node : getAllNodes()) {
-        for(auto* input : node->getInputRefs()) {
-            if(input->dropGroup.id == group.id) input->dropGroup.toleranceNs = group.toleranceNs;  // the next start and getDropGroup() use it
-        }
-    }
+    const int64_t toleranceNs = tolerance.count();
+    config->second.toleranceNs = toleranceNs;  // the next start uses it
     if(!running) return;
-    if(dropGroups) dropGroups->receive(drop_rpc::TOLERANCE, group.id, 0, group.toleranceNs);
-    if(dropCollector) dropCollector->setTolerance(group.id, group.toleranceNs);
+    if(dropGroups) dropGroups->receive(drop_rpc::TOLERANCE, id, 0, toleranceNs);
+    if(dropCollector) dropCollector->setTolerance(id, toleranceNs);
     if(devices == dropGroupDevices.end()) return;
-    for(const auto& device : devices->second) callDropDevice(static_cast<const DeviceBase*>(device.get()), drop_rpc::TOLERANCE, group.id, 0, group.toleranceNs);
+    for(const auto& device : devices->second) callDropDevice(static_cast<const DeviceBase*>(device.get()), drop_rpc::TOLERANCE, id, 0, toleranceNs);
 }
 
 bool PipelineImpl::isHostOnly() const {

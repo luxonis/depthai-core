@@ -427,7 +427,7 @@ class Node : public std::enable_shared_from_this<Node> {
 
         /**
          * Add this input to a drop group (see Pipeline::createDropGroup). An input can be in one drop group only.
-         * @param group The group, as Pipeline::createDropGroup returned it
+         * @param group A group of this input's pipeline, as Pipeline::createDropGroup returned it
          */
         void setDropGroup(const DropGroup& group);
 

@@ -242,7 +242,7 @@ while True:
     pipeline.start();
     std::this_thread::sleep_for(1s);
     const auto [wideManip, wideScript] = collect(*fromManip, *fromScript, 3s);
-    pipeline.setDropGroupTolerance(group, narrow);
+    group.setTolerance(narrow);
     std::this_thread::sleep_for(500ms);
     const auto [narrowManip, narrowScript] = collect(*fromManip, *fromScript, 3s);
     pipeline.stop();

@@ -261,8 +261,12 @@ bool Node::Input::getWaitForMessage() const {
 }
 
 void Node::Input::setDropGroup(const DropGroup& group) {
-    if(dropGroup.id >= 0 && dropGroup.id != group.id) {
-        throw std::invalid_argument(fmt::format("Input '{}' is in drop group {} already", getName(), dropGroup.id));
+    const auto pipeline = getParent().parent.lock();
+    if(!pipeline || !pipeline->hasDropGroup(group)) {
+        throw std::invalid_argument(fmt::format("Input '{}' can only join a drop group of its own pipeline", getName()));
+    }
+    if(dropGroup.getId() >= 0 && dropGroup.getId() != group.getId()) {
+        throw std::invalid_argument(fmt::format("Input '{}' is in drop group {} already", getName(), dropGroup.getId()));
     }
     dropGroup = group;
 }

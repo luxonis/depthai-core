@@ -1,6 +1,6 @@
 #pragma once
 
-#include "depthai/pipeline/DropGroup.hpp"
+#include "depthai/pipeline/DropGroupConfig.hpp"
 #include "depthai/utility/Serialization.hpp"
 
 namespace dai {
@@ -16,7 +16,7 @@ struct NodeIoInfo {
     int queueSize = 8;
     bool waitForMessage = false;
     uint32_t id;
-    DropGroup dropGroup;
+    DropGroupConfig dropGroup;
 };
 
 DEPTHAI_SERIALIZE_EXT_DECL(NodeIoInfo, group, name, type, blocking, queueSize, waitForMessage, id, dropGroup);

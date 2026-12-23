@@ -31,8 +31,8 @@ std::vector<int> drain(dai::MessageQueue& queue) {
     return indices;
 }
 
-dai::DropGroup group(int32_t id, std::chrono::nanoseconds timeout = 1s, bool spread = false) {
-    dai::DropGroup g;
+dai::DropGroupConfig group(int32_t id, std::chrono::nanoseconds timeout = 1s, bool spread = false) {
+    dai::DropGroupConfig g;
     g.id = id;
     g.toleranceNs = std::chrono::nanoseconds(1ms).count();
     g.timeoutNs = timeout.count();
@@ -354,30 +354,58 @@ TEST_CASE("An input can be in one drop group only") {
     auto sync = pipeline.create<dai::node::Sync>();
     const auto first = pipeline.createDropGroup(1ms);
     const auto second = pipeline.createDropGroup(1ms);
-    REQUIRE(first.id != second.id);
+    REQUIRE(first.getId() != second.getId());
     auto& input = sync->inputs["a"];
     input.setDropGroup(first);
     input.setDropGroup(first);
     REQUIRE_THROWS(input.setDropGroup(second));
-    REQUIRE(input.getDropGroup().id == first.id);
+    REQUIRE(input.getDropGroup().getId() == first.getId());
     REQUIRE_THROWS(pipeline.createDropGroup(-1ms));
 }
 
-TEST_CASE("Setting the tolerance of a drop group sets it on the group and on its inputs") {
+TEST_CASE("An input can only join a drop group of its own pipeline") {
+    dai::Pipeline pipeline(false);
+    dai::Pipeline other(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    REQUIRE_THROWS(sync->inputs["a"].setDropGroup(other.createDropGroup(1ms)));
+    REQUIRE_THROWS(sync->inputs["a"].setDropGroup(dai::DropGroup()));
+    REQUIRE(sync->inputs["a"].getDropGroup().getId() == -1);
+}
+
+TEST_CASE("Every copy of a drop group, its inputs and the schema get its new tolerance") {
     dai::Pipeline pipeline(false);
     auto sync = pipeline.create<dai::node::Sync>();
+    sync->setRunOnHost(true);  // the schema has no device for it
     auto g = pipeline.createDropGroup(1ms);
+    const auto copy = g;
     sync->inputs["a"].setDropGroup(g);
-    sync->inputs["b"].setDropGroup(g);
-    pipeline.setDropGroupTolerance(g, 5ms);
-    const int64_t five = std::chrono::nanoseconds(5ms).count();
-    REQUIRE(g.toleranceNs == five);
-    REQUIRE(sync->inputs["a"].getDropGroup().toleranceNs == five);
-    REQUIRE(sync->inputs["b"].getDropGroup().toleranceNs == five);
-    REQUIRE_THROWS(pipeline.setDropGroupTolerance(g, -1ms));
-    dai::DropGroup unknown;
-    unknown.id = g.id + 1;
-    REQUIRE_THROWS(pipeline.setDropGroupTolerance(unknown, 1ms));
+    sync->inputs["b"].setDropGroup(copy);
+    g.setTolerance(5ms);
+    REQUIRE(copy.getTolerance() == 5ms);
+    REQUIRE(sync->inputs["a"].getDropGroup().getTolerance() == 5ms);
+    REQUIRE(sync->inputs["b"].getDropGroup().getTolerance() == 5ms);
+    REQUIRE_THROWS(g.setTolerance(-1ms));
+    REQUIRE(g.getTolerance() == 5ms);
+    int members = 0;
+    const auto schema = pipeline.getPipelineSchema();
+    for(const auto& [key, io] : schema.nodes.at(sync->id).ioInfo) {
+        if(io.dropGroup.id != g.getId()) continue;
+        members++;
+        REQUIRE(io.dropGroup.toleranceNs == std::chrono::nanoseconds(5ms).count());
+    }
+    REQUIRE(members == 2);
+}
+
+TEST_CASE("A drop group can't change once its pipeline is gone") {
+    dai::DropGroup g;
+    REQUIRE_THROWS(g.setTolerance(1ms));
+    {
+        dai::Pipeline pipeline(false);
+        g = pipeline.createDropGroup(1ms);
+        REQUIRE(g.getTolerance() == 1ms);
+    }
+    REQUIRE_THROWS(g.getTolerance());
+    REQUIRE_THROWS(g.setTolerance(2ms));
 }
 
 namespace {
@@ -475,7 +503,7 @@ TEST_CASE("A running pipeline matches the frames of a drop group with the tolera
         std::lock_guard<std::mutex> lock(sink->mtx);
         REQUIRE(sink->sets.empty());
     }
-    pipeline.setDropGroupTolerance(g, 5ms);
+    g.setTolerance(5ms);
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     size_t sets = 0;
     while(sets < 5 && std::chrono::steady_clock::now() < deadline) {

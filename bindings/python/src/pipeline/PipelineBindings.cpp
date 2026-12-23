@@ -196,10 +196,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("CONTINUOUS", Pipeline::AutoCalibrationMode::CONTINUOUS);
 
     dropGroup.def(py::init<>())
-        .def_readwrite("id", &DropGroup::id, DOC(dai, DropGroup, id))
-        .def_readwrite("toleranceNs", &DropGroup::toleranceNs, DOC(dai, DropGroup, toleranceNs))
-        .def_readwrite("timeoutNs", &DropGroup::timeoutNs, DOC(dai, DropGroup, timeoutNs))
-        .def_readwrite("spread", &DropGroup::spread, DOC(dai, DropGroup, spread));
+        .def("getId", &DropGroup::getId, DOC(dai, DropGroup, getId))
+        .def("getTolerance", &DropGroup::getTolerance, DOC(dai, DropGroup, getTolerance))
+        .def("setTolerance", &DropGroup::setTolerance, py::arg("tolerance"), DOC(dai, DropGroup, setTolerance));
 
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
@@ -351,7 +350,6 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
             py::arg("tolerance"),
             py::arg("timeout") = std::optional<std::chrono::nanoseconds>(std::chrono::seconds(1)),
             DOC(dai, Pipeline, createDropGroup))
-        .def("setDropGroupTolerance", &dai::Pipeline::setDropGroupTolerance, py::arg("group"), py::arg("tolerance"), DOC(dai, Pipeline, setDropGroupTolerance))
         .def("setGlobalProperties", &dai::Pipeline::setGlobalProperties, py::arg("globalProperties"), DOC(dai, Pipeline, setGlobalProperties))
         .def("setOpenVINOVersion", &dai::Pipeline::setOpenVINOVersion, py::arg("version"), DOC(dai, Pipeline, setOpenVINOVersion))
         .def("isHolisticRecordEnabled", &dai::Pipeline::isHolisticRecordEnabled, DOC(dai, Pipeline, isHolisticRecordEnabled))

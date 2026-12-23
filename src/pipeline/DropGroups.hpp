@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "depthai/pipeline/DropGroup.hpp"
+#include "depthai/pipeline/DropGroupConfig.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "pipeline/DropRpc.hpp"
 
@@ -27,7 +27,7 @@ class DropGroups {  // The drop state of one place (the host or a device): its d
     using Send = std::function<void(uint16_t method, int64_t id, int64_t slotNs, int64_t toleranceNs)>;
     struct Member {
         MessageQueue* queue = nullptr;
-        DropGroup group;
+        DropGroupConfig group;
     };
     struct Node {
         std::vector<MessageQueue*> inputs;
@@ -93,7 +93,7 @@ class DropGroups {  // The drop state of one place (the host or a device): its d
         Ring crossed;  // the slots that DOWN or UP took across, either way
     };
     struct Part {
-        DropGroup group;
+        DropGroupConfig group;
         std::vector<Input*> inputs;
         int64_t inFlight = NO_SLOT;  // spread: READY sent, waiting for GO or DROP
         Clock::time_point inFlightSince;
@@ -148,7 +148,7 @@ class DropCollector {  // Host: decides GO or DROP for each set of a spread grou
    public:
     using Answer = std::function<void(size_t place, uint16_t method, int32_t group, int64_t slotNs)>;
     struct Group {
-        DropGroup group;
+        DropGroupConfig group;
         std::vector<size_t> places;
     };
 

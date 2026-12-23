@@ -227,7 +227,6 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                         inputRef->setBlocking(ioInfo.blocking);
                         inputRef->setMaxSize(ioInfo.queueSize);
                         inputRef->setWaitForMessage(ioInfo.waitForMessage);
-                        if(ioInfo.dropGroup.id >= 0) inputRef->setDropGroup(ioInfo.dropGroup);
                     } else {
                         throw std::runtime_error(fmt::format("No input with name: '{}', group: '{}' found on node '{}'.", name, group, nodeInfo.name));
                     }
@@ -253,7 +252,6 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                         inGroup->operator[](name).setBlocking(ioInfo.blocking);
                         inGroup->operator[](name).setMaxSize(ioInfo.queueSize);
                         inGroup->operator[](name).setWaitForMessage(ioInfo.waitForMessage);
-                        if(ioInfo.dropGroup.id >= 0) inGroup->operator[](name).setDropGroup(ioInfo.dropGroup);
                     } else {
                         throw std::runtime_error(fmt::format("No input group with name: '{}' found on node '{}'.", group, nodeInfo.name));
                     }
@@ -358,6 +356,10 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
                 node->pimpl->logger->set_level(currentLogLevelLoggers);
             }
             pipeline.add(node);
+            for(const auto& [key, ioInfo] : nodeInfo.ioInfo) {  // a node joins the drop groups of its pipeline once it is in it
+                if(ioInfo.dropGroup.id < 0) continue;
+                node->getInputRef(std::get<0>(key), std::get<1>(key))->setDropGroup(pipeline.impl()->addDropGroup(ioInfo.dropGroup));
+            }
         } else {
             std::string error = "Pipeline node with name: '" + nodeInfo.name + "' doesn't exist";
             throw std::runtime_error(error);

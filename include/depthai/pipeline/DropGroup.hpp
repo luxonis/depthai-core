@@ -1,30 +1,50 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
-#include <limits>
-
-#include "depthai/utility/Serialization.hpp"
+#include <memory>
 
 namespace dai {
+
+class PipelineImpl;
 
 /**
  * The inputs of a drop group hand out frames only in complete sets: one frame per input, all of one capture instant
  * (timestamps within the tolerance). When one input loses the frame of an instant, every input of the group drops it.
  * Create a group with Pipeline::createDropGroup and add inputs to it with Node::Input::setDropGroup.
+ * A copy is the same group.
  */
-struct DropGroup {
-    static constexpr int64_t NO_TIMEOUT = std::numeric_limits<int64_t>::max();
+class DropGroup {
+    friend class PipelineImpl;
 
-    /// Unique in the pipeline, -1 means no group
+   public:
+    /// No group
+    DropGroup() = default;
+
+    /**
+     * @returns The id of the group, unique in its pipeline; -1 means no group
+     */
+    int32_t getId() const;
+
+    /**
+     * @returns Frames whose timestamps differ by at most this much belong to one set
+     */
+    std::chrono::nanoseconds getTolerance() const;
+
+    /**
+     * Set the tolerance, before or while the pipeline runs. A running pipeline uses it from the group's next set on,
+     * on the host and on the devices. While it runs, each device with inputs of the group needs its UDP timesync link.
+     *
+     * @param tolerance Frames whose timestamps differ by at most this much belong to one set
+     */
+    void setTolerance(std::chrono::nanoseconds tolerance);
+
+   private:
+    DropGroup(int32_t id, std::weak_ptr<PipelineImpl> pipeline);
+    std::shared_ptr<PipelineImpl> getPipeline() const;
+
     int32_t id = -1;
-    /// Frames whose timestamps differ by at most this much are one capture instant
-    int64_t toleranceNs = 0;
-    /// How long a frame waits for the rest of its set before the group drops it with a warning, NO_TIMEOUT waits forever
-    int64_t timeoutNs = 1000000000;
-    /// Set when the pipeline is built: the inputs of the group run in more than one place (the host and devices)
-    bool spread = false;
+    std::weak_ptr<PipelineImpl> pipeline;
 };
-
-DEPTHAI_SERIALIZE_EXT_DECL(DropGroup, id, toleranceNs, timeoutNs, spread);
 
 }  // namespace dai

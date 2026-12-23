@@ -34,7 +34,7 @@ int64_t slotOf(const Buffer& buffer) {
 }
 
 std::optional<std::chrono::steady_clock::time_point> expiry(std::chrono::steady_clock::time_point since, int64_t timeoutNs, int64_t timeouts) {
-    if(timeoutNs == DropGroup::NO_TIMEOUT) return std::nullopt;
+    if(timeoutNs == DropGroupConfig::NO_TIMEOUT) return std::nullopt;
     return since + std::chrono::nanoseconds(timeoutNs * timeouts);
 }
 
@@ -529,7 +529,7 @@ void DropCollector::expireOpenSlots() {
         auto next = Clock::time_point::max();
         std::vector<Outgoing> out;
         for(auto& state : states) {
-            if(state.config.group.timeoutNs == DropGroup::NO_TIMEOUT) continue;
+            if(state.config.group.timeoutNs == DropGroupConfig::NO_TIMEOUT) continue;
             const auto timeout = std::chrono::nanoseconds(state.config.group.timeoutNs);
             std::vector<int64_t> expired;
             for(const auto& open : state.open) {

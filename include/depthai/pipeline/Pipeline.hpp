@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,6 +25,7 @@
 #include "depthai/device/Device.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
 #include "depthai/pipeline/DropGroup.hpp"
+#include "depthai/pipeline/DropGroupConfig.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/PipelineSchema.hpp"
 #include "depthai/pipeline/datatype/PipelineEventAggregationConfig.hpp"
@@ -50,6 +52,10 @@ namespace utility {
 class Telemetry;
 }  // namespace utility
 
+namespace gate {
+class PipelineBuilder;
+}  // namespace gate
+
 class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class Pipeline;
     friend class Node;
@@ -57,6 +63,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class DeviceBase;
     friend class utility::PipelineImplHelper;
     friend class utility::Telemetry;  // reads telemetryPipelineId and defaultDevice
+    friend class DropGroup;
+    friend class gate::PipelineBuilder;  // a device: adds the drop groups of its schema
 
    public:
     PipelineImpl(bool createImplicitDevice = true) : assetManager("/pipeline/") {
@@ -205,11 +213,16 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::vector<std::pair<int64_t, int64_t>> xlinkBridges;
 
     int32_t nextDropGroupId = 0;
-    std::shared_ptr<DropGroups> dropGroups;                                              // the drop group inputs that run in this process
-    std::shared_ptr<DropCollector> dropCollector;                                        // host: the decisions of the groups with inputs in more than one place
+    std::map<int32_t, DropGroupConfig> dropGroupConfigs;  // the settings of each drop group; a device has the groups of its schema
+    mutable std::mutex dropGroupMtx;                      // guards dropGroupConfigs, whose tolerances change while the pipeline runs
+    std::shared_ptr<DropGroups> dropGroups;               // the drop group inputs that run in this process
+    std::shared_ptr<DropCollector> dropCollector;         // host: the decisions of the groups with inputs in more than one place
     std::unordered_map<int32_t, std::vector<std::shared_ptr<Device>>> dropGroupDevices;  // host: the devices with inputs of each group
     DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout);
-    void setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance);
+    DropGroup addDropGroup(const DropGroupConfig& config);  // a device: a group of its schema
+    bool hasDropGroup(const DropGroup& group) const;
+    DropGroupConfig getDropGroupConfig(int32_t id) const;
+    void setDropGroupTolerance(int32_t id, std::chrono::nanoseconds tolerance);
     void setUpDropGroups();
 
     // TODO(themarpe) - refactor, connections are now carried by nodes instead
@@ -577,21 +590,10 @@ class Pipeline {
      * @param tolerance Frames whose timestamps differ by at most this much belong to one set
      * @param timeout How long a frame waits for the rest of its set before the group drops the set with a warning,
      * std::chrono::nanoseconds::max() waits forever
-     * @returns The group, to pass to Node::Input::setDropGroup
+     * @returns The group, to pass to Node::Input::setDropGroup. Its tolerance can change later (DropGroup::setTolerance).
      */
     DropGroup createDropGroup(std::chrono::nanoseconds tolerance, std::chrono::nanoseconds timeout = std::chrono::seconds(1)) {
         return impl()->createDropGroup(tolerance, timeout);
-    }
-
-    /**
-     * Set the tolerance of a drop group, before or while the pipeline runs. A running pipeline uses it from the group's next set on,
-     * on the host and on the devices. While it runs, each device with inputs of the group needs its UDP timesync link.
-     *
-     * @param group The group, as createDropGroup returned it. Its toleranceNs changes too.
-     * @param tolerance Frames whose timestamps differ by at most this much belong to one set
-     */
-    void setDropGroupTolerance(DropGroup& group, std::chrono::nanoseconds tolerance) {
-        impl()->setDropGroupTolerance(group, tolerance);
     }
 
     using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
