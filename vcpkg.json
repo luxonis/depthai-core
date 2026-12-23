@@ -60,6 +60,7 @@
                     "features": [
                         "calib3d",
                         "highgui",
+                        "intrinsics",
                         "jpeg",
                         "png",
                         "quirc",

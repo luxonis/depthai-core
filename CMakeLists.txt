@@ -218,6 +218,8 @@ endif()
 # Add flags helpers
 include(Flags)
 
+include(depthaiRust)
+
 ### End of dependencies
 
 set(TARGET_CORE_NAME ${PROJECT_NAME}-core)
@@ -334,10 +336,19 @@ set(DEPTHAI_SERIALIZATION_SOURCES
     src/utility/serialization/Properties.cpp
 )
 
+set(DEPTHAI_IMGPROC_SOURCES
+    src/imgproc/FrameViews.cpp
+    src/imgproc/Geometry.cpp
+    src/imgproc/Image.cpp
+    src/imgproc/ImageView.cpp
+    src/imgproc/Runtime.cpp
+)
+
 set(TARGET_CORE_SOURCES
     # depthai-bootloader-shared sources
     "${DEPTHAI_BOOTLOADER_SHARED_SOURCES}"
     ${DEPTHAI_SERIALIZATION_SOURCES}
+    ${DEPTHAI_IMGPROC_SOURCES}
     # sources shared with depthai::device-manager
     "${DEPTHAI_DEVICE_MANAGER_SOURCES}"
     # sources
@@ -1180,6 +1191,9 @@ target_link_libraries(${TARGET_CORE_NAME}
 if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
     target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
 endif()
+target_link_libraries(${TARGET_CORE_NAME} PRIVATE depthai-imgproc-rust)
+add_dependencies(${TARGET_CORE_NAME} depthai-imgproc-rust-build)
+target_include_directories(${TARGET_CORE_NAME} PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/rust/imgproc/include>")
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1748,7 +1762,7 @@ include(CMakePackageConfigHelpers)
 
 # Add additional targets to export group
 if(NOT BUILD_SHARED_LIBS)
-    list(APPEND targets_to_export XLink)
+    list(APPEND targets_to_export XLink depthai-imgproc-rust)
     if(DEPTHAI_BINARIES_RESOURCE_COMPILE)
         list(APPEND targets_to_export ${DEPTHAI_RESOURCE_LIBRARY_NAME} cmrc-base)
         if(DEPTHAI_BUILD_DEVICE_MANAGER)
@@ -1802,6 +1816,10 @@ if(DEPTHAI_INSTALL)
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     )
+
+    if(NOT BUILD_SHARED_LIBS)
+        install(FILES "${DEPTHAI_RUST_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    endif()
 
     # Install depthai public headers
     install(DIRECTORY include/depthai DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

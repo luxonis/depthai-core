@@ -322,6 +322,10 @@ include(CMakeParseArguments)
 
 include_directories(${CMAKE_SOURCE_DIR}/src)
 
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # Almost every test is one source file that includes catch2 and depthai.hpp. All tests reuse one
 # precompiled header, so these headers are parsed once and not once per test.
 option(DEPTHAI_TESTS_PCH "Share one precompiled header between the tests" ON)
@@ -575,6 +579,14 @@ dai_set_test_labels(img_transformation_rebase_test onhost ci)
 # Matrix operations tests
 dai_add_test(matrix_ops_tests src/onhost_tests/matrix_ops_tests.cpp)
 dai_set_test_labels(matrix_ops_tests onhost ci)
+
+file(GLOB _imgproc_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")
+foreach(_imgproc_test_src IN LISTS _imgproc_tests)
+    get_filename_component(_imgproc_test "${_imgproc_test_src}" NAME_WE)
+    dai_add_test(imgproc_${_imgproc_test} "${_imgproc_test_src}")
+    target_compile_definitions(imgproc_${_imgproc_test} PRIVATE DAI_IMGPROC_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/data")
+    dai_set_test_labels(imgproc_${_imgproc_test} onhost ci)
+endforeach()
 
 # Normalization tests
 dai_add_test(normalization_test src/onhost_tests/normalization_test.cpp)
