@@ -1,6 +1,5 @@
 """Builds one participant's share of the graph as a real depthai pipeline, plus the bridges to the others."""
 
-import os
 import threading
 import time
 
@@ -121,11 +120,7 @@ class LocalBuild:
     def build(self):
         mine = [op for op in self.g.ops if op["k"] == "create" and op["owner"] == self.me]
         needDevice = any(not isHostClass(resolveClass(op["cls"])) for op in mine)
-        if needDevice:
-            os.environ.setdefault("DEPTHAI_DEVICE_NAME_LIST", "127.0.0.1")
-            self.real = dai.Pipeline()
-        else:
-            self.real = dai.Pipeline(False)
+        self.real = dai.Pipeline() if needDevice else dai.Pipeline(False)  # On the device build, Pipeline() is this device
         for op in self.g.ops:
             getattr(self, "_op_" + op["k"])(op)
 

@@ -2,16 +2,18 @@
 
 One depthai pipeline across several depthai processes: a master (a laptop, a server, or the first
 device of a group) and devices that each run their share of the nodes. It is a Python layer on top
-of a released depthai (3.13.0), so the host and the devices run the same version without a build.
+of depthai. On a device it runs on the device build of depthai (`depthai-python` from `device/rvc4`),
+so a device's nodes run in the same process as `dai-serve` and the app's own nodes. The master needs
+the same depthai version: a host build of the same commit, or a device as the master.
 
 The plan it tests is "depthai-core as one library (dai-to-dai)". It shows:
 
 - **Launched devices:** `Pipeline(False)` plus `addDevice(id)`. The device's gate starts `dai-serve`
   as an app session (depthai-gate branch `dai2dai`); the master syncs the app folder (only changed
   files) and sends the device its part of the graph.
-- **Layers on the gate, each uploaded once:** the depthai runtime (the aarch64 wheel's Python 3.10
-  binding, per version), the `dai2dai` package, and the app's Python dependencies
-  (`requirements.txt` resolved on the master into aarch64 wheels, per requirements hash).
+- **Layers on the gate, each uploaded once:** the device build of depthai (`depthai-python`, the
+  libraries it loads and `run.sh`, per content hash), the `dai2dai` package, and the app's Python
+  dependencies (`requirements.txt` resolved on the master into aarch64 wheels, per requirements hash).
 - **C++ nodes:** the app's `cpp/` folder is built incrementally for aarch64 (cross toolchain) and for
   the master; the libraries land in `lib/<arch>/` of the app folder, so the sync ships only the
   ones that changed, and a node loads its library with ctypes.
@@ -27,8 +29,6 @@ The plan it tests is "depthai-core as one library (dai-to-dai)". It shows:
 
 It leaves out:
 
-- **The merged library.** A device-side process is depthai Python talking to its local firmware
-  through the gate, as standalone apps do today; it does not own the camera in-process.
 - **Containers and oak-agent.** The gate runs `dai-serve` as a plain process with the layers on
   `PYTHONPATH`; the real design runs it in a container through oak-agent.
 - **C++ nodes as depthai nodes.** A C++ node here is a C library called from a Python node, not a
@@ -75,9 +75,12 @@ cd poc/dai2dai && PY=python3 bash tests/run_gate.sh <ip A> <ip B>      # 17 chec
 PYTHONPATH=. python3 tests/gate_group.py examples/group <ip A>,<ip B> 10  # group deployment through the gates
 ```
 
-The C++ build needs `aarch64-linux-gnu-g++`, CMake and Ninja on the master.
+The C++ build needs `aarch64-linux-gnu-g++`, CMake and Ninja on the master. A master that is not a
+device finds the device build of depthai in `DAI2DAI_DEVICE_RUNTIME`: the folder that
+`device/rvc4` packs with `depthai-python`, its libraries and `run.sh`.
 
-Without the gate change, on a HIL session container with OAK4 devices on USB (adb) and the network: copy this folder to
+Without the gate change (these scripts start dai-serve on the released 3.13.0 wheel, without the device build),
+on a HIL session container with OAK4 devices on USB (adb) and the network: copy this folder to
 `~/work/poc/dai2dai`, put the depthai 3.13.0 aarch64 wheel's `depthai.cpython-310-aarch64-linux-gnu.so`,
 `depthai/` and `depthai.libs/` in `~/work/rt/site`, adb in `~/work/platform-tools`, then:
 

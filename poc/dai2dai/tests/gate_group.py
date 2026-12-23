@@ -44,7 +44,8 @@ def main():
     ips = sys.argv[2].split(",")
     seconds = sys.argv[3] if len(sys.argv) > 3 else "10"
     script = "app.py"
-    layers = [launch.runtimeLayer(), launch.packageLayer()]
+    runtime = launch.runtimeLayer()
+    layers = [runtime, launch.packageLayer()]
     extra = deps.depsLayer(root)
     if extra:
         layers.append(extra)
@@ -61,7 +62,7 @@ def main():
         appName = layers[-1][0]
         session = call("POST", base + "/sessions", body={
             "name": "group " + appName, "layers": [n for n, _ in layers],
-            "argv": ["python3", "-u", "%s/%s/%s" % (GATE_LAYERS, appName, script)],
+            "argv": ["sh", "%s/%s/run.sh" % (GATE_LAYERS, runtime[0]), "depthai-python", "-u", "%s/%s/%s" % (GATE_LAYERS, appName, script)],
             "env": {"DAI2DAI_DEVICES": ",".join(ips), "APP_SECONDS": seconds}})
         sessions[ip] = session["id"]
         print("%s: gate started %s as app session %s" % (ip, script, session["id"]), flush=True)
