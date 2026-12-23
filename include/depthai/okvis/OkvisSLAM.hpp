@@ -110,6 +110,11 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
         detectionThreshold = thresh;
     }
 
+    /// Absolute Harris corner threshold (noise floor). <= 0 = default.
+    void setAbsoluteThreshold(double thresh) {
+        absoluteThreshold = thresh;
+    }
+
     /// Number of keyframes in the optimization window. 0 = default.
     void setNumKeyframes(int kfs) {
         numKeyframes = kfs;
@@ -187,6 +192,7 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     int numThreads = 0;
     int maxKeypoints = 0;
     double detectionThreshold = 0.0;
+    double absoluteThreshold = 0.0;
     int numKeyframes = 0;
     std::optional<bool> onlineExtrinsics;
     bool publishMapPoints = false;

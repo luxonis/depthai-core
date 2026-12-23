@@ -26,6 +26,10 @@
 #include <okvis/cameras/RadialTangentialDistortion8.hpp>
 #include <opencv2/core.hpp>
 #include <thread>
+#ifdef __aarch64__
+    #include <pthread.h>
+    #include <sched.h>
+#endif
 
 #include "../utility/PimplImpl.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
@@ -90,6 +94,8 @@ cv::Mat toGray8(const std::shared_ptr<ImgFrame>& frame) {
             uint8_t* dst = img.ptr<uint8_t>(y);
             for(int x = 0; x < w; x++) dst[x] = static_cast<uint8_t>(row[x] >> 8);
         }
+    } else if(stride == static_cast<size_t>(w)) {
+        std::memcpy(img.data, src, static_cast<size_t>(w) * static_cast<size_t>(h));
     } else {
         for(int y = 0; y < h; y++) {
             std::memcpy(img.ptr<uint8_t>(y), src + y * stride, static_cast<size_t>(w));
@@ -194,6 +200,44 @@ void ensureGlogInitialized() {
         FLAGS_logtostderr = 1;
     });
 }
+
+#ifdef __aarch64__
+class BigCoreAffinity {
+    cpu_set_t callerSet;
+    bool active = false;
+
+   public:
+    BigCoreAffinity() {
+        std::vector<std::pair<int, int>> caps;
+        int maxCap = 0;
+        for(int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+            std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpu_capacity");
+            int cap = 0;
+            if(f >> cap && cap > 0) {
+                caps.emplace_back(cpu, cap);
+                maxCap = std::max(maxCap, cap);
+            }
+        }
+        if(caps.empty() || maxCap <= 0) return;
+        cpu_set_t big;
+        CPU_ZERO(&big);
+        int bigCount = 0;
+        for(const auto& [cpu, cap] : caps) {
+            if(cap * 2 >= maxCap) {
+                CPU_SET(cpu, &big);
+                ++bigCount;
+            }
+        }
+        if(bigCount == 0 || static_cast<size_t>(bigCount) >= caps.size()) return;
+        if(pthread_getaffinity_np(pthread_self(), sizeof(callerSet), &callerSet) == 0 && pthread_setaffinity_np(pthread_self(), sizeof(big), &big) == 0) {
+            active = true;
+        }
+    }
+    ~BigCoreAffinity() {
+        if(active) pthread_setaffinity_np(pthread_self(), sizeof(callerSet), &callerSet);
+    }
+};
+#endif
 
 }  // namespace
 
@@ -437,7 +481,14 @@ class OkvisSLAM::Impl {
 };
 
 OkvisSLAM::OkvisSLAM() = default;
-OkvisSLAM::~OkvisSLAM() = default;
+OkvisSLAM::~OkvisSLAM() {
+    auto& d = *pimpl;
+    d.stopping = true;
+    d.initCv.notify_all();
+    if(d.estimator && !d.estimatorStopped.exchange(true)) {
+        d.estimator->stopThreading();
+    }
+}
 
 void OkvisSLAM::buildInternal() {
     sync->out.link(inSync);
@@ -576,14 +627,14 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         d.params.imu.g0 = Eigen::Vector3d::Zero();
         d.params.imu.a0 = Eigen::Vector3d::Zero();
 
-        // Frontend defaults (36.0 matches OKVIS2 EuRoC/TUM-VI configs; scaling up to 44+ hurts 20 Hz timing on OAK4)
+        // Frontend defaults (36.0 matches OKVIS2 EuRoC/TUM-VI configs; absolute_threshold=20.0 matches oak4-ffc-drone-kit and keeps dark/low-texture corners)
         d.params.frontend.detection_threshold = 36.0;
-        d.params.frontend.absolute_threshold = 150.0;
+        d.params.frontend.absolute_threshold = 20.0;
         d.params.frontend.matching_threshold = 60.0;
         d.params.frontend.octaves = 0;
 #ifdef __aarch64__
         d.params.frontend.max_num_keypoints = 200;
-        d.params.frontend.num_matching_threads = 3;
+        d.params.frontend.num_matching_threads = 1;
 #else
         d.params.frontend.max_num_keypoints = 600;
         d.params.frontend.num_matching_threads = 4;
@@ -603,7 +654,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
         d.params.estimator.realtime_max_iterations = 8;
         d.params.estimator.realtime_time_limit = 0.030;
 #ifdef __aarch64__
-        d.params.estimator.realtime_num_threads = 2;
+        d.params.estimator.realtime_num_threads = 1;
         d.params.estimator.full_graph_num_threads = 1;
 #else
         d.params.estimator.realtime_num_threads = 3;
@@ -611,7 +662,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
 #endif
         d.params.estimator.full_graph_iterations = 15;
         d.params.estimator.p_dbow = 0.4;
-        d.params.estimator.drift_percentage_heuristic = 1.35;
+        d.params.estimator.drift_percentage_heuristic = 2.0;
 
         d.params.output.display_matches = false;
         d.params.output.display_overhead = false;
@@ -634,6 +685,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
     }
     if(maxKeypoints > 0) d.params.frontend.max_num_keypoints = maxKeypoints;
     if(detectionThreshold > 0.0) d.params.frontend.detection_threshold = detectionThreshold;
+    if(absoluteThreshold > 0.0) d.params.frontend.absolute_threshold = absoluteThreshold;
     if(numKeyframes > 0) d.params.estimator.num_keyframes = numKeyframes;
 
     // Compute T_i_body = T_SC[0] * OPTICAL_TO_FLU^-1 (matches BasaltVIO frame convention)
@@ -645,6 +697,9 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
     }
 
     const std::string vocDir = findVocabularyDir(vocabularyDir);
+#ifdef __aarch64__
+    BigCoreAffinity bigCores;
+#endif
     d.estimator = std::make_unique<okvis::ThreadedSlam>(d.params, vocDir);
     d.estimator->setBlocking(blocking);
     if(!finalTrajectoryPath.empty()) {
@@ -656,6 +711,7 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
                                                   std::shared_ptr<const okvis::AlignedMap<okvis::StateId, okvis::State>> /*updatedStates*/,
                                                   std::shared_ptr<const okvis::MapPointVector> landmarks) {
         auto& impl = *pimpl;
+        if(impl.stopping) return;
         const int64_t tNs = static_cast<int64_t>(state.timestamp.toNSec());
         const auto frame = impl.takeFrame(tNs);
 
@@ -691,26 +747,31 @@ void OkvisSLAM::initialize(const std::vector<std::shared_ptr<ImgFrame>>& frames)
             out->setSequenceNum(frame->getSequenceNum());
         }
 
-        transform.send(out);
-        if(frame) passthrough.send(frame);
+        try {
+            if(impl.stopping) return;
+            transform.send(out);
+            if(frame) passthrough.send(frame);
 
-        if(publishMapPoints && landmarks && !landmarks->empty()) {
-            std::vector<Point3f> pts;
-            pts.reserve(landmarks->size());
-            for(const auto& lm : *landmarks) {
-                if(std::abs(lm.point[3]) < 1e-6) continue;
-                const Eigen::Vector3d pW = lm.point.head<3>() / lm.point[3];
-                const Eigen::Vector3d pMap = impl.localTransform * pW;
-                pts.emplace_back(static_cast<float>(pMap.x()), static_cast<float>(pMap.y()), static_cast<float>(pMap.z()));
+            if(publishMapPoints && landmarks && !landmarks->empty()) {
+                std::vector<Point3f> pts;
+                pts.reserve(landmarks->size());
+                for(const auto& lm : *landmarks) {
+                    if(std::abs(lm.point[3]) < 1e-6) continue;
+                    const Eigen::Vector3d pW = lm.point.head<3>() / lm.point[3];
+                    const Eigen::Vector3d pMap = impl.localTransform * pW;
+                    pts.emplace_back(static_cast<float>(pMap.x()), static_cast<float>(pMap.y()), static_cast<float>(pMap.z()));
+                }
+                if(!pts.empty()) {
+                    auto pcl = std::make_shared<PointCloudData>();
+                    pcl->setPoints(pts);
+                    pcl->setTimestamp(out->getTimestamp());
+                    pcl->setTimestampDevice(out->getTimestampDevice());
+                    pcl->setSequenceNum(out->getSequenceNum());
+                    mapPoints.send(pcl);
+                }
             }
-            if(!pts.empty()) {
-                auto pcl = std::make_shared<PointCloudData>();
-                pcl->setPoints(pts);
-                pcl->setTimestamp(out->getTimestamp());
-                pcl->setTimestampDevice(out->getTimestampDevice());
-                pcl->setSequenceNum(out->getSequenceNum());
-                mapPoints.send(pcl);
-            }
+        } catch(const MessageQueue::QueueException&) {
+            return;
         }
     });
 
@@ -824,6 +885,9 @@ void OkvisSLAM::imuCB(std::shared_ptr<ADatatype> imuData) {
 
 void OkvisSLAM::run() {
     auto& d = *pimpl;
+#ifdef __aarch64__
+    BigCoreAffinity bigCores;
+#endif
     {
         std::unique_lock<std::mutex> lck(d.initMtx);
         d.initCv.wait(lck, [&]() { return d.ready.load() || d.stopping.load() || !mainLoop(); });
@@ -850,9 +914,6 @@ void OkvisSLAM::stop() {
     auto& d = *pimpl;
     d.stopping = true;
     d.initCv.notify_all();
-    if(d.estimator && !d.estimatorStopped.exchange(true)) {
-        d.estimator->stopThreading();
-    }
     ThreadedNode::stop();
 }
 

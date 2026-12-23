@@ -35,6 +35,7 @@ void bind_okvisslamnode(pybind11::module& m, void* pCallstack) {
         .def("setNumThreads", &OkvisSLAM::setNumThreads, py::arg("threads"))
         .def("setMaxKeypoints", &OkvisSLAM::setMaxKeypoints, py::arg("maxKeypoints"))
         .def("setDetectionThreshold", &OkvisSLAM::setDetectionThreshold, py::arg("threshold"))
+        .def("setAbsoluteThreshold", &OkvisSLAM::setAbsoluteThreshold, py::arg("threshold"))
         .def("setNumKeyframes", &OkvisSLAM::setNumKeyframes, py::arg("numKeyframes"))
         .def("setOnlineExtrinsics", &OkvisSLAM::setOnlineExtrinsics, py::arg("enable"))
         .def("setPublishMapPoints", &OkvisSLAM::setPublishMapPoints, py::arg("publish"))
