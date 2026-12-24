@@ -19,8 +19,9 @@ export ASAN_OPTIONS=alloc_dealloc_mismatch=0:abort_on_error=1:suppressions=/tmp/
 export UBSAN_OPTIONS=handle_segv=0:handle_sigbus=0:handle_sigill=0:handle_sigfpe=0:handle_abort=0:handle_sigtrap=0
 
 # Dynamic calibration library (DynamicCalibration / AutoCalibration nodes) thread policy.
-# Every image load is a short burst on all cores; keeping the prime core (cpu5) free costs ~14 % calibration
-# throughput and leaves one fast core to the rest of the pipeline. A DynamicCalibration::setThreadPolicy()
-# call from the host overrides these defaults.
-export DCL_OPENCV_THREADS=5
+# One image at a time on four threads: a second worker holds another image's buffers in memory, and OpenCV runs its
+# loops on one thread while the first worker uses the pool. cpu5, the prime core, stays free for the rest of the
+# pipeline. A DynamicCalibration::setThreadPolicy() call from the host overrides these defaults.
+export DCL_SCHEDULER_THREADS=1
+export DCL_OPENCV_THREADS=4
 export DCL_THREAD_AFFINITY=0-4
