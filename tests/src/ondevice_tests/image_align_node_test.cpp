@@ -90,21 +90,30 @@ void runImageAlignTest(bool useDepth, bool runOnHost, dai::ImgResizeMode resizeM
         align->setRunOnHost(true);
     }
 
-    auto alignedQueue = align->outputAligned.createOutputQueue();
-    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue(16, true);
+    auto passthroughQueue = align->passthroughInput.createOutputQueue(16, true);
     auto alignToQueue = rgbOut->createOutputQueue();
     p.start();
 
-    auto alignToFrame = alignToQueue->get<dai::ImgFrame>();
+    constexpr auto frameTimeout = std::chrono::seconds(10);
+    bool timedOut = false;
+    auto alignToFrame = alignToQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+    UNSCOPED_INFO("Timed out waiting for the RGB reference frame on alignToQueue");
+    REQUIRE_FALSE(timedOut);
     REQUIRE(alignToFrame != nullptr);
     const auto alignToIntrinsics = alignToFrame->transformation.getIntrinsicMatrix();
 
     constexpr size_t N = 20;
-    for(size_t i = 0; i < N; ++i) {
-        auto aligned = alignedQueue->get<dai::ImgFrame>();
+    for(size_t pairIndex = 0; pairIndex < N; ++pairIndex) {
+        CAPTURE(pairIndex);
+        auto aligned = alignedQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for an aligned frame on alignedQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(aligned != nullptr);
         requireAlignedFrameMetadata(*aligned, *alignToFrame);
-        auto inputFrame = passthroughQueue->get<dai::ImgFrame>();
+        auto inputFrame = passthroughQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for a passthrough frame on passthroughQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(inputFrame != nullptr);
         requireInputMetadata(*aligned, *inputFrame);
         REQUIRE(aligned->transformation.isAlignedTo(alignToFrame->transformation));

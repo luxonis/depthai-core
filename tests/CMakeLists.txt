@@ -960,7 +960,7 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
-dai_set_test_labels(flash_eeprom_fields_test ondevice rvc2_all rvc4 rvc4ffc)
+dai_set_test_labels(flash_eeprom_fields_test ondevice rvc2_all rvc4 ci_nightly)
 
 # Neural network test
 if(DEPTHAI_FETCH_ARTIFACTS)
@@ -1334,6 +1334,12 @@ dai_set_test_labels(stereo_depth_node_test ondevice rvc2_all rvc4 ci)
 # Pixel geometry regression: synthetic inputs through on-device stereo and alignment.
 dai_add_test(stereo_depth_alignment_test src/ondevice_tests/stereo_depth_alignment_test.cpp)
 dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
+
+# Distortion refinement math and CalibrationHandler API
+dai_add_test(distortion_refinement_test src/onhost_tests/distortion_refinement_test.cpp)
+dai_set_test_labels(distortion_refinement_test onhost ci)
+dai_add_test(distortion_refinement_device_test src/ondevice_tests/distortion_refinement_device_test.cpp)
+dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
 
 dai_add_test(stereo_depth_with_network_test src/ondevice_tests/stereo_depth_with_network_test.cpp)
 dai_set_test_labels(stereo_depth_with_network_test ondevice rvc2_all rvc4 ci)

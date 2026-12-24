@@ -885,6 +885,10 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
 
 void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
     logger->trace("Applying calibration to device");
+    if(flash && !handler.getEepromData().distortionRefinements.empty()) {
+        logger->warn("Applying calibration at runtime only. To flash it, remove distortion refinements with CalibrationHandler::clearDistortionRefinement");
+        flash = false;
+    }
     applyCalibration(handler, flash);
     calibrationHandler = handler;
 
