@@ -846,15 +846,13 @@ void PipelineImpl::enableDistortionRefinement(bool enable) {
 
 void PipelineImpl::validateDistortionRefinement() const {
     if(!globalProperties.distortionRefinement) return;
-    static const std::unordered_set<std::string> nodesWithoutRefinement = {"Align",  // A node leaves this list once it applies the refinement
-                                                                           "BasaltVIO",
-                                                                           "ImageAlign",
-                                                                           "MultiDeviceCalibration",
-                                                                           "RTABMapSLAM",
-                                                                           "RTABMapVIO",
-                                                                           "Stitching",
-                                                                           "ToF",
-                                                                           "ToFStereoFusion"};
+    static const std::unordered_set<std::string> openCvModelNodes = {// They read raw images; a node leaves this list once it applies the refinement
+                                                                     "BasaltVIO",
+                                                                     "MultiDeviceCalibration",
+                                                                     "RTABMapSLAM",
+                                                                     "RTABMapVIO",
+                                                                     "ToF",
+                                                                     "ToFStereoFusion"};
     std::string conflict;
     const auto refuse = [&conflict](const std::string& what) {
         if(conflict.empty()) conflict = what;
@@ -865,30 +863,19 @@ void PipelineImpl::validateDistortionRefinement() const {
         for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
     }
     for(const auto& node : getAllNodes()) {
-        if(nodesWithoutRefinement.count(node->getName()) != 0) refuse(node->getName());
+        if(openCvModelNodes.count(node->getName()) != 0) {
+            Logging::getInstance().logger.info("{} uses the OpenCV lens model without the distortion refinements", node->getName());
+        }
         if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
             const auto socket = camera->getBoardSocket();
             const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
             DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
             if(!utility::findDistortionRefinement(device->getCalibration().getEepromData(), socket)) {
                 Logging::getInstance().logger.info("Camera {} has no distortion refinement; its OpenCV model is used as it is", toString(socket));
-                continue;
+            } else {
+                hasRefinement = true;
             }
-            hasRefinement = true;
-            for(const auto& request : camera->properties.outputRequests) {
-                if(request.enableUndistortion.value_or(false)) {
-                    refuse("the undistortion of " + toString(socket) + " (enableUndistortion in requestOutput, which nodes like SpatialDetectionNetwork set)");
-                }
-            }
-        } else if(const auto manip = std::dynamic_pointer_cast<node::ImageManip>(node)) {
-            if(manip->initialConfig->base.undistort) refuse("ImageManip undistortion");
         } else if(const auto stereo = std::dynamic_pointer_cast<node::StereoDepth>(node)) {
-            using DepthAlign = StereoDepthConfig::AlgorithmControl::DepthAlign;
-            const auto align = stereo->initialConfig->algorithmControl.depthAlign;
-            if(stereo->inputAlignTo.isConnected() || stereo->properties.depthAlignCamera != CameraBoardSocket::AUTO || align == DepthAlign::LEFT
-               || align == DepthAlign::RIGHT || align == DepthAlign::CENTER) {
-                refuse("StereoDepth depth alignment to an unrectified image");
-            }
             if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");
             if(stereo->properties.useHomographyRectification.value_or(false))
                 refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");

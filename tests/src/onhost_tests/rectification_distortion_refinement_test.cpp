@@ -9,6 +9,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "opencv2/calib3d.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -182,4 +183,50 @@ TEST_CASE("A pipeline without cameras refuses to start on an invalid distortion 
 
 TEST_CASE("Rectification applies the distortion refinement to a pair that OpenCV alone would pass through") {
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1}, 0.0f)) CHECK(error < 2.0);
+}
+
+TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and chroma planes") {
+    const bool refinement = GENERATE(true, false);
+    CAPTURE(refinement);
+    const auto calib = calibration(1, -0.05f);  // Only the first camera has a refinement
+    dai::Pipeline pipeline(false);
+    pipeline.setCalibrationData(calib);
+    pipeline.enableDistortionRefinement(refinement);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(true);
+    manip->initialConfig->setUndistort(true);
+    manip->setMaxOutputFrameSize(WIDTH * HEIGHT * 2);
+    auto input = manip->inputImage.createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+    const auto errors = [&](const std::shared_ptr<dai::ImgFrame>& luma, const dai::ImgFrame& half) {
+        std::vector<std::uint8_t> data(luma->getData().begin(), luma->getData().end());
+        for(const auto value : half.getData()) data.insert(data.end(), 2, value);
+        luma->setType(dai::ImgFrame::Type::NV12);
+        luma->fb.p2Offset = luma->fb.p3Offset = WIDTH * HEIGHT;
+        luma->setData(data);
+        input->send(luma);
+        bool timedOut = false;
+        const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        dai::ImgFrame chroma;
+        chroma.setWidth(WIDTH / 2);
+        chroma.setHeight(HEIGHT / 2);
+        chroma.setStride(WIDTH / 2);
+        std::vector<std::uint8_t> u;
+        for(int y = 0; y < HEIGHT / 2; ++y) {
+            for(int x = 0; x < WIDTH / 2; ++x) u.push_back(frame->getData()[frame->fb.p2Offset + y * frame->getStride() + 2 * x]);
+        }
+        chroma.setData(u);
+        return std::array<double, 2>{{meanPatternError(*frame, 1), meanPatternError(chroma, 2)}};
+    };
+    for(const auto socket : {SOCKETS[0], SOCKETS[1], SOCKETS[0]}) {  // The refinement follows the camera of the frame
+        const auto [luma, chroma] = errors(renderedFrame(calib, socket, 1), *renderedFrame(calib, socket, 2));
+        CAPTURE(socket, luma, chroma);
+        const bool matches = refinement || socket == SOCKETS[1];
+        CHECK((luma < 2.0) == matches);
+        CHECK((chroma < 4.0) == matches);
+    }
+    const auto pinhole = calibration(0, 0.0f);
+    CHECK(errors(renderedFrame(pinhole, SOCKETS[0], 1), *renderedFrame(pinhole, SOCKETS[0], 2))[0] < 2.0);  // Undistorted before: not refined again
 }

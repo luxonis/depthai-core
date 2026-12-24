@@ -106,5 +106,19 @@ std::vector<std::array<double, 2>> refinePixels(const DistortionRefinement& refi
     return raw;
 }
 
+ImageRefinementLookup::ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration) : readCalibration(std::move(readCalibration)) {}
+
+std::shared_ptr<const DistortionRefinement> ImageRefinementLookup::find(CameraBoardSocket socket, const std::vector<float>& imageDistortion) {
+    if(lastSocket == socket && lastDistortion == imageDistortion) return refinement;
+    refinement = nullptr;
+    const auto eeprom = readCalibration();
+    if(eeprom && hasCalibratedDistortion(*eeprom, socket, imageDistortion)) {
+        if(auto found = findDistortionRefinement(*eeprom, socket)) refinement = std::make_shared<const DistortionRefinement>(std::move(*found));
+    }
+    lastSocket = socket;
+    lastDistortion = imageDistortion;
+    return refinement;
+}
+
 }  // namespace utility
 }  // namespace dai

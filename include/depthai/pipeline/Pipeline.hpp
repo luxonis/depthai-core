@@ -461,10 +461,12 @@ class Pipeline {
 
     /**
      * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) when
-     * StereoDepth and Rectification rectify images. Off by default. A camera without a refinement keeps using its OpenCV
-     * model. While on, the pipeline refuses to start when a refinement is invalid, or when the calibration has refinements
-     * and a node that undistorts or aligns images cannot apply them yet. ImgTransformation maps points with the OpenCV model alone.
-     * DynamicCalibration and AutoCalibration estimate the camera poses with the OpenCV model alone and keep the refinements.
+     * StereoDepth and Rectification rectify images, and when Camera (enableUndistortion) and ImageManip undistort them. Off by
+     * default. Raw images stay raw, and a camera without a refinement keeps using its OpenCV model. While on, the pipeline
+     * refuses to start when a refinement is invalid, or when the calibration has refinements and StereoDepth has a custom mesh
+     * or homography rectification. Align depth to an undistorted image, as without refinements.
+     * ImgTransformation and the nodes that read raw images, like VIO and ToF, use the OpenCV model alone.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with it too, and keep the refinements.
      */
     void enableDistortionRefinement(bool enable = true) {
         impl()->enableDistortionRefinement(enable);
