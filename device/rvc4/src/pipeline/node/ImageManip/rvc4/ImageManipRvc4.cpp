@@ -734,6 +734,7 @@ void WarpQ::buildUndistort(bool enable,
     } else {
         undistortImpl = nullptr;
         this->enableUndistort = false;
+        this->undistortOneShot = false;
     }
 }
 
