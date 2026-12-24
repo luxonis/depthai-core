@@ -1300,7 +1300,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::runLoadImage(const bool blocki
             const auto message =
                 fmt::format("DynamicCalibration image geometry changed for {}. Restart the pipeline with a fixed unrectified stream.", toString(sensor.socket));
             logger->warn("{}", message);
-            startCalibrationCommand.reset();
             coverageOutput.send(std::make_shared<CoverageData>());
             calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
             return ErrorCode::IMAGE_GEOMETRY_CHANGED;
@@ -1809,8 +1808,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clo
 #endif
     }
 
-    if(error == ErrorCode::MARKERS_NOT_VISIBLE) {
-        reportMarkersNotVisible();
+    if(error == ErrorCode::MARKERS_NOT_VISIBLE || error == ErrorCode::IMAGE_GEOMETRY_CHANGED) {
+        if(error == ErrorCode::MARKERS_NOT_VISIBLE) reportMarkersNotVisible();
         previousLoadingAndCalibrationTime = std::chrono::steady_clock::now();
         return error;
     }
