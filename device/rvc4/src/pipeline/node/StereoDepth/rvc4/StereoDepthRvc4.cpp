@@ -621,6 +621,11 @@ void StereoDepth::_ThreadStereo() {
             pConfig = inputConfig.tryGet<StereoDepthConfig>();
         }
 
+        if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
+            logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
+            pConfig = nullptr;
+        }
+
         if(pConfig) {
             logger->debug("Got new stereoConfig..");
             auto rawCfg = *pConfig;
@@ -629,13 +634,6 @@ void StereoDepth::_ThreadStereo() {
             stereoConfig = StereoConfig(rawCfg);
             err = stereoDepth.Config(stereoConfig);
             appliedSearchDir = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfig.eSearchDir);
-
-            bool oldExtendedMode = extendedMode;
-
-            if(!oldExtendedMode && rawCfg.algorithmControl.enableExtended) {
-                logger->error("Extended mode runtime config is not yet supported!");
-                continue;
-            }
 
             extendedMode = rawCfg.algorithmControl.enableExtended;
 

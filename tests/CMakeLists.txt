@@ -1045,7 +1045,7 @@ dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
 
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
-dai_set_test_labels(pointcloud_test ondevice rvc2_all ci)
+dai_set_test_labels(pointcloud_test ondevice rvc2_all rvc4 ci)
 dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
