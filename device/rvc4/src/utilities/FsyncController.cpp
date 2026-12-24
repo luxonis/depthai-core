@@ -41,6 +41,8 @@ namespace {
     uint32_t constexpr FSYNC_STM_FPS_FIXED_POINT_SCALE = (1UL << FSYNC_STM_FPS_FIXED_POINT);
 
     uint32_t constexpr LED_BRIGHTNESS_MAX = 255;
+
+    uint32_t constexpr STM_FW_DUTY_2048 = 9;  // First STM firmware with the duty range 0-2048, which an inverted pulse needs
 }
 
 FsyncControllerLed::FsyncControllerLed(const char* ledName, const char* label, std::recursive_mutex &mtx) : mtx(mtx), ledName(ledName), label(label) {
@@ -132,6 +134,8 @@ FsyncController::FsyncController()
         m_ioctl_failure = true;
         m_openErrno = err;
         DAI_ERROR("Failed to open the fsync-stm device {} (code: {})", strerror(err), err);
+    } else {
+        readStmFwVersion();
     }
 
     float test = 30.0f;
@@ -274,27 +278,15 @@ FsyncController& FsyncController::getInstance() {
     return instance;
 }
 
-static std::optional<int> fsyncDutyCycle;
-int FsyncController::getDutyCycle(int stmFd) {
+void FsyncController::readStmFwVersion() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
-    if(fsyncDutyCycle.has_value()) {
-        return fsyncDutyCycle.value();
-    }
     struct fsync_stm_ioctl_info_data stmInfo {};
     if(-1 == ioctl(stmFd, GET_INFO, &stmInfo)) {
         DAI_ERROR("Failed to read fsync-stm firmware version. {}. Defaulting fsync duty cycle to 1!", strerror(errno));
-        return 1;
+        return;
     }
     stmFwVersion = stmInfo.fw_ver;
-    if(9 <= stmInfo.fw_ver) {
-        fsyncDutyCycle = 8;
-    } else {
-        fsyncDutyCycle = 1;
-    }
-    DAI_CHECK_IN(fsyncDutyCycle.has_value());
-    return fsyncDutyCycle.value();
 }
 
 float FsyncController::getFps(int id) {
@@ -308,38 +300,39 @@ void FsyncController::registerChannelForExposureUpdates(int id) {
     m_updatedChannels.emplace(id);
 }
 
-int FsyncController::getPinDuty(int stmFd, int id) {
+int FsyncController::getPinPolarity(int id) {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    const int duty = getDutyCycle(stmFd);
-    auto it = pinPolarity.find(id);
-    if(it == pinPolarity.end() || it->second == 0) {
-        return duty;
-    }
-    return 2048 - duty;  // Same pulse width, its falling edge at the start of the period (STM fw 9+: duty range 0-2048)
+    const auto it = requestedPolarity.find(id);
+    return it != requestedPolarity.end() && stmFwVersion.value_or(0) >= STM_FW_DUTY_2048 ? it->second : 0;
+}
+
+int FsyncController::getPinDuty(int id) {
+    std::unique_lock<std::recursive_mutex> lock(mtx);
+    const int duty = stmFwVersion.value_or(0) >= STM_FW_DUTY_2048 ? 8 : 1;
+    return getPinPolarity(id) == 0 ? duty : 2048 - duty;  // Inverted: same pulse width, its falling edge at the start of the period
 }
 
 void FsyncController::resetPinPolarity() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    pinPolarity.clear();
+    requestedPolarity.clear();
 }
 
-int FsyncController::setFps(int id, float fps, int polarity) {
+std::optional<int> FsyncController::setFps(int id, float fps, int polarity) {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    if(polarity != 0) {
-        if(stmFd >= 0) {
-            (void)getDutyCycle(stmFd);  // Reads the STM firmware version
-        }
-        if(stmFwVersion < 9) {
-            DAI_WARN("Fsync pin {}: the STM firmware ({}) does not support an inverted fsync pulse, using the normal one", id, stmFwVersion);
-            polarity = 0;
-        }
+    if(!stmFwVersion && stmFd >= 0) {
+        readStmFwVersion();  // Failed in the constructor
     }
-    auto it = pinPolarity.find(id);
-    if(it != pinPolarity.end() && it->second != polarity) {
-        DAI_WARN("Fsync pin {} is shared by sensors that trigger on different edges, keeping polarity {}", id, it->second);
-        polarity = it->second;
+    const int pinRequest = requestedPolarity.emplace(id, polarity).first->second;
+    if(pinRequest != polarity) {
+        DAI_WARN("Fsync pin {} is shared by sensors that trigger on different edges, keeping polarity {}", id, pinRequest);
     }
-    pinPolarity[id] = polarity;
+    polarity = getPinPolarity(id);
+    if(polarity != pinRequest) {
+        DAI_WARN("Fsync pin {}: the STM firmware ({}) does not support an inverted fsync pulse, using the normal one",
+                 id,
+                 stmFwVersion ? std::to_string(*stmFwVersion) : "unknown version");
+    }
+    bool written = false;
     if(getExternalFrameSyncRole() == ExternalFrameSyncRole::SLAVE) {
         DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
 
@@ -347,16 +340,17 @@ int FsyncController::setFps(int id, float fps, int polarity) {
             .id = id,
             .fps = *((int*)&fps),
             .polarity = polarity,
-            .duty = getPinDuty(stmFd, id),
+            .duty = getPinDuty(id),
             .locked = false,
         };  // Slave mode still needs this ioctl (only polarity/duty used); this->fps is needed for exposure updates
 
-        if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
+        written = ioctl(stmFd, SET_PIN_STATE, &ioctl_data) != -1;
+        if(!written) {
             m_ioctl_failure = true;
             DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
         }
         this->fps = fps;
-        return polarity;
+        return written ? std::optional<int>(polarity) : std::nullopt;
     }
 
     configCount++;
@@ -373,11 +367,12 @@ int FsyncController::setFps(int id, float fps, int polarity) {
             .id = id,
             .fps = *((int*)&fps),
             .polarity = polarity,
-            .duty = getPinDuty(stmFd, id),
+            .duty = getPinDuty(id),
             .locked = false,
         };
 
-        if(ioctl(stmFd, SET_PIN_STATE, &ioctl_data) == -1) {
+        written = ioctl(stmFd, SET_PIN_STATE, &ioctl_data) != -1;
+        if(!written) {
             m_ioctl_failure = true;
             DAI_ERROR("Failed to perform ioctl() call to fsync-stm kernel driver and set FPS!: {} ({})", strerror(errno), errno);
         }
@@ -387,7 +382,7 @@ int FsyncController::setFps(int id, float fps, int polarity) {
     }
 
     printf("Using FSYNC STM?: %d\n", desc.isFsyncStm);
-    return polarity;
+    return written ? std::optional<int>(polarity) : std::nullopt;
 }
 
 bool FsyncController::isExternalFrameSyncSignalPresent()
@@ -449,8 +444,8 @@ float FsyncController::stopSetAndQueryActualFrequency(int pinId, float wantedFre
 
     struct fsync_stm_ioctl_pin_data pinData = {.id = pinId,
                                                .fps = *((int*)&(wantedFrequency)),
-                                               .polarity = pinPolarity.count(pinId) ? pinPolarity.at(pinId) : 0,
-                                               .duty = getPinDuty(stmFd, pinId),
+                                               .polarity = getPinPolarity(pinId),
+                                               .duty = getPinDuty(pinId),
                                                .locked = false};
     int ret = ioctl(stmFd, SET_PIN_STATE, &pinData);
     if(-1 == ret) {
@@ -504,7 +499,7 @@ void FsyncController::start() {
 }
 void FsyncController::stop() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
-    pinPolarity.clear();
+    requestedPolarity.clear();
     if (dotProjector.isOk()) {
         dotProjector.setIntensity(0);
     }

@@ -1273,11 +1273,12 @@ void Camera::buildStage2() {
             const int fallingEdge = (sidechannel != nullptr && sidechannel->ops.sensor_get_fsync_falling_edge != nullptr)
                                         ? sidechannel->ops.sensor_get_fsync_falling_edge(static_cast<uint32_t>(properties.boardSocket))
                                         : -1;
-            const int fsyncPolarity = FsyncController::getInstance().setFps(fsyncId, wantedStmFps, fallingEdge == 1 ? 1 : 0);
-            logger->info("FSync edge of {}: {}, {} pulse",
+            const std::optional<int> fsyncPolarity = FsyncController::getInstance().setFps(fsyncId, wantedStmFps, fallingEdge == 1 ? 1 : 0);
+            logger->info("FSync edge of {} (pin {}): {}, {}",
                          toString(properties.boardSocket),
+                         fsyncId,
                          fallingEdge == 1 ? "falling" : (fallingEdge == 0 ? "rising" : "not reported by CamX"),
-                         fsyncPolarity == 1 ? "inverted" : "normal");
+                         !fsyncPolarity ? "pulse not set" : (*fsyncPolarity == 1 ? "inverted pulse" : "normal pulse"));
             FsyncController::getInstance().addFsyncConsumer(properties.boardSocket);
 #endif
 
