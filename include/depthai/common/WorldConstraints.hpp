@@ -140,8 +140,7 @@ struct WorldConstraints {
         float markerLengthMeters = 0.0f;
         ArucoDictionary arucoDictionary = ArucoDictionary::DICT_4X4_50;
         int32_t firstMarkerId = 0;
-        bool solveBoardScale = false;
-        DEPTHAI_SERIALIZE_DECL(CharucoBoard, squaresX, squaresY, squareLengthMeters, markerLengthMeters, arucoDictionary, firstMarkerId, solveBoardScale);
+        DEPTHAI_SERIALIZE_DECL(CharucoBoard, squaresX, squaresY, squareLengthMeters, markerLengthMeters, arucoDictionary, firstMarkerId);
     };
 
     MarkerType markerType = MarkerType::ARUCO;
@@ -154,8 +153,6 @@ struct WorldConstraints {
     /// solves a shared printed marker-size scale across all markers. Requires at least two markers spanning >= 2x
     /// depth (or one marker >= 2 m away) to separate marker size from principal-point shift cleanly.
     bool correctPrincipalPoints = false;
-    /// With correctPrincipalPoints: expected fractional uncertainty (one sigma) of the typed marker sizes.
-    float markerSizeTolerance = 0.02f;
     /// Selects manual stereo calibration from synchronized board placements. Give the board on its own.
     std::optional<CharucoBoard> charucoBoard;
 
@@ -178,15 +175,7 @@ struct WorldConstraints {
     /// refers to a marker id above kLuxonisMarkerIdMax.
     void validate() const;
 
-    DEPTHAI_SERIALIZE_DECL(WorldConstraints,
-                           markerType,
-                           arucoDictionary,
-                           markerDistances,
-                           socketDistances,
-                           markerSizes,
-                           correctPrincipalPoints,
-                           markerSizeTolerance,
-                           charucoBoard);
+    DEPTHAI_SERIALIZE_DECL(WorldConstraints, markerType, arucoDictionary, markerDistances, socketDistances, markerSizes, correctPrincipalPoints, charucoBoard);
 
    private:
     static WorldConstraints parseJson(const nlohmann::json& json);

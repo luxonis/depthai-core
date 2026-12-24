@@ -299,17 +299,10 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
     if(json.is_object() && json.contains("lengthUnit")) {  // Rejects typos but keeps the input forms of earlier SDK versions
         throw std::invalid_argument("WorldConstraints: \"lengthUnit\" is not supported, every distance and size is in meters");
     }
-    requireObjectWithKeys(json,
-                          "the constraints",
-                          {"markerType",
-                           "arucoDictionary",
-                           "dictionary",
-                           "markerDistances",
-                           "socketDistances",
-                           "markerSizes",
-                           "correctPrincipalPoints",
-                           "markerSizeTolerance",
-                           "charucoBoard"});
+    requireObjectWithKeys(
+        json,
+        "the constraints",
+        {"markerType", "arucoDictionary", "dictionary", "markerDistances", "socketDistances", "markerSizes", "correctPrincipalPoints", "charucoBoard"});
     WorldConstraints constraints;
     if(json.contains("markerType")) {
         const auto& type = json.at("markerType");
@@ -339,17 +332,9 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
         }
         constraints.correctPrincipalPoints = val.get<bool>();
     }
-    if(json.contains("markerSizeTolerance")) {
-        const auto& val = json.at("markerSizeTolerance");
-        if(!val.is_number()) {
-            throw std::invalid_argument("WorldConstraints: \"markerSizeTolerance\" must be a number, got " + val.dump());
-        }
-        constraints.markerSizeTolerance = static_cast<float>(val.get<double>());
-    }
     if(json.contains("charucoBoard")) {
         const auto& board = json.at("charucoBoard");
-        requireObjectWithKeys(
-            board, "charucoBoard", {"squaresX", "squaresY", "squareLengthMeters", "markerLengthMeters", "arucoDictionary", "firstMarkerId", "solveBoardScale"});
+        requireObjectWithKeys(board, "charucoBoard", {"squaresX", "squaresY", "squareLengthMeters", "markerLengthMeters", "arucoDictionary", "firstMarkerId"});
         WorldConstraints::CharucoBoard config;
         config.squaresX = int32FromJson(board.at("squaresX"), "charucoBoard.squaresX");
         config.squaresY = int32FromJson(board.at("squaresY"), "charucoBoard.squaresY");
@@ -359,13 +344,6 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
         config.arucoDictionary = dictionaryValue.is_string() ? arucoDictionaryFromString(dictionaryValue.get<std::string>())
                                                              : static_cast<ArucoDictionary>(int32FromJson(dictionaryValue, "charucoBoard.arucoDictionary"));
         if(board.contains("firstMarkerId")) config.firstMarkerId = markerIdFromJson(board.at("firstMarkerId"));
-        if(board.contains("solveBoardScale")) {
-            const auto& solveScale = board.at("solveBoardScale");
-            if(!solveScale.is_boolean()) {
-                throw std::invalid_argument("WorldConstraints: charucoBoard.solveBoardScale must be a boolean");
-            }
-            config.solveBoardScale = solveScale.get<bool>();
-        }
         constraints.charucoBoard = config;
     }
     constraints.validate();
@@ -410,7 +388,6 @@ nlohmann::json WorldConstraints::toJson() const {
             {"markerLengthMeters", board.markerLengthMeters},
             {"arucoDictionary", toString(board.arucoDictionary)},
             {"firstMarkerId", board.firstMarkerId},
-            {"solveBoardScale", board.solveBoardScale},
         };
         return json;
     }
@@ -435,7 +412,6 @@ nlohmann::json WorldConstraints::toJson() const {
     json["markerSizes"] = markerSizesJson;
     if(correctPrincipalPoints) {
         json["correctPrincipalPoints"] = true;
-        json["markerSizeTolerance"] = markerSizeTolerance;
     }
     return json;
 }
@@ -518,10 +494,6 @@ void WorldConstraints::validate() const {
             throw std::invalid_argument("WorldConstraints: " + what + " is given twice");
         }
         checkDistance(size.size, what);
-    }
-    if(!std::isfinite(markerSizeTolerance) || markerSizeTolerance < 0.0f) {
-        throw std::invalid_argument("WorldConstraints: markerSizeTolerance must be a non-negative, finite fraction, got "
-                                    + std::to_string(markerSizeTolerance));
     }
     if(toString(markerType) == "UNKNOWN") {
         throw std::invalid_argument("WorldConstraints: unknown markerType " + std::to_string(static_cast<int32_t>(markerType)));

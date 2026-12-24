@@ -43,14 +43,13 @@ TEST_CASE("World constraints round-trip a printed ChArUco board", "[world-constr
     const auto json = nlohmann::json::parse(R"({
         "charucoBoard": {
             "squaresX": 10, "squaresY": 8, "squareLengthMeters": 0.06, "markerLengthMeters": 0.045,
-            "arucoDictionary": "DICT_4X4_1000", "firstMarkerId": 360, "solveBoardScale": true
+            "arucoDictionary": "DICT_4X4_1000", "firstMarkerId": 360
         }
     })");
     const auto constraints = dai::WorldConstraints::fromJson(json);
     REQUIRE_FALSE(constraints.empty());
     REQUIRE(constraints.charucoBoard.has_value());
     CHECK(constraints.charucoBoard->firstMarkerId == 360);
-    CHECK(constraints.charucoBoard->solveBoardScale);
     const auto roundTrip = dai::WorldConstraints::fromJson(constraints.toJson());
     CHECK(roundTrip.toJson() == constraints.toJson());
     const nlohmann::json serialized = constraints;
@@ -788,17 +787,13 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     namespace validation = dai::node::detail;
     const auto parsed = dai::WorldConstraints::fromJsonString(R"({
         "markerSizes": [{"marker": 0, "size": 0.10}, {"marker": 1, "size": 0.10}],
-        "correctPrincipalPoints": true,
-        "markerSizeTolerance": 0.05
+        "correctPrincipalPoints": true
     })");
     REQUIRE(parsed.correctPrincipalPoints);
-    REQUIRE(parsed.markerSizeTolerance == Catch::Approx(0.05f));
     const auto roundTrip = dai::WorldConstraints::fromJson(parsed.toJson());
     REQUIRE(roundTrip.correctPrincipalPoints);
-    REQUIRE(roundTrip.markerSizeTolerance == Catch::Approx(0.05f));
     REQUIRE_THROWS_AS(dai::WorldConstraints::fromJsonString(R"({"markerSizes":[{"marker":0,"size":0.1}],"correctPrincipalPoints":"yes"})"),
                       std::invalid_argument);
-    REQUIRE_THROWS_AS(dai::WorldConstraints::fromJsonString(R"({"markerSizes":[{"marker":0,"size":0.1}],"markerSizeTolerance":-0.1})"), std::invalid_argument);
 
     // DclUtils::buildWorldConstraints forwards principal-point settings.
     dcl::resolution_t res = {1280, 800};
@@ -811,7 +806,6 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     };
     const auto dclWorld = dai::node::DclUtils::buildWorldConstraints(parsed, {}, sensorForSocket);
     REQUIRE(dclWorld.correctPrincipalPoints);
-    REQUIRE(dclWorld.markerSizeTolerance == Catch::Approx(0.05));
 
     // assembleDynamicCalibration scales observed-stream principal-point shifts back to EEPROM resolution.
     const std::vector<std::vector<float>> eepromK = {{1000.f, 0.f, 1280.f}, {0.f, 1000.f, 800.f}, {0.f, 0.f, 1.f}};

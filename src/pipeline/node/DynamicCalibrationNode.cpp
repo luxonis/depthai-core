@@ -689,7 +689,6 @@ dcl::WorldConstraints DclUtils::buildWorldConstraints(const WorldConstraints& co
                                                       WorldConstraintsSummary* summary) {
     dcl::WorldConstraints world;
     world.correctPrincipalPoints = constraints.correctPrincipalPoints;
-    world.markerSizeTolerance = static_cast<dcl::scalar_t>(constraints.markerSizeTolerance);
     WorldConstraintsSummary counts;
     for(const auto& set : observationSets) {
         std::map<int32_t, size_t> pointIndexOfMarker;
@@ -1011,7 +1010,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         board.markerLengthMeters = config.markerLengthMeters;
         board.dictionary = DclUtils::toDclArucoDictionary(config.arucoDictionary);
         board.firstMarkerId = static_cast<unsigned int>(config.firstMarkerId);
-        board.solveBoardScale = config.solveBoardScale;
         board.imagePairs = pimplDCL->charucoPairs;
         worldConstraints.charucoBoard = std::move(board);
     } else if(properties.worldConstraints && !markerObservations.empty()) {
@@ -1063,7 +1061,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     std::map<CameraBoardSocket, detail::ObservedIntrinsicsUpdate> intrinsicsUpdates;
     for(size_t idx = 0; idx < connectedSensors.size(); ++idx) {
         calibratedPoses.emplace(connectedSensors[idx].socket, DclUtils::calibrationHandleToTransform(dclResult.value.calibrations[idx]));
-        if(worldConstraints.correctPrincipalPoints || dclResult.value.charucoBoardQuality) {
+        if(worldConstraints.correctPrincipalPoints || worldConstraints.charucoBoard) {
             intrinsicsUpdates.emplace(connectedSensors[idx].socket,
                                       detail::ObservedIntrinsicsUpdate{connectedSensors[idx].intrinsics,
                                                                        DclUtils::calibrationHandleToCameraMatrix(dclResult.value.calibrations[idx])});
@@ -1131,10 +1129,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         qualityData.sampsonErrorNew = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), sampsonErrorScalePixels);
     }
 
-    if(const auto& boardQuality = dclResult.value.charucoBoardQuality) {
-        logger->info(
-            "ChArUco calibration: reprojection RMS {:.3f} px, board scale {:.4f}", boardQuality->rmsReprojectionErrorPx, boardQuality->solvedBoardScale);
-    } else if(!worldConstraints.empty()) {
+    if(!worldConstraints.charucoBoard && !worldConstraints.empty()) {
         std::string mismatch;
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
         try {
