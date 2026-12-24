@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -172,8 +173,8 @@ struct TwoNodes {
         gpuOut = gpu->outputPointCloud.createOutputQueue(4, false);
     }
 
-    std::pair<std::shared_ptr<dai::PointCloudData>, std::shared_ptr<dai::PointCloudData>> sendAndReceive(unsigned seed, bool color) {
-        const auto transformation = makeTransformation();
+    std::pair<std::shared_ptr<dai::PointCloudData>, std::shared_ptr<dai::PointCloudData>> sendAndReceive(
+        unsigned seed, bool color, const dai::ImgTransformation& transformation = makeTransformation()) {
         const auto now = std::chrono::steady_clock::now();
         auto depth = makeDepthFrame(transformation, now, seed);
         cpuDepth->send(depth);
@@ -239,6 +240,33 @@ TEST_CASE("On-device GPU colored point cloud equals the CPU point cloud", "[Poin
         REQUIRE(cpuCloud->isColor());
         REQUIRE(gpuCloud->isColor());
         requireSamePoints(gpuCloud->getPointsRGB(), cpuCloud->getPointsRGB());
+    }
+    requireGpuPathAsExpected(*nodes.pipeline.getDefaultDevice(), *nodes.logs);
+    nodes.pipeline.stop();
+}
+
+TEST_CASE("On-device voxel centroids and colors agree across backends", "[PointCloud][GPU][Voxel]") {
+    TwoNodes nodes(false, true);
+    if(skipUnlessRvc4(nodes.pipeline)) return;
+    for(auto& node : {nodes.cpu, nodes.gpu}) node->initialConfig->setMinDistance(1024).setMaxDistance(2048).setVoxelSize(64);
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{512, 0, CX}, {0, 512, CY}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation frame(W, H, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
+    nodes.pipeline.start();
+    for(unsigned seed = 0; seed < 3; ++seed) {
+        auto [gpuCloud, cpuCloud] = nodes.sendAndReceive(seed, true, frame);
+        auto gpu = gpuCloud->getPointsRGB();
+        auto cpu = cpuCloud->getPointsRGB();
+        REQUIRE(cpu.size() < W * H / 4);
+        auto order = [](const auto& a, const auto& b) {
+            auto key = [](const auto& p) { return std::make_tuple(std::floor(p.x / 64), std::floor(p.y / 64), std::floor(p.z / 64)); };
+            return key(a) < key(b);
+        };
+        std::sort(gpu.begin(), gpu.end(), order);
+        std::sort(cpu.begin(), cpu.end(), order);
+        requireSamePoints(gpu, cpu);
+        REQUIRE(cpuCloud->getMinZ() >= 1024);
+        REQUIRE(cpuCloud->getMaxZ() <= 2048);
     }
     requireGpuPathAsExpected(*nodes.pipeline.getDefaultDevice(), *nodes.logs);
     nodes.pipeline.stop();

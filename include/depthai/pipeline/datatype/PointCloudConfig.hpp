@@ -15,6 +15,9 @@ namespace dai {
  * PointCloudConfig message. Carries point cloud output settings.
  */
 class PointCloudConfig : public Buffer {
+    float minDistance = 0;
+    float maxDistance = 0;
+    float voxelSize = 0;
     bool organized = false;  // false: only valid (z > 0) points; true: all width*height points
 
     std::array<std::array<float, 4>, 4> transformationMatrix = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
@@ -36,6 +39,22 @@ class PointCloudConfig : public Buffer {
     std::string targetDeviceId;  // Empty = the device of the depth frame's reference camera
 
    public:
+    /** Inclusive minimum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMinDistance(float value);
+    /** Return the configured minDistance in the output length unit. */
+    float getMinDistance() const;
+
+    /** Inclusive maximum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMaxDistance(float value);
+    /** Return the configured maxDistance in the output length unit. */
+    float getMaxDistance() const;
+
+    /** Voxel edge in the output frame. Unorganized clouds emit one centroid with mean RGB per occupied cell across all streams. Ignored for organized clouds.
+     * In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setVoxelSize(float value);
+    /** Return the configured voxelSize in the output length unit. */
+    float getVoxelSize() const;
+
     PointCloudConfig() = default;
     virtual ~PointCloudConfig();
 
@@ -169,7 +188,10 @@ class PointCloudConfig : public Buffer {
                            targetCameraSocket,
                            targetHousingCS,
                            useSpecTranslation,
-                           targetDeviceId);
+                           targetDeviceId,
+                           minDistance,
+                           maxDistance,
+                           voxelSize);
 };
 
 }  // namespace dai

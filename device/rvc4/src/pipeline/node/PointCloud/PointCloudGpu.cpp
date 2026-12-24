@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/internal/PointCloudGpuBackend.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
 #include "pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.hpp"
@@ -39,11 +40,12 @@ __kernel void depth_to_points(__global const ushort* depth,
                               const float scale,
                               const int count,
                               const int applyTransform,
-                              __global const float* transform) {
+                              __global const float* transform, const float minDistance, const float maxDistance, const float invalidZ) {
     const int i = get_global_id(0);
     if(i >= count) return;
-    const float z0 = (float)depth[depthOffset + i] * scale;
-    float x = 0.0f, y = 0.0f, z = z0;
+    const float rawZ = (float)depth[depthOffset + i] * scale;
+    const float z0 = rawZ < minDistance || (maxDistance > 0 && rawZ > maxDistance) ? 0.0f : rawZ;
+    float x = 0.0f, y = 0.0f, z = z0 > 0 ? z0 : invalidZ;
     if(z0 > 0.0f) {
         const float2 r = rays[i];
         x = r.x * z0;
@@ -71,11 +73,12 @@ __kernel void depth_to_points_colored(__global const ushort* depth,
                                       const float scale,
                                       const int count,
                                       const int applyTransform,
-                                      __global const float* transform) {
+                                      __global const float* transform, const float minDistance, const float maxDistance, const float invalidZ) {
     const int i = get_global_id(0);
     if(i >= count) return;
-    const float z0 = (float)depth[depthOffset + i] * scale;
-    float x = 0.0f, y = 0.0f, z = z0;
+    const float rawZ = (float)depth[depthOffset + i] * scale;
+    const float z0 = rawZ < minDistance || (maxDistance > 0 && rawZ > maxDistance) ? 0.0f : rawZ;
+    float x = 0.0f, y = 0.0f, z = z0 > 0 ? z0 : invalidZ;
     if(z0 > 0.0f) {
         const float2 r = rays[i];
         x = r.x * z0;
@@ -92,6 +95,51 @@ __kernel void depth_to_points_colored(__global const ushort* depth,
     const int c = colorOffset + 3 * i;
     const uchar4 rgba = (uchar4)(color[c], color[c + 1], color[c + 2], (uchar)255);
     points[i] = (float4)(x, y, z, as_float(rgba));
+}
+
+int3 voxel_key(__global const float* points, int i, int stride, float edge) {
+    float3 p = vload3(0, points + stride * i);
+    float3 nearest = rint(p / edge);
+    float3 boundary = nearest * edge;
+    int3 below = p < boundary;
+    if(any(p == boundary) && (edge != trunc(edge) || any(fabs(p) >= 16777216.0f))) below = fma(-nearest, edge, p) < 0;
+    return convert_int3_sat(nearest + convert_float3(below));
+}
+
+__kernel void insert_voxels(__global const float* points, __global int* owner, __global int* head,
+                            __global int* next, int mask, float edge, int stride, __global int* num) {
+    int i = get_global_id(0);
+    if(isnan(points[stride * i + 2])) return;
+    int3 key = voxel_key(points, i, stride, edge);
+    if(any(abs(key) >= 8388608u)) {
+        atomic_or(num, (int)0x80000000);
+        return;
+    }
+    uint slot = (key.x * 73856093u ^ key.y * 19349663u ^ key.z * 83492791u) & mask;
+    for(;;) {
+        int id = atomic_cmpxchg(owner + slot, -1, i);
+        if(id == -1 || all(voxel_key(points, id, stride, edge) == key)) break;
+        slot = (slot + 1) & mask;
+    }
+    next[i] = atomic_xchg(head + slot, i);
+}
+
+__kernel void reduce_voxels(__global const float* points, __global const int* head, __global const int* next,
+                            __global float* result, __global int* num, int stride) {
+    int i = head[get_global_id(0)];
+    if(i < 0) return;
+    float3 origin = vload3(0, points + stride * i), sum = 0;
+    uint3 rgb = 0;
+    uint n = 0;
+    while(i >= 0) {
+        sum += vload3(0, points + stride * i) - origin;
+        if(stride == 4) rgb += convert_uint3(as_uchar4(points[stride * i + 3]).xyz);
+        i = next[i];
+        ++n;
+    }
+    int offset = stride * (atomic_inc(num) & 0x7fffffff);
+    vstore3(origin + sum / n, 0, result + offset);
+    if(stride == 4) result[offset + 3] = as_float((uchar4)(convert_uchar3((rgb + n / 2) / n), (uchar)255));
 }
 )CLC";
 
@@ -212,6 +260,8 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         transform.release();
         output.release();
         outputMemory.reset();
+        if(insertKernel) clReleaseKernel(insertKernel);
+        if(reduceKernel) clReleaseKernel(reduceKernel);
         if(coloredKernel != nullptr) clReleaseKernel(coloredKernel);
         if(kernel != nullptr) clReleaseKernel(kernel);
         if(queue != nullptr) clReleaseCommandQueue(queue);
@@ -223,18 +273,9 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         unmapOutput();
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
-        const cl_int depthOffsetElements = depth.offsetBytes / static_cast<cl_int>(sizeof(std::uint16_t));
         ensureOutput(count * sizeof(Point3f));
 
-        cl_uint arg = 0;
-        setArg(kernel, arg++, depth.buffer);
-        setArg(kernel, arg++, depthOffsetElements);
-        setArg(kernel, arg++, rays.buffer);
-        setArg(kernel, arg++, output.buffer);
-        setArg(kernel, arg++, geometry.depthScale);
-        setArg(kernel, arg++, static_cast<cl_int>(count));
-        setArg(kernel, arg++, static_cast<cl_int>(geometry.hasTransform ? 1 : 0));
-        setArg(kernel, arg++, transform.buffer);
+        bindProjection(geometry, depth, nullptr, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
         return static_cast<const Point3f*>(run(kernel, count, count * sizeof(Point3f)));
     }
 
@@ -250,24 +291,105 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
         const auto color = bindInput(colorData, colorMemory, count * 3, stagedColor);
-        const cl_int depthOffsetElements = depth.offsetBytes / static_cast<cl_int>(sizeof(std::uint16_t));
         ensureOutput(count * sizeof(Point3fRGBA));
 
-        cl_uint arg = 0;
-        setArg(coloredKernel, arg++, depth.buffer);
-        setArg(coloredKernel, arg++, depthOffsetElements);
-        setArg(coloredKernel, arg++, color.buffer);
-        setArg(coloredKernel, arg++, color.offsetBytes);
-        setArg(coloredKernel, arg++, rays.buffer);
-        setArg(coloredKernel, arg++, output.buffer);
-        setArg(coloredKernel, arg++, geometry.depthScale);
-        setArg(coloredKernel, arg++, static_cast<cl_int>(count));
-        setArg(coloredKernel, arg++, static_cast<cl_int>(geometry.hasTransform ? 1 : 0));
-        setArg(coloredKernel, arg++, transform.buffer);
+        bindProjection(geometry, depth, &color, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
         return static_cast<const Point3fRGBA*>(run(coloredKernel, count, count * sizeof(Point3fRGBA)));
     }
 
+    bool computeVoxels(const Geometry& geometry, const ImgFrame& depthFrame, const ImgFrame* colorFrame, float edge, std::vector<uint8_t>& data) override {
+        const size_t count = static_cast<size_t>(geometry.width) * geometry.height;
+        if(!count) return false;
+        unmapOutput();
+        prepareConstants(geometry, count);
+        const auto depth = bindInput(depthFrame.getData().data(), depthFrame.data, count * sizeof(uint16_t), stagedDepth);
+        InputBinding color;
+        if(colorFrame) color = bindInput(colorFrame->getData().data(), colorFrame->data, count * 3, stagedColor);
+        const cl_int stride = colorFrame ? 4 : 3;
+        size_t slots = 1;
+        while(slots < 2 * count) slots *= 2;
+        auto allocate = [&](ReusableBuffer& buf, size_t bytes) {
+            if(buf.sizeBytes == bytes) return;
+            buf.release();
+            cl_int status;
+            buf.buffer = clCreateBuffer(shared->context, CL_MEM_READ_WRITE, bytes, nullptr, &status);
+            utility::checkStatus(status, "clCreateBuffer(voxels)");
+            buf.sizeBytes = bytes;
+        };
+        allocate(dense, count * stride * sizeof(float));
+        allocate(centroids, dense.sizeBytes);
+        allocate(owners, slots * sizeof(cl_int));
+        allocate(heads, owners.sizeBytes);
+        allocate(links, count * sizeof(cl_int));
+        allocate(numCells, sizeof(cl_int));
+        if(!insertKernel) {
+            cl_int status;
+            insertKernel = clCreateKernel(shared->program, "insert_voxels", &status);
+            utility::checkStatus(status, "clCreateKernel(insert_voxels)");
+            reduceKernel = clCreateKernel(shared->program, "reduce_voxels", &status);
+            utility::checkStatus(status, "clCreateKernel(reduce_voxels)");
+        }
+        auto fill = [&](ReusableBuffer& buf, cl_int value) {
+            utility::checkStatus(clEnqueueFillBuffer(queue, buf.buffer, &value, sizeof(value), 0, buf.sizeBytes, 0, nullptr, nullptr),
+                                 "clEnqueueFillBuffer(voxels)");
+        };
+        fill(owners, -1);
+        fill(heads, -1);
+        fill(numCells, 0);
+        bindProjection(geometry, depth, colorFrame ? &color : nullptr, dense.buffer, count, std::numeric_limits<float>::quiet_NaN());
+        auto launch = [&](cl_kernel k, size_t n) {
+            utility::checkStatus(clEnqueueNDRangeKernel(queue, k, 1, nullptr, &n, nullptr, 0, nullptr, nullptr), "clEnqueueNDRangeKernel(voxels)");
+        };
+        launch(colorFrame ? coloredKernel : kernel, count);
+        setArg(insertKernel, 0, dense.buffer);
+        setArg(insertKernel, 1, owners.buffer);
+        setArg(insertKernel, 2, heads.buffer);
+        setArg(insertKernel, 3, links.buffer);
+        setArg(insertKernel, 4, static_cast<cl_int>(slots - 1));
+        setArg(insertKernel, 5, edge);
+        setArg(insertKernel, 6, stride);
+        setArg(insertKernel, 7, numCells.buffer);
+        launch(insertKernel, count);
+        setArg(reduceKernel, 0, dense.buffer);
+        setArg(reduceKernel, 1, heads.buffer);
+        setArg(reduceKernel, 2, links.buffer);
+        setArg(reduceKernel, 3, centroids.buffer);
+        setArg(reduceKernel, 4, numCells.buffer);
+        setArg(reduceKernel, 5, stride);
+        launch(reduceKernel, slots);
+        cl_uint kept = 0;
+        utility::checkStatus(clEnqueueReadBuffer(queue, numCells.buffer, CL_TRUE, 0, sizeof(kept), &kept, 0, nullptr, nullptr), "clEnqueueReadBuffer(count)");
+        for(auto event : pendingUploads) clReleaseEvent(event);
+        pendingUploads.clear();
+        if(kept > count) return false;
+        data.resize(kept * stride * sizeof(float));
+        if(kept)
+            utility::checkStatus(clEnqueueReadBuffer(queue, centroids.buffer, CL_TRUE, 0, data.size(), data.data(), 0, nullptr, nullptr),
+                                 "clEnqueueReadBuffer(centroids)");
+        return true;
+    }
+
    private:
+    void bindProjection(const Geometry& geometry, InputBinding depth, const InputBinding* color, cl_mem target, size_t count, float invalidZ) {
+        auto k = color ? coloredKernel : kernel;
+        cl_uint arg = 0;
+        setArg(k, arg++, depth.buffer);
+        setArg(k, arg++, static_cast<cl_int>(depth.offsetBytes / sizeof(uint16_t)));
+        if(color) {
+            setArg(k, arg++, color->buffer);
+            setArg(k, arg++, color->offsetBytes);
+        }
+        setArg(k, arg++, rays.buffer);
+        setArg(k, arg++, target);
+        setArg(k, arg++, geometry.depthScale);
+        setArg(k, arg++, static_cast<cl_int>(count));
+        setArg(k, arg++, static_cast<cl_int>(geometry.hasTransform ? 1 : 0));
+        setArg(k, arg++, transform.buffer);
+        setArg(k, arg++, geometry.minDistance);
+        setArg(k, arg++, geometry.maxDistance);
+        setArg(k, arg++, invalidZ);
+    }
+
     template <typename T>
     static void setArg(cl_kernel k, cl_uint index, const T& value) {
         utility::checkStatus(clSetKernelArg(k, index, sizeof(T), &value), "clSetKernelArg");
@@ -571,6 +693,8 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     cl_command_queue queue = nullptr;
     cl_kernel kernel = nullptr;
     cl_kernel coloredKernel = nullptr;
+    cl_kernel insertKernel = nullptr, reduceKernel = nullptr;
+    ReusableBuffer dense, centroids, owners, heads, links, numCells;
     ReusableBuffer rays, transform, output, stagedDepth, stagedColor;
     std::vector<std::unique_ptr<ReusableBuffer>> zeroCopyInputs;
     void* mappedOutput = nullptr;

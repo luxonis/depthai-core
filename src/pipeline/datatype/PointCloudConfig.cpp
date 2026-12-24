@@ -1,5 +1,8 @@
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #ifndef RVC2_FW
     #include "utility/Logging.hpp"
 #endif
@@ -11,6 +14,36 @@ PointCloudConfig::~PointCloudConfig() = default;
 void PointCloudConfig::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const {
     metadata = utility::serialize(*this);
     datatype = DatatypeEnum::PointCloudConfig;
+}
+
+PointCloudConfig& PointCloudConfig::setMinDistance(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud minDistance must be finite and nonnegative");
+    minDistance = value;
+    return *this;
+}
+
+float PointCloudConfig::getMinDistance() const {
+    return minDistance;
+}
+
+PointCloudConfig& PointCloudConfig::setMaxDistance(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud maxDistance must be finite and nonnegative");
+    maxDistance = value;
+    return *this;
+}
+
+float PointCloudConfig::getMaxDistance() const {
+    return maxDistance;
+}
+
+PointCloudConfig& PointCloudConfig::setVoxelSize(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud voxelSize must be finite and nonnegative");
+    voxelSize = value;
+    return *this;
+}
+
+float PointCloudConfig::getVoxelSize() const {
+    return voxelSize;
 }
 
 bool PointCloudConfig::getOrganized() const {
@@ -67,6 +100,9 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string&
     targetDeviceId = deviceId;
     return *this;
 }
+
+#include <cmath>
+#include <stdexcept>
 
 #ifndef RVC2_FW
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera, bool useSpec) {
