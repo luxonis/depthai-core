@@ -309,8 +309,7 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
-// Keeps an EEPROM area and its refinement file consistent between the RPC and DynamicCalibration threads. Recursive: storing and resetting also load.
-std::recursive_mutex eepromMtx;
+std::recursive_mutex eepromMtx;  // Keeps an EEPROM area and its refinement file consistent; recursive because storing and resetting also load
 
 std::filesystem::path eeprom_refinement_file(eeprom_area area) {
     return area == EEPROM_AREA_FACTORY ? "/persist/calibration/distortion-refinement-factory.cbor" : "/persist/calibration/distortion-refinement-user.cbor";
