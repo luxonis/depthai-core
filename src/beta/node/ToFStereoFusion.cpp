@@ -1,6 +1,5 @@
 #include "depthai/beta/node/ToFStereoFusion.hpp"
 
-#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -28,7 +27,6 @@ void ToFStereoFusion::buildInternal() {
     }
     sync->out.link(syncedInputs);
     sync->setRunOnHost(false);
-    sync->setSyncThreshold(std::chrono::milliseconds(50));
     nnInput.link(neuralNetwork->input);
     neuralNetwork->out.link(nnDataInput);
     nnDataInput.setBlocking(false);

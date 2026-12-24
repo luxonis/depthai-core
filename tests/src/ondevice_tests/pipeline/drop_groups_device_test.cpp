@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <thread>
@@ -254,4 +255,82 @@ while True:
     REQUIRE(narrowManip.size() > wideManip.size() * 3 / 2);
     REQUIRE(narrowScript.size() > wideScript.size() * 3 / 2);
     requireSameFrames(narrowManip, narrowScript, narrow.count());
+}
+
+TEST_CASE("A Sync of two synced cameras thinned to the same rate gets the same captures") {
+    constexpr float SENSOR_FPS = 30.0f;
+    constexpr float OUTPUT_FPS = 15.0f;
+    dai::Pipeline pipeline;
+    auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B, std::nullopt, SENSOR_FPS);
+    auto right = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C, std::nullopt, SENSOR_FPS);
+    auto sync = pipeline.create<dai::node::Sync>();
+    left->requestOutput({640, 400}, std::nullopt, dai::ImgResizeMode::CROP, OUTPUT_FPS)->link(sync->inputs["left"]);
+    right->requestOutput({640, 400}, std::nullopt, dai::ImgResizeMode::CROP, OUTPUT_FPS)->link(sync->inputs["right"]);
+    auto out = sync->out.createOutputQueue(64, false);
+    pipeline.build();
+    REQUIRE(sync->getSyncThreshold() == std::chrono::nanoseconds(std::llround(0.5e9 / SENSOR_FPS)));  // half the sensors' frame period
+    REQUIRE(sync->inputs["left"].getDropGroup().getId() >= 0);
+
+    pipeline.start();
+    std::this_thread::sleep_for(1s);
+    out->tryGetAll();
+    int groups = 0;
+    int64_t largestSpread = 0;
+    const auto end = std::chrono::steady_clock::now() + 4s;
+    while(std::chrono::steady_clock::now() < end) {
+        auto group = out->tryGet<dai::MessageGroup>();
+        if(!group) {
+            std::this_thread::sleep_for(1ms);
+            continue;
+        }
+        groups++;
+        const int64_t spread = timestampNs(*group->get<dai::ImgFrame>("left")) - timestampNs(*group->get<dai::ImgFrame>("right"));
+        largestSpread = std::max(largestSpread, spread < 0 ? -spread : spread);
+    }
+    pipeline.stop();
+    INFO(groups << " groups, largest spread " << largestSpread << " ns");
+    REQUIRE(groups >= 4 * OUTPUT_FPS * 3 / 4);  // a capture that one camera keeps, the other keeps too
+    REQUIRE(groups <= 4 * OUTPUT_FPS * 11 / 10);
+    REQUIRE(largestSpread < std::chrono::nanoseconds(1ms).count());  // the same capture, not one a sensor period later
+}
+
+TEST_CASE("A Sync makes a drop group only with a threshold it derives and cameras on every linked input") {
+    dai::Pipeline pipeline;
+    auto left = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B, std::nullopt, 30.0f);
+    auto right = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C, std::nullopt, 30.0f);
+    auto* leftOut = left->requestOutput({640, 400});
+    auto* rightOut = right->requestOutput({640, 400});
+    auto sync = [&](bool linkRight) {
+        auto node = pipeline.create<dai::node::Sync>();
+        leftOut->link(node->inputs["left"]);
+        if(linkRight) rightOut->link(node->inputs["right"]);
+        return node;
+    };
+    auto grouped = sync(true);
+    auto ownThreshold = sync(true);
+    ownThreshold->setSyncThreshold(5ms);
+    auto outOfSync = sync(true);
+    outOfSync->setSyncAttempts(0);
+    auto deviceTime = sync(true);
+    deviceTime->setTimestampSource(dai::node::Sync::TimestampSource::DEVICE);
+    auto oneLinked = sync(false);
+    auto hostFed = sync(false);
+    auto queue = hostFed->inputs["right"].createInputQueue();  // no camera feeds this input
+    auto userGrouped = sync(true);
+    const auto own = pipeline.createDropGroup(1ms);
+    userGrouped->inputs["left"].setDropGroup(own);
+    pipeline.build();
+
+    const auto group = grouped->inputs["left"].getDropGroup();
+    REQUIRE(group.getId() >= 0);
+    REQUIRE(grouped->inputs["right"].getDropGroup().getId() == group.getId());
+    REQUIRE(group.getTolerance() == grouped->getSyncThreshold());
+    for(const auto& node : {ownThreshold, outOfSync, deviceTime, oneLinked, hostFed}) {
+        REQUIRE(node->inputs["left"].getDropGroup().getId() == -1);
+        REQUIRE(node->inputs["right"].getDropGroup().getId() == -1);
+    }
+    REQUIRE(userGrouped->inputs["left"].getDropGroup().getId() == own.getId());
+    REQUIRE(userGrouped->inputs["right"].getDropGroup().getId() == -1);
+    REQUIRE(ownThreshold->getSyncThreshold() == 5ms);
+    REQUIRE(hostFed->getSyncThreshold() == grouped->getSyncThreshold());  // from the camera of the other input
 }

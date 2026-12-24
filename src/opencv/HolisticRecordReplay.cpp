@@ -240,9 +240,6 @@ bool setupHolisticRecord(Pipeline pipeline,
             sync = pipeline.create<dai::node::Sync>();
             demux = pipeline.create<dai::node::MessageDemux>();
             sync->out.link(demux->input);
-            if(maxRequestedFps > 0.0f) {
-                sync->setSyncThreshold(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(0.9 / (double)maxRequestedFps)));
-            }
         }
 
         for(auto& node : sources) {

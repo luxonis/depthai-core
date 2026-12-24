@@ -1,12 +1,20 @@
 #include "depthai/pipeline/node/Sync.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <vector>
 
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/pipeline/node/Camera.hpp"
+#include "depthai/pipeline/node/ColorCamera.hpp"
+#include "depthai/pipeline/node/MonoCamera.hpp"
+#include "depthai/pipeline/node/ToF.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
 namespace dai {
@@ -14,6 +22,7 @@ namespace node {
 
 void Sync::setSyncThreshold(std::chrono::nanoseconds syncThreshold) {
     properties.syncThresholdNs = syncThreshold.count();
+    syncThresholdSet = true;
 }
 
 void Sync::setSyncAttempts(int syncAttempts) {
@@ -62,6 +71,80 @@ void Sync::buildStage1() {
                 "explicit HOST/SYSTEM timestamp source");
         }
     }
+}
+
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+namespace {
+float sensorFps(const Node& node) {  // the rate of a camera node's sensor, 0: not a camera, or a rate the device picks
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    if(const auto* camera = dynamic_cast<const Camera*>(&node)) return camera->properties.fps > 0 ? camera->properties.fps : camera->getMaxRequestedFps();
+    if(const auto* camera = dynamic_cast<const ColorCamera*>(&node)) return camera->getFps();
+    if(const auto* camera = dynamic_cast<const MonoCamera*>(&node)) return camera->getFps();
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+    if(const auto* tof = dynamic_cast<const ToFBase*>(&node)) return tof->properties.fps;
+    return 0;
+}
+
+// The fastest camera sensor upstream of an input, 0: no camera feeds it
+float fastestCameraFps(const Pipeline& pipeline, const std::vector<Node::Connection>& connections, const Node::Input& input) {
+    std::vector<Node::Id> todo;
+    std::unordered_set<Node::Id> seen;
+    float fps = 0;
+    const auto visit = [&](Node::Id id) {
+        if(!seen.insert(id).second) return;
+        const auto node = pipeline.getNode(id);
+        const float camera = node != nullptr ? sensorFps(*node) : 0;
+        if(camera > 0) {
+            fps = std::max(fps, camera);
+        } else {
+            todo.push_back(id);
+        }
+    };
+    for(const auto& connection : connections) {
+        if(connection.inputId == input.getParent().id && connection.inputGroup == input.getGroup() && connection.inputName == input.getName()) {
+            visit(connection.outputId);
+        }
+    }
+    while(!todo.empty()) {
+        const auto id = todo.back();
+        todo.pop_back();
+        for(const auto& connection : connections) {
+            if(connection.inputId == id) visit(connection.outputId);
+        }
+    }
+    return fps;
+}
+}  // namespace
+#endif
+
+void Sync::buildStage2() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // a device gets the threshold and the drop group with its schema
+    // A threshold of the user's can be wider than the frame spacing, too wide for the tolerance of a drop group
+    if(syncThresholdSet) return;
+    const auto connections = getParentPipeline().getConnections();
+    std::vector<Input*> linked;
+    bool camerasFeedAll = true;
+    float fps = 0;
+    for(auto& entry : inputs) {
+        if(!entry.second.isConnected()) continue;
+        const float inputFps = fastestCameraFps(getParentPipeline(), connections, entry.second);
+        camerasFeedAll = camerasFeedAll && inputFps > 0;
+        fps = std::max(fps, inputFps);
+        linked.push_back(&entry.second);
+    }
+    if(fps <= 0) return;
+    properties.syncThresholdNs = std::llround(0.5e9 / static_cast<double>(fps));  // half a frame period: one frame of each camera is that close
+    // A drop group takes the frames of an input closer than its tolerance for one capture: only camera frames are far enough apart
+    if(!camerasFeedAll || linked.size() < 2) return;
+    if(properties.syncAttempts != -1) return;  // it sends messages that are not in sync, which a drop group would drop
+    const auto source = properties.timestampSource;
+    if(source != TimestampSource::DEFAULT && source != TimestampSource::HOST) return;  // a drop group matches the host timestamps
+    for(auto* input : linked) {
+        if(input->getDropGroup().getId() >= 0) return;  // the user's drop group
+    }
+    const auto group = getParentPipeline().createDropGroup(getSyncThreshold());
+    for(auto* input : linked) input->setDropGroup(group);
+#endif
 }
 
 void Sync::setRunOnHost(bool runOnHost) {

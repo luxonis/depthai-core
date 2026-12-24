@@ -1,10 +1,22 @@
 #include "FpsRegulator.hpp"
 
+#include <chrono>
+#include <cmath>
+
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "depthai/pipeline/datatype/Buffer.hpp"
 #include "utilities/ErrorMacros.hpp"
 
 namespace dai {
 namespace gate {
+
+namespace {
+constexpr int64_t NS_PER_MILLI_HZ_PERIOD = 1000000000000;  // a period in ns = this / a rate in mHz
+
+int64_t frameIndex(int64_t timeNs, int64_t milliFps) {  // the nearest frame of the rate's grid, counted from the clock's zero
+    return timeNs / NS_PER_MILLI_HZ_PERIOD * milliFps + (timeNs % NS_PER_MILLI_HZ_PERIOD * milliFps + NS_PER_MILLI_HZ_PERIOD / 2) / NS_PER_MILLI_HZ_PERIOD;
+}
+}  // namespace
 
 #ifdef ENALBE_DEBUG
     #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
@@ -23,36 +35,30 @@ void FpsRegulator::run() {
 }
 
 void FpsRegulator::mainLoop() {
-    uint32_t frameCount = 0;
-    constexpr auto GRANULARITY = 1000;
-    std::array<bool, GRANULARITY> frameKeepArray{false};
-    float keepInterval = (float)inputFps / (float)outputFps;
-    float nextKeepFrame = 0.0f;
-    uint32_t keptFrames = 0;
-    auto targetKeepFrames = keepInterval * GRANULARITY;
-    for(uint32_t i = 0; i < GRANULARITY; ++i) {
-        if(i >= nextKeepFrame) {
-            frameKeepArray[i] = true;
-            nextKeepFrame += keepInterval;
-            keptFrames++;
-        }
-    }
+    const int64_t inRate = std::llround(inputFps * 100.0f) * 10;  // mHz in 0.01 fps steps: a measured fsync rate is the same on every device
+    const int64_t outRate = std::llround(outputFps * 1000.0f);
+    int64_t lastSlot = -1;
     while(isAlive) {
         std::shared_ptr<dai::ADatatype> msg = inQueue.get();
         if(msg == nullptr) {
             logger->error("Got null for FpsRegulator input message. Skipping this one.");
             continue;
         }
-        if(frameKeepArray[frameCount % GRANULARITY]) {
-            if(output != nullptr) {
-                output->send(msg);
-            } else if(outputQueue != nullptr) {
-                outputQueue->send(msg);
-            } else {
-                DAI_CHECK_IN(false);
-            }
+        const auto frame = std::dynamic_pointer_cast<Buffer>(msg);
+        const int64_t timeNs = frame != nullptr ? std::chrono::duration_cast<std::chrono::nanoseconds>(frame->getTimestamp().time_since_epoch()).count() : 0;
+        if(timeNs != 0) {  // a frame without a timestamp passes
+            // The output frame the capture falls in: each keeps its first capture
+            const int64_t slot = frameIndex(timeNs, inRate) * outRate / inRate;
+            if(slot == lastSlot) continue;
+            lastSlot = slot;
         }
-        frameCount++;
+        if(output != nullptr) {
+            output->send(msg);
+        } else if(outputQueue != nullptr) {
+            outputQueue->send(msg);
+        } else {
+            DAI_CHECK_IN(false);
+        }
     }
 }
 

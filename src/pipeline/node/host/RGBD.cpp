@@ -264,7 +264,6 @@ std::shared_ptr<RGBD> RGBD::build(bool autocreate, StereoDepth::PresetMode mode,
             colorCamOutput->link(inColor);
             align->outputAligned.link(inDepth);
             align->setRunOnHost(setRunOnHost);
-            sync->setSyncThreshold(std::chrono::milliseconds(static_cast<uint32_t>(500 / tofFps)));
             sync->setRunOnHost(setRunOnHost);
             return build();
         }
@@ -448,8 +447,6 @@ void RGBD::alignDepthImpl(const std::shared_ptr<Depth>& depth,
     depth->depth().link(inDepth);
 
     if(depth->getResolvedAlgorithm() == Depth::Algorithm::TOF) {
-        constexpr float DEFAULT_TOF_FPS = 30.0f;
-        sync->setSyncThreshold(std::chrono::milliseconds(static_cast<uint32_t>(500 / fps.value_or(DEFAULT_TOF_FPS))));
         sync->setRunOnHost(true);
     }
 }
@@ -543,8 +540,6 @@ void RGBD::alignDepthImpl(const std::shared_ptr<ToF>& tof,
     align->outputAligned.link(inDepth);
 
     align->setRunOnHost(true);  // ImageAlign and Sync do not work well on ToF cameras: run them on host
-    constexpr float DEFAULT_TOF_FPS = 30.0f;
-    sync->setSyncThreshold(std::chrono::milliseconds(static_cast<uint32_t>(500 / fps.value_or(DEFAULT_TOF_FPS))));
     sync->setRunOnHost(true);
 }
 

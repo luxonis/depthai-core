@@ -13,6 +13,7 @@ namespace node {
 class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public HostRunnable {
    private:
     bool runOnHostVar = false;
+    bool syncThresholdSet = false;
 
    public:
     constexpr static const char* NAME = "Sync";
@@ -41,9 +42,14 @@ class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public Hos
 
    public:
     /**
-     * Set the sync threshold: the messages of a group are in sync when their timestamps differ by less than it
+     * Set the sync threshold: the messages of a group are in sync when their timestamps differ by less than it.
+     * Unless set, the pipeline build makes it half the frame period of the fastest camera sensor that feeds the inputs
+     * (10 ms without a camera). If cameras feed every linked input, with sync attempts -1 and the default or the host
+     * timestamp source, the build also puts the linked inputs in a drop group (see Pipeline::createDropGroup) with that
+     * tolerance, unless an input is in a drop group already.
      * @param syncThreshold Sync threshold
-     * @note Sets the value at the start. Send a SyncConfig to inputConfig to change it while the pipeline runs.
+     * @note Sets the value at the start. Send a SyncConfig to inputConfig to change it while the pipeline runs. A SyncConfig
+     * leaves the drop group as the build made it.
      */
     void setSyncThreshold(std::chrono::nanoseconds syncThreshold);
 
@@ -106,6 +112,10 @@ class Sync : public DeviceNodeCRTP<DeviceNode, Sync, SyncProperties>, public Hos
      * Validates the timestamp source when inputs come from more than one device.
      */
     void buildStage1() override;
+    /**
+     * Sets the threshold from the cameras that feed the inputs, unless it is set, and makes the drop group of the inputs.
+     */
+    void buildStage2() override;
 
     void run() override;
 };
