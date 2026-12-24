@@ -816,12 +816,14 @@ if(DEPTHAI_BUILD_ZOO_HELPER)
     add_executable(zoo_helper ${ZOO_HELPER_SOURCES})
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ENABLE_CURL)
     target_compile_definitions(zoo_helper PRIVATE DEPTHAI_TARGET_CORE)
+    target_compile_definitions(zoo_helper PRIVATE DEPTHAI_ZOO_HELPER)
     target_link_libraries(zoo_helper PRIVATE ${ZOO_HELPER_LINK_LIBRARIES})
     target_include_directories(zoo_helper
         PRIVATE
             # depthai-related include dirs - include and src (for src/utilities)
             "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
             "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>"
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>"
 
             # argparse
             "$<BUILD_INTERFACE:${argparse_INCLUDE_DIRS}>"

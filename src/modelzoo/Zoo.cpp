@@ -204,7 +204,8 @@ std::string getModelDetailsEndpoint(const std::string& modelId) {
     return endpoint + "/" + modelId;
 }
 
-void emitZooModelLoadedTelemetry(std::optional<nlohmann::json> properties, bool fromCache) {
+void emitZooModelLoadedTelemetry([[maybe_unused]] std::optional<nlohmann::json> properties, [[maybe_unused]] bool fromCache) {
+    #ifndef DEPTHAI_ZOO_HELPER
     if(!properties.has_value()) {
         return;
     }
@@ -215,6 +216,7 @@ void emitZooModelLoadedTelemetry(std::optional<nlohmann::json> properties, bool 
     } catch(const std::exception& ex) {
         logger::debug("Failed to emit zoo model loaded telemetry: {}", ex.what());
     }
+    #endif
 }
 
 std::vector<fs::path> ZooManager::getFilesInFolder(const fs::path& folder) const {
@@ -583,9 +585,11 @@ fs::path getModelFromZoo(
 
     if(internetIsAvailable) {
         responseJson = zooManager.fetchModelDownloadLinks();
+    #ifndef DEPTHAI_ZOO_HELPER
         if(utility::Telemetry::isTelemetryEnabled()) {
             modelLoadedTelemetryProperties = zooManager.getModelLoadedTelemetryProperties(responseJson);
         }
+    #endif
     }
 
     if(useCachedModel) {
