@@ -308,7 +308,8 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
                            "socketDistances",
                            "markerSizes",
                            "correctPrincipalPoints",
-                           "markerSizeTolerance"});
+                           "markerSizeTolerance",
+                           "charucoBoard"});
     WorldConstraints constraints;
     if(json.contains("markerType")) {
         const auto& type = json.at("markerType");
@@ -345,6 +346,28 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
         }
         constraints.markerSizeTolerance = static_cast<float>(val.get<double>());
     }
+    if(json.contains("charucoBoard")) {
+        const auto& board = json.at("charucoBoard");
+        requireObjectWithKeys(
+            board, "charucoBoard", {"squaresX", "squaresY", "squareLengthMeters", "markerLengthMeters", "arucoDictionary", "firstMarkerId", "solveBoardScale"});
+        WorldConstraints::CharucoBoard config;
+        config.squaresX = int32FromJson(board.at("squaresX"), "charucoBoard.squaresX");
+        config.squaresY = int32FromJson(board.at("squaresY"), "charucoBoard.squaresY");
+        config.squareLengthMeters = lengthFromJson(board.at("squareLengthMeters"), "charucoBoard.squareLengthMeters");
+        config.markerLengthMeters = lengthFromJson(board.at("markerLengthMeters"), "charucoBoard.markerLengthMeters");
+        const auto& dictionaryValue = board.at("arucoDictionary");
+        config.arucoDictionary = dictionaryValue.is_string() ? arucoDictionaryFromString(dictionaryValue.get<std::string>())
+                                                             : static_cast<ArucoDictionary>(int32FromJson(dictionaryValue, "charucoBoard.arucoDictionary"));
+        if(board.contains("firstMarkerId")) config.firstMarkerId = markerIdFromJson(board.at("firstMarkerId"));
+        if(board.contains("solveBoardScale")) {
+            const auto& solveScale = board.at("solveBoardScale");
+            if(!solveScale.is_boolean()) {
+                throw std::invalid_argument("WorldConstraints: charucoBoard.solveBoardScale must be a boolean");
+            }
+            config.solveBoardScale = solveScale.get<bool>();
+        }
+        constraints.charucoBoard = config;
+    }
     constraints.validate();
     return constraints;
 }
@@ -378,6 +401,19 @@ WorldConstraints WorldConstraints::fromFile(const std::filesystem::path& path) {
 
 nlohmann::json WorldConstraints::toJson() const {
     nlohmann::json json;
+    if(charucoBoard) {
+        const auto& board = *charucoBoard;
+        json["charucoBoard"] = {
+            {"squaresX", board.squaresX},
+            {"squaresY", board.squaresY},
+            {"squareLengthMeters", board.squareLengthMeters},
+            {"markerLengthMeters", board.markerLengthMeters},
+            {"arucoDictionary", toString(board.arucoDictionary)},
+            {"firstMarkerId", board.firstMarkerId},
+            {"solveBoardScale", board.solveBoardScale},
+        };
+        return json;
+    }
     json["markerType"] = toString(markerType);
     if(markerType == MarkerType::ARUCO) {
         json["arucoDictionary"] = toString(arucoDictionary);
@@ -419,7 +455,7 @@ WorldConstraints::MarkerSocketDistance::MarkerSocketDistance(int32_t marker, Cam
 WorldConstraints::MarkerSize::MarkerSize(int32_t marker, float size, LengthUnit unit) : marker(marker), size(toMeters(size, unit)) {}
 
 bool WorldConstraints::empty() const {
-    return markerDistances.empty() && socketDistances.empty() && markerSizes.empty();
+    return !charucoBoard && markerDistances.empty() && socketDistances.empty() && markerSizes.empty();
 }
 
 void WorldConstraints::validate() const {
@@ -428,6 +464,22 @@ void WorldConstraints::validate() const {
             throw std::invalid_argument("WorldConstraints: " + what + " must be a positive, finite number of meters, got " + std::to_string(distance));
         }
     };
+    if(charucoBoard) {
+        if(!markerDistances.empty() || !socketDistances.empty() || !markerSizes.empty() || correctPrincipalPoints) {
+            throw std::invalid_argument("WorldConstraints: provide charucoBoard without marker distances, sizes, or correctPrincipalPoints");
+        }
+        const auto& board = *charucoBoard;
+        checkDistance(board.squareLengthMeters, "charucoBoard.squareLengthMeters");
+        checkDistance(board.markerLengthMeters, "charucoBoard.markerLengthMeters");
+        if(board.markerLengthMeters >= board.squareLengthMeters) {
+            throw std::invalid_argument("WorldConstraints: charucoBoard.markerLengthMeters must be smaller than squareLengthMeters");
+        }
+        const auto markerCount = static_cast<int64_t>(board.squaresX) * board.squaresY / 2;
+        if(board.squaresX < 3 || board.squaresY < 3 || board.firstMarkerId < 0
+           || board.firstMarkerId + markerCount > dictionaryMarkerCount(board.arucoDictionary)) {
+            throw std::invalid_argument("WorldConstraints: charucoBoard needs at least 3 squares per axis and marker IDs within its dictionary");
+        }
+    }
     std::set<std::pair<int32_t, int32_t>> measuredPairs;
     for(const auto& distance : markerDistances) {
         const std::string what = "distance between markers " + std::to_string(distance.markerA) + " and " + std::to_string(distance.markerB);

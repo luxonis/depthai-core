@@ -411,15 +411,18 @@ void AutoCalibration::setUp() {
 }
 
 void AutoCalibration::setWorldConstraints(const WorldConstraints& constraints) {
+    if(constraints.charucoBoard) {
+        throw std::invalid_argument("AutoCalibration: configure a ChArUco board on a manual DynamicCalibration node.");
+    }
     dynamicCalibration->setWorldConstraints(constraints);
 }
 
 void AutoCalibration::setWorldConstraintsFromJson(const std::string& json) {
-    dynamicCalibration->setWorldConstraintsFromJson(json);
+    setWorldConstraints(WorldConstraints::fromJsonString(json));
 }
 
 void AutoCalibration::setWorldConstraintsFromFile(const std::filesystem::path& path) {
-    dynamicCalibration->setWorldConstraintsFromFile(path);
+    setWorldConstraints(WorldConstraints::fromFile(path));
 }
 
 void AutoCalibration::clearWorldConstraints() {

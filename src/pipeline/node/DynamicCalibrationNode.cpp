@@ -312,6 +312,8 @@ class DynamicCalibration::Impl {
     std::shared_ptr<dcl::Device> device;
     dcl::DynamicCalibration dynCalibImpl;
     std::optional<CalibrationHandler> factoryCalibration;
+    std::vector<std::pair<dcl::ImageData, dcl::ImageData>> charucoPairs;
+    size_t charucoImageBytes = 0;
     bool perpendicularOpticalAxis = true;
     std::shared_ptr<DynamicCalibrationTelemetryAggregateState> telemetryAggregateState = std::make_shared<DynamicCalibrationTelemetryAggregateState>();
     utility::Telemetry::AggregateMetricsHandle telemetryAggregateMetricsHandle = 0;
@@ -332,7 +334,8 @@ void DynamicCalibration::setWorldConstraints(const WorldConstraints& constraints
     DAI_CHECK_V(!getParentPipeline().isBuilt(), "DynamicCalibration::setWorldConstraints: cannot change the world constraints once the pipeline is built");
     constraints.validate();
     if(constraints.empty()) {
-        throw std::invalid_argument("DynamicCalibration::setWorldConstraints: at least one marker distance, socket distance or marker size is required");
+        throw std::invalid_argument(
+            "DynamicCalibration::setWorldConstraints: provide a ChArUco board or at least one marker distance, socket distance or marker size");
     }
     properties.worldConstraints = constraints;
 }
@@ -893,9 +896,17 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
     return sampsonErrorNormalized * sampsonErrorScalePixels;
 }
 
-void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
+void DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool flash) {
     logger->trace("Applying calibration to device");
     applyCalibration(handler, flash);
+    if(properties.worldConstraints && (properties.worldConstraints->charucoBoard || properties.worldConstraints->correctPrincipalPoints)) {
+        for(auto& sensor : connectedSensors) {
+            detail::transferPrincipalPointDelta(
+                sensor.intrinsics, calibrationHandler.getCameraIntrinsics(sensor.socket), handler.getCameraIntrinsics(sensor.socket));
+        }
+        pimplDCL->charucoPairs.clear();
+        pimplDCL->charucoImageBytes = 0;
+    }
     calibrationHandler = handler;
 
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
@@ -985,7 +996,25 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     };
 
     dcl::WorldConstraints worldConstraints;
-    if(properties.worldConstraints && !markerObservations.empty()) {
+    if(properties.worldConstraints && properties.worldConstraints->charucoBoard) {
+        if(!keepCameraCenters) {
+            return reportCalibrationFailure("ChArUco calibration requires keepCameraCenters=true.");
+        }
+        if(pimplDCL->charucoPairs.empty()) {
+            return reportCalibrationFailure("No ChArUco captures. Use loadImage with tilted board placements at several distances.");
+        }
+        const auto& config = *properties.worldConstraints->charucoBoard;
+        dcl::CharucoBoardConstraint board;
+        board.squaresX = static_cast<unsigned int>(config.squaresX);
+        board.squaresY = static_cast<unsigned int>(config.squaresY);
+        board.squareLengthMeters = config.squareLengthMeters;
+        board.markerLengthMeters = config.markerLengthMeters;
+        board.dictionary = DclUtils::toDclArucoDictionary(config.arucoDictionary);
+        board.firstMarkerId = static_cast<unsigned int>(config.firstMarkerId);
+        board.solveBoardScale = config.solveBoardScale;
+        board.imagePairs = pimplDCL->charucoPairs;
+        worldConstraints.charucoBoard = std::move(board);
+    } else if(properties.worldConstraints && !markerObservations.empty()) {
         const auto sensorForSocket = [this](CameraBoardSocket socket) -> std::shared_ptr<const dcl::CameraSensorHandle> {
             if(const auto* sensor = findConnectedSensor(socket)) {
                 return sensor->sensorDcl;
@@ -1014,7 +1043,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     auto dclResult = pimplDCL->dynCalibImpl.findNewCalibration(
-        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, pimplDCL->perpendicularOpticalAxis, worldConstraints);
+        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, !worldConstraints.charucoBoard && pimplDCL->perpendicularOpticalAxis, worldConstraints);
     if(!dclResult.passed()) {
         if(isExpectedCalibrationInfoMessage(dclResult.errorMessage())) {
             logger->info("Calibration failed: {}", dclResult.errorMessage());
@@ -1034,7 +1063,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     std::map<CameraBoardSocket, detail::ObservedIntrinsicsUpdate> intrinsicsUpdates;
     for(size_t idx = 0; idx < connectedSensors.size(); ++idx) {
         calibratedPoses.emplace(connectedSensors[idx].socket, DclUtils::calibrationHandleToTransform(dclResult.value.calibrations[idx]));
-        if(worldConstraints.correctPrincipalPoints) {
+        if(worldConstraints.correctPrincipalPoints || dclResult.value.charucoBoardQuality) {
             intrinsicsUpdates.emplace(connectedSensors[idx].socket,
                                       detail::ObservedIntrinsicsUpdate{connectedSensors[idx].intrinsics,
                                                                        DclUtils::calibrationHandleToCameraMatrix(dclResult.value.calibrations[idx])});
@@ -1057,7 +1086,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
             const auto centerB = cameraCenter(calibratedPoses.at(sensorB->socket));
             const float baseline = std::sqrt((centerA[0] - centerB[0]) * (centerA[0] - centerB[0]) + (centerA[1] - centerB[1]) * (centerA[1] - centerB[1])
                                              + (centerA[2] - centerB[2]) * (centerA[2] - centerB[2]));
-            logger->info("Marker constraints: {}-{} relative rotation changed by ({:.4f}, {:.4f}, {:.4f}) deg, baseline kept at {:.4f} m",
+            logger->info("World constraints: {}-{} relative rotation changed by ({:.4f}, {:.4f}, {:.4f}) deg, baseline kept at {:.4f} m",
                          toString(sensorA->socket),
                          toString(sensorB->socket),
                          rotationChange[0],
@@ -1102,7 +1131,10 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         qualityData.sampsonErrorNew = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), sampsonErrorScalePixels);
     }
 
-    if(!worldConstraints.empty()) {
+    if(const auto& boardQuality = dclResult.value.charucoBoardQuality) {
+        logger->info(
+            "ChArUco calibration: reprojection RMS {:.3f} px, board scale {:.4f}", boardQuality->rmsReprojectionErrorPx, boardQuality->solvedBoardScale);
+    } else if(!worldConstraints.empty()) {
         std::string mismatch;
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
         try {
@@ -1119,10 +1151,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
                                                                     connectedSensors.front().socket,
                                                                     cameras,
                                                                     worldConstraints.correctPrincipalPoints ? &ppSummary : nullptr);
-            const double markerScale =
-                (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
-                    ? *ppSummary.solvedMarkerScale
-                    : 1.0;
+            const double markerScale = (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
+                                           ? *ppSummary.solvedMarkerScale
+                                           : 1.0;
             if(worldConstraints.correctPrincipalPoints) {
                 if(ppSummary.solvedMarkerScale) {
                     logger->info("Marker constraints (principal-point mode): solved printed marker size scale {:.4f} ({:+.2f}% vs typed)",
@@ -1247,6 +1278,20 @@ DynamicCalibration::ErrorCode DynamicCalibration::runLoadImage(const bool blocki
 
         const cv::Mat cvFrame = utility::getCvFrameView(*frame);
         images.emplace_back(sensor.sensorDcl, DclUtils::cvMatToImageData(cvFrame));
+    }
+
+    if(properties.worldConstraints && properties.worldConstraints->charucoBoard) {
+        constexpr size_t maxCaptureBytes = 96 * 1024 * 1024;
+        constexpr size_t maxCaptures = 16;
+        const size_t pairBytes = images[0].second.size() + images[1].second.size();
+        if(pimplDCL->charucoPairs.size() >= maxCaptures || pairBytes > maxCaptureBytes - pimplDCL->charucoImageBytes) {
+            logger->warn("ChArUco capture limit reached with {} pairs. Calibrate now or reset and collect new placements.", pimplDCL->charucoPairs.size());
+            return ErrorCode::INVALID_COMMAND;
+        }
+        pimplDCL->charucoPairs.emplace_back(std::move(images[0].second), std::move(images[1].second));
+        pimplDCL->charucoImageBytes += pairBytes;
+        logger->info("Captured ChArUco stereo placement {}", pimplDCL->charucoPairs.size());
+        return ErrorCode::OK;
     }
 
     std::optional<MarkerObservationSet> pendingObservations;
@@ -1514,7 +1559,12 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
 
     auxiliarySensors.clear();
     markerObservations.clear();
+    pimplDCL->charucoPairs.clear();
+    pimplDCL->charucoImageBytes = 0;
     if(properties.worldConstraints) {
+        if(properties.worldConstraints->charucoBoard && connectedSensors.size() != 2) {
+            throw std::runtime_error("DynamicCalibration: ChArUco calibration requires exactly two synchronized camera inputs.");
+        }
         const auto auxiliaryResult = initializeAuxiliarySensors(eepromData);
         if(auxiliaryResult != DynamicCalibration::ErrorCode::OK) {
             return auxiliaryResult;
@@ -1600,6 +1650,10 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         qualityOutput.send(std::make_shared<CalibrationQuality>());
         return ErrorCode::OK;
     } else if(std::holds_alternative<DC::Commands::StartCalibration>(cmd)) {
+        if(properties.worldConstraints && properties.worldConstraints->charucoBoard) {
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>("ChArUco calibration uses explicit loadImage and calibrate commands."));
+            return ErrorCode::INVALID_COMMAND;
+        }
         const auto& c = std::get<DC::Commands::StartCalibration>(cmd);
         logger->trace("Received StartCalibration Command");
         {
@@ -1620,7 +1674,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         auto error = runLoadImage(true);
         if(error == ErrorCode::MARKERS_NOT_VISIBLE) {
             reportMarkersNotVisible();
-        } else {
+        } else if(!(properties.worldConstraints && properties.worldConstraints->charucoBoard)) {
             computeCoverage();
         }
         return error;
@@ -1635,8 +1689,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
-        calibrationHandler = c.calibration;
-        setCalibration(calibrationHandler, c.flash);
+        setCalibration(c.calibration, c.flash);
         return ErrorCode::OK;
     } else if(std::holds_alternative<DC::Commands::StopCalibration>(cmd)) {
         logger->trace("Received StopCalibrationCommand: stopping calibration");
@@ -1662,6 +1715,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             }
         }
         markerObservations.clear();
+        pimplDCL->charucoPairs.clear();
+        pimplDCL->charucoImageBytes = 0;
         lastMarkerCoverage.reset();
 #ifdef __GLIBC__
         malloc_trim(0);  // Keep: gives the OS back the ~130 MB the library's threads freed; glibc alone holds it until exit

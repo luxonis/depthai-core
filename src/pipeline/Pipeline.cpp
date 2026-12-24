@@ -843,6 +843,9 @@ PipelineAutoCalibrationMode PipelineImpl::getAutoCalibrationMode() const {
 void PipelineImpl::setAutoCalibrationWorldConstraints(const WorldConstraints& constraints) {
     DAI_CHECK_V(!isBuilt(), "Cannot change the auto calibration world constraints once the pipeline is built.");
     constraints.validate();
+    if(constraints.charucoBoard) {
+        throw std::invalid_argument("Pipeline::setAutoCalibrationWorldConstraints: configure a ChArUco board on a manual DynamicCalibration node.");
+    }
     if(constraints.empty()) {
         throw std::invalid_argument("Pipeline::setAutoCalibrationWorldConstraints: at least one marker or socket distance is required");
     }

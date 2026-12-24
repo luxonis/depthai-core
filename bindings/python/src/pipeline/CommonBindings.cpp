@@ -115,6 +115,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<WorldConstraints::MarkerSocketDistance> markerSocketDistance(
         worldConstraints, "MarkerSocketDistance", DOC(dai, WorldConstraints, MarkerSocketDistance));
     py::class_<WorldConstraints::MarkerSize> markerSize(worldConstraints, "MarkerSize", DOC(dai, WorldConstraints, MarkerSize));
+    py::class_<WorldConstraints::CharucoBoard> charucoBoard(worldConstraints, "CharucoBoard", DOC(dai, WorldConstraints, CharucoBoard));
     py::class_<MarkerOutline> markerOutline(m, "MarkerOutline", DOC(dai, MarkerOutline));
     py::class_<MarkerObservationSet> markerObservationSet(m, "MarkerObservationSet", DOC(dai, MarkerObservationSet));
     py::enum_<CameraExposureOffset> cameraExposureOffset(m, "CameraExposureOffset");
@@ -363,6 +364,14 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
              "The printed size of a marker, given in unit (meters by default) and stored in meters.")
         .def_readwrite("marker", &WorldConstraints::MarkerSize::marker)
         .def_readwrite("size", &WorldConstraints::MarkerSize::size, "Meters");
+    charucoBoard.def(py::init<>())
+        .def_readwrite("squaresX", &WorldConstraints::CharucoBoard::squaresX)
+        .def_readwrite("squaresY", &WorldConstraints::CharucoBoard::squaresY)
+        .def_readwrite("squareLengthMeters", &WorldConstraints::CharucoBoard::squareLengthMeters)
+        .def_readwrite("markerLengthMeters", &WorldConstraints::CharucoBoard::markerLengthMeters)
+        .def_readwrite("arucoDictionary", &WorldConstraints::CharucoBoard::arucoDictionary)
+        .def_readwrite("firstMarkerId", &WorldConstraints::CharucoBoard::firstMarkerId)
+        .def_readwrite("solveBoardScale", &WorldConstraints::CharucoBoard::solveBoardScale);
     worldConstraints.def(py::init<>())
         .def_readwrite("markerType", &WorldConstraints::markerType, DOC(dai, WorldConstraints, markerType))
         .def_readwrite("arucoDictionary", &WorldConstraints::arucoDictionary, DOC(dai, WorldConstraints, arucoDictionary))
@@ -371,6 +380,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("markerSizes", &WorldConstraints::markerSizes, DOC(dai, WorldConstraints, markerSizes))
         .def_readwrite("correctPrincipalPoints", &WorldConstraints::correctPrincipalPoints, DOC(dai, WorldConstraints, correctPrincipalPoints))
         .def_readwrite("markerSizeTolerance", &WorldConstraints::markerSizeTolerance, DOC(dai, WorldConstraints, markerSizeTolerance))
+        .def_readwrite("charucoBoard", &WorldConstraints::charucoBoard, DOC(dai, WorldConstraints, charucoBoard))
         .def_static("fromJson", &WorldConstraints::fromJsonString, py::arg("json"), DOC(dai, WorldConstraints, fromJsonString))
         .def_static("fromFile", &WorldConstraints::fromFile, py::arg("path"), DOC(dai, WorldConstraints, fromFile))
         .def(

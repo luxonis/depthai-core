@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -131,6 +132,18 @@ struct WorldConstraints {
         DEPTHAI_SERIALIZE_DECL(MarkerSize, marker, size);
     };
 
+    /// Geometry of a printed ChArUco target. Its marker IDs are consecutive, beginning at firstMarkerId.
+    struct CharucoBoard {
+        int32_t squaresX = 0;
+        int32_t squaresY = 0;
+        float squareLengthMeters = 0.0f;
+        float markerLengthMeters = 0.0f;
+        ArucoDictionary arucoDictionary = ArucoDictionary::DICT_4X4_50;
+        int32_t firstMarkerId = 0;
+        bool solveBoardScale = false;
+        DEPTHAI_SERIALIZE_DECL(CharucoBoard, squaresX, squaresY, squareLengthMeters, markerLengthMeters, arucoDictionary, firstMarkerId, solveBoardScale);
+    };
+
     MarkerType markerType = MarkerType::ARUCO;
     /// ARUCO: the dictionary the markers were printed from. Ignored by other marker types.
     ArucoDictionary arucoDictionary = ArucoDictionary::DICT_4X4_50;
@@ -143,6 +156,8 @@ struct WorldConstraints {
     bool correctPrincipalPoints = false;
     /// With correctPrincipalPoints: expected fractional uncertainty (one sigma) of the typed marker sizes.
     float markerSizeTolerance = 0.02f;
+    /// Selects manual stereo calibration from synchronized board placements. Give the board on its own.
+    std::optional<CharucoBoard> charucoBoard;
 
     /// Parses the JSON form documented above. Throws std::invalid_argument on malformed input (also for JSON that
     /// does not parse or has a wrong type where a value is expected).
@@ -154,7 +169,7 @@ struct WorldConstraints {
     /// The JSON form documented above.
     nlohmann::json toJson() const;
 
-    /// True when neither a distance nor a marker size is given.
+    /// True when no distance, marker size, or ChArUco board is given.
     bool empty() const;
     /// Throws std::invalid_argument when a distance or size is not positive and finite, a distance refers to the
     /// same marker twice, a pair of markers, a marker and socket, or a marker size is measured twice, an entry
@@ -163,8 +178,15 @@ struct WorldConstraints {
     /// refers to a marker id above kLuxonisMarkerIdMax.
     void validate() const;
 
-    DEPTHAI_SERIALIZE_DECL(
-        WorldConstraints, markerType, arucoDictionary, markerDistances, socketDistances, markerSizes, correctPrincipalPoints, markerSizeTolerance);
+    DEPTHAI_SERIALIZE_DECL(WorldConstraints,
+                           markerType,
+                           arucoDictionary,
+                           markerDistances,
+                           socketDistances,
+                           markerSizes,
+                           correctPrincipalPoints,
+                           markerSizeTolerance,
+                           charucoBoard);
 
    private:
     static WorldConstraints parseJson(const nlohmann::json& json);

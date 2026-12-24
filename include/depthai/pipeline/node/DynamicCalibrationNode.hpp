@@ -182,14 +182,18 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
      * is skipped and the CoverageData message on coverageOutput says which markers are missing (its `markers`
      * block). The observations of the accepted sets (the latest 50, cleared by ResetData) are handed to the
      * calibration together with the image features. A distance to a socket that is not one of the image
-     * inputs uses that socket's current calibration. Set before the pipeline is built.
+     * inputs uses that socket's current calibration.
+     *
+     * For a ChArUco board, connect two unrectified camera streams. Send a LoadImage command per board placement,
+     * then Calibrate with camera centers fixed. Use several tilted placements at different distances.
+     * Set constraints before the pipeline is built.
      */
     void setWorldConstraints(const WorldConstraints& constraints);
     /// Same as setWorldConstraints() with the JSON form described in WorldConstraints.
     void setWorldConstraintsFromJson(const std::string& json);
     /// Same as setWorldConstraints() with the JSON form described in WorldConstraints read from a file.
     void setWorldConstraintsFromFile(const std::filesystem::path& path);
-    /// Remove the marker constraints again. Takes effect before the pipeline is built.
+    /// Remove the world constraints. Takes effect before the pipeline is built.
     void clearWorldConstraints();
     /// The marker constraints set with setWorldConstraints(), or none.
     std::optional<WorldConstraints> getWorldConstraints() const;
@@ -264,7 +268,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
-    void setCalibration(CalibrationHandler& handler, bool flash);
+    void setCalibration(const CalibrationHandler& handler, bool flash);
 
     Platform getPlatform() const;  // RVC4 inside the RVC4 firmware, which has no device handle
 
