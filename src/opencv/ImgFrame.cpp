@@ -530,10 +530,13 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             const bool isNv21 = getType() == Type::NV21;
             int code = isNv21 ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV21 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV12;
             cv::Size s(getWidth(), getHeight());
-            int step = getStride();
-            requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
-            cv::Mat frameY(s, CV_8UC1, getData().data(), step);
-            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
+            const size_t step = getStride();
+            const int64_t yOffset = fb.p1Offset;
+            const int64_t uvOffset = yOffset + getPlaneStride();
+            const auto planeEnd = [&](int64_t offset, int rows) { return offset + static_cast<int64_t>(step) * (rows - 1) + s.width; };
+            requireData(*this, std::max(planeEnd(yOffset, s.height), planeEnd(uvOffset, s.height / 2)));
+            cv::Mat frameY(s, CV_8UC1, getData().data() + yOffset, step);
+            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + uvOffset, step);
             if(!tryConvertTwoPlaneSimd(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
                 cv::cvtColorTwoPlane(frameY, frameUV, output, code);
             }

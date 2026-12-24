@@ -474,8 +474,8 @@ class CalibrationHandler {
      * Set the distortion refinement of a camera (experimental): the lens error that the camera's OpenCV model (intrinsic
      * matrix and distortion) leaves over, fitted against that model. See DistortionRefinement. The OpenCV model and extrinsics
      * stay the calibration. Changing the camera's intrinsics, distortion coefficients, or camera model automatically clears
-     * the refinement so it cannot go stale; refit and set it again afterwards. flashCalibration refuses calibration with
-     * refinements; pass them with Pipeline::setCalibrationData.
+     * the refinement so it cannot go stale; refit and set it again afterwards. flashCalibration stores refinements on RVC4
+     * (next to the EEPROM data) and refuses them on RVC2; there, pass them with Pipeline::setCalibrationData.
      *
      * @param cameraId Camera the refinement belongs to
      * @param refinement Validated before it is set

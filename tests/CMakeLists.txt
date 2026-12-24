@@ -797,6 +797,10 @@ dai_set_test_labels(point_cloud_test onhost ci)
 dai_add_test(point_cloud_multi_stream_test src/onhost_tests/pipeline/node/point_cloud_multi_stream_test.cpp)
 dai_set_test_labels(point_cloud_multi_stream_test onhost ci)
 
+# RGBD node tests with synthetic frames
+dai_add_test(rgbd_host_test src/onhost_tests/pipeline/node/rgbd_node_test.cpp)
+dai_set_test_labels(rgbd_host_test onhost ci)
+
 # Model zoo settings tests (also valid without libcurl)
 dai_add_test(model_zoo_settings_test src/onhost_tests/model_zoo_settings_test.cpp)
 dai_set_test_labels(model_zoo_settings_test onhost ci)
@@ -1046,6 +1050,8 @@ dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
 dai_set_test_labels(pointcloud_test ondevice rvc2_all rvc4 ci)
+dai_add_test(pointcloudconfig_device_test src/ondevice_tests/pointcloudconfig_device_test.cpp)
+dai_set_test_labels(pointcloudconfig_device_test ondevice rvc2_all rvc4 ci)
 dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
@@ -1285,7 +1291,7 @@ dai_set_test_labels(image_align_rvc4_test ondevice rvc4 ci)
 set(image_align_host_test_filter "ImageAlign axial depth*,ImageAlign backend preferences*")
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     string(PREPEND image_align_host_test_filter
-           "ImageAlign synthetic depth comparison across host backend preferences,ImageAlign synthetic 3D point projections on host,Align synthetic 3D point projections on host,ImageAlign refreshes stride and static-depth caches on host,Align rebuilds depth maps after a non-frame message changes the transformation on host,Fused ImageAlign*,")
+           "ImageAlign synthetic depth comparison across host backend preferences,ImageAlign synthetic 3D point projections on host,Align synthetic 3D point projections on host,ImageAlign refreshes stride and static-depth caches on host,ImageAlign keeps the colors of NV12 and YUV420p images on host,Align rebuilds depth maps after a non-frame message changes the transformation on host,Fused ImageAlign*,")
 endif()
 add_test(NAME image_align_host_test COMMAND image_align_node_test "${image_align_host_test_filter}")
 set_tests_properties(image_align_host_test PROPERTIES LABELS "onhost;ci" ENVIRONMENT "${test_env}")
@@ -1338,6 +1344,14 @@ dai_add_test(distortion_refinement_test src/onhost_tests/distortion_refinement_t
 dai_set_test_labels(distortion_refinement_test onhost ci)
 dai_add_test(distortion_refinement_device_test src/ondevice_tests/distortion_refinement_device_test.cpp)
 dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
+
+# RVC4 firmware distortion refinement store (POSIX), on a temporary directory.
+if(NOT WIN32)
+    dai_add_test(distortion_refinement_store_test src/onhost_tests/distortion_refinement_store_test.cpp)
+    target_sources(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/DistortionRefinementStore.cpp)
+    target_include_directories(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(distortion_refinement_store_test onhost ci nowindows)
+endif()
 
 dai_add_test(stereo_depth_with_network_test src/ondevice_tests/stereo_depth_with_network_test.cpp)
 dai_set_test_labels(stereo_depth_with_network_test ondevice rvc2_all rvc4 ci)

@@ -3,15 +3,19 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <limits>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/Point3fRGBA.hpp"
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
+#include "depthai/pipeline/node/PointCloud.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
 #include "depthai/properties/PointCloudProperties.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "pipeline/node/VoxelGrid.hpp"
 
 namespace {
 
@@ -266,12 +270,16 @@ TEST_CASE("PointCloudConfig serialization roundtrip", "[PointCloudConfig][Serial
 
     std::vector<uint8_t> meta;
     dai::DatatypeEnum dt;
+    cfg.setMinDistance(0.35f).setMaxDistance(4.5f).setVoxelSize(0.05f);
     cfg.serialize(meta, dt);
     REQUIRE(dt == dai::DatatypeEnum::PointCloudConfig);
     REQUIRE_FALSE(meta.empty());
 
     dai::PointCloudConfig cfg2;
     dai::utility::deserialize(meta, cfg2);
+    REQUIRE(cfg2.getMinDistance() == 0.35f);
+    REQUIRE(cfg2.getMaxDistance() == 4.5f);
+    REQUIRE(cfg2.getVoxelSize() == 0.05f);
     REQUIRE(cfg2.getOrganized());
     REQUIRE(cfg2.getLengthUnit() == dai::LengthUnit::METER);
     REQUIRE(cfg2.getCoordinateSystemType() == dai::PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET);
@@ -379,4 +387,101 @@ TEST_CASE("PointCloudProperties preserves the previous wire contract", "[PointCl
     REQUIRE(restored.computeMethod == method);
     REQUIRE(restored.numThreads == 7);
     REQUIRE(dai::utility::serialize(restored, encoding) == after);
+}
+
+TEST_CASE("PointCloud clips camera depth before transformation and averages occupied cells", "[PointCloud][Voxel]") {
+    dai::node::PointCloud::Impl impl;
+    impl.setIntrinsics(100, 100, 2, 0, 6, 1);
+    impl.setExtrinsics({{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 200}, {0, 0, 0, 1}});
+    impl.setDepthRange(100, 110);
+    const uint16_t depth[] = {99, 100, 102, 110, 111, 0};
+    const uint8_t rgb[18] = {0, 0, 0, 10, 20, 30, 20, 40, 60, 40, 80, 100};
+    std::vector<dai::Point3fRGBA> points;
+    const auto* raw = reinterpret_cast<const uint8_t*>(depth);
+    impl.computePoints(raw, rgb, true, points);
+    REQUIRE(points.size() == 6);
+    REQUIRE(points[0].z == 0);
+    REQUIRE(points[4].z == 0);
+    REQUIRE(points[5].z == 0);
+    impl.computePoints(raw, rgb, false, points);
+    REQUIRE(points.size() == 3);
+    dai::node::VoxelGrid grid;
+    grid.reset(20);
+    grid.add(points);
+    grid.centroids(points);
+    REQUIRE(points.size() == 2);
+    REQUIRE(points[0].x == Catch::Approx(-1));
+    REQUIRE(points[0].z == 300);
+    REQUIRE(points[1].x == Catch::Approx(0.55));
+    REQUIRE(points[1].z == 306);
+    REQUIRE(points[1].r == 30);
+    REQUIRE(points[1].g == 60);
+    REQUIRE(points[1].b == 80);
+    REQUIRE(points[1].a == 255);
+    grid.reset(20);
+    grid.centroids(points);
+    REQUIRE(points.empty());
+}
+
+TEST_CASE("PointCloud merges streams into shared cells and keeps distant cells distinct", "[PointCloud][Voxel]") {
+    dai::PointCloudConfig cfg;
+    REQUIRE(cfg.getMinDistance() == 0);
+    REQUIRE(cfg.getMaxDistance() == 0);
+    REQUIRE(cfg.getVoxelSize() == 0);
+    REQUIRE_THROWS_AS(cfg.setMinDistance(-1), std::invalid_argument);
+    REQUIRE_THROWS_AS(cfg.setMaxDistance(std::numeric_limits<float>::infinity()), std::invalid_argument);
+    REQUIRE_THROWS_AS(cfg.setVoxelSize(std::numeric_limits<float>::quiet_NaN()), std::invalid_argument);
+    dai::node::VoxelGrid grid;
+    grid.reset(1);
+    std::vector<dai::Point3f> a{{0.25f, 0, 1}, {2097152, 0, 1}};
+    std::vector<dai::Point3f> b{{0.75f, -0.f, 1}, {-0.1f, 0, 1}};
+    grid.add(a);
+    grid.add(b);
+    grid.centroids(a);
+    REQUIRE(a.size() == 3);
+    REQUIRE(a[0].x == 0.5f);
+    REQUIRE(a[1].x == 2097152);
+    REQUIRE(a[2].x == -0.1f);
+}
+
+TEST_CASE("PointCloud range uses output units on the multithreaded path", "[PointCloud][Voxel]") {
+    dai::node::PointCloud::Impl impl;
+    impl.useCPUMT(2);
+    impl.setLengthUnit(dai::LengthUnit::METER);
+    impl.setIntrinsics(100, 100, 0, 0, 2, 2);
+    impl.setDepthRange(0.5f, 1.f);
+    const uint16_t depth[] = {499, 500, 1000, 1001};
+    std::vector<dai::Point3f> points;
+    impl.computePoints(reinterpret_cast<const uint8_t*>(depth), false, points);
+    REQUIRE(points.size() == 2);
+    REQUIRE(points[0].z == 0.5f);
+    REQUIRE(points[1].z == 1.f);
+}
+
+TEST_CASE("PointCloud range includes endpoints that round differently in meters", "[PointCloud][Voxel]") {
+    dai::node::PointCloud::Impl impl;
+    impl.setLengthUnit(dai::LengthUnit::METER);
+    impl.setIntrinsics(100, 100, 0, 0, 3, 1);
+    for(uint16_t mm = 2; mm < 10000; ++mm) {
+        const float bound = std::stof(std::to_string(mm) + "e-3");
+        impl.setDepthRange(bound, bound);
+        const uint16_t depth[] = {static_cast<uint16_t>(mm - 1), mm, static_cast<uint16_t>(mm + 1)};
+        std::vector<dai::Point3f> points;
+        impl.computePoints(reinterpret_cast<const uint8_t*>(depth), true, points);
+        CAPTURE(mm);
+        REQUIRE(points[0].z == 0);
+        REQUIRE(points[1].z > 0);
+        REQUIRE(points[2].z == 0);
+    }
+}
+
+TEST_CASE("VoxelGrid skips points that are not finite", "[PointCloud][Voxel]") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<dai::Point3f> points{{nan, 0, 1}, {0, nan, 1}, {0.5f, 0, 1}, {0, 0, std::numeric_limits<float>::infinity()}};
+    dai::node::VoxelGrid grid;
+    grid.reset(1);
+    grid.add(points);
+    grid.centroids(points);
+    REQUIRE(points.size() == 1);
+    REQUIRE(points[0].x == 0.5f);
 }
