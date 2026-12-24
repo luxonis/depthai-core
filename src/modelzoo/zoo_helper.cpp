@@ -67,7 +67,7 @@ int main(int argc, char* argv[]) {
     }
 
     bool success = dai::downloadModelsFromZoo(yamlFolder, cacheFolder, apiKey, format);
-    if(!success && format == "pretty") {
+    if(!success) {
         std::cerr << "Failed to download all models from " << yamlFolder << std::endl;
         return EXIT_FAILURE;
     }
