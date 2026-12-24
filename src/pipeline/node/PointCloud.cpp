@@ -1296,7 +1296,11 @@ void PointCloud::run() {
             warnedOrganized = true;
         }
         auto* activeGrid = !organized && voxelSize > 0 ? &grid : nullptr;
-        if(activeGrid) grid.reset(voxelSize);
+        if(activeGrid) {
+            grid.reset(voxelSize);
+        } else {
+            grid = {};
+        }
 
         const auto latestEepromId = readEepromIdWhileRunning();
         if(!latestEepromId) return;
