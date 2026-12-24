@@ -67,11 +67,11 @@ unsigned int MessageQueue::isFull() const {
 }
 
 int MessageQueue::addCallback(std::function<void(std::string, std::shared_ptr<ADatatype>)> callback) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     int uniqueId = uniqueCallbackId++;
 
-    callbacks[uniqueId] = std::move(callback);
+    callbacks[uniqueId] = std::make_shared<const Callback>(std::move(callback));
 
     return uniqueId;
 }
@@ -95,7 +95,7 @@ int MessageQueue::addNotifier(std::shared_ptr<utility::WaitAnyNotifier> notifier
 }
 
 bool MessageQueue::removeCallback(int callbackId) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     if(callbacks.count(callbackId) == 0) return false;
 
@@ -175,10 +175,12 @@ bool MessageQueue::trySend(const std::shared_ptr<ADatatype>& msg) {
 }
 
 void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
-    std::lock_guard<std::mutex> lock(callbacksMtx);
+    std::lock_guard<std::recursive_mutex> lock(callbacksMtx);
+    if(callbacks.empty()) return;
 
-    for(auto& keyValue : callbacks) {
-        keyValue.second(name, message);
+    const auto registered = callbacks;
+    for(const auto& [id, callback] : registered) {
+        if(callbacks.count(id) != 0) (*callback)(name, message);
     }
 }
 

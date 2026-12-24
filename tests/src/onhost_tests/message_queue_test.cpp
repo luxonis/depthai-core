@@ -718,3 +718,57 @@ TEST_CASE("MessageQueue::waitAny Tests", "[MessageQueue]") {
         if(producer.joinable()) producer.join();
     }
 }
+
+TEST_CASE("MessageQueue - A callback can remove itself", "[MessageQueue]") {
+    MessageQueue queue(10);
+    int calls = 0;
+    int otherCalls = 0;
+    MessageQueue::CallbackId id = 0;
+    id = queue.addCallback([&]() {
+        ++calls;
+        REQUIRE(queue.removeCallback(id));
+    });
+    queue.addCallback([&]() { ++otherCalls; });
+
+    queue.send(std::make_shared<ADatatype>());
+    queue.send(std::make_shared<ADatatype>());
+
+    REQUIRE(calls == 1);
+    REQUIRE(otherCalls == 2);
+    REQUIRE_FALSE(queue.removeCallback(id));
+}
+
+TEST_CASE("MessageQueue - A callback added by a callback runs from the next message on", "[MessageQueue]") {
+    MessageQueue queue(10);
+    int calls = 0;
+    bool added = false;
+    queue.addCallback([&]() {
+        if(added) return;
+        added = true;
+        queue.addCallback([&]() { ++calls; });
+    });
+
+    queue.send(std::make_shared<ADatatype>());
+    REQUIRE(calls == 0);
+    queue.send(std::make_shared<ADatatype>());
+    REQUIRE(calls == 1);
+}
+
+TEST_CASE("MessageQueue - removeCallback waits for a callback that runs on another thread", "[MessageQueue]") {
+    MessageQueue queue(10);
+    std::atomic<bool> entered{false};
+    std::atomic<bool> finished{false};
+    const auto id = queue.addCallback([&]() {
+        entered = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        finished = true;
+    });
+    std::thread sender([&]() { queue.send(std::make_shared<ADatatype>()); });
+    while(!entered) std::this_thread::yield();
+
+    const bool removed = queue.removeCallback(id);
+    const bool finishedBeforeReturn = finished;
+    sender.join();
+    REQUIRE(removed);
+    REQUIRE(finishedBeforeReturn);
+}

@@ -16,12 +16,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
+#include "DistortionRefinementStore.hpp"
 #include "ImuModelData.hpp"
 #include "camera/CameraSingleton.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraModel.hpp"
+#include "utilities/OSUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #define EEPROM_DATA_OFFSET (128)  // EVM boards have 35 bytes written at the start; do not overwrite them
 #define TOTAL_DISTORTION_PARAMETERS (14)
@@ -59,6 +63,8 @@ const char* eeprom_status_to_str(eeprom_status status) {
             return "EEPROM_FIELD_TOO_LONG";
         case EEPROM_NO_BOARD_CONFIG:
             return "EEPROM_NO_BOARD_CONFIG";
+        case EEPROM_REFINEMENT_ERROR:
+            return "EEPROM_REFINEMENT_ERROR";
     }
     return "EEPROM_UNKNOWN_STATUS";
 }
@@ -303,6 +309,28 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
+std::recursive_mutex eepromMtx;  // Keeps an EEPROM area and its refinement file consistent; recursive because storing and resetting also load
+
+std::filesystem::path eeprom_refinement_file(eeprom_area area) {
+    return area == EEPROM_AREA_FACTORY ? "/persist/calibration/distortion-refinement-factory.cbor" : "/persist/calibration/distortion-refinement-user.cbor";
+}
+
+eeprom_status eeprom_store_refinements(eeprom_area area, const dai::DistortionRefinements& refinements) {
+    std::vector<uint8_t> eeprom;  // Only a stored file needs the EEPROM checksum
+    if(!refinements.empty()) {
+        bool ok = false;
+        std::tie(ok, std::ignore, eeprom) = eeprom_read_raw(area);
+        if(!ok) return EEPROM_REFINEMENT_ERROR;
+    }
+    try {
+        dai::storeDistortionRefinements(eeprom_refinement_file(area), eeprom, refinements, dai::gate::getSerialNumber());
+    } catch(const std::exception& ex) {
+        printf("Couldn't store distortion refinements: %s\n", ex.what());
+        return EEPROM_REFINEMENT_ERROR;
+    }
+    return EEPROM_OK;
+}
+
 constexpr size_t I2C_EEPROM_PAGE_SIZE = 32;        // A write must stay within one page, otherwise it wraps to the start of that page
 constexpr size_t I2C_EEPROM_MAX_WRITE_CHUNK = 9;   // The CCI I2C bridge carries at most 11 bytes per write: the 2-byte memory address plus 9 data bytes
 constexpr size_t I2C_EEPROM_MAX_READ_CHUNK = 128;  // Short reads so the CCI never delays the sensors' per-frame register writes
@@ -430,6 +458,7 @@ eeprom_version eeprom_get_version(eeprom_area area, dai::CameraBoardSocket camSo
 }
 
 std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return {false, "EEPROM not available to do a factory reset"};
     }
@@ -454,17 +483,29 @@ std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSoc
         return {false, "Couldn't flash factory defaults to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
+    if(camSocket == dai::CameraBoardSocket::AUTO
+       && (status = eeprom_store_refinements(EEPROM_AREA_USER, board_data_config.distortionRefinements)) != EEPROM_OK) {
+        return {false, "Couldn't restore factory distortion refinements to USER area, error: " + std::string(eeprom_status_to_str(status))};
+    }
+
     return {true, ""};
 }
 
 eeprom_status eeprom_store_config(
     dai::EepromData& board_data_config, eeprom_area area, bool factory_permissions, bool protected_permissions, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
 
-    if(!board_data_config.distortionRefinements.empty()) {
-        printf("The EEPROM cannot store distortion refinements\n");
+    if(!board_data_config.distortionRefinements.empty() && (camSocket != dai::CameraBoardSocket::AUTO || board_data_config.version < 5)) {
+        printf("Distortion refinements need the device EEPROM, version 5 or later\n");
+        return EEPROM_INVALID_DATA;
+    }
+    try {
+        for(const auto& [socket, refinement] : board_data_config.distortionRefinements) dai::utility::validateDistortionRefinement(refinement);
+    } catch(const std::invalid_argument& ex) {
+        printf("Invalid distortion refinement: %s\n", ex.what());
         return EEPROM_INVALID_DATA;
     }
     eeprom_status ret = EEPROM_OK;
@@ -669,7 +710,7 @@ eeprom_status eeprom_store_config(
             }
         }
 
-        return EEPROM_OK;
+        return camSocket == dai::CameraBoardSocket::AUTO ? eeprom_store_refinements(area, board_data_config.distortionRefinements) : EEPROM_OK;
     } else {
         eeprom_data board_data;
         board_data.version = version;
@@ -729,6 +770,7 @@ eeprom_status eeprom_store_config(
 }
 
 eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area area, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
@@ -1043,10 +1085,22 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
         board_data_config.cameraData[dai::CameraBoardSocket::CAM_A].lensPosition = 135;
     }
 
+    board_data_config.distortionRefinements.clear();
+    std::error_code noFile;
+    if(camSocket == dai::CameraBoardSocket::AUTO && std::filesystem::exists(eeprom_refinement_file(area), noFile)) {
+        auto [ok, message, eeprom] = eeprom_read_raw(area);
+        try {
+            if(ok) board_data_config.distortionRefinements = dai::loadDistortionRefinements(eeprom_refinement_file(area), eeprom, dai::gate::getSerialNumber());
+        } catch(const std::exception& ex) {
+            printf("Distortion refinements unavailable: %s\n", ex.what());
+        }
+    }
+
     return EEPROM_OK;
 }
 
 std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermissions, bool factoryPermissions, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!protectedPermissions) {
         return {false, "No Protected permissions to clear EEPROM"};
     }
@@ -1062,6 +1116,9 @@ std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermi
 
     switch(status) {
         case EEPROM_OK:
+            if(camSocket == dai::CameraBoardSocket::AUTO && eeprom_store_refinements(area, {}) != EEPROM_OK) {
+                return {false, "Cleared EEPROM but couldn't clear the distortion refinements"};
+            }
             return {true, ""};
         case EEPROM_NOT_AVAILABLE:
             printf("EEPROM not available to perform a clear\n");

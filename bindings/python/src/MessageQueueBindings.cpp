@@ -19,7 +19,7 @@ namespace mq_utils {
 inline int addCallbackUnlocked(MessageQueue& queue, std::function<void(std::string, std::shared_ptr<ADatatype>)> callback) {
     int uniqueId = queue.uniqueCallbackId++;
 
-    queue.callbacks[uniqueId] = std::move(callback);
+    queue.callbacks[uniqueId] = std::make_shared<const MessageQueue::Callback>(std::move(callback));
 
     return uniqueId;
 }
@@ -81,7 +81,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
         pybind11::object result = inspectModule.attr("signature")(cb).attr("parameters");
         auto numParams = pybind11::len(result);
         py::gil_scoped_release release;  // Release the GIL before the mutex lock to avoid deadlocks
-        std::unique_lock<std::mutex> lock(q.callbacksMtx);
+        std::unique_lock<std::recursive_mutex> lock(q.callbacksMtx);
         pybind11::gil_scoped_acquire
             gil;  // Order is important! Only acquire after the mutex is locked, to allow any callbacks to capture the GIL and finish the execution
 
@@ -118,7 +118,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
             [](MessageQueue& q, int id) {
                 py::gil_scoped_release release;  // Release the GIL before the mutex lock to avoid deadlocks
 
-                std::unique_lock<std::mutex> lock(q.callbacksMtx);
+                std::unique_lock<std::recursive_mutex> lock(q.callbacksMtx);
                 pybind11::gil_scoped_acquire
                     gil;  // Order is important! Only acquire after the mutex is locked, to allow any callbacks to capture the GIL and finish the execution
                 if(q.callbacks.count(id) == 0) return false;
