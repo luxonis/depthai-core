@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -72,3 +74,74 @@ DEPTHAI_SERIALIZE_OPTIONAL_EXT_DECL(EepromData,
                                     distortionRefinements);
 
 }  // namespace dai
+
+namespace nop {
+
+template <>
+struct Encoding<dai::EepromData> : EncodingIO<dai::EepromData> {
+   private:
+    using Type = dai::EepromData;
+    using Members = MemberListTraits<Type>::MemberList;
+    static constexpr SizeType LegacyMemberCount = 20;
+    using LegacyIndices = std::make_index_sequence<LegacyMemberCount>;
+    using RefinementMap = decltype(Type::distortionRefinements);
+
+    static_assert(Members::Count == LegacyMemberCount + 1);
+    static_assert(std::is_same_v<Members::At<LegacyMemberCount>, MemberPointer<decltype(&Type::distortionRefinements), &Type::distortionRefinements>>);
+
+    static SizeType memberCount(const Type& value) {
+        return value.distortionRefinements.empty() ? LegacyMemberCount : Members::Count;
+    }
+
+    template <std::size_t... Indices>
+    static std::size_t legacySize(const Type& value, std::index_sequence<Indices...>) {
+        return (Members::At<Indices>::Size(value) + ...);
+    }
+
+    template <typename Visit, std::size_t... Indices>
+    static Status<void> visitLegacyMembers(Visit visit, std::index_sequence<Indices...>) {
+        Status<void> status;
+        static_cast<void>(((status = visit(Members::At<Indices>{})) && ...));
+        return status;
+    }
+
+   public:
+    static constexpr EncodingByte Prefix(const Type&) {
+        return EncodingByte::Structure;
+    }
+
+    static constexpr bool Match(EncodingByte prefix) {
+        return prefix == EncodingByte::Structure;
+    }
+
+    static std::size_t Size(const Type& value) {
+        const auto count = memberCount(value);
+        const auto refinementSize = count == LegacyMemberCount ? 0 : Encoding<RefinementMap>::Size(value.distortionRefinements);
+        return BaseEncodingSize(Prefix(value)) + Encoding<SizeType>::Size(count) + legacySize(value, LegacyIndices{}) + refinementSize;
+    }
+
+    template <typename Writer>
+    static Status<void> WritePayload(EncodingByte, const Type& value, Writer* writer) {
+        const auto count = memberCount(value);
+        auto status = Encoding<SizeType>::Write(count, writer);
+        if(!status) return status;
+        status = visitLegacyMembers([&](auto member) { return member.Write(value, writer, Members{}); }, LegacyIndices{});
+        if(!status || count == LegacyMemberCount) return status;
+        return Encoding<RefinementMap>::Write(value.distortionRefinements, writer);
+    }
+
+    template <typename Reader>
+    static Status<void> ReadPayload(EncodingByte, Type* value, Reader* reader) {
+        SizeType count{};
+        auto status = Encoding<SizeType>::Read(&count, reader);
+        if(!status) return status;
+        if(count != LegacyMemberCount && count != Members::Count) return ErrorStatus::InvalidMemberCount;
+        status = visitLegacyMembers([&](auto member) { return member.Read(value, reader, Members{}); }, LegacyIndices{});
+        if(!status) return status;
+        if(count == Members::Count) return Encoding<RefinementMap>::Read(&value->distortionRefinements, reader);
+        value->distortionRefinements.clear();
+        return {};
+    }
+};
+
+}  // namespace nop

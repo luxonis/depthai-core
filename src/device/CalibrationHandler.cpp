@@ -1060,7 +1060,14 @@ void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, s
 
     distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
     const auto it = eepromData.cameraData.find(cameraId);
-    const bool changed = it == eepromData.cameraData.end() || it->second.distortionCoeff != distortionCoefficients;
+    bool changed = true;
+    if(it != eepromData.cameraData.end()) {
+        const auto& stored = it->second.distortionCoeff;
+        const auto [storedMismatch, incomingMismatch] =
+            std::mismatch(stored.cbegin(), stored.cend(), distortionCoefficients.cbegin(), distortionCoefficients.cend());
+        changed = storedMismatch != stored.cend()
+                  || std::any_of(incomingMismatch, distortionCoefficients.cend(), [](float coefficient) { return coefficient != 0.0f; });
+    }
     if(changed) {
         clearStaleDistortionRefinement(eepromData, cameraId, "distortion coefficients");
     }
