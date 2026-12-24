@@ -29,10 +29,11 @@ constexpr auto OUTPUT_TIMEOUT = std::chrono::seconds(10);
 
 std::shared_ptr<dai::ImgFrame> makeDepthFrame(const dai::ImgTransformation& transformation, std::chrono::steady_clock::time_point timestamp, unsigned seed) {
     auto frame = std::make_shared<dai::ImgFrame>();
-    frame->setWidth(W);
-    frame->setHeight(H);
+    const auto [width, height] = transformation.getSize();
+    frame->setWidth(width);
+    frame->setHeight(height);
     frame->setType(dai::ImgFrame::Type::RAW16);
-    std::vector<uint16_t> depth(W * H);
+    std::vector<uint16_t> depth(width * height);
     for(size_t i = 0; i < depth.size(); ++i) {
         // Mix of invalid pixels and a smooth depth ramp
         depth[i] = (i % 7 == 0) ? 0 : static_cast<uint16_t>(600 + ((i * 13 + seed * 101) % 2400));
@@ -48,10 +49,11 @@ std::shared_ptr<dai::ImgFrame> makeDepthFrame(const dai::ImgTransformation& tran
 
 std::shared_ptr<dai::ImgFrame> makeColorFrame(const dai::ImgTransformation& transformation, std::chrono::steady_clock::time_point timestamp, unsigned seed) {
     auto frame = std::make_shared<dai::ImgFrame>();
-    frame->setWidth(W);
-    frame->setHeight(H);
+    const auto [width, height] = transformation.getSize();
+    frame->setWidth(width);
+    frame->setHeight(height);
     frame->setType(dai::ImgFrame::Type::RGB888i);
-    std::vector<uint8_t> data(W * H * 3);
+    std::vector<uint8_t> data(width * height * 3);
     for(size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>((i * 31 + seed) % 251);
     frame->setData(std::move(data));
     frame->setTransformation(transformation);
@@ -246,18 +248,20 @@ TEST_CASE("On-device GPU colored point cloud equals the CPU point cloud", "[Poin
 }
 
 TEST_CASE("On-device voxel centroids and colors agree across backends", "[PointCloud][GPU][Voxel]") {
+    const auto scale = GENERATE(1u, 2u);
+    CAPTURE(scale);
     TwoNodes nodes(false, true);
     if(skipUnlessRvc4(nodes.pipeline)) return;
     for(auto& node : {nodes.cpu, nodes.gpu}) node->initialConfig->setMinDistance(1024).setMaxDistance(2048).setVoxelSize(64);
-    const std::array<std::array<float, 3>, 3> intrinsics = {{{512, 0, CX}, {0, 512, CY}, {0, 0, 1}}};
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{512.f * scale, 0, CX * scale}, {0, 512.f * scale, CY * scale}, {0, 0, 1}}};
     const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation frame(W, H, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
+    const dai::ImgTransformation frame(W * scale, H * scale, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
     nodes.pipeline.start();
     for(unsigned seed = 0; seed < 3; ++seed) {
         auto [gpuCloud, cpuCloud] = nodes.sendAndReceive(seed, true, frame);
         auto gpu = gpuCloud->getPointsRGB();
         auto cpu = cpuCloud->getPointsRGB();
-        REQUIRE(cpu.size() < W * H / 4);
+        REQUIRE(cpu.size() < W * H * scale * scale / 4);
         auto order = [](const auto& a, const auto& b) {
             auto key = [](const auto& p) { return std::make_tuple(std::floor(p.x / 64), std::floor(p.y / 64), std::floor(p.z / 64)); };
             return key(a) < key(b);

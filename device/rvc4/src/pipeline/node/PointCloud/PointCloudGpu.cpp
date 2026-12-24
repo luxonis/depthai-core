@@ -106,6 +106,13 @@ int3 voxel_key(__global const float* points, int i, int stride, float edge) {
     return convert_int3_sat(nearest + convert_float3(below));
 }
 
+__kernel void clear_voxels(__global int* owner, __global int* head, __global int* num) {
+    int i = get_global_id(0);
+    owner[i] = -1;
+    head[i] = -1;
+    if(i == 0) *num = 0;
+}
+
 __kernel void insert_voxels(__global const float* points, __global int* owner, __global int* head,
                             __global int* next, int mask, float edge, int stride, __global int* num) {
     int i = get_global_id(0);
@@ -260,6 +267,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         transform.release();
         output.release();
         outputMemory.reset();
+        if(clearKernel) clReleaseKernel(clearKernel);
         if(insertKernel) clReleaseKernel(insertKernel);
         if(reduceKernel) clReleaseKernel(reduceKernel);
         if(coloredKernel != nullptr) clReleaseKernel(coloredKernel);
@@ -322,24 +330,23 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         allocate(heads, owners.sizeBytes);
         allocate(links, count * sizeof(cl_int));
         allocate(numCells, sizeof(cl_int));
-        if(!insertKernel) {
+        if(!clearKernel) {
             cl_int status;
+            clearKernel = clCreateKernel(shared->program, "clear_voxels", &status);
+            utility::checkStatus(status, "clCreateKernel(clear_voxels)");
             insertKernel = clCreateKernel(shared->program, "insert_voxels", &status);
             utility::checkStatus(status, "clCreateKernel(insert_voxels)");
             reduceKernel = clCreateKernel(shared->program, "reduce_voxels", &status);
             utility::checkStatus(status, "clCreateKernel(reduce_voxels)");
         }
-        auto fill = [&](ReusableBuffer& buf, cl_int value) {
-            utility::checkStatus(clEnqueueFillBuffer(queue, buf.buffer, &value, sizeof(value), 0, buf.sizeBytes, 0, nullptr, nullptr),
-                                 "clEnqueueFillBuffer(voxels)");
-        };
-        fill(owners, -1);
-        fill(heads, -1);
-        fill(numCells, 0);
         bindProjection(geometry, depth, colorFrame ? &color : nullptr, dense.buffer, count, std::numeric_limits<float>::quiet_NaN());
         auto launch = [&](cl_kernel k, size_t n) {
             utility::checkStatus(clEnqueueNDRangeKernel(queue, k, 1, nullptr, &n, nullptr, 0, nullptr, nullptr), "clEnqueueNDRangeKernel(voxels)");
         };
+        setArg(clearKernel, 0, owners.buffer);
+        setArg(clearKernel, 1, heads.buffer);
+        setArg(clearKernel, 2, numCells.buffer);
+        launch(clearKernel, slots);
         launch(colorFrame ? coloredKernel : kernel, count);
         setArg(insertKernel, 0, dense.buffer);
         setArg(insertKernel, 1, owners.buffer);
@@ -693,7 +700,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     cl_command_queue queue = nullptr;
     cl_kernel kernel = nullptr;
     cl_kernel coloredKernel = nullptr;
-    cl_kernel insertKernel = nullptr, reduceKernel = nullptr;
+    cl_kernel clearKernel = nullptr, insertKernel = nullptr, reduceKernel = nullptr;
     ReusableBuffer dense, centroids, owners, heads, links, numCells;
     ReusableBuffer rays, transform, output, stagedDepth, stagedColor;
     std::vector<std::unique_ptr<ReusableBuffer>> zeroCopyInputs;
