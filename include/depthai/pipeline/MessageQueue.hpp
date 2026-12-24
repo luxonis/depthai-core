@@ -38,8 +38,9 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId uniqueNotifierId{0};
 
    public:
-    std::mutex callbacksMtx;                                                                                 // Only public for the Python bindings
-    std::unordered_map<CallbackId, std::function<void(std::string, std::shared_ptr<ADatatype>)>> callbacks;  // Only public for the Python bindings
+    using Callback = std::function<void(std::string, std::shared_ptr<ADatatype>)>;
+    std::recursive_mutex callbacksMtx;                                          // Only public for the Python bindings
+    std::unordered_map<CallbackId, std::shared_ptr<const Callback>> callbacks;  // Only public for the Python bindings
     CallbackId uniqueCallbackId{0};
 
    private:
@@ -231,7 +232,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addNotifier(std::shared_ptr<utility::WaitAnyNotifier> notifier);
 
     /**
-     * Removes a callback
+     * Removes a callback. A callback can remove itself. A call from another thread waits until the running callbacks have finished.
      *
      * @param callbackId Id of callback to be removed
      * @returns True if callback was removed, false otherwise
