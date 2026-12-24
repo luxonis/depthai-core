@@ -1247,6 +1247,10 @@ void PointCloud::run() {
 
         bool skipGroup = false;
         for(const auto& stream : frames) {
+            if(!isValidDepthFrame(*stream.depth)) {
+                skipGroup = true;
+                break;
+            }
             auto& state = getDepthStream(stream.name);
             if(hasTransformationChanged(state, *stream.depth)) state.initialized = false;
             if(!state.initialized) {
@@ -1266,10 +1270,6 @@ void PointCloud::run() {
                     pimpl->logger->info("PointCloud: depth stream '{}' initialized", stream.name);
                     initializationFailedWarned = false;
                 }
-            }
-            if(!isValidDepthFrame(*stream.depth)) {
-                skipGroup = true;
-                break;
             }
         }
         if(skipGroup) continue;
