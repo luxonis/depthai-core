@@ -14,6 +14,9 @@
 
 class CameraPool {
    public:
+    static constexpr int kDefaultMaxFrames = 32;
+    static constexpr size_t kDefaultMaxSize = 10ul * 1024 * 1024 * 1024;  // 10GB per stream
+
     struct private_handle_t : public native_handle {  // Must match the camera HAL of the device OS
         enum { PRIV_FLAGS_FRAMEBUFFER = 0x00000001, PRIV_FLAGS_VIDEO_ENCODER = 0x00010000 };
 
@@ -78,8 +81,8 @@ class CameraPool {
 
     std::mutex bufferPoolLock;
     std::vector<BufferWrap> bufferPool;
-    size_t maxSize{10ul * 1024 * 1024 * 1024};  // Default to 10GB per stream max
-    int maxFrames{32};                          // Default to 32 frames max
+    size_t maxSize{kDefaultMaxSize};
+    int maxFrames{kDefaultMaxFrames};
     std::condition_variable freeBufferWait;
     bool stopped{false};  // guarded by bufferPoolLock
 

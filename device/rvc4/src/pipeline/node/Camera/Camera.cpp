@@ -29,6 +29,7 @@ extern "C" {
 
 #include "../ImgTransformationUtils.hpp"
 #include "Timesync.hpp"
+#include "camera/CameraPool.hpp"
 #include "camera/CameraSingleton.hpp"
 #include "camera/LuxonisSidechannel.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -56,6 +57,7 @@ extern "C" {
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
+#include "utilities/SyncedOutput.hpp"
 
 #ifndef ALIGN_UP
 template <typename T>
@@ -118,22 +120,6 @@ dai::ImgTransformation adjustTransformationSize(dai::ImgTransformation transform
     }
 
     return transformation;
-}
-
-bool trySendSyncedOutput(Node::Output& output, const std::shared_ptr<ADatatype>& msg) {
-    for(const auto& connection : output.getConnections()) {
-        if(connection.in != nullptr && connection.in->isFull()) {
-            return false;
-        }
-    }
-
-    for(const auto& queueConnection : output.getQueueConnections()) {
-        if(queueConnection.queue != nullptr && queueConnection.queue->isFull()) {
-            return false;
-        }
-    }
-
-    return output.trySend(msg);
 }
 
 lux_sc_camera_fsync_t fromImgFrameFsync(dai::ImgFrame::Fsync fsyncMode) {
@@ -1122,9 +1108,10 @@ void Camera::setupResizers(const SensorConfig& config) {
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
             if(cameraOutput.resizer == nullptr) {
-                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], logger);
+                cameraOutput.fpsRegulator =
+                    std::make_unique<FpsRegulator>(sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], mockIspEnabled, logger);
             } else {
-                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &cameraOutput.resizer->inQ, logger);
+                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &cameraOutput.resizer->inQ, mockIspEnabled, logger);
             }
         }
         ++specIndex;
@@ -1490,7 +1477,8 @@ void Camera::run() {
         if(cameraOutput.resizer != nullptr) {
             std::optional<ImgFrame::Type> type = properties.outputRequests[cameraOutput.index].type;
             cameraOutput.resizer->runThreadedResizer(
-                properties.numFramesPoolVideo,
+                properties.numFramesPoolOutputs.value_or(CameraPool::kDefaultMaxFrames),
+                properties.maxSizePoolOutputs ? *properties.maxSizePoolOutputs : CameraPool::kDefaultMaxSize,
                 [type](std::shared_ptr<ImgFrame> frame) {
                     if(type && *type != frame->getType()) {
                         return convertToFormat(*type, frame);

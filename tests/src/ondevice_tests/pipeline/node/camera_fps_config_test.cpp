@@ -82,10 +82,9 @@ TEST_CASE("Camera pool sizes") {
         std::cout << "Testing num frames = " << overrideQueueSize << "\n" << std::flush;
         dai::Pipeline pipeline;
         std::map<dai::CameraBoardSocket, std::vector<std::tuple<int, int, float>>> streamsRvc4{
-            // Has to be (for now):
-            // - without FpsRegulator (different fps per same sensor)(different fps on different sensors also doesn't work right now)
-            // - without ManipResizer so size should be supported by ISP directly
-            {dai::CameraBoardSocket::CAM_A, {{640, 480, 30.0f}, {1920, 1440, 30.0f}}},
+            // Has to be (for now) without FpsRegulator (different fps per same sensor)(different fps on different sensors also doesn't work right now)
+            // 1920x1080 is resized on the 4:3 color sensors, the other sizes come from the ISP directly
+            {dai::CameraBoardSocket::CAM_A, {{640, 480, 30.0f}, {1920, 1440, 30.0f}, {1920, 1080, 30.0f}}},
             {dai::CameraBoardSocket::CAM_B, {{640, 400, 30.0f}, {1280, 800, 30.0f}}},
             {dai::CameraBoardSocket::CAM_C, {{640, 400, 30.0f}, {1280, 800, 30.0f}}},
         };
@@ -106,7 +105,7 @@ TEST_CASE("Camera pool sizes") {
         const char* autoCalibrationEnv = std::getenv("DEPTHAI_AUTOCALIBRATION");
         const bool autoCalibrationOnStartup =
             autoCalibrationEnv != nullptr && (std::string(autoCalibrationEnv) == "ON_START" || std::string(autoCalibrationEnv) == "CONTINUOUS");
-        const int defaultQueueSizeBase = isRvc4 ? 7 : 3;
+        const int defaultQueueSizeBase = isRvc4 ? 32 : 3;
         const int defaultQueueSize = defaultQueueSizeBase + (autoCalibrationOnStartup ? 3 : 0);
         int queueSize = overrideQueueSize == -1 ? defaultQueueSize : overrideQueueSize;
         constexpr unsigned int messageQueueSize = 1000;

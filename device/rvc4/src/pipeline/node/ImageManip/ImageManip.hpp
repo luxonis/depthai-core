@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <stdexcept>
 
 #include "depthai/pipeline/node/ImageManip.hpp"
@@ -25,7 +26,7 @@ class ManipResizer {
    private:
     Node::Output& outQ;
     std::unique_ptr<std::thread> resizerThread;
-    bool isRunning = false;
+    std::atomic<bool> isRunning = false;
 
     ImageManipConfig cfg;
     std::optional<float> alphaScaling;
@@ -37,9 +38,10 @@ class ManipResizer {
     ManipResizer(ImageManipConfig cfg, Node::Output& output) : cfg(cfg), outQ(output) {}
     ManipResizer(ImageManipConfig cfg, std::optional<float> alphaScaling, Node::Output& output) : cfg(cfg), alphaScaling(alphaScaling), outQ(output) {}
 
-    void runThreadedResizer(int numFramesPool,
+    void runThreadedResizer(size_t numFramesPool,
+                            size_t maxSizePool,
                             std::function<std::shared_ptr<ImgFrame>(std::shared_ptr<ImgFrame>)> prepareSend,
-                            bool useCpu,
+                            bool mockIsp,
                             std::shared_ptr<spdlog::async_logger> logger);
 
     void stop();
