@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <depthai/depthai.hpp>
+#include <limits>
 #include <memory>
 
 #include "../../../src/pipeline/node/DynamicCalibrationTransforms.hpp"
@@ -494,6 +495,100 @@ TEST_CASE("Principal-point corrections preserve the stored calibration across st
     changedResolution = after;
     changedResolution[0].pop_back();
     CHECK_THROWS_WITH(assemble(changedResolution), Catch::Matchers::ContainsSubstring("stream intrinsics"));
+}
+
+TEST_CASE("DCL maps one native correction across different capture geometries", "[DynamicCalibrationTransforms]") {
+    using namespace dai::node::detail;
+    enum class Resize { Crop, Pad, Stretch };
+    const auto [nativeWidth, nativeHeight] =
+        GENERATE(std::pair{640, 480}, std::pair{1280, 800}, std::pair{1920, 1200}, std::pair{3840, 2160}, std::pair{4000, 3000}, std::pair{2400, 1080});
+    const auto [width, height] = GENERATE(std::pair{96, 160},
+                                          std::pair{427, 255},
+                                          std::pair{512, 512},
+                                          std::pair{640, 400},
+                                          std::pair{736, 513},
+                                          std::pair{1024, 576},
+                                          std::pair{1440, 1080},
+                                          std::pair{1920, 2048});
+    const auto resize = GENERATE(Resize::Crop, Resize::Pad, Resize::Stretch);
+    CAPTURE(nativeWidth, nativeHeight, width, height, static_cast<int>(resize));
+
+    auto current = factoryRig(Socket::CAM_A);
+    const Transform nativeK = {{0.82f * nativeWidth, 0.f, 0.53f * nativeWidth}, {0.f, 0.87f * nativeHeight, 0.48f * nativeHeight}, {0.f, 0.f, 1.f}};
+    current.setCameraIntrinsics(Socket::CAM_C, nativeK, nativeWidth, nativeHeight);
+    const std::vector<Socket> sockets = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D};
+    std::map<Socket, Transform> poses;
+    for(const auto socket : sockets) {
+        poses.emplace(socket, inverse(current.getHousingCalibration(socket, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER)));
+    }
+
+    auto stream = dai::ImgTransformation(nativeWidth, nativeHeight, dai::matrix::vectorMatrixToMatrix3x3(nativeK));
+    const float scaleX = static_cast<float>(width) / nativeWidth;
+    const float scaleY = static_cast<float>(height) / nativeHeight;
+    if(resize == Resize::Stretch) {
+        stream.addScale(scaleX, scaleY);
+    } else {
+        const float scale = resize == Resize::Crop ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY);
+        stream.addScale(scale, scale);
+        const auto [scaledWidth, scaledHeight] = stream.getSize();
+        const int dx = static_cast<int>(scaledWidth) - width;
+        const int dy = static_cast<int>(scaledHeight) - height;
+        if(resize == Resize::Crop) {
+            stream.addCrop(dx / 3, dy * 2 / 3, width, height);
+        } else {
+            const int left = -dx / 3, top = -dy * 2 / 3;
+            stream.addPadding(top, -dy - top, left, -dx - left);
+        }
+    }
+    REQUIRE(stream.getSize() == std::pair<size_t, size_t>(width, height));
+    REQUIRE(isSupportedDclStreamIntrinsics(stream.getIntrinsicMatrix()));
+    const auto before = dai::matrix::matrix3x3ToVectorMatrix(stream.getIntrinsicMatrix());
+    auto expected = nativeK;
+    expected[0][2] -= 7.25f;
+    expected[1][2] += 3.75f;
+    stream.setIntrinsicMatrix(dai::matrix::vectorMatrixToMatrix3x3(expected));
+    const auto after = dai::matrix::matrix3x3ToVectorMatrix(stream.getIntrinsicMatrix());
+
+    const auto candidate =
+        assembleDynamicCalibration(current, current, sockets, poses, true, stereoPairs, dai::Platform::RVC4, {{Socket::CAM_C, {before, after}}});
+    const auto flash = roundTrip<dai::SerializationType::LIBNOP>(*dai::DynamicCalibrationControl::applyCalibration(candidate, true));
+    const auto& payload = std::get<dai::DynamicCalibrationControl::Commands::ApplyCalibration>(flash.command).calibration;
+    CHECK_NOTHROW(requireStoredCalibrationResolutions(current, payload));
+    const auto [actual, storedWidth, storedHeight] = payload.getDefaultIntrinsics(Socket::CAM_C);
+    CHECK(storedWidth == nativeWidth);
+    CHECK(storedHeight == nativeHeight);
+    requireTransform(actual, expected, 0.002);
+    CHECK(payload.getCameraIntrinsics(Socket::CAM_A) == current.getCameraIntrinsics(Socket::CAM_A));
+    requireTransform(updatedStreamIntrinsics(before, Socket::CAM_C, current, payload), after, 0.002);
+}
+
+TEST_CASE("DCL validates pixel grids before using or applying a principal-point correction", "[DynamicCalibrationTransforms]") {
+    using namespace dai::node::detail;
+    const auto current = factoryRig(Socket::CAM_A);
+    CHECK_NOTHROW(requireStoredCalibrationResolutions(current, current));
+
+    auto resized = current;
+    resized.setCameraIntrinsics(Socket::CAM_A, current.getCameraIntrinsics(Socket::CAM_A, 320, 240), 320, 240);
+    CHECK_THROWS_WITH(requireStoredCalibrationResolutions(current, resized), Catch::Matchers::ContainsSubstring("CAM_A"));
+
+    auto incomplete = current.getEepromData();
+    incomplete.cameraData.erase(Socket::CAM_D);
+    CHECK_THROWS_WITH(requireStoredCalibrationResolutions(current, dai::CalibrationHandler(incomplete, false)), Catch::Matchers::ContainsSubstring("CAM_D"));
+
+    const auto intrinsics = dai::matrix::vectorMatrixToMatrix3x3(current.getCameraIntrinsics(Socket::CAM_C));
+    CHECK(isSupportedDclStreamIntrinsics(intrinsics));
+    auto invalid = intrinsics;
+    invalid[1][0] = 100.f;
+    CHECK_FALSE(isSupportedDclStreamIntrinsics(invalid));
+    invalid = intrinsics;
+    invalid[2][0] = 0.0001f;
+    CHECK_FALSE(isSupportedDclStreamIntrinsics(invalid));
+    invalid = intrinsics;
+    invalid[0][0] = -invalid[0][0];
+    CHECK_FALSE(isSupportedDclStreamIntrinsics(invalid));
+    invalid = intrinsics;
+    invalid[1][2] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(isSupportedDclStreamIntrinsics(invalid));
 }
 
 TEST_CASE("DynamicCalibrationControl commands survive serialization", "[DynamicCalibrationControl]") {

@@ -895,6 +895,7 @@ void DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool 
     logger->trace("Applying calibration to device");
     std::vector<std::vector<std::vector<float>>> updatedIntrinsics;
     if(properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints) {
+        detail::requireStoredCalibrationResolutions(calibrationHandler, handler);
         updatedIntrinsics.reserve(connectedSensors.size());
         for(const auto& sensor : connectedSensors) {
             updatedIntrinsics.push_back(detail::updatedStreamIntrinsics(sensor.intrinsics, sensor.socket, calibrationHandler, handler));
@@ -1255,6 +1256,26 @@ DynamicCalibration::ErrorCode DynamicCalibration::runLoadImage(const bool blocki
             return DynamicCalibration::ErrorCode::MISSING_IMAGE;
         }
 
+        const auto& transform = frame->getTransformation();
+        const auto intrinsics = transform.getIntrinsicMatrix();
+        constexpr float metadataTolerancePx = 0.001f;
+        const auto activeIntrinsics = matrix::vectorMatrixToMatrix3x3(sensor.intrinsics);
+        if(static_cast<CameraBoardSocket>(frame->getInstanceNum()) != sensor.socket
+           || std::make_pair(static_cast<int>(frame->getWidth()), static_cast<int>(frame->getHeight())) != sensor.resolution
+           || transform.getSourceSize() != sensor.streamGeometry.getSourceSize() || transform.getSize() != sensor.streamGeometry.getSize()
+           || !matrix::mateq(transform.getMatrix(), sensor.streamGeometry.getMatrix()) || !detail::hasFiniteStreamIntrinsics(intrinsics)
+           || (!matrix::mateq(intrinsics, sensor.streamGeometry.getIntrinsicMatrix(), metadataTolerancePx)
+               && !matrix::mateq(intrinsics, activeIntrinsics, metadataTolerancePx))
+           || transform.getDistortionModel() != sensor.distortionModel || transform.getDistortionCoefficients() != sensor.distortion) {
+            const auto message =
+                fmt::format("DynamicCalibration image geometry changed for {}. Restart the pipeline with a fixed unrectified stream.", toString(sensor.socket));
+            logger->warn("{}", message);
+            startCalibrationCommand.reset();
+            coverageOutput.send(std::make_shared<CoverageData>());
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+            return ErrorCode::IMAGE_GEOMETRY_CHANGED;
+        }
+
         if(!timestampInitialized) {
             timestamp = static_cast<dcl::timestamp_t>(frame->getTimestamp().time_since_epoch().count());
             timestampInitialized = true;
@@ -1484,11 +1505,19 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
 
         auto resolution = std::make_pair(static_cast<int>(frame->getWidth()), static_cast<int>(frame->getHeight()));
 
-        const auto frameIntrinsics = matrix::matrix3x3ToVectorMatrix(frame->getTransformation().getIntrinsicMatrix());
-        const auto frameDistortion = frame->getTransformation().getDistortionCoefficients();
-        const auto frameDistortionModel = frame->getTransformation().getDistortionModel();
-
+        const auto& transform = frame->getTransformation();
+        const auto frameIntrinsics = transform.getIntrinsicMatrix();
         auto socket = static_cast<CameraBoardSocket>(frame->getInstanceNum());
+        const bool correctPrincipalPoints = properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints;
+        if(correctPrincipalPoints
+           && (!transform.isValid() || transform.getSize() != std::make_pair(static_cast<size_t>(resolution.first), static_cast<size_t>(resolution.second))
+               || !detail::isSupportedDclStreamIntrinsics(frameIntrinsics))) {
+            const auto message =
+                fmt::format("Principal-point calibration for {} requires an unrectified camera stream with valid pixel geometry metadata.", toString(socket));
+            logger->error("{}", message);
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+            return ErrorCode::PIPELINE_INITIALIZATION_FAILED;
+        }
 
         if(eepromData.cameraData.count(socket) == 0) {
             logger->error("Missing calibration data for socket: {}", toString(socket));
@@ -1501,7 +1530,13 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
             return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
         }
 
-        connectedSensors.push_back({socket, frameIntrinsics, frameDistortion, frameDistortionModel, resolution, nullptr});
+        connectedSensors.push_back({socket,
+                                    matrix::matrix3x3ToVectorMatrix(frameIntrinsics),
+                                    transform.getDistortionCoefficients(),
+                                    transform.getDistortionModel(),
+                                    resolution,
+                                    nullptr,
+                                    transform});
 
         if(name == leftInputName) {
             leftQueueSocket = socket;
@@ -1635,7 +1670,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         auto error = runLoadImage(true);
         if(error == ErrorCode::MARKERS_NOT_VISIBLE) {
             reportMarkersNotVisible();
-        } else {
+        } else if(error != ErrorCode::IMAGE_GEOMETRY_CHANGED) {
             computeCoverage();
         }
         return error;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <depthai/common/StereoPair.hpp>
 #include <depthai/device/CalibrationHandler.hpp>
@@ -89,6 +90,28 @@ inline void transferPrincipalPointDelta(std::vector<std::vector<float>>& target,
     }
     target[0][2] = static_cast<float>(cx);
     target[1][2] = static_cast<float>(cy);
+}
+
+inline bool hasFiniteStreamIntrinsics(const std::array<std::array<float, 3>, 3>& intrinsics) {
+    return std::all_of(intrinsics.begin(), intrinsics.end(), [](const auto& row) {
+        return std::all_of(row.begin(), row.end(), [](float value) { return std::isfinite(value); });
+    });
+}
+
+inline bool isSupportedDclStreamIntrinsics(const std::array<std::array<float, 3>, 3>& intrinsics) {
+    return hasFiniteStreamIntrinsics(intrinsics) && intrinsics[0][0] > 0.f && intrinsics[1][1] > 0.f && std::abs(intrinsics[0][1]) <= matrix::MATRIX_EQ_EPSILON
+           && std::abs(intrinsics[1][0]) <= matrix::MATRIX_EQ_EPSILON && intrinsics[2] == std::array<float, 3>{0.f, 0.f, 1.f};
+}
+
+inline void requireStoredCalibrationResolutions(const CalibrationHandler& current, const CalibrationHandler& candidate) {
+    const auto& originalCameras = current.getEepromData().cameraData;
+    const auto& candidateCameras = candidate.getEepromData().cameraData;
+    for(const auto& [socket, original] : originalCameras) {
+        const auto camera = candidateCameras.find(socket);
+        if(camera == candidateCameras.end() || camera->second.width != original.width || camera->second.height != original.height) {
+            throw std::invalid_argument("A principal-point update must preserve the stored calibration resolution for " + toString(socket));
+        }
+    }
 }
 
 inline std::vector<std::vector<float>> updatedStreamIntrinsics(const std::vector<std::vector<float>>& observed,
