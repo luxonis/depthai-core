@@ -39,13 +39,13 @@ uint8_t pattern(uint32_t x, uint32_t y, uint32_t c) {
     return static_cast<uint8_t>((x * 7 + y * 13 + c * 61 + (x * y) % 17) & 0xFF);
 }
 
-Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height) {
+Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height, uint32_t padding = 0) {
     const uint32_t channels = packedChannels(type);
-    const uint32_t stride = width * channels;
-    Image img{type, FrameSpecs{width, height, 0, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(stride * height)};
+    const uint32_t stride = width * channels + padding;
+    Image img{type, FrameSpecs{width, height, padding, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(padding + stride * height)};
     for(uint32_t y = 0; y < height; ++y) {
         for(uint32_t x = 0; x < width; ++x) {
-            for(uint32_t c = 0; c < channels; ++c) img.bytes()[y * stride + x * channels + c] = pattern(x, y, c);
+            for(uint32_t c = 0; c < channels; ++c) img.bytes()[padding + y * stride + x * channels + c] = pattern(x, y, c);
         }
     }
     return img;
@@ -116,4 +116,16 @@ TEST_CASE("ImageManip writes the output when its operations cancel each other ou
     const auto output = run(manip, config, input);
     REQUIRE(output);
     CHECK(countMismatches(*output, 64, 48, 3, pattern) == 0);
+}
+
+TEST_CASE("ImageManip follows a new layout of the input frames", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig crop;
+    crop.addCrop(8, 4, 32, 24);
+    for(const uint32_t padding : {0U, 12U, 40U, 0U}) {
+        CAPTURE(padding);
+        const auto output = run(manip, crop, makePacked(ImgFrame::Type::RGB888i, 64, 48, padding));
+        REQUIRE(output);
+        CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 8, y + 4, c); }) == 0);
+    }
 }

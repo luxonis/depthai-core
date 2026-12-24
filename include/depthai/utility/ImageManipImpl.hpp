@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <sstream>
+#include <tuple>
 
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
@@ -246,6 +247,10 @@ struct FrameSpecs {
     uint32_t p1Stride;
     uint32_t p2Stride;
     uint32_t p3Stride;
+    bool operator==(const FrameSpecs& other) const {
+        return std::tie(width, height, p1Offset, p2Offset, p3Offset, p1Stride, p2Stride, p3Stride)
+               == std::tie(other.width, other.height, other.p1Offset, other.p2Offset, other.p3Offset, other.p1Stride, other.p2Stride, other.p3Stride);
+    }
 };
 
 struct UndistortInput {
@@ -480,6 +485,7 @@ class ImageManipOperations {
 
     std::shared_ptr<spdlog::async_logger> logger;
 
+    FrameSpecs inSpecs{};
     FrameSpecs srcSpecs;
 
     ColorChangeBackend preprocCc;
@@ -735,10 +741,9 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         else
             outType = inFrameType;
     }
-    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs.width == srcSpecs.width && srcFrameSpecs.height == srcSpecs.height
-       && inFrameType == inType)
-        return *this;
+    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs == inSpecs && inFrameType == inType) return *this;
     prevConfig = newCfgStr;
+    inSpecs = srcFrameSpecs;
 
     if(srcFrameSpecs.width <= 1 || srcFrameSpecs.height <= 1) {
         throw std::runtime_error("Input image is one dimensional");
