@@ -264,7 +264,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
-    void setCalibration(CalibrationHandler& handler, bool flash);
+    void setCalibration(const CalibrationHandler& handler, bool flash);
 
     Platform getPlatform() const;  // RVC4 inside the RVC4 firmware, which has no device handle
 

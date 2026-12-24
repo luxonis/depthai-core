@@ -301,14 +301,7 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
     }
     requireObjectWithKeys(json,
                           "the constraints",
-                          {"markerType",
-                           "arucoDictionary",
-                           "dictionary",
-                           "markerDistances",
-                           "socketDistances",
-                           "markerSizes",
-                           "correctPrincipalPoints",
-                           "markerSizeTolerance"});
+                          {"markerType", "arucoDictionary", "dictionary", "markerDistances", "socketDistances", "markerSizes", "correctPrincipalPoints"});
     WorldConstraints constraints;
     if(json.contains("markerType")) {
         const auto& type = json.at("markerType");
@@ -337,13 +330,6 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
             throw std::invalid_argument("WorldConstraints: \"correctPrincipalPoints\" must be a boolean, got " + val.dump());
         }
         constraints.correctPrincipalPoints = val.get<bool>();
-    }
-    if(json.contains("markerSizeTolerance")) {
-        const auto& val = json.at("markerSizeTolerance");
-        if(!val.is_number()) {
-            throw std::invalid_argument("WorldConstraints: \"markerSizeTolerance\" must be a number, got " + val.dump());
-        }
-        constraints.markerSizeTolerance = static_cast<float>(val.get<double>());
     }
     constraints.validate();
     return constraints;
@@ -399,7 +385,6 @@ nlohmann::json WorldConstraints::toJson() const {
     json["markerSizes"] = markerSizesJson;
     if(correctPrincipalPoints) {
         json["correctPrincipalPoints"] = true;
-        json["markerSizeTolerance"] = markerSizeTolerance;
     }
     return json;
 }
@@ -466,10 +451,6 @@ void WorldConstraints::validate() const {
             throw std::invalid_argument("WorldConstraints: " + what + " is given twice");
         }
         checkDistance(size.size, what);
-    }
-    if(!std::isfinite(markerSizeTolerance) || markerSizeTolerance < 0.0f) {
-        throw std::invalid_argument("WorldConstraints: markerSizeTolerance must be a non-negative, finite fraction, got "
-                                    + std::to_string(markerSizeTolerance));
     }
     if(toString(markerType) == "UNKNOWN") {
         throw std::invalid_argument("WorldConstraints: unknown markerType " + std::to_string(static_cast<int32_t>(markerType)));

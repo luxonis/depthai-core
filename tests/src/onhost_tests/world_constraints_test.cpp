@@ -754,17 +754,12 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     namespace validation = dai::node::detail;
     const auto parsed = dai::WorldConstraints::fromJsonString(R"({
         "markerSizes": [{"marker": 0, "size": 0.10}, {"marker": 1, "size": 0.10}],
-        "correctPrincipalPoints": true,
-        "markerSizeTolerance": 0.05
+        "correctPrincipalPoints": true
     })");
     REQUIRE(parsed.correctPrincipalPoints);
-    REQUIRE(parsed.markerSizeTolerance == Catch::Approx(0.05f));
     const auto roundTrip = dai::WorldConstraints::fromJson(parsed.toJson());
     REQUIRE(roundTrip.correctPrincipalPoints);
-    REQUIRE(roundTrip.markerSizeTolerance == Catch::Approx(0.05f));
     REQUIRE_THROWS_AS(dai::WorldConstraints::fromJsonString(R"({"markerSizes":[{"marker":0,"size":0.1}],"correctPrincipalPoints":"yes"})"),
-                      std::invalid_argument);
-    REQUIRE_THROWS_AS(dai::WorldConstraints::fromJsonString(R"({"markerSizes":[{"marker":0,"size":0.1}],"markerSizeTolerance":-0.1})"),
                       std::invalid_argument);
 
     // DclUtils::buildWorldConstraints forwards principal-point settings.
@@ -778,12 +773,11 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     };
     const auto dclWorld = dai::node::DclUtils::buildWorldConstraints(parsed, {}, sensorForSocket);
     REQUIRE(dclWorld.correctPrincipalPoints);
-    REQUIRE(dclWorld.markerSizeTolerance == Catch::Approx(0.05));
 
     // assembleDynamicCalibration scales observed-stream principal-point shifts back to EEPROM resolution.
     const std::vector<std::vector<float>> eepromK = {{1000.f, 0.f, 1280.f}, {0.f, 1000.f, 800.f}, {0.f, 0.f, 1.f}};
-    const std::vector<std::vector<float>> obsBeforeK = {{500.f, 0.f, 640.f}, {0.f, 500.f, 400.f}, {0.f, 0.f, 1.f}};
-    const std::vector<std::vector<float>> obsAfterK = {{500.f, 0.f, 642.5f}, {0.f, 500.f, 399.0f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> obsBeforeK = {{500.f, 0.f, 431.f}, {0.f, 500.f, 302.f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> obsAfterK = {{500.f, 0.f, 433.5f}, {0.f, 500.f, 301.0f}, {0.f, 0.f, 1.f}};
     const std::vector<std::vector<float>> identity = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
     dai::CalibrationHandler calibration;
     for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
@@ -801,6 +795,11 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     const auto updatedEepromC = assembled.getCameraIntrinsics(Socket::CAM_C);
     REQUIRE(updatedEepromC[0][2] == Catch::Approx(1285.0f).margin(1e-3f));
     REQUIRE(updatedEepromC[1][2] == Catch::Approx(798.0f).margin(1e-3f));
+    CHECK(updatedEepromC[0][0] == eepromK[0][0]);
+    CHECK(updatedEepromC[1][1] == eepromK[1][1]);
+    auto observed = obsBeforeK;
+    validation::transferPrincipalPointDelta(observed, eepromK, updatedEepromC);
+    CHECK(observed == obsAfterK);
 
 #ifdef DEPTHAI_TEST_WORLD_CONSTRAINTS_RECONSTRUCTION
     // A consistent +25% typed marker-size error (true 0.10 m, typed 0.125 m) passes against solved scale (~0.80)
@@ -808,7 +807,7 @@ TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-si
     const std::map<Socket, float> positions = {{Socket::CAM_B, 0.f}, {Socket::CAM_C, 0.075f}};
     const auto project = [&](Socket socket, const std::array<double, 3>& pt) {
         const double x = pt[0] - positions.at(socket);
-        return std::array<float, 2>{static_cast<float>(500.0 * x / pt[2] + 640.0), static_cast<float>(500.0 * pt[1] / pt[2] + 400.0)};
+        return std::array<float, 2>{static_cast<float>(500.0 * x / pt[2] + 431.0), static_cast<float>(500.0 * pt[1] / pt[2] + 302.0)};
     };
     const validation::ObservationCamera obsCam{obsBeforeK, std::vector<float>(14, 0.f), dai::CameraModel::Perspective};
     const std::map<Socket, validation::ObservationCamera> obsCams = {{Socket::CAM_B, obsCam}, {Socket::CAM_C, obsCam}};

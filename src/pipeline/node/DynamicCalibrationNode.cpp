@@ -686,7 +686,6 @@ dcl::WorldConstraints DclUtils::buildWorldConstraints(const WorldConstraints& co
                                                       WorldConstraintsSummary* summary) {
     dcl::WorldConstraints world;
     world.correctPrincipalPoints = constraints.correctPrincipalPoints;
-    world.markerSizeTolerance = static_cast<dcl::scalar_t>(constraints.markerSizeTolerance);
     WorldConstraintsSummary counts;
     for(const auto& set : observationSets) {
         std::map<int32_t, size_t> pointIndexOfMarker;
@@ -893,9 +892,15 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
     return sampsonErrorNormalized * sampsonErrorScalePixels;
 }
 
-void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
+void DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool flash) {
     logger->trace("Applying calibration to device");
     applyCalibration(handler, flash);
+    if(properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints) {
+        for(auto& sensor : connectedSensors) {
+            detail::transferPrincipalPointDelta(
+                sensor.intrinsics, calibrationHandler.getCameraIntrinsics(sensor.socket), handler.getCameraIntrinsics(sensor.socket));
+        }
+    }
     calibrationHandler = handler;
 
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
@@ -1119,10 +1124,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
                                                                     connectedSensors.front().socket,
                                                                     cameras,
                                                                     worldConstraints.correctPrincipalPoints ? &ppSummary : nullptr);
-            const double markerScale =
-                (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
-                    ? *ppSummary.solvedMarkerScale
-                    : 1.0;
+            const double markerScale = (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
+                                           ? *ppSummary.solvedMarkerScale
+                                           : 1.0;
             if(worldConstraints.correctPrincipalPoints) {
                 if(ppSummary.solvedMarkerScale) {
                     logger->info("Marker constraints (principal-point mode): solved printed marker size scale {:.4f} ({:+.2f}% vs typed)",
@@ -1635,8 +1639,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
-        calibrationHandler = c.calibration;
-        setCalibration(calibrationHandler, c.flash);
+        setCalibration(c.calibration, c.flash);
         return ErrorCode::OK;
     } else if(std::holds_alternative<DC::Commands::StopCalibration>(cmd)) {
         logger->trace("Received StopCalibrationCommand: stopping calibration");

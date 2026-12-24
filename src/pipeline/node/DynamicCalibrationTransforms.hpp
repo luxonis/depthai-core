@@ -54,6 +54,18 @@ struct ObservedIntrinsicsUpdate {  // Observed-stream camera matrices before and
     std::vector<std::vector<float>> after;
 };
 
+inline void transferPrincipalPointDelta(std::vector<std::vector<float>>& target,
+                                        const std::vector<std::vector<float>>& before,
+                                        const std::vector<std::vector<float>>& after) {
+    for(size_t axis = 0; axis < 2; ++axis) {
+        const auto focal = before[axis][axis];
+        const auto delta = after[axis][2] - before[axis][2];
+        if(std::isfinite(focal) && std::abs(focal) > 1e-6f && std::isfinite(target[axis][axis]) && std::isfinite(delta)) {
+            target[axis][2] += delta * (target[axis][axis] / focal);
+        }
+    }
+}
+
 inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& current,  // Unobserved cameras follow the anchor camera via factory extrinsics
                                                      const CalibrationHandler& factory,
                                                      const std::vector<CameraBoardSocket>& sockets,
@@ -112,24 +124,8 @@ inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& c
             if(camIt == eepromCameras.end() || camIt->second.intrinsicMatrix.size() != 3 || update.before.size() != 3 || update.after.size() != 3) {
                 continue;
             }
-            const auto& oldObs = update.before;
-            const auto& newObs = update.after;
             auto updatedEeprom = camIt->second.intrinsicMatrix;
-            const float fxObs = oldObs[0][0];
-            const float fyObs = oldObs[1][1];
-            const float fxEeprom = updatedEeprom[0][0];
-            const float fyEeprom = updatedEeprom[1][1];
-            if(!std::isfinite(fxObs) || !std::isfinite(fyObs) || std::abs(fxObs) < 1e-6f || std::abs(fyObs) < 1e-6f || !std::isfinite(fxEeprom)
-               || !std::isfinite(fyEeprom)) {
-                continue;
-            }
-            // Scale observed-stream delta back to EEPROM resolution; exact even under arbitrary crop or resize.
-            const float invScaleX = fxEeprom / fxObs;
-            const float invScaleY = fyEeprom / fyObs;
-            updatedEeprom[0][0] = fxEeprom * (newObs[0][0] / fxObs);
-            updatedEeprom[1][1] = fyEeprom * (newObs[1][1] / fyObs);
-            updatedEeprom[0][2] += (newObs[0][2] - oldObs[0][2]) * invScaleX;
-            updatedEeprom[1][2] += (newObs[1][2] - oldObs[1][2]) * invScaleY;
+            transferPrincipalPointDelta(updatedEeprom, update.before, update.after);
             result.setCameraIntrinsics(socket, updatedEeprom, camIt->second.width, camIt->second.height);
         }
     }
