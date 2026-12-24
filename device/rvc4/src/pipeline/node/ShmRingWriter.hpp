@@ -1,6 +1,6 @@
 #pragma once
 
-#include "depthai/utility/ShmRing.hpp"
+#include "utility/ShmRing.hpp"
 
 #if defined(__linux__)
 

@@ -11,6 +11,7 @@
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
 #include "utility/Logging.hpp"
+#include "utility/ShmRing.hpp"
 
 namespace dai {
 namespace node {

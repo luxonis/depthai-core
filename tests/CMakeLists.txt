@@ -1634,6 +1634,7 @@ endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     dai_add_test(shm_ring_test src/onhost_tests/shm_ring_test.cpp)
+    target_include_directories(shm_ring_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
     dai_set_test_labels(shm_ring_test onhost ci)
 endif()
 

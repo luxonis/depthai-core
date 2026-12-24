@@ -4,11 +4,11 @@
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
-#include "depthai/utility/ShmRing.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
 namespace dai {
 struct PacketizedData;
+class ShmRingReader;
 namespace node {
 namespace internal {
 

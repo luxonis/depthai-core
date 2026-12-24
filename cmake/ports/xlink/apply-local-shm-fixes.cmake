@@ -1,7 +1,0 @@
-foreach(name IN ITEMS local-shm-fixes.patch tcpip-listener.patch)
-    set(patch "${CMAKE_CURRENT_LIST_DIR}/${name}")
-    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}" RESULT_VARIABLE applied ERROR_QUIET)
-    if(NOT applied EQUAL 0)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${patch}" COMMAND_ERROR_IS_FATAL ANY)
-    endif()
-endforeach()

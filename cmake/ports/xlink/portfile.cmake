@@ -6,8 +6,6 @@ vcpkg_from_github(
     HEAD_REF develop_server
     PATCHES
         no-hunter.patch
-        local-shm-fixes.patch
-        tcpip-listener-vcpkg.patch
 )
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
