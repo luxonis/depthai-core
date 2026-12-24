@@ -847,9 +847,7 @@ void PipelineImpl::enableDistortionRefinement(bool enable) {
 void PipelineImpl::validateDistortionRefinement() const {
     if(!globalProperties.distortionRefinement) return;
     static const std::unordered_set<std::string> nodesWithoutRefinement = {"Align",  // A node leaves this list once it applies the refinement
-                                                                           "AutoCalibration",
                                                                            "BasaltVIO",
-                                                                           "DynamicCalibration",
                                                                            "ImageAlign",
                                                                            "MultiDeviceCalibration",
                                                                            "RTABMapSLAM",
@@ -1388,11 +1386,6 @@ void PipelineImpl::build() {
         }
     }
     #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    if(globalProperties.distortionRefinement && autoCalibrationMode != PipelineAutoCalibrationMode::OFF) {
-        Logging::getInstance().logger.info(
-            "Distortion refinement is enabled and AutoCalibration does not apply it. Disabling implicit AutoCalibration at startup.");
-        autoCalibrationMode = PipelineAutoCalibrationMode::OFF;
-    }
     if((autoCalibrationMode == PipelineAutoCalibrationMode::CONTINUOUS || autoCalibrationMode == PipelineAutoCalibrationMode::ON_START)
        && hasDynamicCalibration()) {
         Logging::getInstance().logger.info("Pipeline contains DynamicCalibration/AutoCalibration node. Disabling implicit AutoCalibration at startup.");

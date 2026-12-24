@@ -19,12 +19,15 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/AutoCalibration.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
+#include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/MonoCamera.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
@@ -356,6 +359,7 @@ TEST_CASE("A calibration without refinements allows every node while refinement 
     dai::Pipeline pipeline;
     pipeline.setCalibrationData(calibrationOf({}, 1, {}));
     pipeline.enableDistortionRefinement();
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);  // It could flash the calibration of this test
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
     stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
     auto output = stereo->depth.createOutputQueue();
@@ -404,3 +408,52 @@ TEST_CASE("The pipeline refuses to start when distortion refinement cannot apply
         REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("homography rectification"));
     }
 }
+
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+TEST_CASE("DynamicCalibration runs with distortion refinements and keeps them when it applies a calibration", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    auto calibration = calibrationOf({}, 1, BOTH);
+    pipeline.setCalibrationData(calibration);
+    pipeline.enableDistortionRefinement();
+    auto dynamicCalibration = pipeline.create<dai::node::DynamicCalibration>();
+    pipeline.create<dai::node::Camera>()->build(Socket::CAM_B)->requestOutput({1280, 800})->link(dynamicCalibration->left);
+    pipeline.create<dai::node::Camera>()->build(Socket::CAM_C)->requestOutput({1280, 800})->link(dynamicCalibration->right);
+    auto control = dynamicCalibration->inputControl.createInputQueue();
+    pipeline.start();
+
+    calibration.updateCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, IDENTITY, {-BASELINE_CM - 1, 0, 0});
+    control->send(dai::DynamicCalibrationControl::applyCalibration(calibration, false));  // Runtime only, not flashed
+    const auto device = pipeline.getDefaultDevice();
+    const auto baseline = [&] { return device->getCalibration().getCameraTranslationVector(Socket::CAM_B, Socket::CAM_C, false)[0]; };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while(baseline() != Catch::Approx(-BASELINE_CM - 1) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    REQUIRE(baseline() == Catch::Approx(-BASELINE_CM - 1));
+    for(const auto socket : BOTH) {
+        const auto kept = device->getCalibration().getDistortionRefinement(socket);
+        REQUIRE(kept.has_value());
+        CHECK(kept->coefficients == refinementOf(socket).coefficients);
+    }
+    CHECK(pipeline.isRunning());
+}
+
+TEST_CASE("Implicit AutoCalibration stays on with distortion refinements", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getStereoPairs().size() != 1) SKIP("Implicit AutoCalibration needs a device with one stereo pair");
+    pipeline.setCalibrationData(calibrationOf({}, 1, BOTH));
+    pipeline.enableDistortionRefinement();
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::ON_START);
+    auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
+    auto output = stereo->depth.createOutputQueue();
+    pipeline.build();
+    std::shared_ptr<dai::node::AutoCalibration> autoCalibration;
+    for(const auto& node : pipeline.getAllNodes()) {
+        if(auto found = std::dynamic_pointer_cast<dai::node::AutoCalibration>(node)) autoCalibration = found;
+    }
+    REQUIRE(autoCalibration != nullptr);
+    autoCalibration->initialConfig->flashCalibration = false;  // The calibration of this test must not reach the EEPROM
+    pipeline.start();
+    receive(output);
+    CHECK(pipeline.isRunning());
+}
+#endif

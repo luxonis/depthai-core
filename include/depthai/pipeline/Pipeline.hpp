@@ -464,6 +464,7 @@ class Pipeline {
      * StereoDepth and Rectification rectify images. Off by default. A camera without a refinement keeps using its OpenCV
      * model. While on, the pipeline refuses to start when a refinement is invalid, or when the calibration has refinements
      * and a node that undistorts or aligns images cannot apply them yet. ImgTransformation maps points with the OpenCV model alone.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with the OpenCV model alone and keep the refinements.
      */
     void enableDistortionRefinement(bool enable = true) {
         impl()->enableDistortionRefinement(enable);
