@@ -10,13 +10,16 @@
 #include <cstring>
 #include <exception>
 #include <future>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
     #include "kompute/Kompute.hpp"
@@ -50,9 +53,10 @@ bool isValidDepth(float z) {
     return z > 0.0f;
 }
 
-Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays) {
+Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays, uint32_t minDepth, uint32_t maxDepth) {
     uint16_t depthValue = 0;
     std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
+    if(depthValue < minDepth || depthValue > maxDepth) depthValue = 0;
     const float z = static_cast<float>(depthValue) * scale;
     return isValidDepth(z) ? Point3f{rays[i].x * z, rays[i].y * z, z} : Point3f{0.0f, 0.0f, z};
 }
@@ -82,6 +86,15 @@ void PointCloud::Impl::setDepthRange(float minimum, float maximum, bool preserve
     preserveTransformed = preserve;
     minDistance = minimum;
     maxDistance = maximum;
+}
+
+std::pair<uint32_t, uint32_t> PointCloud::Impl::rawDepthRange() const {
+    constexpr double ROUNDING = 4.0 * static_cast<double>(std::numeric_limits<float>::epsilon());  // Lets 0.35 m include the depth value 350
+    constexpr double LIMIT = std::numeric_limits<uint16_t>::max();
+    const double scale = static_cast<double>(scaleFactor);
+    const double low = std::ceil(static_cast<double>(minDistance) / scale * (1.0 - ROUNDING));
+    const double high = maxDistance > 0 ? std::floor(static_cast<double>(maxDistance) / scale * (1.0 + ROUNDING)) : LIMIT;
+    return {static_cast<uint32_t>(std::min(low, LIMIT + 1)), static_cast<uint32_t>(std::min(high, LIMIT))};
 }
 
 void PointCloud::Impl::setLogger(const std::shared_ptr<::spdlog::logger>& log) {
@@ -258,10 +271,10 @@ size_t PointCloud::Impl::writeRows(
         for(int r = 0; r < 3; ++r)
             for(int c = 0; c < 4; ++c) e[r][c] = extrinsics[r][c];
     }
+    const auto [minDepth, maxDepth] = rawDepthRange();
     PointT* next = out;
     for(size_t i = static_cast<size_t>(startRow) * width; i < static_cast<size_t>(endRow) * width; ++i) {
-        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays);
-        if(p.z < minDistance || (maxDistance > 0 && p.z > maxDistance)) p = {};
+        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays, minDepth, maxDepth);
         if(isValidDepth(p.z)) {
             if(applyExtrinsics) transformPoint(e, p);
         } else if(!organized) {
@@ -354,8 +367,7 @@ internal::PointCloudGpuBackend::Geometry PointCloud::Impl::gpuGeometry() const {
     geometry.width = width;
     geometry.height = height;
     geometry.depthScale = scaleFactor;
-    geometry.minDistance = minDistance;
-    geometry.maxDistance = maxDistance;
+    std::tie(geometry.minDepth, geometry.maxDepth) = rawDepthRange();
     geometry.markInvalid = preserveTransformed;
     geometry.rays = undistortedRays.data();
     geometry.raysVersion = raysVersion;
@@ -393,13 +405,13 @@ void PointCloud::Impl::computePointCloudDenseGPU(const uint8_t* depthData, std::
     xyzOut.resize(size * 3);
 
     const float scale = scaleFactor;
+    const auto [minDepth, maxDepth] = rawDepthRange();
 
     std::vector<float> depthDataFloat(size);
     for(size_t i = 0; i < size; i++) {
         uint16_t depthValue;
         std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
-        const float z = depthValue * scale;
-        depthDataFloat[i] = z < minDistance || (maxDistance > 0 && z > maxDistance) ? 0 : depthValue;
+        depthDataFloat[i] = depthValue < minDepth || depthValue > maxDepth ? 0 : depthValue;
     }
 
     std::vector<float> intrinsics = {fx, fy, cx, cy, scale, static_cast<float>(width), static_cast<float>(height)};

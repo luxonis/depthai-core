@@ -40,11 +40,11 @@ __kernel void depth_to_points(__global const ushort* depth,
                               const float scale,
                               const int count,
                               const int applyTransform,
-                              __global const float* transform, const float minDistance, const float maxDistance, const float invalidZ) {
+                              __global const float* transform, const uint minDepth, const uint maxDepth, const float invalidZ) {
     const int i = get_global_id(0);
     if(i >= count) return;
-    const float rawZ = (float)depth[depthOffset + i] * scale;
-    const float z0 = rawZ < minDistance || (maxDistance > 0 && rawZ > maxDistance) ? 0.0f : rawZ;
+    const uint raw = depth[depthOffset + i];
+    const float z0 = raw < minDepth || raw > maxDepth ? 0.0f : (float)raw * scale;
     float x = 0.0f, y = 0.0f, z = z0 > 0 ? z0 : invalidZ;
     if(z0 > 0.0f) {
         const float2 r = rays[i];
@@ -73,11 +73,11 @@ __kernel void depth_to_points_colored(__global const ushort* depth,
                                       const float scale,
                                       const int count,
                                       const int applyTransform,
-                                      __global const float* transform, const float minDistance, const float maxDistance, const float invalidZ) {
+                                      __global const float* transform, const uint minDepth, const uint maxDepth, const float invalidZ) {
     const int i = get_global_id(0);
     if(i >= count) return;
-    const float rawZ = (float)depth[depthOffset + i] * scale;
-    const float z0 = rawZ < minDistance || (maxDistance > 0 && rawZ > maxDistance) ? 0.0f : rawZ;
+    const uint raw = depth[depthOffset + i];
+    const float z0 = raw < minDepth || raw > maxDepth ? 0.0f : (float)raw * scale;
     float x = 0.0f, y = 0.0f, z = z0 > 0 ? z0 : invalidZ;
     if(z0 > 0.0f) {
         const float2 r = rays[i];
@@ -116,7 +116,7 @@ __kernel void clear_voxels(__global int* owner, __global int* head, __global int
 __kernel void insert_voxels(__global const float* points, __global int* owner, __global int* head,
                             __global int* next, int mask, float edge, int stride, __global int* num) {
     int i = get_global_id(0);
-    if(isnan(points[stride * i + 2])) return;
+    if(!all(isfinite(vload3(0, points + stride * i)))) return;
     int3 key = voxel_key(points, i, stride, edge);
     if(any(abs(key) >= 8388608u)) {
         atomic_or(num, (int)0x80000000);
@@ -135,11 +135,14 @@ __kernel void reduce_voxels(__global const float* points, __global const int* he
                             __global float* result, __global int* num, int stride) {
     int i = head[get_global_id(0)];
     if(i < 0) return;
-    float3 origin = vload3(0, points + stride * i), sum = 0;
+    float3 origin = vload3(0, points + stride * i), sum = 0, lost = 0;
     uint3 rgb = 0;
     uint n = 0;
     while(i >= 0) {
-        sum += vload3(0, points + stride * i) - origin;
+        float3 term = vload3(0, points + stride * i) - origin - lost;
+        float3 next_sum = sum + term;
+        lost = (next_sum - sum) - term;
+        sum = next_sum;
         if(stride == 4) rgb += convert_uint3(as_uchar4(points[stride * i + 3]).xyz);
         i = next[i];
         ++n;
@@ -281,6 +284,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         unmapOutput();
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
+        releaseVoxels();
         ensureOutput(count * sizeof(Point3f));
 
         bindProjection(geometry, depth, nullptr, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
@@ -299,6 +303,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
         const auto color = bindInput(colorData, colorMemory, count * 3, stagedColor);
+        releaseVoxels();
         ensureOutput(count * sizeof(Point3fRGBA));
 
         bindProjection(geometry, depth, &color, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
@@ -373,10 +378,16 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         if(kept)
             utility::checkStatus(clEnqueueReadBuffer(queue, centroids.buffer, CL_TRUE, 0, data.size(), data.data(), 0, nullptr, nullptr),
                                  "clEnqueueReadBuffer(centroids)");
+        if(!voxelsReported && logger) logger->info("PointCloud GPU backend computes voxels");
+        voxelsReported = true;
         return true;
     }
 
    private:
+    void releaseVoxels() {
+        for(auto* buffer : {&dense, &centroids, &owners, &heads, &links, &numCells}) buffer->release();
+    }
+
     void bindProjection(const Geometry& geometry, InputBinding depth, const InputBinding* color, cl_mem target, size_t count, float invalidZ) {
         auto k = color ? coloredKernel : kernel;
         cl_uint arg = 0;
@@ -392,8 +403,8 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         setArg(k, arg++, static_cast<cl_int>(count));
         setArg(k, arg++, static_cast<cl_int>(geometry.hasTransform ? 1 : 0));
         setArg(k, arg++, transform.buffer);
-        setArg(k, arg++, geometry.minDistance);
-        setArg(k, arg++, geometry.maxDistance);
+        setArg(k, arg++, static_cast<cl_uint>(geometry.minDepth));
+        setArg(k, arg++, static_cast<cl_uint>(geometry.maxDepth));
         setArg(k, arg++, invalidZ);
     }
 
@@ -702,6 +713,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     cl_kernel coloredKernel = nullptr;
     cl_kernel clearKernel = nullptr, insertKernel = nullptr, reduceKernel = nullptr;
     ReusableBuffer dense, centroids, owners, heads, links, numCells;
+    bool voxelsReported = false;
     ReusableBuffer rays, transform, output, stagedDepth, stagedColor;
     std::vector<std::unique_ptr<ReusableBuffer>> zeroCopyInputs;
     void* mappedOutput = nullptr;

@@ -55,6 +55,7 @@ class VoxelGrid {
     void add(const std::vector<Point>& points) {
         Cell* last = nullptr;
         for(const auto& p : points) {
+            if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
             const Key key{std::floor(static_cast<double>(p.x) / static_cast<double>(edge)),
                           std::floor(static_cast<double>(p.y) / static_cast<double>(edge)),
                           std::floor(static_cast<double>(p.z) / static_cast<double>(edge))};

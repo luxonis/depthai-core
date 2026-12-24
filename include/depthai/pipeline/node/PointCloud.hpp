@@ -146,6 +146,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         static constexpr float DEFAULT_LENGTH_UNIT_MULTIPLIER = getLengthUnitMultiplier(LengthUnit::MILLIMETER);
         static constexpr float MM_MULTIPLIER = getLengthUnitMultiplier(LengthUnit::MILLIMETER);
 
+        std::pair<uint32_t, uint32_t> rawDepthRange() const;
         float minDistance = 0, maxDistance = 0;
         bool preserveTransformed = false;
         float scaleFactor = DEFAULT_LENGTH_UNIT_MULTIPLIER / MM_MULTIPLIER;  // = 1.0 (mm to mm by default)

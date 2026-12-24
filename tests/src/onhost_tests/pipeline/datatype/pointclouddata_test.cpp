@@ -4,6 +4,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <limits>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -455,4 +456,32 @@ TEST_CASE("PointCloud range uses output units on the multithreaded path", "[Poin
     REQUIRE(points.size() == 2);
     REQUIRE(points[0].z == 0.5f);
     REQUIRE(points[1].z == 1.f);
+}
+
+TEST_CASE("PointCloud range includes endpoints that round differently in meters", "[PointCloud][Voxel]") {
+    dai::node::PointCloud::Impl impl;
+    impl.setLengthUnit(dai::LengthUnit::METER);
+    impl.setIntrinsics(100, 100, 0, 0, 3, 1);
+    for(uint16_t mm = 2; mm < 10000; ++mm) {
+        const float bound = std::stof(std::to_string(mm) + "e-3");
+        impl.setDepthRange(bound, bound);
+        const uint16_t depth[] = {static_cast<uint16_t>(mm - 1), mm, static_cast<uint16_t>(mm + 1)};
+        std::vector<dai::Point3f> points;
+        impl.computePoints(reinterpret_cast<const uint8_t*>(depth), true, points);
+        CAPTURE(mm);
+        REQUIRE(points[0].z == 0);
+        REQUIRE(points[1].z > 0);
+        REQUIRE(points[2].z == 0);
+    }
+}
+
+TEST_CASE("VoxelGrid skips points that are not finite", "[PointCloud][Voxel]") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<dai::Point3f> points{{nan, 0, 1}, {0, nan, 1}, {0.5f, 0, 1}, {0, 0, std::numeric_limits<float>::infinity()}};
+    dai::node::VoxelGrid grid;
+    grid.reset(1);
+    grid.add(points);
+    grid.centroids(points);
+    REQUIRE(points.size() == 1);
+    REQUIRE(points[0].x == 0.5f);
 }

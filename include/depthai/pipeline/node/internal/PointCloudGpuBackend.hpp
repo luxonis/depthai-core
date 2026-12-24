@@ -32,7 +32,8 @@ class PointCloudGpuBackend {
         unsigned int height = 0;
         /// Multiplier from the raw uint16 depth value (millimeters) to the output length unit
         float depthScale = 1.0f;
-        float minDistance = 0, maxDistance = 0;
+        /// Inclusive window of raw depth values; everything outside counts as invalid
+        std::uint32_t minDepth = 0, maxDepth = 65535;
         bool markInvalid = false;
         /// Undistorted normalized ray (x/z, y/z) of every pixel, width*height entries, row-major
         const Point2f* rays = nullptr;

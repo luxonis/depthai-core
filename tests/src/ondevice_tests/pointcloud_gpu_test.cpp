@@ -128,6 +128,8 @@ constexpr const char* COMPUTE_TIME_LOG = "PointCloud: compute ";
 
 constexpr const char* GPU_READY_LOG = "PointCloud GPU backend ready";
 constexpr const char* GPU_FALLBACK_LOG = "falling back to CPU";
+constexpr const char* GPU_VOXELS_LOG = "PointCloud GPU backend computes voxels";
+constexpr const char* GPU_FAILED_LOG = "computing on the CPU from now on";
 
 /// On a device with a GPU the OpenCL backend has to be the one computing; without one the fallback has to be reported
 void requireGpuPathAsExpected(dai::Device& device, DeviceLogCapture& logs) {
@@ -186,6 +188,16 @@ struct TwoNodes {
             cpuColor->send(colorFrame);
             gpuColor->send(colorFrame);
         }
+        return receive();
+    }
+
+    std::pair<std::shared_ptr<dai::PointCloudData>, std::shared_ptr<dai::PointCloudData>> sendAndReceive(const std::shared_ptr<dai::ImgFrame>& depth) {
+        cpuDepth->send(depth);
+        gpuDepth->send(depth);
+        return receive();
+    }
+
+    std::pair<std::shared_ptr<dai::PointCloudData>, std::shared_ptr<dai::PointCloudData>> receive() {
         bool timedOut = false;
         auto cpuCloud = cpuOut->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
         REQUIRE_FALSE(timedOut);
@@ -206,6 +218,16 @@ bool skipUnlessRvc4(dai::Pipeline& pipeline) {
         WARN("Device reports no GPU: the GPU node has to fall back to the CPU, the comparison still holds");
     }
     return false;
+}
+
+/// The voxel kernels have to be the ones computing, not the dense GPU path followed by the CPU grid
+void requireGpuVoxels(TwoNodes& nodes) {
+    auto& device = *nodes.pipeline.getDefaultDevice();
+    requireGpuPathAsExpected(device, *nodes.logs);
+    if(!device.hasGPU()) return;
+    for(int i = 0; i < 50 && !nodes.logs->contains(GPU_VOXELS_LOG); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    REQUIRE(nodes.logs->contains(GPU_VOXELS_LOG));
+    REQUIRE_FALSE(nodes.logs->contains(GPU_FAILED_LOG));
 }
 
 }  // namespace
@@ -272,7 +294,33 @@ TEST_CASE("On-device voxel centroids and colors agree across backends", "[PointC
         REQUIRE(cpuCloud->getMinZ() >= 1024);
         REQUIRE(cpuCloud->getMaxZ() <= 2048);
     }
-    requireGpuPathAsExpected(*nodes.pipeline.getDefaultDevice(), *nodes.logs);
+    requireGpuVoxels(nodes);
+    nodes.pipeline.stop();
+}
+
+TEST_CASE("On-device voxel centroid stays accurate when every pixel falls into one cell", "[PointCloud][GPU][Voxel]") {
+    constexpr unsigned width = 1280, height = 800;
+    TwoNodes nodes(false, false);
+    if(skipUnlessRvc4(nodes.pipeline)) return;
+    for(auto& node : {nodes.cpu, nodes.gpu}) node->initialConfig->setVoxelSize(4096);
+    nodes.pipeline.start();
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{1000, 0, 0}, {0, 1000, 0}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setWidth(width);
+    frame->setHeight(height);
+    frame->setType(dai::ImgFrame::Type::RAW16);
+    std::vector<uint16_t> depth(width * height, 1000);
+    std::fill(depth.begin() + depth.size() / 2, depth.end(), 2000);
+    frame->setData(std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(depth.data()), reinterpret_cast<const uint8_t*>(depth.data() + depth.size())));
+    frame->setTransformation(dai::ImgTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, extrinsics));
+    frame->setTimestamp(std::chrono::steady_clock::now());
+    auto [gpuCloud, cpuCloud] = nodes.sendAndReceive(frame);
+    const auto gpu = gpuCloud->getPoints();
+    REQUIRE(gpu.size() == 1);
+    REQUIRE(std::abs(gpu[0].z - 1500.f) < 0.01f);
+    requireSamePoints(gpu, cpuCloud->getPoints());
+    requireGpuVoxels(nodes);
     nodes.pipeline.stop();
 }
 
