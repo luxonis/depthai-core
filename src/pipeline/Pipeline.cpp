@@ -1745,6 +1745,9 @@ void PipelineImpl::start() {
                     startThreads.emplace_back([this, &devices, &startErrors, &started, i]() {
                         try {
                             devices[i]->startPipeline(Pipeline(shared_from_this()));
+                            if(devices[i]->isClosing) {
+                                throw std::runtime_error("Device " + devices[i]->getDeviceInfo().getDeviceId() + " was closed during the pipeline start");
+                            }
                             started[i] = true;
                         } catch(...) {
                             startErrors[i] = std::current_exception();
