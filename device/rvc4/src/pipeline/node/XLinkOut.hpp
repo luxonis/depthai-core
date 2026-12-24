@@ -3,6 +3,7 @@
 #include <XLink/XLinkPublicDefines.h>
 #include <spdlog/async_logger.h>
 
+#include "ShmRingWriter.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
@@ -39,7 +40,11 @@ class XLinkOut : public dai::node::internal::XLinkOut {
                          std::chrono::steady_clock::time_point& tPrevSecond,
                          int& packetCounter) const;
 
-    XLinkError_t transmitMessage(streamId_t& streamId, std::shared_ptr<dai::ADatatype> message, size_t& currentStreamSize, const std::string& streamName) const;
+    XLinkError_t transmitMessage(streamId_t& streamId,
+                                 std::shared_ptr<dai::ADatatype> message,
+                                 size_t& currentStreamSize,
+                                 const std::string& streamName,
+                                 ShmRingWriter* ring = nullptr) const;
 
     void ensureStreamSize(streamId_t& streamId, size_t& currentSize, size_t requiredSize, const std::string& name) const;
 

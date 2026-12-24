@@ -13,6 +13,19 @@
 #include "ndarray_converter.h"
 #include "pipeline/CommonBindings.hpp"
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+namespace dai {
+struct ImgFramePythonBinding {
+    static cv::Mat copyFrame(const ImgFrame& frame) {
+        cv::Mat result;
+        result.allocator = &g_numpyAllocator;
+        frame.makeFrameMat(frame.getData(), false).copyTo(result);
+        return result;
+    }
+};
+}  // namespace dai
+#endif
+
 void bind_imgframe(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
@@ -302,10 +315,7 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
         .def("validateTransformations", &ImgFrame::validateTransformations, DOC(dai, ImgFrame, validateTransformations))
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-        .def(  // getFrame(false): the cast already copies, so this avoids a second copy
-            "getFrame",
-            [](ImgFrame& self) { return self.getFrame(false); },
-            DOC(dai, ImgFrame, getFrame))
+        .def("getFrame", &ImgFramePythonBinding::copyFrame, DOC(dai, ImgFrame, getFrame))
         .def("setFrame", &ImgFrame::setFrame, py::arg("array"), DOC(dai, ImgFrame, setFrame))
         .def(
             "getCvFrame", [](ImgFrame& self) { return self.getCvFrame(&g_numpyAllocator); }, DOC(dai, ImgFrame, getCvFrame))

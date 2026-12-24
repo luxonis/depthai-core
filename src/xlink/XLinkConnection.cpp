@@ -567,6 +567,12 @@ void XLinkConnection::initDevice(const DeviceInfo& deviceToInit, XLinkDeviceStat
         auto desc = lastDeviceInfo.getXLinkDeviceDesc();
         connectionHandler.devicePath = desc.name;
         connectionHandler.protocol = lastDeviceInfo.protocol;
+#if defined(__linux__) && defined(XLINK_HAS_LOCAL_SHM_RING_SUPPORT)
+        if(lastDeviceInfo.platform == X_LINK_RVC4 && lastDeviceInfo.protocol == X_LINK_TCP_IP && lastDeviceInfo.name == "127.0.0.1"
+           && (getDefaultProtocol() == X_LINK_ANY_PROTOCOL || getDefaultProtocol() == X_LINK_TCP_IP_OR_LOCAL_SHDMEM)) {
+            connectionHandler.protocol = X_LINK_TCP_IP_OR_LOCAL_SHDMEM;
+        }
+#endif
 
         auto tstart = steady_clock::now();
         do {

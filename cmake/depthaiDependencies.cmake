@@ -188,8 +188,8 @@ if(DEPTHAI_XLINK_LOCAL AND (NOT CONFIG_MODE))
 else()
     FetchContent_Declare(
         XLink
-        GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        a2e27c2c2af6a3ae5b65ad76f6d52179c48e7f58
+        GIT_REPOSITORY https://github.com/MaticTonin/XLink.git
+        GIT_TAG        b5ac7ef2e86fbf863a1b0ce18a75827edbfd7e4e
     )
 
     FetchContent_MakeAvailable(

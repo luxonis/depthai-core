@@ -8,7 +8,12 @@
 #include "depthai/xlink/XLinkStream.hpp"
 
 namespace dai {
+namespace node::internal {
+class XLinkInHost;
+}
+
 class StreamMessageParser {
+    friend class node::internal::XLinkInHost;
     static std::shared_ptr<ADatatype> parseMessage(streamPacketDesc_t* packet, const std::shared_ptr<Memory>& data);
 
    public:

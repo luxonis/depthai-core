@@ -19,23 +19,26 @@ namespace dai {
 class SharedMemory : public Memory {
    protected:
     long fd = -1;
-    void* mapping;
+    void* mapping = nullptr;
     void mapFd() {
         if(fd < 0) {
+            return;
         }
 #if defined(__unix__) && !defined(__APPLE__)
-        mapping = mmap(NULL, getSize(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if(mapping == NULL) {
+        mapping = mmap(nullptr, getSize(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if(mapping == MAP_FAILED) {
+            mapping = nullptr;
         }
 #endif
     }
     void unmapFd() {
-        if(mapping == NULL) {
+        if(mapping == nullptr) {
             return;
         }
 #if defined(__unix__) && !defined(__APPLE__)
         munmap(mapping, getSize());
 #endif
+        mapping = nullptr;
     }
 
    public:
@@ -104,7 +107,8 @@ class SharedMemory : public Memory {
     }
     std::size_t getOffset() const override {
 #if defined(__unix__) && !defined(__APPLE__)
-        return ftell(fdopen(fd, "r"));
+        const off_t pos = lseek(fd, 0, SEEK_CUR);
+        return pos >= 0 ? static_cast<std::size_t>(pos) : 0;
 #else
         return 0;
 #endif

@@ -8,6 +8,7 @@
 
 namespace dai {
 struct PacketizedData;
+class ShmRingReader;
 namespace node {
 namespace internal {
 
@@ -23,6 +24,10 @@ class XLinkInHost : public NodeCRTP<ThreadedHostNode, XLinkInHost> {
     bool isDisconnected = false;
     bool connectionRefreshed = false;
     std::unique_ptr<XLinkStream> stream;
+#if defined(__linux__)
+    bool localShm = false;
+    mutable std::shared_ptr<ShmRingReader> shmRingReader;
+#endif
 
     bool parkUntilReconnect(const std::shared_ptr<XLinkConnection>& lostConn, bool streamOpenFailed);  // true: reconnected; false: device gone for good
 

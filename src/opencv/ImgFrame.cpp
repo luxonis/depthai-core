@@ -336,7 +336,7 @@ void requireData(const ImgFrame& frame, int64_t requiredSize) {
 }
 }  // namespace
 
-cv::Mat ImgFrame::getFrame(bool deepCopy) {
+cv::Mat ImgFrame::makeFrameMat(span<const uint8_t> pixels, bool ignoreShortStride) const {
     cv::Size size = {0, 0};
     int type = 0;
     switch(getType()) {
@@ -402,33 +402,39 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
 
         case Type::BITSTREAM:
         default:
-            size = cv::Size(static_cast<int>(getData().size()), 1);
+            size = cv::Size(static_cast<int>(pixels.size()), 1);
             type = CV_8UC1;
             break;
     }
 
     const int64_t rowBytes = static_cast<int64_t>(CV_ELEM_SIZE(type)) * size.width;
-    const bool ignoreShortStride = deepCopy || getType() == Type::BITSTREAM;  // BITSTREAM frames keep the stride of the encoder input
-    const int64_t step = fb.stride == 0 || (ignoreShortStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
+    const bool keepStride = !ignoreShortStride && getType() != Type::BITSTREAM;
+    const int64_t step = fb.stride == 0 || (!keepStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
     requireData(*this, step * (size.height - 1) + rowBytes);  // the last row needs no padding
 
-    cv::Mat mat(size, type, data->getData().data(), step);
-    if(deepCopy) return mat.clone();
+    return cv::Mat(size, type, const_cast<uint8_t*>(pixels.data()), step);
+}
+
+cv::Mat ImgFrame::getFrame(bool deepCopy) {
+    if(deepCopy) return makeFrameMat(std::as_const(*this).getData(), true).clone();
+    auto mat = makeFrameMat(getData(), false);
     holdMemory(mat, data);
     return mat;
 }
 
 cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
+    const auto pixels = std::as_const(*this).getData();
     auto mergePlanarChannels = [&](int cvType, cv::Mat& output, size_t offset0, size_t offset1, size_t offset2) -> void {
         cv::Size s(getWidth(), getHeight());
         std::vector<cv::Mat> channels;
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset0, getStride()));
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset1, getStride()));
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset2, getStride()));
+        auto* src = const_cast<uint8_t*>(pixels.data());
+        channels.emplace_back(s, cvType, src + offset0, getStride());
+        channels.emplace_back(s, cvType, src + offset1, getStride());
+        channels.emplace_back(s, cvType, src + offset2, getStride());
         cv::merge(channels, output);
     };
     const bool twoPlane = getType() == Type::NV12 || getType() == Type::NV21;
-    cv::Mat frame = twoPlane ? cv::Mat() : getFrame();
+    cv::Mat frame = twoPlane ? cv::Mat() : makeFrameMat(pixels, false);
     cv::Mat output;
     if(allocator != nullptr) {
         output.allocator = allocator;
@@ -520,8 +526,9 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             cv::Size s(getWidth(), getHeight());
             int step = getStride();
             requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
-            cv::Mat frameY(s, CV_8UC1, getData().data(), step);
-            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
+            auto* src = const_cast<uint8_t*>(pixels.data());
+            cv::Mat frameY(s, CV_8UC1, src, step);
+            cv::Mat frameUV(s / 2, CV_8UC2, src + getPlaneStride(), step);
             if(!tryConvertTwoPlaneSimd(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
                 cv::cvtColorTwoPlane(frameY, frameUV, output, code);
             }

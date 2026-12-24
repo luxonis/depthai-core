@@ -36,7 +36,7 @@ span<uint8_t> Buffer::getData() {
 }
 
 span<const uint8_t> Buffer::getData() const {
-    return data->getData();
+    return std::as_const(*data).getData();
 }
 
 void Buffer::setData(const std::vector<std::uint8_t>& d) {
@@ -128,7 +128,7 @@ void Buffer::setBufferMetadataFrom(const std::shared_ptr<Buffer>& other) {
 }
 
 span<const uint8_t> Buffer::getRecordData() const {
-    return data->getData();
+    return std::as_const(*data).getData();
 }
 
 dai::VisualizeType Buffer::getVisualizationMessage() const {
