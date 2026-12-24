@@ -271,7 +271,8 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     std::vector<std::string> getDepthInputNames() const;
 
     /**
-     * Moves the Sync subnode to the host when depth streams come from more than one device.
+     * Moves the Sync subnode to the host when PointCloud runs on the host or when streams
+     * come from multiple devices and Sync uses the default timestamp source.
      */
     void buildStage1() override;
 #endif

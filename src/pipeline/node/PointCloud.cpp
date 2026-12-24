@@ -602,6 +602,11 @@ std::vector<std::string> PointCloud::getDepthInputNames() const {
 void PointCloud::buildStage1() {
     DeviceNodeCRTP::buildStage1();
 
+    if(runOnHost() && !sync->runOnHost()) {
+        pimpl->logger->debug("PointCloud: running the Sync subnode on the host with PointCloud");
+        sync->setRunOnHost(true);
+    }
+
     std::set<const Device*> sourceDevices;  // Several devices need comparable clocks: with DEFAULT timestamps Sync runs on host
     for(const auto& entry : syncInputs.getSourceDevices()) {
         if(entry.second != nullptr) sourceDevices.insert(entry.second.get());

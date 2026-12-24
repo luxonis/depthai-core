@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace dai {
 namespace utility {
@@ -35,8 +36,8 @@ void validateDistortionRefinement(const DistortionRefinement& c) {
     require(std::all_of(c.coefficients.begin(), c.coefficients.end(), finite), "Nonfinite distortion refinement coefficients");
 }
 
-DistortionRefinementEvaluator::DistortionRefinementEvaluator(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
-    : refinement(refinement) {
+DistortionRefinementEvaluator::DistortionRefinementEvaluator(DistortionRefinement input, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
+    : refinement(std::move(input)) {
     validateDistortionRefinement(refinement);
     spanX = refinement.gridBounds[2] - refinement.gridBounds[0];
     spanY = refinement.gridBounds[3] - refinement.gridBounds[1];
