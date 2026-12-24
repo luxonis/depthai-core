@@ -115,15 +115,13 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     std::array<ip::GatherPlane, 3> planes;
     std::array<ip::Image, 3> srcCopies;
     std::vector<ip::AlignedTarget> targets;
-    const auto views = [&]() {
-        targets.reserve(count);
-        for(size_t i = 0; i < count; ++i) {
-            planes[i].src = ip::alignedView(memoryView(srcPlanes[i], 0, srcWidth, srcHeight, srcStrides[i], numChannels, elem).roi(roi), srcCopies[i]);
-            targets.emplace_back(memoryView(dstPlanes[i], 0, dstWidth, dstHeight, dstStrides[i], numChannels, elem));
-            planes[i].dst = targets[i].view();
-            planes[i].border = borderOf(i);
-        }
-    };
+    targets.reserve(count);
+    for(size_t i = 0; i < count; ++i) {
+        planes[i].src = ip::alignedView(memoryView(srcPlanes[i], 0, srcWidth, srcHeight, srcStrides[i], numChannels, elem).roi(roi), srcCopies[i]);
+        targets.emplace_back(memoryView(dstPlanes[i], 0, dstWidth, dstHeight, dstStrides[i], numChannels, elem));
+        planes[i].dst = targets[i].view();
+        planes[i].border = borderOf(i);
+    }
     const auto commit = [&]() {
         for(const auto& target : targets) target.commit();
     };
@@ -135,14 +133,12 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
             affine[2] = affine[0] * ((float)sourceMinX / ssF) + affine[1] * ((float)sourceMinY / ssF) + affine[2];
             affine[5] = affine[3] * ((float)sourceMinX / ssF) + affine[4] * ((float)sourceMinY / ssF) + affine[5];
         }
-        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f) && floatEq(affine[5], 0.f)) {
-            if(roi.width != static_cast<int>(dstWidth) || roi.height != static_cast<int>(dstHeight)) return;
-            views();
+        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[2], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f)
+           && floatEq(affine[5], 0.f) && roi.width == static_cast<int>(dstWidth) && roi.height == static_cast<int>(dstHeight)) {
             for(size_t i = 0; i < count; ++i) ip::copy(planes[i].src, planes[i].dst);
             commit();
             return;
         }
-        views();
         if(affine[1] == 0.f && affine[3] == 0.f && !std::isnan(affine[0] * affine[4])) {
             ip::warpAffine(planes.data(), count, {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]});
             commit();
@@ -150,7 +146,6 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
         }
         applied = {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5], 0.f, 0.f, 1.f};
     } else {
-        views();
         perspective = true;
         applied = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
         if(sourceMinX != 0 || sourceMinY != 0) {

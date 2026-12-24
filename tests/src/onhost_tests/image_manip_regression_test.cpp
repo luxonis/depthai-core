@@ -129,3 +129,12 @@ TEST_CASE("ImageManip follows a new layout of the input frames", "[ImageManip]")
         CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 8, y + 4, c); }) == 0);
     }
 }
+
+TEST_CASE("ImageManip adds bars at the sides of a picture that has the height of the output", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(64, 48, ImageManipConfig::ResizeMode::LETTERBOX);
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 32, 48));
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return x < 16 || x >= 48 ? uint8_t(0) : pattern(x - 16, y, c); }) == 0);
+}
