@@ -101,9 +101,6 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string&
     return *this;
 }
 
-#include <cmath>
-#include <stdexcept>
-
 #ifndef RVC2_FW
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera, bool useSpec) {
     logger::warn(
