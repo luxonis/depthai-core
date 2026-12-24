@@ -224,6 +224,45 @@ TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[i
     }
 }
 
+TEST_CASE("Script rotated crops use the input frame coordinates", "[imagemanip][crop][script]") {
+    dai::Pipeline pipeline;
+    auto script = pipeline.create<dai::node::Script>();
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->inputConfig.setWaitForMessage(true);
+    script->setScript(R"(
+for normalized in (False, True):
+    frame = node.inputs["in"].get()
+    if normalized:
+        center = Point2f(0.625, 0.625, True)
+        size = Size2f(0.25, 0.25, True)
+    else:
+        center = Point2f(192, 200, False)
+        size = Size2f(128, 80, False)
+    config = ImageManipConfig()
+    config.addCropRotatedRect(RotatedRect(center, size, -61.0), normalized)
+    config.setFrameType(ImgFrame.Type.GRAY8)
+    node.outputs["config"].send(config)
+    node.outputs["image"].send(frame)
+)");
+    script->outputs["config"].link(manip->inputConfig);
+    script->outputs["image"].link(manip->inputImage);
+    auto input = script->inputs["in"].createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::Mat image;
+    cv::cvtColor(createCropTestImage(512, 320), image, cv::COLOR_BGR2GRAY);
+    const auto platform = pipeline.getDefaultDevice()->getPlatform();
+    for(const bool normalized : {false, true}) {
+        CAPTURE(normalized);
+        const cv::RotatedRect crop({normalized ? 320.f : 192.f, 200}, {128, 80}, -61);
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(image, dai::ImgFrame::Type::GRAY8);
+        input->send(frame);
+        checkManipCrop(nextFrame(*output)->getCvFrame(), referenceManipCrop(image, crop, platform));
+    }
+}
+
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
     const auto deviceInfo = availableDevice();
     if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp source-boundary regression");
