@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <depthai/modelzoo/Zoo.hpp>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -75,4 +76,26 @@ TEST_CASE("Model zoo does not cache a model that it cannot write", "[modelzoo]")
     REQUIRE_THROWS_WITH(server.getModel(), ContainsSubstring("Failed to write the downloaded model"));
     REQUIRE_THROWS_WITH(server.getModel(), ContainsSubstring("Failed to write the downloaded model"));
     REQUIRE(server.modelRequests == 2);
+}
+
+TEST_CASE("Model zoo downloads the models of a folder in name order", "[modelzoo]") {
+    ModelServer server("/model.rvc4.tar.xz", false);
+    const auto models = server.cache / "yamls";
+    std::filesystem::create_directories(models);
+    // Enough files that no file system lists them in name order by chance
+    for(const char name : std::string("hcafdbge")) {
+        dai::NNModelDescription description;
+        description.model = std::string("luxonis/test-model:") + name;
+        description.platform = "RVC4";
+        description.saveToYamlFile(models / (std::string(1, name) + ".yaml"));
+    }
+
+    REQUIRE(dai::downloadModelsFromZoo(models, server.cache));
+
+    std::ifstream metadata(server.cache / "metadata.yaml");
+    std::string order;
+    for(std::string line; std::getline(metadata, line);) {
+        if(line.find(".yaml:") == 1) order += line[0];
+    }
+    REQUIRE(order == "abcdefgh");
 }
