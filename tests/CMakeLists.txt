@@ -1343,6 +1343,14 @@ dai_set_test_labels(distortion_refinement_test onhost ci)
 dai_add_test(distortion_refinement_device_test src/ondevice_tests/distortion_refinement_device_test.cpp)
 dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
 
+# RVC4 firmware distortion refinement store (POSIX), on a temporary directory.
+if(NOT WIN32)
+    dai_add_test(distortion_refinement_store_test src/onhost_tests/distortion_refinement_store_test.cpp)
+    target_sources(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/DistortionRefinementStore.cpp)
+    target_include_directories(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(distortion_refinement_store_test onhost ci nowindows)
+endif()
+
 dai_add_test(stereo_depth_with_network_test src/ondevice_tests/stereo_depth_with_network_test.cpp)
 dai_set_test_labels(stereo_depth_with_network_test ondevice rvc2_all rvc4 ci)
 
