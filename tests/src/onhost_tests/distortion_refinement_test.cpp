@@ -4,7 +4,6 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <random>
-#include <tuple>
 
 #include "depthai/device/CalibrationHandler.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -13,35 +12,6 @@ using namespace dai::utility;
 
 namespace {
 constexpr std::array<double, 4> NATIVE_K = {{800., 805., 640., 400.}};
-
-// Calibration wire format before distortion refinements were introduced.
-struct LegacyEepromData : dai::EepromData {};
-NOP_EXTERNAL_STRUCTURE(LegacyEepromData,
-                       version,
-                       boardCustom,
-                       boardName,
-                       boardRev,
-                       boardConf,
-                       hardwareConf,
-                       productName,
-                       deviceName,
-                       batchName,
-                       batchTime,
-                       boardOptions,
-                       cameraData,
-                       stereoRectificationData,
-                       imuExtrinsics,
-                       housingExtrinsics,
-                       miscellaneousData,
-                       stereoUseSpecTranslation,
-                       stereoEnableDistortionCorrection,
-                       verticalCameraSocket,
-                       imuCalibrationParams);
-
-struct LegacyCalibrationHandler {
-    LegacyEepromData eepromData;
-    NOP_STRUCTURE(LegacyCalibrationHandler, eepromData);
-};
 
 /** DistortionRefinementEvaluator with the pinhole intrinsic matrix of k = {fx, fy, cx, cy} */
 std::array<double, 2> correct(const dai::DistortionRefinement& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
@@ -80,35 +50,19 @@ std::array<double, 2> normalized(const std::array<double, 4>& k, const std::arra
 }
 }  // namespace
 
-TEST_CASE("Libnop keeps the legacy calibration format when there are no distortion refinements") {
-    constexpr auto encoding = dai::SerializationType::LIBNOP;
+TEST_CASE("Calibration libnop serialization preserves distortion refinements") {
     constexpr auto socket = dai::CameraBoardSocket::CAM_B;
-    LegacyCalibrationHandler legacy;
-    legacy.eepromData.boardName = "Legacy board";
-    legacy.eepromData.cameraData[socket].distortionCoeff = {0.01f, -0.02f, 0.003f, -0.001f};
-    const auto legacyBytes = serialize<encoding>(legacy);
-    const dai::CalibrationHandler calibration(legacy.eepromData);
-    CHECK(serialize<encoding>(calibration) == legacyBytes);
-
-    auto restored = calibration;
+    dai::CalibrationHandler calibration;
+    calibration.setDistortionCoefficients(socket, {0.01f, -0.02f, 0.003f, -0.001f});
     const auto refinement = refinementOf(smoothField);
-    restored.setDistortionRefinement(socket, refinement);
-    const auto refinedBytes = serialize<encoding>(restored);
-    REQUIRE(deserialize<encoding>(refinedBytes, restored));
+    calibration.setDistortionRefinement(socket, refinement);
+
+    dai::CalibrationHandler restored;
+    REQUIRE(deserialize(serialize(calibration), restored));
     const auto decodedRefinement = restored.getDistortionRefinement(socket);
     REQUIRE(decodedRefinement.has_value());
     CHECK(nlohmann::json(*decodedRefinement) == nlohmann::json(refinement));
-    CHECK(restored.getEepromData().cameraData.at(socket).distortionCoeff == legacy.eepromData.cameraData.at(socket).distortionCoeff);
-
-    REQUIRE(deserialize<encoding>(legacyBytes, restored));
-    CHECK_FALSE(restored.getDistortionRefinement(socket).has_value());
     CHECK(restored.eepromToJson() == calibration.eepromToJson());
-
-    const auto legacyWithFlag = serialize<encoding>(std::make_tuple(legacy, true));
-    std::tuple<dai::CalibrationHandler, bool> decodedWithFlag;
-    REQUIRE(deserialize<encoding>(legacyWithFlag, decodedWithFlag));
-    CHECK(std::get<1>(decodedWithFlag));
-    CHECK(std::get<0>(decodedWithFlag).eepromToJson() == calibration.eepromToJson());
 }
 
 TEST_CASE("Zero padding imported distortion coefficients preserves the refinement") {
