@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "depthai/common/Point2f.hpp"
 #include "depthai/common/Point3f.hpp"
@@ -10,6 +11,7 @@
 #include "depthai/utility/Memory.hpp"
 
 namespace dai {
+class ImgFrame;
 namespace node {
 
 /**
@@ -30,6 +32,9 @@ class PointCloudGpuBackend {
         unsigned int height = 0;
         /// Multiplier from the raw uint16 depth value (millimeters) to the output length unit
         float depthScale = 1.0f;
+        /// Inclusive window of raw depth values; everything outside counts as invalid
+        std::uint32_t minDepth = 0, maxDepth = 65535;
+        bool markInvalid = false;
         /// Undistorted normalized ray (x/z, y/z) of every pixel, width*height entries, row-major
         const Point2f* rays = nullptr;
         /// Changes whenever the content of `rays` changes, so that a backend can cache the uploaded table
@@ -40,6 +45,11 @@ class PointCloudGpuBackend {
     };
 
     virtual ~PointCloudGpuBackend() = default;
+
+    /// Optional compact output for a single stream. Return false to merge voxels on the CPU.
+    virtual bool computeVoxels(const Geometry&, const ImgFrame&, const ImgFrame*, float, std::vector<uint8_t>&) {
+        return false;
+    }
 
     /**
      * Deproject a RAW16 depth frame into width*height points: z = depth * depthScale, x = ray.x * z, y = ray.y * z,

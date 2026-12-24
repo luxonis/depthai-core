@@ -74,3 +74,28 @@ The existing `useCPU()`, `useCPUMT(n)` and `useGPU(device)` methods remain avail
 properties keep their existing meanings, defaults and serialized layout. The new methods adapt
 that same configuration. GPU fallback remains single-threaded.
 The platform GPU implementation is selected internally.
+
+## Range clipping and voxel downsampling
+
+For a single stereo depth stream, use a matching host and firmware build on RVC4.
+RVC2 runs PointCloud on the host.
+
+```python
+pc = pipeline.create(dai.node.PointCloud)
+on_device = pipeline.getDefaultDevice().getPlatform() == dai.Platform.RVC4
+pc.setRunOnHost(not on_device)
+if on_device:
+    pc.setBackend(dai.Backend.GPU)
+pc.initialConfig.setLengthUnit(dai.LengthUnit.MILLIMETER)
+pc.initialConfig.setMinDistance(350).setMaxDistance(4500).setVoxelSize(50)
+stereo.depth.link(pc.inputDepth)
+clouds = pc.outputPointCloud.createOutputQueue(maxSize=2, blocking=False)
+```
+
+The depth window includes both endpoints and applies to camera Z before transformation.
+Cells start at the origin of the output frame. Each occupied cell emits the centroid
+and, for colorized clouds, the mean RGB rounded to the nearest integer. Point order
+can vary on the GPU. Multiple streams share one grid after transformation.
+
+Each setting defaults to zero, which disables it. Organized output keeps the image
+layout, sets rejected positions to XYZ zero and ignores the voxel size.
