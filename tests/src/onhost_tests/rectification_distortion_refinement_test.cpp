@@ -153,15 +153,21 @@ TEST_CASE("Rectification follows a runtime calibration that removes or adds dist
 }
 
 TEST_CASE("Rectification passes an already rectified pair through unchanged while refinement is enabled") {
+    const float k1 = GENERATE(-0.05f, 0.0f);
+    CAPTURE(k1);
     dai::Pipeline pipeline(false);
-    pipeline.setCalibrationData(calibration(2, -0.05f));
+    pipeline.setCalibrationData(calibration(2, k1));
     pipeline.enableDistortionRefinement();
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
     const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
     const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectification->output1.createOutputQueue(), rectification->output2.createOutputQueue()};
     pipeline.start();
-    for(int side = 0; side < 2; ++side) inputs[side]->send(renderedFrame(calibration(0, 0.0f), SOCKETS[side], 1));
+    for(int side = 0; side < 2; ++side) {
+        const auto rectified = renderedFrame(calibration(0, 0.0f), SOCKETS[side], 1);
+        rectified->transformation.setDistortionCoefficients({});
+        inputs[side]->send(rectified);
+    }
     for(const auto& output : outputs) {
         bool timedOut = false;
         const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);

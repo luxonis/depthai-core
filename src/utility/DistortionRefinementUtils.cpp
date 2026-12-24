@@ -48,6 +48,7 @@ std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& e
 }
 
 bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion) {
+    if(imageDistortion.empty()) return false;  // Rectification and ImageManip mark their undistorted output this way
     const auto it = eeprom.cameraData.find(socket);
     if(it == eeprom.cameraData.end()) return false;
     auto stored = it->second.distortionCoeff;
