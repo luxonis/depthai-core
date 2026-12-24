@@ -797,6 +797,10 @@ dai_set_test_labels(point_cloud_test onhost ci)
 dai_add_test(point_cloud_multi_stream_test src/onhost_tests/pipeline/node/point_cloud_multi_stream_test.cpp)
 dai_set_test_labels(point_cloud_multi_stream_test onhost ci)
 
+# RGBD node tests with synthetic frames
+dai_add_test(rgbd_host_test src/onhost_tests/pipeline/node/rgbd_node_test.cpp)
+dai_set_test_labels(rgbd_host_test onhost ci)
+
 # Model zoo settings tests (also valid without libcurl)
 dai_add_test(model_zoo_settings_test src/onhost_tests/model_zoo_settings_test.cpp)
 dai_set_test_labels(model_zoo_settings_test onhost ci)
