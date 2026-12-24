@@ -107,3 +107,13 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(manip.getOutputFrameType() == ImgFrame::Type::RGB888i);
     }
 }
+
+TEST_CASE("ImageManip writes the output when its operations cancel each other out", "[ImageManip]") {
+    const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
+    Manip manip({});
+    ImageManipConfig config;
+    config.addFlipHorizontal().addFlipHorizontal();
+    const auto output = run(manip, config, input);
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 64, 48, 3, pattern) == 0);
+}

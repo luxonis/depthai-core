@@ -2745,8 +2745,9 @@ void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
 }
 
 bool Warp::isIdentityWarp() const {
-    return (matrix[0][0] == 1.0f && matrix[0][1] == 0.0f && matrix[0][2] == 0.0f && matrix[1][0] == 0.0f && matrix[1][1] == 1.0f && matrix[1][2] == 0.0f
-            && matrix[2][0] == 0.0f && matrix[2][1] == 0.0f && matrix[2][2] == 1.0f)
+    return enableUndistort
+           && (matrix[0][0] == 1.0f && matrix[0][1] == 0.0f && matrix[0][2] == 0.0f && matrix[1][0] == 0.0f && matrix[1][1] == 1.0f && matrix[1][2] == 0.0f
+               && matrix[2][0] == 0.0f && matrix[2][1] == 0.0f && matrix[2][2] == 1.0f)
            && (srcSpecs.width == dstSpecs.width && srcSpecs.height == dstSpecs.height);
 }
 
