@@ -139,6 +139,23 @@ TEST_CASE("A distortion refinement reproduces a linear displacement field exactl
     }
 }
 
+TEST_CASE("A distortion refinement evaluator retains the coefficients it validated") {
+    constexpr auto socket = dai::CameraBoardSocket::CAM_B;
+    const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
+    const std::array<double, 2> pixel = {640, 400};
+    auto refinement = refinementOf(smoothField);
+    const DistortionRefinementEvaluator evaluator(refinement, matrix);
+    const auto expected = evaluator.refine(pixel);
+
+    dai::CalibrationHandler calibration;
+    calibration.setDistortionRefinement(socket, refinement);
+    const DistortionRefinementEvaluator fromTemporary(calibration.getEepromData().distortionRefinements.at(socket), matrix);
+    CHECK(fromTemporary.refine(pixel) == expected);
+
+    std::fill(refinement.coefficients.begin(), refinement.coefficients.end(), 0.0);
+    CHECK(evaluator.refine(pixel) == expected);
+}
+
 TEST_CASE("Outside its grid a distortion refinement keeps the value at the nearest grid point") {
     const auto c = refinementOf(linearField);
     // gridBounds x 0.8 -> 1280 px, y 0.5 -> 802.5 px; a point 100 px and 10000 px past the corner gets the corner value
