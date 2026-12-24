@@ -261,10 +261,18 @@ bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uv
     }
     #endif
     output.create(height, width, CV_8UC3);
-    if(isNv21) {
-        convertTwoPlaneSimdImpl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+    const auto convert = isNv21 ? convertTwoPlaneSimdImpl<true> : convertTwoPlaneSimdImpl<false>;
+    constexpr int64_t kMaxSingleThreadPixels = 1920LL * 1200LL;
+    const int bands = static_cast<int64_t>(width) * static_cast<int64_t>(height) > kMaxSingleThreadPixels ? 3 : 1;
+    const auto bandStart = [&](int band) { return height / 2 * band / bands * 2; };  // even, because two rows share one chroma row
+    const auto convertBands = [&](const cv::Range& range) {
+        const int row = bandStart(range.start);
+        convert(yPtr + row * yStep, yStep, uvPtr + row / 2 * uvStep, uvStep, output.ptr(row), output.step[0], width, bandStart(range.end) - row);
+    };
+    if(bands == 1) {
+        convertBands({0, 1});
     } else {
-        convertTwoPlaneSimdImpl<false>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
+        cv::parallel_for_({0, bands}, convertBands);
     }
     return true;
 #else

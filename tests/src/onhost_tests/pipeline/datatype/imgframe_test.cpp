@@ -1104,12 +1104,10 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         }
     }
 
-    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i.
+    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i. The larger size is converted in several bands.
     PaddedAllocator paddedAlloc;
-    {
-        const int w = 302;
-        const int h = 64;
-        const size_t stride = static_cast<size_t>(w) + 66;
+    for(const auto& [w, h] : {std::pair{302, 64}, std::pair{2594, 1946}}) {
+        const size_t stride = static_cast<size_t>(w) + 67;
         const size_t yPlane = stride * h;
         const size_t uvPlane = stride * (h / 2);
         std::vector<uint8_t> raw(yPlane + uvPlane, 0xCC);
@@ -1119,7 +1117,7 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         rng.fill(uvMat, cv::RNG::UNIFORM, 0, 256);
 
         for(auto type : {Type::NV12, Type::NV21}) {
-            CAPTURE(type);
+            CAPTURE(w, h, type);
             const int code = type == Type::NV21 ? cv::COLOR_YUV2BGR_NV21 : cv::COLOR_YUV2BGR_NV12;
             cv::Mat expected;
             cv::cvtColorTwoPlane(yMat, uvMat, expected, code);
