@@ -2,6 +2,7 @@
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
 #include "utilities/ErrorMacros.hpp"
+#include "utilities/SyncedOutput.hpp"
 
 namespace dai {
 namespace gate {
@@ -12,11 +13,11 @@ namespace gate {
     #define DEBUG(...)
 #endif
 
-FpsRegulator::FpsRegulator(float inputFps, float outputFps, Node::Output* output, std::shared_ptr<spdlog::async_logger> logger)
-    : inputFps(inputFps), outputFps(outputFps), output(output), logger(logger) {}
+FpsRegulator::FpsRegulator(float inputFps, float outputFps, Node::Output* output, bool lossless, std::shared_ptr<spdlog::async_logger> logger)
+    : inputFps(inputFps), outputFps(outputFps), output(output), lossless(lossless), logger(logger) {}
 
-FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger)
-    : inputFps(inputFps), outputFps(outputFps), outputQueue(output), logger(logger) {}
+FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output, bool lossless, std::shared_ptr<spdlog::async_logger> logger)
+    : inputFps(inputFps), outputFps(outputFps), outputQueue(output), lossless(lossless), logger(logger) {}
 
 void FpsRegulator::run() {
     mainThread = std::thread([this]() {
@@ -50,12 +51,11 @@ void FpsRegulator::mainLoop() {
             continue;
         }
         if(frameKeepArray[frameCount % GRANULARITY]) {
-            if(output != nullptr) {
-                output->send(msg);
-            } else if(outputQueue != nullptr) {
-                outputQueue->send(msg);
+            DAI_CHECK_IN(output != nullptr || outputQueue != nullptr);
+            if(lossless) {
+                output != nullptr ? output->send(msg) : outputQueue->send(msg);
             } else {
-                DAI_CHECK_IN(false);
+                output != nullptr ? trySendSyncedOutput(*output, msg) : outputQueue->trySend(msg);
             }
         }
         frameCount++;

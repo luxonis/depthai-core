@@ -23,6 +23,7 @@
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utilities/SyncedOutput.hpp"
 
 namespace dai::gate {
 
@@ -591,17 +592,18 @@ void ImageManip::run() {
         [&](const ImgFrame& srcFrame, ImgFrame& dstFrame) { setDstMetadata(manip, srcFrame, dstFrame); });
 }
 
-void ManipResizer::runThreadedResizer(int numFramesPool,
+void ManipResizer::runThreadedResizer(size_t numFramesPool,
+                                      size_t maxSizePool,
                                       std::function<std::shared_ptr<ImgFrame>(std::shared_ptr<ImgFrame>)> prepareSend,
-                                      bool useCpu,
+                                      bool mockIsp,
                                       std::shared_ptr<spdlog::async_logger> pLogger) {
     isRunning = true;
     fcvInit(FASTCV_OP_PERFORMANCE);
     auto logger = std::make_shared<spdlog::async_logger>(*pLogger);
-    this->resizerThread = std::make_unique<std::thread>([this, numFramesPool, logger, prepareSend, useCpu]() {
+    this->resizerThread = std::make_unique<std::thread>([this, numFramesPool, maxSizePool, logger, prepareSend, mockIsp]() {
         ImageManipProperties properties;
         properties.initialConfig = cfg;
-        if(useCpu) {  // Undistort on the GPU: AUTO undistorts small frames on the CPU, about 3x slower than the GPU mesh
+        if(mockIsp) {  // Undistort on the GPU: AUTO undistorts small frames on the CPU, about 3x slower than the GPU mesh
             properties.backend = ImageManipProperties::Backend::CPU;
         } else if(cfg.base.undistort && utils::hasGPU()) {
             properties.backend = ImageManipProperties::Backend::GPU;
@@ -618,6 +620,10 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
             while(isRunning) {
                 auto msg = inQ.get<dai::ImgFrame>();
                 if(!msg) continue;
+                if(!mockIsp && !canSendSyncedOutput(outQ)) {
+                    logger->info("Dropping frame {} before the resize, because the queue of a consumer is full", msg->getSequenceNum());
+                    continue;
+                }
                 if(first) {
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
@@ -635,9 +641,11 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                                          msg->getHeight(),
                                          manip.getOutputWidth(),
                                          manip.getOutputHeight());
-                    pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
+                    pool = DmaFramePool::create(std::max<size_t>(1, std::min(numFramesPool, maxSizePool / manip.getOutputSize())), manip.getOutputSize());
                 }
-                auto dst = pool->get();
+                std::shared_ptr<ImgFrame> dst;
+                while(isRunning && !dst) dst = pool->tryGet(std::chrono::milliseconds(200));  // Waits while the consumers hold all frames of the pool
+                if(!dst) break;
                 dst->data->setSize(dst->data->getMaxSize());
 
                 std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
@@ -652,7 +660,11 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                 manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
                 setDstMetadata(manip, *msg, *dst);
 
-                outQ.send(prepareSend(dst));
+                if(mockIsp) {
+                    outQ.send(prepareSend(dst));
+                } else {
+                    trySendSyncedOutput(outQ, prepareSend(dst));
+                }
             }
         } catch(const std::exception& e) {
             logger->error("Resizer encountered an error: {}", e.what());

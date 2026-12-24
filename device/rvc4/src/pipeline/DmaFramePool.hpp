@@ -2,10 +2,10 @@
 
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "depthai/common/FrameEvent.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -26,8 +26,8 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
     }
 
     std::shared_ptr<ImgFrame> get() {
-        std::shared_ptr<ImgFrame> frame;
-        if(!availableFrames.waitAndPop(frame)) {
+        auto frame = popOrAllocate();
+        if(!frame && !availableFrames.waitAndPop(frame)) {
             throw std::runtime_error("Failed to retrieve ImgFrame from pool");
         }
 
@@ -39,8 +39,8 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
     }
 
     std::shared_ptr<ImgFrame> tryGet(std::chrono::milliseconds timeout = std::chrono::milliseconds(0)) {
-        std::shared_ptr<ImgFrame> frame;
-        if(!availableFrames.tryWaitAndPop(frame, timeout)) {
+        auto frame = popOrAllocate();
+        if(!frame && !availableFrames.tryWaitAndPop(frame, timeout)) {
             return {};
         }
 
@@ -52,35 +52,34 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
     }
 
     size_t getCapacity() const {
-        return frames.size();
+        return numFrames;
     }
 
     size_t getFrameDataSize() const {
         return maxFrameSize;
     }
 
-    size_t getNumFree() const {
-        return availableFrames.getSize();
-    }
-
    private:
     DmaFramePool(size_t numFrames, size_t maxFrameSize, std::string heapPath)
-        : availableFrames(numFrames), maxFrameSize(maxFrameSize), heapPath(std::move(heapPath)) {
+        : availableFrames(numFrames), numFrames(numFrames), maxFrameSize(maxFrameSize), heapPath(std::move(heapPath)) {
         if(numFrames == 0) {
             throw std::invalid_argument("DmaFramePool requires at least one frame");
         }
         if(maxFrameSize == 0) {
             throw std::invalid_argument("DmaFramePool requires a non-zero frame size");
         }
+    }
 
-        frames.reserve(numFrames);
-        for(size_t i = 0; i < numFrames; ++i) {
-            auto frame = std::make_shared<ImgFrame>();
-            frame->data = std::make_shared<DmaHeapMemory>(maxFrameSize, this->heapPath);
-            resetFrame(*frame);
-            availableFrames.push(frame);
-            frames.push_back(std::move(frame));
-        }
+    std::shared_ptr<ImgFrame> popOrAllocate() {  // nullptr: the pool is at its limit and all of its frames are in use
+        std::shared_ptr<ImgFrame> frame;
+        if(availableFrames.tryPop(frame)) return frame;
+        std::lock_guard lock(allocationMutex);
+        if(numAllocated == numFrames) return nullptr;
+        frame = std::make_shared<ImgFrame>();
+        frame->data = std::make_shared<DmaHeapMemory>(maxFrameSize, heapPath);
+        resetFrame(*frame);
+        ++numAllocated;
+        return frame;
     }
 
     static void resetFrame(ImgFrame& frame) {
@@ -104,7 +103,9 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
     }
 
     dai::LockingQueue<std::shared_ptr<ImgFrame>> availableFrames;
-    std::vector<std::shared_ptr<ImgFrame>> frames;
+    std::mutex allocationMutex;
+    size_t numAllocated{0};  // guarded by allocationMutex
+    size_t numFrames{0};
     size_t maxFrameSize{0};
     std::string heapPath;
 };

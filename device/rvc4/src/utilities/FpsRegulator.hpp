@@ -14,8 +14,8 @@ class FpsRegulator {
    public:
     MessageQueue inQueue;
 
-    FpsRegulator(float inputFps, float outputFps, Node::Output* output, std::shared_ptr<spdlog::async_logger> logger);
-    FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger);
+    FpsRegulator(float inputFps, float outputFps, Node::Output* output, bool lossless, std::shared_ptr<spdlog::async_logger> logger);
+    FpsRegulator(float inputFps, float outputFps, MessageQueue* output, bool lossless, std::shared_ptr<spdlog::async_logger> logger);
 
     void run();
     void mainLoop();
@@ -27,6 +27,7 @@ class FpsRegulator {
     bool isAlive{true};
     Node::Output* output{nullptr};
     MessageQueue* outputQueue{nullptr};
+    bool lossless = false;  // Waits for the consumers instead of dropping frames
     std::shared_ptr<spdlog::async_logger> logger;
     std::thread mainThread;
 };

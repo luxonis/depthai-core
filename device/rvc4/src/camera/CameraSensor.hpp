@@ -76,6 +76,9 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void stop();  // Can only be called once; makes run() return
 
+    void closeDevice();             // Ends the request loop, flushes and closes the HAL3 device: the AF saves what it learned; idempotent
+    static void closeAllDevices();  // closeDevice() of every open camera, for a session that is about to end
+
     void applyCameraControl(dai::CameraControl control);
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
@@ -95,6 +98,7 @@ class CameraSensor : public camera3_callback_ops_t {
         int32_t correlatedColorTemperature;
         std::optional<float> sensorTemperatureC{std::nullopt};
         int triggeredCount{0};
+        int expectedCount{0};  // output buffers the frame's request carried
         int32_t iso;
         bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
     };
@@ -125,16 +129,18 @@ class CameraSensor : public camera3_callback_ops_t {
     std::mutex metaCacheMutex;
     std::deque<MetaCacheItem> metaCache;
     std::map<std::string, uint64_t> metaCacheLast;
-    uint32_t hfrBatchSize{1};  // Frames per HAL batch in a high-frame-rate session, 1 otherwise; only the last frame has the settings
+    std::map<uint32_t, int> requestBufferCounts;  // frame number -> output buffers in its request, guarded by metaCacheMutex
+    uint32_t hfrBatchSize{1};                     // Frames per HAL batch in a high-frame-rate session, 1 otherwise; only the last frame has the settings
     uint32_t readHfrBatchSize(uint32_t width, uint32_t height) const;
     std::vector<std::unique_ptr<CallbackArgs>> callbackArgs;
     dai::CameraControl initialControl;
+    dai::CameraControl autoFocusKnobs;  // AF method, refocus, IMU and PDAF offset learning as last set, from the CameraControl defaults
     std::vector<std::string> queues;
     FrameCallback handleBuffer;
     bool isEagleSensor{false};
     std::atomic<bool> eagleAttached{false};  // run() attached the frame callback to the Seek SDK; only then stop() and the destructor detach it
     bool eagleRawLayoutLogged{false};
-    std::atomic<bool> stopRequested{false};  // stop() before run() opened the camera, e.g. during the Seek SDK start: run() does not open it
+    std::atomic<bool> stopRequested{false};  // stop() or closeDevice() before run() opened the camera, e.g. during the Seek SDK start: run() does not open it
     std::mutex stopMtx;                      // stop() sets stopRequested under it; run() checks it and attaches the Seek SDK callback under it
     struct SensorErrorCallbackEntry {
         SensorErrorStateCallback cb;
@@ -171,6 +177,8 @@ class CameraSensor : public camera3_callback_ops_t {
     bool hfrModeEnabled{false};
     bool highFpsMode{false};
     std::thread camThread;
+    std::mutex closeDeviceMtx;
+    std::atomic<bool> closingDevice{false};
     std::thread sensorErrorMonitorThread;
     float curFps{0.0f};
     lux_sc_camera_fsync_t fsyncMode{LUX_SC_CAMERA_FSYNC_NONE};

@@ -14,6 +14,9 @@
 
 class CameraPool {
    public:
+    static constexpr int kDefaultMaxFrames = 32;
+    static constexpr size_t kDefaultMaxSize = 10ul * 1024 * 1024 * 1024;  // 10GB per stream
+
     struct private_handle_t : public native_handle {  // Must match the camera HAL of the device OS
         enum { PRIV_FLAGS_FRAMEBUFFER = 0x00000001, PRIV_FLAGS_VIDEO_ENCODER = 0x00010000 };
 
@@ -59,7 +62,10 @@ class CameraPool {
     }
 
     camera3_stream_buffer_t getFreeBuffer(camera3_stream_t* stream);
+    std::vector<camera3_stream_buffer_t> getFreeBuffersAny(std::vector<camera3_stream_t>& streams);  // One per stream that has one; waits while none has
     void returnBuffer(const camera3_stream_buffer_t* buffer);
+    void stop();  // Ends the waits in getFreeBuffersAny(), which then returns no buffers: the request loop is ending
+    bool isScratch(const camera3_stream_buffer_t* buffer);
     struct gbm_bo* getBo(const camera3_stream_buffer_t* buffer);
     size_t getCurrentReservedBuffers();
     void printBufferStats();
@@ -69,15 +75,18 @@ class CameraPool {
         camera3_stream_buffer_t buffer;
         struct gbm_bo* bo;
         std::chrono::time_point<std::chrono::steady_clock> lastUsed;
-        bool inHal{false};  // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
+        bool scratch{false};  // keeps requests going while every output is held downstream, never sent downstream
+        bool inHal{false};    // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
     };
 
     std::mutex bufferPoolLock;
     std::vector<BufferWrap> bufferPool;
-    size_t maxSize{10ul * 1024 * 1024 * 1024};  // Default to 10GB per stream max
-    int maxFrames{7};                           // Default to lucky 7 frames max
+    size_t maxSize{kDefaultMaxSize};
+    int maxFrames{kDefaultMaxFrames};
     std::condition_variable freeBufferWait;
+    bool stopped{false};  // guarded by bufferPoolLock
 
     static buffer_handle_t* allocateBuffer(int32_t buf_width, int32_t buf_height, int format, BufferWrap& buf);
-    void getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize);  // Caller must hold bufferPoolLock
+    void getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize, bool scratch = false);  // Caller must hold bufferPoolLock
+    std::optional<camera3_stream_buffer_t> takeFreeBuffer(camera3_stream_t* stream, bool scratch = false);                    // Caller must hold bufferPoolLock
 };
