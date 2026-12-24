@@ -2181,7 +2181,18 @@ bool DeviceBase::tryFlashCBACalibration(const CBACalibrationHandler& calibration
     return true;
 }
 
+namespace {
+void requireNoDistortionRefinements(const EepromData& eepromData) {
+    if(!eepromData.distortionRefinements.empty()) {
+        throw EepromError(
+            "This device cannot store distortion refinements. Remove them with CalibrationHandler::clearDistortionRefinement before flashing, and pass "
+            "them to the pipeline with Pipeline::setCalibrationData");
+    }
+}
+}  // namespace
+
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2198,6 +2209,7 @@ void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandl
 }
 
 void DeviceBase::flashCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2315,6 +2327,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2334,6 +2347,7 @@ void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDa
 }
 
 void DeviceBase::flashFactoryCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
