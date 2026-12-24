@@ -50,6 +50,38 @@ std::array<double, 2> normalized(const std::array<double, 4>& k, const std::arra
 }
 }  // namespace
 
+TEST_CASE("Calibration libnop serialization preserves distortion refinements") {
+    constexpr auto socket = dai::CameraBoardSocket::CAM_B;
+    dai::CalibrationHandler calibration;
+    calibration.setDistortionCoefficients(socket, {0.01f, -0.02f, 0.003f, -0.001f});
+    const auto refinement = refinementOf(smoothField);
+    calibration.setDistortionRefinement(socket, refinement);
+
+    dai::CalibrationHandler restored;
+    REQUIRE(deserialize(serialize(calibration), restored));
+    const auto decodedRefinement = restored.getDistortionRefinement(socket);
+    REQUIRE(decodedRefinement.has_value());
+    CHECK(nlohmann::json(*decodedRefinement) == nlohmann::json(refinement));
+    CHECK(restored.eepromToJson() == calibration.eepromToJson());
+}
+
+TEST_CASE("Zero padding imported distortion coefficients preserves the refinement") {
+    constexpr auto socket = dai::CameraBoardSocket::CAM_B;
+    const std::vector<float> coefficients = {0.01f, -0.02f, 0.003f, -0.001f};
+    dai::EepromData imported;
+    imported.cameraData[socket].distortionCoeff = coefficients;
+    auto handler = dai::CalibrationHandler::fromJson(imported);
+    handler.setDistortionRefinement(socket, refinementOf(smoothField));
+
+    handler.setDistortionCoefficients(socket, coefficients);
+    CHECK(handler.getDistortionRefinement(socket).has_value());
+
+    auto changed = coefficients;
+    changed.push_back(0.01f);
+    handler.setDistortionCoefficients(socket, changed);
+    CHECK_FALSE(handler.getDistortionRefinement(socket).has_value());
+}
+
 TEST_CASE("A distortion refinement reproduces a linear displacement field exactly inside its grid") {
     const auto c = refinementOf(linearField);
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {1280, 600}}) {
@@ -59,6 +91,23 @@ TEST_CASE("A distortion refinement reproduces a linear displacement field exactl
         CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * linearField(u[0], u[1], 0)).margin(1e-9));
         CHECK(raw[1] == Catch::Approx(p[1] + NATIVE_K[1] * linearField(u[0], u[1], 1)).margin(1e-9));
     }
+}
+
+TEST_CASE("A distortion refinement evaluator retains the coefficients it validated") {
+    constexpr auto socket = dai::CameraBoardSocket::CAM_B;
+    const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
+    const std::array<double, 2> pixel = {640, 400};
+    auto refinement = refinementOf(smoothField);
+    const DistortionRefinementEvaluator evaluator(refinement, matrix);
+    const auto expected = evaluator.refine(pixel);
+
+    dai::CalibrationHandler calibration;
+    calibration.setDistortionRefinement(socket, refinement);
+    const DistortionRefinementEvaluator fromTemporary(calibration.getEepromData().distortionRefinements.at(socket), matrix);
+    CHECK(fromTemporary.refine(pixel) == expected);
+
+    std::fill(refinement.coefficients.begin(), refinement.coefficients.end(), 0.0);
+    CHECK(evaluator.refine(pixel) == expected);
 }
 
 TEST_CASE("Outside its grid a distortion refinement keeps the value at the nearest grid point") {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace dai {
 namespace utility {
@@ -56,8 +57,8 @@ bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket,
     return stored == imageDistortion;
 }
 
-DistortionRefinementEvaluator::DistortionRefinementEvaluator(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
-    : refinement(refinement) {
+DistortionRefinementEvaluator::DistortionRefinementEvaluator(DistortionRefinement input, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
+    : refinement(std::move(input)) {
     validateDistortionRefinement(refinement);
     spanX = refinement.gridBounds[2] - refinement.gridBounds[0];
     spanY = refinement.gridBounds[3] - refinement.gridBounds[1];

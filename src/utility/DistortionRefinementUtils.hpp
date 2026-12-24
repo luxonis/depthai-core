@@ -18,13 +18,12 @@ bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket,
 
 class DistortionRefinementEvaluator {
    public:
-    DistortionRefinementEvaluator(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix);
-    DistortionRefinementEvaluator(const DistortionRefinement&&, const std::array<std::array<float, 3>, 3>&) = delete;
+    DistortionRefinementEvaluator(DistortionRefinement refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix);
 
     std::array<double, 2> refine(const std::array<double, 2>& pixel) const;  // Nonfinite or vanishing-line pixels pass through unchanged
 
    private:
-    const DistortionRefinement& refinement;
+    DistortionRefinement refinement;
     std::array<std::array<double, 3>, 3> k{};
     std::array<std::array<double, 3>, 3> adjugate{};
     double spanX = 0.0;

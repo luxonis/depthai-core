@@ -845,14 +845,17 @@ void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
 }
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
-    nlohmann::json j = eepromData;
     std::ofstream ob(destPath);
-    ob << std::setw(4) << j << std::endl;
+    ob << std::setw(4) << eepromToJson() << std::endl;
     return true;
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
-    return eepromData;
+    nlohmann::json data = eepromData;
+    if(eepromData.distortionRefinements.empty()) {
+        data.erase("distortionRefinements");
+    }
+    return data;
 }
 
 std::vector<std::vector<float>> CalibrationHandler::computeExtrinsicMatrix(CameraBoardSocket srcCamera,
@@ -1057,7 +1060,14 @@ void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, s
 
     distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
     const auto it = eepromData.cameraData.find(cameraId);
-    const bool changed = it == eepromData.cameraData.end() || it->second.distortionCoeff != distortionCoefficients;
+    bool changed = true;
+    if(it != eepromData.cameraData.end()) {
+        const auto& stored = it->second.distortionCoeff;
+        const auto [storedMismatch, incomingMismatch] =
+            std::mismatch(stored.cbegin(), stored.cend(), distortionCoefficients.cbegin(), distortionCoefficients.cend());
+        changed = storedMismatch != stored.cend()
+                  || std::any_of(incomingMismatch, distortionCoefficients.cend(), [](float coefficient) { return coefficient != 0.0f; });
+    }
     if(changed) {
         clearStaleDistortionRefinement(eepromData, cameraId, "distortion coefficients");
     }

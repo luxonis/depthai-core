@@ -116,6 +116,7 @@ class DynamicCalibrationControl : public Buffer {
 
         /**
          * @brief Command to apply a new calibration to the device.
+         * On RVC2, calibrations with distortion refinements are applied at runtime only, even when flashing is requested.
          */
         struct ApplyCalibration {
             ApplyCalibration() = default;
@@ -240,6 +241,7 @@ class DynamicCalibrationControl : public Buffer {
      * @brief Apply a new calibration to the system.
      *
      * @param calibration Calibration data to apply.
+     * @param flash Request EEPROM persistence. On RVC2, calibrations with distortion refinements are applied at runtime only.
      * @return Shared pointer to a DynamicCalibrationControl command.
      */
     [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> applyCalibration(const CalibrationHandler& calibration, bool flash = false) {

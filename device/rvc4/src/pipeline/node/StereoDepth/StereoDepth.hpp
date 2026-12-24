@@ -78,13 +78,9 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t outFrameWidth;
     uint32_t outFrameHeight;
 
-    std::thread threadWarp;
     void _ThreadWarp();
-    std::thread threadDescriptor;
     void _ThreadDescriptor();
-    std::thread threadStereo;
     void _ThreadStereo();
-    std::thread threadPostProcessing;
     void _ThreadPostProcessing();
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);

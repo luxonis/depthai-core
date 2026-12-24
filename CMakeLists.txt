@@ -574,12 +574,6 @@ if(DEPTHAI_ENABLE_CURL)
     )
 endif()
 
-if(DEPTHAI_ENABLE_EVENTS_MANAGER)
-    list(APPEND TARGET_CORE_SOURCES
-        src/utility/EventsManager.cpp
-    )
-endif()
-
 if(DEPTHAI_ENABLE_REMOTE_CONNECTION)
     list(APPEND TARGET_CORE_SOURCES
         src/remote_connection/RemoteConnection.cpp
@@ -623,6 +617,12 @@ set(TARGET_OPENCV_SOURCES
     src/opencv/ReplayDecode.cpp
     src/opencv/HolisticRecordReplay.cpp
 )
+
+if(DEPTHAI_ENABLE_EVENTS_MANAGER)  # encodes ImgFrames with OpenCV
+    list(APPEND TARGET_OPENCV_SOURCES
+        src/utility/EventsManager.cpp
+    )
+endif()
 
 if(DEPTHAI_HAVE_OPENCV_STITCHING)
     list(APPEND TARGET_OPENCV_SOURCES
@@ -1424,6 +1424,8 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 
     # Add default flags
     add_default_flags(${TARGET_OPENCV_NAME})
+    # The sources include the private headers of depthai-core
+    target_include_directories(${TARGET_OPENCV_NAME} PRIVATE $<TARGET_PROPERTY:${TARGET_CORE_NAME},INCLUDE_DIRECTORIES>)
 
     # Link to OpenCV (publicly)
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})

@@ -1506,10 +1506,10 @@ void Camera::run() {
         }
     }
 
-    if(!mockIspEnabled) {
-        cameraSensor->run();
-    }
     try {
+        if(!mockIspEnabled) {
+            cameraSensor->run();
+        }
         while(isRunning()) {
             if(!mockIspEnabled) {
                 std::shared_ptr<CameraControl> pControl;
@@ -1603,11 +1603,6 @@ void Camera::stop() {
     for(auto& cameraOutput : currentOutputs) {
         if(cameraOutput.resizer != nullptr) {
             cameraOutput.resizer->stop();
-        }
-    }
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->join();
         }
     }
     ThreadedNode::stop();

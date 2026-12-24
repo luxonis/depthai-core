@@ -591,6 +591,9 @@ dai_set_test_labels(message_queue_test onhost ci)
 dai_add_test(pipeline_stop_full_queue_test src/onhost_tests/pipeline/pipeline_stop_full_queue_test.cpp)
 dai_set_test_labels(pipeline_stop_full_queue_test onhost ci)
 
+dai_add_test(pipeline_schema_running_test src/onhost_tests/pipeline/pipeline_schema_running_test.cpp)
+dai_set_test_labels(pipeline_schema_running_test onhost ci)
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
@@ -997,7 +1000,7 @@ dai_set_test_labels(device_usbspeed_test_20 ondevice rvc2 usb ci)
 
 # DeviceBootloader user bootloader check (read-only)
 dai_add_test(bootloader_user_test src/ondevice_tests/bootloader_user_test.cpp)
-dai_set_test_labels(bootloader_user_test ondevice rvc2 usb ci)
+dai_set_test_labels(bootloader_user_test ondevice rvc2_all ci)
 
 # Device ID test
 dai_add_test(device_id_test src/ondevice_tests/device_id_test.cpp)
@@ -1042,7 +1045,7 @@ dai_set_test_labels(rectification_node_test ondevice rvc2_all rvc4 ci)
 
 # Pointcloud test
 dai_add_test(pointcloud_test src/ondevice_tests/pointcloud_test.cpp)
-dai_set_test_labels(pointcloud_test ondevice rvc2_all ci)
+dai_set_test_labels(pointcloud_test ondevice rvc2_all rvc4 ci)
 dai_add_test(pointcloud_gpu_test src/ondevice_tests/pointcloud_gpu_test.cpp)
 dai_set_test_labels(pointcloud_gpu_test ondevice rvc4)
 dai_add_test(pointcloud_multi_stream_device_test src/ondevice_tests/pointcloud_multi_stream_device_test.cpp)
@@ -1344,6 +1347,14 @@ endif()
 # Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
 dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_depth_distortion_refinement_test.cpp)
 dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
+
+# RVC4 firmware distortion refinement store (POSIX), on a temporary directory.
+if(NOT WIN32)
+    dai_add_test(distortion_refinement_store_test src/onhost_tests/distortion_refinement_store_test.cpp)
+    target_sources(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/DistortionRefinementStore.cpp)
+    target_include_directories(distortion_refinement_store_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(distortion_refinement_store_test onhost ci nowindows)
+endif()
 
 dai_add_test(stereo_depth_with_network_test src/ondevice_tests/stereo_depth_with_network_test.cpp)
 dai_set_test_labels(stereo_depth_with_network_test ondevice rvc2_all rvc4 ci)

@@ -441,14 +441,7 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        auto eepromData = handler.getEepromData();
-        const bool refined = !eepromData.distortionRefinements.empty();
-        eepromData.distortionRefinements.clear();  // EEPROM cannot store refinements yet; restored at runtime below
-        device->flashCalibration(CalibrationHandler(eepromData));
-        if(refined) {
-            logger->info("The EEPROM stores the calibration without its distortion refinements; they stay active until the device restarts");
-            device->setCalibration(handler);  // The flash replaced the runtime calibration with the stored one
-        }
+        device->flashCalibration(handler);
     }
 }
 
@@ -892,6 +885,12 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
 
 void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
     logger->trace("Applying calibration to device");
+    if(flash && getPlatform() != Platform::RVC4 && !handler.getEepromData().distortionRefinements.empty()) {
+        logger->warn(
+            "Applying calibration at runtime only: only RVC4 can store distortion refinements. To flash it, remove distortion refinements with "
+            "CalibrationHandler::clearDistortionRefinement");
+        flash = false;
+    }
     applyCalibration(handler, flash);
     calibrationHandler = handler;
 

@@ -11,11 +11,14 @@
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "depthai/pipeline/node/AutoCalibration.hpp"
 #endif
+#include <XLink/XLinkPublicDefines.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -30,10 +33,12 @@
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
+#include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "depthai/xlink/XLinkConstants.hpp"
 #include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
@@ -91,6 +96,44 @@ std::shared_ptr<Device> getAssignedDevice(const std::shared_ptr<Node>& node) {
         return nullptr;
     }
     return deviceNode->getDevice();
+}
+
+constexpr std::size_t RVC2_MAX_IOS_PER_NODE = 32;
+
+void checkDeviceLimits(const std::vector<std::shared_ptr<Node>>& nodes) {
+    std::unordered_map<std::shared_ptr<Device>, int> streams;
+    for(const auto& node : nodes) {
+        auto device = getAssignedDevice(node);
+        if(device == nullptr) continue;
+        if(std::dynamic_pointer_cast<node::internal::XLinkIn>(node) || std::dynamic_pointer_cast<node::internal::XLinkOut>(node)) {
+            streams[device]++;
+        }
+        if(device->getPlatform() != Platform::RVC2) continue;
+        std::size_t ios = node->getInputRefs().size();
+        if(const auto aggregation = std::dynamic_pointer_cast<node::internal::PipelineEventAggregation>(node)) ios -= aggregation->inputs.size();
+        for(const auto* output : node->getOutputRefs()) {
+            if(output->getName() != "pipelineEventOutput") ios++;
+        }
+        if(ios > RVC2_MAX_IOS_PER_NODE) {
+            throw std::runtime_error(
+                fmt::format("Node '{}' (id {}) has {} inputs and outputs, but a node on RVC2 can have at most {}. Split them over more nodes.",
+                            node->getName(),
+                            node->id,
+                            ios,
+                            RVC2_MAX_IOS_PER_NODE));
+        }
+    }
+    constexpr int maxStreams = XLINK_MAX_STREAMS - static_cast<int>(std::size(dai::device::XLINK_CHANNELS_INTERNAL));
+    for(const auto& [device, count] : streams) {
+        if(count > maxStreams) {
+            throw std::runtime_error(
+                fmt::format("The pipeline needs {} XLink streams to device {}, but a device supports at most {}. Each host queue and each link "
+                            "between two devices uses one stream. Use fewer host queues.",
+                            count,
+                            device->getDeviceInfo().getDeviceId(),
+                            maxStreams));
+        }
+    }
 }
 
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
@@ -599,29 +642,25 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
                 info.deviceId = device->getDeviceInfo().getDeviceId();  // Must match the deviceId filter of DeviceBase::startPipelineImpl; no RPC
             }
             deviceNode->getProperties().serialize(info.properties, type);
-            if(std::string(deviceNode->getName()) == "DeviceNodeGroup") {
-                info.logLevel = LogLevel::OFF;
-            } else {
-                info.logLevel = deviceNode->getLogLevel();
-            }
+            info.logLevel = deviceNode->ThreadedNode::getLogLevel();
         }
-        auto inputs = node->getInputs();
-        auto outputs = node->getOutputs();
+        const auto inputs = node->getInputRefs();
+        const auto outputs = node->getOutputRefs();
 
         info.ioInfo.reserve(inputs.size() + outputs.size());
 
-        for(const auto& input : inputs) {
+        for(const auto* input : inputs) {
             NodeIoInfo io;
             io.id = latestIoId;
             latestIoId++;
-            io.blocking = input.getBlocking();
-            io.queueSize = input.getMaxSize();
-            io.name = input.getName();
-            io.group = input.getGroup();
+            io.blocking = input->getBlocking();
+            io.queueSize = input->getMaxSize();
+            io.name = input->getName();
+            io.group = input->getGroup();
             auto ioKey = std::make_tuple(io.group, io.name);
 
-            io.waitForMessage = input.getWaitForMessage();
-            switch(input.getType()) {
+            io.waitForMessage = input->getWaitForMessage();
+            switch(input->getType()) {
                 case Node::Input::Type::MReceiver:
                     io.type = NodeIoInfo::Type::MReceiver;
                     break;
@@ -641,17 +680,17 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
             info.ioInfo[ioKey] = io;
         }
 
-        for(const auto& output : outputs) {
-            if(!includePipelineDebugging && output.getName() == "pipelineEventOutput") continue;
+        for(const auto* output : outputs) {
+            if(!includePipelineDebugging && output->getName() == "pipelineEventOutput") continue;
             NodeIoInfo io;
             io.id = latestIoId;
             latestIoId++;
             io.blocking = false;
-            io.name = output.getName();
-            io.group = output.getGroup();
+            io.name = output->getName();
+            io.group = output->getGroup();
             auto ioKey = std::make_tuple(io.group, io.name);
 
-            switch(output.getType()) {
+            switch(output->getType()) {
                 case Node::Output::Type::MSender:
                     io.type = NodeIoInfo::Type::MSender;
                     break;
@@ -1671,6 +1710,8 @@ void PipelineImpl::build() {
 
     utility::PipelineImplHelper::setupPipelineDebuggingPost(shared_from_this(), bridgesOut, bridgesIn);
 
+    checkDeviceLimits(getAllNodes());
+
     isBuild = true;
 }
 
@@ -1916,7 +1957,7 @@ void PipelineImpl::startDevicePipelineMonitor() {
         if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
 #endif
     }
-    if(replayDevices.empty() && recordDevices.empty()) return;
+    if(getAllAssignedDevices().empty()) return;
 
     std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
     devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
@@ -1932,7 +1973,8 @@ void PipelineImpl::startDevicePipelineMonitor() {
             return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && running && !stopping;
         };
         std::unordered_set<const Device*> recordTransferStarted;
-        while(running && !stopping) {
+        constexpr int OTHER_DEVICE_CHECK_PERIOD = 10;
+        for(int iteration = 0; running && !stopping; iteration++) {
             for(const auto& device : recordDevices) {
                 if(!running || stopping) return;
                 if(recordTransferStarted.count(device.get()) != 0 || !pipelineStopped(device, "record")) continue;
@@ -1952,6 +1994,24 @@ void PipelineImpl::startDevicePipelineMonitor() {
                     Logging::getInstance().logger.error("Failed to stop pipeline after device replay completion: {}", ex.what());
                 }
                 return;
+            }
+            if(iteration % OTHER_DEVICE_CHECK_PERIOD == 0) {
+                for(const auto& device : getAllAssignedDevices()) {
+                    if(!running || stopping) return;
+                    if(std::find(replayDevices.begin(), replayDevices.end(), device) != replayDevices.end()
+                       || std::find(recordDevices.begin(), recordDevices.end(), device) != recordDevices.end()) {
+                        continue;
+                    }
+                    if(!pipelineStopped(device, "device")) continue;
+                    Logging::getInstance().logger.error("The pipeline on device {} stopped, see the device log for the reason. Stopping the pipeline.",
+                                                        device->getDeviceId());
+                    try {
+                        stop();
+                    } catch(const std::exception& ex) {
+                        Logging::getInstance().logger.error("Failed to stop pipeline after the device pipeline stopped: {}", ex.what());
+                    }
+                    return;
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
