@@ -90,8 +90,8 @@ void runImageAlignTest(bool useDepth, bool runOnHost, dai::ImgResizeMode resizeM
         align->setRunOnHost(true);
     }
 
-    auto alignedQueue = align->outputAligned.createOutputQueue();
-    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue(16, true);
+    auto passthroughQueue = align->passthroughInput.createOutputQueue(16, true);
     auto alignToQueue = rgbOut->createOutputQueue();
     p.start();
 
