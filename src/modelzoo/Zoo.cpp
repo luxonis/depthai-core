@@ -650,7 +650,6 @@ bool downloadModelsFromZoo(const fs::path& path, const fs::path& cacheDirectory,
             models.push_back(modelPath);
         }
     }
-    // Directory iteration order is unspecified, so sort to keep metadata.yaml the same between runs
     std::sort(models.begin(), models.end());
 
     int numSuccess = 0, numFail = 0;

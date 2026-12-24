@@ -82,7 +82,6 @@ TEST_CASE("Model zoo downloads the models of a folder in name order", "[modelzoo
     ModelServer server("/model.rvc4.tar.xz", false);
     const auto models = server.cache / "yamls";
     std::filesystem::create_directories(models);
-    // Enough files that no file system lists them in name order by chance
     for(const char name : std::string("hcafdbge")) {
         dai::NNModelDescription description;
         description.model = std::string("luxonis/test-model:") + name;
