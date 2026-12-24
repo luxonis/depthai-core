@@ -192,6 +192,9 @@ inline void makeImuMcap(const std::filesystem::path& path, int count) {
 }
 
 inline std::string shellQuote(const std::string& text) {
+#if defined(_WIN32)
+    return "\"" + text + "\"";
+#else
     std::string out = "'";
     for(char ch : text) {
         if(ch == '\'') out += "'\\''";
@@ -200,6 +203,7 @@ inline std::string shellQuote(const std::string& text) {
     }
     out += "'";
     return out;
+#endif
 }
 
 inline void runTar(const std::string& command) {

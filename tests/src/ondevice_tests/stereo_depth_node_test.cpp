@@ -1,4 +1,6 @@
 #include <catch2/catch_all.hpp>
+#include <chrono>
+#include <future>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
@@ -173,4 +175,33 @@ TEST_CASE("StereoDepth mesh that matches the input size and step runs") {
     for(int i = 0; i < 10; ++i) {
         REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
     }
+}
+
+TEST_CASE("StereoDepth closes its threads when the pipeline stops on the device") {
+    std::promise<void> threadsClosed;
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Reads the threads of the RVC4 firmware");
+    auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto stereo = p.create<dai::node::StereoDepth>()->build(*left->requestOutput(std::make_pair(640, 400)), *right->requestOutput(std::make_pair(640, 400)));
+    auto script = p.create<dai::node::Script>();
+    script->inputs["in"].setBlocking(true);
+    script->inputs["in"].setMaxSize(1);
+    stereo->disparity.link(script->inputs["in"]);
+    script->setScript(R"(
+import os, time
+node.inputs['in'].get()
+time.sleep(1)
+nodeThread = min(int(t) for t in os.listdir('/proc/self/task') if open(f'/proc/self/task/{t}/comm').read().startswith('StereoDepth('))
+node.stopPipeline()
+while os.path.exists(f'/proc/self/task/{nodeThread}'): time.sleep(0.1)
+node.warn('THREADS CLOSED')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.payload == "THREADS CLOSED") threadsClosed.set_value();
+    });
+    p.build();
+    REQUIRE(device->startPipeline(p));
+    REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
 }

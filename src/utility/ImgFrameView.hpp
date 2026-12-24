@@ -9,6 +9,21 @@
 namespace dai {
 namespace utility {
 
+    #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        #define DEPTHAI_HAVE_NV12_AVX2 1
+    #endif
+
+inline bool hasTwoPlaneAvx2FastPath(int width, int height) {
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
+    static const bool hasAvx2 = __builtin_cpu_supports("avx2");
+    return hasAvx2 && width >= 16 && height >= 2 && (width % 2 == 0) && (height % 2 == 0);
+    #else
+    (void)width;
+    (void)height;
+    return false;
+    #endif
+}
+
 inline cv::Mat getCvFrameView(const ImgFrame& frame) {  // Caller keeps the frame buffer alive; the pixels are read-only
     ImgFrame view = frame;                              // OpenCV accessors are logically const but have no const overload.
     const auto type = frame.getType();
