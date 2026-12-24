@@ -41,6 +41,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     std::mutex callbacksMtx;                                                                                 // Only public for the Python bindings
     std::unordered_map<CallbackId, std::function<void(std::string, std::shared_ptr<ADatatype>)>> callbacks;  // Only public for the Python bindings
     CallbackId uniqueCallbackId{0};
+    bool sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout);  // Only public for the Python bindings
 
    private:
     friend struct MessageQueueAccess;
@@ -199,7 +200,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     unsigned int isFull() const;
 
     /**
-     * Adds a callback on message received
+     * Adds a callback on message received. It runs once per sent message, before the message is queued, and also when trySend finds the queue full.
      *
      * @param callback Callback function with queue name and message pointer
      * @returns Callback id
