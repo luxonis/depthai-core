@@ -279,6 +279,65 @@ bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uv
     return false;
 #endif
 }
+
+#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
+__attribute__((target("avx2")))
+    #endif
+void swapRedBlueRow(const uint8_t* __restrict src, uint8_t* __restrict dst, int width) {  // plain loop: the compiler vectorizes it
+    for(int x = 0; x < width; ++x) {
+        dst[3 * x + 0] = src[3 * x + 2];
+        dst[3 * x + 1] = src[3 * x + 1];
+        dst[3 * x + 2] = src[3 * x + 0];
+    }
+}
+#endif
+
+void bgrToRgb(const cv::Mat& bgr, cv::Mat& rgb) {
+#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
+    static const bool canVectorize = __builtin_cpu_supports("avx2");
+    #else
+    constexpr bool canVectorize = true;
+    #endif
+    if(canVectorize && !bgr.empty()) {
+        for(int y = 0; y < bgr.rows; ++y) swapRedBlueRow(bgr.ptr(y), rgb.ptr(y), bgr.cols);
+        return;
+    }
+#endif
+    cv::cvtColor(bgr, rgb, cv::ColorConversionCodes::COLOR_BGR2RGB);
+}
+
+class HeapMemory : public Memory {  // unlike VectorMemory it does not fill the buffer with zeros first
+   public:
+    explicit HeapMemory(size_t size) : bytes(new uint8_t[size]), capacity(size), size(size) {}
+    span<uint8_t> getData() override {
+        return {bytes.get(), size};
+    }
+    span<const uint8_t> getData() const override {
+        return {bytes.get(), size};
+    }
+    size_t getMaxSize() const override {
+        return capacity;
+    }
+    size_t getOffset() const override {
+        return 0;
+    }
+    void setSize(size_t newSize) override {
+        if(newSize > capacity) {
+            std::unique_ptr<uint8_t[]> grown(new uint8_t[newSize]());
+            std::copy_n(bytes.get(), size, grown.get());
+            bytes = std::move(grown);
+            capacity = newSize;
+        }
+        size = newSize;
+    }
+
+   private:
+    std::unique_ptr<uint8_t[]> bytes;
+    size_t capacity;
+    size_t size;
+};
 }  // namespace
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
@@ -558,11 +617,11 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
     };
 
     auto writeData = [&](int rows, int cols, int cvType, auto&& write) {  // write into the new buffer directly instead of copying a temporary
-        std::vector<uint8_t> dataVec(static_cast<size_t>(rows) * cols * CV_ELEM_SIZE(cvType));
-        cv::Mat dst(rows, cols, cvType, dataVec.data());
+        auto memory = std::make_shared<HeapMemory>(static_cast<size_t>(rows) * cols * CV_ELEM_SIZE(cvType));
+        cv::Mat dst(rows, cols, cvType, memory->getData().data());
         write(dst);
-        CV_Assert(dst.data == dataVec.data());  // OpenCV reallocates dst on a size or type mismatch
-        setData(std::move(dataVec));
+        CV_Assert(dst.data == memory->getData().data());  // OpenCV reallocates dst on a size or type mismatch
+        data = std::move(memory);
     };
 
     auto setPlanarDataVec =
@@ -578,7 +637,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            writeData(mat.rows, mat.cols, CV_8UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_8U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
+            writeData(mat.rows, mat.cols, CV_8UC3, [&](cv::Mat& dst) { bgrToRgb(convertInputDepth(CV_8U), dst); });
         } break;
 
         case Type::BGR888i: {
