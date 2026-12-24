@@ -96,8 +96,32 @@ TEST_CASE("EEPROM modify + round-trip") {
     REQUIRE_NOTHROW(restore.restore());
 }
 
+TEST_CASE("RVC4 stores a flashed distortion refinement until a calibration without one is flashed") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Only RVC4 stores refinements");
+    EepromRestoreGuard restore(device);
+    auto calibration = device->readCalibration();
+    dai::DistortionRefinement refinement;
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    for(int i = 0; i < 32; ++i) refinement.coefficients.push_back(0.001 * i);
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+
+    device->flashCalibration(calibration);
+    const auto stored = device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    REQUIRE(stored.has_value());
+    CHECK(stored->nx == refinement.nx);
+    CHECK(stored->gridBounds == refinement.gridBounds);
+    CHECK(stored->coefficients == refinement.coefficients);
+
+    calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    device->flashCalibration(calibration);
+    CHECK_FALSE(device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
+    REQUIRE_NOTHROW(restore.restore());
+}
+
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
-TEST_CASE("DynamicCalibration applies refinements at runtime when flashing is requested") {
+TEST_CASE("DynamicCalibration flashes refinements on RVC4 and applies them at runtime only on RVC2") {
     using namespace std::chrono_literals;
     auto device = std::make_shared<dai::Device>();
     // Constructed before the pipeline so EEPROM restoration runs after pipeline.stop()/wait() and cannot race a late queued flash.
@@ -139,7 +163,12 @@ TEST_CASE("DynamicCalibration applies refinements at runtime when flashing is re
     calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
     commands->send(dai::DynamicCalibrationControl::applyCalibration(calibration));
     REQUIRE(waitForRefinement(0.001));
-    CHECK(device->readCalibration().getEepromData().housingExtrinsics.specTranslation.x == Catch::Approx(storedX));
+    const bool storesRefinements = device->getPlatform() == dai::Platform::RVC4;
+    const auto stored = device->readCalibration();
+    CHECK(stored.getEepromData().housingExtrinsics.specTranslation.x == Catch::Approx(storesRefinements ? storedX + 1.f : storedX));
+    const auto storedRefinement = stored.getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    REQUIRE(storedRefinement.has_value() == storesRefinements);
+    if(storesRefinements) CHECK(storedRefinement->coefficients.front() == 0.0);
     CHECK(pipeline.isRunning());
     pipeline.stop();
     pipeline.wait();

@@ -320,13 +320,13 @@ void RGBD::initialize(const std::shared_ptr<MessageGroup>& frames) {
 
 void RGBD::run() {
     while(mainLoop()) {
+        std::shared_ptr<MessageGroup> group = nullptr;
+        {
+            auto blockEvent = this->inputBlockEvent();
+            group = inSync.get<MessageGroup>();
+        }
+        if(group == nullptr) continue;
         if(!pcl.getQueueConnections().empty() || !pcl.getConnections().empty() || !rgbd.getQueueConnections().empty() || !rgbd.getConnections().empty()) {
-            std::shared_ptr<MessageGroup> group = nullptr;
-            {
-                auto blockEvent = this->inputBlockEvent();
-                group = inSync.get<MessageGroup>();
-            }
-            if(group == nullptr) continue;
             if(!initialized) {
                 initialize(group);
             }

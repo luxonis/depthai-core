@@ -220,7 +220,17 @@ void ImageAlign::run() {
         cv::Mat remappedBGR;
         cv::remap(bgrFrame, remappedBGR, map_x, map_y, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
 
-        cv::cvtColor(remappedBGR, outputNV12, cv::COLOR_BGR2YUV_YV12);
+        cv::Mat planar;
+        cv::cvtColor(remappedBGR, planar, cv::COLOR_BGR2YUV_I420);
+        const int height = remappedBGR.rows;
+        const cv::Size chromaSize(remappedBGR.cols / 2, height / 2);
+        const cv::Mat uPlane(chromaSize, CV_8UC1, planar.ptr(height));
+        const cv::Mat vPlane(chromaSize, CV_8UC1, planar.ptr(height) + chromaSize.area());
+
+        outputNV12.create(planar.size(), CV_8UC1);
+        planar.rowRange(0, height).copyTo(outputNV12.rowRange(0, height));
+        cv::Mat interleavedChroma(chromaSize, CV_8UC2, outputNV12.ptr(height), outputNV12.step);
+        cv::merge(std::vector<cv::Mat>{uPlane, vPlane}, interleavedChroma);
     };
 
     auto remapYuv420 = [&](const cv::Mat& inputYUV420, cv::Mat& outputYUV420, const cv::Mat& map_x, const cv::Mat& map_y) {
