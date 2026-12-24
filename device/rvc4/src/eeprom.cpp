@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #include "DistortionRefinementStore.hpp"
@@ -308,6 +309,9 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
+// Keeps an EEPROM area and its refinement file consistent between the RPC and DynamicCalibration threads. Recursive: storing and resetting also load.
+std::recursive_mutex eepromMtx;
+
 std::filesystem::path eeprom_refinement_file(eeprom_area area) {
     return area == EEPROM_AREA_FACTORY ? "/persist/calibration/distortion-refinement-factory.cbor" : "/persist/calibration/distortion-refinement-user.cbor";
 }
@@ -455,6 +459,7 @@ eeprom_version eeprom_get_version(eeprom_area area, dai::CameraBoardSocket camSo
 }
 
 std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return {false, "EEPROM not available to do a factory reset"};
     }
@@ -489,6 +494,7 @@ std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSoc
 
 eeprom_status eeprom_store_config(
     dai::EepromData& board_data_config, eeprom_area area, bool factory_permissions, bool protected_permissions, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
@@ -765,6 +771,7 @@ eeprom_status eeprom_store_config(
 }
 
 eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area area, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
@@ -1094,6 +1101,7 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
 }
 
 std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermissions, bool factoryPermissions, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!protectedPermissions) {
         return {false, "No Protected permissions to clear EEPROM"};
     }

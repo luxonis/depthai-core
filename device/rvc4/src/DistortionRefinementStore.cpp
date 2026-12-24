@@ -66,7 +66,7 @@ void storeDistortionRefinements(const std::filesystem::path& file,
                                                               {"payload", nlohmann::json::binary(payload)},
                                                               {"checksum", utility::checksum(payload.data(), payload.size())}});
     if(bytes.size() > MAX_FILE_SIZE) throw std::runtime_error("Distortion refinement file is too large");
-    std::filesystem::create_directories(directory);
+    if(std::filesystem::create_directories(directory)) syncDirectory(directory.parent_path());
     std::string temporary = file.string() + ".XXXXXX";  // Renamed over file, so a power loss keeps the old or the new file
     const int fd = ::mkstemp(temporary.data());
     if(fd < 0) throw std::runtime_error("Cannot create distortion refinement file");
