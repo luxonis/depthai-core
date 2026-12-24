@@ -11,6 +11,7 @@
 
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 
 py::object messageQueueException;  // Needed to be able to catch in C++ after it's raised on the Python side
 namespace dai {
@@ -189,7 +190,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
                 do {
                     {
                         py::gil_scoped_release release;
-                        sent = firstAttempt ? obj.send(msg, milliseconds(100)) : obj.sendWithoutCallbacks(msg, milliseconds(100));
+                        sent = firstAttempt ? obj.send(msg, milliseconds(100)) : MessageQueueAccess::sendWithoutCallbacks(obj, msg, milliseconds(100));
                         firstAttempt = false;
                     }
                     if(PyErr_CheckSignals() != 0) throw py::error_already_set();
@@ -207,7 +208,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
                     {
                         auto toSleep = std::min(milliseconds(100), timeoutLeft);
                         py::gil_scoped_release release;
-                        sent = firstAttempt ? obj.send(msg, toSleep) : obj.sendWithoutCallbacks(msg, toSleep);
+                        sent = firstAttempt ? obj.send(msg, toSleep) : MessageQueueAccess::sendWithoutCallbacks(obj, msg, toSleep);
                         firstAttempt = false;
                         timeoutLeft -= toSleep;
                     }

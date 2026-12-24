@@ -42,13 +42,13 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     std::recursive_mutex callbacksMtx;                                          // Only public for the Python bindings
     std::unordered_map<CallbackId, std::shared_ptr<const Callback>> callbacks;  // Only public for the Python bindings
     CallbackId uniqueCallbackId{0};
-    bool sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout);  // Only public for the Python bindings
 
    private:
     friend struct MessageQueueAccess;
 
     void callCallbacks(const std::shared_ptr<ADatatype>& msg);
     void notifyListeners();
+    bool sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout);
     utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;
 
    public:
@@ -201,7 +201,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     unsigned int isFull() const;
 
     /**
-     * Adds a callback on message received. It runs once per sent message, before the message is queued, and also when trySend finds the queue full.
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function with queue name and message pointer
      * @returns Callback id
@@ -209,7 +210,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addCallback(std::function<void(std::string, std::shared_ptr<ADatatype>)>);
 
     /**
-     * Adds a callback on message received
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function with message pointer
      * @returns Callback id
@@ -217,7 +219,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addCallback(const std::function<void(std::shared_ptr<ADatatype>)>&);
 
     /**
-     * Adds a callback on message received
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function without any parameters
      * @returns Callback id
