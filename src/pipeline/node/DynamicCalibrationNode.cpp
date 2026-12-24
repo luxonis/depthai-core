@@ -318,6 +318,8 @@ class DynamicCalibration::Impl {
     utility::Telemetry::AggregateMetricsHandle telemetryAggregateMetricsHandle = 0;
 };
 
+DynamicCalibration::CalibrationFlashError::~CalibrationFlashError() = default;
+
 DynamicCalibration::~DynamicCalibration() {
     if(pimplDCL && pimplDCL->telemetryAggregateMetricsHandle != 0) {
         utility::Telemetry::getInstance().removeAggregateMetrics(pimplDCL->telemetryAggregateMetricsHandle);

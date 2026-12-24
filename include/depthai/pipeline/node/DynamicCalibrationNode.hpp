@@ -210,6 +210,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     class CalibrationFlashError : public std::runtime_error {
        public:
         explicit CalibrationFlashError(const std::string& reason) : std::runtime_error("Calibration was applied at runtime, but flashing failed: " + reason) {}
+        ~CalibrationFlashError() override;
     };
 
     /// Install a calibration at runtime and optionally persist it to the EEPROM user area.
