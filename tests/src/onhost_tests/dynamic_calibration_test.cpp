@@ -423,6 +423,79 @@ void requireControlRoundTrips() {
 
 }  // namespace
 
+TEST_CASE("Principal-point corrections preserve the stored calibration across stream sizes", "[DynamicCalibrationTransforms]") {
+    using namespace dai::node::detail;
+    constexpr int nativeWidth = 1280;
+    constexpr int nativeHeight = 800;
+    const Transform nativeK = {{1000.f, 0.f, 639.5f}, {0.f, 980.f, 399.5f}, {0.f, 0.f, 1.f}};
+    auto current = factoryRig(Socket::CAM_A);
+    current.setCameraIntrinsics(Socket::CAM_C, nativeK, nativeWidth, nativeHeight);
+    current.setDistortionCoefficients(Socket::CAM_C, {0.01f, -0.02f, 0.f, 0.f, 0.f});
+    const std::vector<Socket> sockets = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D};
+    std::map<Socket, Transform> poses;
+    for(const auto socket : sockets) {
+        poses.emplace(socket, inverse(current.getHousingCalibration(socket, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER)));
+    }
+
+    auto stream = dai::ImgTransformation(nativeWidth, nativeHeight, dai::matrix::vectorMatrixToMatrix3x3(nativeK));
+    const auto layout = GENERATE(0, 1, 2, 3, 4);
+    switch(layout) {
+        case 0:
+            break;
+        case 1:
+            stream.addScale(0.5f, 0.5f);
+            break;
+        case 2:
+            stream.addScale(0.6f, 0.6f).addCrop(64, 0, 640, 480);
+            break;
+        case 3:
+            stream.addScale(0.5f, 0.6f);
+            break;
+        case 4:
+            stream.addScale(0.5f, 0.5f).addPadding(40, 40, 0, 0);
+            break;
+    }
+    const auto before = dai::matrix::matrix3x3ToVectorMatrix(stream.getIntrinsicMatrix());
+    const float dx = -4.f;
+    const float dy = 3.f;
+    auto expected = nativeK;
+    expected[0][2] += dx;
+    expected[1][2] += dy;
+    stream.setIntrinsicMatrix(dai::matrix::vectorMatrixToMatrix3x3(expected));
+    const auto after = dai::matrix::matrix3x3ToVectorMatrix(stream.getIntrinsicMatrix());
+
+    const auto assemble = [&](const Transform& result) {
+        return assembleDynamicCalibration(current, current, sockets, poses, true, stereoPairs, dai::Platform::RVC4, {{Socket::CAM_C, {before, result}}});
+    };
+    const auto candidate = assemble(after);
+    const auto command = dai::DynamicCalibrationControl::applyCalibration(candidate, true);
+    const auto serialized = roundTrip<dai::SerializationType::LIBNOP>(*command);
+    const auto& apply = std::get<dai::DynamicCalibrationControl::Commands::ApplyCalibration>(serialized.command);
+    REQUIRE(apply.flash);
+    const auto restored = dai::CalibrationHandler::fromJson(apply.calibration.eepromToJson());
+    const auto [matrix, width, height] = restored.getDefaultIntrinsics(Socket::CAM_C);
+    CHECK(width == nativeWidth);
+    CHECK(height == nativeHeight);
+    requireTransform(matrix, expected, 1e-4);
+    CHECK(restored.getDistortionCoefficients(Socket::CAM_C) == current.getDistortionCoefficients(Socket::CAM_C));
+    CHECK(restored.getCameraIntrinsics(Socket::CAM_B) == current.getCameraIntrinsics(Socket::CAM_B));
+    CHECK(current.getCameraIntrinsics(Socket::CAM_C) == nativeK);
+    requireTransform(updatedStreamIntrinsics(before, Socket::CAM_C, current, restored), after, 1e-4);
+    requireTransform(updatedStreamIntrinsics(after, Socket::CAM_C, restored, current), before, 1e-4);
+
+    auto resizedCalibration = restored;
+    resizedCalibration.setCameraIntrinsics(Socket::CAM_C, after, 640, 480);
+    CHECK_THROWS_WITH(updatedStreamIntrinsics(before, Socket::CAM_C, current, resizedCalibration),
+                      Catch::Matchers::ContainsSubstring("preserve the stored calibration resolution"));
+
+    auto changedResolution = after;
+    changedResolution[0][0] /= 2.f;
+    CHECK_THROWS_WITH(assemble(changedResolution), Catch::Matchers::ContainsSubstring("stream intrinsics"));
+    changedResolution = after;
+    changedResolution[0].pop_back();
+    CHECK_THROWS_WITH(assemble(changedResolution), Catch::Matchers::ContainsSubstring("stream intrinsics"));
+}
+
 TEST_CASE("DynamicCalibrationControl commands survive serialization", "[DynamicCalibrationControl]") {
     requireControlRoundTrips<dai::SerializationType::LIBNOP>();
     requireControlRoundTrips<dai::SerializationType::JSON>();

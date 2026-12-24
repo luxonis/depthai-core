@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <depthai/common/StereoPair.hpp>
 #include <depthai/device/CalibrationHandler.hpp>
 #include <depthai/device/Platform.hpp>
 #include <depthai/pipeline/datatype/StereoDepthConfig.hpp>
 #include <depthai/utility/matrixOps.hpp>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -57,13 +59,50 @@ struct ObservedIntrinsicsUpdate {  // Observed-stream camera matrices before and
 inline void transferPrincipalPointDelta(std::vector<std::vector<float>>& target,
                                         const std::vector<std::vector<float>>& before,
                                         const std::vector<std::vector<float>>& after) {
-    for(size_t axis = 0; axis < 2; ++axis) {
-        const auto focal = before[axis][axis];
-        const auto delta = after[axis][2] - before[axis][2];
-        if(std::isfinite(focal) && std::abs(focal) > 1e-6f && std::isfinite(target[axis][axis]) && std::isfinite(delta)) {
-            target[axis][2] += delta * (target[axis][axis] / focal);
-        }
+    const auto validPixelMatrix = [](const auto& matrix) {
+        return matrix.size() == 3
+               && std::all_of(
+                   matrix.begin(),
+                   matrix.end(),
+                   [](const auto& row) { return row.size() == 3 && std::all_of(row.begin(), row.end(), [](float value) { return std::isfinite(value); }); })
+               && matrix[2][0] == 0.f && matrix[2][1] == 0.f && matrix[2][2] == 1.f;
+    };
+    if(!validPixelMatrix(target) || !validPixelMatrix(before) || !validPixelMatrix(after) || before[0][0] != after[0][0] || before[0][1] != after[0][1]
+       || before[1][0] != after[1][0] || before[1][1] != after[1][1]) {
+        throw std::invalid_argument("Principal-point correction requires finite stream intrinsics with the same pixel scale and axes");
     }
+
+    const double fx = before[0][0], fy = before[1][1], xy = before[0][1], yx = before[1][0];
+    const double determinant = fx * fy - xy * yx;
+    if(std::abs(determinant) < 1e-12) {
+        throw std::invalid_argument("Principal-point correction requires an invertible stream intrinsics matrix");
+    }
+
+    const double dx = static_cast<double>(after[0][2]) - before[0][2];
+    const double dy = static_cast<double>(after[1][2]) - before[1][2];
+    const double normalizedX = (fy * dx - xy * dy) / determinant;
+    const double normalizedY = (fx * dy - yx * dx) / determinant;
+    const double cx = target[0][2] + target[0][0] * normalizedX + target[0][1] * normalizedY;
+    const double cy = target[1][2] + target[1][0] * normalizedX + target[1][1] * normalizedY;
+    if(!std::isfinite(cx) || !std::isfinite(cy) || std::abs(cx) > std::numeric_limits<float>::max() || std::abs(cy) > std::numeric_limits<float>::max()) {
+        throw std::invalid_argument("Principal-point correction is outside the representable pixel range");
+    }
+    target[0][2] = static_cast<float>(cx);
+    target[1][2] = static_cast<float>(cy);
+}
+
+inline std::vector<std::vector<float>> updatedStreamIntrinsics(const std::vector<std::vector<float>>& observed,
+                                                               CameraBoardSocket socket,
+                                                               const CalibrationHandler& current,
+                                                               const CalibrationHandler& candidate) {
+    const auto [before, width, height] = current.getDefaultIntrinsics(socket);
+    const auto [after, newWidth, newHeight] = candidate.getDefaultIntrinsics(socket);
+    if(width != newWidth || height != newHeight) {
+        throw std::invalid_argument("A principal-point update must preserve the stored calibration resolution for " + toString(socket));
+    }
+    auto updated = observed;
+    transferPrincipalPointDelta(updated, before, after);
+    return updated;
 }
 
 inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& current,  // Unobserved cameras follow the anchor camera via factory extrinsics
@@ -117,17 +156,11 @@ inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& c
         result = CalibrationHandler(eeprom);
     }
 
-    if(!intrinsicsUpdates.empty()) {
-        const auto& eepromCameras = result.getEepromData().cameraData;
-        for(const auto& [socket, update] : intrinsicsUpdates) {
-            const auto camIt = eepromCameras.find(socket);
-            if(camIt == eepromCameras.end() || camIt->second.intrinsicMatrix.size() != 3 || update.before.size() != 3 || update.after.size() != 3) {
-                continue;
-            }
-            auto updatedEeprom = camIt->second.intrinsicMatrix;
-            transferPrincipalPointDelta(updatedEeprom, update.before, update.after);
-            result.setCameraIntrinsics(socket, updatedEeprom, camIt->second.width, camIt->second.height);
-        }
+    for(const auto& [socket, update] : intrinsicsUpdates) {
+        if(update.before == update.after) continue;
+        auto [storedIntrinsics, storedWidth, storedHeight] = current.getDefaultIntrinsics(socket);
+        transferPrincipalPointDelta(storedIntrinsics, update.before, update.after);
+        result.setCameraIntrinsics(socket, storedIntrinsics, storedWidth, storedHeight);
     }
     return result;
 }
