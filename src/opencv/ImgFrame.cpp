@@ -262,8 +262,12 @@ bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uv
     #endif
     output.create(height, width, CV_8UC3);
     const auto convert = isNv21 ? convertTwoPlaneSimdImpl<true> : convertTwoPlaneSimdImpl<false>;
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
     constexpr int64_t kMaxSingleThreadPixels = 1920LL * 1200LL;
     const int bands = static_cast<int64_t>(width) * static_cast<int64_t>(height) > kMaxSingleThreadPixels ? 3 : 1;
+    #else
+    constexpr int bands = 1;  // on the six OAK4 cores more threads double the CPU time for little speed
+    #endif
     const auto bandStart = [&](int band) { return height / 2 * band / bands * 2; };  // even, because two rows share one chroma row
     const auto convertBands = [&](const cv::Range& range) {
         const int row = bandStart(range.start);
