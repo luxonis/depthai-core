@@ -17,6 +17,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -449,7 +450,11 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        device->flashCalibration(handler);
+        try {
+            device->flashCalibration(handler);
+        } catch(const std::exception& ex) {
+            throw CalibrationFlashError(ex.what());
+        }
     }
 }
 
@@ -902,19 +907,38 @@ void DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool 
         }
     }
 
-    applyCalibration(handler, flash);
+    std::vector<std::shared_ptr<dcl::CameraCalibrationHandle>> dclCalibrations;
+    dclCalibrations.reserve(connectedSensors.size() + auxiliarySensors.size());
+    for(size_t i = 0; i < connectedSensors.size(); ++i) {
+        const auto& sensor = connectedSensors[i];
+        const auto& intrinsics = updatedIntrinsics.empty() ? sensor.intrinsics : updatedIntrinsics[i];
+        dclCalibrations.push_back(
+            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, intrinsics, sensor.distortion, sensor.distortionModel));
+    }
+    for(const auto& sensor : auxiliarySensors) {
+        dclCalibrations.push_back(
+            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
+    }
+
+    std::exception_ptr flashError;
+    try {
+        applyCalibration(handler, flash);
+    } catch(const CalibrationFlashError&) {
+        flashError = std::current_exception();
+    }
     for(size_t i = 0; i < updatedIntrinsics.size(); ++i) {
         connectedSensors.at(i).intrinsics = std::move(updatedIntrinsics[i]);
     }
     calibrationHandler = handler;
 
+    size_t index = 0;
     for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
         for(const auto& sensor : *sensors) {
-            auto calibration =
-                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
-            pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, calibration);
+            pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, dclCalibrations[index++]);
         }
     }
+
+    if(flashError) std::rethrow_exception(flashError);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
     std::lock_guard<std::mutex> lock(telemetryState.mutex);

@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -206,7 +207,13 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     virtual std::vector<StereoPair> getStereoPairs();
     /// Product and board name as stored in the EEPROM, used to detect modular (FFC) boards.
     virtual std::pair<std::string, std::string> getProductAndBoardName();
+    class CalibrationFlashError : public std::runtime_error {
+       public:
+        explicit CalibrationFlashError(const std::string& reason) : std::runtime_error("Calibration was applied at runtime, but flashing failed: " + reason) {}
+    };
+
     /// Install a calibration at runtime and optionally persist it to the EEPROM user area.
+    /// Throw CalibrationFlashError if runtime apply succeeded and persistence failed.
     virtual void applyCalibration(const CalibrationHandler& handler, bool flash);
 
    private:
