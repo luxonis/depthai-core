@@ -499,5 +499,6 @@ dai::RotatedRect dai::utility::getOuterRotatedRect(const std::vector<std::array<
         minAreaRect.angle -= 90.f;
         std::swap(minAreaRect.size.width, minAreaRect.size.height);
     }
+    minAreaRect.center.hasNormalized = minAreaRect.size.hasNormalized = true;
     return minAreaRect;
 }
