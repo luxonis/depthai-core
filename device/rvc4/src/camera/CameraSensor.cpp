@@ -1700,7 +1700,10 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                             std::find_if(metaCache.begin(), metaCache.end(), [sequenceNumber = item.sequenceNumber - back](const auto& cached) {
                                 return cached.sequenceNumber == sequenceNumber;
                             });
-                        if(earlier == metaCache.end() || earlier->hasSettings) {
+                        if(earlier == metaCache.end()) {  // A scratch frame, which no output pops, or a frame that was popped already
+                            continue;
+                        }
+                        if(earlier->hasSettings) {
                             break;
                         }
                         earlier->exposureTime = item.exposureTime;

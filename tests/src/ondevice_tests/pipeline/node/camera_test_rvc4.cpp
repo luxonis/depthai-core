@@ -4,6 +4,7 @@
 #include <chrono>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -12,6 +13,46 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+
+namespace {
+
+// Counts the frames that a consumer gets in 4 seconds, the ones it doesn't get, and the ones without an exposure time
+std::map<std::string, int64_t> countFrames(dai::Pipeline& p, dai::Node::Output* output, int queueSize, double workSeconds) {
+    auto script = p.create<dai::node::Script>();
+    script->inputs["in"].setBlocking(true);
+    script->inputs["in"].setMaxSize(queueSize);
+    output->link(script->inputs["in"]);
+    script->setScript("work = " + std::to_string(workSeconds) + R"(
+import time
+def take(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        yield node.inputs['in'].get()
+        time.sleep(work)
+for frame in take(2): pass
+numbers = []
+withoutExposure = 0
+for frame in take(4):
+    numbers.append(frame.getSequenceNum())
+    withoutExposure += frame.getExposureTime().total_seconds() == 0
+for count in len(numbers), numbers[-1] - numbers[0] + 1 - len(numbers), withoutExposure:
+    message = Buffer(1)
+    message.setSequenceNum(count)
+    node.outputs['counts'].send(message)
+)");
+    auto queue = script->outputs["counts"].createOutputQueue();
+    p.start();
+    std::map<std::string, int64_t> counts;
+    for(const auto* name : {"frames", "skipped", "withoutExposure"}) {
+        bool timedOut = false;
+        const auto message = queue->get<dai::Buffer>(std::chrono::seconds(30), timedOut);
+        REQUIRE(!timedOut);
+        counts[name] = message->getSequenceNum();
+    }
+    return counts;
+}
+
+}  // namespace
 
 TEST_CASE("Camera: undistorted output uses the GPU, or falls back to the CPU") {
     constexpr uint32_t kWidth = 1280;
@@ -151,4 +192,22 @@ node.warn('THREADS CLOSED')
     p.build();
     REQUIRE(device->startPipeline(p));
     REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+}
+
+TEST_CASE("Camera: high frame rate frames have an exposure time while the consumer holds every frame") {
+    dai::Pipeline p;
+    std::optional<std::pair<dai::CameraBoardSocket, dai::CameraSensorConfig>> mode;
+    for(const auto& camera : p.getDefaultDevice()->getConnectedCameraFeatures()) {
+        for(const auto& config : camera.configs) {
+            if(config.hfr && (!mode || config.maxFps < mode->second.maxFps)) mode = {camera.socket, config};
+        }
+    }
+    if(!mode) SKIP("No high frame rate sensor config");
+    const std::pair<uint32_t, uint32_t> size(mode->second.width, mode->second.height);
+    const float fps = mode->second.maxFps;
+    auto camera = p.create<dai::node::Camera>()->build(mode->first, size, fps);
+    auto* output = camera->requestOutput(size, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, fps);
+    const auto counts = countFrames(p, output, 60, 0.01);  // The queue has room for more frames than the camera has
+    REQUIRE(counts.at("skipped") > 100);
+    REQUIRE(counts.at("withoutExposure") == 0);
 }
