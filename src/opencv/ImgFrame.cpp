@@ -284,8 +284,25 @@ bool tryConvertTwoPlaneSimd(const uint8_t* yPtr, size_t yStep, const uint8_t* uv
     #ifdef DEPTHAI_HAVE_NV12_AVX2
 __attribute__((target("avx2")))
     #endif
-void swapRedBlueRow(const uint8_t* __restrict src, uint8_t* __restrict dst, int width) {  // plain loop: the compiler vectorizes it
-    for(int x = 0; x < width; ++x) {
+void swapRedBlueRow(const uint8_t* src, uint8_t* dst, int width) {
+    int x = 0;
+    #ifdef DEPTHAI_HAVE_NV12_AVX2
+    const __m256i order = _mm256_broadcastsi128_si256(_mm_setr_epi8(2, 1, 0, 5, 4, 3, 8, 7, 6, 11, 10, 9, 14, 13, 12, 15));
+    for(; x + 11 <= width; x += 10) {  // two blocks of 5 pixels; the 16th byte of a block is overwritten by the next one
+        const uint8_t* s = src + 3 * x;
+        uint8_t* d = dst + 3 * x;
+        const __m256i swapped = _mm256_shuffle_epi8(_mm256_loadu2_m128i(reinterpret_cast<const __m128i*>(s + 15), reinterpret_cast<const __m128i*>(s)), order);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(d), _mm256_castsi256_si128(swapped));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(d + 15), _mm256_extracti128_si256(swapped, 1));
+    }
+    #else
+    for(; x + 16 <= width; x += 16) {
+        uint8x16x3_t pixels = vld3q_u8(src + 3 * x);
+        std::swap(pixels.val[0], pixels.val[2]);
+        vst3q_u8(dst + 3 * x, pixels);
+    }
+    #endif
+    for(; x < width; ++x) {
         dst[3 * x + 0] = src[3 * x + 2];
         dst[3 * x + 1] = src[3 * x + 1];
         dst[3 * x + 2] = src[3 * x + 0];
@@ -296,11 +313,11 @@ void swapRedBlueRow(const uint8_t* __restrict src, uint8_t* __restrict dst, int 
 void bgrToRgb(const cv::Mat& bgr, cv::Mat& rgb) {
 #if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
     #ifdef DEPTHAI_HAVE_NV12_AVX2
-    static const bool canVectorize = __builtin_cpu_supports("avx2");
+    static const bool canUseSimd = __builtin_cpu_supports("avx2");
     #else
-    constexpr bool canVectorize = true;
+    constexpr bool canUseSimd = true;
     #endif
-    if(canVectorize && !bgr.empty()) {
+    if(canUseSimd && !bgr.empty()) {
         for(int y = 0; y < bgr.rows; ++y) swapRedBlueRow(bgr.ptr(y), rgb.ptr(y), bgr.cols);
         return;
     }
