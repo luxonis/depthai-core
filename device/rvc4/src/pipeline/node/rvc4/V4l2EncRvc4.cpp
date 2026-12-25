@@ -33,18 +33,7 @@
 namespace dai {
 namespace gate {
 
-namespace {
-
-constexpr std::uint32_t BUFFER_COUNT = 4U;
-constexpr std::uint32_t MIN_BITRATE = 1U;
-constexpr std::uint32_t MAX_BITRATE = 245000000U;
-constexpr std::uint32_t V4L2_CID_VIDC_BASE = V4L2_CID_CODEC_BASE + 0x2000U;
-constexpr std::uint32_t V4L2_CID_VIDC_LOW_LATENCY = V4L2_CID_VIDC_BASE + 0x3U;
-constexpr std::uint32_t V4L2_CID_VIDC_PRIORITY = V4L2_CID_VIDC_BASE + 0x2AU;
-constexpr std::uint32_t V4L2_BUF_FLAG_CODEC_CONFIG = 0x01000000U;
-constexpr std::uint32_t FRAME_TYPE_FLAGS = V4L2_BUF_FLAG_KEYFRAME | V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME;
-
-int xioctl(int fd, unsigned long request, void* arg) {
+int V4l2EncRvc4::xioctl(int fd, unsigned long request, void* arg) {
     int rc = 0;
     do {
         rc = ioctl(fd, request, arg);
@@ -52,14 +41,14 @@ int xioctl(int fd, unsigned long request, void* arg) {
     return rc;
 }
 
-bool setCtrl(int fd, std::uint32_t id, std::int32_t value) {
+bool V4l2EncRvc4::setCtrl(int fd, std::uint32_t id, std::int32_t value) {
     v4l2_control ctrl{};
     ctrl.id = id;
     ctrl.value = value;
     return xioctl(fd, VIDIOC_S_CTRL, &ctrl) == 0;
 }
 
-bool queryIsMsmEncoder(int fd, bool allowGenericM2m) {
+bool V4l2EncRvc4::queryIsMsmEncoder(int fd, bool allowGenericM2m) {
     v4l2_capability cap{};
     if(xioctl(fd, VIDIOC_QUERYCAP, &cap) < 0) {
         return false;
@@ -73,7 +62,7 @@ bool queryIsMsmEncoder(int fd, bool allowGenericM2m) {
     return allowGenericM2m && ((caps & V4L2_CAP_VIDEO_M2M_MPLANE) != 0U);
 }
 
-int openEncoderDevice() {
+int V4l2EncRvc4::openEncoderDevice() {
     const int primaryFd = open("/dev/video33", O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if(primaryFd >= 0) {
         if(queryIsMsmEncoder(primaryFd, true)) {
@@ -99,7 +88,7 @@ int openEncoderDevice() {
     return -1;
 }
 
-std::uint32_t computeAutoBitrate(int width, int height, std::uint32_t fps) {
+std::uint32_t V4l2EncRvc4::computeAutoBitrate(int width, int height, std::uint32_t fps) {
     struct BitrateReference {
         double pixels;
         double bitrate;
@@ -126,8 +115,6 @@ std::uint32_t computeAutoBitrate(int width, int height, std::uint32_t fps) {
     const double bitrate = bitrateAt30Fps * static_cast<double>(fps) / 30.0;
     return static_cast<std::uint32_t>(std::clamp(bitrate, static_cast<double>(MIN_BITRATE), static_cast<double>(MAX_BITRATE)));
 }
-
-}  // namespace
 
 V4l2EncRvc4::V4l2EncRvc4(dai::VideoEncoderProperties props, std::shared_ptr<spdlog::async_logger> logger, FrameCallback callback)
     : props(std::move(props)), logger(std::move(logger)), frameCallback(std::move(callback)), inputPts(this->props.frameRate) {
@@ -353,6 +340,9 @@ std::tuple<bool, std::string> V4l2EncRvc4::configureLocked(int width, int height
     setCtrlWarn(V4L2_CID_MPEG_VIDEO_B_FRAMES, static_cast<std::int32_t>(numBFrames), "B_FRAMES");
     setCtrlWarn(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR, 1, "PREPEND_SPSPPS_TO_IDR");
 
+    constexpr std::uint32_t V4L2_CID_VIDC_BASE = V4L2_CID_CODEC_BASE + 0x2000U;
+    constexpr std::uint32_t V4L2_CID_VIDC_LOW_LATENCY = V4L2_CID_VIDC_BASE + 0x3U;
+    constexpr std::uint32_t V4L2_CID_VIDC_PRIORITY = V4L2_CID_VIDC_BASE + 0x2AU;
     if(numBFrames == 0U && bitrate <= 70000000U) {
         (void)setCtrl(v4l2Fd, V4L2_CID_VIDC_LOW_LATENCY, 1);
     }
@@ -858,6 +848,8 @@ bool V4l2EncRvc4::drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, st
                 const DmaBufSyncGuard captureReadSync(slotBuf->fd(), DMA_BUF_SYNC_READ);
                 const std::uint8_t* ptr = slotBuf->getData().data() + dataOffset;
                 const std::size_t len = bytesUsed - dataOffset;
+                constexpr std::uint32_t V4L2_BUF_FLAG_CODEC_CONFIG = 0x01000000U;
+                constexpr std::uint32_t FRAME_TYPE_FLAGS = V4L2_BUF_FLAG_KEYFRAME | V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME;
                 const bool isCodecConfigOnly = ((buf.flags & V4L2_BUF_FLAG_CODEC_CONFIG) != 0U) && ((buf.flags & FRAME_TYPE_FLAGS) == 0U);
                 if(isCodecConfigOnly) {
                     pendingCodecConfig.insert(pendingCodecConfig.end(), ptr, ptr + len);

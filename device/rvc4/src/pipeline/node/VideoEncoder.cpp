@@ -98,9 +98,7 @@ void VideoEncoder::DmaBufferPool::stop() {
     cv.notify_all();
 }
 
-namespace {
-
-EncodedFrame::FrameType frameTypeFromV4l2Flags(std::uint32_t v4l2Flags) {
+EncodedFrame::FrameType VideoEncoder::frameTypeFromV4l2Flags(std::uint32_t v4l2Flags) {
     if((v4l2Flags & V4L2_BUF_FLAG_KEYFRAME) != 0U) {
         return EncodedFrame::FrameType::I;
     }
@@ -112,8 +110,6 @@ EncodedFrame::FrameType frameTypeFromV4l2Flags(std::uint32_t v4l2Flags) {
     }
     return EncodedFrame::FrameType::Unknown;
 }
-
-}  // namespace
 
 std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFrame> frame, std::shared_ptr<DmaHeapMemory>& outBuffer) {
     if(!frame || !frame->data) {

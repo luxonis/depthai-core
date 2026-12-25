@@ -56,6 +56,16 @@ class V4l2EncRvc4 {
     void stop();
 
    private:
+    static constexpr std::uint32_t BUFFER_COUNT = 4U;
+    static constexpr std::uint32_t MIN_BITRATE = 1U;
+    static constexpr std::uint32_t MAX_BITRATE = 245000000U;
+
+    static int xioctl(int fd, unsigned long request, void* arg);
+    static bool setCtrl(int fd, std::uint32_t id, std::int32_t value);
+    static bool queryIsMsmEncoder(int fd, bool allowGenericM2m);
+    static int openEncoderDevice();
+    static std::uint32_t computeAutoBitrate(int width, int height, std::uint32_t fps);
+
     std::tuple<bool, std::string> configureLocked(int width, int height, dai::ImgFrame::Type type);
     void cleanupLocked() noexcept;
     void pollLoop();
