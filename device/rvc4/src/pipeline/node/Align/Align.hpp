@@ -20,6 +20,7 @@
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
+#include "utilities/RemapMaps.hpp"
 
 namespace dai {
 namespace gate {
@@ -57,7 +58,7 @@ class Align : public ::dai::node::Align {
     const std::vector<int32_t>& groupRectifiedFrameOffsets(std::ptrdiff_t frameStride);
     const std::vector<int32_t>& groupSourceOffsets(const detail::ShiftedSourceMaps& maps, std::ptrdiff_t frameStride);
     void gatherShiftedFrame(ImgFrame& input, ImgFrame& output);
-    const std::pair<cv::Mat, cv::Mat>& groupShiftRemapMaps();
+    FrameMaps& groupShiftRemapMaps();
     cv::InterpolationFlags frameInterpolation(ImgFrame::Type type) const;
 
     std::pair<bool, std::string> allocatePools(int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType);
@@ -95,6 +96,7 @@ class Align : public ::dai::node::Align {
 
     cv::Mat map_x_1, map_y_1;
     cv::Mat map_x_2, map_y_2;
+    FrameMaps rectifyMaps, alignMaps;  // map_*_1 and map_*_2 for remapImage
 
     std::vector<float> rectifiedRayZ;
     std::vector<float> alignedDepthScales;
@@ -113,7 +115,7 @@ class Align : public ::dai::node::Align {
     bool inputIsGroup = false;
     bool groupDepthShifted = false;
     cv::Mat groupDepthShiftSources;
-    std::pair<cv::Mat, cv::Mat> groupShiftMaps;
+    FrameMaps groupShiftMaps;
     bool groupShiftMapsValid = false;
     std::unordered_map<std::ptrdiff_t, std::vector<int32_t>> rectifiedFrameOffsetsByStride;
     size_t groupGatheredFrames = 0;
