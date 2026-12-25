@@ -37,17 +37,18 @@ void requireChannels(bool ok, const char* name) {
     if(!ok) throw std::runtime_error(std::string(name) + ": wrong channel count");
 }
 
-struct Outputs {
+struct AbiViews {
     std::array<DaiImage, 3> view{};
     int count = 0;
     int flags = 0;
 };
 
-Outputs outputs(std::initializer_list<ImageView> dst, ChannelOrder order, const char* name) {
-    if(dst.size() != 1 && dst.size() != 3) throw std::runtime_error(std::string(name) + ": one or three outputs");
-    Outputs out;
-    out.count = static_cast<int>(dst.size());
-    for(std::size_t i = 0; i < dst.size(); ++i) out.view[i] = *dst.begin()[i].abi();
+template <typename View>
+AbiViews abiViews(std::initializer_list<View> views, ChannelOrder order, const char* name) {
+    if(views.size() != 1 && views.size() != 3) throw std::runtime_error(std::string(name) + ": one or three planes");
+    AbiViews out;
+    out.count = static_cast<int>(views.size());
+    for(std::size_t i = 0; i < views.size(); ++i) out.view[i] = *views.begin()[i].abi();
     if(order == ChannelOrder::RGB) {
         if(out.count == 3) std::swap(out.view[0], out.view[2]);
         out.flags = 2;
@@ -58,26 +59,28 @@ Outputs outputs(std::initializer_list<ImageView> dst, ChannelOrder order, const 
 }  // namespace
 
 void yuv420spToBgr(const ConstImageView& y, const ConstImageView& uv, std::initializer_list<ImageView> dst, ChromaOrder chroma, ChannelOrder order) {
-    const auto o = outputs(dst, order, "yuv420spToBgr");
+    const auto o = abiViews(dst, order, "yuv420spToBgr");
     check(dai_color_yuv420_to_bgr(y.abi(), uv.abi(), nullptr, o.view.data(), o.count, o.flags | static_cast<int>(chroma)), "yuv420spToBgr");
 }
 
 void yuv420pToBgr(const ConstImageView& y, const ConstImageView& u, const ConstImageView& v, std::initializer_list<ImageView> dst, ChannelOrder order) {
-    const auto o = outputs(dst, order, "yuv420pToBgr");
+    const auto o = abiViews(dst, order, "yuv420pToBgr");
     check(dai_color_yuv420_to_bgr(y.abi(), u.abi(), v.abi(), o.view.data(), o.count, o.flags), "yuv420pToBgr");
 }
 
 void yuyvToBgr(const ConstImageView& src, std::initializer_list<ImageView> dst, ChannelOrder order) {
-    const auto o = outputs(dst, order, "yuyvToBgr");
+    const auto o = abiViews(dst, order, "yuyvToBgr");
     check(dai_color_yuyv_to_bgr(src.abi(), o.view.data(), o.count, o.flags), "yuyvToBgr");
 }
 
-void bgrToYuv420sp(const ConstImageView& src, const ImageView& y, const ImageView& uv, ChromaOrder chroma) {
-    check(dai_color_bgr_to_yuv420(src.abi(), y.abi(), uv.abi(), nullptr, static_cast<int>(chroma)), "bgrToYuv420sp");
+void bgrToYuv420sp(std::initializer_list<ConstImageView> src, const ImageView& y, const ImageView& uv, ChromaOrder chroma, ChannelOrder order) {
+    const auto s = abiViews(src, order, "bgrToYuv420sp");
+    check(dai_color_bgr_to_yuv420(s.view.data(), s.count, y.abi(), uv.abi(), nullptr, s.flags | static_cast<int>(chroma)), "bgrToYuv420sp");
 }
 
-void bgrToYuv420p(const ConstImageView& src, const ImageView& y, const ImageView& u, const ImageView& v) {
-    check(dai_color_bgr_to_yuv420(src.abi(), y.abi(), u.abi(), v.abi(), 0), "bgrToYuv420p");
+void bgrToYuv420p(std::initializer_list<ConstImageView> src, const ImageView& y, const ImageView& u, const ImageView& v, ChannelOrder order) {
+    const auto s = abiViews(src, order, "bgrToYuv420p");
+    check(dai_color_bgr_to_yuv420(s.view.data(), s.count, y.abi(), u.abi(), v.abi(), s.flags), "bgrToYuv420p");
 }
 
 void bgrToYuyv(const ConstImageView& src, const ImageView& dst) {

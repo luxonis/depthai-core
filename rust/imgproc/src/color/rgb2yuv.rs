@@ -1,6 +1,6 @@
 // Ported from OpenCV 4.11.0 modules/imgproc/src/color_yuv.simd.hpp, license: notices/opencv-derived-LICENSE
 
-use crate::abi::{dst, export, no_overlap, require, src, DaiImage};
+use crate::abi::{dst, export, no_overlap, require, src, values, DaiImage, Error};
 use crate::plane::{Plane, PlaneMut};
 use crate::{par, simd};
 
@@ -16,27 +16,44 @@ const CBV: i32 = -74448;
 const Y_BIAS: i32 = (1 << (SHIFT - 1)) + (16 << SHIFT);
 const C_BIAS: i32 = (1 << (SHIFT - 1)) + (128 << SHIFT);
 
+const BGR: u8 = 0;
+const RGB: u8 = 1;
+const PLANES: u8 = 2;
+
 #[cfg(target_arch = "aarch64")]
 const NS_PER_PX: f64 = 0.5;
 #[cfg(not(target_arch = "aarch64"))]
 const NS_PER_PX: f64 = 0.35;
 
 export! {
-    fn dai_color_bgr_to_yuv420(src_img: *const DaiImage, y: *const DaiImage, c0: *const DaiImage, c1: *const DaiImage, flags: i32) {
-        let s = src::<u8>(src_img, 3)?;
-        let (w, h) = (s.width(), s.height());
-        require(w % 2 == 0 && h % 2 == 0)?;
+    fn dai_color_bgr_to_yuv420(src_imgs: *const DaiImage, n_src: i32, y: *const DaiImage, c0: *const DaiImage, c1: *const DaiImage, flags: i32) {
+        let s = match n_src {
+            1 => {
+                let p = src::<u8>(src_imgs, 3)?;
+                [p, p, p]
+            }
+            3 => {
+                let v = values(src_imgs, 3)?;
+                [src::<u8>(&v[0], 1)?, src::<u8>(&v[1], 1)?, src::<u8>(&v[2], 1)?]
+            }
+            _ => return Err(Error::Arg),
+        };
+        let (w, h) = (s[0].width(), s[0].height());
+        require(s.iter().all(|p| p.width() == w && p.height() == h))?;
         let mut yp = dst::<u8>(y, 1)?;
         require(yp.width() == w && yp.height() == h)?;
         let planar = !c1.is_null();
         let mut ca = dst::<u8>(c0, if planar { 1 } else { 2 })?;
         let mut cb = if planar { Some(dst::<u8>(c1, 1)?) } else { None };
-        require(ca.width() * 2 == w && ca.height() * 2 == h && cb.as_ref().is_none_or(|p| p.width() * 2 == w && p.height() * 2 == h))?;
-        let mut outs = vec![yp.byte_range(), ca.byte_range()];
-        outs.extend(cb.as_ref().map(|p| p.byte_range()));
-        no_overlap(&outs, &[s.byte_range()])?;
+        require(ca.width() == w / 2 && ca.height() == h / 2 && cb.as_ref().is_none_or(|p| p.width() == w / 2 && p.height() == h / 2))?;
+        let outs = [yp.byte_range(), ca.byte_range(), cb.as_ref().map_or((std::ptr::null(), std::ptr::null()), |p| p.byte_range())];
+        no_overlap(&outs, &s.map(|p| p.byte_range()))?;
         let fmt = Fmt { planar, vu: flags & 1 != 0 };
-        convert(s, &mut yp, &mut ca, cb.as_mut(), fmt);
+        match (n_src, flags & 2 != 0) {
+            (3, _) => convert::<PLANES>(s, &mut yp, &mut ca, cb.as_mut(), fmt),
+            (_, true) => convert::<RGB>(s, &mut yp, &mut ca, cb.as_mut(), fmt),
+            _ => convert::<BGR>(s, &mut yp, &mut ca, cb.as_mut(), fmt),
+        }
         Ok(())
     }
 
@@ -94,8 +111,26 @@ fn chroma(r: u8, g: u8, b: u8) -> (u8, u8) {
     (u as u8, v as u8)
 }
 
-fn convert(s: Plane<u8>, y: &mut PlaneMut<u8>, ca: &mut PlaneMut<u8>, cb: Option<&mut PlaneMut<u8>>, f: Fmt) {
-    let (w, h) = (s.width(), s.height());
+#[inline(always)]
+fn rows<'a, const IN: u8>(s: &[Plane<'a, u8>; 3], y: usize) -> [&'a [u8]; 3] {
+    if IN == PLANES {
+        [s[0].row(y), s[1].row(y), s[2].row(y)]
+    } else {
+        [s[0].row(y), &[], &[]]
+    }
+}
+
+#[inline(always)]
+fn pixel<const IN: u8>(s: &[&[u8]; 3], x: usize) -> (u8, u8, u8) {
+    match IN {
+        BGR => (s[0][3 * x + 2], s[0][3 * x + 1], s[0][3 * x]),
+        RGB => (s[0][3 * x], s[0][3 * x + 1], s[0][3 * x + 2]),
+        _ => (s[2][x], s[1][x], s[0][x]),
+    }
+}
+
+fn convert<const IN: u8>(s: [Plane<u8>; 3], y: &mut PlaneMut<u8>, ca: &mut PlaneMut<u8>, cb: Option<&mut PlaneMut<u8>>, f: Fmt) {
+    let (w, h) = (s[0].width(), s[0].height());
     let (ya, caa, cba) = (&*y, &*ca, cb.map(|p| &*p));
     par::rows(h / 2, 1, (w * h) as f64 * NS_PER_PX, |r| {
         let (mut yb, mut cab, mut cbb) = unsafe { (ya.band(2 * r.start..2 * r.end), caa.band(r.clone()), cba.map(|p| p.band(r.clone()))) };
@@ -103,29 +138,40 @@ fn convert(s: Plane<u8>, y: &mut PlaneMut<u8>, ca: &mut PlaneMut<u8>, cb: Option
             #[inline(always)]
             || {
                 for k in 0..r.len() {
-                    let (s0, s1) = (s.row(2 * (r.start + k)), s.row(2 * (r.start + k) + 1));
+                    let (s0, s1) = (rows::<IN>(&s, 2 * (r.start + k)), rows::<IN>(&s, 2 * (r.start + k) + 1));
                     let (y0, y1) = yb.rows2_mut(2 * k, 2 * k + 1);
                     let v = cbb.as_mut().map_or(&mut [][..], |p| p.row_mut(k));
-                    row_pair(s0, s1, y0, y1, cab.row_mut(k), v, f);
+                    row_pair::<IN>(s0, s1, y0, y1, cab.row_mut(k), v, f);
                 }
             },
         )
     });
+    if h % 2 == 1 {
+        let s0 = rows::<IN>(&s, h - 1);
+        for (x, d) in y.row_mut(h - 1).iter_mut().enumerate() {
+            let (r, g, b) = pixel::<IN>(&s0, x);
+            *d = luma(r, g, b);
+        }
+    }
 }
 
 #[inline(always)]
-fn row_pair(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) {
+fn row_pair<const IN: u8>(s0: [&[u8]; 3], s1: [&[u8]; 3], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) {
     let w = y0.len();
+    let n = if IN == PLANES { w } else { 3 * w };
     assert!(
-        s0.len() == 3 * w && s1.len() == 3 * w && y1.len() == w && u.len() >= w / if f.planar { 2 } else { 1 } && v.len() >= if f.planar { w / 2 } else { 0 }
+        s0.iter().zip(&s1).take(if IN == PLANES { 3 } else { 1 }).all(|(a, b)| a.len() == n && b.len() == n)
+            && y1.len() == w
+            && u.len() >= if f.planar { w / 2 } else { w / 2 * 2 }
+            && v.len() >= if f.planar { w / 2 } else { 0 }
     );
-    let done = fast(s0, s1, y0, y1, u, v, f);
+    let done = fast::<IN>(s0, s1, y0, y1, u, v, f);
     for x in done..w {
-        let (p, q) = (&s0[3 * x..3 * x + 3], &s1[3 * x..3 * x + 3]);
-        y0[x] = luma(p[2], p[1], p[0]);
-        y1[x] = luma(q[2], q[1], q[0]);
-        if x % 2 == 0 {
-            let (cu, cv) = chroma(p[2], p[1], p[0]);
+        let (p, q) = (pixel::<IN>(&s0, x), pixel::<IN>(&s1, x));
+        y0[x] = luma(p.0, p.1, p.2);
+        y1[x] = luma(q.0, q.1, q.2);
+        if x % 2 == 0 && x + 1 < w {
+            let (cu, cv) = chroma(p.0, p.1, p.2);
             let i = x / 2;
             match (f.planar, f.vu) {
                 (true, _) => (u[i], v[i]) = (cu, cv),
@@ -137,14 +183,14 @@ fn row_pair(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v:
 }
 
 #[inline(always)]
-fn fast(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
+fn fast<const IN: u8>(s0: [&[u8]; 3], s1: [&[u8]; 3], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
     #[cfg(target_arch = "x86_64")]
     if simd::level() >= simd::AVX2 {
-        return unsafe { avx2::row_pair(s0, s1, y0, y1, u, v, f) };
+        return unsafe { avx2::row_pair::<IN>(s0, s1, y0, y1, u, v, f) };
     }
     #[cfg(target_arch = "aarch64")]
     {
-        return unsafe { neon::row_pair(s0, s1, y0, y1, u, v, f) };
+        return unsafe { neon::row_pair::<IN>(s0, s1, y0, y1, u, v, f) };
     }
     #[allow(unreachable_code)]
     0
@@ -193,15 +239,30 @@ mod avx2 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub unsafe fn row_pair(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
+    #[inline]
+    unsafe fn rgb<const IN: u8>(s: &[&[u8]; 3], x: usize) -> (__m256i, __m256i, __m256i) {
+        unsafe {
+            let ld = |p: &[u8]| _mm256_loadu_si256(p.as_ptr().add(x) as *const __m256i);
+            match IN {
+                BGR => {
+                    let [b, g, r] = load3(s[0].as_ptr().add(3 * x));
+                    (r, g, b)
+                }
+                RGB => {
+                    let [r, g, b] = load3(s[0].as_ptr().add(3 * x));
+                    (r, g, b)
+                }
+                _ => (ld(s[2]), ld(s[1]), ld(s[0])),
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn row_pair<const IN: u8>(s0: [&[u8]; 3], s1: [&[u8]; 3], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
         let n = y0.len() / 32 * 32;
         for x in (0..n).step_by(32) {
             unsafe {
-                let rgb = |p: *const u8| {
-                    let [b, g, r] = load3(p);
-                    (r, g, b)
-                };
-                let (r, g, b) = rgb(s0.as_ptr().add(3 * x));
+                let (r, g, b) = rgb::<IN>(&s0, x);
                 _mm256_storeu_si256(y0.as_mut_ptr().add(x) as *mut __m256i, luma32(r, g, b));
                 let c = chroma16(r, g, b);
                 let (cu, cv) = (_mm256_castsi256_si128(c), _mm256_extracti128_si256::<1>(c));
@@ -213,7 +274,7 @@ mod avx2 {
                     _mm_storeu_si128(u.as_mut_ptr().add(x) as *mut __m128i, _mm_unpacklo_epi8(a, b));
                     _mm_storeu_si128(u.as_mut_ptr().add(x + 16) as *mut __m128i, _mm_unpackhi_epi8(a, b));
                 }
-                let (r, g, b) = rgb(s1.as_ptr().add(3 * x));
+                let (r, g, b) = rgb::<IN>(&s1, x);
                 _mm256_storeu_si256(y1.as_mut_ptr().add(x) as *mut __m256i, luma32(r, g, b));
             }
         }
@@ -267,16 +328,30 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
-    pub unsafe fn row_pair(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
+    #[inline]
+    unsafe fn rgb<const IN: u8>(s: &[&[u8]; 3], x: usize) -> (uint8x16_t, uint8x16_t, uint8x16_t) {
+        unsafe {
+            match IN {
+                BGR => {
+                    let q = vld3q_u8(s[0].as_ptr().add(3 * x));
+                    (q.2, q.1, q.0)
+                }
+                RGB => {
+                    let q = vld3q_u8(s[0].as_ptr().add(3 * x));
+                    (q.0, q.1, q.2)
+                }
+                _ => (vld1q_u8(s[2].as_ptr().add(x)), vld1q_u8(s[1].as_ptr().add(x)), vld1q_u8(s[0].as_ptr().add(x))),
+            }
+        }
+    }
+
+    #[target_feature(enable = "neon")]
+    pub unsafe fn row_pair<const IN: u8>(s0: [&[u8]; 3], s1: [&[u8]; 3], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) -> usize {
         let n = y0.len() / 32 * 32;
         for x in (0..n).step_by(32) {
             unsafe {
-                let rgb = |p: *const u8| {
-                    let q = vld3q_u8(p);
-                    (q.2, q.1, q.0)
-                };
-                let (ra, ga, ba) = rgb(s0.as_ptr().add(3 * x));
-                let (rb, gb, bb) = rgb(s0.as_ptr().add(3 * x + 48));
+                let (ra, ga, ba) = rgb::<IN>(&s0, x);
+                let (rb, gb, bb) = rgb::<IN>(&s0, x + 16);
                 vst1q_u8(y0.as_mut_ptr().add(x), luma16(ra, ga, ba));
                 vst1q_u8(y0.as_mut_ptr().add(x + 16), luma16(rb, gb, bb));
                 let (cu, cv) = chroma16(vuzp1q_u8(ra, rb), vuzp1q_u8(ga, gb), vuzp1q_u8(ba, bb));
@@ -288,7 +363,7 @@ mod neon {
                     vst2q_u8(u.as_mut_ptr().add(x), uint8x16x2_t(a, b));
                 }
                 for k in [0, 16] {
-                    let (r, g, b) = rgb(s1.as_ptr().add(3 * (x + k)));
+                    let (r, g, b) = rgb::<IN>(&s1, x + k);
                     vst1q_u8(y1.as_mut_ptr().add(x + k), luma16(r, g, b));
                 }
             }

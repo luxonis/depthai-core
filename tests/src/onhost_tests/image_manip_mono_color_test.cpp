@@ -227,7 +227,8 @@ TEST_CASE("ImageManip YUV420p to GRAY8 does not depend on the offset of the firs
     REQUIRE(fromShifted.bytes == fromPlain.bytes);
 }
 
-TEST_CASE("ImageManip YUV420p of an odd size reads chroma only inside its planes", "[ImageManip][ColorConversion]") {
+TEST_CASE("ImageManip YUV420p and NV12 of an odd size read chroma only inside their planes", "[ImageManip][ColorConversion]") {
+    const auto from = GENERATE(ImgFrame::Type::YUV420p, ImgFrame::Type::NV12);
     const auto to = GENERATE(ImgFrame::Type::RGB888i, ImgFrame::Type::BGR888i, ImgFrame::Type::RGB888p, ImgFrame::Type::BGR888p, ImgFrame::Type::GRAY8);
     const bool planar = to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::BGR888p;
     const size_t bytes = to == ImgFrame::Type::GRAY8 ? 9 : 27;
@@ -238,7 +239,8 @@ TEST_CASE("ImageManip YUV420p of an odd size reads chroma only inside its planes
     in->getData()[10] = 128;
     GuardedOutput out(bytes);
     const FrameSpecs dst = planar ? FrameSpecs{3, 3, 0, 9, 18, 3, 3, 3} : FrameSpecs{3, 3, 0, 0, 0, bytes / 3, bytes / 3, bytes / 3};
-    convert({3, 3, 0, 9, 10, 3, 1, 1}, dst, ImgFrame::Type::YUV420p, to, in, out.memory);
+    const FrameSpecs src = from == ImgFrame::Type::NV12 ? FrameSpecs{3, 3, 0, 9, 9, 3, 2, 2} : FrameSpecs{3, 3, 0, 9, 10, 3, 1, 1};
+    convert(src, dst, from, to, in, out.memory);
     REQUIRE(std::all_of(out.bytes.begin(), out.bytes.begin() + bytes, [&](uint8_t v) { return v == out.bytes[0]; }));
     REQUIRE(out.guardIntact(bytes));
 }

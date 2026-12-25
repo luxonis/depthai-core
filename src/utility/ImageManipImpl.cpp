@@ -33,9 +33,6 @@ struct overloaded : Ts... {
 template <class... Ts>
 overloaded(Ts...) -> overloaded<Ts...>;
 
-static inline int clampi(int val, int minv, int maxv) {
-    return std::clamp(val, minv, maxv);
-}
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
 }
@@ -1022,13 +1019,42 @@ static inline void YUVfromRGB(float& Y, float& U, float& V, const float R, const
     U = -0.148f * R - 0.291f * G + 0.439f * B + 128;
     V = 0.439f * R - 0.368f * G - 0.071f * B + 128;
 }
-static inline void RGBfromYUV(float& R, float& G, float& B, float Y, float U, float V) {
-    Y -= 16;
-    U -= 128;
-    V -= 128;
-    R = 1.164f * Y + 1.596f * V;
-    G = 1.164f * Y - 0.392f * U - 0.813f * V;
-    B = 1.164f * Y + 2.017f * U;
+[[maybe_unused]] static void fromYuv420(const ColorChangeArgs& args, ImgFrame::Type to) {
+    if(args.srcSpecs.width == 0 || args.srcSpecs.height == 0) return;
+    const auto& in = args.inputFrame;
+    const auto& out = args.outputFrame;
+    const auto& src = args.srcSpecs;
+    const auto& dst = args.dstSpecs;
+    const auto order = to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::RGB888i ? imgproc::ChannelOrder::RGB : imgproc::ChannelOrder::BGR;
+    const auto convert = [&](std::initializer_list<ImageView> outputs) {
+        if(args.from == ImgFrame::Type::NV12)
+            imgproc::yuv420spToBgr(planeOf(in, src, 0, 1), planeOf(in, src, 1, 2, 2), outputs, imgproc::ChromaOrder::UV, order);
+        else
+            imgproc::yuv420pToBgr(planeOf(in, src, 0, 1), planeOf(in, src, 1, 1, 2), planeOf(in, src, 2, 1, 2), outputs, order);
+    };
+    if(to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::BGR888p)
+        convert({planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 1), planeOf(out, dst, 2, 1)});
+    else
+        convert({planeOf(out, dst, 0, to == ImgFrame::Type::GRAY8 ? 1 : 3)});
+}
+
+[[maybe_unused]] static void toYuv420(const ColorChangeArgs& args, ImgFrame::Type to) {
+    if(args.srcSpecs.width == 0 || args.srcSpecs.height == 0) return;
+    const auto& in = args.inputFrame;
+    const auto& out = args.outputFrame;
+    const auto& src = args.srcSpecs;
+    const auto& dst = args.dstSpecs;
+    const auto order = args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::RGB888i ? imgproc::ChannelOrder::RGB : imgproc::ChannelOrder::BGR;
+    const auto convert = [&](std::initializer_list<ConstImageView> inputs) {
+        if(to == ImgFrame::Type::NV12)
+            imgproc::bgrToYuv420sp(inputs, planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 2, 2), imgproc::ChromaOrder::UV, order);
+        else
+            imgproc::bgrToYuv420p(inputs, planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 1, 2), planeOf(out, dst, 2, 1, 2), order);
+    };
+    if(args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::BGR888p)
+        convert({planeOf(in, src, 0, 1), planeOf(in, src, 1, 1), planeOf(in, src, 2, 1)});
+    else
+        convert({planeOf(in, src, 0, 3)});
 }
 
 static bool colorConvertMono8ToColor(const ColorChangeArgs& args, bool planar) {  // Full-range mono, not limited YUV; no OpenCV/FastCV so it also runs on RVC4
@@ -1089,7 +1115,7 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1242,11 +1268,7 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
-            imgproc::yuv420spToBgr(planeOf(inputFrame, srcSpecs, 0, 1),
-                                   planeOf(inputFrame, srcSpecs, 1, 2, 2),
-                                   {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)},
-                                   imgproc::ChromaOrder::UV,
-                                   imgproc::ChannelOrder::RGB);
+            fromYuv420(args, ImgFrame::Type::RGB888p);
     #endif
             done = true;
             break;
@@ -1300,26 +1322,7 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
-            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
-            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
-                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(R), 0, 255));
-                    outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(clampi(roundf(G), 0, 255));
-                    outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(clampi(roundf(B), 0, 255));
-                }
-            }
+            fromYuv420(args, ImgFrame::Type::RGB888p);
     #endif
             done = true;
             break;
@@ -1364,7 +1367,7 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1517,9 +1520,7 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
-            imgproc::yuv420spToBgr(planeOf(inputFrame, srcSpecs, 0, 1),
-                                   planeOf(inputFrame, srcSpecs, 1, 2, 2),
-                                   {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)});
+            fromYuv420(args, ImgFrame::Type::BGR888p);
     #endif
             done = true;
             break;
@@ -1573,26 +1574,7 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
-            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
-            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
-                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(B), 0, 255));
-                    outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(clampi(roundf(G), 0, 255));
-                    outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(clampi(roundf(R), 0, 255));
-                }
-            }
+            fromYuv420(args, ImgFrame::Type::BGR888p);
     #endif
             done = true;
             break;
@@ -1637,7 +1619,7 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
@@ -1712,11 +1694,7 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                                    dstSpecs.p1Stride);
     #else
-            imgproc::yuv420spToBgr(planeOf(inputFrame, srcSpecs, 0, 1),
-                                   planeOf(inputFrame, srcSpecs, 1, 2, 2),
-                                   {planeOf(outputFrame, dstSpecs, 0, 3)},
-                                   imgproc::ChromaOrder::UV,
-                                   imgproc::ChannelOrder::RGB);
+            fromYuv420(args, ImgFrame::Type::RGB888i);
     #endif
             done = true;
             break;
@@ -1734,24 +1712,7 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                              outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                              dstSpecs.p1Stride);
     #else
-            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
-            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
-                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 2] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                }
-            }
+            fromYuv420(args, ImgFrame::Type::RGB888i);
     #endif
             done = true;
             break;
@@ -1796,7 +1757,7 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     #endif
@@ -1879,7 +1840,7 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
     #else
-            imgproc::yuv420spToBgr(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 2, 2), {planeOf(outputFrame, dstSpecs, 0, 3)});
+            fromYuv420(args, ImgFrame::Type::BGR888i);
     #endif
             done = true;
             break;
@@ -1903,24 +1864,7 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
     #else
-            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
-            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
-                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 2] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                }
-            }
+            fromYuv420(args, ImgFrame::Type::BGR888i);
     #endif
             done = true;
             break;
@@ -1965,7 +1909,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     #endif
@@ -1993,26 +1937,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::NV12);
     #endif
             done = true;
             break;
@@ -2038,26 +1963,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartB = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartR = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::NV12);
     #endif
             done = true;
             break;
@@ -2075,25 +1981,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[pos + 0];
-                    float G = src[pos + 1];
-                    float B = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::NV12);
     #endif
             done = true;
             break;
@@ -2109,25 +1997,7 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float B = src[pos + 0];
-                    float G = src[pos + 1];
-                    float R = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::NV12);
     #endif
             done = true;
             break;
@@ -2211,7 +2081,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
     #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     #endif
@@ -2241,26 +2111,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::YUV420p);
     #endif
             done = true;
             break;
@@ -2288,26 +2139,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float B = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float R = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::YUV420p);
     #endif
             done = true;
             break;
@@ -2327,25 +2159,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float R = src[pos + 0];
-                    float G = src[pos + 1];
-                    float B = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::YUV420p);
     #endif
             done = true;
             break;
@@ -2363,25 +2177,7 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
     #else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float B = src[pos + 0];
-                    float G = src[pos + 1];
-                    float R = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0 && i + 1 < srcSpecs.height && j + 1 < srcSpecs.width) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
+            toYuv420(args, ImgFrame::Type::YUV420p);
     #endif
             done = true;
             break;
@@ -2477,8 +2273,8 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -2584,7 +2380,7 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
     #else
-            imgproc::yuv420spToBgr(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 2, 2), {planeOf(outputFrame, dstSpecs, 0, 1)});
+            fromYuv420(args, ImgFrame::Type::GRAY8);
     #endif
             done = true;
             break;
@@ -2608,25 +2404,7 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
     #else
-            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
-            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = i * auxStride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
-                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    ccAuxFrame->getOffsetData().data()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                    ccAuxFrame->getOffsetData().data()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    ccAuxFrame->getOffsetData().data()[pos + 2] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                }
-            }
-            imgproc::bgrToGray(memoryView(ccAuxFrame, 0, srcSpecs.width, srcSpecs.height, auxStride, 3), planeOf(outputFrame, dstSpecs, 0, 1));
+            fromYuv420(args, ImgFrame::Type::GRAY8);
     #endif
             done = true;
             break;
@@ -2673,11 +2451,10 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     to = typeTo;
     srcSpecs = srcFrameSpecs;
     dstSpecs = dstFrameSpecs;
-    #ifndef DEPTHAI_HAVE_FASTCV_SUPPORT
-    if(from != ImgFrame::Type::YUV420p || (to != ImgFrame::Type::GRAY8 && to != ImgFrame::Type::RAW8)) return;
-    #endif
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<_ImageManipMemory>(newAuxFrameSize);
+    #endif
 }
 
 void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {

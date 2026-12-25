@@ -909,9 +909,9 @@ std::shared_ptr<ImgFrame> convertColor(const ImgFrame& frame, ImgFrame::Type out
     } else if(outType == Type::GRAY8 || outType == Type::RAW8) {
         imgproc::bgrToGray(bgr, p.view[0]);
     } else if(outType == Type::NV12) {
-        imgproc::bgrToYuv420sp(bgr, p.view[0], p.view[1]);
+        imgproc::bgrToYuv420sp({bgr}, p.view[0], p.view[1]);
     } else if(outType == Type::YUV420p) {
-        imgproc::bgrToYuv420p(bgr, p.view[0], p.view[1], p.view[2]);
+        imgproc::bgrToYuv420p({bgr}, p.view[0], p.view[1], p.view[2]);
     } else if(outType == Type::RGB888p) {
         imgproc::split(bgr, {p.view[2], p.view[1], p.view[0]});
     } else if(outType == Type::BGR888p) {

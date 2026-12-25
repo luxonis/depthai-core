@@ -18,8 +18,13 @@ void yuv420pToBgr(
     const ConstImageView& y, const ConstImageView& u, const ConstImageView& v, std::initializer_list<ImageView> dst, ChannelOrder order = ChannelOrder::BGR);
 void yuyvToBgr(const ConstImageView& src, std::initializer_list<ImageView> dst, ChannelOrder order = ChannelOrder::BGR);
 
-void bgrToYuv420sp(const ConstImageView& src, const ImageView& y, const ImageView& uv, ChromaOrder chroma = ChromaOrder::UV);
-void bgrToYuv420p(const ConstImageView& src, const ImageView& y, const ImageView& u, const ImageView& v);
+void bgrToYuv420sp(std::initializer_list<ConstImageView> src,
+                   const ImageView& y,
+                   const ImageView& uv,
+                   ChromaOrder chroma = ChromaOrder::UV,
+                   ChannelOrder order = ChannelOrder::BGR);
+void bgrToYuv420p(
+    std::initializer_list<ConstImageView> src, const ImageView& y, const ImageView& u, const ImageView& v, ChannelOrder order = ChannelOrder::BGR);
 void bgrToYuyv(const ConstImageView& src, const ImageView& dst);
 
 void bgrToGray(const ConstImageView& src, const ImageView& dst, ChannelOrder order = ChannelOrder::BGR);

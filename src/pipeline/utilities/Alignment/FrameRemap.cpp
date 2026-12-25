@@ -74,9 +74,9 @@ void remapYuv(Type type, const imgproc::ConstFramePlanes& in, const imgproc::Fra
     }
     map.remapPlane(sourceBgr.view(), outputBgr.view(), o.border);
     if(threePlanes) {
-        imgproc::bgrToYuv420p(outputBgr.view(), outY, out.view[1], out.view[2]);
+        imgproc::bgrToYuv420p({outputBgr.view()}, outY, out.view[1], out.view[2]);
     } else {
-        imgproc::bgrToYuv420sp(outputBgr.view(), outY, out.view[1], chroma);
+        imgproc::bgrToYuv420sp({outputBgr.view()}, outY, out.view[1], chroma);
     }
 }
 

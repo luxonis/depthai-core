@@ -44,3 +44,15 @@ color.g/move/merge-reversed-f16c3/67x3	e86f9a13913df5f7
 color.g/move/first-3-planes-u8c4/67x3	e8e9e92df9917722
 color.g/move/drop-alpha-u8/67x3	7b6f87ec1d350647
 color.g/move/gray-to-bgr-u8/67x3	1abe924196815bac
+color.g/to_yuv/rgb-nv12/70x6	a9334fde83469bdc
+color.g/to_yuv/rgb-i420/70x6	24530746b0711427
+color.g/to_yuv/planes-bgr-nv12/70x6	d80f58577ec1d356
+color.g/to_yuv/planes-bgr-i420/70x6	f6d8a7ef2951e32a
+color.g/to_yuv/planes-rgb-nv12/70x6	a11d6185f8a04316
+color.g/to_yuv/planes-rgb-i420/70x6	7a5fedf4cdd4773e
+color.g/to_yuv/bgr-nv12/69x5	94e9e1f3ef064189
+color.g/to_yuv/planes-rgb-i420/69x5	0503c209ce0d247c
+color.g/to_yuv/rgb-nv21/3x3	5f3da500a553deac
+color.g/yuv/nv12-bgr/69x5	ee49fdebeeddef36
+color.g/yuv/i420-planes-rgb/69x5	25024d96872edc4f
+color.g/yuv/nv21-gray/3x3	8d43560b0cfacabe

@@ -432,7 +432,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             NewFrameData out(static_cast<size_t>(size) * 3 / 2);
             const int cw = mat.cols / 2;
             const int ch = mat.rows / 2;
-            imgproc::bgrToYuv420p(constView(mat),
+            imgproc::bgrToYuv420p({constView(mat)},
                                   out.plane(0, mat.cols, mat.rows, mat.cols, Elem::U8, 1),
                                   out.plane(fb.p2Offset, cw, ch, cw, Elem::U8, 1),
                                   out.plane(fb.p3Offset, cw, ch, cw, Elem::U8, 1));
@@ -448,7 +448,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.p3Offset = size;
             CV_Assert(!mat.empty() && mat.depth() == CV_8U && mat.cols % 2 == 0 && mat.rows % 2 == 0);
             NewFrameData out(static_cast<size_t>(size) * 3 / 2);
-            imgproc::bgrToYuv420sp(constView(mat),
+            imgproc::bgrToYuv420sp({constView(mat)},
                                    out.plane(0, mat.cols, mat.rows, mat.cols, Elem::U8, 1),
                                    out.plane(size, mat.cols / 2, mat.rows / 2, mat.cols, Elem::U8, 2),
                                    type == Type::NV12 ? imgproc::ChromaOrder::UV : imgproc::ChromaOrder::VU);

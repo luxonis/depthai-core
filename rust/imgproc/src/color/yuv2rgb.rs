@@ -35,14 +35,13 @@ export! {
     fn dai_color_yuv420_to_bgr(y: *const DaiImage, c0: *const DaiImage, c1: *const DaiImage, dst_imgs: *const DaiImage, n_dst: i32, flags: i32) {
         let yp = src::<u8>(y, 1)?;
         let (w, h) = (yp.width(), yp.height());
-        require(w % 2 == 0 && h % 2 == 0)?;
         let (fmt, ca, cb) = if c1.is_null() {
             (if flags & 1 != 0 { NV21 } else { NV12 }, src::<u8>(c0, 2)?, None)
         } else {
             (PLANAR, src::<u8>(c0, 1)?, Some(src::<u8>(c1, 1)?))
         };
-        require(ca.width() * 2 == w && ca.height() * 2 == h && cb.is_none_or(|p| p.width() == ca.width() && p.height() == ca.height()))?;
-        let ins = [Some(yp.byte_range()), Some(ca.byte_range()), cb.map(|p| p.byte_range())];
+        require(ca.width() == w / 2 && ca.height() == h / 2 && cb.is_none_or(|p| p.width() == ca.width() && p.height() == ca.height()))?;
+        let ins = [yp.byte_range(), ca.byte_range(), cb.unwrap_or(ca).byte_range()];
         let out = Outputs::new(dst_imgs, n_dst, flags, w, h, &ins)?;
         let input = Input { y: yp, a: ca, b: cb.unwrap_or(ca) };
         match fmt {
@@ -56,7 +55,7 @@ export! {
     fn dai_color_yuyv_to_bgr(src_img: *const DaiImage, dst_imgs: *const DaiImage, n_dst: i32, flags: i32) {
         let s = src::<u8>(src_img, 2)?;
         require(s.width() % 2 == 0)?;
-        let out = Outputs::new(dst_imgs, n_dst, flags & 2, s.width(), s.height(), &[Some(s.byte_range()), None, None])?;
+        let out = Outputs::new(dst_imgs, n_dst, flags & 2, s.width(), s.height(), &[s.byte_range()])?;
         out.run::<YUYV>(Input { y: s, a: s, b: s });
         Ok(())
     }
@@ -75,7 +74,7 @@ struct Outputs<'a> {
 }
 
 impl<'a> Outputs<'a> {
-    fn new(p: *const DaiImage, n: i32, flags: i32, w: usize, h: usize, ins: &[Option<(*const u8, *const u8)>; 3]) -> Result<Self> {
+    fn new(p: *const DaiImage, n: i32, flags: i32, w: usize, h: usize, ins: &[(*const u8, *const u8)]) -> Result<Self> {
         if n != 1 && n != 3 {
             return Err(Error::Arg);
         }
@@ -92,9 +91,8 @@ impl<'a> Outputs<'a> {
             require(d.width() == w && d.height() == h)?;
             *slot = Some(d);
         }
-        let outs: Vec<_> = planes.iter().flatten().map(|d| d.byte_range()).collect();
-        let inputs: Vec<_> = ins.iter().flatten().copied().collect();
-        no_overlap(&outs, &inputs)?;
+        let none = (std::ptr::null(), std::ptr::null());
+        no_overlap(&planes.each_ref().map(|d| d.as_ref().map_or(none, |d| d.byte_range())), ins)?;
         Ok(Outputs { kind, planes })
     }
 
@@ -148,24 +146,37 @@ fn band<const FMT: u8, const OUT: u8>(input: Input, start: usize, o: &mut [Optio
         }
         return;
     }
-    for j in (0..h).step_by(2) {
+    let (w, cw, ch) = (input.y.width(), input.a.width(), input.a.height());
+    let terms = |a: &[u8], b: &[u8], c: usize| match FMT {
+        NV12 => Terms::new(a[2 * c], a[2 * c + 1]),
+        NV21 => Terms::new(a[2 * c + 1], a[2 * c]),
+        _ => Terms::new(a[c], b[c]),
+    };
+    for j in (0..h & !1).step_by(2) {
         let row = start + j;
         let (y0, y1) = (input.y.row(row), input.y.row(row + 1));
         let (a, b) = (input.a.row(row / 2), input.b.row(row / 2));
         let (o0, o1) = two(o, j);
         let (mut r0, mut r1) = (Rows { p: o0 }, Rows { p: o1 });
         let done = simd_pair::<FMT, OUT>(y0, y1, a, b, &mut r0, &mut r1);
-        for x in (done..y0.len()).step_by(2) {
-            let (u, v) = match FMT {
-                NV12 => (a[x], a[x + 1]),
-                NV21 => (a[x + 1], a[x]),
-                _ => (a[x / 2], b[x / 2]),
-            };
-            let t = Terms::new(u, v);
+        for x in (done..w & !1).step_by(2) {
+            let t = terms(a, b, x / 2);
             put::<OUT>(&mut r0, x, t.rgb(y0[x]));
             put::<OUT>(&mut r0, x + 1, t.rgb(y0[x + 1]));
             put::<OUT>(&mut r1, x, t.rgb(y1[x]));
             put::<OUT>(&mut r1, x + 1, t.rgb(y1[x + 1]));
+        }
+        if w % 2 == 1 {
+            let t = terms(a, b, cw - 1);
+            put::<OUT>(&mut r0, w - 1, t.rgb(y0[w - 1]));
+            put::<OUT>(&mut r1, w - 1, t.rgb(y1[w - 1]));
+        }
+    }
+    if h % 2 == 1 {
+        let (y0, a, b) = (input.y.row(start + h - 1), input.a.row(ch - 1), input.b.row(ch - 1));
+        let mut r = rows(o, h - 1);
+        for (x, &l) in y0.iter().enumerate() {
+            put::<OUT>(&mut r, x, terms(a, b, (x / 2).min(cw - 1)).rgb(l));
         }
     }
 }
@@ -222,7 +233,7 @@ fn put<const OUT: u8>(o: &mut Rows, x: usize, [r, g, b]: [u8; 3]) {
 #[inline(always)]
 fn simd_pair<const FMT: u8, const OUT: u8>(y0: &[u8], y1: &[u8], a: &[u8], b: &[u8], r0: &mut Rows, r1: &mut Rows) -> usize {
     let n = y0.len();
-    assert!(y1.len() == n && a.len() >= n / if FMT == PLANAR { 2 } else { 1 } && b.len() >= a.len().min(n / 2));
+    assert!(y1.len() == n && a.len() >= if FMT == PLANAR { n / 2 } else { n / 2 * 2 } && b.len() >= a.len().min(n / 2));
     check_rows::<OUT>(r0, n);
     check_rows::<OUT>(r1, n);
     #[cfg(target_arch = "x86_64")]

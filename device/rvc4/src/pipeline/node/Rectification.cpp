@@ -42,10 +42,10 @@ void bgrToFrame(const imgproc::ConstImageView& bgr, ImgFrame& frame, ImgFrame::T
             break;
         case Type::NV12:
         case Type::NV21:
-            imgproc::bgrToYuv420sp(bgr, out.view[0], out.view[1], type == Type::NV21 ? imgproc::ChromaOrder::VU : imgproc::ChromaOrder::UV);
+            imgproc::bgrToYuv420sp({bgr}, out.view[0], out.view[1], type == Type::NV21 ? imgproc::ChromaOrder::VU : imgproc::ChromaOrder::UV);
             break;
         case Type::YUV420p:
-            imgproc::bgrToYuv420p(bgr, out.view[0], out.view[1], out.view[2]);
+            imgproc::bgrToYuv420p({bgr}, out.view[0], out.view[1], out.view[2]);
             break;
         default:
             throw std::invalid_argument("Rectification: no BGR conversion to frame type " + std::to_string(static_cast<int>(type)));
