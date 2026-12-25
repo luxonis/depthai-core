@@ -51,6 +51,7 @@ void parseNHWCTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, co
     const size_t strideW = tensorInfo.getWidthStride();
     const int step = static_cast<int>(config.stepSize);
     const int dstWidth = width / step;
+    const int dstHeight = height / step;
 
     int outY = 0;
     uint8_t bestClass = 255;
@@ -58,12 +59,12 @@ void parseNHWCTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, co
     T bestVal = quantizedThreshold;
     const int cStart = backgroundClass ? 1 : 0;
 
-    for(int h = 0; h < height; h += step, ++outY) {
+    for(int h = 0; outY < dstHeight; h += step, ++outY) {
         const size_t rowBase = strideH * static_cast<size_t>(h);
         const int rowOffset = outY * dstWidth;
         int outX = 0;
 
-        for(int w = 0; w < width; w += step, ++outX) {
+        for(int w = 0; outX < dstWidth; w += step, ++outX) {
             const size_t pixelBase = rowBase + (strideW * static_cast<size_t>(w));
             bestClass = 255;
             if constexpr(backgroundClass) {
@@ -94,15 +95,16 @@ void fillBestVals(std::vector<T>& bestValues, const uint8_t* tensorPtr, const da
     const size_t strideW = tensorInfo.getWidthStride();
     const int step = static_cast<int>(config.stepSize);
     const int dstWidth = width / step;
+    const int dstHeight = height / step;
 
     const T quantizedThreshold = getQuantizedThreshold<T>(config, tensorInfo);
 
     if constexpr(backgroundClass) {
         int outY = 0;
-        for(int h = 0; h < height; h += step, ++outY) {
+        for(int h = 0; outY < dstHeight; h += step, ++outY) {
             const size_t rowBase = (strideH * static_cast<size_t>(h));
             int outX = 0;
-            for(int w = 0; w < width; w += step, ++outX) {
+            for(int w = 0; outX < dstWidth; w += step, ++outX) {
                 const size_t idx = rowBase + (strideW * static_cast<size_t>(w));
                 const T v0 = loadT<T>(tensorPtr + idx);
                 bestValues[(outY * dstWidth) + outX] = std::max(v0, quantizedThreshold);
@@ -124,6 +126,7 @@ void parseNCHWTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, co
     const size_t strideW = tensorInfo.getWidthStride();
     const int step = static_cast<int>(config.stepSize);
     const int dstWidth = width / step;
+    const int dstHeight = height / step;
 
     static thread_local std::vector<T> bestValues;
     bestValues.resize(dst.size());
@@ -134,10 +137,10 @@ void parseNCHWTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, co
     for(int c = cStart; c < channels; c++) {
         const size_t channelBase = strideC * static_cast<size_t>(c);
         int outY = 0;
-        for(int h = 0; h < height; h += step, ++outY) {
+        for(int h = 0; outY < dstHeight; h += step, ++outY) {
             const size_t rowBase = channelBase + (strideH * static_cast<size_t>(h));
             int outX = 0;
-            for(int w = 0; w < width; w += step, ++outX) {
+            for(int w = 0; outX < dstWidth; w += step, ++outX) {
                 const size_t idx = rowBase + (strideW * static_cast<size_t>(w));
                 T v = loadT<T>(tensorPtr + idx);
                 int coordinateIndex = (outY * dstWidth) + outX;
@@ -178,15 +181,16 @@ void fillFP16BestVals(std::vector<float>& bestValues,
     const size_t strideW = tensorInfo.getWidthStride();
     const int step = static_cast<int>(config.stepSize);
     const int dstWidth = width / step;
+    const int dstHeight = height / step;
 
     const float thr = (config.confidenceThreshold < 0.0f) ? -std::numeric_limits<float>::infinity() : config.confidenceThreshold;
 
     if constexpr(backgroundClass) {
         int outY = 0;
-        for(int h = 0; h < height; h += step, ++outY) {
+        for(int h = 0; outY < dstHeight; h += step, ++outY) {
             const size_t rowBase = (strideH * static_cast<size_t>(h));
             int outX = 0;
-            for(int w = 0; w < width; w += step, ++outX) {
+            for(int w = 0; outX < dstWidth; w += step, ++outX) {
                 const size_t idx = rowBase + (strideW * static_cast<size_t>(w));
                 float v = fp16_ieee_to_fp32_value(loadT<uint16_t>(tensorPtr + idx));
                 bestValues[(outY * dstWidth) + outX] = std::max(v, thr);
@@ -214,6 +218,7 @@ void tensorArgmaxFP16(span<std::uint8_t> dst,
     const size_t strideW = tensorInfo.getWidthStride();
     const int step = static_cast<int>(config.stepSize);
     const int dstWidth = width / step;
+    const int dstHeight = height / step;
 
     static thread_local std::vector<float> bestVals;
     bestVals.resize(dst.size());
@@ -224,10 +229,10 @@ void tensorArgmaxFP16(span<std::uint8_t> dst,
         const size_t channelBase = strideC * static_cast<size_t>(c);
 
         int outY = 0;
-        for(int h = 0; h < height; h += step, ++outY) {
+        for(int h = 0; outY < dstHeight; h += step, ++outY) {
             const size_t rowBase = channelBase + (strideH * static_cast<size_t>(h));
             int outX = 0;
-            for(int w = 0; w < width; w += step, ++outX) {
+            for(int w = 0; outX < dstWidth; w += step, ++outX) {
                 const size_t idx = rowBase + (strideW * static_cast<size_t>(w));
                 float v = fp16_ieee_to_fp32_value(loadT<uint16_t>(tensorBase + idx));
                 int coordinateIndex = (outY * dstWidth) + outX;
@@ -332,10 +337,10 @@ void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
     const uint8_t* tensorBase = tensorSpan.data();
 
     int outY = 0;
-    for(size_t h = 0; h < maskHeight; h += stepSize, ++outY) {
+    for(size_t h = 0; outY < dstHeight; h += stepSize, ++outY) {
         const size_t rowBase = strideH * h;
         int outX = 0;
-        for(size_t w = 0; w < maskWidth; w += stepSize, ++outX) {
+        for(size_t w = 0; outX < dstWidth; w += stepSize, ++outX) {
             const size_t idx = rowBase + (strideW * w);
             int32_t v;
             std::memcpy(&v, tensorBase + idx, sizeof(v));

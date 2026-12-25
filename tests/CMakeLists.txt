@@ -1194,6 +1194,8 @@ endif()
 # SegmentationParser test
 dai_add_test(segmentation_parser_test src/ondevice_tests/pipeline/node/segmentation_parser_test.cpp)
 dai_set_test_labels(segmentation_parser_test ondevice rvc4 rvc4ffc ci)
+dai_add_test(segmentation_parser_utils_test src/onhost_tests/segmentation_parser_utils_test.cpp)
+dai_set_test_labels(segmentation_parser_utils_test onhost ci)
 
 # Spatial detection network test
 dai_add_test(spatial_detection_network_test src/ondevice_tests/pipeline/node/spatial_detection_network_test.cpp)
