@@ -106,7 +106,7 @@ impl F16 {
         let sign = (w & 0x8000) << 16;
         let e = w & 0x7c00;
         let u = if e >= 0x7c00 {
-            t + 0x3800_0000
+            (t + 0x3800_0000) | ((w & 0x3ff != 0) as u32) << 22
         } else if e == 0 {
             (f32::from_bits(t + (1 << 23)) - f32::from_bits(0x3880_0000)).to_bits()
         } else {
@@ -322,6 +322,7 @@ mod tests {
             let back = F16::from_f32(f);
             if f.is_nan() {
                 assert_eq!(back.0 & 0x7fff, 0x7e00, "{w:#x}");
+                assert_ne!(f.to_bits() & 0x0040_0000, 0, "{w:#x}");
             } else {
                 assert_eq!(back, h, "{w:#x} -> {f}");
             }

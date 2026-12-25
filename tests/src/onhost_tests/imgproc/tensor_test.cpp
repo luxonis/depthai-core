@@ -86,6 +86,18 @@ Result argmax(Elem e, const Layout& l, int w, int h, int channels, bool backgrou
     return r;
 }
 
+Result halves(std::size_t count, std::uint64_t seed) {
+    std::vector<std::uint16_t> src(count);
+    golden::Rng g(seed);
+    for(std::size_t i = 0; i < count; ++i) src[i] = count == 65536 ? static_cast<std::uint16_t>(i) : static_cast<std::uint16_t>(g.next());
+    std::vector<float> dst(count + 2, -1.0f);
+    ip::halfToFloat(src.data(), dst.data() + 1, count);
+    Result r;
+    r.add(dst.data() + 1, count * sizeof(float));
+    r.outsideChanged = dst.front() != -1.0f || dst.back() != -1.0f;
+    return r;
+}
+
 std::vector<golden::Case> cases() {
     std::vector<golden::Case> out;
     const auto add = [&](const std::string& name, std::function<Result()> run) { out.push_back({"tensor.g/" + name, std::move(run)}); };
@@ -120,6 +132,9 @@ std::vector<golden::Case> cases() {
         const int li = ei % 2 * 2;
         add(std::string("big/") + elemName(t.e) + "/" + layouts[li].name,
             [=] { return argmax(t.e, layouts[li], 512, 96, 21, li == 2, t.thresholds[1], 99, false); });
+    }
+    for(const std::size_t count : {1, 7, 8, 9, 15, 16, 17, 31, 33, 1000, 65536, 300000}) {
+        add("half/" + std::to_string(count), [=] { return halves(count, count + 5); });
     }
     return out;
 }

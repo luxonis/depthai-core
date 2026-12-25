@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "fp16/fp16.h"
+#include "imgproc/Tensor.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -375,6 +376,10 @@ ShapedTensorData getShapedTensorData(const dai::NNData& nnData, const std::strin
             }
             break;
         case TensorInfo::DataType::FP16:
+            if(sourceStrides.empty()) {
+                imgproc::halfToFloat(reinterpret_cast<const std::uint16_t*>(base) + it->offset / sizeof(std::uint16_t), values.data(), elementCount);
+                break;
+            }
             for(std::size_t i = 0; i < elementCount; ++i) {
                 values[i] = fp16_ieee_to_fp32_value(reinterpret_cast<const std::uint16_t*>(base)[it->offset / sizeof(std::uint16_t) + sourceIndex(i)]);
             }

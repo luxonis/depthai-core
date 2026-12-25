@@ -21,5 +21,7 @@ void tensorArgmax(const std::uint8_t* tensor,
                   double threshold,
                   bool backgroundClass,
                   const ImageView& dst);
+
+void halfToFloat(const std::uint16_t* src, float* dst, std::size_t count);
 }  // namespace imgproc
 }  // namespace dai
