@@ -53,6 +53,8 @@ class FsyncController {
 
     mutable std::recursive_mutex mtx;
     std::unordered_map<int, FsyncDescription> fsync;
+    std::unordered_map<int, int> requestedPolarity;  // Per pin, of the first sensor that uses it; guarded by mtx
+    std::optional<std::uint32_t> stmFwVersion;       // Empty when it could not be read; guarded by mtx
 
     int configCount = 0;  // Guarded by mtx
     float fps = -1;  // All pins have the same FPS (except ADIM on leds has 10x higher)
@@ -79,7 +81,8 @@ class FsyncController {
     FsyncController(FsyncController const&) = delete;
     void operator=(FsyncController const&) = delete;
 
-    void setFps(int id, float fps);  // Call once per user: each call counts for start()
+    std::optional<int> setFps(int id, float fps, int polarity = 0);  // Call once per user (start() counts). Returns the written polarity, nullopt on failure
+    void resetPinPolarity();                                         // Before the cameras of a pipeline call setFps
     float getFps(int id);
 
     void start();  // Each user must call it; the actual start happens at the last call
@@ -151,7 +154,9 @@ class FsyncController {
     bool isExternalFrameSyncSignalPresent();
 
    private:
-    int getDutyCycle(int stmFd);
+    void readStmFwVersion();
+    int getPinPolarity(int id);  // Requested polarity of the pin, 0 when the STM firmware can't invert
+    int getPinDuty(int id);      // Fsync pulse duty of the pin for getPinPolarity()
 
     float getClosestFpsIoctl(float wantedFrequency);
 
