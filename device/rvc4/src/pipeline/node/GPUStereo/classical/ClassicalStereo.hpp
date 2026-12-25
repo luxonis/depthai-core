@@ -31,6 +31,7 @@
 
 #include <CL/cl.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -138,7 +139,8 @@ class ClassicalStereo {
     ClassicalStereo& operator=(const ClassicalStereo&) = delete;
 
     static PrewarmedPrograms prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg);
-    static bool warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg);
+    static bool isCacheWarm(cl_device_id dev, const Config& cfg);
+    static bool warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg, const std::atomic<bool>* cancel = nullptr);
 
     // Queue one frame (images are copied; the caller may reuse its buffers after return).
     // Returns false (nothing queued) when framesInFlight frames are already pending: call
@@ -173,6 +175,7 @@ class ClassicalStereo {
     std::string geometryInfo() const;
     const Config& config() const { return cfg_; }
     bool adrenoWavePath() const;  // qcom subgroup kernels compiled (WAVE_SGM)
+    bool prewarmUsed() const;     // constructor adopted PrewarmedPrograms without rebuilding
     Stats stats() const;
     // Formatted OpenCL source and build options (for diagnostics / tests).
     static std::string kernelSource(const Config& cfg);

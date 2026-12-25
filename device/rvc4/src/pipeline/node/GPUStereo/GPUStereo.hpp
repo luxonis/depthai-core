@@ -24,6 +24,7 @@ class GPUStereo : public ::dai::node::GPUStereo {
     void run() override;
 
     static void startCacheWarmup();
+    static void stopCacheWarmup();
 };
 
 }  // namespace gate

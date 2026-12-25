@@ -853,7 +853,6 @@ int main(int argc, char** args) {
         }
     }
     dai::gate::UdoRuntime::get();  // Adds the NNArchive UDO staging directory to the DSP library path before any DSP session exists
-    dai::gate::GPUStereo::startCacheWarmup();
 
     printf("=== DepthAI Device RVC4 ===\n");
 
@@ -869,6 +868,7 @@ int main(int argc, char** args) {
             printf("Memory block online failed: %s\n", error.c_str());
         }
     }
+    dai::gate::GPUStereo::startCacheWarmup();
 
     {
         gst_init(0, NULL);
@@ -1733,6 +1733,7 @@ int main(int argc, char** args) {
     pipeline.stop();
     pipeline.wait();
     dai::gate::seek_eagle::shutdown();  // its threads log: stop them before spdlog::shutdown() and the static destructors
+    dai::gate::GPUStereo::stopCacheWarmup();
     dai::gate::FsyncController::getInstance().stop();
     dai::DeviceTelemetry::getInstance().stop();
 

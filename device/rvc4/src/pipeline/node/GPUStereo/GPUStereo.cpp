@@ -4,21 +4,26 @@
 #if defined(__aarch64__)
     #include <arm_neon.h>
 #endif
+#include <spdlog/async_logger.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <spdlog/async_logger.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "camera/HalBufferMemory.hpp"
@@ -33,6 +38,7 @@
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaHeapMemory.hpp"
+#include "utilities/GpuAvailability.hpp"
 
 namespace {
 
@@ -151,6 +157,58 @@ std::string classicalCacheDir(const std::shared_ptr<spdlog::async_logger>& logge
     return dir;
 }
 
+std::mutex gWarmupMutex;
+std::thread gWarmupThread;
+bool gWarmupStarted = false;
+bool gWarmupStopped = false;
+std::atomic<bool> gWarmupStopRequested{false};
+
+std::mutex gLastSizeMutex;
+int gLastWidth = 0;
+int gLastHeight = 0;
+
+std::pair<int, int> loadLastResolution(const std::string& cacheDir) {
+    {
+        std::lock_guard<std::mutex> lock(gLastSizeMutex);
+        if(gLastWidth > 0 && gLastHeight > 0) return {gLastWidth, gLastHeight};
+    }
+    if(cacheDir.empty()) return {0, 0};
+    std::ifstream f(std::filesystem::path(cacheDir) / "last_size.txt");
+    int w = 0;
+    int h = 0;
+    if((f >> w >> h) && w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+        std::lock_guard<std::mutex> lock(gLastSizeMutex);
+        if(gLastWidth <= 0 || gLastHeight <= 0) {
+            gLastWidth = w;
+            gLastHeight = h;
+        }
+        return {gLastWidth, gLastHeight};
+    }
+    return {0, 0};
+}
+
+void saveLastResolution(const std::string& cacheDir, int width, int height) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(gLastSizeMutex);
+        if(gLastWidth != width || gLastHeight != height) {
+            gLastWidth = width;
+            gLastHeight = height;
+            changed = true;
+        }
+    }
+    if(!changed || cacheDir.empty()) return;
+    const std::filesystem::path dst = std::filesystem::path(cacheDir) / "last_size.txt";
+    const std::string tmp = dst.string() + ".tmp" + std::to_string(static_cast<unsigned long long>(std::hash<std::thread::id>()(std::this_thread::get_id())));
+    std::ofstream o(tmp);
+    o << width << ' ' << height << '\n';
+    o.close();
+    if(o)
+        std::rename(tmp.c_str(), dst.c_str());
+    else
+        std::remove(tmp.c_str());
+}
+
 // Encode one classical-engine result into the node's outputs in a single pass (any output pointer may be null):
 //   conf8 = round(255 * sqrt(clamp(c, 0, 255) / 255))
 //   disp16 = min(65535, round(d * 16)) where d > 0 and conf8 >= threshold, else 0
@@ -216,35 +274,52 @@ namespace gate {
 // grid and guide-upsamples back to native input resolution), so depth = baseline * fx / disparity uses the input
 // frame's own focal length.
 void GPUStereo::startCacheWarmup() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        std::thread([] {
-            try {
-                const std::string cacheDir = classicalCacheDir(nullptr);
-                if(cacheDir.empty()) return;
-                cl_context context = nullptr;
-                cl_device_id deviceId = nullptr;
-                createGpuContext(context, deviceId);
-                ScopeGuard contextGuard([&] {
-                    if(context) clReleaseContext(context);
-                });
-                classical::Config cfg;
-                cfg.width = 1280;
-                cfg.height = 800;
-                cfg.mode = classical::Mode::GPU_ONLY;
-                cfg.kernelCacheDir = cacheDir;
-                const auto t0 = std::chrono::steady_clock::now();
-                const bool compiled = classical::ClassicalStereo::warmupCache(context, deviceId, cfg);
-                if(compiled) {
-                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                    spdlog::info("GPUStereo: warmed default GPU_ONLY OpenCL cache in '{}' ({:.0f} ms)", cacheDir, ms);
-                }
-            } catch(const std::exception& ex) {
-                spdlog::debug("GPUStereo: background OpenCL cache warmup skipped: {}", ex.what());
-            } catch(...) {
+    if(!dai::utils::hasGPU()) return;
+    std::lock_guard<std::mutex> lock(gWarmupMutex);
+    if(gWarmupStarted || gWarmupStopped) return;
+    gWarmupStarted = true;
+    gWarmupStopRequested.store(false, std::memory_order_release);
+    gWarmupThread = std::thread([] {
+        try {
+            if(gWarmupStopRequested.load(std::memory_order_acquire)) return;
+            const std::string cacheDir = classicalCacheDir(nullptr);
+            if(cacheDir.empty()) return;
+            cl_context context = nullptr;
+            cl_device_id deviceId = nullptr;
+            createGpuContext(context, deviceId);
+            ScopeGuard contextGuard([&] {
+                if(context) clReleaseContext(context);
+            });
+            classical::Config cfg;
+            const auto [lastW, lastH] = loadLastResolution(cacheDir);
+            cfg.width = lastW > 0 ? lastW : 1280;
+            cfg.height = lastH > 0 ? lastH : 800;
+            cfg.mode = classical::Mode::GPU_ONLY;
+            cfg.kernelCacheDir = cacheDir;
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool compiled = classical::ClassicalStereo::warmupCache(context, deviceId, cfg, &gWarmupStopRequested);
+            if(compiled && !gWarmupStopRequested.load(std::memory_order_acquire)) {
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                spdlog::info("GPUStereo: warmed GPU_ONLY OpenCL cache ({}x{}) in '{}' ({:.0f} ms)", cfg.width, cfg.height, cacheDir, ms);
             }
-        }).detach();
+        } catch(const std::exception& ex) {
+            if(!gWarmupStopRequested.load(std::memory_order_acquire)) {
+                spdlog::debug("GPUStereo: background OpenCL cache warmup skipped: {}", ex.what());
+            }
+        } catch(...) {
+        }
     });
+}
+
+void GPUStereo::stopCacheWarmup() {
+    gWarmupStopRequested.store(true, std::memory_order_release);
+    std::thread th;
+    {
+        std::lock_guard<std::mutex> lock(gWarmupMutex);
+        gWarmupStopped = true;
+        th = std::move(gWarmupThread);
+    }
+    if(th.joinable()) th.join();
 }
 
 void GPUStereo::run() {
@@ -269,6 +344,8 @@ void GPUStereo::run() {
     if(const char* md = std::getenv("DEPTHAI_GPUSTEREO_MAX_DISPARITY")) configuredMaxDisparity = std::max(0, std::atoi(md));
     const std::string cacheDir = classicalCacheDir(logger);
 
+    const auto [hintWidth, hintHeight] = loadLastResolution(cacheDir);
+
     cl_context context = nullptr;
     cl_device_id deviceId = nullptr;
     classical::PrewarmedPrograms prewarmed;
@@ -278,20 +355,24 @@ void GPUStereo::run() {
         const auto t0 = std::chrono::steady_clock::now();
         try {
             createGpuContext(context, deviceId);
-            classical::Config pcfg;
-            pcfg.width = 1280;
-            pcfg.height = 800;
-            pcfg.mode = configuredMode;
-            pcfg.maxDisparity = configuredMaxDisparity;
-            pcfg.kernelCacheDir = cacheDir;
-            prewarmed = ClassicalStereo::prewarmPrograms(context, deviceId, pcfg);
+            const bool hintValid =
+                hintWidth > 0 && hintHeight > 0
+                && (configuredMode == classical::Mode::GPU_ONLY || (hintWidth == 1280 && hintHeight == 800) || (hintWidth == 640 && hintHeight == 400));
+            if(hintValid) {
+                classical::Config pcfg;
+                pcfg.width = hintWidth;
+                pcfg.height = hintHeight;
+                pcfg.mode = configuredMode;
+                pcfg.maxDisparity = configuredMaxDisparity;
+                pcfg.kernelCacheDir = cacheDir;
+                if(ClassicalStereo::isCacheWarm(deviceId, pcfg)) {
+                    prewarmed = ClassicalStereo::prewarmPrograms(context, deviceId, pcfg);
+                }
+            }
         } catch(...) {
             prewarmErr = std::current_exception();
         }
         prewarmMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    });
-    ScopeGuard prewarmJoinGuard([&] {
-        if(prewarmThread.joinable()) prewarmThread.join();
     });
     ScopeGuard contextGuard([&] {
         if(prewarmThread.joinable()) prewarmThread.join();
@@ -320,6 +401,7 @@ void GPUStereo::run() {
         throw std::runtime_error("GPUStereo GPU_CPU mode supports 1280x800 and 640x400 inputs, got " + std::to_string(width) + "x" + std::to_string(height) +
                                  " (GPU_ONLY supports any input size)");
     }
+    saveLastResolution(cacheDir, width, height);
     cfg.temporal = properties.initialConfig.temporalFilter;
     cfg.maxDisparity = configuredMaxDisparity;
     if(const char* fif = std::getenv("DEPTHAI_GPUSTEREO_FRAMES_IN_FLIGHT")) cfg.framesInFlight = std::max(0, std::atoi(fif));
@@ -341,12 +423,14 @@ void GPUStereo::run() {
 
     if(prewarmThread.joinable()) prewarmThread.join();
     if(prewarmErr) std::rethrow_exception(prewarmErr);
+    const bool hadPrewarmedPrograms = static_cast<bool>(prewarmed.state);
     const auto tEngineInit = std::chrono::steady_clock::now();
     auto engine = std::make_unique<ClassicalStereo>(context, deviceId, cfg, &prewarmed);
     const double initMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tEngineInit).count();
+    const char* prewarmStatus = engine->prewarmUsed() ? "hit" : (hadPrewarmedPrograms ? "miss" : "ctx-only");
     logger->info(
         "{}: classical stereo, mode {}, {} frames in flight (requested {}; {} MiB device memory per pipeline, budget {} MiB), {}x{}, maxDisparity {}, "
-        "threshold {}, temporal filter {}, kernel cache '{}', prewarm {:.0f} ms, init {:.0f} ms",
+        "threshold {}, temporal filter {}, kernel cache '{}', prewarm {:.0f} ms ({}), init {:.0f} ms",
         this->getName(),
         cfg.mode == classical::Mode::GPU_CPU ? "GPU+CPU" : "GPU-only",
         engine->framesInFlight(),
@@ -360,6 +444,7 @@ void GPUStereo::run() {
         cfg.temporal ? "on" : "off",
         cfg.kernelCacheDir,
         prewarmMs,
+        prewarmStatus,
         initMs);
     logger->info("{}: {}", this->getName(), engine->geometryInfo());
 

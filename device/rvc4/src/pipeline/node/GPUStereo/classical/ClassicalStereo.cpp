@@ -17,7 +17,10 @@
     #include <dlfcn.h>
 #endif
 
+#include <CL/cl_ext.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -27,8 +30,10 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -37,7 +42,6 @@
 
 #include "classical_kernels.h"
 #include "classical_native.h"
-#include <CL/cl_ext.h>
 #if __has_include(<CL/cl_ext_qcom.h>)
     #include <CL/cl_ext_qcom.h>  // cl_qcom_dmabuf_host_ptr (Adreno SDK header, not part of this repository)
 #endif
@@ -606,6 +610,7 @@ struct ClassicalStereo::Impl {
     bool adreno = false;      // WAVE_SGM (qcom shuffle kernels compiled)
     bool splitPost = false;   // GPU+CPU: CPU row pass in two halves (SPLIT_POST)
     bool dmabuf = false;      // cl_qcom_dmabuf_host_ptr: zero-copy input / encode targets
+    bool prewarmUsed = false;  // true when ctor adopted PrewarmedPrograms directly
     std::unique_ptr<CpuSgm> cpu;
     std::mutex cpuMutex;  // _CPU_LOCK: one CPU SGM at a time
     std::vector<std::unique_ptr<Pipeline>> pipes;
@@ -622,8 +627,6 @@ struct ClassicalStereo::Impl {
     size_t maxAlloc = 0, globalMem = 0, budget = 0, pipeBytes = 0;
     int requestedFif = 0;
 
-    std::map<std::string, std::vector<unsigned char>> binCache;  // in-memory compiled binaries shared across pipeline contexts
-    bool prunedOldCache = false;
     std::string kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const;
     bool hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const;
     cl_program buildProgram(cl_context c, const std::string& src);
@@ -1454,6 +1457,44 @@ std::mutex& diskCacheMutex() {
     return mu;
 }
 
+using BinPtr = std::shared_ptr<const std::vector<unsigned char>>;
+
+struct SharedBinCache {
+    static constexpr size_t kMaxEntries = 64;
+    std::map<std::string, BinPtr> map;
+    std::list<std::string> order;
+
+    BinPtr find(const std::string& key) const {
+        auto it = map.find(key);
+        return it == map.end() ? nullptr : it->second;
+    }
+
+    void put(const std::string& key, BinPtr bin) {
+        if(!bin || bin->empty()) return;
+        auto it = map.find(key);
+        if(it != map.end()) {
+            it->second = std::move(bin);
+            return;
+        }
+        if(order.size() >= kMaxEntries) {
+            map.erase(order.front());
+            order.pop_front();
+        }
+        order.push_back(key);
+        map.emplace(key, std::move(bin));
+    }
+};
+
+SharedBinCache& sharedBinCache() {
+    static SharedBinCache cache;
+    return cache;
+}
+
+std::set<std::string>& prunedCacheDirs() {
+    static std::set<std::string> dirs;
+    return dirs;
+}
+
 std::string ClassicalStereo::Impl::kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const {
     const std::string opts = ClassicalStereo::buildOptions(dev);
     const std::string devKey = deviceString(dev, CL_DEVICE_NAME) + "|" + deviceString(dev, CL_DEVICE_VERSION) + "|" + deviceString(dev, CL_DRIVER_VERSION);
@@ -1468,6 +1509,8 @@ std::string ClassicalStereo::Impl::kernelCacheKey(const std::string& src, std::s
 }
 
 bool ClassicalStereo::Impl::hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const {
+    const std::string memKey = drvDirName + "/" + fileName;
+    if(sharedBinCache().find(memKey)) return true;
     std::error_code ec;
     if(!cfg.kernelCacheDir.empty()) {
         if(std::filesystem::is_regular_file(std::filesystem::path(cfg.kernelCacheDir) / drvDirName / fileName, ec)) return true;
@@ -1499,19 +1542,27 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
     auto tryLoadFile = [&](const std::filesystem::path& path) -> cl_program {
         std::ifstream f(path, std::ios::binary);
         if(!f) return nullptr;
-        std::vector<unsigned char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        if(cl_program p = createFromBinary(bin)) {
-            binCache[memKey] = std::move(bin);
+        auto bin = std::make_shared<std::vector<unsigned char>>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if(cl_program p = createFromBinary(*bin)) {
+            sharedBinCache().put(memKey, std::move(bin));
             return p;
         }
         return nullptr;
     };
 
-    if(auto it = binCache.find(memKey); it != binCache.end()) {
-        if(cl_program p = createFromBinary(it->second)) return p;
+    BinPtr memBin;
+    {
+        std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+        memBin = sharedBinCache().find(memKey);
+    }
+    if(memBin) {
+        if(cl_program p = createFromBinary(*memBin)) return p;
     }
 
     std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+    if(auto raced = sharedBinCache().find(memKey); raced && raced != memBin) {
+        if(cl_program p = createFromBinary(*raced)) return p;
+    }
 
     std::filesystem::path cacheDir;
     std::filesystem::path cacheFile;
@@ -1541,15 +1592,14 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
 
     size_t bs = 0;
     if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARY_SIZES, sizeof bs, &bs, nullptr) == CL_SUCCESS && bs) {
-        std::vector<unsigned char> bin(bs);
-        unsigned char* bp = bin.data();
+        auto bin = std::make_shared<std::vector<unsigned char>>(bs);
+        unsigned char* bp = bin->data();
         if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARIES, sizeof bp, &bp, nullptr) == CL_SUCCESS) {
             if(!cacheFile.empty()) {
                 std::error_code ec;
                 std::filesystem::create_directories(cacheDir, ec);
                 if(!ec) {
-                    if(!prunedOldCache) {
-                        prunedOldCache = true;
+                    if(prunedCacheDirs().insert(cfg.kernelCacheDir + "|" + drvDirName).second) {
                         for(const auto& entry : std::filesystem::directory_iterator(cfg.kernelCacheDir, ec)) {
                             if(ec) break;
                             const auto nm = entry.path().filename().string();
@@ -1565,7 +1615,7 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                     const std::string tmp =
                         cacheFile.string() + ".tmp" + std::to_string((unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id()));
                     std::ofstream o(tmp, std::ios::binary);
-                    o.write(reinterpret_cast<const char*>(bin.data()), (std::streamsize)bin.size());
+                    o.write(reinterpret_cast<const char*>(bin->data()), (std::streamsize)bin->size());
                     o.close();
                     if(o)
                         std::rename(tmp.c_str(), cacheFile.c_str());
@@ -1573,7 +1623,7 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                         std::remove(tmp.c_str());
                 }
             }
-            binCache[memKey] = std::move(bin);
+            sharedBinCache().put(memKey, std::move(bin));
         }
     }
     return prog;
@@ -1609,7 +1659,6 @@ struct PrewarmedPrograms::State {
     cl_device_id dev = nullptr;
     std::tuple<Mode, int, int, int, int, int> key{};
     Programs progs;
-    std::map<std::string, std::vector<unsigned char>> binCache;
     ~State() {
         progs.release();
     }
@@ -1635,11 +1684,41 @@ PrewarmedPrograms ClassicalStereo::prewarmPrograms(cl_context ctx, cl_device_id 
     out.state->dev = dev;
     out.state->key = programKey(cfg, I.g);
     out.state->progs = I.buildPrograms(ctx);
-    out.state->binCache = std::move(I.binCache);
     return out;
 }
 
-bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg) {
+bool ClassicalStereo::isCacheWarm(cl_device_id dev, const Config& cfg) {
+    Impl I;
+    I.cfg = cfg;
+    I.ctx = nullptr;
+    I.dev = dev;
+    cl_ulong gm = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
+    I.g = geometryFor(cfg, I.budget);
+    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+
+    std::vector<const char*> names = {"main", "bw", "q", "rf"};
+    if(I.adrenoName) {
+        names.push_back("wi");
+        names.push_back("img");
+    } else if(std::getenv("CLASSICAL_DEBUG_FORCEIMG")) {
+        names.push_back("img");
+    }
+    std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+    for(const char* name : names) {
+        std::string drvDirName, fileName;
+        I.kernelCacheKey(programSource(cfg, I.g, name), drvDirName, fileName);
+        if(!I.hasCachedBinary(drvDirName, fileName)) return false;
+    }
+    std::string drvDirName, fileName;
+    I.kernelCacheKey(kEncodeSource, drvDirName, fileName);
+    return I.hasCachedBinary(drvDirName, fileName);
+}
+
+bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg, const std::atomic<bool>* cancel) {
+    if(cancel && cancel->load(std::memory_order_acquire)) return false;
+    if(isCacheWarm(dev, cfg)) return false;
+
     Impl I;
     I.cfg = cfg;
     I.ctx = ctx;
@@ -1653,25 +1732,17 @@ bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config
     if(I.adrenoName) {
         names.push_back("wi");
         names.push_back("img");
+    } else if(std::getenv("CLASSICAL_DEBUG_FORCEIMG")) {
+        names.push_back("img");
     }
-    bool allCached = true;
     for(const char* name : names) {
-        std::string drvDirName, fileName;
-        I.kernelCacheKey(programSource(cfg, I.g, name), drvDirName, fileName);
-        if(!I.hasCachedBinary(drvDirName, fileName)) {
-            allCached = false;
-            break;
-        }
+        if(cancel && cancel->load(std::memory_order_acquire)) return false;
+        cl_program p = I.buildProgram(ctx, programSource(cfg, I.g, name));
+        if(p) clReleaseProgram(p);
     }
-    if(allCached) {
-        std::string drvDirName, fileName;
-        I.kernelCacheKey(kEncodeSource, drvDirName, fileName);
-        allCached = I.hasCachedBinary(drvDirName, fileName);
-    }
-    if(allCached) return false;
-
-    Programs p = I.buildPrograms(ctx);
-    p.release();
+    if(cancel && cancel->load(std::memory_order_acquire)) return false;
+    cl_program enc = I.buildProgram(ctx, kEncodeSource);
+    if(enc) clReleaseProgram(enc);
     return true;
 }
 
@@ -1699,8 +1770,8 @@ ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config&
     if(prewarmed && prewarmed->state && prewarmed->state->ctx == ctx && prewarmed->state->dev == dev && prewarmed->state->key == programKey(cfg, I.g)) {
         I.progs = prewarmed->state->progs;
         prewarmed->state->progs = Programs{};
-        I.binCache = std::move(prewarmed->state->binCache);
         prewarmed->state.reset();
+        I.prewarmUsed = true;
     } else {
         if(prewarmed) prewarmed->state.reset();
         I.progs = I.buildPrograms(ctx);
@@ -1716,7 +1787,6 @@ ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config&
     if(I.budget && I.pipeBytes) cfg_.framesInFlight = std::max(1, std::min(cfg_.framesInFlight, (int)(I.budget / I.pipeBytes)));
     I.cfg.framesInFlight = cfg_.framesInFlight;
     for(int i = 1; i < cfg_.framesInFlight; i++) I.pipes.emplace_back(new Pipeline(&I, i));
-    I.binCache.clear();  // binaries no longer needed once every pipeline context has built its programs
     // qcom shuffle path compiled? (wave_flag)
     Pipeline& p = *I.pipes[0];
     cl_int err = 0;
@@ -1902,6 +1972,9 @@ std::string ClassicalStereo::geometryInfo() const {
     return s;
 }
 bool ClassicalStereo::adrenoWavePath() const { return impl_->adreno; }
+bool ClassicalStereo::prewarmUsed() const {
+    return impl_->prewarmUsed;
+}
 Stats ClassicalStereo::stats() const {
     std::lock_guard<std::mutex> lk(impl_->statMu);
     Stats s;
