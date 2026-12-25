@@ -1379,6 +1379,9 @@ dai_set_test_labels(image_manip_mono_color_test onhost ci)
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_regression_test src/onhost_tests/image_manip_regression_test.cpp)
     dai_set_test_labels(image_manip_regression_test onhost ci)
+
+    dai_add_test(image_manip_undistort_crop_test src/onhost_tests/image_manip_undistort_crop_test.cpp)
+    dai_set_test_labels(image_manip_undistort_crop_test onhost ci)
 endif()
 
 # ImageManip test

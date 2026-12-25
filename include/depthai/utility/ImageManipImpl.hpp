@@ -313,9 +313,20 @@ class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1Half;
     cv::Mat undistortMap2Half;
 
+    struct FrameMap {
+        cv::Mat map1;
+        cv::Mat map2;
+        std::vector<bool> filledTiles;
+    };
+    FrameMap frameMap;
+    FrameMap frameMapHalf;
+
     using Undistort::Undistort;
 
     bool validMatrix(const std::array<float, 9>& matrix) const;
+    void initMap(const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size size, cv::Mat& map1, cv::Mat& map2) const;
+    void initCropMap(
+        const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size srcSize, cv::Size dstSize, FrameMap& frame, cv::Mat& map1, cv::Mat& map2) const;
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
                   std::vector<float> distCoeffs,
