@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <thread>
@@ -143,6 +144,7 @@ struct Ready {
 struct Counting {
     uint32_t generation;
     int64_t fromHostNs;
+    int64_t steadyHostNs;
     int64_t holdHostNs;
 };
 struct Time {
@@ -312,24 +314,29 @@ TEST_CASE("UDP timesync answers every request of the firmware's grid", "[timesyn
 #ifndef __APPLE__  // It has no second loopback address
 TEST_CASE("Synchronized start: all devices count from the latest first frame", "[timesync]") {
     struct Case {
-        double firstLaterMs, secondLaterMs, expectedMs;
+        double firstLaterMs, secondLaterMs;
+        int expectedFrame;
     };
-    // A later first frame moves the count to the next frame boundary, not for the error of the clocks
-    const auto c = GENERATE(Case{0, 0, 0}, Case{0, 0.9, 0}, Case{0, 100, 100}, Case{70, 0, 100});
+    // The error of the clocks does not move the count. A later first frame does: to a frame boundary from which no camera misses a frame
+    const auto c = GENERATE(Case{0, 0, 0}, Case{0, 0.9, 0}, Case{0, 2, 2}, Case{0, 100, 5}, Case{70, 0, 4});
     CAPTURE(c.firstLaterMs, c.secondLaterMs);
     SyncedDevices devices;
     const int64_t readyNs = steadyNs();
     const int64_t startNs = devices.start(350 * MS, 250 * MS);
     CHECK(startNs >= readyNs + 350 * MS);
 
-    const auto counting = [&](double laterMs) { return Counting{devices.generation, startNs + static_cast<int64_t>(laterMs * MS), startNs + 1000 * MS}; };
-    callHost(devices.second, COUNTING, Counting{devices.generation - 1, startNs + 500 * MS, startNs + 1000 * MS});  // of an earlier pipeline
+    const auto counting = [&](double laterMs) {
+        const int64_t firstNs = startNs + static_cast<int64_t>(laterMs * MS);
+        return Counting{devices.generation, firstNs, firstNs + 50 * MS, startNs + 1000 * MS};
+    };
+    callHost(
+        devices.second, COUNTING, Counting{devices.generation - 1, startNs + 500 * MS, startNs + 550 * MS, startNs + 1000 * MS});  // of an earlier pipeline
     callHost(devices.first, COUNTING, counting(c.firstLaterMs));
     CHECK_FALSE(countFromArrives(devices.first));
     callHost(devices.second, COUNTING, counting(c.secondLaterMs));
     const auto from = confirmCall(devices.first, COUNT_FROM);
     CHECK(from.generation == devices.generation);
-    CHECK(from.hostNs == startNs + static_cast<int64_t>(c.expectedMs * MS));
+    CHECK(std::abs(from.hostNs - startNs - c.expectedFrame * 1000 * MS / 30) <= 1);
     CHECK(confirmCall(devices.second, COUNT_FROM).hostNs == from.hostNs);
 }
 
@@ -338,15 +345,15 @@ TEST_CASE("Synchronized start: the count begins later when a device cannot hold 
     const int64_t startNs = devices.start(1 * MS, 1 * MS);
     std::this_thread::sleep_for(std::chrono::nanoseconds(startNs - steadyNs()));
     const int64_t nowNs = steadyNs();
-    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, nowNs});
-    callHost(devices.second, COUNTING, Counting{devices.generation, startNs, nowNs + 1000 * MS});
+    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, startNs + 50 * MS, nowNs});
+    callHost(devices.second, COUNTING, Counting{devices.generation, startNs, startNs + 50 * MS, nowNs + 1000 * MS});
     CHECK(confirmCall(devices.first, COUNT_FROM).hostNs >= nowNs + 100 * MS);
 }
 
 TEST_CASE("Synchronized start: the others count without a device that sends no frames", "[timesync]") {
     SyncedDevices devices;
     const int64_t startNs = devices.start(1 * MS, 1 * MS);
-    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, startNs + 10000 * MS});
+    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, startNs + 50 * MS, startNs + 10000 * MS});
     CHECK(confirmCall(devices.first, COUNT_FROM, 6000ms).hostNs == startNs);
 }
 
@@ -357,7 +364,7 @@ TEST_CASE("Synchronized start: RVC2 firmware reports no lead time and does not c
     const int64_t startNs = devices.start(onlyRvc2 ? 0 : 1 * MS, 0);
     CHECK(startNs >= readyNs + 150 * MS);
     if(!onlyRvc2) {
-        callHost(devices.first, COUNTING, Counting{devices.generation, startNs + 70 * MS, startNs + 1000 * MS});
+        callHost(devices.first, COUNTING, Counting{devices.generation, startNs + 70 * MS, startNs + 100 * MS, startNs + 1000 * MS});
         CHECK(confirmCall(devices.first, COUNT_FROM).hostNs == startNs + 100 * MS);
     }
     CHECK_FALSE(countFromArrives(devices.second));

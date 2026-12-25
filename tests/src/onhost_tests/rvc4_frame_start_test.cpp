@@ -77,12 +77,14 @@ class Board {
     double nowMs = 0;
     std::vector<std::string> warnings;
     std::optional<double> reportedMs;
+    double steadyMs = 0;
     double holdMs = 0;
     std::map<int, std::map<uint32_t, double>> numbers;
     int totalSent = 0;
     FrameStart start{{[this] { return std::llround(nowMs * MS); },
-                      [this](uint32_t, int64_t startNs, int64_t holdNs) {
+                      [this](uint32_t, int64_t startNs, int64_t steadyNs, int64_t holdNs) {
                           reportedMs = startNs / MS;
+                          steadyMs = steadyNs / MS;
                           holdMs = holdNs / MS;
                           return true;
                       },
@@ -158,6 +160,7 @@ TEST_CASE("The host learns how long the frames that wait already can still wait"
     Board board({{0, 30, 14}, {1, 30, 14, 1066.7}}, 1000, 5);
     board.run(1110);
     REQUIRE(board.reportedMs.has_value());
+    CHECK(board.steadyMs == Catch::Approx(*board.reportedMs));
     CHECK(board.holdMs == Catch::Approx(1106.7 + 7 * 1000.0 / 30).margin(1));  // 10 can wait, 3 do
 }
 
@@ -166,6 +169,7 @@ TEST_CASE("With several devices the frames wait for the start of the host") {
     board.run(1100);
     REQUIRE(board.reportedMs.has_value());
     CHECK(*board.reportedMs == Catch::Approx(1000));
+    CHECK(board.steadyMs == Catch::Approx(1050));  // the second frame can be missing
     CHECK(board.holdMs == Catch::Approx(1040 + 9 * 1000.0 / 30).margin(1));
     CHECK(board.numbers.empty());
     CHECK(board.start.countFrom(4, 0) == FrameStart::CountFrom::STALE);

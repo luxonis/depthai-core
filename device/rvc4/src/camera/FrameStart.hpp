@@ -26,7 +26,7 @@ class FrameStart {  // the frames of all cameras of this board, or of all device
 
     struct Hooks {
         std::function<int64_t()> nowNs;
-        std::function<bool(uint32_t generation, int64_t startNs, int64_t holdNs)> report;  // to the host that decides; false: not possible
+        std::function<bool(uint32_t generation, int64_t startNs, int64_t steadyNs, int64_t holdNs)> report;  // to the host that decides; false: not possible
         std::function<void(const std::string&)> warn;
     };
     struct PulseWaiter {  // cannot run on the frame sync pulses (another rate), streams on when their times are known
@@ -69,7 +69,11 @@ class FrameStart {  // the frames of all cameras of this board, or of all device
     };
 
     void decide(int64_t endNs, size_t registeredCameras);
-    int64_t ownStart();
+    struct OwnStart {
+        int64_t startNs;
+        int64_t steadyNs;  // from here on no frame is missing, the one after startNs can be
+    };
+    OwnStart ownStart();
     int64_t holdNs() const;
 
     const Hooks hooks;

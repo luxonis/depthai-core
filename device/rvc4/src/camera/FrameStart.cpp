@@ -76,7 +76,7 @@ void FrameStart::startWithoutPulses() {
     pulseWaiters.clear();
 }
 
-int64_t FrameStart::ownStart() {
+FrameStart::OwnStart FrameStart::ownStart() {
     int64_t minPeriodNs = std::numeric_limits<int64_t>::max();
     int64_t lastNs = 0;
     int64_t steadyNs = 0;  // from here on every camera has its frames: the second frame of a stream can be missing
@@ -92,15 +92,16 @@ int64_t FrameStart::ownStart() {
         rates.push_back(std::llround(1e12 / static_cast<double>(cam.periodNs)));
         if(ref == nullptr || std::make_pair(cam.fsync, cam.firstNs) > std::make_pair(ref->fsync, ref->firstNs)) ref = &cam;
     }
-    if(pulseWaiters.empty() && !dropped && lastNs - firstNs < minPeriodNs / 4) return lastNs;
+    if(pulseWaiters.empty() && !dropped && lastNs - firstNs < minPeriodNs / 4) return {lastNs, steadyNs};
     if(!ref->fsync && plannedNs != 0) {  // cameras with different frame rates have frames at the same time once per period of the common rate
-        return plannedNs + gridBoundaryAtOrAfter(std::max<int64_t>(steadyNs - plannedNs, 0), commonGridMilliFps(rates));
+        const int64_t ownNs = plannedNs + gridBoundaryAtOrAfter(std::max<int64_t>(steadyNs - plannedNs, 0), commonGridMilliFps(rates));
+        return {ownNs, ownNs};
     }
     for(const auto& cam : pulseWaiters) steadyNs = std::max(steadyNs, hooks.nowNs() + PULSE_WAITER_LEAD_NS + streamOnBeforeNs(cam.gridMilliFps));
     const int64_t ownNs = ref->firstNs + (steadyNs - ref->firstNs + ref->periodNs - 1) / ref->periodNs * ref->periodNs;
     for(const auto& cam : pulseWaiters) cam.start(ownNs);
     pulseWaiters.clear();
-    return ownNs;
+    return {ownNs, ownNs};
 }
 
 int64_t FrameStart::holdNs() const {  // until then no camera drops a frame that waits
@@ -122,11 +123,12 @@ void FrameStart::decide(int64_t endNs, size_t registeredCameras) {
             if(endNs - firstNs <= STREAM_WAIT_NS) return;
             hooks.warn("Camera start: only " + std::to_string(streaming) + " of " + std::to_string(expected) + " cameras stream, beginning without the others");
         }
-        ownStartNs = ownStart();
+        const auto own = ownStart();
+        ownStartNs = own.startNs;
         reportedNs = endNs;
         if(syncGeneration == 0) {
             startNs = ownStartNs;
-        } else if(!hooks.report(syncGeneration, ownStartNs, holdNs())) {
+        } else if(!hooks.report(syncGeneration, ownStartNs, own.steadyNs, holdNs())) {
             hooks.warn("Synchronized start: no connection to the host, the frames here count on their own");
             startNs = ownStartNs;
         }

@@ -117,10 +117,11 @@ struct StartAt {  // host -> device: stream on at this host steady-clock time; a
     uint32_t generation;
     int64_t startHostNs;
 };
-struct Counting {  // device -> host: from this time on all cameras here deliver frames
+struct Counting {  // device -> host: all cameras here have a frame at this time
     uint32_t generation;
     int64_t fromHostNs;
-    int64_t holdHostNs;  // it holds these frames until then
+    int64_t steadyHostNs;  // and from this one on all their frames: the second one of a stream can be missing
+    int64_t holdHostNs;    // it holds these frames until then
 };
 struct CountFrom {  // host -> device: the frames at this host steady-clock time get number 0; LATE: some of them are dropped already
     uint32_t generation;

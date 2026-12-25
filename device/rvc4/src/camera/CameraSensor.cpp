@@ -330,13 +330,14 @@ void setFirstFrameTime(const HeldCamera& cam, int64_t startNs) {
     DAI_INFO("Camera {} ({}) starts at QTimer {} ns, {:.1f} ms from now", cam.cameraId, cam.sensorName, targetNs, (targetNs - qtimerNowNs()) / 1e6);
 }
 
-bool reportFrameStart(uint32_t generation, int64_t startNs, int64_t holdNs) {
-    sync_start::Counting counting{generation, 0, 0};
+bool reportFrameStart(uint32_t generation, int64_t startNs, int64_t steadyNs, int64_t holdNs) {
     int64_t fromHostNs = 0;
+    int64_t steadyHostNs = 0;
     int64_t holdHostNs = 0;
-    if(!Timesync::qtimerToHost(startNs, fromHostNs) || !Timesync::qtimerToHost(holdNs, holdHostNs)) return false;
-    counting.fromHostNs = fromHostNs;
-    counting.holdHostNs = holdHostNs;
+    if(!Timesync::qtimerToHost(startNs, fromHostNs) || !Timesync::qtimerToHost(steadyNs, steadyHostNs) || !Timesync::qtimerToHost(holdNs, holdHostNs)) {
+        return false;
+    }
+    const sync_start::Counting counting{generation, fromHostNs, steadyHostNs, holdHostNs};
     Timesync::RpcPayload payload{};
     memcpy(payload.data(), &counting, sizeof(counting));
     return Timesync::callHost(sync_start::COUNTING, payload);

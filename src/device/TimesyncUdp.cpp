@@ -102,10 +102,11 @@ struct StartAt {  // host -> device: stream on at this host steady-clock time; a
     uint32_t generation;
     int64_t startHostNs;
 };
-struct Counting {  // device -> host: from this time on all the device's cameras deliver frames
+struct Counting {  // device -> host: all the device's cameras have a frame at this time
     uint32_t generation;
     int64_t fromHostNs;
-    int64_t holdHostNs;  // the device holds these frames until then
+    int64_t steadyHostNs;  // and from this one on all their frames: the second one of a stream can be missing
+    int64_t holdHostNs;    // the device holds these frames until then
 };
 struct CountFrom {  // host -> device: the frames at this host steady-clock time get number 0; LATE: some of them are dropped already
     uint32_t generation;
@@ -1081,6 +1082,7 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
                     std::lock_guard<std::mutex> lock(g->mtx);
                     if(counting.generation != g->generation) return sync_start::STALE;
                     g->members[i].countingNs = counting.fromHostNs;
+                    g->members[i].steadyNs = counting.steadyHostNs;
                     g->members[i].holdNs = counting.holdHostNs;
                     g->cv.notify_all();
                     return sync_start::OK;
@@ -1169,6 +1171,8 @@ void SyncStartGroup::countFrom(int64_t startNs, int64_t milliFps) {
     sync_start::CountFrom from{generation, startNs};  // later than the start if a camera lost its first frames
     std::vector<const void*> targets;
     bool allCount = true;
+    int64_t laterNs = 0;  // 0 = every camera has a frame at the start
+    const int64_t sameNs = duration_cast<nanoseconds>(SYNC_SAME_START).count();
     {
         const auto counting = [](const Member& m) { return m.countingNs != 0; };
         const auto silent = [](const Member& m) { return m.ready && m.leadNs == 0; };  // never sends COUNTING
@@ -1181,6 +1185,8 @@ void SyncStartGroup::countFrom(int64_t startNs, int64_t milliFps) {
         if(stopping) return;
         if(!all) logger::warn("Synchronized start: not every device has frames of all its cameras, the others begin without it");
         int64_t holdNs = std::numeric_limits<int64_t>::max();
+        int64_t allSteadyNs = startNs;
+        bool later = false;
         for(const auto& m : members) {
             if(silent(m)) {
                 allCount = false;
@@ -1188,19 +1194,20 @@ void SyncStartGroup::countFrom(int64_t startNs, int64_t milliFps) {
             }
             targets.push_back(m.device);
             if(!counting(m)) continue;
-            from.fromHostNs = std::max(from.fromHostNs, m.countingNs);
+            allSteadyNs = std::max(allSteadyNs, m.steadyNs);
+            later = later || m.countingNs - startNs > sameNs;
             holdNs = std::min(holdNs, m.holdNs);
         }
         const int64_t nowNs = steadyNs();
         if(nowNs + duration_cast<nanoseconds>(SYNC_COUNT_MARGIN).count() > holdNs) {
-            from.fromHostNs = std::max(from.fromHostNs, nowNs + duration_cast<nanoseconds>(SYNC_COUNT_DELAY).count());
+            later = true;
+            allSteadyNs = std::max(allSteadyNs, nowNs + duration_cast<nanoseconds>(SYNC_COUNT_DELAY).count());
         }
+        if(later) laterNs = allSteadyNs - startNs;
     }
-    const int64_t laterNs = from.fromHostNs - startNs - duration_cast<nanoseconds>(SYNC_SAME_START).count();
-    if(laterNs <= 0) {
-        from.fromHostNs = startNs;
-    } else {
-        if(milliFps >= 1000) from.fromHostNs = startNs + gridBoundaryAtOrAfter(laterNs, milliFps);  // cameras with other rates have frames there too
+    if(laterNs > 0) {
+        from.fromHostNs =
+            startNs + (milliFps >= 1000 ? gridBoundaryAtOrAfter(laterNs - sameNs, milliFps) : laterNs);  // cameras with other rates have frames there too
         const double laterMs = (from.fromHostNs - startNs) / 1e6;
         if(allCount) {
             logger::info("Synchronized start {}: the frames count from {:.1f} ms after the start", generation, laterMs);

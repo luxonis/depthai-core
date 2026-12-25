@@ -100,7 +100,8 @@ class SyncStartGroup {
         int64_t gridMilliFps = 0;    // rate (mHz) whose frame grid boundaries all its cameras share
         int64_t ptpMinusHostNs = 0;  // its TIME_PTP cameras: PTP time - host time, 0 = none
         int64_t leadNs = 0;          // its cameras need the start time this long before it, 0 = firmware without COUNTING (RVC2)
-        int64_t countingNs = 0;      // from here on all its cameras deliver frames, 0 = not known yet
+        int64_t countingNs = 0;      // all its cameras have a frame at this time, 0 = not known yet
+        int64_t steadyNs = 0;        // and from this one on all their frames
         int64_t holdNs = 0;          // it holds these frames until then
     };
     void coordinate();
