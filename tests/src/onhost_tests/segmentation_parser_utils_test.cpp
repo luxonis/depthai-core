@@ -89,3 +89,12 @@ TEST_CASE("Segmentation argmax with a step larger than the tensor gives an empty
     CHECK(mask(tensor(DataType::U8F, Order::NCHW, {1, 2, 1, 1}, 1, {3, 5}), 2).empty());
     CHECK(mask(tensor(DataType::U8F, Order::NHWC, {1, 1, 1, 2}, 1, {3, 5}), 2).empty());
 }
+
+TEST_CASE("Segmentation parser rejects a tensor that does not fit in the NNData buffer") {
+    auto scores = tensor(DataType::U8F, Order::NCHW, {1, 2, 2, 2}, 1, std::vector<std::uint8_t>(8, 1));
+    scores.data->setSize(scores.tensors[0].offset + 4);
+    CHECK_THROWS_AS(mask(scores, 1), std::runtime_error);
+    auto classes = tensor(DataType::INT, Order::NCHW, {1, 1, 2, 2}, 4, std::vector<std::uint8_t>(16, 1));
+    classes.data->setSize(classes.tensors[0].offset + 4);
+    CHECK_THROWS_AS(mask(classes, 1, false, true), std::runtime_error);
+}

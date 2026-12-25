@@ -405,7 +405,11 @@ class NNData : public Buffer, public ProtoSerializable {
 
         xt::xarray<_Ty, xt::layout_type::row_major> tensor(dims);
         if(tensor.size() == 0) return tensor;
-        const uint8_t* base = data->getData().data();
+        const auto bytes = data->getData();
+        if(it->offset > bytes.size() || tensor.size() * it->getDataTypeSize() > bytes.size() - it->offset) {
+            throw std::runtime_error("Tensor " + name + " does not fit in the NNData buffer");
+        }
+        const uint8_t* base = bytes.data();
 
         switch(it->dataType) {
             case TensorInfo::DataType::U8F:

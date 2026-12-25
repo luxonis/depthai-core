@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
@@ -76,12 +77,14 @@ void computeSegmentationMask(dai::SegmentationMask& outputMask,
     }
     if(dstData.empty()) return;
 
-    const span<const uint8_t> tensorSpan = nnData.data->getData().subspan(tensorInfo.offset, tensorInfo.getTensorSize());
+    const span<const uint8_t> bytes = nnData.data->getData();
+    if(tensorInfo.offset > bytes.size()) throw std::runtime_error("SegmentationParser: the tensor offset is outside the NNData buffer");
     const size_t step = config.stepSize;
     const imgproc::TensorStrides strides{tensorInfo.getChannelStride(), tensorInfo.getHeightStride() * step, tensorInfo.getWidthStride() * step};
     const auto dst = imgproc::ImageView::wrap(
         dstData.data(), dstData.size(), static_cast<int>(dstWidth), static_cast<int>(dstHeight), static_cast<std::int64_t>(dstWidth), imgproc::Elem::U8, 1);
-    imgproc::tensorArgmax(tensorSpan.data(), tensorSpan.size(), elem, tensorInfo.getChannels(), strides, threshold, backgroundClass, dst);
+    imgproc::tensorArgmax(
+        bytes.data() + tensorInfo.offset, bytes.size() - tensorInfo.offset, elem, tensorInfo.getChannels(), strides, threshold, backgroundClass, dst);
 }
 
 void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
@@ -99,10 +102,14 @@ void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
     const int dstHeight = static_cast<int>(maskHeight / stepSize);
     span<uint8_t> dst = outputMask.prepareMask(dstWidth, dstHeight);
 
-    auto nnMemory = nnData.data;
-    const auto srcBytes = nnMemory->getData();
-    const auto tensorSpan = srcBytes.subspan(tensorInfo.offset, tensorInfo.getTensorSize());
-    const uint8_t* tensorBase = tensorSpan.data();
+    const auto srcBytes = nnData.data->getData();
+    const std::uint64_t lastRow = std::uint64_t(std::max(dstHeight, 1) - 1) * stepSize * strideH;
+    const std::uint64_t lastColumn = std::uint64_t(std::max(dstWidth, 1) - 1) * stepSize * strideW;
+    const std::uint64_t available = tensorInfo.offset <= srcBytes.size() ? srcBytes.size() - tensorInfo.offset : 0;
+    if(lastRow > available || lastColumn > available || lastRow + lastColumn + sizeof(int32_t) > available) {
+        throw std::runtime_error("SegmentationParser: the tensor does not fit in the NNData buffer");
+    }
+    const uint8_t* tensorBase = srcBytes.data() + tensorInfo.offset;
 
     int outY = 0;
     for(size_t h = 0; outY < dstHeight; h += stepSize, ++outY) {
