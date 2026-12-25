@@ -198,7 +198,7 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
     const int height = input.getHeight();
     const auto source = input.getFrame();
     auto destination = output.getFrame();
-    const bool shiftPositive = state.inputToAlignExtrinsics[0][3] > 0;
+    const bool shiftPositive = state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics.at<float>(0, 0) > 0;
     if(shiftMaps) {
         shiftMaps->first = cv::Mat(height, width, CV_32FC1, cv::Scalar(-1));
         shiftMaps->second = cv::Mat(height, width, CV_32FC1, cv::Scalar(-1));
