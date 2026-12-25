@@ -153,7 +153,8 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         .value("ALL_BINS", ThermalConfig::ThermalHistEqPlateauRedistributionMode::ALL_BINS)
         .value("ACTIVE_BINS_ONLY", ThermalConfig::ThermalHistEqPlateauRedistributionMode::ACTIVE_BINS_ONLY);
 
-    thermalFSCAction.value("STORE", ThermalConfig::ThermalFSCAction::STORE).value("CLEAR", ThermalConfig::ThermalFSCAction::CLEAR);
+    thermalFSCAction.value("STORE", ThermalConfig::ThermalFSCAction::STORE, DOC(dai, ThermalConfig, ThermalFSCAction, STORE))
+        .value("CLEAR", ThermalConfig::ThermalFSCAction::CLEAR, DOC(dai, ThermalConfig, ThermalFSCAction, CLEAR));
 
     thermalConfig.def(py::init<>())
         .def("__repr__", &ThermalConfig::str)
