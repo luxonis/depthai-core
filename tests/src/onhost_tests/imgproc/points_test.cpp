@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
+#include "golden.hpp"
 #include "imgproc/Runtime.hpp"
 #include "pipeline/utilities/Alignment/PointRemap.hpp"
 
@@ -16,6 +17,7 @@ namespace {
 
 using dai::CameraModel;
 using dai::ImgTransformation;
+using dai::imgproc::Elem;
 using Matrix = std::array<std::array<float, 3>, 3>;
 
 const Matrix depthIntrinsics{{{400, 0, 320.5f}, {0, 401, 199.5f}, {0, 0, 1}}};
@@ -69,6 +71,49 @@ std::vector<float> grid(int width, int height, float sx, float sy, bool normaliz
     return xy;
 }
 
+golden::Result cloud(int width, int height, bool color, bool transform, bool organized, std::uint32_t minDepth, std::uint32_t maxDepth, float scale) {
+    golden::Rng g(static_cast<std::uint64_t>(width * 131 + height));
+    std::vector<std::uint8_t> depth(2 * static_cast<std::size_t>(width) * height + 1), colors(3 * static_cast<std::size_t>(width) * height);
+    for(std::size_t i = 0; i + 1 < depth.size(); i += 2) {
+        const int k = g.below(10);
+        const auto d = static_cast<std::uint16_t>(k == 0 ? 0 : k == 1 ? 65535 - g.below(3) : k == 2 ? minDepth + g.below(3) - 1 : 1 + g.below(9000));
+        std::memcpy(&depth[i + 1], &d, 2);
+    }
+    for(auto& c : colors) c = static_cast<std::uint8_t>(g.next());
+    std::vector<float> rays(3 * static_cast<std::size_t>(width) * height);
+    for(int y = 0; y < height; ++y)
+        for(int x = 0; x < width; ++x) {
+            const auto i = 3 * (static_cast<std::size_t>(y) * width + x);
+            rays[i] = (x - 0.4f * width) / 400.5f;
+            rays[i + 1] = (y - 0.6f * height) / 401.25f;
+            rays[i + 2] = std::numeric_limits<float>::quiet_NaN();
+        }
+    const float e[12] = {0.99f, 0.1f, 0.01f, 0.1f, -0.1f, 0.99f, 0, -7.5f, 0, -0.01f, 1, 0.1f};
+    const auto count = static_cast<std::size_t>(width) * height;
+    const auto depthView = dai::imgproc::ConstImageView::wrap(depth.data() + 1, 2 * count, 2 * width, height, 2 * width, Elem::U8, 1);
+    const auto rayView = dai::imgproc::ConstImageView::wrap(rays.data(), rays.size() * sizeof(float), width, height, 12 * width, Elem::F32, 3);
+    const auto colorView = dai::imgproc::ConstImageView::wrap(colors.data(), colors.size(), width, height, 3 * width, Elem::U8, 3);
+    std::vector<float> out((color ? 4 : 3) * count + 8, -1.0f);
+    const auto n =
+        dai::imgproc::pointCloud(depthView, rayView, color ? &colorView : nullptr, transform ? e : nullptr, scale, minDepth, maxDepth, organized, out.data());
+    golden::Result r;
+    r.add(&n, sizeof n);
+    r.add(out.data(), n * (color ? 4 : 3) * sizeof(float), Elem::F32);
+    return r;
+}
+
+const std::vector<golden::Case> cases = {
+    {"points/cloud/organized/37x5", [] { return cloud(37, 5, false, false, true, 0, 65535, 0.001f); }},
+    {"points/cloud/sparse/transform/129x3", [] { return cloud(129, 3, false, true, false, 350, 6000, 0.1f); }},
+    {"points/cloud/color/organized/transform/65x2", [] { return cloud(65, 2, true, true, true, 100, 65535, 1.0f); }},
+    {"points/cloud/color/sparse/1x1", [] { return cloud(1, 1, true, false, false, 0, 65535, 0.03937f); }},
+    {"points/cloud/sparse/no_valid/7x1", [] { return cloud(7, 1, false, true, false, 65536, 65535, 0.001f); }},
+    {"points/cloud/organized/transform/16x2", [] { return cloud(16, 2, false, true, true, 0, 65535, 0.001f); }},
+    {"points/cloud/color/organized/9x3", [] { return cloud(9, 3, true, false, true, 200, 8000, -0.01f); }},
+    {"points/cloud/color/sparse/transform/71x4", [] { return cloud(71, 4, true, true, false, 0, 65535, 0.001f); }},
+    {"points/cloud/sparse/23x3", [] { return cloud(23, 3, false, false, false, 1, 9000, 0.5f); }},
+};
+
 // x86-64 builds the library without fused multiply-add, other CPUs can fuse it in the C++ mapping: there the last bits can differ
 bool same(float kernel, float cpp) {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -99,6 +144,10 @@ std::vector<std::pair<ImgTransformation, ImgTransformation>> pairs() {
 }
 
 }  // namespace
+
+TEST_CASE("points: the point clouds equal the recorded hashes", "[imgproc][points]") {
+    CHECK_THAT(golden::failures(cases, DAI_IMGPROC_TEST_DATA_DIR "/points.tsv"), Catch::Matchers::IsEmpty());
+}
 
 TEST_CASE("points: a batch gives the points of remapPointTo for each camera model pair", "[imgproc][points]") {
     for(int level = 0; level <= static_cast<int>(dai::imgproc::SimdLevel::Avx512); ++level) {

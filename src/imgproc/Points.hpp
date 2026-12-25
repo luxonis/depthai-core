@@ -29,5 +29,15 @@ struct PointRemapModels {
 
 std::uint64_t remapPoints(const ConstImageView& src, const ImageView& dst, const PointRemapParams& params, const PointRemapModels& models, bool normalized);
 
+std::size_t pointCloud(const ConstImageView& depthBytes,
+                       const ConstImageView& rays,
+                       const ConstImageView* color,
+                       const float* transform,
+                       float scale,
+                       std::uint32_t minDepth,
+                       std::uint32_t maxDepth,
+                       bool organized,
+                       float* points);
+
 }  // namespace imgproc
 }  // namespace dai

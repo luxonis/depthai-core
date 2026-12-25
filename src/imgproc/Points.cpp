@@ -21,5 +21,21 @@ std::uint64_t remapPoints(const ConstImageView& src, const ImageView& dst, const
     return firstBad;
 }
 
+std::size_t pointCloud(const ConstImageView& depthBytes,
+                       const ConstImageView& rays,
+                       const ConstImageView* color,
+                       const float* transform,
+                       float scale,
+                       std::uint32_t minDepth,
+                       std::uint32_t maxDepth,
+                       bool organized,
+                       float* points) {
+    std::uint64_t count = 0;
+    check(
+        dai_points_cloud(depthBytes.abi(), rays.abi(), color ? color->abi() : nullptr, transform, scale, minDepth, maxDepth, organized ? 1 : 0, points, &count),
+        "pointCloud");
+    return static_cast<std::size_t>(count);
+}
+
 }  // namespace imgproc
 }  // namespace dai
