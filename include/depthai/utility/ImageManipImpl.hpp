@@ -835,12 +835,14 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
 
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
-        clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
+    }
+    const auto warpedType = (mode & MODE_COLORMAP) ? VALID_TYPE_COLOR : type;
+    if(mode & (MODE_WARP | MODE_COLORMAP)) {
+        clrChange.build(getOutputFrameSpecs(warpedType), getOutputFrameSpecs(outputFrameType), warpedType, outputFrameType);
     }
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
-    size_t newWarpedSize =
-        getAlignedOutputFrameSize(isSingleChannelu8(type) && base.colormap != Colormap::NONE ? VALID_TYPE_COLOR : type, base.outputWidth, base.outputHeight);
+    size_t newWarpedSize = getAlignedOutputFrameSize(warpedType, base.outputWidth, base.outputHeight);
 
     if(!convertedFrame || convertedFrame->getOffsetSize() < newConvertedSize) convertedFrame = std::make_shared<ImageManipData>(newConvertedSize);
     if(!colormapFrame || colormapFrame->getOffsetSize() < newColormapSize) colormapFrame = std::make_shared<ImageManipData>(newColormapSize);
@@ -884,7 +886,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         }
         if(mode & MODE_COLORMAP) {
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
-            size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
+            size_t colormapDstStride = getOutputFrameSpecs(VALID_TYPE_COLOR).p1Stride;
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
@@ -904,7 +906,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             cv::applyColorMap(gray, color, cvColormap);
             cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
         }
-        if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
+        if(((mode & MODE_COLORMAP) ? VALID_TYPE_COLOR : type) != outputFrameType) {
             clrChange.apply(warpedFrame, dst);
         }
     }

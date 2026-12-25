@@ -17,8 +17,9 @@ void checkColormap(dai::ImgFrame::Type outputType) {
 
     constexpr int width = 640;
     constexpr int height = 400;
-    cv::Mat gray(height, width, CV_8UC1);
+    cv::Mat gray(height / 2, width / 2, CV_8UC1);
     cv::randu(gray, 0, 256);
+    cv::resize(gray, gray, {width, height}, 0, 0, cv::INTER_NEAREST);  // Blocks of 2x2 equal pixels: NV12 keeps their color
     cv::Mat expected;
     cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
 
@@ -42,10 +43,10 @@ void checkColormap(dai::ImgFrame::Type outputType) {
         auto result = output->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
         REQUIRE_FALSE(timedOut);
         REQUIRE(result != nullptr);
-        REQUIRE(result->getType() == Type::RGB888i);
+        REQUIRE(result->getType() == (outputType == Type::NONE ? Type::RGB888i : outputType));
         REQUIRE(result->getWidth() == width);
         REQUIRE(result->getHeight() == height);
-        REQUIRE(cv::norm(result->getCvFrame(), expected, cv::NORM_INF) == 0);
+        REQUIRE(cv::norm(result->getCvFrame(), expected, cv::NORM_INF) <= (outputType == Type::NV12 ? 4 : 0));
     }
     pipeline.stop();
 }
@@ -107,6 +108,10 @@ TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to the default out
 
 TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to RGB888i", "[ImageManip][Colormap]") {
     checkColormap(dai::ImgFrame::Type::RGB888i);
+}
+
+TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to other output types", "[ImageManip][Colormap]") {
+    checkColormap(GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::NV12));
 }
 
 TEST_CASE("Host ImageManip colormaps a centre crop of a non-square GRAY8 frame", "[ImageManip][Colormap]") {
