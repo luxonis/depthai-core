@@ -820,6 +820,7 @@ void WarpQ::buildUndistort(bool enable,
                 break;
             case Undistort::BuildStatus::NOT_USED:
             case Undistort::BuildStatus::ERROR:
+                undistortImpl = nullptr;
                 this->enableUndistort = false;
                 this->undistortOneShot = false;
                 break;
@@ -834,6 +835,7 @@ void WarpQ::buildUndistort(bool enable,
     } else {
         undistortImpl = nullptr;
         this->enableUndistort = false;
+        this->undistortOneShot = false;
     }
 }
 
