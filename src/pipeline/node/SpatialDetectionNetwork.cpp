@@ -3,6 +3,7 @@
 #include "../../utility/ErrorMacros.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/pipeline/node/NeuralDepth.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "nn_archive/NNArchive.hpp"
 #include "openvino/OpenVINO.hpp"
 #include "pipeline/DeviceNodeGroup.hpp"
@@ -204,7 +205,9 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<StereoDepth>&
                 align->outputAligned.link(spatialLocationCalculator->inputDepth);
             } break;
             case Platform::RVC2: {
+                DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
                 neuralNetwork->passthrough.link(stereo->inputAlignTo);
+                DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
                 stereo->depth.link(spatialLocationCalculator->inputDepth);
             } break;
             case Platform::RVC3:
@@ -214,7 +217,9 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<StereoDepth>&
         }
     } else {
         stereo->depth.link(spatialLocationCalculator->inputDepth);
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         stereo->setDepthAlign(camera->getBoardSocket());
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
     }
 }
 

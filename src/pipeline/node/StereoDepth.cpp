@@ -11,6 +11,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -37,49 +38,46 @@ std::shared_ptr<StereoDepth> StereoDepth::build(bool autoCreateCameras, PresetMo
         *left->requestOutput(size, std::nullopt, ImgResizeMode::CROP, fps), *right->requestOutput(size, std::nullopt, ImgResizeMode::CROP, fps), presetMode);
 }
 
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 StereoDepth::StereoDepth(std::unique_ptr<Properties> props)
     : DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthProperties>(std::move(props)),
       initialConfig(std::make_shared<decltype(properties.initialConfig)>(properties.initialConfig)) {}
+
+StereoDepth::~StereoDepth() = default;
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
 StereoDepth::Properties& StereoDepth::getProperties() {
     properties.initialConfig = *initialConfig;
     return properties;
 }
 
-void StereoDepth::loadMeshData(const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight) {
-    if(dataLeft.size() != dataRight.size()) {
-        throw std::runtime_error("StereoDepth | left and right mesh sizes must match");
-    }
+void StereoDepth::buildInternal() {
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    manipLeft->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
+    manipRight->initialConfig->setFrameType(ImgFrame::Type::GRAY8);
 
-    Asset meshAsset;
-    std::string assetKey;
-    meshAsset.alignment = 64;
+    manipLeft->setRunOnHost(false);
+    manipRight->setRunOnHost(false);
+    rectification->setRunOnHost(false);
 
-    meshAsset.setData(dataLeft);
-    assetKey = "meshLeft";
-    properties.mesh.meshLeftUri = assetManager.set(assetKey, meshAsset)->getRelativeUri();
+    manipLeft->out.link(rectification->input1);
+    manipRight->out.link(rectification->input2);
 
-    meshAsset.setData(dataRight);
-    assetKey = "meshRight";
-    properties.mesh.meshRightUri = assetManager.set(assetKey, meshAsset)->getRelativeUri();
+    rectification->syncedOutput.link(pairInternal);
 
-    properties.mesh.meshSize = static_cast<uint32_t>(meshAsset.getSize());
+    properties.enableRectification = false;
+    properties.enableFrameSync = false;
+#endif
 }
 
-void StereoDepth::loadMeshFiles(const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight) {
-    std::ifstream streamLeft(pathLeft, std::ios::binary);
-    if(!streamLeft.is_open()) {
-        throw std::runtime_error(fmt::format("StereoDepth | Cannot open mesh at path: {}", pathLeft));
-    }
-    std::vector<std::uint8_t> dataLeft = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(streamLeft), {});
+void StereoDepth::loadMeshData(const std::vector<std::uint8_t>&, const std::vector<std::uint8_t>&) {
+    throw std::runtime_error("StereoDepth | Custom rectification meshes are not supported any more: the Rectification subnode rectifies from the calibration");
+}
 
-    std::ifstream streamRight(pathRight, std::ios::binary);
-    if(!streamRight.is_open()) {
-        throw std::runtime_error(fmt::format("StereoDepth | Cannot open mesh at path: {}", pathRight));
-    }
-    std::vector<std::uint8_t> dataRight = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(streamRight), {});
-
-    loadMeshData(dataLeft, dataRight);
+void StereoDepth::loadMeshFiles(const std::filesystem::path&, const std::filesystem::path&) {
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    loadMeshData({}, {});
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
 void StereoDepth::setMeshStep(int width, int height) {
@@ -106,7 +104,7 @@ void StereoDepth::buildStage1() {
     auto pipeline = getParentPipeline();
     const auto linkedCamera = [&](const Input& input) -> std::pair<std::shared_ptr<Camera>, std::string> {
         for(const auto& connection : pipeline.getConnections()) {
-            if(connection.inputId == id && connection.inputName == input.getName() && connection.outputGroup == "dynamicOutputs") {
+            if(connection.inputId == input.getParent().id && connection.inputName == input.getName() && connection.outputGroup == "dynamicOutputs") {
                 return {std::dynamic_pointer_cast<Camera>(pipeline.getNode(connection.outputId)), connection.outputName};
             }
         }
@@ -146,7 +144,8 @@ void StereoDepth::setInputResolution(int width, int height) {
     properties.height = height;
 }
 void StereoDepth::setInputResolution(const std::tuple<int, int>& resolution) {
-    setInputResolution(std::get<0>(resolution), std::get<1>(resolution));
+    properties.width = std::get<0>(resolution);
+    properties.height = std::get<1>(resolution);
 }
 void StereoDepth::setOutputSize(int width, int height) {
     auto device = getDevice();
@@ -172,7 +171,7 @@ void StereoDepth::setDepthAlign(CameraBoardSocket camera) {
 }
 
 void StereoDepth::setRectification(bool enable) {
-    properties.enableRectification = enable;
+    rectification->enableRectification(enable);
 }
 void StereoDepth::setLeftRightCheck(bool enable) {
     initialConfig->setLeftRightCheck(enable);
@@ -212,7 +211,7 @@ void StereoDepth::useHomographyRectification(bool useHomographyRectification) {
 }
 
 void StereoDepth::enableDistortionCorrection(bool enableDistortionCorrection) {
-    useHomographyRectification(!enableDistortionCorrection);
+    properties.useHomographyRectification = !enableDistortionCorrection;
 }
 
 void StereoDepth::setBaseline(float baseline) {
@@ -236,7 +235,7 @@ void StereoDepth::setDepthAlignmentUseSpecTranslation(bool specTranslation) {
 }
 
 void StereoDepth::setAlphaScaling(float alpha) {
-    properties.alphaScaling = alpha;
+    rectification->setAlphaScaling(alpha);
 }
 
 void StereoDepth::setDefaultProfilePreset(PresetMode mode) {
@@ -311,7 +310,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(3);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_7x7);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_7x7);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -338,7 +337,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 15000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::FACE: {
@@ -347,7 +347,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(5);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -374,7 +374,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 30;
             initialConfig->postProcessing.thresholdFilter.maxRange = 3000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::HIGH_DETAIL: {
@@ -383,7 +384,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(5);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -410,7 +411,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 15000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         case PresetMode::ROBOTICS: {
@@ -419,7 +421,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);
             initialConfig->setSubpixelFractionalBits(3);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_7x7);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_7x7);
 
             initialConfig->postProcessing.filteringOrder = {StereoDepthConfig::PostProcessing::Filter::DECIMATION,
                                                             StereoDepthConfig::PostProcessing::Filter::MEDIAN,
@@ -446,7 +448,8 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.thresholdFilter.minRange = 0;
             initialConfig->postProcessing.thresholdFilter.maxRange = 10000;
 
-            setPostProcessingHardwareResources(3, 3);
+            properties.numPostProcessingShaves = 3;
+            properties.numPostProcessingMemorySlices = 3;
         } break;
 
         default:
@@ -489,7 +492,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
 
             initialConfig->setConfidenceThreshold(20);
             initialConfig->setLeftRightCheckThreshold(4);
-            initialConfig->setMedianFilter(MedianFilter::KERNEL_5x5);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::KERNEL_5x5);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setLeftRightCheck(false);
         } break;
@@ -528,7 +531,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
             initialConfig->postProcessing.speckleFilter.speckleRange = 200;
 
             initialConfig->setConfidenceThreshold(97);
-            initialConfig->setMedianFilter(MedianFilter::MEDIAN_OFF);
+            initialConfig->setMedianFilter(StereoDepthConfig::MedianFilter::MEDIAN_OFF);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setLeftRightCheck(true);
         } break;
@@ -539,9 +542,7 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
     }
 }
 
-void StereoDepth::setFrameSync(bool enableFrameSync) {
-    properties.enableFrameSync = enableFrameSync;
-}
+void StereoDepth::setFrameSync(bool) {}
 
 }  // namespace node
 }  // namespace dai
