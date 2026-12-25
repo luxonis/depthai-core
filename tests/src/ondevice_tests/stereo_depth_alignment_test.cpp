@@ -301,6 +301,11 @@ TEST_CASE("StereoDepth frames fit their data and transformation when decimation 
     pipeline.setCalibrationData(calibration());
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     configureStereo(*stereo, 1);
+    if(rvc4) {
+        stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT);
+    } else {
+        stereo->setDepthAlign(dai::CameraBoardSocket::CAM_B);
+    }
     auto leftQueue = stereo->left.createInputQueue();
     auto rightQueue = stereo->right.createInputQueue();
     auto configQueue = stereo->inputConfig.createInputQueue();
@@ -328,14 +333,17 @@ TEST_CASE("StereoDepth frames fit their data and transformation when decimation 
                 auto result = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
                 REQUIRE_FALSE(timedOut);
                 CAPTURE(decimation, pair, result->getType(), result->getWidth(), result->getHeight());
-                if(pair == 0) continue;                                             // The new config may reach the node after this pair
-                CHECK(static_cast<int>(result->getWidth()) >= WIDTH / decimation);  // RVC4 pads the decimated width to a multiple of 16
+                // The new config may reach the node after this pair
+                if(pair == 0) continue;
+                // RVC4 pads the decimated width to a multiple of 16
+                CHECK(static_cast<int>(result->getWidth()) >= WIDTH / decimation);
                 CHECK(static_cast<int>(result->getWidth()) < WIDTH / decimation + 16);
                 CHECK(result->getData().size() == static_cast<std::size_t>(result->getWidth() * result->getHeight() * result->getBytesPerPixel()));
                 const auto [width, height] = result->transformation.getSize();
                 CHECK(result->getHeight() == height);
                 CHECK(result->getWidth() >= width);
                 CHECK(result->getWidth() < width + (rvc4 ? 1 : 16));  // The RVC2 firmware leaves the padding out of the transformation
+                if(output == outputs[0]) checkSquarePixels(*result, false, 1.0f / decimation, 0, 0);
             }
         }
     }
