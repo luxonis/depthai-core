@@ -1,9 +1,9 @@
 // Ported from OpenCV 4.11.0 modules/flann/include/opencv2/flann/lsh_index.h, modules/stitching/src/matchers.cpp, modules/features2d/src/matchers.cpp, license: notices/opencv-derived-LICENSE
 
 use crate::abi::{export, require, src, DaiImage, Error};
-use crate::par;
 use crate::plane::Plane;
 use crate::rng::Rng;
+use crate::{features::Shared, par};
 
 const TABLES: usize = 12;
 const KEY_BITS: usize = 20;
@@ -139,7 +139,7 @@ impl<'a> Index<'a> {
 
     fn knn2_all(&self, queries: &Plane<u8>) -> Vec<[(i32, u32); 2]> {
         let mut out = vec![[NONE; 2]; queries.height()];
-        let ptr = SendPtr(out.as_mut_ptr());
+        let ptr = Shared(out.as_mut_ptr());
         par::rows(queries.height(), 1, queries.height() as f64 * NS_PER_QUERY, |r| {
             let p = &ptr;
             for i in r {
@@ -166,9 +166,6 @@ impl<'a> Index<'a> {
         best
     }
 }
-
-struct SendPtr<T>(*mut T);
-unsafe impl<T> Sync for SendPtr<T> {}
 
 fn fill_xor_mask(key: u32, lowest_index: i32, level: u32, out: &mut Vec<u32>) {
     out.push(key);

@@ -1,0 +1,14 @@
+features/dot/0x5	7abebb90e73faeeb
+features/dot/1x1x1	0674324a221c8bdf
+features/dot/1x7x3	bd7db8309477a888
+features/dot/7x1x3	2d05db4ca6d1424e
+features/dot/3x5x0	481a52cb06432423
+features/dot/17x33x65	51c820f06538522b
+features/dot/129x130x64	5dd043cad1a654c7
+features/dot/300x400x128	0aaf7ff950c13590
+features/dot/1000x1000x64	ab47861ace267210
+features/dot/200x260x64-ties	b1172d196a7c322f
+features/dot/150x140x16-nan	b4a9c1cff4301e53
+features/dot/150x140x16-inf	303ebd7aadc76d38
+features/dot/90x70x5-zeros	491ebe87965b4846
+features/dot/3x300x64-ties	92c762f4abb3a2f4

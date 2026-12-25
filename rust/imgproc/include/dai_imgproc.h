@@ -86,6 +86,7 @@ int32_t dai_estimate_match_pairs(int32_t n_pairs, const int32_t* offsets, const 
 int32_t dai_estimate_component(int32_t n, const double* confidence, float threshold, int32_t* indices, int32_t* kept);
 int32_t dai_estimate_cameras(int32_t n, const int32_t* sizes, const int32_t* kp_offsets, const float* kp, const double* h, const uint8_t* has_h, const int32_t* num_inliers, const double* confidence, const int32_t* m_offsets, const int32_t* matches, const uint8_t* mask, int32_t n_edges, const int32_t* edges, double conf_thresh, int32_t wave, double* cams, int32_t* status);
 
+int32_t dai_features_dot_match(const double* reference, uint32_t reference_count, const double* target, uint32_t target_count, uint32_t size, uint32_t* best_target, double* best_value, uint32_t* best_reference);
 int32_t dai_features_fast(const DaiImage* img, int32_t threshold, int32_t border, int32_t* xs, int32_t* ys, int32_t* scores, uint32_t capacity, uint32_t* count);
 int32_t dai_features_match(const DaiImage* desc1, const DaiImage* desc2, float match_conf, uint64_t* rng_state, int32_t* queries, int32_t* trains, uint32_t capacity, uint32_t* count);
 int32_t dai_features_orb_level_features(int32_t nfeatures, int32_t* out);

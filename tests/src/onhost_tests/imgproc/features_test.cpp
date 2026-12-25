@@ -2,7 +2,9 @@
 
 #include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <exception>
+#include <limits>
 
 #include "golden.hpp"
 
@@ -117,6 +119,38 @@ golden::Case match(std::string name, int n1, int n2, Descriptors kind, float con
             }};
 }
 
+enum class Values : int { Normal = 0, Ties = 1, Nan = 2, Inf = 3, Zeros = 4 };
+
+std::vector<double> dotDescriptors(int n, int size, Values kind, Rng& g) {
+    std::vector<double> d(static_cast<std::size_t>(n) * size);
+    for(auto& v : d) {
+        const int p = g.below(1000);
+        v = (static_cast<double>(g.below(2001)) - 1000.0) / 8000.0 + static_cast<double>(g.below(1 << 20)) * 1e-12;
+        if(kind == Values::Ties) v = (g.below(5) - 2) / 8.0;
+        if(kind == Values::Nan && p < 3) v = std::numeric_limits<double>::quiet_NaN();
+        if(kind == Values::Inf && p < 3) v = p < 1 ? -INFINITY : INFINITY;
+        if(kind == Values::Zeros) v = p < 450 ? 0.0 : p < 900 ? -0.0 : p < 950 ? 1e-3 : -1e-3;
+    }
+    return d;
+}
+
+golden::Case dot(std::string name, int n, int m, int size, Values kind, std::uint64_t seed) {
+    return {"features/dot/" + name, [=] {
+                Rng g(seed);
+                const auto a = dotDescriptors(n, size, kind, g), b = dotDescriptors(m, size, kind, g);
+                try {
+                    const auto d = dai::imgproc::matchByDotProduct(a.data(), n, b.data(), m, size);
+                    Result r;
+                    r.add(d.bestTarget.data(), d.bestTarget.size() * sizeof(std::uint32_t));
+                    r.add(d.bestValue.data(), d.bestValue.size() * sizeof(double), Elem::F64);
+                    r.add(d.bestReference.data(), d.bestReference.size() * sizeof(std::uint32_t));
+                    return r;
+                } catch(const std::exception&) {
+                    return error();
+                }
+            }};
+}
+
 }  // namespace
 
 TEST_CASE("features: the LSH matcher equals the recorded OpenCV 4.11 hashes", "[imgproc][features]") {
@@ -134,6 +168,26 @@ TEST_CASE("features: the LSH matcher equals the recorded OpenCV 4.11 hashes", "[
         match("200x220-conf1", 200, 220, Descriptors::Clustered, 1.0f, fixed, 10),
     };
     CHECK_THAT(golden::failures(cases, DAI_IMGPROC_TEST_DATA_DIR "/features.tsv"), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("features: the dot product matcher equals the recorded hashes of the XFeat matrix code", "[imgproc][features]") {
+    const std::vector<golden::Case> cases{
+        dot("0x5", 0, 5, 4, Values::Normal, 1),
+        dot("1x1x1", 1, 1, 1, Values::Normal, 2),
+        dot("1x7x3", 1, 7, 3, Values::Normal, 3),
+        dot("7x1x3", 7, 1, 3, Values::Normal, 4),
+        dot("3x5x0", 3, 5, 0, Values::Normal, 5),
+        dot("17x33x65", 17, 33, 65, Values::Normal, 6),
+        dot("129x130x64", 129, 130, 64, Values::Normal, 7),
+        dot("300x400x128", 300, 400, 128, Values::Normal, 8),
+        dot("1000x1000x64", 1000, 1000, 64, Values::Normal, 9),
+        dot("200x260x64-ties", 200, 260, 64, Values::Ties, 10),
+        dot("150x140x16-nan", 150, 140, 16, Values::Nan, 11),
+        dot("150x140x16-inf", 150, 140, 16, Values::Inf, 12),
+        dot("90x70x5-zeros", 90, 70, 5, Values::Zeros, 13),
+        dot("3x300x64-ties", 3, 300, 64, Values::Ties, 14),
+    };
+    CHECK_THAT(golden::failures(cases, DAI_IMGPROC_TEST_DATA_DIR "/features_dot.tsv"), Catch::Matchers::IsEmpty());
 }
 
 #ifdef GOLDEN_GLIBC_MATH

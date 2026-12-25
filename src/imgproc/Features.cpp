@@ -160,5 +160,19 @@ std::vector<Match> matchFeatures(const ImageFeatures& features1, const ImageFeat
     for(std::uint32_t i = 0; i < count; ++i) out[i] = {queries[i], trains[i]};
     return out;
 }
+
+DotMatches matchByDotProduct(const double* reference, std::size_t referenceCount, const double* target, std::size_t targetCount, std::size_t size) {
+    DotMatches out{std::vector<std::uint32_t>(referenceCount), std::vector<double>(referenceCount), std::vector<std::uint32_t>(targetCount)};
+    check(dai_features_dot_match(reference,
+                                 static_cast<std::uint32_t>(referenceCount),
+                                 target,
+                                 static_cast<std::uint32_t>(targetCount),
+                                 static_cast<std::uint32_t>(size),
+                                 out.bestTarget.data(),
+                                 out.bestValue.data(),
+                                 out.bestReference.data()),
+          "matchByDotProduct");
+    return out;
+}
 }  // namespace imgproc
 }  // namespace dai
