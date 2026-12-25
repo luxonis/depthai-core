@@ -32,7 +32,11 @@ fn nearest_coord(v: f32) -> i32 {
 }
 
 fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) {
-    for i in 0..frac.len() {
+    #[cfg(target_arch = "aarch64")]
+    let done = neon::fixed_rows(mx, my, xy, frac);
+    #[cfg(not(target_arch = "aarch64"))]
+    let done = 0;
+    for i in done..frac.len() {
         let (x, y) = match my {
             Some(my) => (mx[i], my[i]),
             None => (mx[2 * i], mx[2 * i + 1]),
@@ -134,4 +138,36 @@ fn compose_one(outer: &Plane<i32>, i: i32, pitch: usize) -> Option<i32> {
     }
     let (y, x) = (i as usize / pitch, i as usize % pitch);
     (y < outer.height() && x < outer.width()).then(|| outer.row(y)[x])
+}
+
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use super::{INTER_BITS, TAB};
+    use std::arch::aarch64::*;
+
+    pub fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) -> usize {
+        let n = frac.len() / 8 * 8;
+        assert!(xy.len() >= 2 * n && my.map_or(mx.len() >= 2 * n, |my| mx.len() >= n && my.len() >= n));
+        let round = |v: float32x4_t| unsafe {
+            let v = vmulq_n_f32(v, TAB as f32);
+            vbslq_s32(vcaltq_f32(v, vdupq_n_f32(2_147_483_648.0)), vcvtnq_s32_f32(v), vdupq_n_s32(i32::MIN))
+        };
+        for i in (0..n).step_by(8) {
+            unsafe {
+                let (x, y) = match my {
+                    Some(my) => (vld1q_f32_x2(mx.as_ptr().add(i)), vld1q_f32_x2(my.as_ptr().add(i))),
+                    None => {
+                        let (a, b) = (vld2q_f32(mx.as_ptr().add(2 * i)), vld2q_f32(mx.as_ptr().add(2 * i + 8)));
+                        (float32x4x2_t(a.0, b.0), float32x4x2_t(a.1, b.1))
+                    }
+                };
+                let (x, y) = ([round(x.0), round(x.1)], [round(y.0), round(y.1)]);
+                let pixel = |v: [int32x4_t; 2]| vcombine_s16(vqshrn_n_s32::<{ INTER_BITS as i32 }>(v[0]), vqshrn_n_s32::<{ INTER_BITS as i32 }>(v[1]));
+                let part = |v: [int32x4_t; 2]| vandq_s16(vcombine_s16(vmovn_s32(v[0]), vmovn_s32(v[1])), vdupq_n_s16(TAB as i16 - 1));
+                vst2q_s16(xy.as_mut_ptr().add(2 * i), int16x8x2_t(pixel(x), pixel(y)));
+                vst1q_u16(frac.as_mut_ptr().add(i), vreinterpretq_u16_s16(vmlaq_n_s16(part(x), part(y), TAB as i16)));
+            }
+        }
+        n
+    }
 }

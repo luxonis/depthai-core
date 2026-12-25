@@ -377,7 +377,7 @@ kernel void sp_zero(int w, int h, global int* size) {
 #define SP_SLOTS 128
 inline void sp_add(local int* keys, local int* vals, volatile global int* size, int maxsize, int r, int n) {
     int k = r & (SP_SLOTS - 1);
-    for (int probe = 0; probe < SP_SLOTS; ++probe) {
+    for (int probe = 0; probe < 4; ++probe) {
         int old = atomic_cmpxchg(&keys[k], -1, r);
         if (old == -1 || old == r) {
             atomic_add(&vals[k], n);

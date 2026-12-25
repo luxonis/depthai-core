@@ -50,7 +50,7 @@ pub(super) fn band_fast_u8(p: &PlanRef, s: &Plane<u8>, out: &mut impl Rows<u8>, 
 fn fast_u8_cn<const CN: usize>(p: &PlanRef, s: &Plane<u8>, out: &mut impl Rows<u8>, r: Range<usize>) {
     let (kx, ky) = (p.p[0] as usize, p.p[1] as usize);
     let scale = 1.0f32 / (kx * ky) as f32;
-    let fast = kx == 2 && ky == 2 && CN != 2;
+    let fast = kx == 2 && ky == 2;
     let mut col = vec![0i32; (s.width() / kx) * kx * CN];
     for (j, dy) in r.enumerate() {
         let o = out.row(j);
@@ -95,8 +95,9 @@ fn mean2x2<T: Copy + Into<u32> + TryFrom<u32>, const CN: usize>(a: &[T], b: &[T]
     let blocks = a.chunks_exact(2 * CN).zip(b.chunks_exact(2 * CN));
     for (o, (a, b)) in out.chunks_exact_mut(CN).zip(blocks) {
         for c in 0..CN {
-            let v = (a[c].into() + a[c + CN].into() + b[c].into() + b[c + CN].into() + 2) >> 2;
-            o[c] = T::try_from(v).ok().expect("the mean of 4 values fits");
+            let s = a[c].into() + a[c + CN].into() + b[c].into() + b[c + CN].into();
+            let half = if CN == 2 { 1 + ((s >> 2) & 1) } else { 2 };
+            o[c] = T::try_from((s + half) >> 2).ok().expect("the mean of 4 values fits");
         }
     }
 }
@@ -231,14 +232,23 @@ mod neon {
         while x + 8 <= px {
             unsafe {
                 let (pa, pb, po) = (a.as_ptr().add(2 * x * CN), b.as_ptr().add(2 * x * CN), out.as_mut_ptr().add(x * CN));
-                let m = |p: uint8x16_t, q: uint8x16_t| vrshrn_n_u16::<2>(vaddq_u16(vpaddlq_u8(p), vpaddlq_u8(q)));
+                let m = |p: uint8x16_t, q: uint8x16_t| {
+                    let s = vaddq_u16(vpaddlq_u8(p), vpaddlq_u8(q));
+                    if CN == 2 {
+                        let one = vdupq_n_u16(1);
+                        vshrn_n_u16::<2>(vaddq_u16(s, vaddq_u16(one, vandq_u16(vshrq_n_u16::<2>(s), one))))
+                    } else {
+                        vrshrn_n_u16::<2>(s)
+                    }
+                };
                 if CN == 1 {
                     vst1_u8(po, m(vld1q_u8(pa), vld1q_u8(pb)));
-                } else if CN == 3 {
+                } else if CN == 2 {
+                    let (s, t) = (vld2q_u8(pa), vld2q_u8(pb));
+                    vst2_u8(po, uint8x8x2_t(m(s.0, t.0), m(s.1, t.1)));
+                } else {
                     let (s, t) = (vld3q_u8(pa), vld3q_u8(pb));
                     vst3_u8(po, uint8x8x3_t(m(s.0, t.0), m(s.1, t.1), m(s.2, t.2)));
-                } else {
-                    return x * CN;
                 }
             }
             x += 8;
