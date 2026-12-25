@@ -39,6 +39,9 @@ elseif(APPLE)
     set(_rust_native_libs System c m)
 else()
     set(_rust_format elf)
+    if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        set(_rust_format raw)
+    endif()
     set(_rust_archive_name libdai_imgproc.a)
     set(_rust_native_libs gcc_s util rt pthread m dl c)
 endif()
@@ -111,5 +114,16 @@ add_custom_command(OUTPUT "${DEPTHAI_RUST_ARCHIVE}"
 add_custom_target(depthai-imgproc-rust-build DEPENDS "${DEPTHAI_RUST_ARCHIVE}")
 
 add_library(depthai-imgproc-rust INTERFACE)
-target_link_libraries(depthai-imgproc-rust INTERFACE "$<BUILD_INTERFACE:${DEPTHAI_RUST_ARCHIVE}>"
-                      "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/${_rust_archive_name}>" ${_rust_native_libs})
+if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    set(_rust_exports "${CMAKE_CURRENT_LIST_DIR}/../rust/imgproc/exports.map")
+    add_library(dai_imgproc SHARED "${CMAKE_CURRENT_LIST_DIR}/../rust/imgproc/include/dai_imgproc.h")
+    set_target_properties(dai_imgproc PROPERTIES LINKER_LANGUAGE CXX LINK_DEPENDS "${DEPTHAI_RUST_ARCHIVE};${_rust_exports}")
+    add_dependencies(dai_imgproc depthai-imgproc-rust-build)
+    target_link_options(dai_imgproc PRIVATE "LINKER:--gc-sections,--version-script=${_rust_exports}"
+                                            "LINKER:--whole-archive,${DEPTHAI_RUST_ARCHIVE},--no-whole-archive")
+    target_link_libraries(dai_imgproc PRIVATE ${_rust_native_libs})
+    target_link_libraries(depthai-imgproc-rust INTERFACE "$<BUILD_INTERFACE:$<TARGET_FILE:dai_imgproc>>")
+else()
+    target_link_libraries(depthai-imgproc-rust INTERFACE "$<BUILD_INTERFACE:${DEPTHAI_RUST_ARCHIVE}>"
+                          "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/${_rust_archive_name}>" ${_rust_native_libs})
+endif()

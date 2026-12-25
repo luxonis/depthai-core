@@ -46,7 +46,12 @@ tests/src/onhost_tests/imgproc/   golden tests: <module>_test.cpp and the record
 ## Build
 
 The depthai-core build compiles the crate (`cmake/depthaiRust.cmake`): pinned Rust 1.89.0, one code unit, fat LTO,
-about 40 s. Only the symbols `dai_*` stay global, and they are hidden. For work on the crate alone:
+about 40 s. Only the symbols `dai_*` stay global, and they are hidden.
+
+In the RVC4 firmware the crate is a library of its own, `libdai_imgproc.so`, next to the program. The objects of stable
+Rust have no BTI mark, and one object without it switches the branch protection off for the whole program.
+
+For work on the crate alone:
 
 ```bash
 cargo build --release                  # the same flags as CMake; measure only with this build

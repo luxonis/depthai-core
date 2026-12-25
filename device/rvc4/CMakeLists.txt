@@ -1034,7 +1034,7 @@ DepthaiModelsKbDownload(
 set(TARGET_DEVICE_EXECUTABLE depthai-device-rvc4)
 
 add_executable(${TARGET_DEVICE_EXECUTABLE} src/main.cpp)
-# Finds libdynamic_calibration.so next to the executable
+# Finds libdynamic_calibration.so and libdai_imgproc.so next to the executable
 set_target_properties(${TARGET_DEVICE_EXECUTABLE} PROPERTIES BUILD_RPATH "$ORIGIN")
 target_sources(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
@@ -1134,6 +1134,7 @@ add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     ${DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS}
     ${DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS}
     COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so" "${DYNAMIC_CALIBRATION_RELEASE}"
+    COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so" "$<TARGET_FILE:dai_imgproc>"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_SOURCE_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPTHAI_DEVICE_BINARY_DIR}/legal"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_RVC4_VENDOR_LEGAL_DIR}/legal/DEPTHAI-EULA.txt" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
@@ -1145,6 +1146,7 @@ add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
         ${DEPTHAI_DEVICE_DSP_SKELS_IN_FWP}
         "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}"
         "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so"
+        "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
         ${DEPTHAI_MODELS_KB_RESOURCE_LIST}
         ${DEPTHAI_CUSTOM_SCRIPTS_OUTPUT_DIR}
         ${DEPTHAI_DEVICE_FWP_LEGAL_FILES}
