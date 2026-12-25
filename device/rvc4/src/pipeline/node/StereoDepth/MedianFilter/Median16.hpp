@@ -149,6 +149,7 @@ inline void median3x3(const Img16& src, uint16_t* dst, int64_t dstStep, int y0, 
 constexpr int TILE = 256;  // columns that the 5x5 filter handles together, so that its intermediate rows stay in the first level cache
 using Sorted5 = uint16_t[5][TILE + LANES];
 using Sorted10 = uint16_t[10][TILE + LANES];
+// The short loops over k are unrolled: otherwise GCC keeps the vectors in memory at -O2 and the filter takes 1.7 times as long
 
 // Sorts the five horizontal neighbours of each pixel of one input row
 inline void sortRow5(const Img16& src, int y, int x0, int count, Sorted5& out) {
@@ -156,6 +157,7 @@ inline void sortRow5(const Img16& src, int y, int x0, int count, Sorted5& out) {
     copyPadded(src, y, x0, count, 2, padded);
     for(int x = 0; x < count; x += LANES) {
         Vec v[5];
+#pragma GCC unroll 10
         for(int k = 0; k < 5; ++k) v[k] = load(padded + x + k);
         // Sorting network for five values
         sortPair(v[0], v[1]);
@@ -167,12 +169,14 @@ inline void sortRow5(const Img16& src, int y, int x0, int count, Sorted5& out) {
         sortPair(v[0], v[2]);
         sortPair(v[1], v[3]);
         sortPair(v[1], v[2]);
+#pragma GCC unroll 10
         for(int k = 0; k < 5; ++k) store(out[k] + x, v[k]);
     }
 }
 inline void mergeRows5(const Sorted5& a, const Sorted5& b, int count, Sorted10& out) {
     for(int x = 0; x < count; x += LANES) {
         Vec v[10];
+#pragma GCC unroll 10
         for(int k = 0; k < 5; ++k) {
             v[k] = load(a[k] + x);
             v[k + 5] = load(b[k] + x);
@@ -192,6 +196,7 @@ inline void mergeRows5(const Sorted5& a, const Sorted5& b, int count, Sorted10& 
         sortPair(v[6], v[7]);
         sortPair(v[8], v[5]);
         constexpr int order[10] = {0, 1, 2, 3, 4, 6, 7, 8, 5, 9};
+#pragma GCC unroll 10
         for(int k = 0; k < 10; ++k) store(out[k] + x, v[order[k]]);
     }
 }
@@ -209,6 +214,7 @@ inline void medianRows5(
     };
     for(int x = 0; x < count; x += LANES) {
         Vec p[10], q[10];
+#pragma GCC unroll 10
         for(int k = 0; k < 10; ++k) {
             p[k] = load(upper[k] + x);
             q[k] = load(lower[k] + x);
