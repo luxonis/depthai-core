@@ -95,11 +95,17 @@ void remapRow(const RemapSource& source,
     int i = 0;
 #ifdef __aarch64__
     const uint16x8_t limitX = vdupq_n_u16(std::clamp(source.width - 1, 0, 32768)), limitY = vdupq_n_u16(std::clamp(source.height - 1, 0, 32768));
+    const uint16x8_t width = vdupq_n_u16(std::min(source.width, 32768)), height = vdupq_n_u16(std::min(source.height, 32768)), one = vdupq_n_u16(1);
     for(; i + 8 <= count; i += 8) {
         const uint16x8x2_t xy = vld2q_u16((const uint16_t*)positions + 2 * i);
         const uint16x8_t x = xy.val[0], y = xy.val[1];
         const uint16x8_t inside = vandq_u16(vcltq_u16(x, limitX), vcltq_u16(y, limitY));  // Unsigned: negative positions are above every limit
         if(vminvq_u16(inside) == 0) {
+            const uint16x8_t outside = vorrq_u16(vcgtq_u16(vaddq_u16(x, one), width), vcgtq_u16(vaddq_u16(y, one), height));  // -1 still blends with the edge
+            if(vminvq_u16(outside) != 0) {
+                for(int k = i; k < i + 8; ++k) std::copy_n(source.border, CHANNELS, output + CHANNELS * k);
+                continue;
+            }
             for(int k = i; k < i + 8; ++k) remapPixel<CHANNELS>(source, positions[2 * k], positions[2 * k + 1], fractions[k], output + CHANNELS * k);
             continue;
         }
