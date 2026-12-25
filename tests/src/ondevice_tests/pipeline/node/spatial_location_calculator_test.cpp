@@ -1148,3 +1148,51 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
     CHECK(empty.depthMin == 0);
     CHECK(empty.depthMax == 0);
 }
+
+TEST_CASE("Detections are paired with depth of the same time when one input starts late") {
+    const auto [firstDepth, firstDetections] = GENERATE(table<int, int>({{0, 0}, {1, 0}, {2, 0}, {0, 1}}));
+    CAPTURE(firstDepth, firstDetections);
+    constexpr int numFrames = 10;
+    constexpr auto period = std::chrono::milliseconds(66);
+
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("Only the RVC2 firmware pairs by timestamp");
+
+    auto spatial = pipeline.create<dai::node::SpatialLocationCalculator>();
+    spatial->inputDepth.setBlocking(true);
+    auto depthQueue = spatial->inputDepth.createInputQueue(numFrames);
+    auto detectionsQueue = spatial->inputDetections.createInputQueue(numFrames);
+    auto outputQueue = spatial->outputDetections.createOutputQueue(numFrames);
+    auto passthroughQueue = spatial->passthroughDepth.createOutputQueue(numFrames);
+    pipeline.start();
+
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{{100.0F, 0.0F, 80.0F}}, {{0.0F, 100.0F, 60.0F}}, {{0.0F, 0.0F, 1.0F}}}};
+    const cv::Mat depthMat(120, 160, CV_16UC1, cv::Scalar(1000));
+    const auto start = std::chrono::steady_clock::now();
+    for(int i = 0; i < numFrames; ++i) {
+        auto depth = createDepthFrame(depthMat, intrinsics);
+        depth->setSequenceNum(i);
+        depth->setTimestamp(start + i * period);
+        depth->setTimestampDevice(start + i * period);
+        if(i >= firstDepth) depthQueue->send(depth);
+        if(i >= firstDetections) {
+            auto detections = std::make_shared<dai::ImgDetections>();
+            detections->setSequenceNum(i);
+            detections->setTimestamp(start + i * period);
+            detections->setTimestampDevice(start + i * period);
+            detections->transformation = depth->transformation;
+            detectionsQueue->send(detections);
+        }
+    }
+
+    // The frame period is known from the second pair on
+    for(int i = 0, last = 0; last < numFrames - 1; ++i) {
+        bool timedOut = false;
+        auto detections = outputQueue->get<dai::SpatialImgDetections>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        auto depth = passthroughQueue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        last = static_cast<int>(depth->getSequenceNum());
+        if(i > 0) CHECK(detections->getSequenceNum() == depth->getSequenceNum());
+    }
+}
