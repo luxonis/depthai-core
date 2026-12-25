@@ -4,8 +4,8 @@
 
 namespace classical {
 
-// OpenCL sources of the classical stereo method as Python %-format templates (from the
-// reference method.py; substituted by ClassicalStereo).
+// OpenCL sources of the classical stereo method as Python %-format templates (generated from the
+// reference method.py by tools/gen_kernels.py; substituted by ClassicalStereo).
 // kKernelTemplate: the main program (method.py KERNELS).
 extern const char* const kKernelTemplate;
 extern const char* const kKernelPrefix_wi;  // the part of kKernelTemplate that the "wi" program needs

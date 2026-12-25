@@ -145,7 +145,8 @@ void createGpuContext(cl_context& context, cl_device_id& deviceId) {
 }
 
 // Program-binary cache for the classical engine: env DEPTHAI_GPUSTEREO_CACHE_DIR, default
-// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile every start) if it cannot be created.
+// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile every start, ~4 s) if it
+// cannot be created.
 std::string classicalCacheDir(const std::shared_ptr<spdlog::async_logger>& logger) {
     const char* env = std::getenv("DEPTHAI_GPUSTEREO_CACHE_DIR");
     std::string dir = env ? env : "/data/.cache/depthai/gpustereo";
@@ -266,8 +267,6 @@ void encodeClassicalOutputs(const float* d, const float* c, size_t n, int thresh
 namespace dai {
 namespace gate {
 
-// Compiles the GPU_ONLY kernels of the last used input size (1280x800 at first) into the disk cache in the background,
-// so the first pipeline after a firmware or driver change does not wait for them. No-op when they are cached.
 void GPUStereo::startCacheWarmup() {
     if(!dai::utils::hasGPU()) return;
     std::lock_guard<std::mutex> lock(gWarmupMutex);

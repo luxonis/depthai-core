@@ -509,7 +509,7 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     v["ALUT"] = dtLut256(kAggSS, kAggSR);
     v["FLUT"] = dtLut256(kFillSS, kFillSR);
     v["QLUT"] = dtLut256(0.5 * kRobustFillSS, kRobustFillSR);
-    // 8-lane wave SGM layout: Sv pixel stride 16 in the GPU-only mode (Lr in its upper half),
+    // 8-lane wave SGM layout (node, see gen_kernels.py): Sv pixel stride 16 in the GPU-only mode (Lr in its upper half),
     // NT in the GPU+CPU mode (the CPU reads Sv); the Ld scratch in V's unused upper half when NT >= 16, else in Ld
     I("SV8S", cfg.mode == Mode::GPU_ONLY ? 16 : g.NT);
     v["LD8"] = std::string(g.NT >= 16 ? "V[(size_t)(i) * NT + 8 + sub]" : "Ld[(size_t)(i) * NT + sub]");
@@ -561,7 +561,6 @@ std::string ClassicalStereo::buildOptions(cl_device_id dev) {
     return deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos ? "-cl-std=CL2.0" : "";
 }
 
-// The FW x FH input (row pitch srcStride, 0 = packed) into the outW x outH engine input: edge replication.
 static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst, size_t srcStride = 0) {
     const size_t stride = srcStride ? srcStride : (size_t)g.FW;
     if(!g.pad && stride == (size_t)g.FW) {
@@ -1120,7 +1119,7 @@ void Pipeline::run(const uint8_t* left, const uint8_t* right, Result& out) {
                (int32_t)(3 * n), deff, (int32_t)y0);
     };
     bool splitDone = false;
-    // NL lanes per pixel in the 16-lane wave kernels (NT rounded up to 8 / 16 / 32)
+    // NL lanes per pixel in the 16-lane wave kernels (NT rounded up to 8 / 16 / 32, see gen_kernels.py)
     const size_t NL = NT <= 8 ? 8 : NT <= 16 ? 16 : 32;
     const size_t pp8 = kWLS / 8, pp16 = kWLS / NL, pp8a = kWLSA8 / 8;
 
@@ -1594,7 +1593,6 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                 std::filesystem::create_directories(cacheDir, ec);
                 if(!ec) {
                     if(prunedCacheDirs().insert(cfg.kernelCacheDir + "|" + drvDirName).second) {
-                        // increment(ec): the range-for increment throws, and a failed cleanup must not fail the build
                         for(std::filesystem::directory_iterator it(cfg.kernelCacheDir, ec), end; !ec && it != end; it.increment(ec)) {
                             const auto nm = it->path().filename().string();
                             std::error_code entryEc;
@@ -1663,7 +1661,6 @@ std::vector<std::string> ClassicalStereo::Impl::programSources() const {
     return sources;
 }
 
-// Every value that formatValues() puts into the sources: equal keys mean identical programs.
 static std::tuple<Mode, int, int, int, int, int> programKey(const Config& cfg, const Geometry& g) {
     return std::make_tuple(cfg.mode, g.cell, g.BLR, g.D, g.QTY, g.NT);
 }
