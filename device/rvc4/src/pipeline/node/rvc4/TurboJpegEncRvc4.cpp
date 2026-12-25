@@ -610,6 +610,9 @@ std::tuple<bool, std::string> TurboJpegEncRvc4::encode(const std::shared_ptr<dai
     }
 
     const DmaBufSyncGuard dmaReadSync(getReadableDmaBufFd(frame->data), DMA_BUF_SYNC_READ);
+    if(!dmaReadSync.ok()) {
+        return {false, "Failed to sync JPEG_TURBO input DMA buffer for CPU read"};
+    }
 
     const int clampedQuality = std::clamp(quality, 1, 100);
     const int numStrips = (height + ROWS_PER_STRIP - 1) / ROWS_PER_STRIP;

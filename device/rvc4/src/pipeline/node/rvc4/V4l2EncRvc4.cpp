@@ -574,6 +574,10 @@ std::tuple<bool, std::string> V4l2EncRvc4::pushFrame(std::shared_ptr<dai::ImgFra
         }
 
         const DmaBufSyncGuard srcReadSync(getReadableDmaBufFd(frame->data), DMA_BUF_SYNC_READ);
+        if(!srcReadSync.ok()) {
+            releaseSlot();
+            return {false, "Failed to sync V4L2 input DMA buffer for CPU read"};
+        }
         const DmaBufSyncGuard dstWriteSync(stagingBuf->fd(), DMA_BUF_SYNC_WRITE);
         if(!dstWriteSync.ok()) {
             releaseSlot();
@@ -846,47 +850,51 @@ bool V4l2EncRvc4::drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, st
             const std::size_t maxSize = slotBuf->getMaxSize();
             if(bytesUsed <= maxSize) {
                 const DmaBufSyncGuard captureReadSync(slotBuf->fd(), DMA_BUF_SYNC_READ);
-                const std::uint8_t* ptr = slotBuf->getData().data() + dataOffset;
-                const std::size_t len = bytesUsed - dataOffset;
-                constexpr std::uint32_t V4L2_BUF_FLAG_CODEC_CONFIG = 0x01000000U;
-                constexpr std::uint32_t FRAME_TYPE_FLAGS = V4L2_BUF_FLAG_KEYFRAME | V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME;
-                const bool isCodecConfigOnly = ((buf.flags & V4L2_BUF_FLAG_CODEC_CONFIG) != 0U) && ((buf.flags & FRAME_TYPE_FLAGS) == 0U);
-                if(isCodecConfigOnly) {
-                    pendingCodecConfig.insert(pendingCodecConfig.end(), ptr, ptr + len);
+                if(!captureReadSync.ok()) {
+                    setError("Failed to sync V4L2 capture DMA buffer for CPU read");
                 } else {
-                    const std::uint64_t ptsUs =
-                        (buf.timestamp.tv_sec >= 0 && buf.timestamp.tv_usec >= 0)
-                            ? (static_cast<std::uint64_t>(buf.timestamp.tv_sec) * 1000000ULL + static_cast<std::uint64_t>(buf.timestamp.tv_usec))
-                            : 0ULL;
-                    PendingMeta meta = popPendingMeta(ptsUs);
-                    encoderStarted.store(true, std::memory_order_release);
+                    const std::uint8_t* ptr = slotBuf->getData().data() + dataOffset;
+                    const std::size_t len = bytesUsed - dataOffset;
+                    constexpr std::uint32_t V4L2_BUF_FLAG_CODEC_CONFIG = 0x01000000U;
+                    constexpr std::uint32_t FRAME_TYPE_FLAGS = V4L2_BUF_FLAG_KEYFRAME | V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME;
+                    const bool isCodecConfigOnly = ((buf.flags & V4L2_BUF_FLAG_CODEC_CONFIG) != 0U) && ((buf.flags & FRAME_TYPE_FLAGS) == 0U);
+                    if(isCodecConfigOnly) {
+                        pendingCodecConfig.insert(pendingCodecConfig.end(), ptr, ptr + len);
+                    } else {
+                        const std::uint64_t ptsUs =
+                            (buf.timestamp.tv_sec >= 0 && buf.timestamp.tv_usec >= 0)
+                                ? (static_cast<std::uint64_t>(buf.timestamp.tv_sec) * 1000000ULL + static_cast<std::uint64_t>(buf.timestamp.tv_usec))
+                                : 0ULL;
+                        PendingMeta meta = popPendingMeta(ptsUs);
+                        encoderStarted.store(true, std::memory_order_release);
 
-                    const std::uint8_t* emitPtr = ptr;
-                    std::size_t emitLen = len;
-                    if(!pendingCodecConfig.empty()) {
-                        combinedBuf.clear();
-                        combinedBuf.reserve(pendingCodecConfig.size() + len);
-                        combinedBuf.insert(combinedBuf.end(), pendingCodecConfig.begin(), pendingCodecConfig.end());
-                        combinedBuf.insert(combinedBuf.end(), ptr, ptr + len);
-                        pendingCodecConfig.clear();
-                        emitPtr = combinedBuf.data();
-                        emitLen = combinedBuf.size();
-                    }
+                        const std::uint8_t* emitPtr = ptr;
+                        std::size_t emitLen = len;
+                        if(!pendingCodecConfig.empty()) {
+                            combinedBuf.clear();
+                            combinedBuf.reserve(pendingCodecConfig.size() + len);
+                            combinedBuf.insert(combinedBuf.end(), pendingCodecConfig.begin(), pendingCodecConfig.end());
+                            combinedBuf.insert(combinedBuf.end(), ptr, ptr + len);
+                            pendingCodecConfig.clear();
+                            emitPtr = combinedBuf.data();
+                            emitLen = combinedBuf.size();
+                        }
 
-                    if(frameCallback) {
-                        try {
-                            frameCallback(meta, emitPtr, emitLen, buf.flags);
-                        } catch(const dai::MessageQueue::QueueException& exception) {
-                            if(logger) {
-                                logger->debug("VideoEncoder output queue is closed, dropping encoded frame: {}", exception.what());
-                            }
-                        } catch(const std::exception& exception) {
-                            if(logger) {
-                                logger->error("Exception in VideoEncoder encoded-frame callback: {}", exception.what());
-                            }
-                        } catch(...) {
-                            if(logger) {
-                                logger->error("Unknown exception in VideoEncoder encoded-frame callback");
+                        if(frameCallback) {
+                            try {
+                                frameCallback(meta, emitPtr, emitLen, buf.flags);
+                            } catch(const dai::MessageQueue::QueueException& exception) {
+                                if(logger) {
+                                    logger->debug("VideoEncoder output queue is closed, dropping encoded frame: {}", exception.what());
+                                }
+                            } catch(const std::exception& exception) {
+                                if(logger) {
+                                    logger->error("Exception in VideoEncoder encoded-frame callback: {}", exception.what());
+                                }
+                            } catch(...) {
+                                if(logger) {
+                                    logger->error("Unknown exception in VideoEncoder encoded-frame callback");
+                                }
                             }
                         }
                     }
