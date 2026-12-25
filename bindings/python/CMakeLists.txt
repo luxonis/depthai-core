@@ -249,7 +249,7 @@ if(DEPTHAI_BUILD_BETA)
     )
 endif()
 
-if(DEPTHAI_MERGED_TARGET)
+if(DEPTHAI_OPENCV_SUPPORT)
     list(APPEND SOURCE_LIST
         external/pybind11_opencv_numpy/ndarray_converter.cpp
     )
@@ -439,7 +439,7 @@ endif()
 
 # Add include directory
 target_include_directories(${TARGET_NAME} PRIVATE src ${DOCSTRINGS_INCLUDE_PLACEHOLDER_DIR} "${CMAKE_CURRENT_LIST_DIR}/../../src")
-if(DEPTHAI_MERGED_TARGET)
+if(DEPTHAI_OPENCV_SUPPORT)
     target_include_directories(${TARGET_NAME} PRIVATE external/pybind11_opencv_numpy)
 endif()
 

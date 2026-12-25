@@ -105,9 +105,11 @@ Layout layoutOf(const ImgFrame& frame, int plane) {
                 explicitOffsets ? frame.fb.p1Offset : 0, explicitOffsets ? frame.fb.p2Offset : area, explicitOffsets ? frame.fb.p3Offset : 2 * area};
             return {offsets[plane], w, h, step, f.elem, 1};
         }
-        case Kind::TwoPlane420:
-            if(plane == 0) return {0, w, h, step, Elem::U8, 1};
-            return {static_cast<std::int64_t>(frame.getPlaneStride(0)), w / 2, h / 2, step, Elem::U8, 2};
+        case Kind::TwoPlane420: {
+            const std::int64_t y = frame.fb.p1Offset;
+            if(plane == 0) return {y, w, h, step, Elem::U8, 1};
+            return {y + frame.getPlaneStride(0), w / 2, h / 2, step, Elem::U8, 2};
+        }
         case Kind::ThreePlane420: {
             if(plane == 0) return {0, w, h, step, Elem::U8, 1};
             const std::int64_t u = frame.getPlaneStride(0);

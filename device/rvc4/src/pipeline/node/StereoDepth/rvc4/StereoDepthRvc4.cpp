@@ -521,6 +521,11 @@ void StereoDepth::_ThreadStereo() {
             pConfig = inputConfig.tryGet<StereoDepthConfig>();
         }
 
+        if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
+            logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
+            pConfig = nullptr;
+        }
+
         if(pConfig) {
             logger->debug("Got new stereoConfig..");
             auto rawCfg = *pConfig;
@@ -529,13 +534,6 @@ void StereoDepth::_ThreadStereo() {
             stereoConfig = StereoConfig(rawCfg);
             err = stereoDepth.Config(stereoConfig);
             appliedSearchDir = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfig.eSearchDir);
-
-            bool oldExtendedMode = extendedMode;
-
-            if(!oldExtendedMode && rawCfg.algorithmControl.enableExtended) {
-                logger->error("Extended mode runtime config is not yet supported!");
-                continue;
-            }
 
             extendedMode = rawCfg.algorithmControl.enableExtended;
 
@@ -1935,14 +1933,13 @@ void StereoDepth::run() {
             (this->*func)();
         } catch(const dai::MessageQueue::QueueException& e) {
             logger->debug("Queue closed - {}", e.what());
-            this->threadsRunning = false;
-            this->warpOut.destruct();
-            this->descriptorOut.destruct();
-            this->stereoOut.destruct();
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
-            this->threadsRunning = false;
         }
+        this->threadsRunning = false;
+        this->warpOut.destruct();
+        this->descriptorOut.destruct();
+        this->stereoOut.destruct();
     };
 
     std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
@@ -1951,6 +1948,7 @@ void StereoDepth::run() {
 
     if(threadWarp.joinable()) threadWarp.join();
     if(threadStereo.joinable()) threadStereo.join();
+    if(threadPostProcessing.joinable()) threadPostProcessing.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);

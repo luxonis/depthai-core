@@ -123,31 +123,6 @@ const int32_t* offsetsOf(const imgproc::GatherMap& map) {
     return map.view().offsets.row<int32_t>(0);
 }
 
-void yv12Views(uint8_t* data, int width, int height, imgproc::ImageView& y, imgproc::ImageView& u, imgproc::ImageView& v) {
-    const auto lumaBytes = static_cast<size_t>(width) * height;
-    const auto chromaBytes = static_cast<size_t>(width / 2) * (height / 2);
-    y = imgproc::ImageView::wrap(data, lumaBytes, width, height, width, imgproc::Elem::U8, 1);
-    v = imgproc::ImageView::wrap(data + lumaBytes, chromaBytes, width / 2, height / 2, width / 2, imgproc::Elem::U8, 1);
-    u = imgproc::ImageView::wrap(data + lumaBytes + chromaBytes, chromaBytes, width / 2, height / 2, width / 2, imgproc::Elem::U8, 1);
-}
-
-void remapNv12AsYv12(const imgproc::ConstImageView& y,
-                     const imgproc::ConstImageView& uv,
-                     uint8_t* output,
-                     int outputWidth,
-                     int outputHeight,
-                     dai::detail::FrameMap& map,
-                     imgproc::Image& sourceBgr,
-                     imgproc::Image& outputBgr) {
-    if(sourceBgr.width() != y.width() || sourceBgr.height() != y.height()) sourceBgr = imgproc::Image(y.width(), y.height(), imgproc::Elem::U8, 3);
-    if(outputBgr.width() != outputWidth || outputBgr.height() != outputHeight) outputBgr = imgproc::Image(outputWidth, outputHeight, imgproc::Elem::U8, 3);
-    imgproc::yuv420spToBgr(y, uv, {sourceBgr.view()});
-    map.remapPlane(sourceBgr.view(), outputBgr.view(), {});
-    imgproc::ImageView outY, outU, outV;
-    yv12Views(output, outputWidth, outputHeight, outY, outU, outV);
-    imgproc::bgrToYuv420p(outputBgr.view(), outY, outU, outV);
-}
-
 }  // namespace
 
 void ImageAlign::run() {
@@ -179,8 +154,7 @@ void ImageAlign::run() {
     bool frameMapsDirty = true;
 
     ImgFrame depthImgRectifiedFrame;
-    imgproc::Image rectifiedYv12, shiftedOutput;
-    imgproc::Image sourceBgr, rectifiedBgr, alignedBgr;
+    imgproc::Image shiftedOutput;
     std::vector<float> depthShiftLut(detail::kDepthShiftLutSize);  // Heap: 256 KB would overflow small thread stacks
     std::vector<float> rectifiedRayZ, alignedDepthScales;
     float alignedDepthOffset = 0.0f;
@@ -428,7 +402,6 @@ void ImageAlign::run() {
         imgproc::Image unalignedInput;
         const auto inputFrame = imgproc::alignedPlaneView(*inputImg, 0, unalignedInput);
         const bool yuv = inputFrameBpp == 1.5f;
-        const bool nv12AsYv12 = inputFrameType == ImgFrame::Type::NV12;
         const imgproc::Size rectifiedSize{map_x_1.width(), map_x_1.height()};
 
         const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
@@ -448,22 +421,8 @@ void ImageAlign::run() {
                 frameMap2 = detail::FrameMap(map_x_2.view(), map_y_2.view(), options);
                 frameMapsDirty = false;
             }
-            if(nv12AsYv12) {
-                if(rectifiedYv12.width() != rectifiedSize.width || rectifiedYv12.height() != rectifiedSize.height * 3 / 2) {
-                    rectifiedYv12 = imgproc::Image(rectifiedSize.width, rectifiedSize.height * 3 / 2, imgproc::Elem::U8, 1);
-                }
-                remapNv12AsYv12(inputFrame,
-                                imgproc::planeView(*inputImg, 1),
-                                rectifiedYv12.view().data(),
-                                rectifiedSize.width,
-                                rectifiedSize.height,
-                                frameMap1,
-                                sourceBgr,
-                                rectifiedBgr);
-            } else {
-                imgproc::prepareOutput(depthImgRectifiedFrame, inputFrameType, rectifiedSize.width, rectifiedSize.height);
-                detail::remapFrame(*inputImg, depthImgRectifiedFrame, frameMap1);
-            }
+            imgproc::prepareOutput(depthImgRectifiedFrame, inputFrameType, rectifiedSize.width, rectifiedSize.height);
+            detail::remapFrame(*inputImg, depthImgRectifiedFrame, frameMap1);
         }
 
         if(PRINT_DEBUG) {
@@ -537,14 +496,6 @@ void ImageAlign::run() {
         if(fusedDepth) {
             detail::remapAndConvertDepth(
                 shiftedOutput.view(), alignedImgFrame, offsetsOf(alignedOffsets), alignedDepthScales.data(), alignedDepthOffset, DepthLoopParallelFor{});
-        } else if(nv12AsYv12) {
-            const auto rectified = rectifiedYv12.view();
-            const auto lumaBytes = static_cast<size_t>(rectifiedSize.width) * rectifiedSize.height;
-            const auto rectifiedY = imgproc::ConstImageView::wrap(
-                rectified.data(), lumaBytes, rectifiedSize.width, rectifiedSize.height, rectifiedSize.width, imgproc::Elem::U8, 1);
-            const auto rectifiedUv = imgproc::ConstImageView::wrap(
-                rectified.data() + lumaBytes, lumaBytes / 2, rectifiedSize.width / 2, rectifiedSize.height / 2, rectifiedSize.width, imgproc::Elem::U8, 2);
-            remapNv12AsYv12(rectifiedY, rectifiedUv, alignedImg->getData().data(), alignWidth, alignHeight, frameMap2, rectifiedBgr, alignedBgr);
         } else {
             detail::remapFrame(depthImgRectifiedFrame, *alignedImg, frameMap2);
         }
