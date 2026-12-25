@@ -17,10 +17,10 @@
 #include <limits>
 #include <utility>
 
-#include "DmaBufSyncGuard.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaBufSyncGuard.hpp"
 
 #ifndef V4L2_CID_CODEC_BASE
     #define V4L2_CID_CODEC_BASE V4L2_CID_MPEG_BASE
