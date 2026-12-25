@@ -30,6 +30,8 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
+#include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
@@ -43,6 +45,7 @@
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/Compression.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -834,6 +837,56 @@ void PipelineImpl::setAutoCalibrationMode(PipelineAutoCalibrationMode mode) {
     DAI_CHECK_V(!isBuilt(), "Cannot change auto calibration mode once the pipeline is built.");
     autoCalibrationMode = mode;
     autoCalibrationModeSetByApi = true;
+}
+
+void PipelineImpl::enableDistortionRefinement(bool enable) {
+    DAI_CHECK_V(!isBuilt(), "Cannot change distortion refinement once the pipeline is built.");
+    globalProperties.distortionRefinement = enable;
+}
+
+void PipelineImpl::validateDistortionRefinement() const {
+    if(!globalProperties.distortionRefinement) return;
+    static const std::unordered_set<std::string> openCvModelNodes = {// They read raw images; a node leaves this list once it applies the refinement
+                                                                     "BasaltVIO",
+                                                                     "MultiDeviceCalibration",
+                                                                     "RTABMapSLAM",
+                                                                     "RTABMapVIO",
+                                                                     "ToF",
+                                                                     "ToFStereoFusion"};
+    std::string conflict;
+    const auto refuse = [&conflict](const std::string& what) {
+        if(conflict.empty()) conflict = what;
+    };
+    bool hasRefinement = false;
+    if(const auto eeprom = getEepromData()) {
+        hasRefinement = !eeprom->distortionRefinements.empty();
+        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
+    }
+    for(const auto& node : getAllNodes()) {
+        if(openCvModelNodes.count(node->getName()) != 0) {
+            Logging::getInstance().logger.info("{} uses the OpenCV lens model without the distortion refinements", node->getName());
+        }
+        if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node)) {
+            const auto socket = camera->getBoardSocket();
+            const auto device = camera->getDevice() ? camera->getDevice() : defaultDevice;
+            DAI_CHECK_V(device != nullptr, "Distortion refinement needs a device to read the calibration of {}", toString(socket));
+            if(!utility::findDistortionRefinement(device->getCalibration().getEepromData(), socket)) {
+                Logging::getInstance().logger.info("Camera {} has no distortion refinement; its OpenCV model is used as it is", toString(socket));
+            } else {
+                hasRefinement = true;
+            }
+        } else if(const auto stereo = std::dynamic_pointer_cast<node::StereoDepth>(node)) {
+            if(stereo->properties.mesh.meshSize) refuse("a StereoDepth custom mesh");
+            if(stereo->properties.useHomographyRectification.value_or(false))
+                refuse("StereoDepth homography rectification (useHomographyRectification, enableDistortionCorrection(false))");
+        }
+    }
+    if(!hasRefinement) {
+        Logging::getInstance().logger.warn("Distortion refinement is enabled, but the calibration has none: every camera uses its OpenCV model");
+    } else if(!conflict.empty()) {
+        throw std::runtime_error(fmt::format(
+            "Distortion refinement is enabled, but {} does not apply it. Create the pipeline without it or without enableDistortionRefinement()", conflict));
+    }
 }
 
 PipelineAutoCalibrationMode PipelineImpl::getAutoCalibrationMode() const {
@@ -1670,6 +1723,9 @@ void PipelineImpl::start() {
     }
 
     build();
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    validateDistortionRefinement();
+#endif
 
     for(const auto& node : getAllNodes()) {
         node->postBuildStage();

@@ -186,6 +186,28 @@ TEST_CASE("Loading a calibration with validation rejects an invalid distortion r
     CHECK_THROWS_WITH(dai::CalibrationHandler::fromJson(json, true), Catch::Matchers::ContainsSubstring("Invalid distortion refinement of CAM_B"));
 }
 
+TEST_CASE("findDistortionRefinement returns a valid refinement, nothing for a camera without one, and names the camera of an invalid one") {
+    using Catch::Matchers::ContainsSubstring;
+    using dai::CameraBoardSocket;
+    dai::EepromData eeprom;
+    eeprom.distortionRefinements[CameraBoardSocket::CAM_B] = refinementOf(smoothField);
+    CHECK(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_B)->coefficients == eeprom.distortionRefinements[CameraBoardSocket::CAM_B].coefficients);
+    CHECK_FALSE(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_C));
+    eeprom.distortionRefinements[CameraBoardSocket::CAM_B].coefficients.pop_back();
+    CHECK_THROWS_WITH(findDistortionRefinement(eeprom, CameraBoardSocket::CAM_B), ContainsSubstring("Invalid distortion refinement of camera CAM_B"));
+}
+
+TEST_CASE("hasCalibratedDistortion compares the coefficients with missing ones as zero") {
+    using dai::CameraBoardSocket;
+    using dai::utility::hasCalibratedDistortion;
+    dai::EepromData eeprom;
+    eeprom.cameraData[CameraBoardSocket::CAM_B].distortionCoeff = {0.1f, -0.2f};
+    CHECK(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {0.1f, -0.2f, 0, 0}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_B, {0.1f, -0.2f, 0.3f}));
+    CHECK_FALSE(hasCalibratedDistortion(eeprom, CameraBoardSocket::CAM_C, {}));
+}
+
 TEST_CASE("Changing a camera's OpenCV model clears its stale distortion refinement") {
     dai::CalibrationHandler handler;
     const std::vector<std::vector<float>> k = {{800.f, 0.f, 640.f}, {0.f, 805.f, 400.f}, {0.f, 0.f, 1.f}};
