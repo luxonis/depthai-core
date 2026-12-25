@@ -438,8 +438,13 @@ TEST_CASE("The undistorted output of a Camera has the distortion refinement", "[
         raw = receive(rawQueue);
         undistorted = receive(undistortedQueue);
     }
-    while(raw->getSequenceNum() < undistorted->getSequenceNum()) raw = receive(rawQueue);
-    while(undistorted->getSequenceNum() < raw->getSequenceNum()) undistorted = receive(undistortedQueue);
+    for(int i = 0; i < 100 && raw->getSequenceNum() != undistorted->getSequenceNum(); ++i) {  // Either queue can drop frames
+        if(raw->getSequenceNum() < undistorted->getSequenceNum()) {
+            raw = receive(rawQueue);
+        } else {
+            undistorted = receive(undistortedQueue);
+        }
+    }
     REQUIRE(raw->getSequenceNum() == undistorted->getSequenceNum());
     CHECK(raw->transformation.getDistortionCoefficients() == cameras.distortion());
 

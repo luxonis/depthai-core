@@ -109,9 +109,9 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
 }
 
 /** Error for each calibration in turn on one running pipeline; a calibration is its number of cameras with a refinement */
-std::vector<double> rectifiedErrors(bool refinement, int scale, const std::vector<int>& calibrations, float k1 = -0.05f) {
+std::vector<double> rectifiedErrors(bool refinement, int scale, const std::vector<int>& calibrations, float k1 = -0.05f, bool setCalibration = true) {
     dai::Pipeline pipeline(false);
-    pipeline.setCalibrationData(calibration(calibrations.front(), k1));
+    if(setCalibration) pipeline.setCalibrationData(calibration(calibrations.front(), k1));
     pipeline.enableDistortionRefinement(refinement);
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
@@ -146,6 +146,10 @@ TEST_CASE("Rectification with distortion refinement removes the OpenCV distortio
 
 TEST_CASE("Rectification uses the OpenCV model of a camera without a distortion refinement") {
     CHECK(rectifiedErrors(true, 1, {1})[0] < 2.0);
+}
+
+TEST_CASE("Rectification uses the OpenCV model when the pipeline has no calibration") {
+    CHECK(rectifiedErrors(true, 1, {0}, -0.05f, false)[0] < 2);
 }
 
 TEST_CASE("Rectification follows a runtime calibration that removes or adds distortion refinements") {

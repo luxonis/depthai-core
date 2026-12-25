@@ -322,8 +322,10 @@ void Rectification::run() {
     const bool refine = getParentPipeline().isDistortionRefinementEnabled() && properties.enableRectification;
     const auto readEepromId = [this]() { return device ? getParentPipeline().getEepromId(device) : getParentPipeline().getEepromId(); };
     const auto readRefinements = [&](const ImgFrame& frame1, const ImgFrame& frame2) {
-        const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
+        const auto calibration = device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData();
         Refinements refinements;
+        if(!calibration) return refinements;
+        const auto& eeprom = *calibration;
         for(int side = 0; side < 2; ++side) {
             const auto& frame = side == 0 ? frame1 : frame2;
             const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
