@@ -713,7 +713,7 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
     };
     for(const auto& c : cases) {
         for(int inputType : c.inputTypes) {
-            for(auto size : {cv::Size(18, 12), cv::Size(17, 15)}) {
+            for(auto size : {cv::Size(18, 12), cv::Size(17, 15), cv::Size(131, 15)}) {
                 if(size.width % 2 != 0 && !c.oddSizes) continue;
                 for(bool continuous : {true, false}) {
                     CAPTURE(c.type, inputType, size.width, size.height, continuous);
@@ -730,6 +730,18 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
                 }
             }
         }
+    }
+}
+TEST_CASE("setCvFrame data can be resized and keeps its bytes", "[ImgFrame][OpenCV]") {
+    const cv::Mat src(4, 6, CV_8UC3, cv::Scalar(1, 2, 3));
+    dai::ImgFrame frame;
+    frame.setCvFrame(src, dai::ImgFrame::Type::RGB888i);
+    std::vector<uint8_t> expected(frame.getData().begin(), frame.getData().end());
+    for(size_t size : {expected.size() + 100, size_t{10}, size_t{0}}) {
+        expected.resize(size);
+        frame.data->setSize(size);
+        const auto data = frame.getData();
+        REQUIRE(std::vector<uint8_t>(data.begin(), data.end()) == expected);
     }
 }
 TEST_CASE("getFrame(false) views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
