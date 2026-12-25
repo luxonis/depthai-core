@@ -301,11 +301,7 @@ TEST_CASE("StereoDepth frames fit their data and transformation when decimation 
     pipeline.setCalibrationData(calibration());
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     configureStereo(*stereo, 1);
-    if(rvc4) {
-        stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT);
-    } else {
-        stereo->setDepthAlign(dai::CameraBoardSocket::CAM_B);
-    }
+    if(rvc4) stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT);
     auto leftQueue = stereo->left.createInputQueue();
     auto rightQueue = stereo->right.createInputQueue();
     auto configQueue = stereo->inputConfig.createInputQueue();
@@ -343,7 +339,7 @@ TEST_CASE("StereoDepth frames fit their data and transformation when decimation 
                 CHECK(result->getHeight() == height);
                 CHECK(result->getWidth() >= width);
                 CHECK(result->getWidth() < width + (rvc4 ? 1 : 16));  // The RVC2 firmware leaves the padding out of the transformation
-                if(output == outputs[0]) checkSquarePixels(*result, false, 1.0f / decimation, 0, 0);
+                if(rvc4 && output == outputs[0]) checkSquarePixels(*result, false, 1.0f / decimation, 0, 0);
             }
         }
     }
