@@ -263,6 +263,7 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
                 return db.getVersion();
             },
             DOC(dai, DeviceBootloader, getVersion))
+        .def("getFlashedVersion", &DeviceBootloader::getFlashedVersion, DOC(dai, DeviceBootloader, getFlashedVersion))
 
         .def("isEmbeddedVersion", &DeviceBootloader::isEmbeddedVersion, DOC(dai, DeviceBootloader, isEmbeddedVersion))
         .def("getType", &DeviceBootloader::getType, DOC(dai, DeviceBootloader, getType))

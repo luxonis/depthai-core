@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -18,13 +20,12 @@ bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket,
 
 class DistortionRefinementEvaluator {
    public:
-    DistortionRefinementEvaluator(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix);
-    DistortionRefinementEvaluator(const DistortionRefinement&&, const std::array<std::array<float, 3>, 3>&) = delete;
+    DistortionRefinementEvaluator(DistortionRefinement refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix);
 
     std::array<double, 2> refine(const std::array<double, 2>& pixel) const;  // Nonfinite or vanishing-line pixels pass through unchanged
 
    private:
-    const DistortionRefinement& refinement;
+    DistortionRefinement refinement;
     std::array<std::array<double, 3>, 3> k{};
     std::array<std::array<double, 3>, 3> adjugate{};
     double spanX = 0.0;
@@ -34,6 +35,18 @@ class DistortionRefinementEvaluator {
 std::vector<std::array<double, 2>> refinePixels(const DistortionRefinement& refinement,
                                                 const std::array<std::array<float, 3>, 3>& intrinsicMatrix,
                                                 const std::vector<std::array<double, 2>>& pixels);
+
+class ImageRefinementLookup {
+   public:
+    explicit ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration);
+    std::shared_ptr<const DistortionRefinement> find(CameraBoardSocket socket, const std::vector<float>& imageDistortion);
+
+   private:
+    std::function<std::optional<EepromData>()> readCalibration;
+    std::optional<CameraBoardSocket> lastSocket;
+    std::vector<float> lastDistortion;
+    std::shared_ptr<const DistortionRefinement> refinement;
+};
 
 }  // namespace utility
 }  // namespace dai

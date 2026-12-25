@@ -1008,6 +1008,53 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
     p.stop();
 }
 
+TEST_CASE("ImageManip writes the output when the operations move no pixel", "[imagemanip][identity][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 runs the shared ImageManip implementation");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    const std::array<cv::Size, 2> sizes = {{{64, 48}, {1280, 720}}};
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setMaxOutputFrameSize(sizes.back().area() * 3);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(7061);
+    for(const auto& size : sizes) {
+        std::array<std::pair<const char*, dai::ImageManipConfig>, 4> configs;
+        configs[0].first = "two flips";
+        configs[0].second.addFlipHorizontal().addFlipHorizontal();
+        configs[1].first = "rotation by 0 degrees";
+        configs[1].second.addRotateDeg(0);
+        configs[2].first = "crop of the full frame";
+        configs[2].second.addCrop(0, 0, size.width, size.height);
+        configs[3].first = "undistort without distortion coefficients";
+        configs[3].second.setUndistort(true);
+
+        for(const auto type : {dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12}) {
+            for(const auto& [name, config] : configs) {
+                CAPTURE(size.width, size.height, type, name);
+                // A new image for each frame: a reused output buffer must not hold the expected pixels already.
+                cv::Mat image(size, CV_8UC3);
+                rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+                auto input = std::make_shared<dai::ImgFrame>();
+                input->setCvFrame(image, type);
+                configQueue->send(std::make_shared<dai::ImageManipConfig>(config));
+                inputQueue->send(input);
+                auto output = nextFrame(*outputQueue);
+                REQUIRE(output->getType() == type);
+                REQUIRE(output->getWidth() == static_cast<unsigned>(size.width));
+                REQUIRE(output->getHeight() == static_cast<unsigned>(size.height));
+                CHECK(cv::norm(output->getCvFrame(), input->getCvFrame(), cv::NORM_INF) == 0.0);
+            }
+        }
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("ImageManip NV12") {
     runManipTests(dai::ImgFrame::Type::NV12, false);
 }

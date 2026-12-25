@@ -1,5 +1,5 @@
 /**
- * Distortion refinement in StereoDepth and Rectification on device (RVC2 and RVC4).
+ * Distortion refinement in StereoDepth, Rectification, ImageManip and Camera on device (RVC2 and RVC4).
  *
  * The scene is seen by two virtual pinhole cameras (f = 800 px, 1280x800, 7.5 cm baseline). The raw images come from real
  * ones: one of them has another focal length and principal point, both have radial distortion k1, and each raw pixel sits
@@ -19,13 +19,17 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/AutoCalibration.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
+#include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/MonoCamera.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
@@ -181,8 +185,8 @@ std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, 
     return result;
 }
 
-/** Smallest share of a square's interior whose depth is within 5 %, aligned to the right camera */
-double squareMatch(const dai::ImgFrame& depth) {
+/** Smallest share of a square's interior whose depth is within 5 %, for depth aligned to the camera view */
+double squareMatch(const dai::ImgFrame& depth, Socket view = Socket::CAM_C) {
     REQUIRE(depth.getType() == dai::ImgFrame::Type::RAW16);
     REQUIRE(depth.getWidth() == static_cast<unsigned>(WIDTH));
     REQUIRE(depth.getHeight() == static_cast<unsigned>(HEIGHT));
@@ -193,7 +197,7 @@ double squareMatch(const dai::ImgFrame& depth) {
     for(const auto& square : SQUARES) {
         CAPTURE(square.x, square.y, square.disparity);
         const float expected = FOCAL * BASELINE_CM * 10 / square.disparity;
-        const int x0 = square.x - square.disparity, margin = 9;
+        const int x0 = square.x - (view == Socket::CAM_C ? square.disparity : 0), margin = 9;
         std::size_t interior = 0, correct = 0;
         for(int y = square.y + margin; y < square.y + square.side - margin; ++y) {
             for(int x = x0 + margin; x < x0 + square.side - margin; ++x) {
@@ -352,10 +356,12 @@ TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibrati
     CHECK(pipeline.isRunning());
 }
 
-TEST_CASE("A calibration without refinements allows every node while refinement is enabled", "[distortion_refinement]") {
+TEST_CASE("StereoDepth aligns depth to a raw camera while refinement is enabled", "[distortion_refinement]") {
+    const auto refined = GENERATE(std::vector<Socket>{}, BOTH);
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationOf({}, 1, {}));
+    pipeline.setCalibrationData(calibrationOf({}, 1, refined));
     pipeline.enableDistortionRefinement();
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);  // It could flash the calibration of this test
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
     stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
     auto output = stereo->depth.createOutputQueue();
@@ -364,43 +370,168 @@ TEST_CASE("A calibration without refinements allows every node while refinement 
     CHECK(pipeline.isRunning());
 }
 
-TEST_CASE("Only a camera without a distortion refinement may undistort while refinement is enabled", "[distortion_refinement]") {
-    const auto socket = GENERATE(Socket::CAM_B, Socket::CAM_C);
+TEST_CASE("Depth lines up with an undistorted image, and both have the distortion refinement", "[distortion_refinement]") {
+    const Cameras cameras{Socket::CAM_B, -0.1f};
+    const bool refinement = GENERATE(true, false);
+    CAPTURE(refinement);
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationOf({}, 1, {Socket::CAM_B}));
+    pipeline.setCalibrationData(calibrationOf(cameras, 1, BOTH));
+    pipeline.enableDistortionRefinement(refinement);
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    stereo->setInputResolution(WIDTH, HEIGHT);
+    stereo->setLeftRightCheck(true);
+    stereo->initialConfig->setConfidenceThreshold(245);
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT);  // ImageAlign moves it to CAM_B
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->initialConfig->setUndistort(true);
+    manip->setMaxOutputFrameSize(WIDTH * HEIGHT * 3 / 2);
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    stereo->depth.link(align->input);
+    manip->out.link(align->inputAlignTo);
+    auto leftQueue = stereo->left.createInputQueue();
+    auto rightQueue = stereo->right.createInputQueue();
+    auto imageQueue = manip->inputImage.createInputQueue();
+    auto undistorted = manip->out.createOutputQueue();
+    auto aligned = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    const auto images = stereoImages();
+    const auto left = rawFrame(images[0], cameras, Socket::CAM_B, true);
+    imageQueue->send(left);
+    leftQueue->send(left);
+    rightQueue->send(rawFrame(images[1], cameras, Socket::CAM_C, true));
+
+    const auto image = receive(undistorted);
+    const auto k = image->transformation.getIntrinsicMatrix();
+    double error = 0;
+    int count = 0;
+    for(int y = 80; y < HEIGHT - 80; ++y) {
+        for(int x = 160; x < WIDTH - 160; ++x, ++count) {
+            const auto u = std::lround((x - WIDTH / 2.0) / FOCAL * k[0][0] + k[0][2]), v = std::lround((y - HEIGHT / 2.0) / FOCAL * k[1][1] + k[1][2]);
+            error += std::abs(image->getData()[v * image->getStride() + u] - images[0][y * WIDTH + x]);
+        }
+    }
+    const double match = squareMatch(*receive(aligned), Socket::CAM_B);
+    CAPTURE(error / count, match);
+    CHECK((error / count < 15) == refinement);  // The rounding to a pixel and two bilinear resamplings of the texture
+    CHECK((match >= 0.7) == refinement);
+}
+
+TEST_CASE("The undistorted output of a Camera has the distortion refinement", "[distortion_refinement]") {
+    const auto socket = GENERATE(Socket::CAM_B, Socket::CAM_C);  // Only CAM_B has a refinement
+    CAPTURE(socket);
+    const Cameras cameras{Socket::CAM_B, -0.1f};
+    dai::Pipeline pipeline;
+    auto eeprom = calibrationOf(cameras, 1, {Socket::CAM_B}).getEepromData();
+    eeprom.stereoEnableDistortionCorrection = socket == Socket::CAM_C;  // RVC2 needs it to undistort a camera without a refinement
+    pipeline.setCalibrationData(dai::CalibrationHandler(eeprom));
     pipeline.enableDistortionRefinement();
-    auto queue = pipeline.create<dai::node::Camera>()
-                     ->build(socket)
-                     ->requestOutput({640, 400}, std::nullopt, dai::ImgResizeMode::CROP, std::nullopt, true)
-                     ->createOutputQueue();
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
+    auto camera = pipeline.create<dai::node::Camera>()->build(socket);
+    const auto request = [&](bool undistort) {
+        return camera->requestOutput({WIDTH, HEIGHT}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, 10.0f, undistort)->createOutputQueue();
+    };
+    auto rawQueue = request(false);
+    auto undistortedQueue = request(true);
+    pipeline.start();
+    std::shared_ptr<dai::ImgFrame> raw, undistorted;
+    for(int i = 0; i < 10; ++i) {  // Lets the exposure settle
+        raw = receive(rawQueue);
+        undistorted = receive(undistortedQueue);
+    }
+    for(int i = 0; i < 100 && raw->getSequenceNum() != undistorted->getSequenceNum(); ++i) {  // Either queue can drop frames
+        if(raw->getSequenceNum() < undistorted->getSequenceNum()) {
+            raw = receive(rawQueue);
+        } else {
+            undistorted = receive(undistortedQueue);
+        }
+    }
+    REQUIRE(raw->getSequenceNum() == undistorted->getSequenceNum());
+    CHECK(raw->transformation.getDistortionCoefficients() == cameras.distortion());
+
+    const auto k = raw->transformation.getIntrinsicMatrix();
+    std::vector<std::array<int, 2>> pixels;
+    std::vector<std::array<double, 2>> openCv;
+    for(int y = 80; y < HEIGHT - 80; y += 3) {
+        for(int x = 80; x < WIDTH - 80; x += 3) {
+            const double xu = (x - k[0][2]) / k[0][0], yu = (y - k[1][2]) / k[1][1], scale = 1 + cameras.k1 * (xu * xu + yu * yu);
+            pixels.push_back({{x, y}});
+            openCv.push_back({{xu * scale * k[0][0] + k[0][2], yu * scale * k[1][1] + k[1][2]}});
+        }
+    }
+    const auto difference = [&](const std::vector<std::array<double, 2>>& source) {
+        const auto at = [&](int x, int y) { return double(raw->getData()[std::clamp(y, 0, HEIGHT - 1) * raw->getStride() + std::clamp(x, 0, WIDTH - 1)]); };
+        double sum = 0;
+        for(std::size_t i = 0; i < source.size(); ++i) {
+            const int x0 = int(std::floor(source[i][0])), y0 = int(std::floor(source[i][1]));
+            const double tx = source[i][0] - x0, ty = source[i][1] - y0;
+            const double value = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+            sum += std::abs(value - undistorted->getData()[pixels[i][1] * undistorted->getStride() + pixels[i][0]]);
+        }
+        return sum / source.size();
+    };
+    const double withRefinement = difference(dai::utility::refinePixels(refinementOf(socket), k, openCv)), withoutRefinement = difference(openCv);
+    CAPTURE(withRefinement, withoutRefinement);
     if(socket == Socket::CAM_B) {
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("the undistortion of CAM_B"));
+        CHECK(2 * withRefinement <= withoutRefinement);  // Both are 0 when the camera sees one flat colour
     } else {
-        pipeline.start();
-        CHECK(queue->get<dai::ImgFrame>() != nullptr);
+        CHECK(2 * withoutRefinement <= withRefinement);
     }
 }
 
-TEST_CASE("The pipeline refuses to start when distortion refinement cannot apply everywhere", "[distortion_refinement]") {
+TEST_CASE("The pipeline refuses to start when StereoDepth cannot apply distortion refinements", "[distortion_refinement]") {
     dai::Pipeline pipeline;
     pipeline.setCalibrationData(calibrationOf({}, 1, BOTH));
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
     pipeline.enableDistortionRefinement();
-
-    SECTION("a node does not apply refinements") {
-        pipeline.create<dai::node::ImageAlign>();
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("ImageAlign does not apply it"));
-    }
-    SECTION("StereoDepth aligns depth to an unrectified image") {
-        stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT);
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("depth alignment to an unrectified image"));
-    }
-    SECTION("StereoDepth aligns depth to the image on inputAlignTo") {
-        auto alignTo = stereo->inputAlignTo.createInputQueue();
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("depth alignment to an unrectified image"));
-    }
-    SECTION("StereoDepth rectifies with a homography") {
-        stereo->enableDistortionCorrection(false);
-        REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("homography rectification"));
-    }
+    stereo->enableDistortionCorrection(false);
+    REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("homography rectification"));
 }
+
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+TEST_CASE("DynamicCalibration runs with distortion refinements and keeps them when it applies a calibration", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    auto calibration = calibrationOf({}, 1, BOTH);
+    pipeline.setCalibrationData(calibration);
+    pipeline.enableDistortionRefinement();
+    auto dynamicCalibration = pipeline.create<dai::node::DynamicCalibration>();
+    pipeline.create<dai::node::Camera>()->build(Socket::CAM_B)->requestOutput({1280, 800})->link(dynamicCalibration->left);
+    pipeline.create<dai::node::Camera>()->build(Socket::CAM_C)->requestOutput({1280, 800})->link(dynamicCalibration->right);
+    auto control = dynamicCalibration->inputControl.createInputQueue();
+    pipeline.start();
+
+    calibration.updateCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, IDENTITY, {-BASELINE_CM - 1, 0, 0});
+    control->send(dai::DynamicCalibrationControl::applyCalibration(calibration, false));  // Runtime only, not flashed
+    const auto device = pipeline.getDefaultDevice();
+    const auto baseline = [&] { return device->getCalibration().getCameraTranslationVector(Socket::CAM_B, Socket::CAM_C, false)[0]; };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while(baseline() != Catch::Approx(-BASELINE_CM - 1) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    REQUIRE(baseline() == Catch::Approx(-BASELINE_CM - 1));
+    for(const auto socket : BOTH) {
+        const auto kept = device->getCalibration().getDistortionRefinement(socket);
+        REQUIRE(kept.has_value());
+        CHECK(kept->coefficients == refinementOf(socket).coefficients);
+    }
+    CHECK(pipeline.isRunning());
+}
+
+TEST_CASE("Implicit AutoCalibration stays on with distortion refinements", "[distortion_refinement]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getStereoPairs().size() != 1) SKIP("Implicit AutoCalibration needs a device with one stereo pair");
+    pipeline.setCalibrationData(calibrationOf({}, 1, BOTH));
+    pipeline.enableDistortionRefinement();
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::ON_START);
+    auto stereo = pipeline.create<dai::node::StereoDepth>()->build(true);
+    auto output = stereo->depth.createOutputQueue();
+    pipeline.build();
+    std::shared_ptr<dai::node::AutoCalibration> autoCalibration;
+    for(const auto& node : pipeline.getAllNodes()) {
+        if(auto found = std::dynamic_pointer_cast<dai::node::AutoCalibration>(node)) autoCalibration = found;
+    }
+    REQUIRE(autoCalibration != nullptr);
+    autoCalibration->initialConfig->flashCalibration = false;  // The calibration of this test must not reach the EEPROM
+    pipeline.start();
+    receive(output);
+    CHECK(pipeline.isRunning());
+}
+#endif

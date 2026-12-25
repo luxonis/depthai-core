@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <depthai/depthai.hpp>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -30,15 +31,19 @@ dai::CalibrationHandler calibrationWithRefinement() {
     return calib;
 }
 
-dcl::distortion_t dclDistortion(const dai::CalibrationHandler& calib, bool distortionRefinement, dai::CameraModel model = dai::CameraModel::Perspective) {
+dcl::distortion_t dclDistortion(const dai::CalibrationHandler& calib,
+                                bool distortionRefinement,
+                                dai::CameraModel model = dai::CameraModel::Perspective,
+                                std::optional<std::vector<float>> imageDistortion = std::nullopt) {
     const std::vector<std::vector<float>> halfK = {{400, 0, 320}, {0, 400, 200}, {0, 0, 1}};
-    const auto handle = dai::node::DclUtils::convertDaiCalibrationToDcl(calib,
-                                                                        dai::CameraBoardSocket::CAM_B,
-                                                                        dai::CameraBoardSocket::CAM_B,
-                                                                        halfK,
-                                                                        calib.getDistortionCoefficients(dai::CameraBoardSocket::CAM_B),
-                                                                        model,
-                                                                        distortionRefinement);
+    const auto handle =
+        dai::node::DclUtils::convertDaiCalibrationToDcl(calib,
+                                                        dai::CameraBoardSocket::CAM_B,
+                                                        dai::CameraBoardSocket::CAM_B,
+                                                        halfK,
+                                                        imageDistortion.value_or(calib.getDistortionCoefficients(dai::CameraBoardSocket::CAM_B)),
+                                                        model,
+                                                        distortionRefinement);
     dcl::distortion_t distortion;
     handle->getDistortion(distortion);
     return distortion;
@@ -61,7 +66,9 @@ TEST_CASE("With the pipeline's distortion refinement on, DynamicCalibration gets
 
 TEST_CASE("DynamicCalibration uses the distortion refinement when the camera has no OpenCV distortion") {
     auto calib = calibrationWithRefinement();
-    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));
+    const auto refinement = *calib.getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));  // Clears the refinement
+    calib.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
     CHECK(std::holds_alternative<dcl::RefinedPerspectiveDistortion>(dclDistortion(calib, true)));
 }
 
@@ -77,4 +84,9 @@ TEST_CASE("DynamicCalibration refuses a distortion refinement on a fisheye camer
     CHECK_THROWS_WITH(dclDistortion(calibrationWithRefinement(), true, dai::CameraModel::Fisheye),
                       Catch::Matchers::ContainsSubstring("only to perspective cameras"));
     CHECK(std::holds_alternative<dcl::FisheyeDistortion>(dclDistortion(calibrationWithRefinement(), false, dai::CameraModel::Fisheye)));
+}
+
+TEST_CASE("DynamicCalibration does not refine an already undistorted image again") {
+    const auto distortion = dclDistortion(calibrationWithRefinement(), true, dai::CameraModel::Perspective, std::vector<float>{});
+    CHECK(std::holds_alternative<dcl::PerspectiveDistortion>(distortion));
 }

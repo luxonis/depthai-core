@@ -9,6 +9,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "opencv2/calib3d.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -108,9 +109,9 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
 }
 
 /** Error for each calibration in turn on one running pipeline; a calibration is its number of cameras with a refinement */
-std::vector<double> rectifiedErrors(bool refinement, int scale, const std::vector<int>& calibrations, float k1 = -0.05f) {
+std::vector<double> rectifiedErrors(bool refinement, int scale, const std::vector<int>& calibrations, float k1 = -0.05f, bool setCalibration = true) {
     dai::Pipeline pipeline(false);
-    pipeline.setCalibrationData(calibration(calibrations.front(), k1));
+    if(setCalibration) pipeline.setCalibrationData(calibration(calibrations.front(), k1));
     pipeline.enableDistortionRefinement(refinement);
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
@@ -147,20 +148,30 @@ TEST_CASE("Rectification uses the OpenCV model of a camera without a distortion 
     CHECK(rectifiedErrors(true, 1, {1})[0] < 2.0);
 }
 
+TEST_CASE("Rectification uses the OpenCV model when the pipeline has no calibration") {
+    CHECK(rectifiedErrors(true, 1, {0}, -0.05f, false)[0] < 2);
+}
+
 TEST_CASE("Rectification follows a runtime calibration that removes or adds distortion refinements") {
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1, 2})) CHECK(error < 2.0);
 }
 
 TEST_CASE("Rectification passes an already rectified pair through unchanged while refinement is enabled") {
+    const float k1 = GENERATE(-0.05f, 0.0f);
+    CAPTURE(k1);
     dai::Pipeline pipeline(false);
-    pipeline.setCalibrationData(calibration(2, -0.05f));
+    pipeline.setCalibrationData(calibration(2, k1));
     pipeline.enableDistortionRefinement();
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
     const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
     const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectification->output1.createOutputQueue(), rectification->output2.createOutputQueue()};
     pipeline.start();
-    for(int side = 0; side < 2; ++side) inputs[side]->send(renderedFrame(calibration(0, 0.0f), SOCKETS[side], 1));
+    for(int side = 0; side < 2; ++side) {
+        const auto rectified = renderedFrame(calibration(0, 0.0f), SOCKETS[side], 1);
+        rectified->transformation.setDistortionCoefficients({});
+        inputs[side]->send(rectified);
+    }
     for(const auto& output : outputs) {
         bool timedOut = false;
         const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
@@ -182,4 +193,50 @@ TEST_CASE("A pipeline without cameras refuses to start on an invalid distortion 
 
 TEST_CASE("Rectification applies the distortion refinement to a pair that OpenCV alone would pass through") {
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1}, 0.0f)) CHECK(error < 2.0);
+}
+
+TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and chroma planes") {
+    const bool refinement = GENERATE(true, false);
+    CAPTURE(refinement);
+    const auto calib = calibration(1, -0.05f);  // Only the first camera has a refinement
+    dai::Pipeline pipeline(false);
+    pipeline.setCalibrationData(calib);
+    pipeline.enableDistortionRefinement(refinement);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(true);
+    manip->initialConfig->setUndistort(true);
+    manip->setMaxOutputFrameSize(WIDTH * HEIGHT * 2);
+    auto input = manip->inputImage.createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+    const auto errors = [&](const std::shared_ptr<dai::ImgFrame>& luma, const dai::ImgFrame& half) {
+        std::vector<std::uint8_t> data(luma->getData().begin(), luma->getData().end());
+        for(const auto value : half.getData()) data.insert(data.end(), 2, value);
+        luma->setType(dai::ImgFrame::Type::NV12);
+        luma->fb.p2Offset = luma->fb.p3Offset = WIDTH * HEIGHT;
+        luma->setData(data);
+        input->send(luma);
+        bool timedOut = false;
+        const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        dai::ImgFrame chroma;
+        chroma.setWidth(WIDTH / 2);
+        chroma.setHeight(HEIGHT / 2);
+        chroma.setStride(WIDTH / 2);
+        std::vector<std::uint8_t> u;
+        for(int y = 0; y < HEIGHT / 2; ++y) {
+            for(int x = 0; x < WIDTH / 2; ++x) u.push_back(frame->getData()[frame->fb.p2Offset + y * frame->getStride() + 2 * x]);
+        }
+        chroma.setData(u);
+        return std::array<double, 2>{{meanPatternError(*frame, 1), meanPatternError(chroma, 2)}};
+    };
+    for(const auto socket : {SOCKETS[0], SOCKETS[1], SOCKETS[0]}) {  // The refinement follows the camera of the frame
+        const auto [luma, chroma] = errors(renderedFrame(calib, socket, 1), *renderedFrame(calib, socket, 2));
+        CAPTURE(socket, luma, chroma);
+        const bool matches = refinement || socket == SOCKETS[1];
+        CHECK((luma < 2.0) == matches);
+        CHECK((chroma < 4.0) == matches);
+    }
+    const auto pinhole = calibration(0, 0.0f);
+    CHECK(errors(renderedFrame(pinhole, SOCKETS[0], 1), *renderedFrame(pinhole, SOCKETS[0], 2))[0] < 2.0);  // Undistorted before: not refined again
 }

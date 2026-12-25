@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/Rectification.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include "common/ImgTransformations.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ImgFrameView.hpp"
@@ -176,17 +178,6 @@ struct RectificationMaps {
 
 using Refinements = std::array<std::optional<DistortionRefinement>, 2>;
 
-void refineMap(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
-    const utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
-    for(int y = 0; y < mapX.rows; ++y) {
-        for(int x = 0; x < mapX.cols; ++x) {
-            const auto raw = evaluator.refine({{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
-            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
-            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
-        }
-    }
-}
-
 template <typename Logger>
 RectificationMaps computeMaps(const ImgFrame& input1,
                               const ImgFrame& input2,
@@ -286,8 +277,8 @@ RectificationMaps computeMaps(const ImgFrame& input1,
     if(!maps.bypass) {
         cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCameraMatrix1, cv::Size(size1.width + 1, size1.height + 1), CV_32FC1, maps.map1X, maps.map1Y);
         cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCameraMatrix2, cv::Size(size2.width + 1, size2.height + 1), CV_32FC1, maps.map2X, maps.map2Y);
-        if(refinements[0]) refineMap(*refinements[0], M1, maps.map1X, maps.map1Y);
-        if(refinements[1]) refineMap(*refinements[1], M2, maps.map2X, maps.map2Y);
+        if(refinements[0]) impl::refineMaps(*refinements[0], M1, maps.map1X, maps.map1Y);
+        if(refinements[1]) impl::refineMaps(*refinements[1], M2, maps.map2X, maps.map2Y);
     }
 
     maps.output1Transformation = createRectifiedImgTransformation(output1Extrinsics, cv_targetCameraMatrix1, size1.width, size1.height);
@@ -331,16 +322,21 @@ void Rectification::run() {
     const bool refine = getParentPipeline().isDistortionRefinementEnabled() && properties.enableRectification;
     const auto readEepromId = [this]() { return device ? getParentPipeline().getEepromId(device) : getParentPipeline().getEepromId(); };
     const auto readRefinements = [&](const ImgFrame& frame1, const ImgFrame& frame2) {
-        const auto eeprom = (device ? getParentPipeline().getCalibrationData(device) : getParentPipeline().getCalibrationData()).getEepromData();
+        const auto calibration = device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData();
         Refinements refinements;
+        if(!calibration) return refinements;
+        const auto& eeprom = *calibration;
         for(int side = 0; side < 2; ++side) {
             const auto& frame = side == 0 ? frame1 : frame2;
             const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
             refinements[side] = utility::findDistortionRefinement(eeprom, socket);
-            if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, frame.transformation.getDistortionCoefficients())) {
-                logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
-                             side + 1,
-                             toString(socket));
+            const auto distortion = frame.transformation.getDistortionCoefficients();
+            if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, distortion)) {
+                if(std::any_of(distortion.begin(), distortion.end(), [](float value) { return value != 0; })) {  // An undistorted image needs no refinement
+                    logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
+                                 side + 1,
+                                 toString(socket));
+                }
                 refinements[side].reset();
             }
         }

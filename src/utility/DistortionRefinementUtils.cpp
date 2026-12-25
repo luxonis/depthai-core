@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace dai {
 namespace utility {
@@ -47,6 +48,7 @@ std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& e
 }
 
 bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion) {
+    if(imageDistortion.empty()) return false;  // Rectification and ImageManip mark their undistorted output this way
     const auto it = eeprom.cameraData.find(socket);
     if(it == eeprom.cameraData.end()) return false;
     auto stored = it->second.distortionCoeff;
@@ -56,8 +58,8 @@ bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket,
     return stored == imageDistortion;
 }
 
-DistortionRefinementEvaluator::DistortionRefinementEvaluator(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
-    : refinement(refinement) {
+DistortionRefinementEvaluator::DistortionRefinementEvaluator(DistortionRefinement input, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
+    : refinement(std::move(input)) {
     validateDistortionRefinement(refinement);
     spanX = refinement.gridBounds[2] - refinement.gridBounds[0];
     spanY = refinement.gridBounds[3] - refinement.gridBounds[1];
@@ -103,6 +105,20 @@ std::vector<std::array<double, 2>> refinePixels(const DistortionRefinement& refi
     raw.reserve(pixels.size());
     for(const auto& pixel : pixels) raw.push_back(evaluator.refine(pixel));
     return raw;
+}
+
+ImageRefinementLookup::ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration) : readCalibration(std::move(readCalibration)) {}
+
+std::shared_ptr<const DistortionRefinement> ImageRefinementLookup::find(CameraBoardSocket socket, const std::vector<float>& imageDistortion) {
+    if(lastSocket == socket && lastDistortion == imageDistortion) return refinement;
+    refinement = nullptr;
+    const auto eeprom = readCalibration();
+    if(eeprom && hasCalibratedDistortion(*eeprom, socket, imageDistortion)) {
+        if(auto found = findDistortionRefinement(*eeprom, socket)) refinement = std::make_shared<const DistortionRefinement>(std::move(*found));
+    }
+    lastSocket = socket;
+    lastDistortion = imageDistortion;
+    return refinement;
 }
 
 }  // namespace utility

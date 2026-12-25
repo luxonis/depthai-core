@@ -90,21 +90,30 @@ void runImageAlignTest(bool useDepth, bool runOnHost, dai::ImgResizeMode resizeM
         align->setRunOnHost(true);
     }
 
-    auto alignedQueue = align->outputAligned.createOutputQueue();
-    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue(16, true);
+    auto passthroughQueue = align->passthroughInput.createOutputQueue(16, true);
     auto alignToQueue = rgbOut->createOutputQueue();
     p.start();
 
-    auto alignToFrame = alignToQueue->get<dai::ImgFrame>();
+    constexpr auto frameTimeout = std::chrono::seconds(10);
+    bool timedOut = false;
+    auto alignToFrame = alignToQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+    UNSCOPED_INFO("Timed out waiting for the RGB reference frame on alignToQueue");
+    REQUIRE_FALSE(timedOut);
     REQUIRE(alignToFrame != nullptr);
     const auto alignToIntrinsics = alignToFrame->transformation.getIntrinsicMatrix();
 
     constexpr size_t N = 20;
-    for(size_t i = 0; i < N; ++i) {
-        auto aligned = alignedQueue->get<dai::ImgFrame>();
+    for(size_t pairIndex = 0; pairIndex < N; ++pairIndex) {
+        CAPTURE(pairIndex);
+        auto aligned = alignedQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for an aligned frame on alignedQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(aligned != nullptr);
         requireAlignedFrameMetadata(*aligned, *alignToFrame);
-        auto inputFrame = passthroughQueue->get<dai::ImgFrame>();
+        auto inputFrame = passthroughQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for a passthrough frame on passthroughQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(inputFrame != nullptr);
         requireInputMetadata(*aligned, *inputFrame);
         REQUIRE(aligned->transformation.isAlignedTo(alignToFrame->transformation));
@@ -1012,6 +1021,37 @@ TEST_CASE("ImageAlign refreshes stride and static-depth caches on host") {
     }
     pipeline.stop();
 }
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEST_CASE("ImageAlign keeps the colors of NV12 and YUV420p images on host") {
+    constexpr int width = 320, height = 240;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{250, 0, 160}, {0, 250, 120}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+
+    cv::Mat bgr(height, width, CV_8UC3, cv::Scalar(0, 0, 255));
+    bgr.colRange(width / 2, width).setTo(cv::Scalar(255, 0, 0));
+
+    for(const auto type : {dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p}) {
+        CAPTURE(type);
+        auto input = makeRuntimeTransformationFrame(transformation(75), dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::GRAY8, 1);
+        input->setCvFrame(bgr, type);
+        const auto image = makeRuntimeTransformationFrame(transformation(0), dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 1);
+
+        const cv::Mat expected = input->getCvFrame();
+        const cv::Mat output = alignSyntheticFrame(true, input, image)->getCvFrame();
+
+        REQUIRE(output.size() == expected.size());
+        for(const auto& point : {cv::Point(40, 40), cv::Point(80, 200), cv::Point(240, 40), cv::Point(280, 200)}) {
+            CAPTURE(point.x, point.y, expected.at<cv::Vec3b>(point), output.at<cv::Vec3b>(point));
+            REQUIRE(cv::norm(output.at<cv::Vec3b>(point), expected.at<cv::Vec3b>(point), cv::NORM_INF) <= 3);
+        }
+    }
+}
+#endif
 
 TEST_CASE("ImageAlign backend preferences serialize on host") {
     dai::Pipeline pipeline(false);

@@ -853,7 +853,7 @@ TEST_CASE("DynamicCalibration: uses the distortion refinements only when the pip
     CHECK(computeMetrics(helper, refined, true)->calibrationConfidence != Catch::Approx(plain).epsilon(0.2));
 }
 
-TEST_CASE("DynamicCalibration: world constraints refuse distortion refinements") {
+TEST_CASE("DynamicCalibration: world constraints start with distortion refinements") {
     auto device = std::make_shared<dai::Device>();
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
@@ -862,7 +862,9 @@ TEST_CASE("DynamicCalibration: world constraints refuse distortion refinements")
     dynCalib->setWorldConstraints(constraints);
     p.setCalibrationData(getRefinedHandler());
     p.enableDistortionRefinement();
-    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("DynamicCalibration world constraints"));
+    REQUIRE_NOTHROW(p.start());
+    p.stop();
+    p.wait();
 }
 
 TEST_CASE("DynamicCalibration: runs on the host by default, on the device only on RVC4") {
