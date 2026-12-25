@@ -1,10 +1,10 @@
 #include "MedianFilter.hpp"
 
-#include <cassert>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
-#include <opencv2/calib3d.hpp>
+#include <stdexcept>
+
+#include "Median16.hpp"
 
 namespace dai2 {
 
@@ -17,8 +17,6 @@ int MedianFilter::Init() {
 MedianFilter::~MedianFilter() {}
 
 void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int medianSize) {
-    cv::Mat cvDisparity = cv::Mat(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1, disparityFrame->data->getData().data());
-
     if(medianSize % 2 == 0) {
         throw std::runtime_error("Median filter size must be odd");
     }
@@ -26,10 +24,16 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int m
         throw std::runtime_error("Median filter size must be <= 5");
     }
 
-    cv::Mat cvDisparityFiltered = cv::Mat(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1);
-    cv::medianBlur(cvDisparity, cvDisparityFiltered, medianSize);
+    const int width = disparityFrame->getWidth(), height = disparityFrame->getHeight();
+    auto* disparity = reinterpret_cast<uint16_t*>(disparityFrame->data->getData().data());
+    const int64_t step = width * sizeof(uint16_t);
+    filtered.resize(static_cast<size_t>(width) * height);
 
-    std::memcpy(disparityFrame->data->getData().data(), cvDisparityFiltered.data, cvDisparityFiltered.total() * cvDisparityFiltered.elemSize());
+    const dai::gate::median16::Img16 source{disparity, step, width, height};
+    const auto median = medianSize == 3 ? dai::gate::median16::median<3> : dai::gate::median16::median<5>;
+    median(source, filtered.data(), step, 0, height);
+
+    std::memcpy(disparity, filtered.data(), filtered.size() * sizeof(uint16_t));
 }
 
 }  // namespace dai2

@@ -19,6 +19,8 @@ namespace dai2
 
         void process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int medianSize);
 
+    private:
+        std::vector<uint16_t> filtered;
     };
 
 }
