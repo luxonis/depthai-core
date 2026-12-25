@@ -73,6 +73,29 @@ size_t countMismatches(const Image& out, uint32_t width, uint32_t height, uint32
 
 }  // namespace
 
+TEST_CASE("ImageManip adds bars at the sides of a picture that has the height of the output", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(64, 48, ImageManipConfig::ResizeMode::LETTERBOX);
+    for(const uint32_t left : {16U, 0U}) {
+        CAPTURE(left);
+        config.base.setOutputCenter(left != 0);
+        const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 32, 48));
+        REQUIRE(output);
+        const PixelFn expected = [left](uint32_t x, uint32_t y, uint32_t c) { return x < left || x >= left + 32 ? uint8_t(0) : pattern(x - left, y, c); };
+        CHECK(countMismatches(*output, 64, 48, 3, expected) == 0);
+    }
+}
+
+TEST_CASE("ImageManip moves a picture by half a pixel to the side", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.addCrop(dai::Rect(0.5F, 0, 64, 48, false));
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 64, 48));
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 63, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return (pattern(x, y, c) + pattern(x + 1, y, c) + 1) / 2; }) == 0);
+}
+
 TEST_CASE("ImageManip resets the operations of the previous configuration", "[ImageManip]") {
     const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
     Manip manip({});
