@@ -552,6 +552,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
     src/pipeline/node/GstPipelineInterface.cpp
+    src/pipeline/node/rvc4/TurboJpegEncRvc4.cpp
     src/pipeline/node/rvc4/V4l2EncRvc4.cpp
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
@@ -833,6 +834,7 @@ find_package(pybind11 CONFIG REQUIRED)
 find_package(Threads)
 
 find_package(OpenCL REQUIRED)
+find_package(JPEG REQUIRED)
 
 ## String formatting
 find_package(fmt)
@@ -877,6 +879,7 @@ target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_DEVICE_CAMERA_HAL_C
 target_link_libraries(depthai-device-core
     PRIVATE
     OpenCL::OpenCL
+    JPEG::JPEG
 
     # PRIVATE
     depthai::core

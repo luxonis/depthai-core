@@ -7,13 +7,14 @@ namespace dai {
 namespace node {
 
 /**
- * @brief VideoEncoder node. Encodes frames into MJPEG, H264 or H265.
+ * @brief VideoEncoder node. Encodes frames into MJPEG, JPEG_TURBO, H264 or H265.
  */
 class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncoderProperties> {
    public:
     constexpr static const char* NAME = "VideoEncoder";
     using DeviceNodeCRTP::DeviceNodeCRTP;
     ~VideoEncoder() override;
+    void buildStage1() override;
     std::shared_ptr<VideoEncoder> build(Node::Output& input);
 
     /**
@@ -22,13 +23,13 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     Input input{*this, {"in", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::ImgFrame, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
 
     /**
-     * Outputs ImgFrame message that carries BITSTREAM encoded (MJPEG, H264 or H265) frame data.
+     * Outputs ImgFrame message that carries BITSTREAM encoded (MJPEG, JPEG_TURBO, H264 or H265) frame data.
      * Mutually exclusive with out.
      */
     Output bitstream{*this, {"bitstream", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
     /**
-     * Outputs EncodedFrame message that carries encoded (MJPEG, H264 or H265) frame data.
+     * Outputs EncodedFrame message that carries encoded (MJPEG, JPEG_TURBO, H264 or H265) frame data.
      * Mutually exclusive with bitstream.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::EncodedFrame, false}}}}};
@@ -85,7 +86,7 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     void setQuality(int quality);
 
     /**
-     * Set lossless mode. Applies only to [M]JPEG profile
+     * Set lossless mode. Applies only to MJPEG profile (ignored by JPEG_TURBO).
      * @param lossless True to enable lossless jpeg encoding, false otherwise
      */
     void setLossless(bool lossless);
