@@ -27,6 +27,7 @@ mod resize;
 mod rng;
 mod simd;
 mod stitch;
+mod tensor;
 mod warp;
 
 use abi::{export, Error};

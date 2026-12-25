@@ -353,6 +353,7 @@ set(DEPTHAI_IMGPROC_SOURCES
     src/imgproc/Resize.cpp
     src/imgproc/Runtime.cpp
     src/imgproc/Stitch.cpp
+    src/imgproc/Tensor.cpp
     src/imgproc/Warp.cpp
 )
 if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_BUILD_TESTS)

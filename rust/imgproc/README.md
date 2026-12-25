@@ -2,7 +2,8 @@
 
 The internal pixel work of depthai-core (host library and RVC4 firmware) runs on these Rust kernels instead of OpenCV.
 Each kernel gives exactly the bytes of OpenCV 4.11.0 as the nightly wheel builds it (x86-64, no intrinsics), at every
-SIMD level and on arm64. Some kernels also have an OpenCL form (`src/gpu`, RVC4 firmware only) with the same bytes.
+SIMD level and on arm64. Kernels without an OpenCV origin, such as `src/tensor`, give exactly the bytes of the depthai-core C++
+code that they replaced. Some kernels also have an OpenCL form (`src/gpu`, RVC4 firmware only) with the same bytes.
 
 ```text
 nodes, ImgFrame.cpp, ...          call dai::imgproc (src/imgproc/*.hpp): views in, std::runtime_error on an error
