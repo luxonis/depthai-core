@@ -837,7 +837,7 @@ std::vector<PointCloud::StreamFrames> PointCloud::collectStreamFrames(MessageGro
 bool PointCloud::hasTransformationChanged(DepthStream& stream, const ImgFrame& frame) {
     const std::pair<unsigned int, unsigned int> size(frame.getWidth(), frame.getHeight());
     if(stream.lastSize == size && stream.lastTransformation && stream.lastTransformation->isEqualTransformation(frame.transformation)) return false;
-    pimpl->logger->debug("Frame transformation changed, reinitializing...");
+    pimpl->logger->debug("Frame size or transformation changed, reinitializing...");
     stream.lastSize = size;
     stream.lastTransformation = frame.transformation;
     return true;
@@ -1101,6 +1101,17 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
                        !config.getOrganized() && (config.getVoxelSize() > 0 || config.getMinDistance() > 0 || config.getMaxDistance() > 0));
     impl.setLengthUnit(config.getLengthUnit());  // Before intrinsics/extrinsics: they depend on the length unit
 
+    const auto [transformationWidth, transformationHeight] = depthFrame.transformation.getSize();
+    if((transformationWidth != depthFrame.getWidth() || transformationHeight != depthFrame.getHeight()) && !frameSizeMismatchWarned) {
+        pimpl->logger->warn(
+            "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "
+            "when you resize or crop a frame",
+            depthFrame.getWidth(),
+            depthFrame.getHeight(),
+            transformationWidth,
+            transformationHeight);
+        frameSizeMismatchWarned = true;
+    }
     setIntrinsicsFromFrame(impl, depthFrame);
     impl.setDistortion(depthFrame.transformation.getDistortionModel(), depthFrame.transformation.getDistortionCoefficients());
 

@@ -467,6 +467,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     unsigned computeTimeCount = 0;
     bool mixedColorWarned = false;
     bool organizedLayoutWarned = false;
+    bool frameSizeMismatchWarned = false;
 
     std::map<std::string, DepthStream> depthStreams;
     std::map<std::string, CalibrationHandler> deviceCalibrations;
