@@ -14,8 +14,8 @@
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/NodeTiming.hpp"
-#include "rvc4/DmaBufSyncGuard.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaBufSyncGuard.hpp"
 #include "utilities/ErrorMacros.hpp"
 
 #undef DEBUG
