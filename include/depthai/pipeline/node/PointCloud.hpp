@@ -418,6 +418,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         std::unique_ptr<Impl> impl;
         bool initialized = false;
         std::optional<ImgTransformation> lastTransformation;
+        std::pair<unsigned int, unsigned int> lastSize;
         std::optional<Extrinsics> targetExtrinsics;
         Extrinsics outputCoordinateSystem;
         std::vector<Point3f> points;  // Reused across frames to avoid large allocations and page faults per frame

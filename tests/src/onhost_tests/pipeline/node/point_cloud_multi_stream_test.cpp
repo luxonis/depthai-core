@@ -173,6 +173,26 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Single depth stream output is unchanged
     REQUIRE(transformation.getExtrinsics().isEqualExtrinsics(extrinsics));
 }
 
+TEST_CASE_METHOD(HostPointCloudFixture, "A point cloud has the size of its own depth frame", "[PointCloud][MultiStream]") {
+    pc->initialConfig->setOrganized(true);
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    auto wrong = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    wrong->setWidth(W + 1);
+    auto half = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W, H / 2);
+    const auto whole = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    half->setTransformation(whole->transformation);
+    for(const auto& frame : {wrong, half, whole}) depthQ->send(frame);
+
+    REQUIRE(waitForOutput(*outQ)->getPoints().size() == W * H / 2);
+    const auto points = waitForOutput(*outQ)->getPoints();
+    REQUIRE(points.size() == W * H);
+    requirePointsClose(points, 0, 0.f, 0.f, 0.f);
+}
+
 TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one sparse cloud", "[PointCloud][MultiStream]") {
     auto depthA = pc->inputDepth.createInputQueue();
     auto depthB = pc->getDepthInput("second").createInputQueue();
