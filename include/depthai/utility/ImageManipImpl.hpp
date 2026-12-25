@@ -772,6 +772,10 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     if(!(mode & MODE_WARP)) {
         base.outputWidth = srcFrameSpecs.width;
         base.outputHeight = srcFrameSpecs.height;
+        if((mode & MODE_COLORMAP) && (outType == ImgFrame::Type::NV12 || outType == ImgFrame::Type::YUV420p)) {  // An even size, as after a warp
+            base.outputWidth -= base.outputWidth % 2;
+            base.outputHeight -= base.outputHeight % 2;
+        }
     }
     outputFrameType = outType;
     inType = inFrameType;
