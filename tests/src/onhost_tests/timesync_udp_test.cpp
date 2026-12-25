@@ -68,7 +68,7 @@ struct CallResult {
 // The device's end: a UDP socket on 127.0.0.1 at the device port, answering whoever sent the last packet
 class FakeDevice {
    public:
-    FakeDevice() {
+    explicit FakeDevice(uint32_t address = INADDR_LOOPBACK) {
 #ifdef _WIN32
         WSADATA data;
         WSAStartup(MAKEWORD(2, 2), &data);
@@ -77,7 +77,7 @@ class FakeDevice {
         struct sockaddr_in a = {};
         a.sin_family = AF_INET;
         a.sin_port = htons(static_cast<uint16_t>(TimesyncUdpResponder::DEVICE_PORT));
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_addr.s_addr = htonl(address);
         bound = fd != NO_SOCKET && bind(fd, reinterpret_cast<struct sockaddr*>(&a), static_cast<socklen_t>(sizeof(a))) == 0;
     }
     ~FakeDevice() {
@@ -129,6 +129,87 @@ class FakeDevice {
     static constexpr auto NO_SOCKET = static_cast<TimesyncUdpResponder::Socket>(-1);
     TimesyncUdpResponder::Socket fd = NO_SOCKET;
     struct sockaddr_in peer = {};
+};
+
+enum SyncStartMethod : uint16_t { ARM = 1, READY = 2, START_AT = 3, COUNTING = 4, COUNT_FROM = 5 };
+#pragma pack(push, 1)
+struct Ready {
+    uint32_t generation;
+    uint16_t cameras;
+    int64_t gridMilliFps;
+    int64_t ptpMinusHostNs;
+    int64_t leadNs;
+};
+struct Counting {
+    uint32_t generation;
+    int64_t fromHostNs;
+    int64_t holdHostNs;
+};
+struct Time {
+    uint32_t generation;
+    int64_t hostNs;
+};
+#pragma pack(pop)
+
+// Confirms the host's calls up to this one, returns its time
+Time confirmCall(FakeDevice& device, uint16_t method, std::chrono::milliseconds timeout = 2000ms) {
+    UdpRpc call{};
+    do {
+        REQUIRE(device.receive(call, UDP_RPC_CALL, timeout));
+        UdpRpc reply = call;
+        reply.type = UDP_RPC_REPLY;
+        reply.status = 0;
+        device.send(reply);
+    } while(call.method != method);
+    Time time{};
+    memcpy(&time, call.payload, sizeof(time));
+    return time;
+}
+
+template <typename Args>
+void callHost(FakeDevice& device, uint16_t method, const Args& args) {
+    static uint32_t callId = 0;
+    UdpRpc call{UDP_MAGIC, UDP_VERSION, UDP_RPC_CALL, TEST_TOKEN, ++callId, method, 0, {}};
+    memcpy(call.payload, &args, sizeof(args));
+    device.send(call);
+}
+
+bool countFromArrives(FakeDevice& device) {
+    UdpRpc call{};
+    while(device.receive(call, UDP_RPC_CALL, 100ms)) {
+        if(call.method == COUNT_FROM) return true;
+    }
+    return false;
+}
+
+constexpr int64_t MS = 1000000;
+
+// Two armed devices with 30 fps cameras
+class SyncedDevices {
+   public:
+    SyncedDevices() {
+        REQUIRE(first.bound);
+        REQUIRE(second.bound);
+        auto begin = std::async(std::launch::async, [this] { dai::SyncStartGroup::begin(this, {{&firstHost, 1}, {&secondHost, 2}}); });
+        generation = confirmCall(first, ARM).generation;
+        CHECK(confirmCall(second, ARM).generation == generation);
+    }
+    ~SyncedDevices() {
+        dai::SyncStartGroup::end(this);
+    }
+
+    // Both report READY, returns the common start time
+    int64_t start(int64_t firstLeadNs, int64_t secondLeadNs) {
+        callHost(first, READY, Ready{generation, 1, 30000, 0, firstLeadNs});
+        callHost(second, READY, Ready{generation, 2, 30000, 0, secondLeadNs});
+        const int64_t startNs = confirmCall(first, START_AT).hostNs;
+        CHECK(confirmCall(second, START_AT).hostNs == startNs);
+        return startNs;
+    }
+
+    TimesyncUdpResponder firstHost{"127.0.0.1", TEST_TOKEN, &firstHost}, secondHost{"127.0.0.2", TEST_TOKEN, &secondHost};
+    FakeDevice first, second{INADDR_LOOPBACK + 1};
+    uint32_t generation = 0;
 };
 
 }  // namespace
@@ -227,3 +308,66 @@ TEST_CASE("UDP timesync answers every request of the firmware's grid", "[timesyn
     for(int i = 0; i < 100 && host.answered() < requests; ++i) std::this_thread::sleep_for(10ms);
     CHECK(host.answered() == requests);
 }
+
+#ifndef __APPLE__  // It has no second loopback address
+TEST_CASE("Synchronized start: all devices count from the latest first frame", "[timesync]") {
+    struct Case {
+        double firstLaterMs, secondLaterMs, expectedMs;
+    };
+    // A later first frame moves the count to the next frame boundary, not for the error of the clocks
+    const auto c = GENERATE(Case{0, 0, 0}, Case{0, 0.9, 0}, Case{0, 100, 100}, Case{70, 0, 100});
+    CAPTURE(c.firstLaterMs, c.secondLaterMs);
+    SyncedDevices devices;
+    const int64_t readyNs = steadyNs();
+    const int64_t startNs = devices.start(350 * MS, 250 * MS);
+    CHECK(startNs >= readyNs + 350 * MS);
+
+    const auto counting = [&](double laterMs) { return Counting{devices.generation, startNs + static_cast<int64_t>(laterMs * MS), startNs + 1000 * MS}; };
+    callHost(devices.second, COUNTING, Counting{devices.generation - 1, startNs + 500 * MS, startNs + 1000 * MS});  // of an earlier pipeline
+    callHost(devices.first, COUNTING, counting(c.firstLaterMs));
+    CHECK_FALSE(countFromArrives(devices.first));
+    callHost(devices.second, COUNTING, counting(c.secondLaterMs));
+    const auto from = confirmCall(devices.first, COUNT_FROM);
+    CHECK(from.generation == devices.generation);
+    CHECK(from.hostNs == startNs + static_cast<int64_t>(c.expectedMs * MS));
+    CHECK(confirmCall(devices.second, COUNT_FROM).hostNs == from.hostNs);
+}
+
+TEST_CASE("Synchronized start: the count begins later when a device cannot hold its frames any longer", "[timesync]") {
+    SyncedDevices devices;
+    const int64_t startNs = devices.start(1 * MS, 1 * MS);
+    std::this_thread::sleep_for(std::chrono::nanoseconds(startNs - steadyNs()));
+    const int64_t nowNs = steadyNs();
+    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, nowNs});
+    callHost(devices.second, COUNTING, Counting{devices.generation, startNs, nowNs + 1000 * MS});
+    CHECK(confirmCall(devices.first, COUNT_FROM).hostNs >= nowNs + 100 * MS);
+}
+
+TEST_CASE("Synchronized start: the others count without a device that sends no frames", "[timesync]") {
+    SyncedDevices devices;
+    const int64_t startNs = devices.start(1 * MS, 1 * MS);
+    callHost(devices.first, COUNTING, Counting{devices.generation, startNs, startNs + 10000 * MS});
+    CHECK(confirmCall(devices.first, COUNT_FROM, 6000ms).hostNs == startNs);
+}
+
+TEST_CASE("Synchronized start: RVC2 firmware reports no lead time and does not count", "[timesync]") {
+    SyncedDevices devices;
+    const int64_t readyNs = steadyNs();
+    const bool onlyRvc2 = GENERATE(false, true);
+    const int64_t startNs = devices.start(onlyRvc2 ? 0 : 1 * MS, 0);
+    CHECK(startNs >= readyNs + 150 * MS);
+    if(!onlyRvc2) {
+        callHost(devices.first, COUNTING, Counting{devices.generation, startNs + 70 * MS, startNs + 1000 * MS});
+        CHECK(confirmCall(devices.first, COUNT_FROM).hostNs == startNs + 100 * MS);
+    }
+    CHECK_FALSE(countFromArrives(devices.second));
+}
+
+TEST_CASE("Synchronized start does not wait long for devices whose UDP port is blocked", "[timesync]") {
+    TimesyncUdpResponder firstHost("127.0.0.1", TEST_TOKEN, &firstHost), secondHost("127.0.0.2", TEST_TOKEN, &secondHost);
+    const int64_t beginNs = steadyNs();
+    dai::SyncStartGroup::begin(&firstHost, {{&firstHost, 1}, {&secondHost, 1}});
+    CHECK(steadyNs() - beginNs < 3000 * MS);
+    dai::SyncStartGroup::end(&firstHost);
+}
+#endif

@@ -631,6 +631,12 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+# Common start of the frame count of the RVC4 firmware, built from its sources
+dai_add_test(rvc4_frame_start_test src/onhost_tests/rvc4_frame_start_test.cpp)
+target_sources(rvc4_frame_start_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/FrameStart.cpp)
+target_include_directories(rvc4_frame_start_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_frame_start_test onhost ci)
+
 # ISP route allocation of the RVC4 firmware, built from its sources
 dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
 target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
@@ -1526,6 +1532,9 @@ dai_set_test_labels(camera_test ondevice rvc2_all rvc4 ci noreplayci)
 
 dai_add_test(camera_test_rvc4 src/ondevice_tests/pipeline/node/camera_test_rvc4.cpp)
 dai_set_test_labels(camera_test_rvc4 ondevice rvc4 ci noreplayci)
+
+dai_add_test(camera_common_start_rvc4_test src/ondevice_tests/pipeline/node/camera_common_start_rvc4_test.cpp)
+dai_set_test_labels(camera_common_start_rvc4_test ondevice rvc4 ci noreplayci)
 
 dai_add_test(camera_sensor_geometry_test src/ondevice_tests/pipeline/node/camera_sensor_geometry_test.cpp)
 dai_set_test_labels(camera_sensor_geometry_test ondevice rvc2_all ci noreplayci)

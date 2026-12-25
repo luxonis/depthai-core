@@ -99,7 +99,7 @@ public:
 };
 
 namespace sync_start {
-enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3 };
+enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3, COUNTING = 4, COUNT_FROM = 5 };
 enum Status : uint16_t { OK = 0, LATE = 1, STALE = 2, OLD_OS = 3 };
 #pragma pack(push, 1)
 struct Arm {  // host -> device before its pipeline starts: hold the cameras, the pipeline runs this many here
@@ -111,10 +111,20 @@ struct Ready {  // device -> host: all cameras configured, stream-on held
     uint16_t cameras;
     int64_t gridMilliFps;    // rate (mHz) whose frame grid boundaries all the cameras here share (gcd of their rates)
     int64_t ptpMinusHostNs;  // TIME_PTP cameras here: PTP time - host time, for a start on the PTP grid; 0 = none
+    int64_t leadNs;          // the cameras here need the start time this long before it
 };
 struct StartAt {  // host -> device: stream on at this host steady-clock time; a LATE reply carries int64_t lateNs
     uint32_t generation;
     int64_t startHostNs;
+};
+struct Counting {  // device -> host: from this time on all cameras here deliver frames
+    uint32_t generation;
+    int64_t fromHostNs;
+    int64_t holdHostNs;  // it holds these frames until then
+};
+struct CountFrom {  // host -> device: the frames at this host steady-clock time get number 0; LATE: some of them are dropped already
+    uint32_t generation;
+    int64_t fromHostNs;
 };
 #pragma pack(pop)
 }  // namespace sync_start

@@ -215,6 +215,15 @@ void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size
     }
 }
 
+size_t CameraPool::getMaxFrames(camera3_stream_t* stream) {
+    std::lock_guard lock(bufferPoolLock);
+    int usedBufs{0};
+    size_t usedSize{0};
+    size_t oneSize{0};
+    getUsedResources(stream, usedBufs, usedSize, oneSize);
+    return oneSize == 0 ? maxFrames : std::min<size_t>(maxFrames, maxSize / oneSize);
+}
+
 camera3_stream_buffer_t CameraPool::getFreeBuffer(camera3_stream_t* stream) {
     while(true) {
         std::unique_lock lock(bufferPoolLock);

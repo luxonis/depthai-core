@@ -15,9 +15,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -29,6 +32,7 @@
 #include <thread>
 
 #include "camera/CameraSingleton.hpp"
+#include "camera/FrameStart.hpp"
 #include "camera/HalBufferMemory.hpp"
 #include "camera/HalUtil.hpp"
 #include "camera/IspRouteAllocator.hpp"
@@ -48,6 +52,7 @@
 #include "utilities/OSUtils.hpp"
 #include "utilities/DaiPtp.hpp"
 #include "utilities/PtpUtils.hpp"
+#include "utilities/RealTimePriority.hpp"
 #include "utilities/StereoPairs.hpp"
 #include "utilities/String.hpp"
 
@@ -104,6 +109,7 @@ bool readRawExposureTimeNs(
 
 constexpr int kDefaultStreamBufferCount = 14;
 constexpr int kHfrStreamBufferCount = 48;
+constexpr float kDefaultPoolMaxFps = 60.999999f;  // Above it the default pool of 7 frames is too short in time: the camera loses single frames
 constexpr int32_t kExtraHalBuffers = 2;
 constexpr unsigned int SENSOR_ERROR_GPIO_CHIP = 0;
 
@@ -220,31 +226,19 @@ uint64_t timesyncTimeSource(uint64_t qtimerNs) {
     return (Timesync::qtimerToHost(static_cast<int64_t>(qtimerNs), hostNs) && hostNs > 0) ? static_cast<uint64_t>(hostNs) : 0;
 }
 
-constexpr int64_t streamOnLeadNs = 1090000;
-const std::unordered_map<std::string, int64_t> streamOnAdvanceNs = {{"IMX586", 1840000}};
+constexpr int64_t streamOnLeadNs = 860000;
+struct StreamOnAdvance {
+    const char* sensorName;
+    uint32_t modeWidth;  // 0 = all other modes
+    int64_t ns;
+};
+constexpr StreamOnAdvance streamOnAdvance[] = {{"IMX586", 2000, 1830000}, {"IMX586", 0, 1979000}};  // measured against the OV9282
 
-int64_t streamOnLead(const std::string& sensorName) {
-    const auto advance = streamOnAdvanceNs.find(sensorName);
-    return streamOnLeadNs + (advance != streamOnAdvanceNs.end() ? advance->second : 0);
-}
-
-constexpr int64_t nsPerMilliHzPeriod = 1000000000000;  // period in ns = this / rate in mHz
-
-int64_t frameGridMilliFps(float fps) {
-    const int64_t frameNs = std::lround(1.0 / fps * 1.0e9);  // the frame duration requested from CamX
-    return (nsPerMilliHzPeriod + frameNs / 2) / frameNs;
-}
-
-int64_t gridSlotTime(int64_t slot, int64_t milliFps) {
-    return slot / milliFps * nsPerMilliHzPeriod + (slot % milliFps * nsPerMilliHzPeriod + milliFps / 2) / milliFps;
-}
-
-int64_t gridBoundaryAtOrAfter(int64_t timeNs, int64_t milliFps) {
-    return gridSlotTime(timeNs / nsPerMilliHzPeriod * milliFps + (timeNs % nsPerMilliHzPeriod * milliFps + nsPerMilliHzPeriod - 1) / nsPerMilliHzPeriod, milliFps);
-}
-
-int64_t gridBoundaryNearest(int64_t timeNs, int64_t milliFps) {
-    return gridSlotTime(timeNs / nsPerMilliHzPeriod * milliFps + (timeNs % nsPerMilliHzPeriod * milliFps + nsPerMilliHzPeriod / 2) / nsPerMilliHzPeriod, milliFps);
+int64_t streamOnLead(const std::string& sensorName, uint32_t modeWidth) {
+    for(const auto& advance : streamOnAdvance) {
+        if(sensorName == advance.sensorName && (advance.modeWidth == 0 || advance.modeWidth == modeWidth)) return streamOnLeadNs + advance.ns;
+    }
+    return streamOnLeadNs;
 }
 
 bool ptpMinusQtimer(int64_t& offsetNs) {
@@ -265,42 +259,14 @@ bool ptpMinusQtimer(int64_t& offsetNs) {
     return true;
 }
 
-int64_t commonGridMilliFps(float fps) {
-    int64_t common = frameGridMilliFps(fps);
-    for(const float other : CameraSingleton::getInstance().getRegisteredFps()) {
-        if(other > 0.0f) common = std::gcd(common, frameGridMilliFps(other));
-    }
-    return common >= 1000 ? common : frameGridMilliFps(fps);
-}
-
-void setStreamOnTime(int cameraId, const std::string& sensorName, float fps, bool ptpGrid) {
-    auto* sidechannel = LuxonisSidechannel::tryGetInstance();
-    if(sidechannel == nullptr || sidechannel->ops.stream_on_time_set == nullptr) return;
-    static std::once_flag baseOnce;
-    static int64_t baseNs = 0;
-    std::call_once(baseOnce, [] { baseNs = qtimerNowNs() + 300000000; });
-    int64_t targetNs = baseNs;
-    int64_t baseHostNs = 0;
-    int64_t ptpOffsetNs = 0;
-    if(ptpGrid && ptpMinusQtimer(ptpOffsetNs)) {
-        targetNs = gridBoundaryAtOrAfter(baseNs + ptpOffsetNs, commonGridMilliFps(fps)) - ptpOffsetNs;
-    } else if(Timesync::qtimerToHost(baseNs, baseHostNs)) {
-        const int64_t startHostNs = gridBoundaryAtOrAfter(baseHostNs, commonGridMilliFps(fps));
-        targetNs = baseNs + (startHostNs - baseHostNs);
-        int64_t hostNs = 0;
-        if(Timesync::qtimerToHost(targetNs, hostNs)) targetNs += startHostNs - hostNs;  // offset at the target itself
-    }
-    targetNs -= streamOnLead(sensorName);
-    sidechannel->ops.stream_on_time_set(static_cast<uint32_t>(cameraId), static_cast<uint64_t>(targetNs));
-    DAI_INFO("Camera {} ({}) streams on at QTimer {} ns, {:.1f} ms from now", cameraId, sensorName, targetNs, (targetNs - qtimerNowNs()) / 1e6);
-}
-
-constexpr uint64_t kStreamOnHold = UINT64_MAX;  // CamX stream-on target: hold until a target is set
+constexpr uint64_t kStreamOnHold = UINT64_MAX;  // CamX stream-on target (the time of the first frame): hold until one is set
 struct HeldCamera {
     int cameraId;
     std::string sensorName;
+    uint32_t modeWidth;
     int64_t gridMilliFps;  // its own grid rate
     bool ptpGrid;  // TIME_PTP: starts on a frame boundary of the PTP clock
+    bool fsync;    // runs on the hardware frame sync pulses
 };
 struct SyncStart {
     std::mutex mtx;
@@ -316,16 +282,20 @@ SyncStart& syncStart() {
     return s;
 }
 
+int64_t hostToQtimer(int64_t timeHostNs) {  // now when there is no host time
+    int64_t timeNs = qtimerNowNs();
+    int64_t hostNs = 0;
+    if(Timesync::qtimerToHost(timeNs, hostNs)) {
+        timeNs += timeHostNs - hostNs;
+        if(Timesync::qtimerToHost(timeNs, hostNs)) timeNs += timeHostNs - hostNs;  // the offset at the time itself
+    }
+    return timeNs;
+}
+
 void setSyncStartTarget(const HeldCamera& cam, int64_t startHostNs, int64_t gridMilliFps) {
     auto* sidechannel = LuxonisSidechannel::tryGetInstance();
     const int64_t nowNs = qtimerNowNs();
-    int64_t targetNs = nowNs;
-    int64_t nowHostNs = 0;
-    if(Timesync::qtimerToHost(nowNs, nowHostNs)) {
-        targetNs = nowNs + (startHostNs - nowHostNs);
-        int64_t hostNs = 0;
-        if(Timesync::qtimerToHost(targetNs, hostNs)) targetNs += startHostNs - hostNs;  // the line at the target itself
-    }
+    int64_t targetNs = hostToQtimer(startHostNs);
     int64_t ptpOffsetNs = 0;
     std::string ptpShift;
     if(cam.ptpGrid && ptpMinusQtimer(ptpOffsetNs)) {
@@ -334,9 +304,133 @@ void setSyncStartTarget(const HeldCamera& cam, int64_t startHostNs, int64_t grid
         targetNs += shiftNs;
         ptpShift = ", moved " + std::to_string(shiftNs / 1000) + " us onto the PTP grid";
     }
-    targetNs = std::max(targetNs - streamOnLead(cam.sensorName), nowNs + 1000000);
+    targetNs = std::max(targetNs - streamOnLead(cam.sensorName, cam.modeWidth), nowNs + 1000000);
     sidechannel->ops.stream_on_time_set(static_cast<uint32_t>(cam.cameraId), static_cast<uint64_t>(targetNs));
     DAI_INFO("Camera {} ({}) streams on at QTimer {} ns, {:.1f} ms from now (synchronized start{})", cam.cameraId, cam.sensorName, targetNs, (targetNs - nowNs) / 1e6, ptpShift);
+}
+
+constexpr int64_t boardStartDelayNs = 250000000;           // from the last ready camera to the start: CamX prepares the sensors (up to 150 ms with busy CPUs)
+constexpr auto boardStartWait = std::chrono::seconds(10);  // for the next camera, longer than its wait for the timesync
+struct BoardStart {                                        // holds each camera until all registered ones have their first request ready
+    std::mutex mtx;
+    std::condition_variable changed;
+    std::vector<HeldCamera> held;
+    size_t ready = 0;
+    bool started = false;
+    int64_t startNs = 0;
+};
+BoardStart& boardStart() {
+    static auto* s = new BoardStart;  // the waiting thread can outlive the statics
+    return *s;
+}
+
+void setFirstFrameTime(const HeldCamera& cam, int64_t startNs) {
+    const int64_t targetNs = startNs - streamOnLead(cam.sensorName, cam.modeWidth);
+    LuxonisSidechannel::tryGetInstance()->ops.stream_on_time_set(static_cast<uint32_t>(cam.cameraId), static_cast<uint64_t>(targetNs));
+    DAI_INFO("Camera {} ({}) starts at QTimer {} ns, {:.1f} ms from now", cam.cameraId, cam.sensorName, targetNs, (targetNs - qtimerNowNs()) / 1e6);
+}
+
+bool reportFrameStart(uint32_t generation, int64_t startNs, int64_t holdNs) {
+    sync_start::Counting counting{generation, 0, 0};
+    int64_t fromHostNs = 0;
+    int64_t holdHostNs = 0;
+    if(!Timesync::qtimerToHost(startNs, fromHostNs) || !Timesync::qtimerToHost(holdNs, holdHostNs)) return false;
+    counting.fromHostNs = fromHostNs;
+    counting.holdHostNs = holdHostNs;
+    Timesync::RpcPayload payload{};
+    memcpy(payload.data(), &counting, sizeof(counting));
+    return Timesync::callHost(sync_start::COUNTING, payload);
+}
+
+FrameStart& frameStart() {
+    static auto* s = new FrameStart({qtimerNowNs, reportFrameStart, [](const std::string& message) { DAI_WARN("{}", message); }});  // like boardStart()
+    return *s;
+}
+
+int64_t setStartTime(const std::vector<HeldCamera>& cameras, const std::vector<int64_t>& otherRates = {}) {  // on a frame boundary of the PTP or the host clock
+    std::vector<int64_t> rates;
+    for(const auto& cam : cameras) rates.push_back(cam.gridMilliFps);
+    const int64_t baseNs = qtimerNowNs() + boardStartDelayNs + streamOnBeforeNs(*std::min_element(rates.begin(), rates.end()));
+    rates.insert(rates.end(), otherRates.begin(), otherRates.end());
+    const int64_t gridMilliFps = commonGridMilliFps(rates);
+    int64_t startNs = baseNs;
+    int64_t baseHostNs = 0;
+    int64_t ptpOffsetNs = 0;
+    if(std::any_of(cameras.begin(), cameras.end(), [](const HeldCamera& cam) { return cam.ptpGrid; }) && ptpMinusQtimer(ptpOffsetNs)) {
+        startNs = gridBoundaryAtOrAfter(baseNs + ptpOffsetNs, gridMilliFps) - ptpOffsetNs;
+    } else if(Timesync::qtimerToHost(baseNs, baseHostNs)) {
+        const int64_t startHostNs = gridBoundaryAtOrAfter(baseHostNs, gridMilliFps);
+        startNs = baseNs + (startHostNs - baseHostNs);
+        int64_t hostNs = 0;
+        if(Timesync::qtimerToHost(startNs, hostNs)) startNs += startHostNs - hostNs;  // offset at the start itself
+    }
+    frameStart().plan(startNs, 0);
+    for(const auto& cam : cameras) setFirstFrameTime(cam, startNs);
+    return startNs;
+}
+
+uint16_t onCountFrom(const sync_start::CountFrom& from) {
+    switch(frameStart().countFrom(from.generation, hostToQtimer(from.fromHostNs))) {
+        case FrameStart::CountFrom::LATE:
+            return sync_start::LATE;
+        case FrameStart::CountFrom::STALE:
+            return sync_start::STALE;
+        case FrameStart::CountFrom::OK:
+            break;
+    }
+    return sync_start::OK;
+}
+
+void startBoard(BoardStart& s) {  // with s.mtx locked
+    if(s.started) return;
+    s.started = true;
+    std::vector<HeldCamera> cameras;
+    std::vector<FrameStart::PulseWaiter> pulseWaiters;
+    const bool pulses = std::any_of(s.held.begin(), s.held.end(), [](const HeldCamera& cam) { return cam.fsync; });
+    for(const auto& cam : s.held) {
+        if(pulses && !cam.fsync) {
+            pulseWaiters.push_back({cam.gridMilliFps, [cam](int64_t firstFrameNs) { setFirstFrameTime(cam, firstFrameNs); }});
+        } else {
+            cameras.push_back(cam);
+        }
+    }
+    frameStart().waitForPulses(std::move(pulseWaiters));
+    s.startNs = setStartTime(cameras);
+    s.changed.notify_all();
+}
+
+bool holdForBoardStart(const HeldCamera& cam) {
+    auto* sidechannel = LuxonisSidechannel::tryGetInstance();
+    if(sidechannel == nullptr || sidechannel->ops.stream_on_time_set == nullptr || !sidechannel->parallelCameraStart) return false;
+    auto& s = boardStart();
+    std::lock_guard<std::mutex> lock(s.mtx);
+    if(s.started) return false;
+    s.held.push_back(cam);
+    sidechannel->ops.stream_on_time_set(static_cast<uint32_t>(cam.cameraId), kStreamOnHold);
+    if(s.held.size() == 1) {
+        std::thread([&s] {
+            std::unique_lock<std::mutex> lock(s.mtx);
+            size_t held = 0;
+            while(!s.started && held != s.held.size()) {
+                held = s.held.size();
+                s.changed.wait_for(lock, boardStartWait, [&s] { return s.started; });
+            }
+            if(!s.started)
+                DAI_WARN("Camera start: only {} of {} cameras ready, starting them", s.ready, CameraSingleton::getInstance().getRegisteredFps().size());
+            startBoard(s);
+            const int64_t startNs = s.startNs;
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::nanoseconds(startNs - qtimerNowNs() + FrameStart::STREAM_WAIT_NS));
+            frameStart().startWithoutPulses();
+        }).detach();
+    }
+    return true;
+}
+
+void boardStartCameraReady() {
+    auto& s = boardStart();
+    std::lock_guard<std::mutex> lock(s.mtx);
+    if(++s.ready >= CameraSingleton::getInstance().getRegisteredFps().size() && s.ready == s.held.size()) startBoard(s);
 }
 
 uint16_t onSyncStartCall(uint16_t method, const Timesync::RpcPayload& in, Timesync::RpcPayload& out) {
@@ -358,11 +452,17 @@ uint16_t onSyncStartCall(uint16_t method, const Timesync::RpcPayload& in, Timesy
         s.held.clear();
         return sync_start::OK;
     }
+    if(method == sync_start::COUNT_FROM) {
+        sync_start::CountFrom from;
+        memcpy(&from, in.data(), sizeof(from));
+        return onCountFrom(from);
+    }
     if(method == sync_start::START_AT) {
         sync_start::StartAt at;
         memcpy(&at, in.data(), sizeof(at));
         if(at.generation != s.generation) return sync_start::STALE;
         s.startHostNs = at.startHostNs;
+        frameStart().plan(hostToQtimer(at.startHostNs), s.generation);
         for(const auto& cam : s.held) setSyncStartTarget(cam, at.startHostNs, s.gridMilliFps);
         int64_t nowHostNs = 0;
         if(Timesync::qtimerToHost(qtimerNowNs(), nowHostNs) && nowHostNs > at.startHostNs) {
@@ -379,19 +479,18 @@ uint16_t onSyncStartCall(uint16_t method, const Timesync::RpcPayload& in, Timesy
     return true;
 }();
 
-bool holdForSyncStart(int cameraId, const std::string& sensorName, float fps, bool ptpGrid) {
+bool holdForSyncStart(const HeldCamera& cam) {
     auto* sidechannel = LuxonisSidechannel::tryGetInstance();
     if(sidechannel == nullptr || sidechannel->ops.stream_on_time_set == nullptr) return false;
     auto& s = syncStart();
     std::lock_guard<std::mutex> lock(s.mtx);
     if(s.generation == 0) return false;
-    const HeldCamera cam{cameraId, sensorName, frameGridMilliFps(fps), ptpGrid};
     s.held.push_back(cam);
     s.gridMilliFps = std::gcd(s.gridMilliFps, cam.gridMilliFps);
     if(s.startHostNs != 0) {
         setSyncStartTarget(cam, s.startHostNs, s.gridMilliFps);  // the host did not wait for this camera
     } else {
-        sidechannel->ops.stream_on_time_set(static_cast<uint32_t>(cameraId), kStreamOnHold);
+        sidechannel->ops.stream_on_time_set(static_cast<uint32_t>(cam.cameraId), kStreamOnHold);
     }
     return true;
 }
@@ -403,7 +502,9 @@ void syncStartCameraReady() {
         auto& s = syncStart();
         std::lock_guard<std::mutex> lock(s.mtx);
         if(s.generation == 0 || ++s.ready != s.cameras) return;
-        ready = {s.generation, s.cameras, s.gridMilliFps, 0};
+        int64_t minMilliFps = s.held.front().gridMilliFps;
+        for(const auto& cam : s.held) minMilliFps = std::min(minMilliFps, cam.gridMilliFps);
+        ready = {s.generation, s.cameras, s.gridMilliFps, 0, boardStartDelayNs + streamOnBeforeNs(minMilliFps)};
         ptpGrid = std::any_of(s.held.begin(), s.held.end(), [](const HeldCamera& cam) { return cam.ptpGrid; });
     }
     const int64_t nowNs = qtimerNowNs();
@@ -826,6 +927,7 @@ void CameraSensor::cameraLoop() {
         curRequest.num_output_buffers = outputBuffers.size();
         curRequest.output_buffers = outputBuffers.data();
         if(frameNumber == 0 && syncStartHeld) syncStartCameraReady();
+        if(frameNumber == 0 && boardStartHeld) boardStartCameraReady();
         auto res = mDevice->ops->process_capture_request(mDevice, &curRequest);
         DAI_CHECK_IN(res == 0);
         ++frameNumber;
@@ -870,6 +972,10 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 cam.fps = curFps;
                 logger->trace("before pop: {}", result->frame_number);
                 struct timespec timestamp = {};
+                const auto sendFromStart = [&](int64_t endNs, FrameStart::Send sendFrame) {
+                    const FrameStart::Frame frame{cameraId, outputName, seqNum, endNs, cameraPool->getMaxFrames(buffer->stream)};
+                    frameStart().push(frame, CameraSingleton::getInstance().getRegisteredFps().size(), std::move(sendFrame));
+                };
 #ifdef DEBUG_DISABLE_META
                 cam.exposureTimeUs = 1000;
                 cam.lensPositionRaw = 0.5;
@@ -881,6 +987,7 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 }
                 const auto& meta = *metaMaybe;
                 if(!streamEnabled.load()) {
+                    sendFromStart(static_cast<int64_t>(meta.timestamp + meta.exposureTime), [](uint32_t) {});  // the other cameras do not wait for it
                     return;
                 }
                 logger->trace("after pop: {}", result->frame_number);
@@ -898,6 +1005,13 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 GST_TIME_TO_TIMESPEC(meta.timestamp + meta.exposureTime, timestamp);  // meta.timestamp is start of exposure; depthai-core wants end of exposure
 #endif
                 dai::Timestamp ts = {.sec = timestamp.tv_sec, .nsec = timestamp.tv_nsec};
+                const int64_t endNs = static_cast<int64_t>(timestamp.tv_sec) * INT1E9 + timestamp.tv_nsec;
+                const auto send = [&](FrameCallbackArgs args) {
+                    sendFromStart(endNs, [this, args = std::move(args)](uint32_t number) mutable {
+                        args.sequenceNumber = number;
+                        handleBuffer(std::move(args));
+                    });
+                };
                 auto* bo = cameraPool->getBo(buffer);
                 if(!bo) {
                     logger->error("getBo returned null for frame {}", result->frame_number);
@@ -926,15 +1040,18 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                         cameraPool->returnBuffer(buffer);
                         return;
                     }
-                    seek_eagle::submitWireFrame(cameraDescription.camera.socket,
-                                                data->getData().data(),
-                                                buffer->stream->width,
-                                                buffer->stream->height,
-                                                rowStride,
-                                                ts,
-                                                seqNum,
-                                                cam,
-                                                outputName);
+                    const auto* rows = data->getData().data();
+                    sendFromStart(
+                        endNs,
+                        [socket = cameraDescription.camera.socket,
+                         data,
+                         rows,
+                         width = buffer->stream->width,
+                         height = buffer->stream->height,
+                         rowStride,
+                         ts,
+                         cam,
+                         outputName](uint32_t number) { seek_eagle::submitWireFrame(socket, rows, width, height, rowStride, ts, number, cam, outputName); });
                 } else if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW16) {
                     if(cameraDescription.camera.sensorName == "VD55H1") {
                         uint64_t exposureNs = 0;
@@ -954,17 +1071,17 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                                   halData->privHnd->height,
                                   stride,
                                   halData->getSize());
-                    handleBuffer({data,
-                                  halData->privHnd->width,
-                                  halData->privHnd->height,
-                                  static_cast<int>(halData->getSize()),
-                                  static_cast<int>(stride),
-                                  halData->privHnd->height,
-                                  std::string("GRAY16"),
-                                  ts,
-                                  outputName,
-                                  cam,
-                                  seqNum});
+                    send({data,
+                          halData->privHnd->width,
+                          halData->privHnd->height,
+                          static_cast<int>(halData->getSize()),
+                          static_cast<int>(stride),
+                          halData->privHnd->height,
+                          std::string("GRAY16"),
+                          ts,
+                          outputName,
+                          cam,
+                          seqNum});
                 } else if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW10) {
                     logger->trace("RAW dims: {}x{}, dims_unaligned: {}x{}, size: {}",
                                   halData->privHnd->width,
@@ -972,17 +1089,17 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                                   ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
                                   ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
                                   halData->getSize());
-                    handleBuffer({data,
-                                  halData->privHnd->width,
-                                  halData->privHnd->height,
-                                  static_cast<int>(halData->getSize()),
-                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
-                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
-                                  std::string("RAW10"),
-                                  ts,
-                                  outputName,
-                                  cam,
-                                  seqNum});
+                    send({data,
+                          halData->privHnd->width,
+                          halData->privHnd->height,
+                          static_cast<int>(halData->getSize()),
+                          ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
+                          ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
+                          std::string("RAW10"),
+                          ts,
+                          outputName,
+                          cam,
+                          seqNum});
                 } else {
                     logger->trace("dims: {}x{}, dims_unaligned: {}x{}, size: {}",
                                   halData->privHnd->width,
@@ -990,17 +1107,17 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                                   stride,
                                   gbm_bo_get_offset(bo, 1) / stride,
                                   halData->getSize());
-                    handleBuffer({data,
-                                  halData->privHnd->width,
-                                  halData->privHnd->height,
-                                  static_cast<int>(halData->getSize()),
-                                  static_cast<int>(stride),
-                                  static_cast<int>(gbm_bo_get_offset(bo, 1) / stride),
-                                  std::string("NV12"),
-                                  ts,
-                                  outputName,
-                                  cam,
-                                  seqNum});
+                    send({data,
+                          halData->privHnd->width,
+                          halData->privHnd->height,
+                          static_cast<int>(halData->getSize()),
+                          static_cast<int>(stride),
+                          static_cast<int>(gbm_bo_get_offset(bo, 1) / stride),
+                          std::string("NV12"),
+                          ts,
+                          outputName,
+                          cam,
+                          seqNum});
                 }
             } catch(const std::exception& exception) {
                 logger->error("Exception in send_frame(): {}", exception.what());
@@ -1081,8 +1198,24 @@ void CameraSensor::run() {
     }
     onlyOnce = false;
     const bool ptpGrid = initialControl.frameSyncMode == CameraControl::FrameSyncMode::TIME_PTP;
-    syncStartHeld = holdForSyncStart(static_cast<int>(cameraId), cameraDescription.camera.sensorName, curFps, ptpGrid);
-    if(!syncStartHeld) setStreamOnTime(static_cast<int>(cameraId), cameraDescription.camera.sensorName, curFps, ptpGrid);
+    const auto sensorConfigs = CameraDiscovery::getInstance().getCameraFeatures("", cameraDescription.camera.socket).configs;
+    const uint32_t startModeWidth = sensorMode < sensorConfigs.size() ? static_cast<uint32_t>(sensorConfigs[sensorMode].width) : 0;
+    const HeldCamera held{static_cast<int>(cameraId),
+                          cameraDescription.camera.sensorName,
+                          startModeWidth,
+                          frameGridMilliFps(curFps),
+                          ptpGrid,
+                          fsyncMode == LUX_SC_CAMERA_FSYNC_SLAVE};
+    syncStartHeld = holdForSyncStart(held);
+    if(!syncStartHeld) boardStartHeld = holdForBoardStart(held);
+    if(!syncStartHeld && !boardStartHeld && camx != nullptr && camx->ops.stream_on_time_set != nullptr) {
+        std::vector<int64_t> rates;
+        for(const float fps : CameraSingleton::getInstance().getRegisteredFps()) {
+            if(fps > 0.0f) rates.push_back(frameGridMilliFps(fps));
+        }
+        setStartTime({held}, rates);
+    }
+    frameStart().addCamera(cameraId, std::llround(1e9 / curFps), held.fsync);
     {  // The IspAlloc log line is stable: tests parse it
         const auto decision = IspRouteAllocator::getInstance().resolve(static_cast<int>(cameraDescription.camera.socket));
         DAI_CHECK_V(decision.error.empty(),
@@ -1114,6 +1247,7 @@ void CameraSensor::run() {
     auto camM = CameraSingleton::getInstance().cameraModule;
     DAI_CHECK_IN(camM);
     loadCorrectTuning();
+    const RealTimePriority priority;  // CamX hands each frame's settings through many threads: a late one makes the driver skip the frame
     auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
     DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     res = mDevice->ops->initialize(mDevice, this);
@@ -1127,7 +1261,16 @@ void CameraSensor::run() {
     const bool sharedIspRoute = explicitIspRoute.has_value() && !dai::ispRouteUsesBps(*explicitIspRoute)  // Shared ISP needs NORMAL mode: HFR ignores the route
                                 && !dai::ispRouteHasDedicatedFullIfe(*explicitIspRoute);
     hfrModeEnabled = highFpsMode && !sharedIspRoute;  // sharedIspRoute keeps kHfrStreamBufferCount: a shallow pool shows as frozen frames
-    cameraPool = std::make_shared<CameraPool>((highFpsMode || sharedIspRoute) ? kHfrStreamBufferCount : numFramesPoolOutputs, maxSizePoolOutputs);
+    auto poolFrames = numFramesPoolOutputs;
+    if(highFpsMode || sharedIspRoute) {
+        poolFrames = kHfrStreamBufferCount;
+    } else if(!poolFrames) {
+        const auto rates = CameraSingleton::getInstance().getRegisteredFps();
+        const bool waits =
+            syncStartHeld || (!rates.empty() && curFps > 1.5f * *std::min_element(rates.begin(), rates.end()));  // its first frames wait for others
+        if(waits || curFps > kDefaultPoolMaxFps) poolFrames = kDefaultStreamBufferCount;
+    }
+    cameraPool = std::make_shared<CameraPool>(poolFrames, maxSizePoolOutputs);
     if(hasRaw) {
         auto features = CameraDiscovery::getInstance().getCameraFeatures("", cameraDescription.camera.socket);
         DAI_CHECK_IN(sensorMode < features.configs.size());
@@ -1166,6 +1309,9 @@ void CameraSensor::run() {
     if(initialControl.frameSyncMode == CameraControl::FrameSyncMode::TIME_DAI) {
         auto* sidechannel = LuxonisSidechannel::tryGetInstance();
         int64_t hostNs = 0;
+        for(int i = 0; i < 800 && !stopRequested && !Timesync::qtimerToHost(qtimerNowNs(), hostNs); i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));  // on a slow network the first exchanges can still be on the way
+        }
         const char* missing = nullptr;
         if(sidechannel == nullptr || sidechannel->ops.time_source_set == nullptr) {
             missing = "DAI time frame sync requested but the camera stack in this OS cannot take a time source.";

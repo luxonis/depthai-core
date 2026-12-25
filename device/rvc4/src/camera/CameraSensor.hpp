@@ -44,7 +44,7 @@ class CameraSensor : public camera3_callback_ops_t {
         std::string format;
         dai::Timestamp ts;
         std::string output;
-        const dai::ImgFrame::CameraSettings& cam;
+        dai::ImgFrame::CameraSettings cam;
         uint64_t sequenceNumber;
         bool flipHorizontal{false};  // the frame is mirrored or flipped against the Normal orientation (Thermal)
         bool flipVertical{false};
@@ -110,6 +110,7 @@ class CameraSensor : public camera3_callback_ops_t {
 
     bool onlyOnce{true};
     bool syncStartHeld{false};  // stream-on held for a multi-device pipeline's start time (CameraSensor.cpp)
+    bool boardStartHeld{false};  // stream-on held until all cameras of this board are ready
     int cameraId = -1;
     bool hasRaw{false};
     bool isToFSensor{false};

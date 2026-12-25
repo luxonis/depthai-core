@@ -84,7 +84,7 @@ static_assert(sizeof(UdpMsg) == 56, "wire format");
 static_assert(sizeof(UdpRpc) == sizeof(UdpMsg), "one packet size on the socket");
 
 namespace sync_start {
-enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3 };
+enum Method : uint16_t { ARM = 1, READY = 2, START_AT = 3, COUNTING = 4, COUNT_FROM = 5 };
 enum Status : uint16_t { OK = 0, LATE = 1, STALE = 2, OLD_OS = 3 };
     #pragma pack(push, 1)
 struct Arm {  // host -> device before its pipeline starts: hold the cameras, the pipeline runs this many here
@@ -96,10 +96,20 @@ struct Ready {  // device -> host: all cameras configured, stream-on held
     uint16_t cameras;
     int64_t gridMilliFps;    // rate (mHz) whose frame grid boundaries all the device's cameras share (gcd of their rates)
     int64_t ptpMinusHostNs;  // TIME_PTP cameras on the device: PTP time - host time, for a start on the PTP grid; 0 = none
+    int64_t leadNs;          // the device's cameras need the start time this long before it
 };
 struct StartAt {  // host -> device: stream on at this host steady-clock time; a LATE reply carries int64_t lateNs
     uint32_t generation;
     int64_t startHostNs;
+};
+struct Counting {  // device -> host: from this time on all the device's cameras deliver frames
+    uint32_t generation;
+    int64_t fromHostNs;
+    int64_t holdHostNs;  // the device holds these frames until then
+};
+struct CountFrom {  // host -> device: the frames at this host steady-clock time get number 0; LATE: some of them are dropped already
+    uint32_t generation;
+    int64_t fromHostNs;
 };
     #pragma pack(pop)
 }  // namespace sync_start
@@ -138,10 +148,17 @@ struct Start {  // START call: run in this role (ptp4l restarts if role, domain 
 
 constexpr auto RPC_RESEND_FIRST = std::chrono::milliseconds(2);  // then doubling, up to RPC_RESEND_MAX
 constexpr auto RPC_RESEND_MAX = std::chrono::milliseconds(50);
-constexpr auto SYNC_ARM_DEADLINE = std::chrono::milliseconds(300);
+constexpr auto SYNC_ARM_DEADLINE = std::chrono::seconds(8);         // on a slow network: a device that is not armed starts on its own
+constexpr auto SYNC_ARM_SILENT_DEADLINE = std::chrono::seconds(1);  // UDP never worked, a firewall can block it
 constexpr auto SYNC_READY_TIMEOUT = std::chrono::seconds(10);
-constexpr auto SYNC_START_MARGIN = std::chrono::milliseconds(150);  // READY of the last device -> start
+constexpr auto SYNC_START_MARGIN = std::chrono::milliseconds(50);   // READY of the last device -> START_AT at every device
+constexpr auto SYNC_DEFAULT_LEAD = std::chrono::milliseconds(100);  // of a device that reports none
 constexpr auto SYNC_START_DEADLINE = std::chrono::milliseconds(100);
+constexpr auto SYNC_FRAMES_TIMEOUT = std::chrono::seconds(10);     // start -> first device with frames of all its cameras
+constexpr auto SYNC_COUNTING_TIMEOUT = std::chrono::seconds(4);    // first -> last one
+constexpr auto SYNC_COUNT_MARGIN = std::chrono::milliseconds(10);  // COUNT_FROM has to be at a device before it drops the frames it holds...
+constexpr auto SYNC_COUNT_DELAY = std::chrono::milliseconds(150);  // ...else the counting begins this much later
+constexpr auto SYNC_SAME_START = std::chrono::milliseconds(1);     // the devices' times of one frame differ by the errors of their clocks
 constexpr auto PTP_CALL_DEADLINE = std::chrono::milliseconds(300);
 constexpr uint8_t PTP_DOMAIN = 74;                           // depthai's own PTP; the OS's PTP and most other masters use the default 0
 constexpr auto PTP_LOCK_TIMEOUT = std::chrono::seconds(10);  // READY -> start at most
@@ -1027,7 +1044,8 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
             ++pending;
         }
         const bool sent = withResponder(candidates[i].first, [&, i](TimesyncUdpResponder& responder) {
-            responder.call(sync_start::ARM, payload, SYNC_ARM_DEADLINE, [&, i](bool replied, uint16_t status, const TimesyncUdpResponder::RpcPayload&) {
+            const auto deadline = responder.answered() > 0 ? SYNC_ARM_DEADLINE : SYNC_ARM_SILENT_DEADLINE;
+            responder.call(sync_start::ARM, payload, deadline, [&, i](bool replied, uint16_t status, const TimesyncUdpResponder::RpcPayload&) {
                 std::lock_guard<std::mutex> lock(armMtx);
                 armed[i] = replied && status == sync_start::OK;
                 --pending;
@@ -1054,9 +1072,19 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
     for(size_t i = 0; i < group->members.size(); i++) {
         withResponder(group->members[i].device, [&weak, i](TimesyncUdpResponder& responder) {
             responder.setRpcHandler([weak, i](uint16_t method, const TimesyncUdpResponder::RpcPayload& in, TimesyncUdpResponder::RpcPayload&) -> uint16_t {
-                if(method != sync_start::READY) return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
+                if(method != sync_start::READY && method != sync_start::COUNTING) return TimesyncUdpResponder::RPC_UNKNOWN_METHOD;
                 const auto g = weak.lock();
                 if(!g) return sync_start::STALE;
+                if(method == sync_start::COUNTING) {
+                    sync_start::Counting counting;
+                    memcpy(&counting, in.data(), sizeof(counting));
+                    std::lock_guard<std::mutex> lock(g->mtx);
+                    if(counting.generation != g->generation) return sync_start::STALE;
+                    g->members[i].countingNs = counting.fromHostNs;
+                    g->members[i].holdNs = counting.holdHostNs;
+                    g->cv.notify_all();
+                    return sync_start::OK;
+                }
                 sync_start::Ready ready;
                 memcpy(&ready, in.data(), sizeof(ready));
                 std::lock_guard<std::mutex> lock(g->mtx);
@@ -1064,6 +1092,7 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
                 g->members[i].ready = true;
                 g->members[i].gridMilliFps = ready.gridMilliFps;
                 g->members[i].ptpMinusHostNs = ready.ptpMinusHostNs;
+                g->members[i].leadNs = ready.leadNs;
                 g->cv.notify_all();
                 return sync_start::OK;
             });
@@ -1077,6 +1106,7 @@ void SyncStartGroup::begin(const void* pipeline, const std::vector<std::pair<con
 void SyncStartGroup::coordinate() {
     using namespace std::chrono;
     int64_t startNs = 0;
+    int64_t milliFps = 0;  // rate whose grid boundaries every camera shares
     std::vector<const void*> targets;
     {
         std::unique_lock<std::mutex> lock(mtx);
@@ -1095,15 +1125,16 @@ void SyncStartGroup::coordinate() {
     {
         std::lock_guard<std::mutex> lock(mtx);
         if(stopping) return;
-        int64_t milliFps = 0;  // rate whose grid boundaries every camera shares
+        int64_t leadNs = duration_cast<nanoseconds>(SYNC_DEFAULT_LEAD).count();
         const Member* ptpRef = nullptr;
         const auto isPtpSlave = [this](const Member& m) { return std::find(ptpSlaves.begin(), ptpSlaves.end(), m.device) != ptpSlaves.end(); };
         for(const auto& m : members) {
             targets.push_back(m.device);
+            leadNs = std::max(leadNs, m.leadNs);
             if(m.ready && m.gridMilliFps > 0) milliFps = std::gcd(milliFps, m.gridMilliFps);
             if(m.ready && m.ptpMinusHostNs != 0 && (ptpRef == nullptr || (isPtpSlave(*ptpRef) && !isPtpSlave(m)))) ptpRef = &m;
         }
-        startNs = steadyNs() + duration_cast<nanoseconds>(SYNC_START_MARGIN).count();
+        startNs = steadyNs() + leadNs + duration_cast<nanoseconds>(SYNC_START_MARGIN).count();
         if(milliFps >= 1000) {
             const int64_t ptpMinusHostNs = ptpRef != nullptr ? ptpRef->ptpMinusHostNs : 0;
             startNs = gridBoundaryAtOrAfter(startNs + ptpMinusHostNs, milliFps) - ptpMinusHostNs;
@@ -1130,6 +1161,67 @@ void SyncStartGroup::coordinate() {
         });
     }
     logger::debug("Synchronized start {}: {} devices stream on at host {} ns", gen, targets.size(), startNs);
+    countFrom(startNs, milliFps);
+}
+
+void SyncStartGroup::countFrom(int64_t startNs, int64_t milliFps) {
+    using namespace std::chrono;
+    sync_start::CountFrom from{generation, startNs};  // later than the start if a camera lost its first frames
+    std::vector<const void*> targets;
+    bool allCount = true;
+    {
+        const auto counting = [](const Member& m) { return m.countingNs != 0; };
+        const auto silent = [](const Member& m) { return m.ready && m.leadNs == 0; };  // never sends COUNTING
+        std::unique_lock<std::mutex> lock(mtx);
+        if(std::all_of(members.begin(), members.end(), silent)) return;
+        cv.wait_for(lock, SYNC_FRAMES_TIMEOUT, [&] { return stopping || std::any_of(members.begin(), members.end(), counting); });
+        const bool all = cv.wait_for(lock, SYNC_COUNTING_TIMEOUT, [&] {
+            return stopping || std::all_of(members.begin(), members.end(), [&](const Member& m) { return counting(m) || silent(m); });
+        });
+        if(stopping) return;
+        if(!all) logger::warn("Synchronized start: not every device has frames of all its cameras, the others begin without it");
+        int64_t holdNs = std::numeric_limits<int64_t>::max();
+        for(const auto& m : members) {
+            if(silent(m)) {
+                allCount = false;
+                continue;
+            }
+            targets.push_back(m.device);
+            if(!counting(m)) continue;
+            from.fromHostNs = std::max(from.fromHostNs, m.countingNs);
+            holdNs = std::min(holdNs, m.holdNs);
+        }
+        const int64_t nowNs = steadyNs();
+        if(nowNs + duration_cast<nanoseconds>(SYNC_COUNT_MARGIN).count() > holdNs) {
+            from.fromHostNs = std::max(from.fromHostNs, nowNs + duration_cast<nanoseconds>(SYNC_COUNT_DELAY).count());
+        }
+    }
+    const int64_t laterNs = from.fromHostNs - startNs - duration_cast<nanoseconds>(SYNC_SAME_START).count();
+    if(laterNs <= 0) {
+        from.fromHostNs = startNs;
+    } else {
+        if(milliFps >= 1000) from.fromHostNs = startNs + gridBoundaryAtOrAfter(laterNs, milliFps);  // cameras with other rates have frames there too
+        const double laterMs = (from.fromHostNs - startNs) / 1e6;
+        if(allCount) {
+            logger::info("Synchronized start {}: the frames count from {:.1f} ms after the start", generation, laterMs);
+        } else {
+            logger::warn(
+                "Synchronized start {}: the frames count from {:.1f} ms after the start, but an RVC2 device counts from the start", generation, laterMs);
+        }
+    }
+    TimesyncUdpResponder::RpcPayload payload{};
+    memcpy(payload.data(), &from, sizeof(from));
+    for(const void* device : targets) {
+        withResponder(device, [&](TimesyncUdpResponder& responder) {
+            responder.call(sync_start::COUNT_FROM,
+                           payload,
+                           SYNC_START_DEADLINE,
+                           [gen = generation](bool replied, uint16_t status, const TimesyncUdpResponder::RpcPayload&) {
+                               if(!replied || status != sync_start::OK)
+                                   logger::warn("Synchronized start {}: a device did not count its frames from the common time", gen);
+                           });
+        });
+    }
 }
 
 void SyncStartGroup::end(const void* pipeline) {

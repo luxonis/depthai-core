@@ -596,6 +596,7 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Camera
     src/camera/CameraSensor.cpp
+    src/camera/FrameStart.cpp
     src/camera/SeekEagle.cpp
     src/pipeline/node/Thermal/Thermal.cpp
     src/camera/IspRouteAllocator.cpp
