@@ -381,6 +381,7 @@ TEST_CASE("Depth lines up with an undistorted image, and both have the distortio
     stereo->setInputResolution(WIDTH, HEIGHT);
     stereo->setLeftRightCheck(true);
     stereo->initialConfig->setConfidenceThreshold(245);
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT);  // ImageAlign moves it to CAM_B
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->initialConfig->setUndistort(true);
     manip->setMaxOutputFrameSize(WIDTH * HEIGHT * 3 / 2);
@@ -420,7 +421,9 @@ TEST_CASE("The undistorted output of a Camera has the distortion refinement", "[
     CAPTURE(socket);
     const Cameras cameras{Socket::CAM_B, -0.1f};
     dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationOf(cameras, 1, {Socket::CAM_B}));
+    auto eeprom = calibrationOf(cameras, 1, {Socket::CAM_B}).getEepromData();
+    eeprom.stereoEnableDistortionCorrection = socket == Socket::CAM_C;  // RVC2 needs it to undistort a camera without a refinement
+    pipeline.setCalibrationData(dai::CalibrationHandler(eeprom));
     pipeline.enableDistortionRefinement();
     pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
     auto camera = pipeline.create<dai::node::Camera>()->build(socket);
