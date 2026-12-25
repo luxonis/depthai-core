@@ -196,32 +196,45 @@ TEST_CASE_METHOD(HostPointCloudFixture, "A point cloud has the size of its own d
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "A frame size that differs from its transformation is reported once", "[PointCloud][MultiStream]") {
-    const auto warnings = std::make_shared<std::atomic<int>>(0);
-    const int callback = dai::addLogCallback([warnings](dai::LogMessage message) {
-        if(message.payload.find("but its transformation is for") != std::string::npos) ++*warnings;
+    struct Counts {
+        std::atomic<int> mismatched{0}, refused{0};
+    };
+    const auto counts = std::make_shared<Counts>();
+    const int callback = dai::addLogCallback([counts](dai::LogMessage message) {
+        if(message.payload.find("but its transformation is for") != std::string::npos) ++counts->mismatched;
+        if(message.payload.find("unexpected depth frame") != std::string::npos) ++counts->refused;
     });
+    pc->setLogLevel(dai::LogLevel::WARN);  // DEPTHAI_LEVEL can turn the warnings off
     auto depthQ = pc->inputDepth.createInputQueue();
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
     const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
-    const auto whole = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
-    const auto half = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W, H / 2);
-    const auto send = [&](const std::shared_ptr<dai::ImgFrame>& frame) {
-        depthQ->send(frame);
-        waitForOutput(*outQ);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // Host nodes log on another thread
-        return warnings->load();
+    const auto makeFrame = [&](unsigned width, unsigned height, unsigned transformationWidth, unsigned transformationHeight) {
+        const auto now = std::chrono::steady_clock::now();
+        auto frame = makeDepthFrame(extrinsics, now, DEPTH_MM, width, height);
+        frame->setTransformation(makeDepthFrame(extrinsics, now, DEPTH_MM, transformationWidth, transformationHeight)->transformation);
+        return frame;
     };
-    CHECK(send(whole) == 0);
-    CHECK(send(half) == 0);
-    const auto padded = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W + 6, H);
-    padded->setTransformation(whole->transformation);
-    CHECK(send(padded) == 0);
-    half->setTransformation(whole->transformation);
-    CHECK(send(half) == 1);
-    CHECK(send(whole) == 1);
-    CHECK(send(half) == 1);
+    const auto refused = makeFrame(W, H, W, H);
+    refused->setWidth(W + 1);
+    const auto mismatchesAfter = [&](const std::shared_ptr<dai::ImgFrame>& frame) {
+        const int refusedBefore = counts->refused;
+        depthQ->send(frame);
+        depthQ->send(refused);  // Its warning comes after all messages about `frame`
+        waitForOutput(*outQ);
+        const auto deadline = std::chrono::steady_clock::now() + OUTPUT_TIMEOUT;
+        while(counts->refused == refusedBefore && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(counts->refused == refusedBefore + 1);
+        return counts->mismatched.load();
+    };
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 0);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H / 2)) == 0);
+    CHECK(mismatchesAfter(makeFrame(16, H, W, H)) == 0);     // Decimation pads the width to a multiple of 16
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H - 1)) == 0);  // and the height to a multiple of 2
+    CHECK(mismatchesAfter(makeFrame(W + 1, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H)) == 1);
     pipeline.stop();
     dai::removeLogCallback(callback);
 }
