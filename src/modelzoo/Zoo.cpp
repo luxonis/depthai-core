@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -649,6 +650,7 @@ bool downloadModelsFromZoo(const fs::path& path, const fs::path& cacheDirectory,
             models.push_back(modelPath);
         }
     }
+    std::sort(models.begin(), models.end());
 
     int numSuccess = 0, numFail = 0;
     for(size_t i = 0; i < models.size(); ++i) {
