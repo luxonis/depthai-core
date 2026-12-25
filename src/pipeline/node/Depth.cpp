@@ -66,8 +66,8 @@ inline constexpr std::array BACKEND_PROFILES = {
     stereo(StereoDepth::PresetMode::FAST_ACCURACY, 30.f),
     stereo(StereoDepth::PresetMode::FAST_DENSITY, 30.f),
 
-    noConfig(Depth::Algorithm::GPU_STEREO, 3840, 2160, 15.f),
-    noConfig(Depth::Algorithm::GPU_STEREO, 1920, 1080, 20.f),
+    noConfig(Depth::Algorithm::GPU_STEREO, 3840, 2160, 10.f),
+    noConfig(Depth::Algorithm::GPU_STEREO, 1920, 1080, 11.f),
     noConfig(Depth::Algorithm::GPU_STEREO, 1280, 800, 30.f),
     noConfig(Depth::Algorithm::GPU_STEREO, 640, 400, 55.f),
 };
