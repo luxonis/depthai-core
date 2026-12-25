@@ -902,12 +902,19 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DynamicCalibration::toDclCalibrati
                                                 getParentPipeline().isDistortionRefinementEnabled());
 }
 
-void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
+DynamicCalibration::ErrorCode DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool flash) {
     std::vector<std::pair<std::shared_ptr<dcl::CameraSensorHandle>, std::shared_ptr<dcl::CameraCalibrationHandle>>> calibrations;
-    for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
-        for(const auto& sensor : *sensors) {
-            calibrations.emplace_back(sensor.sensorDcl, toDclCalibration(handler, sensor));
+    try {
+        for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
+            for(const auto& sensor : *sensors) {
+                calibrations.emplace_back(sensor.sensorDcl, toDclCalibration(handler, sensor));
+            }
         }
+    } catch(const std::exception& ex) {
+        const auto message = fmt::format("The calibration was not applied: {}", ex.what());
+        logger->error(message);
+        calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+        return ErrorCode::CALIBRATION_FAILED;
     }
 
     logger->trace("Applying calibration to device");
@@ -917,13 +924,14 @@ void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash)
             "CalibrationHandler::clearDistortionRefinement");
         flash = false;
     }
-    applyCalibration(handler, flash);  // After every conversion, so a refused refinement changes nothing
+    applyCalibration(handler, flash);  // After every conversion, so a refused calibration changes nothing
     calibrationHandler = handler;
     for(const auto& [sensor, calibration] : calibrations) pimplDCL->dynCalibImpl.setCalibration(sensor, calibration);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
     std::lock_guard<std::mutex> lock(telemetryState.mutex);
     telemetryState.applyResultCallbacks += 1;
+    return ErrorCode::OK;
 }
 
 void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
@@ -936,15 +944,19 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
 
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
-    for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(toDclCalibration(handler, sensor));
-    }
-
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
     metrics->dataConfidence = dataConfidence.passed() ? dataConfidence.value : 0.0;
 
-    auto calibrationConfidence = pimplDCL->dynCalibImpl.computeCalibrationConfidence(calibrations, sensors);
-    metrics->calibrationConfidence = calibrationConfidence.passed() ? calibrationConfidence.value : 0.0;
+    metrics->calibrationConfidence = 0.0;
+    try {
+        for(const auto& sensor : connectedSensors) {
+            calibrations.push_back(toDclCalibration(handler, sensor));
+        }
+        auto calibrationConfidence = pimplDCL->dynCalibImpl.computeCalibrationConfidence(calibrations, sensors);
+        if(calibrationConfidence.passed()) metrics->calibrationConfidence = calibrationConfidence.value;
+    } catch(const std::exception& ex) {  // Still answer, or a caller waiting for the metrics hangs
+        logger->error("Cannot evaluate the calibration: {}", ex.what());
+    }
     metricsOutput.send(metrics);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
@@ -1616,9 +1628,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
-        calibrationHandler = c.calibration;
-        setCalibration(calibrationHandler, c.flash);
-        return ErrorCode::OK;
+        return setCalibration(c.calibration, c.flash);
     } else if(std::holds_alternative<DC::Commands::StopCalibration>(cmd)) {
         logger->trace("Received StopCalibrationCommand: stopping calibration");
         {
