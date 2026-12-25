@@ -295,6 +295,52 @@ TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[st
     runAlignment(decimation, right, true, false, false, true);
 }
 
+TEST_CASE("StereoDepth frames fit their data and transformation when decimation changes at runtime", "[stereo-decimation]") {
+    dai::Pipeline pipeline;
+    const bool rvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;
+    pipeline.setCalibrationData(calibration());
+    auto stereo = pipeline.create<dai::node::StereoDepth>();
+    configureStereo(*stereo, 1);
+    auto leftQueue = stereo->left.createInputQueue();
+    auto rightQueue = stereo->right.createInputQueue();
+    auto configQueue = stereo->inputConfig.createInputQueue();
+    std::array outputs = {stereo->depth.createOutputQueue(), stereo->disparity.createOutputQueue()};
+    pipeline.start();
+    const auto images = stereoImages();
+    std::int64_t sequence = 0;
+    for(const int decimation : {1, 2, 3, 4, 1}) {
+        auto config = std::make_shared<dai::StereoDepthConfig>(*stereo->initialConfig);
+        config->postProcessing.decimationFilter.decimationFactor = decimation;
+        configQueue->send(config);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        for(int pair = 0; pair < 6; ++pair) {  // More pairs than pool buffers, so that buffers of the previous size are used again
+            auto left = frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4);
+            auto right = frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4);
+            ++sequence;
+            for(auto& input : {left, right}) {
+                input->setSequenceNum(sequence);
+                input->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::milliseconds(100 * sequence)));
+            }
+            leftQueue->send(left);
+            rightQueue->send(right);
+            for(const auto& output : outputs) {
+                bool timedOut = false;
+                auto result = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+                REQUIRE_FALSE(timedOut);
+                CAPTURE(decimation, pair, result->getType(), result->getWidth(), result->getHeight());
+                if(pair == 0) continue;                                             // The new config may reach the node after this pair
+                CHECK(static_cast<int>(result->getWidth()) >= WIDTH / decimation);  // RVC4 pads the decimated width to a multiple of 16
+                CHECK(static_cast<int>(result->getWidth()) < WIDTH / decimation + 16);
+                CHECK(result->getData().size() == static_cast<std::size_t>(result->getWidth() * result->getHeight() * result->getBytesPerPixel()));
+                const auto [width, height] = result->transformation.getSize();
+                CHECK(result->getHeight() == height);
+                CHECK(result->getWidth() >= width);
+                CHECK(result->getWidth() < width + (rvc4 ? 1 : 16));  // The RVC2 firmware leaves the padding out of the transformation
+            }
+        }
+    }
+}
+
 TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel positions", "[stereo-alignment]") {
     const bool customMesh = GENERATE(false, true);
     CAPTURE(customMesh);

@@ -1398,6 +1398,7 @@ void StereoDepth::_ThreadPostProcessing() {
                             logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
                             continue;
                         }
+                        decimatedDisparity->data->setSize(decimatedDisparitySize);
 
                         logger->debug("Executing decimation filter..");
                         decimationFilter.process(disparityFrame, decimatedDisparity);
@@ -1461,6 +1462,7 @@ void StereoDepth::_ThreadPostProcessing() {
             }
             if(decimationApplied) {
                 alignTransformation.addScale(1.0f / decimationFactor, 1.0f / decimationFactor);
+                alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());  // With the padding of the decimated frame
             }
 
             if(disparityConnected) {
@@ -1475,6 +1477,7 @@ void StereoDepth::_ThreadPostProcessing() {
                     logger->error("Stereo post-processing allocation error: {}, skipping frame!", __LINE__);
                     continue;
                 }
+                depthFrame->data->setSize(static_cast<size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * sizeof(uint16_t));
 
                 auto startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
