@@ -135,6 +135,10 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
         return {false, "VideoEncoder is stopping"};
     }
     const DmaBufSyncGuard srcReadSync(getReadableDmaBufFd(data), DMA_BUF_SYNC_READ);
+    if(!srcReadSync.ok()) {
+        jpegInputStagingPool.release(std::move(outBuffer));
+        return {false, "Failed to sync JPEG input DMA buffer for CPU read"};
+    }
     const DmaBufSyncGuard dstWriteSync(outBuffer->fd(), DMA_BUF_SYNC_WRITE);
     if(!dstWriteSync.ok()) {
         jpegInputStagingPool.release(std::move(outBuffer));
@@ -148,21 +152,21 @@ void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, 
     DAI_LOG_TIME_START(sendBuffer);
     const bool sendBitstream = !bitstream.getConnections().empty();
     const bool sendOut = !out.getConnections().empty();
-    std::shared_ptr<VectorMemory> sharedData;
-    if(sendBitstream || sendOut) {
-        sharedData = std::make_shared<VectorMemory>();
+    auto makePayload = [buffer, bufferSize]() {
+        auto payload = std::make_shared<VectorMemory>();
         if(bufferSize > 0) {
             DAI_LOG_TIME_START(sendBufferMEMCPY);
-            sharedData->assign(buffer, buffer + bufferSize);
+            payload->assign(buffer, buffer + bufferSize);
             DAI_LOG_TIME_END(sendBufferMEMCPY);
         }
-    }
+        return payload;
+    };
     if(sendBitstream) {
         auto bitstream_frame = std::make_shared<dai::ImgFrame>();
         bitstream_frame->setMetadata(frameMeta);
         bitstream_frame->setSize(frameMeta.getWidth(), frameMeta.getHeight());
         bitstream_frame->setType(dai::ImgFrame::Type::BITSTREAM);
-        bitstream_frame->data = sharedData;
+        bitstream_frame->data = makePayload();
 
         {
             auto blockEvent = this->outputBlockEvent();
@@ -199,7 +203,7 @@ void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, 
         bitstream_frame->lossless = properties.lossless;
         bitstream_frame->type = frameType;
         bitstream_frame->frameSize = static_cast<std::uint32_t>(bufferSize);
-        bitstream_frame->data = sharedData;
+        bitstream_frame->data = makePayload();
 
         {
             auto blockEvent = this->outputBlockEvent();
@@ -227,10 +231,14 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
     const auto& frame = ownedJob->msg.frame;
     const std::size_t maxSize = outputBuffer->getMaxSize();
     const std::size_t copySize = std::min<std::size_t>(encodedSize, maxSize);
-    DEBUG("End compressing, encodedSize: %d", encodedSize);
+    DEBUG_V("End compressing, encodedSize: %d", encodedSize);
     try {
         const DmaBufSyncGuard outReadSync(outputBuffer->fd(), DMA_BUF_SYNC_READ);
-        sendBuffer(frame, outputBuffer->getData().data(), copySize);
+        if(!outReadSync.ok()) {
+            logger->error("Failed to sync JPEG output DMA buffer for CPU read");
+        } else {
+            sendBuffer(frame, outputBuffer->getData().data(), copySize);
+        }
     } catch(const std::exception& exception) {
         logger->error("Exception in VideoEncoder::sendBuffer(): {}", exception.what());
     } catch(const std::string& exception) {
@@ -279,6 +287,12 @@ void VideoEncoder::run() {
         VideoEncoder& owner;
         std::shared_ptr<V4l2EncRvc4>& pipeline;
         ~PipelineCleanupGuard() {
+            if(owner.isRunning()) {
+                try {
+                    owner.stopPipeline();
+                } catch(...) {
+                }
+            }
             if(pipeline != nullptr) {
                 pipeline->stop();
             }

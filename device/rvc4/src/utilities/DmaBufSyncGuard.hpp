@@ -42,7 +42,7 @@ class DmaBufSyncGuard {
         int rc = 0;
         do {
             rc = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
-        } while(rc < 0 && errno == EINTR);
+        } while(rc < 0 && (errno == EINTR || errno == EAGAIN));
         return rc == 0;
     }
 
