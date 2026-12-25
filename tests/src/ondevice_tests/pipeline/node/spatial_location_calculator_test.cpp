@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1195,4 +1196,40 @@ TEST_CASE("Detections are paired with depth of the same time when one input star
         last = static_cast<int>(depth->getSequenceNum());
         if(i > 0) CHECK(detections->getSequenceNum() == depth->getSequenceNum());
     }
+}
+
+TEST_CASE("Detections that come later than the depth queue can cover still give results") {
+    constexpr int numFrames = 40;
+    constexpr int framesLate = 8;
+    constexpr auto period = std::chrono::milliseconds(66);
+
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("Only the RVC2 firmware pairs by timestamp");
+
+    auto spatial = pipeline.create<dai::node::SpatialLocationCalculator>();
+    auto depthQueue = spatial->inputDepth.createInputQueue();
+    auto detectionsQueue = spatial->inputDetections.createInputQueue();
+    auto outputQueue = spatial->outputDetections.createOutputQueue(numFrames);
+    pipeline.start();
+
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{{100.0F, 0.0F, 80.0F}}, {{0.0F, 100.0F, 60.0F}}, {{0.0F, 0.0F, 1.0F}}}};
+    const cv::Mat depthMat(120, 160, CV_16UC1, cv::Scalar(1000));
+    const auto start = std::chrono::steady_clock::now();
+    for(int i = 0; i < numFrames + framesLate; ++i) {
+        std::this_thread::sleep_until(start + i * period);
+        auto depth = createDepthFrame(depthMat, intrinsics);
+        depth->setTimestamp(start + i * period);
+        depth->setTimestampDevice(start + i * period);
+        depthQueue->send(depth);
+        if(i >= framesLate) {
+            auto detections = std::make_shared<dai::ImgDetections>();
+            detections->setTimestamp(start + (i - framesLate) * period);
+            detections->setTimestampDevice(start + (i - framesLate) * period);
+            detections->transformation = depth->transformation;
+            detectionsQueue->send(detections);
+        }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    CHECK(outputQueue->tryGetAll<dai::SpatialImgDetections>().size() >= numFrames * 3 / 4);
 }
