@@ -1102,7 +1102,10 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
     impl.setLengthUnit(config.getLengthUnit());  // Before intrinsics/extrinsics: they depend on the length unit
 
     const auto [transformationWidth, transformationHeight] = depthFrame.transformation.getSize();
-    if((transformationWidth != depthFrame.getWidth() || transformationHeight != depthFrame.getHeight()) && !frameSizeMismatchWarned) {
+    const auto differs = [](std::size_t size, std::size_t transformationSize) {  // StereoDepth decimation pads frames by less than 16 pixels
+        return size < transformationSize || size >= transformationSize + 16;
+    };
+    if((differs(depthFrame.getWidth(), transformationWidth) || differs(depthFrame.getHeight(), transformationHeight)) && !frameSizeMismatchWarned) {
         pimpl->logger->warn(
             "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "
             "when you resize or crop a frame",

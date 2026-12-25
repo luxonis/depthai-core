@@ -215,6 +215,9 @@ TEST_CASE_METHOD(HostPointCloudFixture, "A frame size that differs from its tran
     };
     CHECK(send(whole) == 0);
     CHECK(send(half) == 0);
+    const auto padded = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W + 6, H);
+    padded->setTransformation(whole->transformation);
+    CHECK(send(padded) == 0);
     half->setTransformation(whole->transformation);
     CHECK(send(half) == 1);
     CHECK(send(whole) == 1);
