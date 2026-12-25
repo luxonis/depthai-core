@@ -58,6 +58,7 @@ TEST_CASE("RVC4 undistortion mesh matches the full undistortion maps") {
     cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, dst, CV_32FC1, mapX, mapY);
     const dai::utility::DistortionRefinementEvaluator evaluator(refinement, dai::matrix::cvMatToMatrix3x3(cameraMatrix));
 
+    bool allFinite = true;
     double maxError = 0;
     double maxRefinement = 0;
     for(std::size_t row = 0; row < mesh.height; ++row) {
@@ -67,10 +68,12 @@ TEST_CASE("RVC4 undistortion mesh matches the full undistortion maps") {
             const std::array<double, 2> plain{{sample(mapX, x, y), sample(mapY, x, y)}};
             const auto expected = refined ? evaluator.refine(plain) : plain;
             const auto i = row * mesh.width + col;
+            allFinite = allFinite && std::isfinite((*mesh.x)[i]) && std::isfinite((*mesh.y)[i]);
             maxError = std::max({maxError, std::abs((*mesh.x)[i] - expected[0]), std::abs((*mesh.y)[i] - expected[1])});
             maxRefinement = std::max(maxRefinement, std::abs(expected[0] - plain[0]));
         }
     }
+    CHECK(allFinite);
     CHECK(maxError < 0.0003);
     if(refined) CHECK(maxRefinement > 0.1);
 }
