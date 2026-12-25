@@ -1,8 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <vector>
 
-#include "utilities/BilinearRemap.hpp"
+#include "utilities/RemapMaps.hpp"
 
 // Random pictures, sizes and maps, also with positions far outside of the picture
 TEST_CASE("RVC4 bilinear remap gives the same bytes as OpenCV", "[BilinearRemap]") {
@@ -31,11 +32,48 @@ TEST_CASE("RVC4 bilinear remap gives the same bytes as OpenCV", "[BilinearRemap]
 
         cv::Mat expected, output(outHeight, outWidth, input.type());
         cv::remap(input, expected, xy, frac, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(border[0], border[1]));
-        const dai::gate::Src source{input.data, int64_t(input.step), width, height, border};
+        const dai::gate::RemapSource source{input.data, int64_t(input.step), width, height, border};
         for(int y = 0; y < outHeight; ++y) {
             dai::gate::remapRow(channels, source, xy.ptr<int16_t>(y), frac.ptr<uint16_t>(y), output.ptr(y), outWidth);
         }
         INFO("round " << round << ": " << width << "x" << height << " to " << outWidth << "x" << outHeight << ", channels " << channels);
         REQUIRE(cv::norm(expected, output, cv::NORM_INF) == 0);
+    }
+}
+
+// Align and ImageAlign keep their maps between frames: the second frame must not differ from a new calculation, also after the maps change
+TEST_CASE("RVC4 frame maps give the same bytes as OpenCV with float maps", "[BilinearRemap]") {
+    cv::RNG rng(2);
+    const auto check = [&](dai::gate::PlaneMaps& maps, const cv::Mat& mapX, const cv::Mat& mapY, cv::Size inputSize) {
+        for(const int channels : {1, 2, 3}) {
+            for(const auto interpolation : {cv::INTER_LINEAR, cv::INTER_NEAREST, cv::INTER_CUBIC}) {
+                cv::Mat input(inputSize, CV_8UC(channels)), expected, output;
+                rng.fill(input, cv::RNG::UNIFORM, 0, 256);
+                const cv::Scalar border(128, 7, 255);
+                cv::remap(input, expected, mapX, mapY, interpolation, cv::BORDER_CONSTANT, border);
+                maps.remap(input, output, interpolation, border);
+                CAPTURE(inputSize.width, inputSize.height, mapX.cols, mapX.rows, channels, int(interpolation));
+                REQUIRE(output.size() == expected.size());
+                REQUIRE(cv::norm(expected, output, cv::NORM_INF) == 0);
+            }
+        }
+    };
+    cv::Mat mapX, mapY;
+    dai::gate::FrameMaps maps;
+    for(const cv::Size size : {cv::Size(3840, 2160), cv::Size(1920, 1200), cv::Size(1280, 800), cv::Size(1280, 800), cv::Size(642, 402), cv::Size(2, 2)}) {
+        const cv::Size inputSize(1280, 800);
+        const cv::Matx33d camera(800, 0, 640, 0, 800, 400, 0, 0, 1), target(size.width * .6, 0, size.width / 2., 0, size.width * .6, size.height / 2., 0, 0, 1);
+        cv::Matx33d rotation;
+        cv::Rodrigues(cv::Vec3d(rng.uniform(-.3, .3), rng.uniform(-.3, .3), rng.uniform(-.3, .3)), rotation);
+        cv::initUndistortRectifyMap(camera, cv::Vec4d(-.2, .05, .001, .001), rotation, target, size, CV_32FC1, mapX, mapY);
+        maps = dai::gate::FrameMaps(mapX, mapY);
+
+        cv::Mat chromaX, chromaY;
+        cv::resize(mapX, chromaX, size / 2, 0, 0, cv::INTER_NEAREST);
+        cv::resize(mapY, chromaY, size / 2, 0, 0, cv::INTER_NEAREST);
+        for(int frame = 0; frame < 2; ++frame) {
+            check(maps.full, mapX, mapY, inputSize);
+            check(maps.chroma(), chromaX * 0.5f, chromaY * 0.5f, inputSize / 2);
+        }
     }
 }

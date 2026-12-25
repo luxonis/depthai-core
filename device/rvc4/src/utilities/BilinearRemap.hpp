@@ -1,5 +1,3 @@
-// Bilinear remap of 8 bit pictures with 1 or 2 channels and a constant border. The output bytes equal cv::remap with the fixed point maps of
-// cv::convertMaps: xy holds the integer position, frac the 5 bit fractions as y << 5 | x
 #pragma once
 
 #include <algorithm>
@@ -12,81 +10,108 @@
 namespace dai {
 namespace gate {
 
-struct Src {
-    const uint8_t* p;
-    int64_t step;
-    int w, h;
-    const uint8_t* border;
+struct RemapSource {
+    const uint8_t* data;
+    int64_t stride;
+    int width, height;
+    const uint8_t* border;  // One value per channel
 };
-template <int CN>
-inline void pixel(const Src& s, int x, int y, int f, uint8_t* d) {
-    const int fx = f & 31, fy = f >> 5;
-    const auto tap = [&](int tx, int ty, int c) -> int {
-        return unsigned(tx) < unsigned(s.w) && unsigned(ty) < unsigned(s.h) ? s.p[ty * s.step + tx * CN + c] : s.border[c];
+
+template <int CHANNELS>
+inline void remapPixel(const RemapSource& source, int x, int y, int fraction, uint8_t* output) {
+    const int right = fraction & 31, down = fraction >> 5;
+    const auto at = [&](int column, int row, int channel) -> int {
+        const bool inside = unsigned(column) < unsigned(source.width) && unsigned(row) < unsigned(source.height);
+        return inside ? source.data[row * source.stride + column * CHANNELS + channel] : source.border[channel];
     };
-    for(int c = 0; c < CN; ++c)
-        d[c] = ((tap(x, y, c) * (32 - fx) + tap(x + 1, y, c) * fx) * (32 - fy) + (tap(x, y + 1, c) * (32 - fx) + tap(x + 1, y + 1, c) * fx) * fy + 512) >> 10;
+    for(int c = 0; c < CHANNELS; ++c) {
+        const int upper = at(x, y, c) * (32 - right) + at(x + 1, y, c) * right;
+        const int lower = at(x, y + 1, c) * (32 - right) + at(x + 1, y + 1, c) * right;
+        output[c] = (upper * (32 - down) + lower * down + 512) >> 10;
+    }
 }
-template <int CN>
-void remapRow(const Src& s, const int16_t* xy, const uint16_t* frac, uint8_t* d, int n) {
+
+#ifdef __aarch64__
+inline uint16x8_t blendRowsAndRound(uint16x8_t upper, uint16x8_t lower, uint16x8_t upperWeight, uint16x8_t lowerWeight) {
+    const uint32x4_t low = vmlal_u16(vmull_u16(vget_low_u16(upper), vget_low_u16(upperWeight)), vget_low_u16(lower), vget_low_u16(lowerWeight));
+    const uint32x4_t high = vmlal_high_u16(vmull_high_u16(upper, upperWeight), lower, lowerWeight);
+    return vrshrn_high_n_u32(vrshrn_n_u32(low, 10), high, 10);
+}
+
+inline void remapEightInside1(const RemapSource& source, const uint32_t* upperLeftOffsets, uint16x8_t right, uint16x8_t down, uint8_t* output) {
+    const auto loadPairs = [&](const uint8_t* row) {  // The left and right neighbour of each pixel
+        const auto four = [&](const uint32_t* offset) {
+            uint16x4_t pairs = vld1_dup_u16((const uint16_t*)(row + offset[0]));
+            pairs = vld1_lane_u16((const uint16_t*)(row + offset[1]), pairs, 1);
+            pairs = vld1_lane_u16((const uint16_t*)(row + offset[2]), pairs, 2);
+            return vld1_lane_u16((const uint16_t*)(row + offset[3]), pairs, 3);
+        };
+        return vreinterpretq_u8_u16(vcombine_u16(four(upperLeftOffsets), four(upperLeftOffsets + 4)));
+    };
+    const uint16x8_t k32 = vdupq_n_u16(32);
+    const uint8x16_t weights = vreinterpretq_u8_u16(vorrq_u16(vsubq_u16(k32, right), vshlq_n_u16(right, 8)));
+    const auto blendColumns = [&](uint8x16_t pairs) { return vpaddq_u16(vmull_u8(vget_low_u8(pairs), vget_low_u8(weights)), vmull_high_u8(pairs, weights)); };
+    const uint16x8_t upper = blendColumns(loadPairs(source.data)), lower = blendColumns(loadPairs(source.data + source.stride));
+    vst1_u8(output, vmovn_u16(blendRowsAndRound(upper, lower, vsubq_u16(k32, down), down)));
+}
+
+inline void remapEightInside2(const RemapSource& source, const uint32_t* upperLeftOffsets, uint16x8_t right, uint16x8_t down, uint8_t* output) {
+    const auto loadFour = [](const uint8_t* row, const uint32_t* offset) {  // Alternating left and right neighbours, 2 channels each
+        uint32x4_t pairs = vld1q_dup_u32((const uint32_t*)(row + offset[0]));
+        pairs = vld1q_lane_u32((const uint32_t*)(row + offset[1]), pairs, 1);
+        pairs = vld1q_lane_u32((const uint32_t*)(row + offset[2]), pairs, 2);
+        return vreinterpretq_u16_u32(vld1q_lane_u32((const uint32_t*)(row + offset[3]), pairs, 3));
+    };
+    const uint8x16_t rightWeight = vreinterpretq_u8_u16(vmulq_n_u16(right, 257)), leftWeight = vsubq_u8(vdupq_n_u8(32), rightWeight);
+    const auto blendColumns = [&](const uint8_t* row) {
+        const uint16x8_t first = loadFour(row, upperLeftOffsets), second = loadFour(row, upperLeftOffsets + 4);
+        const uint8x16_t left = vreinterpretq_u8_u16(vuzp1q_u16(first, second)), next = vreinterpretq_u8_u16(vuzp2q_u16(first, second));
+        const uint16x8_t low = vmlal_u8(vmull_u8(vget_low_u8(left), vget_low_u8(leftWeight)), vget_low_u8(next), vget_low_u8(rightWeight));
+        return uint16x8x2_t{{low, vmlal_high_u8(vmull_high_u8(left, leftWeight), next, rightWeight)}};
+    };
+    const uint16x8x2_t upper = blendColumns(source.data), lower = blendColumns(source.data + source.stride);
+    const uint16x8_t up = vsubq_u16(vdupq_n_u16(32), down);
+    const uint16x8_t low = blendRowsAndRound(upper.val[0], lower.val[0], vzip1q_u16(up, up), vzip1q_u16(down, down));
+    const uint16x8_t high = blendRowsAndRound(upper.val[1], lower.val[1], vzip2q_u16(up, up), vzip2q_u16(down, down));
+    vst1q_u8(output, vmovn_high_u16(vmovn_u16(low), high));
+}
+#endif
+
+template <int CHANNELS>
+void remapRow(const RemapSource& source,
+              const int16_t* positions,   // x and y, CV_16SC2 of cv::convertMaps
+              const uint16_t* fractions,  // y << 5 | x, CV_16UC1 of cv::convertMaps
+              uint8_t* output,
+              int count) {
+    static_assert(CHANNELS == 1 || CHANNELS == 2);
     int i = 0;
 #ifdef __aarch64__
-    alignas(16) uint32_t o[8];
-    const uint16x8_t mx = vdupq_n_u16(std::max(s.w - 1, 0)), my = vdupq_n_u16(std::max(s.h - 1, 0)), m31 = vdupq_n_u16(31), k32 = vdupq_n_u16(32);
-    for(; i + 8 <= n; i += 8) {
-        const uint16x8x2_t q = vld2q_u16((const uint16_t*)xy + 2 * i);
-        const uint16x8_t f = vld1q_u16(frac + i);
-        if(vminvq_u16(vandq_u16(vcltq_u16(q.val[0], mx), vcltq_u16(q.val[1], my))) == 0) {
-            for(int k = i; k < i + 8; ++k) pixel<CN>(s, xy[2 * k], xy[2 * k + 1], frac[k], d + CN * k);
+    const uint16x8_t limitX = vdupq_n_u16(std::clamp(source.width - 1, 0, 32768)), limitY = vdupq_n_u16(std::clamp(source.height - 1, 0, 32768));
+    for(; i + 8 <= count; i += 8) {
+        const uint16x8x2_t xy = vld2q_u16((const uint16_t*)positions + 2 * i);
+        const uint16x8_t x = xy.val[0], y = xy.val[1];
+        const uint16x8_t inside = vandq_u16(vcltq_u16(x, limitX), vcltq_u16(y, limitY));  // Unsigned: negative positions are above every limit
+        if(vminvq_u16(inside) == 0) {
+            for(int k = i; k < i + 8; ++k) remapPixel<CHANNELS>(source, positions[2 * k], positions[2 * k + 1], fractions[k], output + CHANNELS * k);
             continue;
         }
-        vst1q_u32(o, vmlaq_n_u32(vmull_n_u16(vget_low_u16(q.val[0]), CN), vmovl_u16(vget_low_u16(q.val[1])), uint32_t(s.step)));
-        vst1q_u32(o + 4, vmlaq_n_u32(vmull_n_u16(vget_high_u16(q.val[0]), CN), vmovl_high_u16(q.val[1]), uint32_t(s.step)));
-        const uint8_t *a = s.p, *b = s.p + s.step;
-        const uint16x8_t fx = vandq_u16(f, m31), fy = vshrq_n_u16(f, 5), gy = vsubq_u16(k32, fy);
-        const auto down = [](uint16x8_t t, uint16x8_t u, uint16x8_t w0, uint16x8_t w1) {
-            return vrshrn_high_n_u32(vrshrn_n_u32(vmlal_u16(vmull_u16(vget_low_u16(t), vget_low_u16(w0)), vget_low_u16(u), vget_low_u16(w1)), 10),
-                                     vmlal_high_u16(vmull_high_u16(t, w0), u, w1),
-                                     10);
-        };
-        if(CN == 1) {
-            const auto load = [&](const uint8_t* r) {
-                const auto four = [&](const uint32_t* k) {
-                    uint16x4_t v = vld1_dup_u16((const uint16_t*)(r + k[0]));
-                    v = vld1_lane_u16((const uint16_t*)(r + k[1]), v, 1);
-                    v = vld1_lane_u16((const uint16_t*)(r + k[2]), v, 2);
-                    return vld1_lane_u16((const uint16_t*)(r + k[3]), v, 3);
-                };
-                return vreinterpretq_u8_u16(vcombine_u16(four(o), four(o + 4)));
-            };
-            const uint8x16_t t = load(a), u = load(b),
-                             w = vreinterpretq_u8_u16(vorrq_u16(vsubq_u16(k32, fx), vshlq_n_u16(fx, 8)));  // pairs of pixels with pairs of weights
-            const uint16x8_t tt = vpaddq_u16(vmull_u8(vget_low_u8(t), vget_low_u8(w)), vmull_high_u8(t, w)),
-                             uu = vpaddq_u16(vmull_u8(vget_low_u8(u), vget_low_u8(w)), vmull_high_u8(u, w));
-            vst1_u8(d + i, vmovn_u16(down(tt, uu, gy, fy)));
+        uint32_t offsets[8];
+        vst1q_u32(offsets, vmlaq_n_u32(vmull_n_u16(vget_low_u16(x), CHANNELS), vmovl_u16(vget_low_u16(y)), uint32_t(source.stride)));
+        vst1q_u32(offsets + 4, vmlaq_n_u32(vmull_high_n_u16(x, CHANNELS), vmovl_high_u16(y), uint32_t(source.stride)));
+        const uint16x8_t fraction = vld1q_u16(fractions + i), right = vandq_u16(fraction, vdupq_n_u16(31)), down = vshrq_n_u16(fraction, 5);
+        if constexpr(CHANNELS == 1) {
+            remapEightInside1(source, offsets, right, down, output + i);
         } else {
-            const auto load = [&](const uint8_t* r, const uint32_t* k) {
-                uint32x4_t v = vld1q_dup_u32((const uint32_t*)(r + k[0]));
-                v = vld1q_lane_u32((const uint32_t*)(r + k[1]), v, 1);
-                v = vld1q_lane_u32((const uint32_t*)(r + k[2]), v, 2);
-                return vreinterpretq_u16_u32(vld1q_lane_u32((const uint32_t*)(r + k[3]), v, 3));
-            };
-            const uint16x8_t t0 = load(a, o), t1 = load(a, o + 4), u0 = load(b, o), u1 = load(b, o + 4);
-            const uint8x16_t tl = vreinterpretq_u8_u16(vuzp1q_u16(t0, t1)), tr = vreinterpretq_u8_u16(vuzp2q_u16(t0, t1)),
-                             ul = vreinterpretq_u8_u16(vuzp1q_u16(u0, u1)), ur = vreinterpretq_u8_u16(vuzp2q_u16(u0, u1));
-            const uint8x16_t w1 = vreinterpretq_u8_u16(vmulq_n_u16(fx, 257)), w0 = vsubq_u8(vdupq_n_u8(32), w1);
-            const uint16x8_t p = vmlal_u8(vmull_u8(vget_low_u8(tl), vget_low_u8(w0)), vget_low_u8(tr), vget_low_u8(w1)),
-                             q0 = vmlal_u8(vmull_u8(vget_low_u8(ul), vget_low_u8(w0)), vget_low_u8(ur), vget_low_u8(w1));
-            const uint16x8_t r = vmlal_high_u8(vmull_high_u8(tl, w0), tr, w1), q1 = vmlal_high_u8(vmull_high_u8(ul, w0), ur, w1);
-            vst1q_u8(d + 2 * i,
-                     vmovn_high_u16(vmovn_u16(down(p, q0, vzip1q_u16(gy, gy), vzip1q_u16(fy, fy))), down(r, q1, vzip2q_u16(gy, gy), vzip2q_u16(fy, fy))));
+            remapEightInside2(source, offsets, right, down, output + 2 * i);
         }
     }
 #endif
-    for(; i < n; ++i) pixel<CN>(s, xy[2 * i], xy[2 * i + 1], frac[i], d + CN * i);
+    for(; i < count; ++i) remapPixel<CHANNELS>(source, positions[2 * i], positions[2 * i + 1], fractions[i], output + CHANNELS * i);
 }
-inline void remapRow(int cn, const Src& s, const int16_t* xy, const uint16_t* frac, uint8_t* d, int n) {
-    cn == 1 ? remapRow<1>(s, xy, frac, d, n) : remapRow<2>(s, xy, frac, d, n);
+
+inline void remapRow(int channels, const RemapSource& source, const int16_t* positions, const uint16_t* fractions, uint8_t* output, int count) {
+    channels == 1 ? remapRow<1>(source, positions, fractions, output, count) : remapRow<2>(source, positions, fractions, output, count);
 }
+
 }  // namespace gate
 }  // namespace dai
