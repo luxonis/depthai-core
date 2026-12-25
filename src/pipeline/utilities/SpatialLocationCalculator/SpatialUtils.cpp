@@ -177,6 +177,17 @@ dai::SpatialImgDetection createSpatialDetection(const dai::ImgDetection& detecti
     return spatialDetection;
 }
 
+void checkDepthData(const dai::ImgFrame& depthFrame) {
+    const auto needed = static_cast<std::size_t>(depthFrame.getWidth()) * depthFrame.getHeight() * sizeof(std::uint16_t);
+    if(depthFrame.getData().size() < needed) {
+        throw std::runtime_error(fmt::format("DepthFrame has {} bytes of data, but its size {}x{} needs {} bytes. Cannot compute spatial coordinates.",
+                                             depthFrame.getData().size(),
+                                             depthFrame.getWidth(),
+                                             depthFrame.getHeight(),
+                                             needed));
+    }
+}
+
 dai::RotatedRect scaleRect(const dai::RotatedRect& rect, float scaleFactor) {
     dai::RotatedRect scaledRect = rect;
     scaledRect.size.width *= scaleFactor;
@@ -196,6 +207,7 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
     if(!depthFrame->transformation.isValid()) {
         throw std::runtime_error("DepthFrame has invalid Image Transformations. Cannot get intrinsic matrix.");
     }
+    checkDepthData(*depthFrame);
 
     spatialLocations.resize(configDataVec.size());
     std::int32_t depthWidth = depthFrame->getWidth();
@@ -325,10 +337,6 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
     if(!areAligned) denormalizedRect = detectionsTransformation.remapRectTo(*depthTransformation, denormalizedRect);
     denormalizedRect = denormalizedRect.denormalize(depthWidth, depthHeight);
 
-    if(!maskSpan.empty()) {
-        assert(maskSpan.size() == static_cast<size_t>(segMaskWidth * segMaskHeight));  // should never happen
-    }
-
     auto usePixelSeg = [&](int x, int y) -> bool {
         if(maskSpan.empty()) return true;
         dai::Point2f pt{static_cast<float>(x), static_cast<float>(y), false};
@@ -400,6 +408,7 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
     if(!depthFrame.transformation.isValid()) {
         throw std::runtime_error("DepthFrame has invalid Image Transformations. Cannot map segmentation mask to depth frame.");
     }
+    checkDepthData(depthFrame);
 
     const dai::ImgTransformation* depthTransformation = &depthFrame.transformation;
     const dai::ImgTransformation* detectionsTransformation = &imgDetections.transformation.value();
@@ -430,6 +439,13 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
 
     if(!config.useSegmentation) {  // ignore segmentation mask even if provided
         maskSpan = span<const std::uint8_t>{};
+    }
+
+    if(!maskSpan.empty() && maskSpan.size() != segmentationMaskWidth * segmentationMaskHeight) {
+        throw std::runtime_error(fmt::format("Segmentation mask has {} bytes of data, but its size is {}x{}. Cannot map segmentation mask to depth frame.",
+                                             maskSpan.size(),
+                                             segmentationMaskWidth,
+                                             segmentationMaskHeight));
     }
 
     if(stepSize >= depthWidth / 2 || stepSize >= depthHeight / 2) {

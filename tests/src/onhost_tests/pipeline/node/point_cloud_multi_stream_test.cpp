@@ -343,6 +343,24 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Merged cloud is colorized only when eve
     }
 }
 
+TEST_CASE_METHOD(HostPointCloudFixture, "A color frame with less data than its size is not used", "[PointCloud][MultiStream][Colored]") {
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto colorQ = pc->getColorInput().createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    const auto now = std::chrono::steady_clock::now();
+    auto color = makeColorFrame(extrinsics, now, 10, 20, 30);
+    color->setData(std::vector<uint8_t>(4, 0));
+    depthQ->send(makeDepthFrame(extrinsics, now));
+    colorQ->send(color);
+
+    auto pcd = waitForOutput(*outQ);
+    REQUIRE_FALSE(pcd->isColor());
+    REQUIRE(pcd->getPoints().size() == W * H);
+}
+
 TEST_CASE_METHOD(HostPointCloudFixture, "Unlinked default depth and color inputs do not stall named streams", "[PointCloud][MultiStream]") {
     // Only named streams are linked; inputDepth and a color input created via getColorInput() stay unlinked
     auto depthA = pc->getDepthInput("a").createInputQueue();

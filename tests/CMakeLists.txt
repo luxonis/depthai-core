@@ -857,6 +857,8 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 endif()
 dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
 dai_set_test_labels(fixed_blender_test onhost ci)
+dai_add_test(spatial_utils_test src/onhost_tests/pipeline/utilities/spatial_utils_test.cpp)
+dai_set_test_labels(spatial_utils_test onhost ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)

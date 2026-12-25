@@ -1132,6 +1132,15 @@ bool PointCloud::canColorize(const ImgFrame& depthFrame, const ImgFrame& colorFr
         pimpl->logger->warn("PointCloud: color frame type ({}) is not RGB888i -- skipping colorization", static_cast<int>(colorFrame.getType()));
         return false;
     }
+    const auto colorBytes = static_cast<std::size_t>(width) * height * 3;
+    if(colorFrame.getData().size() < colorBytes) {
+        pimpl->logger->warn("PointCloud: color frame has {} bytes of data, expected {} for {}x{} RGB888i -- skipping colorization",
+                            colorFrame.getData().size(),
+                            colorBytes,
+                            width,
+                            height);
+        return false;
+    }
     if(!depthFrame.transformation.getExtrinsics().isEqualExtrinsics(colorFrame.transformation.getExtrinsics())) {
         pimpl->logger->warn("PointCloud: depth and color extrinsics differ -- colorization may be misaligned");
     }
