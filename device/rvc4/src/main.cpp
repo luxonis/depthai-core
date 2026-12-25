@@ -36,6 +36,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 
 #include "XLink/XLink.h"
+#include "pipeline/node/GPUStereo/GPUStereo.hpp"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
 #include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
 #include "spdlog/fmt/chrono.h"
@@ -867,6 +868,12 @@ int main(int argc, char** args) {
             printf("Memory block online failed: %s\n", error.c_str());
         }
     }
+    dai::gate::GPUStereo::startCacheWarmup();
+    struct CacheWarmupGuard {  // The early returns below must join the thread too: a joinable std::thread aborts in the static destructors
+        ~CacheWarmupGuard() {
+            dai::gate::GPUStereo::stopCacheWarmup();
+        }
+    } cacheWarmupGuard;
 
     {
         gst_init(0, NULL);
@@ -1731,6 +1738,7 @@ int main(int argc, char** args) {
     pipeline.stop();
     pipeline.wait();
     dai::gate::seek_eagle::shutdown();  // its threads log: stop them before spdlog::shutdown() and the static destructors
+    dai::gate::GPUStereo::stopCacheWarmup();
     dai::gate::FsyncController::getInstance().stop();
     dai::DeviceTelemetry::getInstance().stop();
 

@@ -224,13 +224,19 @@ TEST_CASE("Depth::selectBackend skips NAS above the default NAS model FPS limit"
 
 TEST_CASE("Depth::selectBackend picks GPUStereo via resolution-fit fallback when target FPS is not met", "[Depth]") {
     SECTION("oversized resolution falls back to highest-FPS profile that fits") {
-        // 1920x1440 exceeds every non-GPU backend cap; GPUStereo 2592x1944 @5 FPS is the resolution-fit fallback.
+        // 1920x1440 exceeds every non-GPU backend cap; GPUStereo 3840x2160 @10 FPS is the resolution-fit fallback.
         const auto sel = select(std::make_pair(1920u, 1440u), 30.f);
         REQUIRE(sel.algorithm == Depth::Algorithm::GPU_STEREO);
         REQUIRE(std::holds_alternative<std::monostate>(sel.config));
     }
     SECTION("native sensor resolution above 1280x800 uses the same fallback path") {
         const auto sel = select(std::make_pair(2592u, 1944u), 30.f);
+        REQUIRE(sel.algorithm == Depth::Algorithm::GPU_STEREO);
+        REQUIRE(std::holds_alternative<std::monostate>(sel.config));
+    }
+    SECTION("4K resolution fits the GPUStereo 3840x2160 @10 FPS profile") {
+        const std::vector<Depth::Algorithm> gpuOnly = {Depth::Algorithm::GPU_STEREO};
+        const auto sel = select(std::make_pair(3840u, 2160u), 10.f, gpuOnly);
         REQUIRE(sel.algorithm == Depth::Algorithm::GPU_STEREO);
         REQUIRE(std::holds_alternative<std::monostate>(sel.config));
     }

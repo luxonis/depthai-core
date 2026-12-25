@@ -13,12 +13,14 @@
 // the Ld scratch, so no kernel ever writes a buffer the CPU has mapped).
 #include "ClassicalStereo.hpp"
 
-#include <sys/stat.h>
 #if defined(__linux__)
     #include <dlfcn.h>
 #endif
 
+#include <CL/cl_ext.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -26,9 +28,12 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <filesystem>
 #include <fstream>
+#include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -39,6 +44,14 @@
 #include "classical_native.h"
 #if __has_include(<CL/cl_ext_qcom.h>)
     #include <CL/cl_ext_qcom.h>  // cl_qcom_dmabuf_host_ptr (Adreno SDK header, not part of this repository)
+#endif
+#if defined(CL_MEM_EXT_HOST_PTR_QCOM) && defined(CL_MEM_HOST_WRITEBACK_QCOM) && !defined(CL_MEM_DMABUF_HOST_PTR_QCOM)
+    #define CL_MEM_DMABUF_HOST_PTR_QCOM 0x411D
+typedef struct _cl_mem_dmabuf_host_ptr {
+    cl_mem_ext_host_ptr ext_host_ptr;
+    int dmabuf_filedesc;
+    void* dmabuf_hostptr;
+} cl_mem_dmabuf_host_ptr;
 #endif
 #if defined(CL_MEM_EXT_HOST_PTR_QCOM) && defined(CL_MEM_DMABUF_HOST_PTR_QCOM) && defined(CL_MEM_HOST_WRITEBACK_QCOM)
     #define CLASSICAL_HAVE_DMABUF 1
@@ -157,12 +170,23 @@ std::string deviceString(cl_device_id dev, cl_device_info what) {
     return s;
 }
 
+struct LocalArg {
+    size_t bytes;
+};
+
 template <typename T>
 void setArg(cl_kernel k, cl_uint idx, const T& v, const char* name) {
-    static_assert(std::is_same<T, cl_mem>::value || std::is_same<T, int32_t>::value || std::is_same<T, float>::value,
-                  "kernel args: cl_mem, int32_t or float only (as minicl)");
-    cl_int e = clSetKernelArg(k, idx, sizeof(T), &v);
-    if(e != CL_SUCCESS) throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
+    if constexpr(std::is_same<T, LocalArg>::value) {
+        cl_int e = clSetKernelArg(k, idx, v.bytes, nullptr);
+        if(e != CL_SUCCESS)
+            throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
+    } else {
+        static_assert(std::is_same<T, cl_mem>::value || std::is_same<T, int32_t>::value || std::is_same<T, float>::value,
+                      "kernel args: cl_mem, int32_t, float or LocalArg only");
+        cl_int e = clSetKernelArg(k, idx, sizeof(T), &v);
+        if(e != CL_SUCCESS)
+            throw std::runtime_error(std::string("ClassicalStereo: clSetKernelArg(") + name + ", " + std::to_string(idx) + ") error " + std::to_string(e));
+    }
 }
 
 // ---- Python %-format (the subset used by the template: %(name)d, %(name)f, %(name)s, %%) ----
@@ -205,15 +229,6 @@ std::string pyFormat(const char* tmpl, const std::map<std::string, FmtVal>& vals
         }
     }
     return out;
-}
-
-std::string lut16(int n, double denom) {  // ", ".join(str(int(round(16 * np.exp(-r / denom)))) for r in range(n))
-    std::string s;
-    for(int r = 0; r < n; r++) {
-        if(r) s += ", ";
-        s += std::to_string((long long)std::nearbyint(16.0 * std::exp(-r / denom)));
-    }
-    return s;
 }
 
 std::string dtLut256(double ss, double sr) {
@@ -288,7 +303,7 @@ Geometry geometryFor(const Config& cfg, size_t budget = 0) {
         g.H = cfg.height / 2;
         g.QW = g.W / 2;
         g.QH = g.H / 2;
-        g.QTY = g.QH % 40 == 0 ? 8 : 4;
+        g.QTY = 8;  // unified tile height (launches rounded up, kernels guard)
         g.pad = false;
         g.scaled = false;
     } else {
@@ -460,7 +475,6 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     I("CENSUS_DZ", 1);
     I("SYMM_SCALE", 1);
     I("D", g.D);
-    I("D_MAX_EFF", g.dMaxEff);
     I("INVALID", kInvalidCost);
     I("CX", kCX);
     I("CY", kCY);
@@ -477,33 +491,6 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     F("RSR", 10.0);
     I("RLAM", 6);
     I("RST", 2);
-    I("TPORT", 0);
-    I("TDMAX", 1);
-    I("TSEG", 1);
-    I("TSW", 1280);  // -(-1280 // TUBE_SEG) in the reference (inactive tube kernels)
-    I("TOV", 128);
-    F("TK1", std::pow(2.0, 0.5) / 26.0);
-    F("TK2", 26.0 / 35.0);
-    F("TLAM", 2.0);
-    F("ET", 6.0);
-    I("ER", 12);
-    I("EMAXC", 16);
-    I("EALL", 1);
-    I("ESEED", 0);
-    F("EC", 0.0);
-    I("ENR", 4);
-    I("ES", 3);
-    F("EU", 0.05);
-    F("ELR", 3.0);
-    v["ESLUT"] = lut16(2 * 12 * 12 + 1, 2 * 8.0 * 8.0);
-    v["EWLUT"] = lut16(256, 8.0);
-    v["RWLUT"] = lut16(256, 10.0);
-    v["ALUT"] = dtLut256(kAggSS, kAggSR);
-    v["FLUT"] = dtLut256(kFillSS, kFillSR);
-    v["QLUT"] = dtLut256(0.5 * kRobustFillSS, kRobustFillSR);
-    // Phase 7 (p7v2): matching grid, grid cell, pre-census blur, census tap scale, cost / coarse-level normalisation
-    I("IW", g.W);
-    I("IH", g.H);
     I("CELL", g.cell);
     I("BLR", g.BLR);
     {
@@ -519,6 +506,9 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     I("CRS", std::max(1, g.cell / 2));                  // CENSUS_RS or max(1, CELL // 2)
     I("CSH", bitLength(g.cell * g.cell / 2) - 1);       // log2(CELL^2 / 2)
     I("QSH", bitLength(4 * g.cell * g.cell) - 1);       // log2(4 CELL^2)
+    v["ALUT"] = dtLut256(kAggSS, kAggSR);
+    v["FLUT"] = dtLut256(kFillSS, kFillSR);
+    v["QLUT"] = dtLut256(0.5 * kRobustFillSS, kRobustFillSR);
     // 8-lane wave SGM layout (node, see gen_kernels.py): Sv pixel stride 16 in the GPU-only mode (Lr in its upper half),
     // NT in the GPU+CPU mode (the CPU reads Sv); the Ld scratch in V's unused upper half when NT >= 16, else in Ld
     I("SV8S", cfg.mode == Mode::GPU_ONLY ? 16 : g.NT);
@@ -536,10 +526,11 @@ std::string programSource(const Config& cfg, const Geometry& g, const char* name
     const auto v = formatValues(cfg, g);
     if(!std::strcmp(name, "main")) return pyFormat(kKernelTemplate, v);
     const KernelProgram& p = programInfo(name);
-    const char* marker = !std::strcmp(name, "wi") ? "#define WAVE_SGM 1" : "/* Full-res sparse census";
-    const char* pos = std::strstr(kKernelTemplate, marker);
-    const size_t prefixLen = pos ? static_cast<size_t>(pos - kKernelTemplate) : p.prefixLen;
-    const std::string tmpl = std::string(kKernelTemplate, prefixLen) + p.own;
+    if(!std::strcmp(name, "wi")) {
+        const std::string tmpl = std::string(kKernelPrefix_wi) + p.own;
+        return pyFormat(tmpl.c_str(), v);
+    }
+    const std::string tmpl = std::string(kKernelTemplate, p.prefixLen) + p.own;
     return pyFormat(tmpl.c_str(), v);
 }
 
@@ -570,18 +561,18 @@ std::string ClassicalStereo::buildOptions(cl_device_id dev) {
     return deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos ? "-cl-std=CL2.0" : "";
 }
 
-// The FW x FH input into the padded PW x PH grid input: edge replication (method.py build()._prep).
-static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst) {
-    if(!g.pad) {
+static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst, size_t srcStride = 0) {
+    const size_t stride = srcStride ? srcStride : (size_t)g.FW;
+    if(!g.pad && stride == (size_t)g.FW) {
         std::memcpy(dst, src, g.nOut);
         return;
     }
     for(int y = 0; y < g.FH; y++) {
-        uint8_t* d = dst + (size_t)y * g.PW;
-        std::memcpy(d, src + (size_t)y * g.FW, g.FW);
-        std::memset(d + g.FW, d[g.FW - 1], g.PW - g.FW);
+        uint8_t* d = dst + (size_t)y * g.outW;
+        std::memcpy(d, src + (size_t)y * stride, g.FW);
+        if(g.outW > g.FW) std::memset(d + g.FW, d[g.FW - 1], g.outW - g.FW);
     }
-    for(int y = g.FH; y < g.PH; y++) std::memcpy(dst + (size_t)y * g.PW, dst + (size_t)(g.FH - 1) * g.PW, g.PW);
+    for(int y = g.FH; y < g.outH; y++) std::memcpy(dst + (size_t)y * g.outW, dst + (size_t)(g.FH - 1) * g.outW, g.outW);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -610,6 +601,7 @@ struct ClassicalStereo::Impl {
     bool adreno = false;      // WAVE_SGM (qcom shuffle kernels compiled)
     bool splitPost = false;   // GPU+CPU: CPU row pass in two halves (SPLIT_POST)
     bool dmabuf = false;      // cl_qcom_dmabuf_host_ptr: zero-copy input / encode targets
+    bool prewarmUsed = false;  // true when ctor adopted PrewarmedPrograms directly
     std::unique_ptr<CpuSgm> cpu;
     std::mutex cpuMutex;  // _CPU_LOCK: one CPU SGM at a time
     std::vector<std::unique_ptr<Pipeline>> pipes;
@@ -626,8 +618,12 @@ struct ClassicalStereo::Impl {
     size_t maxAlloc = 0, globalMem = 0, budget = 0, pipeBytes = 0;
     int requestedFif = 0;
 
+    std::string kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const;
+    bool hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const;
     cl_program buildProgram(cl_context c, const std::string& src);
     Programs buildPrograms(cl_context c);
+    void init(cl_context c, cl_device_id d, const Config& config);
+    std::vector<std::string> programSources() const;  // every program buildPrograms() builds
 };
 
 struct Pipeline {
@@ -785,7 +781,7 @@ Pipeline::Pipeline(ClassicalStereo::Impl* e, int idx) : E(e), index(idx) {
     const size_t bq = 8 * nw, qn = (size_t)g.QW * g.QH;
     const size_t coarseEnd = bq + 2 * qn + 8 * qn + 4 * (size_t)g.QD * qn + 256;  // q images, census, (q_fused2 parts <=) boxes, winners (nV)
     size_t vBytes = std::max(n * g.D, coarseEnd);
-    if(hostC) vBytes = std::max(vBytes, 4 * 20 * n);  // X (10 n floats) + XT (10 n floats) alias V
+    vBytes = std::max(vBytes, 4 * 20 * n);  // X (10 n floats) + XT (10 n floats) alias V (dead after dthb/dth_fb)
     V = buf(vBytes, false);
     C = buf(n * g.D, hostC);
     img = buf(n, false);
@@ -836,15 +832,9 @@ Pipeline::Pipeline(ClassicalStereo::Impl* e, int idx) : E(e), index(idx) {
     nd = buf(8 * n, false);
     hd[1] = buf(4 * nOut, false);
     hc[1] = buf(4 * nOut, false);
-    if(hostC) {
-        X = V;  // fill moments: V is dead after the backward row pass
-        XT = V;
-        oXT = (int)(10 * n);
-    } else {
-        X = buf(4 * 10 * n, false);
-        XT = buf(4 * 10 * n, false);
-        oXT = 0;
-    }
+    X = V;  // fill moments: V is dead after the backward row pass (Vb is C or wLd, never V)
+    XT = V;
+    oXT = (int)(10 * n);
     ex = buf(4 * n, false);
     qb = buf(4 * n, false);
     sp = buf(8 * n, false);  // packed seed_plane taps (halfconf)
@@ -1067,19 +1057,20 @@ void Pipeline::run(const uint8_t* left, const uint8_t* right, Result& out) {
         const size_t QW = g.QW, QH = g.QH, gqx = ru(QW, 32), gqy = ru(QH, 8);  // quarter-res launch grid (rounded up)
         const size_t gfy = ru(QH, 5 * (size_t)g.QTY) / 5;                     // q_fused2: 5 pixel rows per thread row
         const int32_t qwp = (int32_t)ru(QW, 64);                               // qc image row pitch (uints)
+        const int32_t iQW = (int32_t)QW, iQH = (int32_t)QH;
         if(cenImg)
-            launch(P.img, "q_prepi", {gqx, gqy}, {16, 8}, imL, imR, V, oQ);
+            launch(P.img, "q_prepi", {gqx, gqy}, {16, 8}, imL, imR, V, oQ, iQW, iQH);
         else
-            launch("q_prep", {gqx, gqy}, {16, 8}, bl, br, V, oQ);
+            launch("q_prep", {gqx, gqy}, {16, 8}, bl, br, V, oQ, iQW, iQH);
         if(wiQc) {  // quarter census into its own buffer, read through an image view
-            launch("q_census", {gqx, gqy, 2}, {16, 8, 1}, V, oQ, qc, (int32_t)0, qwp);
-            launch(P.q, "q_fused2i", {gqx, gfy, (size_t)kQS}, {32, (size_t)g.QTY, 1}, imQc, V, oPart);
+            launch("q_census", {gqx, gqy, 2}, {16, 8, 1}, V, oQ, qc, (int32_t)0, qwp, iQW, iQH);
+            launch(P.q, "q_fused2i", {gqx, gfy, (size_t)kQS}, {32, (size_t)g.QTY, 1}, imQc, V, oPart, iQW, iQH);
         } else {
-            launch("q_census", {gqx, gqy, 2}, {16, 8, 1}, V, oQ, V, oQC, (int32_t)QW);
-            launch(P.q, "q_fused2", {gqx, gfy, (size_t)kQS}, {32, (size_t)g.QTY, 1}, V, oQC, V, oPart);
+            launch("q_census", {gqx, gqy, 2}, {16, 8, 1}, V, oQ, V, oQC, (int32_t)QW, iQW, iQH);
+            launch(P.q, "q_fused2", {gqx, gfy, (size_t)kQS}, {32, (size_t)g.QTY, 1}, V, oQC, V, oPart, iQW, iQH);
         }
-        launch(P.q, "q_merge", {gqx, gqy}, {32, 8}, V, oPart, hist, V, oWQ);
-        launch("q_deff", {1}, {1}, hist, deff);
+        launch(P.q, "q_merge", {gqx, gqy}, {32, 8}, V, oPart, hist, V, oWQ, iQW, iQH);
+        launch("q_deff", {1}, {1}, hist, deff, (int32_t)g.dMaxEff);
     }
     // cost work-groups: target a full 64-thread Adreno half-wave at any resolution (even when W/4 is not divisible by 32,
     // e.g. 2592x1944 where W/4=164 -> lx=4). Grow along Y first to keep disparity-chunk divergence minimal (lt=2).
@@ -1275,8 +1266,22 @@ void Pipeline::run(const uint8_t* left, const uint8_t* right, Result& out) {
     {
         const float fk1 = (float)(std::pow(2.0, 0.5) / kFillSS), fk2 = (float)(kFillSS / kFillSR);
         const int32_t iQW = g.QW, iQH = g.QH;
-        launch("rf_q_row_fused", {(size_t)g.QH * 64}, {64}, nd, img, X, seed, iW, iH, iQW);
-        launch("rf_q_col_robust_fused", {(size_t)g.QW * 64}, {64}, X, nd, seed, iW, iH, iQW, iQH, kRobustFillTau);
+        const size_t rfq = (size_t)std::max(g.QW, g.QH);
+        launch("rf_q_row_fused", {(size_t)g.QH * 64}, {64}, nd, img, X, seed, iW, iH, iQW, LocalArg{rfq * 8}, LocalArg{rfq * 4}, LocalArg{rfq});
+        launch("rf_q_col_robust_fused",
+               {(size_t)g.QW * 64},
+               {64},
+               X,
+               nd,
+               seed,
+               iW,
+               iH,
+               iQW,
+               iQH,
+               kRobustFillTau,
+               LocalArg{rfq * 8},
+               LocalArg{rfq * 4},
+               LocalArg{rfq});
         launch("rfrow_m", {ceilDiv(H, 16) * 16, 10}, {16, 10}, nd, XT, img, iW, iH, fk1, fk2, (int32_t)oXT);
         if(H % 16 == 0)  // RFV: 16-row vector loads (the column length must be a multiple of 16)
             launch(P.rf, "rfcol_tv", {ceilDiv(W, 64) * 64, 10}, {64, 1}, XT, X, img, iW, iH, fk1, fk2, (int32_t)oXT);
@@ -1430,28 +1435,140 @@ bool Pipeline::encodeOutputs(cl_mem dsrc, cl_mem csrc) {
     return true;
 }
 
+std::vector<std::string> prebuiltCacheDirs() {
+    std::vector<std::string> dirs;
+    if(const char* env = std::getenv("DEPTHAI_GPUSTEREO_PREBUILT_CACHE_DIR"); env && *env) {
+        dirs.emplace_back(env);
+    }
+    dirs.emplace_back("/usr/share/depthai/gpustereo");
+    dirs.emplace_back("/vendor/share/depthai/gpustereo");
+    return dirs;
+}
+
+std::mutex& diskCacheMutex() {
+    static std::mutex mu;
+    return mu;
+}
+
+using BinPtr = std::shared_ptr<const std::vector<unsigned char>>;
+
+struct SharedBinCache {
+    static constexpr size_t kMaxEntries = 64;
+    std::map<std::string, BinPtr> map;
+    std::list<std::string> order;
+
+    BinPtr find(const std::string& key) const {
+        auto it = map.find(key);
+        return it == map.end() ? nullptr : it->second;
+    }
+
+    void put(const std::string& key, BinPtr bin) {
+        if(!bin || bin->empty()) return;
+        auto it = map.find(key);
+        if(it != map.end()) {
+            it->second = std::move(bin);
+            return;
+        }
+        if(order.size() >= kMaxEntries) {
+            map.erase(order.front());
+            order.pop_front();
+        }
+        order.push_back(key);
+        map.emplace(key, std::move(bin));
+    }
+};
+
+SharedBinCache& sharedBinCache() {
+    static SharedBinCache cache;
+    return cache;
+}
+
+std::set<std::string>& prunedCacheDirs() {
+    static std::set<std::string> dirs;
+    return dirs;
+}
+
+std::string ClassicalStereo::Impl::kernelCacheKey(const std::string& src, std::string& drvDirName, std::string& fileName) const {
+    const std::string opts = ClassicalStereo::buildOptions(dev);
+    const std::string devKey = deviceString(dev, CL_DEVICE_NAME) + "|" + deviceString(dev, CL_DEVICE_VERSION) + "|" + deviceString(dev, CL_DRIVER_VERSION);
+    const uint64_t drvHash = fnv1a(devKey);
+    const uint64_t srcHash = fnv1a(std::string("\0opts:", 6) + opts, fnv1a(src));
+    char drvBuf[32], fileBuf[64];
+    std::snprintf(drvBuf, sizeof drvBuf, "drv_%016llx", (unsigned long long)drvHash);
+    std::snprintf(fileBuf, sizeof fileBuf, "classical_%016llx.bin", (unsigned long long)srcHash);
+    drvDirName = drvBuf;
+    fileName = fileBuf;
+    return drvDirName + "/" + fileName;
+}
+
+bool ClassicalStereo::Impl::hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const {
+    const std::string memKey = drvDirName + "/" + fileName;
+    if(sharedBinCache().find(memKey)) return true;
+    std::error_code ec;
+    if(!cfg.kernelCacheDir.empty()) {
+        if(std::filesystem::is_regular_file(std::filesystem::path(cfg.kernelCacheDir) / drvDirName / fileName, ec)) return true;
+    }
+    for(const auto& dir : prebuiltCacheDirs()) {
+        ec.clear();
+        if(std::filesystem::is_regular_file(std::filesystem::path(dir) / drvDirName / fileName, ec)) return true;
+    }
+    return false;
+}
+
 // ------------------------------------------------------------------------------------------------
 cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string& src) {
     const std::string opts = ClassicalStereo::buildOptions(dev);
-    std::string cacheFile;
-    if(!cfg.kernelCacheDir.empty()) {
-        uint64_t h = fnv1a(src);
-        h = fnv1a(std::string("\0opts:", 6) + opts, h);
-        h = fnv1a(deviceString(dev, CL_DEVICE_NAME) + "|" + deviceString(dev, CL_DEVICE_VERSION) + "|" + deviceString(dev, CL_DRIVER_VERSION), h);
-        char name[64];
-        std::snprintf(name, sizeof name, "/classical_%016llx.bin", (unsigned long long)h);
-        cacheFile = cfg.kernelCacheDir + name;
-        std::ifstream f(cacheFile, std::ios::binary);
-        if(f) {
-            std::vector<unsigned char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            const unsigned char* bp = bin.data();
-            size_t bs = bin.size();
-            cl_int st = 0, err = 0;
-            cl_program p = bs ? clCreateProgramWithBinary(ctx, 1, &dev, &bs, &bp, &st, &err) : nullptr;
-            if(p && err == CL_SUCCESS && st == CL_SUCCESS && clBuildProgram(p, 1, &dev, opts.c_str(), nullptr, nullptr) == CL_SUCCESS) return p;
-            if(p) clReleaseProgram(p);  // stale / incompatible: rebuild from source
+    std::string drvDirName, fileName;
+    const std::string memKey = kernelCacheKey(src, drvDirName, fileName);
+
+    auto createFromBinary = [&](const std::vector<unsigned char>& bin) -> cl_program {
+        if(bin.empty()) return nullptr;
+        const unsigned char* bp = bin.data();
+        size_t bs = bin.size();
+        cl_int st = 0, err = 0;
+        cl_program p = clCreateProgramWithBinary(ctx, 1, &dev, &bs, &bp, &st, &err);
+        if(p && err == CL_SUCCESS && st == CL_SUCCESS && clBuildProgram(p, 1, &dev, opts.c_str(), nullptr, nullptr) == CL_SUCCESS) return p;
+        if(p) clReleaseProgram(p);
+        return nullptr;
+    };
+
+    auto tryLoadFile = [&](const std::filesystem::path& path) -> cl_program {
+        std::ifstream f(path, std::ios::binary);
+        if(!f) return nullptr;
+        auto bin = std::make_shared<std::vector<unsigned char>>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if(cl_program p = createFromBinary(*bin)) {
+            sharedBinCache().put(memKey, std::move(bin));
+            return p;
         }
+        return nullptr;
+    };
+
+    BinPtr memBin;
+    {
+        std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+        memBin = sharedBinCache().find(memKey);
     }
+    if(memBin) {
+        if(cl_program p = createFromBinary(*memBin)) return p;
+    }
+
+    std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+    if(auto raced = sharedBinCache().find(memKey); raced && raced != memBin) {
+        if(cl_program p = createFromBinary(*raced)) return p;
+    }
+
+    std::filesystem::path cacheDir;
+    std::filesystem::path cacheFile;
+    if(!cfg.kernelCacheDir.empty()) {
+        cacheDir = std::filesystem::path(cfg.kernelCacheDir) / drvDirName;
+        cacheFile = cacheDir / fileName;
+        if(cl_program p = tryLoadFile(cacheFile)) return p;
+    }
+
+    for(const auto& dir : prebuiltCacheDirs()) {
+        if(cl_program p = tryLoadFile(std::filesystem::path(dir) / drvDirName / fileName)) return p;
+    }
+
     cl_int err = 0;
     const char* s = src.c_str();
     size_t len = src.size();
@@ -1465,20 +1582,39 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
         clReleaseProgram(prog);
         throw std::runtime_error("ClassicalStereo: OpenCL build failed:\n" + log);
     }
-    if(!cacheFile.empty()) {
-        size_t bs = 0;
-        if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARY_SIZES, sizeof bs, &bs, nullptr) == CL_SUCCESS && bs) {
-            std::vector<unsigned char> bin(bs);
-            unsigned char* bp = bin.data();
-            if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARIES, sizeof bp, &bp, nullptr) == CL_SUCCESS) {
-                mkdir(cfg.kernelCacheDir.c_str(), 0755);
-                const std::string tmp = cacheFile + ".tmp" + std::to_string((unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id()));
-                std::ofstream o(tmp, std::ios::binary);
-                o.write(reinterpret_cast<const char*>(bin.data()), (std::streamsize)bin.size());
-                o.close();
-                if(o) std::rename(tmp.c_str(), cacheFile.c_str());
-                else std::remove(tmp.c_str());
+
+    size_t bs = 0;
+    if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARY_SIZES, sizeof bs, &bs, nullptr) == CL_SUCCESS && bs) {
+        auto bin = std::make_shared<std::vector<unsigned char>>(bs);
+        unsigned char* bp = bin->data();
+        if(dynClGetProgramInfo(prog, CL_PROGRAM_BINARIES, sizeof bp, &bp, nullptr) == CL_SUCCESS) {
+            if(!cacheFile.empty()) {
+                std::error_code ec;
+                std::filesystem::create_directories(cacheDir, ec);
+                if(!ec) {
+                    if(prunedCacheDirs().insert(cfg.kernelCacheDir + "|" + drvDirName).second) {
+                        for(std::filesystem::directory_iterator it(cfg.kernelCacheDir, ec), end; !ec && it != end; it.increment(ec)) {
+                            const auto nm = it->path().filename().string();
+                            std::error_code entryEc;
+                            if(it->is_directory(entryEc) && nm.rfind("drv_", 0) == 0 && nm != drvDirName) {
+                                std::filesystem::remove_all(it->path(), entryEc);
+                            } else if(it->is_regular_file(entryEc) && nm.rfind("classical_", 0) == 0) {
+                                std::filesystem::remove(it->path(), entryEc);
+                            }
+                        }
+                    }
+                    const std::string tmp =
+                        cacheFile.string() + ".tmp" + std::to_string((unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id()));
+                    std::ofstream o(tmp, std::ios::binary);
+                    o.write(reinterpret_cast<const char*>(bin->data()), (std::streamsize)bin->size());
+                    o.close();
+                    if(o)
+                        std::rename(tmp.c_str(), cacheFile.c_str());
+                    else
+                        std::remove(tmp.c_str());
+                }
             }
+            sharedBinCache().put(memKey, std::move(bin));
         }
     }
     return prog;
@@ -1505,28 +1641,106 @@ Programs ClassicalStereo::Impl::buildPrograms(cl_context c) {
     return p;
 }
 
-ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg) : cfg_(cfg), impl_(new Impl) {
+void ClassicalStereo::Impl::init(cl_context c, cl_device_id d, const Config& config) {
+    cfg = config;
+    ctx = c;
+    dev = d;
+    cl_ulong gm = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) globalMem = (size_t)gm;
+    budget = globalMem / 10 * 8;  // DEV_MEM: 80 % of the global memory for the pipelines
+    g = geometryFor(cfg, budget);
+    adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+}
+
+std::vector<std::string> ClassicalStereo::Impl::programSources() const {
+    std::vector<std::string> sources;
+    for(const char* name : {"main", "bw", "q", "rf"}) sources.push_back(programSource(cfg, g, name));
+    if(adrenoName) sources.push_back(programSource(cfg, g, "wi"));
+    if(adrenoName || std::getenv("CLASSICAL_DEBUG_FORCEIMG")) sources.push_back(programSource(cfg, g, "img"));
+    sources.emplace_back(kEncodeSource);
+    return sources;
+}
+
+static std::tuple<Mode, int, int, int, int, int> programKey(const Config& cfg, const Geometry& g) {
+    return std::make_tuple(cfg.mode, g.cell, g.BLR, g.D, g.QTY, g.NT);
+}
+
+struct PrewarmedPrograms::State {
+    cl_context ctx = nullptr;
+    cl_device_id dev = nullptr;
+    std::tuple<Mode, int, int, int, int, int> key{};
+    Programs progs;
+    ~State() {
+        progs.release();
+    }
+};
+
+PrewarmedPrograms::PrewarmedPrograms() = default;
+PrewarmedPrograms::~PrewarmedPrograms() = default;
+PrewarmedPrograms::PrewarmedPrograms(PrewarmedPrograms&&) noexcept = default;
+PrewarmedPrograms& PrewarmedPrograms::operator=(PrewarmedPrograms&&) noexcept = default;
+
+PrewarmedPrograms ClassicalStereo::prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg) {
+    Impl I;
+    I.init(ctx, dev, cfg);
+    PrewarmedPrograms out;
+    out.state = std::make_unique<PrewarmedPrograms::State>();
+    out.state->ctx = ctx;
+    out.state->dev = dev;
+    out.state->key = programKey(cfg, I.g);
+    out.state->progs = I.buildPrograms(ctx);
+    return out;
+}
+
+bool ClassicalStereo::isCacheWarm(cl_device_id dev, const Config& cfg) {
+    Impl I;
+    I.init(nullptr, dev, cfg);
+    std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
+    for(const auto& src : I.programSources()) {
+        std::string drvDirName, fileName;
+        I.kernelCacheKey(src, drvDirName, fileName);
+        if(!I.hasCachedBinary(drvDirName, fileName)) return false;
+    }
+    return true;
+}
+
+bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg, const std::atomic<bool>* cancel) {
+    if(cancel && cancel->load(std::memory_order_acquire)) return false;
+    if(isCacheWarm(dev, cfg)) return false;
+
+    Impl I;
+    I.init(ctx, dev, cfg);
+
+    for(const auto& src : I.programSources()) {
+        if(cancel && cancel->load(std::memory_order_acquire)) return false;
+        cl_program p = I.buildProgram(ctx, src);
+        if(p) clReleaseProgram(p);
+    }
+    return true;
+}
+
+ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed) : cfg_(cfg), impl_(new Impl) {
     Impl& I = *impl_;
-    I.cfg = cfg;
-    I.ctx = ctx;
-    I.dev = dev;
+    I.init(ctx, dev, cfg);
     if(cfg_.framesInFlight <= 0) cfg_.framesInFlight = cfg.mode == Mode::GPU_CPU ? 3 : 2;  // STREAM_DEPTH 3 (live) / WAVE_DEPTH 2
     I.requestedFif = cfg_.framesInFlight;
     I.cfg.framesInFlight = cfg_.framesInFlight;
-    {
-        cl_ulong ma = 0, gm = 0;
-        if(clGetDeviceInfo(dev, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof ma, &ma, nullptr) == CL_SUCCESS) I.maxAlloc = (size_t)ma;
-        if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.globalMem = (size_t)gm;
-        I.budget = I.globalMem / 10 * 8;  // DEV_MEM: 80 % of the global memory for the pipelines
-    }
-    I.g = geometryFor(cfg, I.budget);
-    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+    cl_ulong ma = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof ma, &ma, nullptr) == CL_SUCCESS) I.maxAlloc = (size_t)ma;
     const std::string ext = deviceString(dev, CL_DEVICE_EXTENSIONS);
     I.qcomExt = ext.find("cl_qcom_subgroup_shuffle") != std::string::npos;
     I.dmabuf = CLASSICAL_HAVE_DMABUF && ext.find("cl_qcom_dmabuf_host_ptr") != std::string::npos && ext.find("cl_qcom_ext_host_ptr") != std::string::npos;
     // SPLIT_POST (reference default 2 parts): needs the qcom wave path and the image views (dthb_ir)
     I.splitPost = cfg.mode == Mode::GPU_CPU && I.qcomExt && I.adrenoName;
-    I.progs = I.buildPrograms(ctx);
+    if(prewarmed && prewarmed->state && prewarmed->state->ctx == ctx && prewarmed->state->dev == dev && prewarmed->state->key == programKey(cfg, I.g)) {
+        I.progs = prewarmed->state->progs;
+        prewarmed->state->progs = Programs{};
+        prewarmed->state.reset();
+        I.prewarmUsed = true;
+    } else {
+        if(prewarmed) prewarmed->state.reset();
+        I.progs = I.buildPrograms(ctx);
+    }
     if(cfg.mode == Mode::GPU_CPU) I.cpu.reset(new CpuSgm(I.g.W, I.g.H, I.g.D, kP1, kP2, cfg.cpuThreads, I.splitPost));
     // frames in flight: as many pipelines (up to the requested number) as fit the memory budget, at least one
     I.pipes.emplace_back(new Pipeline(&I, 0));
@@ -1596,14 +1810,16 @@ bool ClassicalStereo::submit(const FrameInput& in) {
         if(p.state != Pipeline::IDLE) throw std::logic_error("ClassicalStereo: pipeline busy (unconsumed result)");
         const bool ext = in.left == nullptr || in.right == nullptr;
         if(ext && (!in.extLeft.ptr || !in.extRight.ptr)) throw std::invalid_argument("ClassicalStereo::submit: no input images");
-        p.extIn = ext && !I.g.pad;  // zero-copy only when the input needs no padding
+        const bool stridedL = in.leftStride != 0 && in.leftStride != (size_t)I.g.FW;
+        const bool stridedR = in.rightStride != 0 && in.rightStride != (size_t)I.g.FW;
+        p.extIn = ext && !I.g.pad && !stridedL && !stridedR;  // zero-copy only when the input needs no padding or row packing
         if(p.extIn) {
             p.extL = in.extLeft;
             p.extR = in.extRight;
             p.extL.bytes = p.extR.bytes = p.inL.size();
-        } else {  // host copies (padded); dma-buf inputs that need padding are read through their CPU mapping
-            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extLeft.ptr) : in.left, p.inL.data());
-            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extRight.ptr) : in.right, p.inR.data());
+        } else {  // host copies (padded / row-packed); dma-buf inputs that need padding are read through their CPU mapping
+            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extLeft.ptr) : in.left, p.inL.data(), stridedL ? in.leftStride : 0);
+            padInput(I.g, ext ? static_cast<const uint8_t*>(in.extRight.ptr) : in.right, p.inR.data(), stridedR ? in.rightStride : 0);
         }
         p.enc = in.encode;
         p.outD = in.outDisparity;
@@ -1721,6 +1937,9 @@ std::string ClassicalStereo::geometryInfo() const {
     return s;
 }
 bool ClassicalStereo::adrenoWavePath() const { return impl_->adreno; }
+bool ClassicalStereo::prewarmUsed() const {
+    return impl_->prewarmUsed;
+}
 Stats ClassicalStereo::stats() const {
     std::lock_guard<std::mutex> lk(impl_->statMu);
     Stats s;
