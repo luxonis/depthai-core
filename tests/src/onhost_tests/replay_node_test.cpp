@@ -24,6 +24,7 @@
 #ifdef _WIN32
     #include <process.h>
 #else
+    #include <fcntl.h>
     #include <sys/wait.h>
     #include <unistd.h>
 #endif
@@ -595,20 +596,8 @@ TEST_CASE("Cache holds of a process that died do not keep its entries in use", "
         const pid_t child = fork();
         REQUIRE(child >= 0);
         if(child == 0) {
-            int code = 1;
-            try {
-                dai::replay::CacheSlotRequest request;
-                request.key = key;
-                request.sourceHash = key;
-                request.ownsFiles = true;
-                request.sizeBytes = 4;
-                const auto slot = dai::replay::beginCacheEntry(1, 1, true, request);
-                std::ofstream(slot.path / "data") << "test";
-                dai::replay::commitCacheEntry(1, 1, true, request);
-                code = 0;
-            } catch(...) {
-            }
-            _exit(code);
+            execl(DEPTHAI_REPLAY_NODE_TEST_CHILD_PATH, DEPTHAI_REPLAY_NODE_TEST_CHILD_PATH, key.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
         }
         int status = 0;
         REQUIRE(waitpid(child, &status, 0) == child);
@@ -641,40 +630,30 @@ TEST_CASE("Cache holds of a process that died do not keep its entries in use", "
 #ifndef _WIN32
 TEST_CASE("Two processes that create the same cache entry at once leave one entry", "[spec-quick]") {
     resetCache();
-    dai::replay::CacheSlotRequest request;
-    request.key = "two-process-entry";
-    request.kind = dai::ReplayCacheKind::DECODED;
-    request.sourceHash = request.key;
-    request.ownsFiles = true;
-    request.sizeBytes = 4;
+    const std::string key = "two-process-entry";
     int begun[2];
     int go[2];
     REQUIRE(pipe(begun) == 0);
     REQUIRE(pipe(go) == 0);
+    REQUIRE(fcntl(go[1], F_SETFD, FD_CLOEXEC) == 0);
+    const auto begunFd = std::to_string(begun[1]);
+    const auto goFd = std::to_string(go[0]);
     std::vector<pid_t> children;
     for(int child = 0; child < 2; child++) {
         const pid_t pid = fork();
         REQUIRE(pid >= 0);
         if(pid == 0) {
-            int code = 1;
-            try {
-                const auto slot = dai::replay::beginCacheEntry(1, 1, true, request);
-                std::ofstream(slot.path / "data") << "test";
-                char byte = 1;
-                if(write(begun[1], &byte, 1) == 1 && read(go[0], &byte, 1) == 1) {
-                    const auto stored = dai::replay::commitCacheEntry(1, 1, true, request);
-                    std::ifstream in(stored / "data");
-                    std::string text;
-                    in >> text;
-                    dai::replay::releaseReplayNode(1, 1);
-                    code = (!slot.hit && text == "test") ? 0 : 2;
-                }
-            } catch(...) {
-            }
-            _exit(code);
+            execl(DEPTHAI_REPLAY_NODE_TEST_CHILD_PATH,
+                  DEPTHAI_REPLAY_NODE_TEST_CHILD_PATH,
+                  key.c_str(),
+                  begunFd.c_str(),
+                  goFd.c_str(),
+                  static_cast<char*>(nullptr));
+            _exit(127);
         }
         children.push_back(pid);
     }
+    close(begun[1]);
     char byte = 0;
     REQUIRE(read(begun[0], &byte, 1) == 1);
     REQUIRE(read(begun[0], &byte, 1) == 1);
@@ -686,10 +665,10 @@ TEST_CASE("Two processes that create the same cache entry at once leave one entr
         REQUIRE(WIFEXITED(status));
         CHECK(WEXITSTATUS(status) == 0);
     }
-    for(const int fd : {begun[0], begun[1], go[0], go[1]}) close(fd);
+    for(const int fd : {begun[0], go[0], go[1]}) close(fd);
     const auto info = dai::node::ReplayVideo::getReplayCacheInfo();
     REQUIRE(info.entries.size() == 1);
-    CHECK(info.entries[0].key == request.key);
+    CHECK(info.entries[0].key == key);
     CHECK_FALSE(info.entries[0].inUse);
     CHECK(info.usedBytes == 4);
     for(const auto& item : std::filesystem::directory_iterator(cacheDir())) CHECK(item.path().extension() != ".partial");
