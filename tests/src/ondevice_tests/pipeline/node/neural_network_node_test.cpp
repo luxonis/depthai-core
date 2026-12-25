@@ -1,8 +1,17 @@
+#include <archive.h>
+#include <archive_entry.h>
+
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <magic_enum/magic_enum.hpp>
+#include <memory>
+#include <nlohmann/json.hpp>
 #include <opencv2/videoio.hpp>
+#include <string>
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/depthai.hpp"
@@ -254,6 +263,48 @@ TEST_CASE("Multi threaded test") {
         REQUIRE(report != nullptr);
     }
 }
+
+static void addArchiveEntry(struct archive* writer, const std::string& name, const std::string& data) {
+    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), &archive_entry_free);
+    archive_entry_set_pathname(entry.get(), name.c_str());
+    archive_entry_set_size(entry.get(), static_cast<la_int64_t>(data.size()));
+    archive_entry_set_filetype(entry.get(), AE_IFREG);
+    archive_entry_set_perm(entry.get(), 0644);
+    REQUIRE(archive_write_header(writer, entry.get()) == ARCHIVE_OK);
+    REQUIRE(archive_write_data(writer, data.data(), data.size()) == static_cast<la_ssize_t>(data.size()));
+}
+
+static dai::NNArchive makeArchiveWithoutResizeMode(dai::Device& device) {
+    std::string modelFile = "model.dlc";
+    std::string model = "dlc";
+    if(device.getPlatform() == dai::Platform::RVC2) {
+        modelFile = "model.blob";
+        std::ifstream blob(BLOB_PATH, std::ios::binary);
+        model.assign(std::istreambuf_iterator<char>(blob), {});
+    }
+    const nlohmann::json input = {{"name", "images"},
+                                  {"dtype", "uint8"},
+                                  {"input_type", "image"},
+                                  {"shape", {1, 288, 512, 3}},
+                                  {"layout", "NHWC"},
+                                  {"preprocessing", nlohmann::json::object()}};
+    const nlohmann::json config = {
+        {"config_version", "1.0"},
+        {"model", {{"metadata", {{"name", "test"}, {"path", modelFile}}}, {"inputs", nlohmann::json::array({input})}, {"outputs", nlohmann::json::array()}}}};
+
+    const std::filesystem::path path = "neural_network_node_test_" + device.getDeviceId() + ".tar";
+    std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(), &archive_write_free);
+    REQUIRE(archive_write_set_format_ustar(writer.get()) == ARCHIVE_OK);
+    REQUIRE(archive_write_open_filename(writer.get(), path.string().c_str()) == ARCHIVE_OK);
+    addArchiveEntry(writer.get(), "config.json", config.dump());
+    addArchiveEntry(writer.get(), modelFile, model);
+    REQUIRE(archive_write_close(writer.get()) == ARCHIVE_OK);
+
+    const dai::NNArchive archive{path};
+    std::filesystem::remove(path);
+    return archive;
+}
+
 // Decision matrix
 // | Build                                 | Caller value               | Result in ImgFrameCapability |
 // |---------------------------------------|----------------------------|------------------------------|
@@ -261,13 +312,12 @@ TEST_CASE("Multi threaded test") {
 // | build(camera, model, fps, resizeMode) | resizeMode X               | X                            |
 // | build(camera, model, capability)      | not changed (default CROP) | CROP                         |
 // | build(camera, model, capability)      | capability.resizeMode X    | X                            |
-TEST_CASE("NeuralNetwork camera build resize mode with a hub archive that does not set resize_mode") {
+TEST_CASE("NeuralNetwork camera build resize mode with an archive that does not set resize_mode") {
     dai::Pipeline p;
     const auto device = p.getDefaultDevice();
     REQUIRE(device != nullptr);
 
-    const dai::NNModelDescription description{"luxonis/yolov8-nano-pose-estimation:coco-512x288", device->getPlatformAsString()};
-    const dai::NNArchive archive{dai::getModelFromZoo(description)};
+    const auto archive = makeArchiveWithoutResizeMode(*device);
     REQUIRE_FALSE(archive.getInputResizeMode().has_value());
 
     auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
