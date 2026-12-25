@@ -727,6 +727,22 @@ TEST_CASE("A crop that covers only padding leaves no valid pixel", "[ImgTransfor
     CHECK_FALSE(transformation.getDstMaskPt(70, 25));  // output centre
 }
 
+TEST_CASE("Crops next to the origin stay in pixels", "[ImageManip][ImgTransformation]") {
+    dai::ImgTransformation transformation(64, 48);
+    transformation.addCrop(0, 0, 1, 2);
+    CHECK(transformation.getSrcMaskPt(0, 1));
+    CHECK_FALSE(transformation.getSrcMaskPt(2, 1));
+
+    dai::ImgFrame frame;
+    frame.setWidth(65);
+    frame.setHeight(49);
+    frame.setType(dai::ImgFrame::Type::GRAY8);
+    dai::ImageManipConfig config;
+    config.addCrop(32, 24, 32, 24);  // Moves the center of the frame to (0.5, 0.5)
+    dai::impl::ImageManipOperations<dai::impl::_ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
+    CHECK_NOTHROW(manip.build(config.base, config.outputFrameType, dai::impl::getSrcFrameSpecs(frame.fb), frame.getType()));
+}
+
 TEST_CASE("ImageManip source crops map to sensor pixels", "[ImageManip][ImgTransformation]") {
     // A 400x300 frame of an 800x600 sensor, cropped at (100, 50) with size 200x100, which is (200, 100) with size 400x200 on the sensor
     dai::ImgFrame frame;
