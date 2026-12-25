@@ -140,6 +140,10 @@ void MessageQueue::send(const std::shared_ptr<ADatatype>& msg) {
 bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
     callCallbacks(msg);
+    return sendWithoutCallbacks(msg, timeout);
+}
+
+bool MessageQueue::sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(queue.isDestroyed()) {
         throw QueueException(CLOSED_QUEUE_MESSAGE);
     }
