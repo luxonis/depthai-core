@@ -144,6 +144,8 @@ void createGpuContext(cl_context& context, cl_device_id& deviceId) {
     checkOpenClStatus(status, "clCreateContext");
 }
 
+// Program-binary cache for the classical engine: env DEPTHAI_GPUSTEREO_CACHE_DIR, default
+// /data/.cache/depthai/gpustereo (persistent on RVC4). "" (= compile every start) if it cannot be created.
 std::string classicalCacheDir(const std::shared_ptr<spdlog::async_logger>& logger) {
     const char* env = std::getenv("DEPTHAI_GPUSTEREO_CACHE_DIR");
     std::string dir = env ? env : "/data/.cache/depthai/gpustereo";
@@ -264,15 +266,8 @@ void encodeClassicalOutputs(const float* d, const float* c, size_t n, int thresh
 namespace dai {
 namespace gate {
 
-// Classical stereo engine (see classical/ClassicalStereo.hpp). Outputs keep the node's contract:
-// disparity RAW16 in 1/16 px, depth RAW16 in mm, confidence RAW8 (higher = better) = round(255 * sqrt(c / 255))
-// of the method's confidence c; confidenceThreshold (0 = off) invalidates disparity / depth where the RAW8
-// confidence is below it. Mode: initialConfig.computeMode (GPU_ONLY default | GPU_CPU), env
-// DEPTHAI_GPUSTEREO_MODE = gpu_cpu | gpu_only overrides it. Rectification runs upstream via Subnode<Rectification>
-// (EVA HW / GPU OpenCL / CPU). Input size: GPU_ONLY any (validated up to 3840x2160), GPU_CPU 1280x800 / 640x400.
-// Disparity is in 1/16 px of the input resolution at any size (above 1080p the engine matches on a capped cell=2
-// grid and guide-upsamples back to native input resolution), so depth = baseline * fx / disparity uses the input
-// frame's own focal length.
+// Compiles the GPU_ONLY kernels of the last used input size (1280x800 at first) into the disk cache in the background,
+// so the first pipeline after a firmware or driver change does not wait for them. No-op when they are cached.
 void GPUStereo::startCacheWarmup() {
     if(!dai::utils::hasGPU()) return;
     std::lock_guard<std::mutex> lock(gWarmupMutex);
@@ -322,6 +317,15 @@ void GPUStereo::stopCacheWarmup() {
     if(th.joinable()) th.join();
 }
 
+// Classical stereo engine (see classical/ClassicalStereo.hpp). Outputs keep the node's contract:
+// disparity RAW16 in 1/16 px, depth RAW16 in mm, confidence RAW8 (higher = better) = round(255 * sqrt(c / 255))
+// of the method's confidence c; confidenceThreshold (0 = off) invalidates disparity / depth where the RAW8
+// confidence is below it. Mode: initialConfig.computeMode (GPU_ONLY default | GPU_CPU), env
+// DEPTHAI_GPUSTEREO_MODE = gpu_cpu | gpu_only overrides it. Rectification runs upstream via Subnode<Rectification>
+// (EVA HW / GPU OpenCL / CPU). Input size: GPU_ONLY any (validated up to 3840x2160), GPU_CPU 1280x800 / 640x400.
+// Disparity is in 1/16 px of the input resolution at any size (above 1080p the engine matches on a capped cell=2
+// grid and guide-upsamples back to native input resolution), so depth = baseline * fx / disparity uses the input
+// frame's own focal length.
 void GPUStereo::run() {
     using classical::ClassicalStereo;
     const int confidenceThreshold = properties.initialConfig.confidenceThreshold;

@@ -869,6 +869,11 @@ int main(int argc, char** args) {
         }
     }
     dai::gate::GPUStereo::startCacheWarmup();
+    struct CacheWarmupGuard {  // The early returns below must join the thread too: a joinable std::thread aborts in the static destructors
+        ~CacheWarmupGuard() {
+            dai::gate::GPUStereo::stopCacheWarmup();
+        }
+    } cacheWarmupGuard;
 
     {
         gst_init(0, NULL);

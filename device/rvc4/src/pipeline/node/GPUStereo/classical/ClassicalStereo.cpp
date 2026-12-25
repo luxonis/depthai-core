@@ -231,15 +231,6 @@ std::string pyFormat(const char* tmpl, const std::map<std::string, FmtVal>& vals
     return out;
 }
 
-std::string lut16(int n, double denom) {  // ", ".join(str(int(round(16 * np.exp(-r / denom)))) for r in range(n))
-    std::string s;
-    for(int r = 0; r < n; r++) {
-        if(r) s += ", ";
-        s += std::to_string((long long)std::nearbyint(16.0 * std::exp(-r / denom)));
-    }
-    return s;
-}
-
 std::string dtLut256(double ss, double sr) {
     const double k1 = std::pow(2.0, 0.5) / ss, k2 = ss / sr;
     std::string s;
@@ -518,7 +509,7 @@ std::map<std::string, FmtVal> formatValues(const Config& cfg, const Geometry& g)
     v["ALUT"] = dtLut256(kAggSS, kAggSR);
     v["FLUT"] = dtLut256(kFillSS, kFillSR);
     v["QLUT"] = dtLut256(0.5 * kRobustFillSS, kRobustFillSR);
-    // 8-lane wave SGM layout (node, see gen_kernels.py): Sv pixel stride 16 in the GPU-only mode (Lr in its upper half),
+    // 8-lane wave SGM layout: Sv pixel stride 16 in the GPU-only mode (Lr in its upper half),
     // NT in the GPU+CPU mode (the CPU reads Sv); the Ld scratch in V's unused upper half when NT >= 16, else in Ld
     I("SV8S", cfg.mode == Mode::GPU_ONLY ? 16 : g.NT);
     v["LD8"] = std::string(g.NT >= 16 ? "V[(size_t)(i) * NT + 8 + sub]" : "Ld[(size_t)(i) * NT + sub]");
@@ -570,6 +561,7 @@ std::string ClassicalStereo::buildOptions(cl_device_id dev) {
     return deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos ? "-cl-std=CL2.0" : "";
 }
 
+// The FW x FH input (row pitch srcStride, 0 = packed) into the outW x outH engine input: edge replication.
 static void padInput(const Geometry& g, const uint8_t* src, uint8_t* dst, size_t srcStride = 0) {
     const size_t stride = srcStride ? srcStride : (size_t)g.FW;
     if(!g.pad && stride == (size_t)g.FW) {
@@ -631,6 +623,8 @@ struct ClassicalStereo::Impl {
     bool hasCachedBinary(const std::string& drvDirName, const std::string& fileName) const;
     cl_program buildProgram(cl_context c, const std::string& src);
     Programs buildPrograms(cl_context c);
+    void init(cl_context c, cl_device_id d, const Config& config);
+    std::vector<std::string> programSources() const;  // every program buildPrograms() builds
 };
 
 struct Pipeline {
@@ -1126,7 +1120,7 @@ void Pipeline::run(const uint8_t* left, const uint8_t* right, Result& out) {
                (int32_t)(3 * n), deff, (int32_t)y0);
     };
     bool splitDone = false;
-    // NL lanes per pixel in the 16-lane wave kernels (NT rounded up to 8 / 16 / 32, see gen_kernels.py)
+    // NL lanes per pixel in the 16-lane wave kernels (NT rounded up to 8 / 16 / 32)
     const size_t NL = NT <= 8 ? 8 : NT <= 16 ? 16 : 32;
     const size_t pp8 = kWLS / 8, pp16 = kWLS / NL, pp8a = kWLSA8 / 8;
 
@@ -1600,15 +1594,14 @@ cl_program ClassicalStereo::Impl::buildProgram(cl_context ctx, const std::string
                 std::filesystem::create_directories(cacheDir, ec);
                 if(!ec) {
                     if(prunedCacheDirs().insert(cfg.kernelCacheDir + "|" + drvDirName).second) {
-                        for(const auto& entry : std::filesystem::directory_iterator(cfg.kernelCacheDir, ec)) {
-                            if(ec) break;
-                            const auto nm = entry.path().filename().string();
-                            if(entry.is_directory(ec) && nm.rfind("drv_", 0) == 0 && nm != drvDirName) {
-                                std::error_code rmEc;
-                                std::filesystem::remove_all(entry.path(), rmEc);
-                            } else if(entry.is_regular_file(ec) && nm.rfind("classical_", 0) == 0) {
-                                std::error_code rmEc;
-                                std::filesystem::remove(entry.path(), rmEc);
+                        // increment(ec): the range-for increment throws, and a failed cleanup must not fail the build
+                        for(std::filesystem::directory_iterator it(cfg.kernelCacheDir, ec), end; !ec && it != end; it.increment(ec)) {
+                            const auto nm = it->path().filename().string();
+                            std::error_code entryEc;
+                            if(it->is_directory(entryEc) && nm.rfind("drv_", 0) == 0 && nm != drvDirName) {
+                                std::filesystem::remove_all(it->path(), entryEc);
+                            } else if(it->is_regular_file(entryEc) && nm.rfind("classical_", 0) == 0) {
+                                std::filesystem::remove(it->path(), entryEc);
                             }
                         }
                     }
@@ -1650,6 +1643,27 @@ Programs ClassicalStereo::Impl::buildPrograms(cl_context c) {
     return p;
 }
 
+void ClassicalStereo::Impl::init(cl_context c, cl_device_id d, const Config& config) {
+    cfg = config;
+    ctx = c;
+    dev = d;
+    cl_ulong gm = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) globalMem = (size_t)gm;
+    budget = globalMem / 10 * 8;  // DEV_MEM: 80 % of the global memory for the pipelines
+    g = geometryFor(cfg, budget);
+    adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+}
+
+std::vector<std::string> ClassicalStereo::Impl::programSources() const {
+    std::vector<std::string> sources;
+    for(const char* name : {"main", "bw", "q", "rf"}) sources.push_back(programSource(cfg, g, name));
+    if(adrenoName) sources.push_back(programSource(cfg, g, "wi"));
+    if(adrenoName || std::getenv("CLASSICAL_DEBUG_FORCEIMG")) sources.push_back(programSource(cfg, g, "img"));
+    sources.emplace_back(kEncodeSource);
+    return sources;
+}
+
+// Every value that formatValues() puts into the sources: equal keys mean identical programs.
 static std::tuple<Mode, int, int, int, int, int> programKey(const Config& cfg, const Geometry& g) {
     return std::make_tuple(cfg.mode, g.cell, g.BLR, g.D, g.QTY, g.NT);
 }
@@ -1671,13 +1685,7 @@ PrewarmedPrograms& PrewarmedPrograms::operator=(PrewarmedPrograms&&) noexcept = 
 
 PrewarmedPrograms ClassicalStereo::prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg) {
     Impl I;
-    I.cfg = cfg;
-    I.ctx = ctx;
-    I.dev = dev;
-    cl_ulong gm = 0;
-    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
-    I.g = geometryFor(cfg, I.budget);
-    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+    I.init(ctx, dev, cfg);
     PrewarmedPrograms out;
     out.state = std::make_unique<PrewarmedPrograms::State>();
     out.state->ctx = ctx;
@@ -1689,30 +1697,14 @@ PrewarmedPrograms ClassicalStereo::prewarmPrograms(cl_context ctx, cl_device_id 
 
 bool ClassicalStereo::isCacheWarm(cl_device_id dev, const Config& cfg) {
     Impl I;
-    I.cfg = cfg;
-    I.ctx = nullptr;
-    I.dev = dev;
-    cl_ulong gm = 0;
-    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
-    I.g = geometryFor(cfg, I.budget);
-    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
-
-    std::vector<const char*> names = {"main", "bw", "q", "rf"};
-    if(I.adrenoName) {
-        names.push_back("wi");
-        names.push_back("img");
-    } else if(std::getenv("CLASSICAL_DEBUG_FORCEIMG")) {
-        names.push_back("img");
-    }
+    I.init(nullptr, dev, cfg);
     std::lock_guard<std::mutex> cacheLock(diskCacheMutex());
-    for(const char* name : names) {
+    for(const auto& src : I.programSources()) {
         std::string drvDirName, fileName;
-        I.kernelCacheKey(programSource(cfg, I.g, name), drvDirName, fileName);
+        I.kernelCacheKey(src, drvDirName, fileName);
         if(!I.hasCachedBinary(drvDirName, fileName)) return false;
     }
-    std::string drvDirName, fileName;
-    I.kernelCacheKey(kEncodeSource, drvDirName, fileName);
-    return I.hasCachedBinary(drvDirName, fileName);
+    return true;
 }
 
 bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg, const std::atomic<bool>* cancel) {
@@ -1720,48 +1712,24 @@ bool ClassicalStereo::warmupCache(cl_context ctx, cl_device_id dev, const Config
     if(isCacheWarm(dev, cfg)) return false;
 
     Impl I;
-    I.cfg = cfg;
-    I.ctx = ctx;
-    I.dev = dev;
-    cl_ulong gm = 0;
-    if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.budget = (size_t)gm / 10 * 8;
-    I.g = geometryFor(cfg, I.budget);
-    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+    I.init(ctx, dev, cfg);
 
-    std::vector<const char*> names = {"main", "bw", "q", "rf"};
-    if(I.adrenoName) {
-        names.push_back("wi");
-        names.push_back("img");
-    } else if(std::getenv("CLASSICAL_DEBUG_FORCEIMG")) {
-        names.push_back("img");
-    }
-    for(const char* name : names) {
+    for(const auto& src : I.programSources()) {
         if(cancel && cancel->load(std::memory_order_acquire)) return false;
-        cl_program p = I.buildProgram(ctx, programSource(cfg, I.g, name));
+        cl_program p = I.buildProgram(ctx, src);
         if(p) clReleaseProgram(p);
     }
-    if(cancel && cancel->load(std::memory_order_acquire)) return false;
-    cl_program enc = I.buildProgram(ctx, kEncodeSource);
-    if(enc) clReleaseProgram(enc);
     return true;
 }
 
 ClassicalStereo::ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed) : cfg_(cfg), impl_(new Impl) {
     Impl& I = *impl_;
-    I.cfg = cfg;
-    I.ctx = ctx;
-    I.dev = dev;
+    I.init(ctx, dev, cfg);
     if(cfg_.framesInFlight <= 0) cfg_.framesInFlight = cfg.mode == Mode::GPU_CPU ? 3 : 2;  // STREAM_DEPTH 3 (live) / WAVE_DEPTH 2
     I.requestedFif = cfg_.framesInFlight;
     I.cfg.framesInFlight = cfg_.framesInFlight;
-    {
-        cl_ulong ma = 0, gm = 0;
-        if(clGetDeviceInfo(dev, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof ma, &ma, nullptr) == CL_SUCCESS) I.maxAlloc = (size_t)ma;
-        if(clGetDeviceInfo(dev, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof gm, &gm, nullptr) == CL_SUCCESS) I.globalMem = (size_t)gm;
-        I.budget = I.globalMem / 10 * 8;  // DEV_MEM: 80 % of the global memory for the pipelines
-    }
-    I.g = geometryFor(cfg, I.budget);
-    I.adrenoName = deviceString(dev, CL_DEVICE_NAME).find("Adreno") != std::string::npos;
+    cl_ulong ma = 0;
+    if(clGetDeviceInfo(dev, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof ma, &ma, nullptr) == CL_SUCCESS) I.maxAlloc = (size_t)ma;
     const std::string ext = deviceString(dev, CL_DEVICE_EXTENSIONS);
     I.qcomExt = ext.find("cl_qcom_subgroup_shuffle") != std::string::npos;
     I.dmabuf = CLASSICAL_HAVE_DMABUF && ext.find("cl_qcom_dmabuf_host_ptr") != std::string::npos && ext.find("cl_qcom_ext_host_ptr") != std::string::npos;

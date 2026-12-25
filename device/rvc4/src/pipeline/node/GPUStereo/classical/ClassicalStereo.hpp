@@ -133,13 +133,18 @@ struct PrewarmedPrograms {
 
 class ClassicalStereo {
    public:
+    // ctx/dev are borrowed (must outlive the engine). Throws std::runtime_error on errors
+    // (unsupported resolution, OpenCL failures, kernel build log on build failure).
+    // prewarmed: programs of prewarmPrograms() to adopt when they fit cfg, else they are released and built again.
     ClassicalStereo(cl_context ctx, cl_device_id dev, const Config& cfg, PrewarmedPrograms* prewarmed = nullptr);
     ~ClassicalStereo();
     ClassicalStereo(const ClassicalStereo&) = delete;
     ClassicalStereo& operator=(const ClassicalStereo&) = delete;
 
     static PrewarmedPrograms prewarmPrograms(cl_context ctx, cl_device_id dev, const Config& cfg);
+    // All programs of cfg have a cached binary (building them does not compile).
     static bool isCacheWarm(cl_device_id dev, const Config& cfg);
+    // Compile the missing programs of cfg into the cache; true if it had to compile and was not cancelled.
     static bool warmupCache(cl_context ctx, cl_device_id dev, const Config& cfg, const std::atomic<bool>* cancel = nullptr);
 
     // Queue one frame (images are copied; the caller may reuse its buffers after return).
