@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <magic_enum/magic_enum.hpp>
 #include <memory>
@@ -58,6 +59,17 @@ std::shared_ptr<dai::ImgFrame> bgrFrame(const xt::xarray<uint8_t>& nhwc) {
     return frame;
 }
 
+std::shared_ptr<dai::ImgFrame> grayFrame(const xt::xarray<uint8_t>& nhwc, dai::ImgFrame::Type type = dai::ImgFrame::Type::GRAY8) {
+    const auto height = static_cast<unsigned int>(nhwc.shape()[1]);
+    const auto width = static_cast<unsigned int>(nhwc.shape()[2]);
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(type);
+    frame->setSize(width, height);
+    frame->setStride(width);
+    frame->setData(std::vector<uint8_t>(nhwc.begin(), nhwc.end()));
+    return frame;
+}
+
 xt::xarray<uint8_t> randomBytes(const std::vector<size_t>& shape, std::mt19937& rng) {
     std::uniform_int_distribution<int> byteDistribution(0, 255);
     xt::xarray<uint8_t> bytes(shape);
@@ -72,6 +84,19 @@ struct SingleInputNetwork {
     std::shared_ptr<dai::MessageQueue> output;
     std::vector<size_t> shape;
 };
+
+SingleInputNetwork startDncnn3(dai::Pipeline& pipeline, int inferenceThreads) {
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"luxonis/dncnn3:320x240", "RVC4"})};
+    const auto inputSize = archive.getInputSize();
+    REQUIRE(inputSize.has_value());
+    auto nn = pipeline.create<dai::node::NeuralNetwork>();
+    nn->setNNArchive(archive);
+    nn->setNumInferenceThreads(inferenceThreads);
+    SingleInputNetwork network{
+        nn->input.createInputQueue(), nn->out.createOutputQueue(), {1, static_cast<size_t>(inputSize->second), static_cast<size_t>(inputSize->first), 1}};
+    pipeline.start();
+    return network;
+}
 
 SingleInputNetwork startYolov6Nano(dai::Pipeline& pipeline) {
     const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", "RVC4"})};
@@ -217,6 +242,54 @@ TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame, 
     CHECK(outputDigest(network.output) == reference);
     network.input->send(rawBuffer(bytes));
     CHECK(outputDigest(network.output) == reference);
+}
+
+TEST_CASE("RVC4 NeuralNetwork main input takes a GRAY8 or RAW8 ImgFrame for a 1-channel model", "[rvc4]") {
+    dai::Pipeline pipeline;
+    if(!isRvc4(pipeline)) {
+        SKIP("RVC4-only test");
+    }
+    auto network = startDncnn3(pipeline, 1);
+    std::mt19937 rng(1);
+    const auto bytes = randomBytes(network.shape, rng);
+
+    network.input->send(tensorMessage("image", bytes, dai::TensorInfo::DataType::U8F));
+    const auto reference = outputDigest(network.output);
+
+    network.input->send(grayFrame(bytes));
+    CHECK(outputDigest(network.output) == reference);
+    network.input->send(grayFrame(bytes, dai::ImgFrame::Type::RAW8));
+    CHECK(outputDigest(network.output) == reference);
+}
+
+TEST_CASE("RVC4 NeuralNetwork rejects a BGR888i ImgFrame for a 1-channel model and stops all inference threads", "[rvc4]") {
+    dai::Pipeline pipeline;
+    if(!isRvc4(pipeline)) {
+        SKIP("RVC4-only test");
+    }
+    std::promise<std::string> rejection;
+    bool rejectionSet = false;
+    pipeline.getDefaultDevice()->addLogCallback([&](const dai::LogMessage& message) {
+        if(!rejectionSet && message.payload.find("Node threw exception") != std::string::npos) {
+            rejectionSet = true;
+            rejection.set_value(message.payload);
+        }
+    });
+    auto network = startDncnn3(pipeline, 2);
+    std::mt19937 rng(1);
+    const auto grayBytes = randomBytes(network.shape, rng);
+    const auto colorBytes = randomBytes({network.shape[0], network.shape[1], network.shape[2], 3}, rng);
+
+    network.input->send(grayFrame(grayBytes));
+    network.input->send(bgrFrame(colorBytes));
+    network.input->send(grayFrame(grayBytes));
+
+    auto rejectionFuture = rejection.get_future();
+    REQUIRE(rejectionFuture.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    CHECK_THAT(rejectionFuture.get(), Catch::Matchers::ContainsSubstring("ImgFrame of type BGR888i can't feed a model input with 1 channel(s)"));
+
+    auto stopped = std::async(std::launch::async, [&pipeline]() { pipeline.stop(); });
+    REQUIRE(stopped.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
 }
 
 TEST_CASE("RVC4 NeuralNetwork rounds a float input half away from zero, clamps it to the input range and maps NaN to 0", "[rvc4]") {

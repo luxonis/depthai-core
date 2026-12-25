@@ -465,11 +465,32 @@ void NeuralNetwork::threadedRun(int threadId) {
         auto tGotInput = std::chrono::steady_clock::now();
         auto nnData = std::make_shared<dai::NNData>();
 
+        auto retireTask = [&]() {
+            std::unique_lock<std::mutex> uLock(queueMtx);
+            taskDoneCondVar.wait(uLock, [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; });
+            taskQueue.pop();
+            taskDoneCondVar.notify_all();
+        };
+
         auto tBeforePrepareInputs = std::chrono::steady_clock::now();
         std::vector<std::unique_ptr<zdl::DlSystem::IUserBuffer>> snpeUserBackedBuffers;
-        auto inputBufferMap = createInputBufferMap(inputs, conversionBuffers, models[threadId], snpeUserBackedBuffers);
+        auto inputBufferMap = [&]() {
+            try {
+                return createInputBufferMap(inputs, conversionBuffers, models[threadId], snpeUserBackedBuffers);
+            } catch(...) {
+                retireTask();
+                throw;
+            }
+        }();
         auto tAfterPrepareInputs = std::chrono::steady_clock::now();
-        auto outputBufferMap = createOutputBufferMap(nnData, models[threadId], snpeUserBackedBuffers);
+        auto outputBufferMap = [&]() {
+            try {
+                return createOutputBufferMap(nnData, models[threadId], snpeUserBackedBuffers);
+            } catch(...) {
+                retireTask();
+                throw;
+            }
+        }();
         auto tAfterPrepareOutputs = std::chrono::steady_clock::now();
         logger->debug("Preparing inputs took: {} ms",
                       std::chrono::duration_cast<std::chrono::microseconds>(tAfterPrepareInputs - tBeforePrepareInputs).count() / 1000.0);
@@ -806,8 +827,16 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         logger->error("Error while preparing the input buffer.");
         throw std::runtime_error("Error while preparing the input buffer.");
     }
-    if(input->getType() != ImgFrame::Type::BGR888i) {
-        throw std::runtime_error("Only BGR888i input is supported when using ImgFrame as main input.");
+    const auto inputDims = bufferAttributes->getDims();
+    const auto inputChannels = inputDims[inputDims.rank() - 1];
+    const auto frameType = input->getType();
+    const bool colorMatches = inputChannels == 3 && frameType == ImgFrame::Type::BGR888i;
+    const bool grayMatches = inputChannels == 1 && (frameType == ImgFrame::Type::GRAY8 || frameType == ImgFrame::Type::RAW8);
+    if(!colorMatches && !grayMatches) {
+        throw std::runtime_error(
+            fmt::format("ImgFrame of type {} can't feed a model input with {} channel(s): use BGR888i for 3 channels, GRAY8 or RAW8 for 1.",
+                        magic_enum::enum_name(frameType),
+                        inputChannels));
     }
     addUserBuffer(inputName, *inputBuffer, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
     return inputBufferMap;
