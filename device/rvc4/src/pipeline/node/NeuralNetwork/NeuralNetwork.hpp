@@ -65,13 +65,12 @@ class NeuralNetwork : public node::NeuralNetwork {
     zdl::DlSystem::ExecutionPriorityHint_t executionPriorityHint = zdl::DlSystem::ExecutionPriorityHint_t::NORMAL;
     zdl::DlSystem::RuntimeList runtimeList = {};
     zdl::DlSystem::PlatformConfig platformConfig;
-    std::unique_ptr<zdl::DlContainer::IDlContainer> container;
     std::vector<std::unique_ptr<zdl::SNPE::SNPE>> models;
     std::unordered_map<std::string, zdl::DlSystem::PerformanceProfile_t> fromStringToPerformanceProfile;
     std::unordered_map<std::string, zdl::DlSystem::ExecutionPriorityHint_t> fromStringToExecutionPriorityHint;
 
     void threadedRun(int threadId);
-    void SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize);
+    std::unique_ptr<zdl::DlContainer::IDlContainer> SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize);
     void SNPEBackendRun();
     void setModelData(const std::vector<uint8_t>& modelData);
     void setModelDataView(const uint8_t* data, std::size_t size, std::shared_ptr<std::vector<uint8_t>> owner);
