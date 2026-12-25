@@ -1300,17 +1300,19 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
+            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
+            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
             for(uint32_t i = 0; i < srcSpecs.height; ++i) {
                 const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
+                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
+                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
                     const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
                     const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
                     const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
                     float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
+                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
+                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
                     float R, G, B;
                     RGBfromYUV(R, G, B, Y, U, V);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(R), 0, 255));
@@ -1571,17 +1573,19 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
     #else
+            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
+            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
             for(uint32_t i = 0; i < srcSpecs.height; ++i) {
                 const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
+                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
+                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
                     const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
                     const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
                     const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
                     float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
+                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
+                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
                     float R, G, B;
                     RGBfromYUV(R, G, B, Y, U, V);
                     outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(B), 0, 255));
@@ -1730,15 +1734,17 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                              outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                              dstSpecs.p1Stride);
     #else
+            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
+            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
             for(uint32_t i = 0; i < srcSpecs.height; ++i) {
                 const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
+                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
+                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
                     const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
                     float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
+                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
+                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
                     float R, G, B;
                     RGBfromYUV(R, G, B, Y, U, V);
                     outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
@@ -1897,15 +1903,17 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
     #else
+            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
+            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
             for(uint32_t i = 0; i < srcSpecs.height; ++i) {
                 const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
+                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
+                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
                     const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
                     float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
+                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
+                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
                     float R, G, B;
                     RGBfromYUV(R, G, B, Y, U, V);
                     outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
@@ -2600,15 +2608,17 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
     #else
+            const uint32_t lastChromaRow = std::max(srcSpecs.height / 2, 1u) - 1;
+            const uint32_t lastChromaColumn = std::max(srcSpecs.width / 2, 1u) - 1;
             for(uint32_t i = 0; i < srcSpecs.height; ++i) {
                 const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
+                const uint32_t lineStartU = srcSpecs.p2Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p2Stride;
+                const uint32_t lineStartV = srcSpecs.p3Offset + std::min(i / 2, lastChromaRow) * srcSpecs.p3Stride;
                 for(uint32_t j = 0; j < srcSpecs.width; ++j) {
                     const uint32_t pos = i * auxStride + 3 * j;
                     float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
+                    float U = src[lineStartU + std::min(j / 2, lastChromaColumn)];
+                    float V = src[lineStartV + std::min(j / 2, lastChromaColumn)];
                     float R, G, B;
                     RGBfromYUV(R, G, B, Y, U, V);
                     ccAuxFrame->getOffsetData().data()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
