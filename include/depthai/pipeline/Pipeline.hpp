@@ -150,6 +150,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;  // Non-master devices only; the master uses 'board'
     GlobalProperties getGlobalProperties() const;
     void setGlobalProperties(const GlobalProperties& globalProperties);
+    void enableDistortionRefinement(bool enable);
+    void validateDistortionRefinement() const;
     void setDefaultDeviceProperties(const DeviceProperties& deviceProperties);
     void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
     std::optional<DeviceProperties> getDefaultDeviceProperties() const;
@@ -455,6 +457,26 @@ class Pipeline {
      */
     void setGlobalProperties(GlobalProperties globalProperties) {
         impl()->setGlobalProperties(globalProperties);
+    }
+
+    /**
+     * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) when
+     * StereoDepth and Rectification rectify images, and when Camera (enableUndistortion) and ImageManip undistort them. Off by
+     * default. Raw images stay raw, and a camera without a refinement keeps using its OpenCV model. While on, the pipeline
+     * refuses to start when a refinement is invalid, or when the calibration has refinements and StereoDepth has a custom mesh
+     * or homography rectification. Align depth to an undistorted image, as without refinements.
+     * ImgTransformation and the nodes that read raw images, like VIO and ToF, use the OpenCV model alone.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with it too, and keep the refinements.
+     */
+    void enableDistortionRefinement(bool enable = true) {
+        impl()->enableDistortionRefinement(enable);
+    }
+
+    /**
+     * Whether the pipeline applies distortion refinements, see enableDistortionRefinement
+     */
+    bool isDistortionRefinementEnabled() const {
+        return impl()->getGlobalProperties().distortionRefinement;
     }
 
     /**

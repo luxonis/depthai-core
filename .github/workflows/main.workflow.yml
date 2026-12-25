@@ -240,6 +240,8 @@ jobs:
       run: |
         brew update # the runner image can pair opencv@4 with an ffmpeg it was not built for
         brew install opencv@4
+        # Homebrew can publish a dependency before it rebuilds opencv@4 for it
+        brew linkage --test opencv@4 || brew reinstall --build-from-source opencv@4
 
     - name: Install dependencies
       if: matrix.os == 'ubuntu-24.04'
