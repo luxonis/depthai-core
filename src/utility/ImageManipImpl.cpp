@@ -246,7 +246,7 @@ bool transformFastCV(const uint8_t* src,
 }
 
 dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs) {
-    FrameSpecs specs;
+    FrameSpecs specs{};
     specs.width = srcSpecs.width;
     specs.height = srcSpecs.height;
     specs.p1Offset = srcSpecs.p1Offset;
