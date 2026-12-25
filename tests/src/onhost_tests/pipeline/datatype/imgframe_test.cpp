@@ -840,6 +840,41 @@ TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the 
     padded.setData(std::move(data));
     REQUIRE_THROWS_AS(padded.getCvFrame(), std::runtime_error);
 }
+TEST_CASE("getCvFrame reads NV12 planes at their offsets and checks that both fit in the data", "[ImgFrame][OpenCV]") {
+    constexpr int width = 32, height = 8;
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(2).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+
+    SECTION("planes after a prefix") {
+        constexpr size_t prefix = 100;
+        std::vector<uint8_t> data(prefix, 0);
+        data.insert(data.end(), packed.getData().begin(), packed.getData().end());
+        dai::ImgFrame shifted;
+        shifted.setType(type).setSize(width, height).setStride(width);
+        shifted.fb.p1Offset = prefix;
+        shifted.fb.p2Offset = shifted.fb.p3Offset = prefix + width * height;
+        shifted.setData(std::move(data));
+        REQUIRE(cv::norm(shifted.getCvFrame(), packed.getCvFrame(), cv::NORM_INF) == 0);
+    }
+    SECTION("chroma plane that starts inside the Y plane") {
+        const unsigned planeStride = GENERATE(1U, 16U, 32U);
+        dai::ImgFrame frame;
+        frame.setType(type).setSize(width, height).setStride(width);
+        frame.fb.p1Offset = 0;
+        frame.fb.p2Offset = frame.fb.p3Offset = planeStride;
+        frame.setData(makeSequential(planeStride + width * (height / 2 - 1) + width));  // fits the chroma rows only
+        REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+    }
+    SECTION("stride that does not fit in an int") {
+        dai::ImgFrame frame;
+        frame.setType(type).setSize(width, 2).setStride(1U << 31);
+        frame.setData(makeSequential(width * 3));
+        REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+    }
+}
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
     for(auto type : {Type::BGR888i,
@@ -1116,12 +1151,10 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         }
     }
 
-    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i.
+    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i. The larger size is converted in several bands.
     PaddedAllocator paddedAlloc;
-    {
-        const int w = 302;
-        const int h = 64;
-        const size_t stride = static_cast<size_t>(w) + 66;
+    for(const auto& [w, h] : {std::pair{302, 64}, std::pair{2594, 1946}}) {
+        const size_t stride = static_cast<size_t>(w) + 67;
         const size_t yPlane = stride * h;
         const size_t uvPlane = stride * (h / 2);
         std::vector<uint8_t> raw(yPlane + uvPlane, 0xCC);
@@ -1131,7 +1164,7 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         rng.fill(uvMat, cv::RNG::UNIFORM, 0, 256);
 
         for(auto type : {Type::NV12, Type::NV21}) {
-            CAPTURE(type);
+            CAPTURE(w, h, type);
             const int code = type == Type::NV21 ? cv::COLOR_YUV2BGR_NV21 : cv::COLOR_YUV2BGR_NV12;
             cv::Mat expected;
             cv::cvtColorTwoPlane(yMat, uvMat, expected, code);
