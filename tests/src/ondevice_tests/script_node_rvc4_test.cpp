@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <map>
 #include <optional>
 #include <string>
 #include <thread>
@@ -121,4 +122,189 @@ TEST_CASE("NNData roundtrip in Script node") {
         REQUIRE(actualInfo->dataType == expectedDatatype);
         requireTensorInfoEqual(*expectedInfo, *actualInfo);
     }
+}
+
+struct ConnectorPins {
+    std::string usbDp;
+    std::string det;
+};
+
+const std::map<std::string, ConnectorPins> pinsByConnectorType = {
+    {"m8", {"3", "7"}},
+    {"m16", {"G", "E"}},
+};
+
+std::string connectorTypeOf(const std::string& productName) {
+    const bool oak4Max = productName.rfind("OAK4-MAX", 0) == 0 || productName.rfind("OAK-4-MAX", 0) == 0;
+    return oak4Max ? "m16" : "m8";
+}
+
+// ISOLATED lets a device with an M8 cable on DET start without a MASTER. The GPIO checks use no FSYNC pin, so a refused ISOLATED only warns.
+ConnectorPins isolatedConnectorPins(const std::shared_ptr<dai::Device>& device) {
+    const auto productName = device->getProductName();
+    UNSCOPED_INFO(productName);
+    const auto [isolated, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::ISOLATED);
+    if(!isolated) {
+        WARN("ISOLATED was refused, the GPIO checks run in the frame sync role the device has: " + reason);
+    }
+    return pinsByConnectorType.at(connectorTypeOf(productName));
+}
+
+std::string gpioScript(const ConnectorPins& pins, const std::string& body) {
+    return "usb_dp_pin = \"aux-" + pins.usbDp + "\"\ndet_pin = \"aux-" + pins.det + "\"\n" + R"(
+import GPIO
+
+def send(text):
+    message = Buffer()
+    message.setData(list(text.encode()))
+    node.outputs["out"].send(message)
+)" + body;
+}
+
+std::string nextText(const std::shared_ptr<dai::MessageQueue>& out) {
+    bool hasTimedOut = false;
+    auto message = out->get<dai::Buffer>(std::chrono::seconds(10), hasTimedOut);
+    REQUIRE_FALSE(hasTimedOut);
+    REQUIRE(message != nullptr);
+    auto data = message->getData();
+    return std::string(data.begin(), data.end());
+}
+
+std::string setupRefusal(const std::string& label, const std::string& reason) {
+    return "Cannot set up \"aux-" + label + "\": " + reason;
+}
+
+const std::string noDriver = "this device has no aux connector driver";
+
+std::string detAttached(const std::string& label) {
+    return "pin " + label + " is busy: something is attached to DET. Unplug it to use pin " + label + " as GPIO";
+}
+
+void skipUnlessDetIsFree(const std::string& answer, const ConnectorPins& pins) {
+    if(answer == setupRefusal(pins.det, noDriver) || answer == setupRefusal(pins.det, detAttached(pins.det))) {
+        SKIP(answer);
+    }
+}
+
+TEST_CASE("Script GPIO sets up connector pins by name and refuses with reasons") {
+    dai::Pipeline pipeline;
+    const auto pins = isolatedConnectorPins(pipeline.getDefaultDevice());
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript(gpioScript(pins, R"(
+def refusal(name, **kwargs):
+    try:
+        GPIO.setup(name, GPIO.IN, **kwargs)
+    except Exception as error:
+        return str(error)
+    GPIO.release(name)
+    return "set up"
+
+def input_round_trip(name):
+    try:
+        results = [GPIO.setup(name, GPIO.IN)]
+    except Exception as error:
+        return str(error)
+    results += [GPIO.read(name), GPIO.setup(name, GPIO.IN), GPIO.read(name), refusal(name, pud=GPIO.PULL_DOWN), GPIO.read(name)]
+    results += [GPIO.release(name), GPIO.read(name)]
+    return "; ".join(str(result) for result in results)
+
+for text in [refusal("aux-99"), refusal("aux-1", pud=GPIO.PULL_DOWN), refusal("1"), refusal(usb_dp_pin), input_round_trip(det_pin)]:
+    send(text)
+)"));
+    auto out = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+
+    auto noPin = nextText(out);
+    INFO(noPin);
+    REQUIRE((noPin == setupRefusal("99", "no pin 99 on this board") || noPin == setupRefusal("99", noDriver)));
+    REQUIRE(nextText(out) == "Cannot set up \"aux-1\": connector pins have no pull-down");
+    REQUIRE(nextText(out) == "Cannot set up \"1\": a connector pin is named \"aux-<label>\", such as \"aux-1\"");
+
+    using Catch::Matchers::Equals;
+    using Catch::Matchers::Matches;
+    auto fixedPin = nextText(out);
+    REQUIRE_THAT(fixedPin, Equals(setupRefusal(pins.usbDp, "pin " + pins.usbDp + " is a fixed pin (usb-dp)")) || Equals(setupRefusal(pins.usbDp, noDriver)));
+    auto det = nextText(out);
+    REQUIRE_THAT(det,
+                 Matches("0; [01]; 0; [01]; " + setupRefusal(pins.det, "connector pins have no pull-down") + "; [01]; 0; -1")
+                     || Equals(setupRefusal(pins.det, noDriver)) || Equals(setupRefusal(pins.det, detAttached(pins.det))));
+}
+
+TEST_CASE("Script GPIO drives a connector pin as an output and changes its direction while it is set up") {
+    dai::Pipeline pipeline;
+    const auto pins = isolatedConnectorPins(pipeline.getDefaultDevice());
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript(gpioScript(pins, R"(
+def output_round_trip(name):
+    try:
+        results = [GPIO.setup(name, GPIO.IN)]
+    except Exception as error:
+        return str(error)
+    results += [GPIO.setup(name, GPIO.OUT), GPIO.write(name, 1), GPIO.read(name), GPIO.write(name, 0), GPIO.read(name), GPIO.setup(name, GPIO.IN)]
+    try:
+        results.append(GPIO.write(name, 1))
+    except Exception as error:
+        results.append(str(error))
+    results += [GPIO.release(name), GPIO.write(name, 1)]
+    return "; ".join(str(result) for result in results)
+
+send(output_round_trip(det_pin))
+)"));
+    auto out = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+
+    auto det = nextText(out);
+    skipUnlessDetIsFree(det, pins);
+    REQUIRE(det == "0; 0; 0; 1; 0; 0; 0; Failed to write GPIO line value: Operation not permitted; 0; 1");
+}
+
+TEST_CASE("Script GPIO pins that a session leaves set up are free in the next session") {
+    std::string deviceId;
+    ConnectorPins pins;
+    {
+        dai::Pipeline pipeline;
+        deviceId = pipeline.getDefaultDevice()->getDeviceId();
+        pins = isolatedConnectorPins(pipeline.getDefaultDevice());
+        auto script = pipeline.create<dai::node::Script>();
+        script->setScript(gpioScript(pins, R"(
+try:
+    send(str(GPIO.setup(det_pin, GPIO.OUT)))
+except Exception as error:
+    send(str(error))
+)"));
+        auto out = script->outputs["out"].createOutputQueue();
+        pipeline.start();
+        auto firstSession = nextText(out);
+        skipUnlessDetIsFree(firstSession, pins);
+        REQUIRE(firstSession == "0");
+    }
+
+    auto device = std::make_shared<dai::Device>(dai::DeviceInfo(deviceId));
+    isolatedConnectorPins(device);
+    dai::Pipeline pipeline(device);
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript(gpioScript(pins, R"(
+import time
+
+def setup_when_free(name):
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            return GPIO.setup(name, GPIO.IN)
+        except Exception as error:
+            if " is held by process " not in str(error) or time.monotonic() > deadline:
+                raise
+        time.sleep(0.1)
+
+try:
+    results = [setup_when_free(det_pin)]
+    results += [GPIO.read(det_pin), GPIO.release(det_pin)]
+    send("; ".join(str(result) for result in results))
+except Exception as error:
+    send(str(error))
+)"));
+    auto out = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+    auto secondSession = nextText(out);
+    REQUIRE_THAT(secondSession, Catch::Matchers::Matches("0; [01]; 0"));
 }
