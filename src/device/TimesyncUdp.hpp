@@ -82,7 +82,7 @@ class PtpGroup {
         bool ok = false;                  // PTP runs on every device
         std::vector<const void*> slaves;  // depthai's PTP slaves: the synchronized start waits until they are locked
     };
-    static Setup setUp(const std::vector<const void*>& devices);
+    static Setup setUp(const std::vector<const void*>& devices, bool automatic);  // automatic: only if the devices reach each other, else it stops PTP again
 };
 
 class SyncStartGroup {

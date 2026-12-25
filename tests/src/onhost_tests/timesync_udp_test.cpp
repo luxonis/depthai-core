@@ -1,3 +1,4 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
@@ -5,6 +6,7 @@
 #include <cstring>
 #include <future>
 #include <thread>
+#include <vector>
 
 #include "device/TimesyncUdp.hpp"
 
@@ -151,7 +153,13 @@ struct Time {
     uint32_t generation;
     int64_t hostNs;
 };
+struct PtpInfo {
+    uint8_t os, role, state, domain, mac[6], masterMac[6];
+    int64_t offsetNs;  // -1 = the slave got nothing from its master
+};
 #pragma pack(pop)
+constexpr uint16_t PTP_START = 17;
+constexpr uint8_t PTP_NONE = 0, PTP_MASTER = 1, PTP_SLAVE = 2;
 
 // Confirms the host's calls up to this one, returns its time
 Time confirmCall(FakeDevice& device, uint16_t method, std::chrono::milliseconds timeout = 2000ms) {
@@ -368,6 +376,42 @@ TEST_CASE("Synchronized start: RVC2 firmware reports no lead time and does not c
         CHECK(confirmCall(devices.first, COUNT_FROM).hostNs == startNs + 100 * MS);
     }
     CHECK_FALSE(countFromArrives(devices.second));
+}
+
+TEST_CASE("Automatic PTP needs devices that hear each other", "[timesync]") {
+    const bool automatic = GENERATE(true, false);
+    const bool connected = GENERATE(true, false);
+    CAPTURE(automatic, connected);
+    TimesyncUdpResponder firstHost("127.0.0.1", TEST_TOKEN, &firstHost), secondHost("127.0.0.2", TEST_TOKEN, &secondHost);
+    std::atomic<bool> stop{false};
+    // Answers the host like the firmware does, returns the roles that it got
+    const auto serve = [&](uint32_t address, bool hearsMaster) {
+        FakeDevice device(address);
+        std::vector<uint8_t> roles;
+        uint32_t lastCall = 0;
+        while(!stop) {
+            UdpRpc call{};
+            if(!device.receive(call, UDP_RPC_CALL, 20ms)) continue;
+            if(call.method == PTP_START && call.callId != lastCall) roles.push_back(call.payload[0]);
+            lastCall = call.callId;
+            PtpInfo info{};
+            info.offsetNs = hearsMaster ? 500 : -1;
+            call.type = UDP_RPC_REPLY;
+            call.status = 0;
+            memcpy(call.payload, &info, sizeof(info));
+            device.send(call);
+        }
+        return roles;
+    };
+    auto first = std::async(std::launch::async, serve, INADDR_LOOPBACK, false);
+    auto second = std::async(std::launch::async, serve, INADDR_LOOPBACK + 1, connected);
+    const auto setup = dai::PtpGroup::setUp({&firstHost, &secondHost}, automatic);
+    stop = true;
+    const bool runs = connected || !automatic;
+    CHECK(setup.ok == runs);
+    CHECK(setup.slaves == (runs ? std::vector<const void*>{&secondHost} : std::vector<const void*>{}));
+    CHECK(first.get() == (runs ? std::vector<uint8_t>{PTP_MASTER} : std::vector<uint8_t>{PTP_MASTER, PTP_NONE}));
+    CHECK(second.get() == (runs ? std::vector<uint8_t>{PTP_SLAVE} : std::vector<uint8_t>{PTP_SLAVE, PTP_NONE}));
 }
 
 TEST_CASE("Synchronized start does not wait long for devices whose UDP port is blocked", "[timesync]") {

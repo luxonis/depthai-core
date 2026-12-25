@@ -164,6 +164,7 @@ constexpr auto PTP_CALL_DEADLINE = std::chrono::milliseconds(300);
 constexpr uint8_t PTP_DOMAIN = 74;                           // depthai's own PTP; the OS's PTP and most other masters use the default 0
 constexpr auto PTP_LOCK_TIMEOUT = std::chrono::seconds(10);  // READY -> start at most
 constexpr auto PTP_LOCK_POLL = std::chrono::milliseconds(50);
+constexpr auto PTP_REACH_TIMEOUT = std::chrono::seconds(3);  // START -> first offset of every slave
 
 std::mutex registryMtx;
 std::map<const void*, TimesyncUdpResponder*> responders;
@@ -216,7 +217,10 @@ std::string macString(const uint8_t* mac) {
     return s;
 }
 
-bool waitPtpLocked(const std::vector<const void*>& slaves, std::chrono::nanoseconds timeout, const std::function<bool()>& stop) {
+std::vector<const void*> waitPtp(const std::vector<const void*>& slaves,
+                                 std::chrono::nanoseconds timeout,
+                                 const std::function<bool(const dai_ptp::Info&)>& done,
+                                 const std::function<bool()>& stop) {  // returns the slaves that are not done in time
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::vector<const void*> waiting = slaves;
     while(!waiting.empty()) {
@@ -227,16 +231,15 @@ bool waitPtpLocked(const std::vector<const void*>& slaves, std::chrono::nanoseco
             if(replies[i] && replies[i]->first == dai_ptp::OK) memcpy(&info, replies[i]->second.data(), sizeof(info));
             if(info.state == dai_ptp::FAILED) {
                 logger::warn("PTP frame sync: the slave {} stopped", macString(info.mac));
-                return false;
+                return waiting;
             }
-            if(info.state != dai_ptp::LOCKED) still.push_back(waiting[i]);
+            if(!done(info)) still.push_back(waiting[i]);
         }
         waiting.swap(still);
-        if(waiting.empty()) return true;
-        if(stop() || std::chrono::steady_clock::now() + PTP_LOCK_POLL > deadline) return false;
+        if(waiting.empty() || stop() || std::chrono::steady_clock::now() + PTP_LOCK_POLL > deadline) break;
         std::this_thread::sleep_for(PTP_LOCK_POLL);
     }
-    return true;
+    return waiting;
 }
 
 constexpr auto HELLO_FAST = std::chrono::milliseconds(2);  // until the first REQ, for the first few seconds: the firmware
@@ -969,7 +972,7 @@ void TimesyncUdpResponder::runUsb() {
     #endif
 }
 
-PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices) {
+PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices, bool automatic) {
     Setup setup;
     const auto replies = callAll(devices, dai_ptp::QUERY, std::vector<TimesyncUdpResponder::RpcPayload>(devices.size()), PTP_CALL_DEADLINE);
     std::vector<dai_ptp::Info> info(devices.size());
@@ -1016,6 +1019,19 @@ PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>& devices) {
             return setup;
         }
         if(i != master) setup.slaves.push_back(devices[i]);
+    }
+    if(automatic) {
+        const auto alone = waitPtp(setup.slaves, PTP_REACH_TIMEOUT, [](const dai_ptp::Info& i) { return i.offsetNs >= 0; }, [] { return false; });
+        if(!alone.empty()) {
+            logger::warn(
+                "PTP frame sync: {} of {} devices do not hear the PTP master {}, for example because of a router between them. FrameSyncMode::TIME_DAI skips "
+                "this check",
+                alone.size(),
+                devices.size(),
+                macString(info[master].mac));
+            callAll(devices, dai_ptp::START, std::vector<TimesyncUdpResponder::RpcPayload>(devices.size()), PTP_CALL_DEADLINE);  // role NONE
+            return {};
+        }
     }
     logger::info("PTP frame sync: depthai PTP, master {}, {} slaves, domain {}", macString(info[master].mac), setup.slaves.size(), PTP_DOMAIN);
     setup.ok = true;
@@ -1118,10 +1134,15 @@ void SyncStartGroup::coordinate() {
         if(!allReady) logger::warn("Synchronized start: not every device reported its cameras ready, starting the others");
     }
     if(!ptpSlaves.empty()) {
-        const bool locked = waitPtpLocked(ptpSlaves, PTP_LOCK_TIMEOUT, [this] {
-            std::lock_guard<std::mutex> lock(mtx);
-            return stopping;
-        });
+        const bool locked = waitPtp(
+                                ptpSlaves,
+                                PTP_LOCK_TIMEOUT,
+                                [](const dai_ptp::Info& info) { return info.state == dai_ptp::LOCKED; },
+                                [this] {
+                                    std::lock_guard<std::mutex> lock(mtx);
+                                    return stopping;
+                                })
+                                .empty();
         if(!locked) logger::warn("Synchronized start: not every PTP slave is locked to its master, starting anyway");
     }
     {
@@ -1271,7 +1292,7 @@ void TimesyncUdpResponder::call(uint16_t, const RpcPayload&, std::chrono::millis
     if(done) done(false, 0, RpcPayload{});
 }
 void TimesyncUdpResponder::run() {}
-PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>&) {
+PtpGroup::Setup PtpGroup::setUp(const std::vector<const void*>&, bool) {
     return {};
 }
 void SyncStartGroup::begin(const void*, const std::vector<std::pair<const void*, uint16_t>>&, const std::vector<const void*>&) {}
