@@ -16,9 +16,10 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
     enum class RateControlMode : int { CBR, VBR };
 
     /**
-     * Encoding profile, H264 (AVC), H265 (HEVC) or MJPEG
+     * Encoding profile, H264 (AVC), H265 (HEVC), MJPEG or JPEG_TURBO.
+     * JPEG_TURBO uses parallel SIMD CPU JPEG encoding on RVC4 for lower latency than hardware MJPEG.
      */
-    enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG };
+    enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG, JPEG_TURBO };
     /**
      * Specifies preferred bitrate (in bit/s) of compressed output bitstream in CBR mode
      *
@@ -53,7 +54,7 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
      */
     std::int32_t outputFrameSize = 0;
     /**
-     * Encoding profile, H264, H265 or MJPEG
+     * Encoding profile, H264, H265, MJPEG or JPEG_TURBO
      */
     Profile profile = Profile::H264_BASELINE;
     /**
