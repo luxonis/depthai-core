@@ -23,6 +23,8 @@
 #include "pipeline/DmaFramePool.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/AffineRows.hpp"
+#include "utilities/BilinearRemap.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -1826,6 +1828,29 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         case OptOp::AFFINE: {
             if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                 throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
+            if(bpp == 1 && numChannels <= 2) {
+                const double affineMatrix[6] = {appliedMatrix[0], appliedMatrix[1], appliedMatrix[2], appliedMatrix[3], appliedMatrix[4], appliedMatrix[5]};
+                const uint8_t border[2] = {cv::saturate_cast<uint8_t>(bg[0]), cv::saturate_cast<uint8_t>(bg[1])};
+                const RemapSource source{
+                    src + srcOffset, static_cast<int64_t>(srcStride), static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight), border};
+                const int width = static_cast<int>(dstWidth);
+                const AffinePositions affine(affineMatrix, width);
+                const double outputBytes = static_cast<double>(dstWidth * dstHeight * numChannels);
+                constexpr double kOneThreadBytes = 2e6;  // Smaller planes: more threads add load on the small cores and gain no latency
+                constexpr double kPartBytes = 250000;    // Many small parts: the fast cores take more of them than the slow ones
+                cv::parallel_for_(
+                    cv::Range(0, static_cast<int>(dstHeight)),
+                    [&](const cv::Range& rows) {
+                        std::vector<int16_t> positions(2 * dstWidth);
+                        std::vector<uint16_t> fractions(dstWidth);
+                        for(int y = rows.start; y < rows.end; ++y) {
+                            affine.row(y, width, positions.data(), fractions.data());
+                            remapRow(numChannels, source, positions.data(), fractions.data(), dst + y * dstStride, width);
+                        }
+                    },
+                    outputBytes < kOneThreadBytes ? 1. : outputBytes / kPartBytes);
+                break;
+            }
             const cv::Mat cvSrc(appliedSrcHeight, appliedSrcWidth, type, const_cast<uint8_t*>(src + srcOffset), srcStride);
             cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
             cv::Mat cvAffine(2, 3, CV_32F, appliedMatrix);

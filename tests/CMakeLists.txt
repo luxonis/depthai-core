@@ -637,6 +637,13 @@ if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_set_test_labels(rvc4_bilinear_remap_test onhost ci)
 endif()
 
+# Affine warp of the RVC4 firmware against OpenCV, built from its sources
+if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rvc4_affine_rows_test src/onhost_tests/rvc4_affine_rows_test.cpp)
+    target_include_directories(rvc4_affine_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_affine_rows_test onhost ci)
+endif()
+
 # ISP route allocation of the RVC4 firmware, built from its sources
 dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
 target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
