@@ -81,6 +81,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
     convert.setFrameType(ImgFrame::Type::BGR888i);
     ImageManipConfig crop;
     crop.addCrop(8, 4, 32, 24);
+    ImageManipConfig cancelled;
+    cancelled.addFlipHorizontal().addFlipHorizontal();
     ImageManipConfig passthrough;
 
     for(int round = 0; round < 2; ++round) {
@@ -99,6 +101,10 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(countMismatches(*converted, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x, y, 2 - c); }) == 0);
         CHECK(manip.getSrcCrops().empty());
         CHECK(manip.getMatrix() == std::array<std::array<float, 3>, 3>{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+
+        const auto copied = run(manip, cancelled, input);
+        REQUIRE(copied);
+        CHECK(countMismatches(*copied, 64, 48, 3, pattern) == 0);
 
         run(manip, passthrough, input);
         CHECK(manip.getOutputSize() == 0);

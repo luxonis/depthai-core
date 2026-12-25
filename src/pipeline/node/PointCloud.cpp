@@ -835,8 +835,10 @@ std::vector<PointCloud::StreamFrames> PointCloud::collectStreamFrames(MessageGro
 }
 
 bool PointCloud::hasTransformationChanged(DepthStream& stream, const ImgFrame& frame) {
-    if(stream.lastTransformation && stream.lastTransformation->isEqualTransformation(frame.transformation)) return false;
-    pimpl->logger->debug("Frame transformation changed, reinitializing...");
+    const std::pair<unsigned int, unsigned int> size(frame.getWidth(), frame.getHeight());
+    if(stream.lastSize == size && stream.lastTransformation && stream.lastTransformation->isEqualTransformation(frame.transformation)) return false;
+    pimpl->logger->debug("Frame size or transformation changed, reinitializing...");
+    stream.lastSize = size;
     stream.lastTransformation = frame.transformation;
     return true;
 }
@@ -1099,6 +1101,21 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
                        !config.getOrganized() && (config.getVoxelSize() > 0 || config.getMinDistance() > 0 || config.getMaxDistance() > 0));
     impl.setLengthUnit(config.getLengthUnit());  // Before intrinsics/extrinsics: they depend on the length unit
 
+    const auto [transformationWidth, transformationHeight] = depthFrame.transformation.getSize();
+    const auto fits = [](std::size_t size, std::size_t transformationSize, std::size_t padding) {
+        return size == transformationSize || size == (transformationSize + padding - 1) / padding * padding;
+    };
+    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);  // Decimation padding
+    if(!sizesFit && !frameSizeMismatchWarned) {
+        pimpl->logger->warn(
+            "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "
+            "when you resize or crop a frame",
+            depthFrame.getWidth(),
+            depthFrame.getHeight(),
+            transformationWidth,
+            transformationHeight);
+        frameSizeMismatchWarned = true;
+    }
     setIntrinsicsFromFrame(impl, depthFrame);
     impl.setDistortion(depthFrame.transformation.getDistortionModel(), depthFrame.transformation.getDistortionCoefficients());
 
@@ -1312,6 +1329,10 @@ void PointCloud::run() {
 
         bool skipGroup = false;
         for(const auto& stream : frames) {
+            if(!isValidDepthFrame(*stream.depth)) {
+                skipGroup = true;
+                break;
+            }
             auto& state = getDepthStream(stream.name);
             if(hasTransformationChanged(state, *stream.depth)) state.initialized = false;
             if(!state.initialized) {
@@ -1331,10 +1352,6 @@ void PointCloud::run() {
                     pimpl->logger->info("PointCloud: depth stream '{}' initialized", stream.name);
                     initializationFailedWarned = false;
                 }
-            }
-            if(!isValidDepthFrame(*stream.depth)) {
-                skipGroup = true;
-                break;
             }
         }
         if(skipGroup) continue;
