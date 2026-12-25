@@ -319,21 +319,22 @@ class UndistortWarpMeshImpl : public Undistort {
 
         try {
             if(!validUndistortMatrix(newCameraMatrix)) {
-                if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
+                if(planeConfigs.empty() || type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
                    || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
                    || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
                     initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
                     return BuildStatus::TWO_SHOT;
                 }
-                return BuildStatus::NOT_BUILT;
+                return BuildStatus::TWO_SHOT_REUSED;
             }
 
-            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-               || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
+            if(planeConfigs.empty() || type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth
+               || dstHeight != this->dstHeight || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix
+               || newCameraMatrix != this->newCameraMatrix) {
                 initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
                 return BuildStatus::ONE_SHOT;
             }
-            return BuildStatus::NOT_BUILT;
+            return BuildStatus::ONE_SHOT_REUSED;
         } catch(const std::exception& ex) {
             logger->warn("ImageManip | Undistort WarpGPUMesh | {}", ex.what());
             planeConfigs.clear();
@@ -829,15 +830,15 @@ void WarpQ::buildUndistort(bool enable,
 
         switch(undistortStatus) {
             case Undistort::BuildStatus::ONE_SHOT:
+            case Undistort::BuildStatus::ONE_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = true;
                 break;
             case Undistort::BuildStatus::TWO_SHOT:
+            case Undistort::BuildStatus::TWO_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = false;
                 this->alphaScaling = std::nullopt;  // Alpha scaling is not supported for two-shot undistortion
-                break;
-            case Undistort::BuildStatus::NOT_BUILT:
                 break;
             case Undistort::BuildStatus::NOT_USED:
             case Undistort::BuildStatus::ERROR:
