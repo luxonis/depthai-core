@@ -177,6 +177,10 @@ pub fn require(cond: bool) -> Result {
     }
 }
 
+pub fn byte_span<T>(p: *const T, n: usize) -> (*const u8, *const u8) {
+    (p as *const u8, (p as *const u8).wrapping_add(n.wrapping_mul(std::mem::size_of::<T>())))
+}
+
 pub fn no_overlap(outputs: &[(*const u8, *const u8)], inputs: &[(*const u8, *const u8)]) -> Result {
     let hit = |a: &(*const u8, *const u8), b: &(*const u8, *const u8)| a.0 < b.1 && b.0 < a.1;
     for (i, o) in outputs.iter().enumerate() {

@@ -10,6 +10,7 @@
 
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "pipeline/utilities/Alignment/PointRemap.hpp"
 
 namespace dai {
 namespace impl {
@@ -528,13 +529,19 @@ class DetectionRound {
         if(sourceHeight != 0 && sourceWidth > std::numeric_limits<std::size_t>::max() / sourceHeight)
             throw std::overflow_error("ImgDetectionsFilter source mask size overflow");
         std::vector<std::size_t> indices(width * height, std::numeric_limits<std::size_t>::max());
+        std::vector<float> grid(2 * width * height), mapped(grid.size());
         for(std::size_t y = 0; y < height; ++y) {
             for(std::size_t x = 0; x < width; ++x) {
-                const auto point = target.remapPointTo(*message->transformation, Point2f((x + 0.5f) / width, (y + 0.5f) / height, true));
-                if(!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0 || point.x >= 1 || point.y >= 1) continue;
-                const auto sx = static_cast<std::size_t>(point.x * sourceWidth), sy = static_cast<std::size_t>(point.y * sourceHeight);
-                if(sx < sourceWidth && sy < sourceHeight) indices[y * width + x] = sy * sourceWidth + sx;
+                grid[2 * (y * width + x)] = (x + 0.5f) / width;
+                grid[2 * (y * width + x) + 1] = (y + 0.5f) / height;
             }
+        }
+        impl::PointRemap(target, *message->transformation).map(grid.data(), mapped.data(), width * height, true);
+        for(std::size_t i = 0; i < width * height; ++i) {
+            const Point2f point(mapped[2 * i], mapped[2 * i + 1]);
+            if(!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0 || point.x >= 1 || point.y >= 1) continue;
+            const auto sx = static_cast<std::size_t>(point.x * sourceWidth), sy = static_cast<std::size_t>(point.y * sourceHeight);
+            if(sx < sourceWidth && sy < sourceHeight) indices[i] = sy * sourceWidth + sx;
         }
         cache = {std::move(transformations), dimensions, std::move(indices)};
     }

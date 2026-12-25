@@ -19,6 +19,7 @@
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "pipeline/datatype/SpatialImgDetections.hpp"
+#include "pipeline/utilities/Alignment/PointRemap.hpp"
 
 namespace dai {
 namespace utilities {
@@ -277,13 +278,30 @@ void computeSpatialData(const std::shared_ptr<const dai::ImgFrame>& depthFrame,
         spatialLocations[i] = spatialData;
     }
 }
+struct Segmentation {
+    span<const std::uint8_t> mask;
+    int width, height, instance;
+    std::optional<dai::impl::PointRemap> remap;
+
+    bool keeps(float x, float y) const {
+        if(mask.empty()) return true;
+        if(!(x >= 0.0f && y >= 0.0f && x < static_cast<float>(width) && y < static_cast<float>(height))) return false;
+        return mask[static_cast<int>(y) * width + static_cast<int>(x)] == instance;
+    }
+
+    bool keeps(int x, int y) const {
+        return mask.empty() || (x < width && y < height && mask[y * width + x] == instance);
+    }
+};
+
 template <typename PixelValidatorFn>
 void populateDepthStats(DepthStats& depthStats,
                         dai::RotatedRect rectCorners,
                         unsigned int stepSize,
                         unsigned int widthMultiplier,
                         const dai::ImgFrame& depthFrame,
-                        PixelValidatorFn&& validatePixelFn) {
+                        PixelValidatorFn&& validatePixelFn,
+                        const Segmentation& segmentation) {
     const auto depthWidth = static_cast<std::int32_t>(depthFrame.getWidth());
     const auto depthHeight = static_cast<std::int32_t>(depthFrame.getHeight());
 
@@ -293,15 +311,27 @@ void populateDepthStats(DepthStats& depthStats,
 
     const auto& depthData = depthFrame.data->getData();
     span<const uint16_t> plane(reinterpret_cast<const uint16_t*>(depthData.data()), depthData.size() / sizeof(uint16_t));
+    std::vector<float> points;
+    std::vector<uint16_t> values;
     for(int y = ystart; y < yend; y += static_cast<int>(stepSize)) {
         for(int x = xstart; x < xend; x += static_cast<int>(stepSize)) {
             int index = (y * widthMultiplier) + x;
             uint16_t px = plane[index];
 
-            if(std::forward<PixelValidatorFn>(validatePixelFn)(x, y)) {
+            if(!std::forward<PixelValidatorFn>(validatePixelFn)(x, y)) continue;
+            if(segmentation.remap) {
+                points.insert(points.end(), {static_cast<float>(x), static_cast<float>(y)});
+                values.push_back(px);
+            } else if(segmentation.keeps(x, y)) {
                 depthStats.addPixel(px);
             }
         }
+    }
+    if(values.empty()) return;
+    std::vector<float> mapped(points.size());
+    segmentation.remap->map(points.data(), mapped.data(), values.size(), false);
+    for(std::size_t i = 0; i < values.size(); ++i) {
+        if(segmentation.keeps(mapped[2 * i], mapped[2 * i + 1])) depthStats.addPixel(values[i]);
     }
 }
 
@@ -337,18 +367,12 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
     if(!areAligned) denormalizedRect = detectionsTransformation.remapRectTo(*depthTransformation, denormalizedRect);
     denormalizedRect = denormalizedRect.denormalize(depthWidth, depthHeight);
 
-    auto usePixelSeg = [&](int x, int y) -> bool {
-        if(maskSpan.empty()) return true;
-        dai::Point2f pt{static_cast<float>(x), static_cast<float>(y), false};
-        if(!areAligned) pt = depthTransformation->remapPointTo(detectionsTransformation, pt);
-        if(!(pt.x >= 0.0f && pt.y >= 0.0f && pt.x < static_cast<float>(segMaskWidth) && pt.y < static_cast<float>(segMaskHeight))) return false;
-        int maskIndex = static_cast<int>(pt.y) * segMaskWidth + static_cast<int>(pt.x);
-        return maskSpan[maskIndex] == instanceIndex;
-    };
+    Segmentation segmentation{maskSpan, segMaskWidth, segMaskHeight, instanceIndex, std::nullopt};
+    if(!maskSpan.empty() && !areAligned) segmentation.remap.emplace(*depthTransformation, detectionsTransformation);
 
     std::uint32_t maxNumPixels = ((denormalizedRect.size.width * denormalizedRect.size.height) / (stepSize * stepSize));
     DepthStats depthStats(lowerThreshold, upperThreshold, maxNumPixels);
-    populateDepthStats(depthStats, denormalizedRect, stepSize, depthWidth, depthFrame, usePixelSeg);
+    populateDepthStats(depthStats, denormalizedRect, stepSize, depthWidth, depthFrame, [](int, int) { return true; }, segmentation);
 
     dai::Point2f centerPoint = denormalizedRect.center;
     if(!areAligned) centerPoint = depthTransformation->remapPointTo(detectionsTransformation, centerPoint);
@@ -371,13 +395,10 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
                 0.0f,
             };
 
-            auto useKpPixel = [kpx, kpy, keypointRadius, usePixelSeg](int x, int y) {
-                bool usePixel = (std::hypot(kpx - x, kpy - y) <= keypointRadius);
-                return usePixel && usePixelSeg(x, y);
-            };
+            auto useKpPixel = [kpx, kpy, keypointRadius](int x, int y) { return std::hypot(kpx - x, kpy - y) <= keypointRadius; };
 
             DepthStats kpDepthStats(lowerThreshold, upperThreshold, static_cast<std::uint32_t>(keypointRadius * keypointRadius));
-            populateDepthStats(kpDepthStats, keypointRect, 1, depthWidth, depthFrame, useKpPixel);
+            populateDepthStats(kpDepthStats, keypointRect, 1, depthWidth, depthFrame, useKpPixel, segmentation);
 
             float kpz = kpDepthStats.calculateDepth(calculationAlgorithm);
             dai::Point3f spatialCoordinates = calculateSpatialCoordinates(kpz, detectionsTransformation, kpInDetections);

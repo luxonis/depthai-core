@@ -24,6 +24,8 @@ std::array<std::array<float, 3>, 3> makeRotXY(float tauX, float tauY) {
     return {{{cTy, sTy * sTx, -sTy * cTx}, {0.0f, cTx, sTx}, {sTy, -cTy * sTx, cTy * cTx}}};
 }
 
+}  // namespace
+
 std::array<std::array<float, 3>, 3> makeTiltMatrix(float tauX, float tauY) {
     const auto rotXY = makeRotXY(tauX, tauY);
     const float r22 = rotXY[2][2];
@@ -49,8 +51,6 @@ std::array<std::array<float, 3>, 3> makeInvTiltMatrix(float tauX, float tauY) {
 
     return dai::matrix::matMul(rotXYT, invProjZ);
 }
-
-}  // namespace
 
 std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& transformation) {
     std::array<float, 3> pxHomogeneous = {px.x, px.y, 1.0f};

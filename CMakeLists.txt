@@ -347,6 +347,7 @@ set(DEPTHAI_IMGPROC_SOURCES
     src/imgproc/Image.cpp
     src/imgproc/ImageView.cpp
     src/imgproc/Lut.cpp
+    src/imgproc/Points.cpp
     src/imgproc/Region.cpp
     src/imgproc/Remap.cpp
     src/imgproc/Resize.cpp
@@ -430,6 +431,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/utilities/SpatialLocationCalculator/SpatialUtils.cpp
     src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
     src/pipeline/utilities/Alignment/FrameRemap.cpp
+    src/pipeline/utilities/Alignment/PointRemap.cpp
     src/pipeline/utilities/Alignment/StereoMatrices.cpp
     src/pipeline/utilities/SegmentationParser/SegmentationParserUtils.cpp
     src/pipeline/node/UVC.cpp
@@ -785,6 +787,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/node/ImageManip.cpp
         src/pipeline/node/PointCloud.cpp
         src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
+        src/pipeline/utilities/Alignment/PointRemap.cpp
         src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
         src/opencv/ReplayDecode.cpp

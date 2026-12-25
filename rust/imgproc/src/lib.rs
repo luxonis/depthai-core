@@ -20,6 +20,7 @@ mod mat3;
 mod num;
 mod par;
 mod plane;
+mod points;
 mod region;
 mod remap;
 mod resize;
