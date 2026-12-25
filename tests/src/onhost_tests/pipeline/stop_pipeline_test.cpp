@@ -162,8 +162,11 @@ class MutexLoopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, MutexLoo
     constexpr static const char* NAME = "MutexLoopNode";
     std::shared_ptr<SharedMutexState> state;
     void run() override {
+        while(!state->holding && mainLoop()) {  // Locking earlier could block the stopper node before it holds the mutex
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        state->waiterReady = true;
         while(mainLoop()) {
-            if(state->holding) state->waiterReady = true;
             std::lock_guard<std::mutex> lock(state->mtx);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
