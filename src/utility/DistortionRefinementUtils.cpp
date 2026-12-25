@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -21,6 +22,7 @@ std::array<double, 4> cubicBasis(double t) {
 
 std::array<double, 2> applyHomography(const std::array<std::array<double, 3>, 3>& m, double x, double y) {
     const double w = m[2][0] * x + m[2][1] * y + m[2][2];
+    if(w == 0) return {{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()}};
     return {{(m[0][0] * x + m[0][1] * y + m[0][2]) / w, (m[1][0] * x + m[1][1] * y + m[1][2]) / w}};
 }
 
