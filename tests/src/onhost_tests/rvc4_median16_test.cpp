@@ -16,7 +16,7 @@ TEST_CASE("RVC4 16 bit median gives the same values as OpenCV", "[Median16]") {
         for(const int size : {3, 5}) {
             cv::Mat expected, output(height, width, CV_16U);
             cv::medianBlur(input, expected, size);
-            const auto run = size == 3 ? dai::gate::median16::median<3> : dai::gate::median16::median<5>;
+            const auto run = size == 3 ? dai::gate::median16::median3x3 : dai::gate::median16::median5x5;
             if(split > 0) run(source, output.ptr<uint16_t>(), output.step, 0, split);
             if(split < height) run(source, output.ptr<uint16_t>(), output.step, split, height);
             INFO("round " << round << ": " << width << "x" << height << ", median " << size << ", split at row " << split);

@@ -30,7 +30,7 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int m
     filtered.resize(static_cast<size_t>(width) * height);
 
     const dai::gate::median16::Img16 source{disparity, step, width, height};
-    const auto median = medianSize == 3 ? dai::gate::median16::median<3> : dai::gate::median16::median<5>;
+    const auto median = medianSize == 3 ? dai::gate::median16::median3x3 : dai::gate::median16::median5x5;
     median(source, filtered.data(), step, 0, height);
 
     std::memcpy(disparity, filtered.data(), filtered.size() * sizeof(uint16_t));
