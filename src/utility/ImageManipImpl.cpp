@@ -104,7 +104,8 @@ void transformOpenCV(const uint8_t* src,
             affine[2] = affine[0] * ((float)sourceMinX / ssF) + affine[1] * ((float)sourceMinY / ssF) + affine[2];
             affine[5] = affine[3] * ((float)sourceMinX / ssF) + affine[4] * ((float)sourceMinY / ssF) + affine[5];
         }
-        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f) && floatEq(affine[5], 0.f)) {
+        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[2], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f)
+           && floatEq(affine[5], 0.f) && roi.size() == cvDst.size()) {
             cvSrc(roi).copyTo(cvDst);
         } else {
             cv::Mat cvAffine(2, 3, CV_32F, affine);

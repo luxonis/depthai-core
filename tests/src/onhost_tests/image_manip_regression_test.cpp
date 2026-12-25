@@ -73,6 +73,15 @@ size_t countMismatches(const Image& out, uint32_t width, uint32_t height, uint32
 
 }  // namespace
 
+TEST_CASE("ImageManip adds bars at the sides of a picture that has the height of the output", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(64, 48, ImageManipConfig::ResizeMode::LETTERBOX);
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 32, 48));
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return x < 16 || x >= 48 ? uint8_t(0) : pattern(x - 16, y, c); }) == 0);
+}
+
 TEST_CASE("ImageManip resets the operations of the previous configuration", "[ImageManip]") {
     const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
     Manip manip({});
