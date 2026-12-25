@@ -1,18 +1,20 @@
 #include "VideoEncoder.hpp"
 
-#include <chrono>
-#include <memory>
+#include <linux/videodev2.h>
 
-#include <gst/gstpoll.h>
-#include <gst/memory/gstmempool.h>
-#include <gst/video/gstimagepool.h>
-#include <gst/video/video-info.h>
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <memory>
 
 #include "camera/CameraSingleton.hpp"
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/utility/OffsetMemory.hpp"
+#include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "rvc4/DmaBufSyncGuard.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/ErrorMacros.hpp"
 
@@ -35,179 +37,158 @@
 namespace dai {
 namespace gate {
 
-#define DEFAULT_PROP_MIN_BUFFERS 2
-#define DEFAULT_PROP_MAX_BUFFERS 10
-
-static GstBufferPool* createPool(GstCaps* caps, int width, int height) {
-    GstBufferPool* pool = NULL;
-    GstStructure* config = NULL;
-    GstAllocator* allocator = NULL;
-
-    DAI_CHECK_IN(width > 0 && height > 0);
-
-    pool = gst_image_buffer_pool_new(GST_IMAGE_BUFFER_POOL_TYPE_ION);
-
-    constexpr int kIonPoolAlign = 64;
-    const gint alignedw = (width + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
-    const gint alignedh = (height + kIonPoolAlign - 1) & ~(kIonPoolAlign - 1);
-    const gsize pool_size = static_cast<gsize>(alignedw) * static_cast<gsize>(alignedh) * 4;
-    const gsize min_jpeg_size = static_cast<gsize>(width) * static_cast<gsize>(height) * 3 / 2 + 512 * 1024;
-    const gsize aligned_size = pool_size > min_jpeg_size ? pool_size : min_jpeg_size;
-
-    config = gst_buffer_pool_get_config(pool);
-    auto res = true;
-    gst_buffer_pool_config_set_params(config, caps, aligned_size, DEFAULT_PROP_MIN_BUFFERS, DEFAULT_PROP_MAX_BUFFERS);
-
-    allocator = gst_fd_allocator_new();
-    gst_buffer_pool_config_set_allocator(config, allocator, NULL);
-
-    res = gst_buffer_pool_set_config(pool, config);
-    if(!res) {
-        g_object_unref(pool);
-        pool = NULL;
-        DAI_CHECK_IN(false);
+std::shared_ptr<DmaHeapMemory> VideoEncoder::DmaBufferPool::acquire(std::size_t requiredSize) {
+    constexpr std::size_t DMA_PAGE_SIZE = 4096U;
+    const std::size_t alignedSize = (requiredSize + DMA_PAGE_SIZE - 1U) & ~(DMA_PAGE_SIZE - 1U);
+    std::shared_ptr<DmaHeapMemory> undersized;
+    {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv.wait(lock, [this]() { return stopped || !freeBuffers.empty() || allocatedCount < maxBuffers; });
+        if(stopped) {
+            return nullptr;
+        }
+        if(!freeBuffers.empty()) {
+            auto buf = std::move(freeBuffers.front());
+            freeBuffers.pop_front();
+            if(buf->getMaxSize() >= alignedSize) {
+                return buf;
+            }
+            undersized = std::move(buf);
+            --allocatedCount;
+        }
+        ++allocatedCount;
     }
-
-    g_object_unref(allocator);
-
-    return pool;
+    undersized.reset();
+    try {
+        return std::make_shared<DmaHeapMemory>(alignedSize);
+    } catch(...) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            --allocatedCount;
+        }
+        cv.notify_one();
+        throw;
+    }
 }
 
-std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFrame> frame, GstBuffer** bufferPtr) {
+void VideoEncoder::DmaBufferPool::release(std::shared_ptr<DmaHeapMemory> buffer) {
+    if(!buffer) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        if(stopped) {
+            if(allocatedCount > 0U) {
+                --allocatedCount;
+            }
+            return;
+        }
+        freeBuffers.push_back(std::move(buffer));
+    }
+    cv.notify_one();
+}
+
+void VideoEncoder::DmaBufferPool::stop() {
+    std::deque<std::shared_ptr<DmaHeapMemory>> discarded;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        stopped = true;
+        discarded.swap(freeBuffers);
+    }
+    cv.notify_all();
+}
+
+namespace {
+
+EncodedFrame::FrameType frameTypeFromV4l2Flags(std::uint32_t v4l2Flags) {
+    if((v4l2Flags & V4L2_BUF_FLAG_KEYFRAME) != 0U) {
+        return EncodedFrame::FrameType::I;
+    }
+    if((v4l2Flags & V4L2_BUF_FLAG_PFRAME) != 0U) {
+        return EncodedFrame::FrameType::P;
+    }
+    if((v4l2Flags & V4L2_BUF_FLAG_BFRAME) != 0U) {
+        return EncodedFrame::FrameType::B;
+    }
+    return EncodedFrame::FrameType::Unknown;
+}
+
+}  // namespace
+
+std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFrame> frame, std::shared_ptr<DmaHeapMemory>& outBuffer) {
+    if(!frame || !frame->data) {
+        return {false, "Empty input frame data"};
+    }
     auto data = frame->data;
-    void* _data = data->getData().data();
-    size_t _dataSize = data->getData().size();
-    int width = frame->getWidth();
-    int height = frame->getHeight();
-    int stride = frame->getStride();
-    int planeStride = frame->getPlaneStride();
-
-    if(fdMemoryPool == nullptr) {
-        GstStructure* config = NULL;
-        GstAllocator* fdAllocator = NULL;
-
-        fdMemoryPool = gst_mem_buffer_pool_new(GST_MEMORY_BUFFER_POOL_TYPE_ION);
-        if(!fdMemoryPool) {
-            return {false, "Failed to create memory pool!"};
+    const auto rawSpan = [&data]() -> span<const std::uint8_t> {
+        if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(data.get()); offsetMem != nullptr) {
+            return offsetMem->getOffsetData();
         }
-        config = gst_buffer_pool_get_config(fdMemoryPool);
-        if(!config) {
-            g_object_unref(fdMemoryPool);
-            return {false, "Failed to get memory pool configuration!"};
-        }
-        gst_buffer_pool_config_set_params(config, NULL, _dataSize, DEFAULT_PROP_MIN_BUFFERS, DEFAULT_PROP_MAX_BUFFERS);
-        fdAllocator = gst_fd_allocator_new();
-        if(!fdAllocator) {
-            g_object_unref(fdMemoryPool);
-            return {false, "Failed to create memory pool allocator!"};
-        }
-        gst_buffer_pool_config_set_allocator(config, fdAllocator, NULL);
-
-        if(!gst_buffer_pool_set_config(fdMemoryPool, config)) {
-            g_object_unref(fdMemoryPool);
-            return {false, "Failed to set memory pool configuration!"};
-        }
-
-        g_object_unref(fdAllocator);
-
-        if(!gst_buffer_pool_is_active(fdMemoryPool) && !gst_buffer_pool_set_active(fdMemoryPool, TRUE)) {
-            return {false, "Failed to activate memory pool!"};
-        }
+        return data->getData();
+    }();
+    if(rawSpan.data() == nullptr || rawSpan.empty()) {
+        return {false, "Empty input frame data"};
     }
-
-    gst_buffer_pool_acquire_buffer(fdMemoryPool, bufferPtr, NULL);
-    if(!gst_is_fd_memory(gst_buffer_peek_memory(*bufferPtr, 0))) {
-        return {false, "Failed to acquire memory from memory pool!"};
+    const std::size_t dataSize = rawSpan.size();
+    try {
+        outBuffer = jpegInputStagingPool.acquire(dataSize);
+    } catch(const std::exception& ex) {
+        return {false, fmt::format("Failed to allocate JPEG staging DMA buffer: {}", ex.what())};
     }
-
-    GstMapInfo map;
-    if(gst_buffer_map(*bufferPtr, &map, GST_MAP_READWRITE)) {
-        memcpy(map.data, static_cast<void*>(_data), _dataSize);
-        gst_buffer_unmap(*bufferPtr, &map);
-    } else {
-        return {false, "Failed to write to memory!"};
+    if(!outBuffer) {
+        return {false, "VideoEncoder is stopping"};
     }
-
-    auto buffer = *bufferPtr;
-    buffer->pts = GST_CLOCK_TIME_NONE;
-    buffer->dts = GST_CLOCK_TIME_NONE;
-    buffer->offset_end = GST_CLOCK_TIME_NONE;
-    buffer->offset = GST_CLOCK_TIME_NONE;
-    buffer->duration = GST_CLOCK_TIME_NONE;
-
-    const gint numPlanes = 2;
-    gsize offsets[numPlanes];
-    gint strides[numPlanes];
-
-    offsets[0] = 0;
-    offsets[1] = planeStride;
-
-    strides[0] = stride;
-    strides[1] = stride;
-
-    gst_buffer_add_video_meta_full(buffer, GST_VIDEO_FRAME_FLAG_NONE, GST_VIDEO_FORMAT_NV12, width, height, numPlanes, offsets, strides);
+    const DmaBufSyncGuard srcReadSync(getReadableDmaBufFd(data), DMA_BUF_SYNC_READ);
+    const DmaBufSyncGuard dstWriteSync(outBuffer->fd(), DMA_BUF_SYNC_WRITE);
+    if(!dstWriteSync.ok()) {
+        jpegInputStagingPool.release(std::move(outBuffer));
+        return {false, "Failed to sync JPEG staging DMA buffer for CPU write"};
+    }
+    std::memcpy(outBuffer->getData().data(), rawSpan.data(), dataSize);
     return {true, ""};
 }
 
-// void VideoEncoder::send_buffer(std::shared_ptr<dai::Memory> data, const int buffer_size) {
-//     auto bitstream_frame = std::make_shared<dai::ImgFrame>();
-//     bitstream_frame->setType(dai::ImgFrame::Type::BITSTREAM);
-//     // TODO Pass user data with gstreamer
-//     int64_t sequenceNumber = 0;
-//     bool retValue = sequenceNumbersQueue.waitAndPop(sequenceNumber);
-//     if(!retValue){
-//         logger->warn("Couldn't get a sequence number for the image");
-//     }
-//     bitstream_frame->setSequenceNum(sequenceNumber);
-
-// TODO Move to zero copy version (commented out above)
-void VideoEncoder::send_buffer(const uint8_t* buffer, const int buffer_size, const int width, const int height) {
-    // TODO Pass user data with gstreamer
-    PassthroughMessage passthroughMessage;
-    bool retValue = passthroughQueue.waitAndPop(passthroughMessage);
-    logger->debug("VideoEncoder latency is {}ms",
-                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - passthroughMessage.tsBeforeVideoEncoder).count());
-    if(!retValue) {
-        logger->warn("Couldn't get metadata for the image");
-    }
-    sendBuffer(passthroughMessage, buffer, buffer_size, width, height);
-}
-
-void VideoEncoder::sendBuffer(const PassthroughMessage& passthroughMessage, const uint8_t* buffer, const int buffer_size, const int width, const int height) {
+void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, std::size_t bufferSize, EncodedFrame::FrameType frameType) {
     DAI_LOG_TIME_START(sendBuffer);
-    if(!bitstream.getConnections().empty()) {
+    const bool sendBitstream = !bitstream.getConnections().empty();
+    const bool sendOut = !out.getConnections().empty();
+    std::shared_ptr<VectorMemory> sharedData;
+    if(sendBitstream || sendOut) {
+        sharedData = std::make_shared<VectorMemory>();
+        if(bufferSize > 0) {
+            DAI_LOG_TIME_START(sendBufferMEMCPY);
+            sharedData->assign(buffer, buffer + bufferSize);
+            DAI_LOG_TIME_END(sendBufferMEMCPY);
+        }
+    }
+    if(sendBitstream) {
         auto bitstream_frame = std::make_shared<dai::ImgFrame>();
-        bitstream_frame->setMetadata(passthroughMessage.frame);
-        bitstream_frame->setSize(passthroughMessage.frame.getWidth(), passthroughMessage.frame.getHeight());
-        bitstream_frame->data->setSize(buffer_size);
+        bitstream_frame->setMetadata(frameMeta);
+        bitstream_frame->setSize(frameMeta.getWidth(), frameMeta.getHeight());
         bitstream_frame->setType(dai::ImgFrame::Type::BITSTREAM);
-        memcpy(bitstream_frame->data->getData().data(), buffer, buffer_size);
+        bitstream_frame->data = sharedData;
 
         {
             auto blockEvent = this->outputBlockEvent();
             bitstream.send(bitstream_frame);
         }
     }
-    if(!out.getConnections().empty()) {
+    if(sendOut) {
         auto bitstream_frame = std::make_shared<dai::EncodedFrame>();
-        bitstream_frame->setBufferMetadataFrom(&passthroughMessage.frame);
+        bitstream_frame->setBufferMetadataFrom(&frameMeta);
 
-        bitstream_frame->cam = passthroughMessage.frame.cam;
-        bitstream_frame->instanceNum = passthroughMessage.frame.instanceNum;
-        bitstream_frame->transformation = passthroughMessage.frame.transformation;
+        bitstream_frame->cam = frameMeta.cam;
+        bitstream_frame->instanceNum = frameMeta.instanceNum;
+        bitstream_frame->transformation = frameMeta.transformation;
 
-        bitstream_frame->setSize(passthroughMessage.frame.getWidth(), passthroughMessage.frame.getHeight());
+        bitstream_frame->setSize(frameMeta.getWidth(), frameMeta.getHeight());
 
         bitstream_frame->quality = properties.quality;
         bitstream_frame->bitrate = properties.bitrate;
         EncodedFrame::Profile profile = EncodedFrame::Profile::JPEG;
         switch(properties.profile) {
             case VideoEncoderProperties::Profile::H264_BASELINE:
-                profile = EncodedFrame::Profile::AVC;
-                break;
             case VideoEncoderProperties::Profile::H264_HIGH:
-                profile = EncodedFrame::Profile::AVC;
-                break;
             case VideoEncoderProperties::Profile::H264_MAIN:
                 profile = EncodedFrame::Profile::AVC;
                 break;
@@ -220,43 +201,40 @@ void VideoEncoder::sendBuffer(const PassthroughMessage& passthroughMessage, cons
         }
         bitstream_frame->profile = profile;
         bitstream_frame->lossless = properties.lossless;
-        bitstream_frame->type = EncodedFrame::FrameType::Unknown;
-        bitstream_frame->frameSize = buffer_size;
-        bitstream_frame->data->setSize(buffer_size);
-        DAI_LOG_TIME_START(sendBufferMEMCPY);
-        memcpy(bitstream_frame->data->getData().data(), buffer, buffer_size);
-        DAI_LOG_TIME_END(sendBufferMEMCPY);
+        bitstream_frame->type = frameType;
+        bitstream_frame->frameSize = static_cast<std::uint32_t>(bufferSize);
+        bitstream_frame->data = sharedData;
 
         {
             auto blockEvent = this->outputBlockEvent();
             out.send(bitstream_frame);
         }
     }
-    this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", passthroughMessage.frame.getSequenceNum());
+    this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", frameMeta.getSequenceNum());
     DAI_LOG_TIME_END(sendBuffer);
 }
 
 void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
     DAI_LOG_TIME_START(notifyJpegData);
-    GstMapInfo map;
-    auto* buffer = job->outputBuffer;
-    auto res = gst_buffer_map(buffer, &map, GST_MAP_READ);
-    if(!res) {
-        logger->error("Couldn't map output buffer.");
-        gst_buffer_pool_release_buffer(outpool, job->outputBuffer);
-        delete job;
+    std::unique_ptr<JpegJob> ownedJob(job);
+    if(!ownedJob) {
+        logger->error("JPEG completion received with null job.");
         return;
     }
-    const auto& frame = job->msg.frame;
-    GstMemory* memory = gst_buffer_peek_memory(buffer, 0);
-    gsize maxsize = 0;
-    gst_memory_get_sizes(memory, 0, &maxsize);
-    if(encodedSize < maxsize) {
-        gst_memory_resize(memory, 0, encodedSize);
+    auto outputBuffer = std::move(ownedJob->outputBuffer);
+    auto inputStaging = std::move(ownedJob->msg.inputStaging);
+    if(!outputBuffer) {
+        jpegInputStagingPool.release(std::move(inputStaging));
+        logger->error("JPEG completion received with null output buffer.");
+        return;
     }
+    const auto& frame = ownedJob->msg.frame;
+    const std::size_t maxSize = outputBuffer->getMaxSize();
+    const std::size_t copySize = std::min<std::size_t>(encodedSize, maxSize);
     DEBUG("End compressing, encodedSize: %d", encodedSize);
     try {
-        sendBuffer(job->msg, map.data, gst_buffer_get_size(buffer) * sizeof(uint8_t), frame.getWidth(), frame.getHeight());
+        const DmaBufSyncGuard outReadSync(outputBuffer->fd(), DMA_BUF_SYNC_READ);
+        sendBuffer(frame, outputBuffer->getData().data(), copySize);
     } catch(const std::exception& exception) {
         logger->error("Exception in VideoEncoder::sendBuffer(): {}", exception.what());
     } catch(const std::string& exception) {
@@ -264,23 +242,17 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
     } catch(...) {
         logger->error("Exception in VideoEncoder::sendBuffer(): Unknown type of exception");
     }
-    gst_buffer_unmap(buffer, &map);
-    gst_buffer_pool_release_buffer(outpool, job->outputBuffer);
-    delete job;
+    jpegOutputPool.release(std::move(outputBuffer));
+    jpegInputStagingPool.release(std::move(inputStaging));
     DAI_LOG_TIME_END(notifyJpegData);
 }
 
-void VideoEncoder::initialize(const int width, const int height, const int fps, dai::ImgFrame::Type type) {
-    GstCaps* outcaps = NULL;
-
-    outcaps = gst_caps_new_simple("image/jpeg", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
-    outpool = createPool(outcaps, width, height);
-    DAI_CHECK_IN(outpool);
-
-    if(!gst_buffer_pool_is_active(outpool)) {
-        auto res = gst_buffer_pool_set_active(outpool, TRUE);
-        DAI_CHECK_IN(res);
-    }
+void VideoEncoder::initialize(int width, int height) {
+    DAI_CHECK_IN(width > 0 && height > 0);
+    constexpr std::size_t ALIGN = 64U;
+    const std::size_t alignedW = (static_cast<std::size_t>(width) + ALIGN - 1U) & ~(ALIGN - 1U);
+    const std::size_t alignedH = (static_cast<std::size_t>(height) + ALIGN - 1U) & ~(ALIGN - 1U);
+    jpegOutputBufferSize = std::max(alignedW * alignedH * 4U, static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3U / 2U + 512U * 1024U);
 
     (void)CameraSingleton::getInstance();
     DAI_CHECK_IN(jpegEncoder.initialize(width, height));
@@ -292,92 +264,120 @@ void VideoEncoder::run() {
         logger->warn("Both bitrate and maxBitrate are set, bitrate will be ignored.");
         properties.bitrate = properties.maxBitrate;
     }
-    const auto useGstreamer = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
-    if(useGstreamer) {
-        auto pipeline = std::make_shared<GstVaapiEnc>(properties, logger);
-        if(pipeline->encoder == nullptr || pipeline->src == nullptr || pipeline->appsink == nullptr) {
-            throw std::runtime_error("VideoEncoder failed to create the GStreamer encoder");
-        }
-        pipeline->register_handle_buffer(&VideoEncoder::send_buffer, this);
+    const bool useV4l2 = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
+    std::shared_ptr<V4l2EncRvc4> activePipeline;
+    if(useV4l2) {
+        activePipeline = std::make_shared<V4l2EncRvc4>(
+            properties, logger, [this](const V4l2EncRvc4::PendingMeta& meta, const std::uint8_t* data, std::size_t size, std::uint32_t v4l2Flags) {
+                logger->debug("VideoEncoder latency is {}ms",
+                              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - meta.submitTs).count());
+                sendBuffer(meta.frameMeta, data, size, frameTypeFromV4l2Flags(v4l2Flags));
+            });
         {
             std::lock_guard<std::mutex> lock(encodePipelineMutex);
-            encodePipeline = pipeline;
+            encodePipeline = activePipeline;
         }
-        pipeline->run(true);
     }
+
+    struct PipelineCleanupGuard {
+        VideoEncoder& owner;
+        std::shared_ptr<V4l2EncRvc4>& pipeline;
+        ~PipelineCleanupGuard() {
+            if(pipeline != nullptr) {
+                pipeline->stop();
+            }
+            {
+                std::lock_guard<std::mutex> lock(owner.encodePipelineMutex);
+                owner.encodePipeline.reset();
+            }
+            pipeline.reset();
+        }
+    } cleanupGuard{*this, activePipeline};
 
     bool first_frame = false;
     while(isRunning()) {
         auto startTs = std::chrono::steady_clock::now();
-        std::shared_ptr<dai::ImgFrame> inputFrame = input.get<dai::ImgFrame>();
+        std::shared_ptr<dai::ImgFrame> inputFrame;
+        {
+            auto blockEvent = this->inputBlockEvent();
+            inputFrame = input.get<dai::ImgFrame>();
+        }
         auto tGotInput = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", inputFrame->getSequenceNum(), startTs);
         DAI_LOG_TIME_START(getFrame);
         DEBUG("VideoEncoder Got frame from queue\n");
-        auto passthroughMessage = PassthroughMessage();
         auto tProcessed = std::chrono::steady_clock::now();
-        if(useGstreamer) {
-            if(!first_frame) {
-                first_frame = true;
-                encodePipeline->set_appsrc_caps(inputFrame->getWidth(), inputFrame->getHeight(), properties.frameRate, inputFrame->getType());
-                logger->info("VideoEncoder submitting the first {}x{} frame", inputFrame->getWidth(), inputFrame->getHeight());
-            }
-            bool error;
+        if(useV4l2) {
+            bool ok = false;
             std::string errorMsg;
-            std::tie(error, errorMsg) = encodePipeline->push_to_encoder(inputFrame);
-            if(!error) {
+            std::tie(ok, errorMsg) = activePipeline->pushFrame(inputFrame);
+            if(!ok) {
+                if(!isRunning()) {
+                    break;
+                }
                 throw std::runtime_error(fmt::format("Could not encode the frame, error occured: {}", errorMsg));
             }
-            passthroughMessage.tsBeforeVideoEncoder = std::chrono::steady_clock::now();
-            passthroughMessage.frame = ImgFrame().setMetadata(*inputFrame);
-            passthroughQueue.push(passthroughMessage);
         } else {
+            if(!inputFrame || !inputFrame->data) {
+                throw std::runtime_error("VideoEncoder received an empty frame");
+            }
+            auto passthroughMessage = PassthroughMessage();
             if(!first_frame) {
                 first_frame = true;
-                initialize(inputFrame->getWidth(), inputFrame->getHeight(), properties.frameRate, inputFrame->getType());
+                initialize(static_cast<int>(inputFrame->getWidth()), static_cast<int>(inputFrame->getHeight()));
             }
             DAI_CHECK_IN(jpegEncoder.isInitialized());
             auto job = std::make_unique<JpegJob>();
             uint8_t quality = properties.quality;
-            DAI_CHECK_IN(outpool);
-            GstBuffer* outputBuffer;
-            auto rc = gst_buffer_pool_acquire_buffer(outpool, &outputBuffer, NULL);
-            DAI_CHECK_IN(rc == GST_FLOW_OK);
+            DAI_CHECK_IN(jpegOutputBufferSize > 0U);
+            auto outputBuffer = jpegOutputPool.acquire(jpegOutputBufferSize);
+            if(!outputBuffer || !isRunning()) {
+                jpegOutputPool.release(std::move(outputBuffer));
+                break;
+            }
 
             const native_handle_t* inputHandle = nullptr;
             int inputFd = -1;
             auto inData = std::dynamic_pointer_cast<HalBufferMemory>(inputFrame->data);
-            if(!inData) inputFd = AcceleratorMemory::dmaBufFd(*inputFrame->data);
-            if(inData || inputFd >= 0) {
+            if(inData && inData->privHnd != nullptr) {
+                inputHandle = inData->privHnd;
+            } else if(inputFrame->data->getOffset() == 0U) {
+                inputFd = AcceleratorMemory::dmaBufFd(*inputFrame->data);
+            }
+            if(inputHandle != nullptr || inputFd >= 0) {
                 passthroughMessage.input = inputFrame;  // the whole frame until postproc: a frame pool reuses the data once the frame is released
-                inputHandle = inData ? inData->privHnd : nullptr;
             } else {
-                GstBuffer* inputBuffer{nullptr};
-                bool error;
+                std::shared_ptr<DmaHeapMemory> stagingBuffer;
+                bool ok = false;
                 std::string errorMsg;
-                std::tie(error, errorMsg) = copyFrame(inputFrame, &inputBuffer);
-                if(!error) {
+                std::tie(ok, errorMsg) = copyFrame(inputFrame, stagingBuffer);
+                if(!ok) {
+                    jpegOutputPool.release(std::move(outputBuffer));
+                    if(!isRunning()) {
+                        break;
+                    }
                     throw std::runtime_error(fmt::format("Could not copy the frame, error occured: {}", errorMsg));
                 }
-                GstMemory* inmemory = gst_buffer_peek_memory(inputBuffer, 0);
-                inputFd = gst_fd_memory_get_fd(inmemory);
-                passthroughMessage.fdMemoryPool = fdMemoryPool;
-                passthroughMessage.inputGst = inputBuffer;
+                inputFd = stagingBuffer->fd();
+                passthroughMessage.inputStaging = std::move(stagingBuffer);
             }
-            GstMemory* outmemory = gst_buffer_peek_memory(outputBuffer, 0);
-            const int outputFd = gst_fd_memory_get_fd(outmemory);
-            passthroughMessage.tsBeforeVideoEncoder = std::chrono::steady_clock::now();
+            const int outputFd = outputBuffer->fd();
             passthroughMessage.frame = ImgFrame().setMetadata(*inputFrame);
             DEBUG("Before encode()");
-            job->outputBuffer = outputBuffer;
-            job->msg = passthroughMessage;
+            job->outputBuffer = std::move(outputBuffer);
+            job->msg = std::move(passthroughMessage);
             JpegJob* jobTag = job.release();  // From here the encoder owns the job and hands it back through notifyJpegData()
             DAI_LOG_TIME_START(getFrameJpegEncode);
             const bool encoded = (inputHandle != nullptr) ? jpegEncoder.encode(inputHandle, outputFd, inputFrame->getSequenceNum(), quality, jobTag)
                                                           : jpegEncoder.encode(inputFd, outputFd, inputFrame->getSequenceNum(), quality, jobTag);
             DAI_LOG_TIME_END(getFrameJpegEncode);
             DEBUG("After encode()");
-            DAI_CHECK_IN(encoded);
+            if(!encoded) {
+                std::unique_ptr<JpegJob> failedJob(jobTag);
+                jpegOutputPool.release(std::move(failedJob->outputBuffer));
+                jpegInputStagingPool.release(std::move(failedJob->msg.inputStaging));
+                DAI_CHECK_IN(false);
+            }
         }
         DAI_LOG_TIME_END(getFrame);
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
@@ -387,7 +387,7 @@ void VideoEncoder::run() {
 void VideoEncoder::requestKeyframe() {
     if(properties.profile == VideoEncoderProperties::Profile::MJPEG) return;
     std::lock_guard<std::mutex> lock(encodePipelineMutex);
-    if(!encodePipeline || encodePipeline->encoder == nullptr) {
+    if(!encodePipeline) {
         logger->debug("VideoEncoder keyframe request arrived before the encoder was ready");
         return;
     }
@@ -396,13 +396,15 @@ void VideoEncoder::requestKeyframe() {
 
 void VideoEncoder::stop() {
     ThreadedNode::stop();
-    std::shared_ptr<GstVaapiEnc> pipeline;
+    jpegOutputPool.stop();
+    jpegInputStagingPool.stop();
+    std::shared_ptr<V4l2EncRvc4> pipeline;
     {
         std::lock_guard<std::mutex> lock(encodePipelineMutex);
         pipeline = encodePipeline;
     }
     if(pipeline != nullptr) {
-        pipeline->stop();
+        pipeline->requestStop();
     }
 }
 
