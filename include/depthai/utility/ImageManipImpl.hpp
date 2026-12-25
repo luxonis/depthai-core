@@ -269,7 +269,7 @@ struct UndistortInput {
 
 class Undistort {
    public:
-    enum class BuildStatus { ONE_SHOT, TWO_SHOT, NOT_USED, NOT_BUILT, ERROR };
+    enum class BuildStatus { ONE_SHOT, TWO_SHOT, ONE_SHOT_REUSED, TWO_SHOT_REUSED, NOT_USED, ERROR };
 
     Undistort(std::shared_ptr<spdlog::async_logger> logger, std::shared_ptr<const DistortionRefinement> refinement = nullptr)
         : refinement(std::move(refinement)), logger(std::move(logger)) {}
