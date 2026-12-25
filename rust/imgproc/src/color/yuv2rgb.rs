@@ -76,13 +76,15 @@ struct Outputs<'a> {
 
 impl<'a> Outputs<'a> {
     fn new(p: *const DaiImage, n: i32, flags: i32, w: usize, h: usize, ins: &[Option<(*const u8, *const u8)>; 3]) -> Result<Self> {
-        let views = values(p, if n == 3 { 3 } else { 1 })?;
+        if n != 1 && n != 3 {
+            return Err(Error::Arg);
+        }
+        let views = values(p, n as usize)?;
         let (kind, n) = match (n, crate::abi::channels(&views[0])?) {
             (1, 3) => (if flags & 2 != 0 { RGB } else { BGR }, 1),
             (1, 1) => (GRAY, 1),
             (3, 1) => (PLANES, 3),
-            (1 | 3, _) => return Err(Error::Type),
-            _ => return Err(Error::Arg),
+            _ => return Err(Error::Type),
         };
         let mut planes = [None, None, None];
         for (i, slot) in planes.iter_mut().enumerate().take(n) {
@@ -542,5 +544,28 @@ mod neon {
             x += 32;
         }
         x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_count_is_checked_before_the_outputs_are_read() {
+        let (mut y, mut uv) = ([0u8; 8], [128u8; 4]);
+        let img = |p: &mut [u8], w: i32, h: i32, ch: u8| DaiImage {
+            data: p.as_mut_ptr(),
+            stride: (w * ch as i32) as i64,
+            width: w,
+            height: h,
+            elem: crate::abi::Elem::U8 as u8,
+            channels: ch,
+            reserved: [0; 6],
+        };
+        let (y, uv) = (img(&mut y, 4, 2, 1), img(&mut uv, 2, 1, 2));
+        for n in [0, 2, -1] {
+            assert_eq!(unsafe { dai_color_yuv420_to_bgr(&y, &uv, std::ptr::null(), std::ptr::null(), n, 0) }, Error::Arg as i32);
+        }
     }
 }
