@@ -359,7 +359,7 @@ class Warp {
     Warp(std::shared_ptr<spdlog::async_logger> logger) : logger(logger) {}
     virtual ~Warp() = default;
 
-    virtual void init(ImageManipProperties&) {}
+    virtual void init(const ImageManipProperties&) {}
     virtual void build(const FrameSpecs srcFrameSpecs,
                        const FrameSpecs dstFrameSpecs,
                        const ImgFrame::Type type,
@@ -472,8 +472,6 @@ class ImageManipOperations {
     static constexpr uint8_t MODE_COLORMAP = 1 << 1;
     static constexpr uint8_t MODE_WARP = 1 << 2;
 
-    ImageManipProperties properties;
-
     uint8_t mode = 0;
     std::string prevConfig;
 
@@ -503,7 +501,7 @@ class ImageManipOperations {
     ColorChangeBackend clrChange;
 
    public:
-    ImageManipOperations(ImageManipProperties props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : properties(props), logger(logger) {
+    ImageManipOperations(const ImageManipProperties& props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : logger(logger) {
         preprocCc.setLogger(logger);
         warpEngine.setLogger(logger);
         clrChange.setLogger(logger);
