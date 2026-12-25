@@ -81,6 +81,7 @@ class VideoEncoder : public node::VideoEncoder {
     DmaBufferPool jpegInputStagingPool{4};
     std::size_t jpegOutputBufferSize{0};
     OfflineJpegEncoder jpegEncoder{[this](void* jobTag, uint32_t encodedSize) { notifyJpegData(static_cast<JpegJob*>(jobTag), encodedSize); }};
+    static EncodedFrame::FrameType frameTypeFromV4l2Flags(std::uint32_t v4l2Flags);
     void initialize(int width, int height);
     std::tuple<bool, std::string> copyFrame(std::shared_ptr<dai::ImgFrame> frame, std::shared_ptr<DmaHeapMemory>& outBuffer);
 };
