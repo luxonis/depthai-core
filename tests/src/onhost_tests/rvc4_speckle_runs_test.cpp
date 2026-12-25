@@ -4,15 +4,16 @@
 
 #include "pipeline/node/StereoDepth/SpeckleFilter/SpeckleRuns.hpp"
 
-// Random surfaces with holes and noise, random size and difference limits. The filter object is used again, as in the firmware
 TEST_CASE("RVC4 speckle filter gives the same values as OpenCV", "[SpeckleRuns]") {
     cv::RNG rng(1);
-    dai::gate::Speckle filter;
+    dai::SpeckleRuns filter;
     for(int round = 0; round < 3000; ++round) {
         const int width = rng.uniform(1, round % 8 ? 90 : 700), height = rng.uniform(1, 60);
-        const int levels = rng.uniform(2, 40), holes = rng.uniform(0, 90), maxSize = rng.uniform(0, 80), maxDiff = rng.uniform(0, 30);
+        const int levels = rng.uniform(2, 40), holes = rng.uniform(0, 90), maxSize = rng.uniform(0, 80),
+                  maxDiff = round % 7 ? rng.uniform(-2, 30) : rng.uniform(0, 70000);
+        const int amplitude = round % 7 ? 300 : 32000;
         cv::Mat coarse(height / 6 + 2, width / 6 + 2, CV_16S), surface;
-        rng.fill(coarse, cv::RNG::UNIFORM, round % 5 ? 1 : -300, round % 5 ? levels * 10 : 300);
+        rng.fill(coarse, cv::RNG::UNIFORM, round % 5 ? 1 : -amplitude, round % 5 ? levels * 10 : amplitude);
         cv::resize(coarse, surface, {width, height}, 0, 0, round % 2 ? cv::INTER_NEAREST : cv::INTER_LINEAR);
         cv::Mat input(height, width + rng.uniform(0, 9), CV_16S, cv::Scalar(0));
         input = input(cv::Rect(0, 0, width, height));

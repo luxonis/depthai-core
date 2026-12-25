@@ -21,7 +21,7 @@ namespace dai
         void process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int speckleRange, int maxDiff);
 
     private:
-        gate::Speckle speckle;  // keeps its work memory between frames
+        SpeckleRuns speckle;  // keeps its work memory between frames
     };
 
 }
