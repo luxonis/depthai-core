@@ -642,6 +642,13 @@ target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/
 target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 
+# Speckle filter of the RVC4 firmware against OpenCV, built from its sources
+if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rvc4_speckle_runs_test src/onhost_tests/rvc4_speckle_runs_test.cpp)
+    target_include_directories(rvc4_speckle_runs_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_speckle_runs_test onhost ci)
+endif()
+
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
