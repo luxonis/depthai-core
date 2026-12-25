@@ -19,7 +19,13 @@ FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output
     : inputFps(inputFps), outputFps(outputFps), outputQueue(output), logger(logger) {}
 
 void FpsRegulator::run() {
-    mainThread = std::thread(&FpsRegulator::mainLoop, this);
+    mainThread = std::thread([this]() {
+        try {
+            mainLoop();
+        } catch(const MessageQueue::QueueException&) {
+            inQueue.close();
+        }
+    });
 }
 
 void FpsRegulator::mainLoop() {
@@ -58,6 +64,7 @@ void FpsRegulator::mainLoop() {
 
 void FpsRegulator::stop() {
     isAlive = false;
+    inQueue.close();
     if(mainThread.joinable()) {
         mainThread.join();
     }

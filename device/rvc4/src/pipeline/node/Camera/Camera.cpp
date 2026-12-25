@@ -1118,6 +1118,9 @@ void Camera::setupResizers(const SensorConfig& config) {
                 }
                 config.setUndistort(spec.enableUndistortion && *spec.enableUndistortion);
                 cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
+                if(config.getUndistort() && getParentPipeline().isDistortionRefinementEnabled()) {
+                    cameraOutput.resizer->refinements.emplace([this] { return getParentPipeline().getEepromData(); });
+                }
             }
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
@@ -1506,10 +1509,10 @@ void Camera::run() {
         }
     }
 
-    if(!mockIspEnabled) {
-        cameraSensor->run();
-    }
     try {
+        if(!mockIspEnabled) {
+            cameraSensor->run();
+        }
         while(isRunning()) {
             if(!mockIspEnabled) {
                 std::shared_ptr<CameraControl> pControl;
@@ -1603,11 +1606,6 @@ void Camera::stop() {
     for(auto& cameraOutput : currentOutputs) {
         if(cameraOutput.resizer != nullptr) {
             cameraOutput.resizer->stop();
-        }
-    }
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->join();
         }
     }
     ThreadedNode::stop();

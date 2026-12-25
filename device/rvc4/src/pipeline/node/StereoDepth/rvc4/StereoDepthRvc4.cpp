@@ -32,6 +32,7 @@
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
 
@@ -191,6 +192,15 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
     P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
     return rectification;
+}
+
+static void refineMesh(const dai::DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+    const dai::utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
+    for(auto& p : mesh) {
+        const auto raw = evaluator.refine({{p.x, p.y}});
+        p.x = static_cast<float>(raw[0]);
+        p.y = static_cast<float>(raw[1]);
+    }
 }
 
 template <typename T>
@@ -621,6 +631,11 @@ void StereoDepth::_ThreadStereo() {
             pConfig = inputConfig.tryGet<StereoDepthConfig>();
         }
 
+        if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
+            logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
+            pConfig = nullptr;
+        }
+
         if(pConfig) {
             logger->debug("Got new stereoConfig..");
             auto rawCfg = *pConfig;
@@ -629,13 +644,6 @@ void StereoDepth::_ThreadStereo() {
             stereoConfig = StereoConfig(rawCfg);
             err = stereoDepth.Config(stereoConfig);
             appliedSearchDir = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfig.eSearchDir);
-
-            bool oldExtendedMode = extendedMode;
-
-            if(!oldExtendedMode && rawCfg.algorithmControl.enableExtended) {
-                logger->error("Extended mode runtime config is not yet supported!");
-                continue;
-            }
 
             extendedMode = rawCfg.algorithmControl.enableExtended;
 
@@ -1400,6 +1408,7 @@ void StereoDepth::_ThreadPostProcessing() {
                             logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
                             continue;
                         }
+                        decimatedDisparity->data->setSize(decimatedDisparitySize);
 
                         logger->debug("Executing decimation filter..");
                         decimationFilter.process(disparityFrame, decimatedDisparity);
@@ -1463,6 +1472,7 @@ void StereoDepth::_ThreadPostProcessing() {
             }
             if(decimationApplied) {
                 alignTransformation.addScale(1.0f / decimationFactor, 1.0f / decimationFactor);
+                alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());  // With the padding of the decimated frame
             }
 
             if(disparityConnected) {
@@ -1477,6 +1487,7 @@ void StereoDepth::_ThreadPostProcessing() {
                     logger->error("Stereo post-processing allocation error: {}, skipping frame!", __LINE__);
                     continue;
                 }
+                depthFrame->data->setSize(static_cast<size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * sizeof(uint16_t));
 
                 auto startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
@@ -1569,6 +1580,14 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         outFrameHeight = tmp;
     }
 
+    std::optional<DistortionRefinement> leftRefinement, rightRefinement;
+    if(pipeline.isDistortionRefinementEnabled() && enableRectification) {
+        leftRefinement = utility::findDistortionRefinement(calib.getEepromData(), leftSocket);
+        rightRefinement = utility::findDistortionRefinement(calib.getEepromData(), rightSocket);
+        if((leftRefinement || rightRefinement) && (isVertical || properties.mesh.meshSize)) {
+            throw std::runtime_error("Distortion refinement in StereoDepth needs horizontal stereo and no custom mesh");
+        }
+    }
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
@@ -1767,6 +1786,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+
+            if(leftRefinement) refineMesh(*leftRefinement, M1, leftMesh);
+            if(rightRefinement) refineMesh(*rightRefinement, M2, rightMesh);
 
             for(auto& p : leftMesh) {
                 leftRawGridX.push_back(p.x);
@@ -2053,14 +2075,13 @@ void StereoDepth::run() {
             (this->*func)();
         } catch(const dai::MessageQueue::QueueException& e) {
             logger->debug("Queue closed - {}", e.what());
-            this->threadsRunning = false;
-            this->warpOut.destruct();
-            this->descriptorOut.destruct();
-            this->stereoOut.destruct();
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
-            this->threadsRunning = false;
         }
+        this->threadsRunning = false;
+        this->warpOut.destruct();
+        this->descriptorOut.destruct();
+        this->stereoOut.destruct();
     };
 
     std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
@@ -2069,6 +2090,7 @@ void StereoDepth::run() {
 
     if(threadWarp.joinable()) threadWarp.join();
     if(threadStereo.joinable()) threadStereo.join();
+    if(threadPostProcessing.joinable()) threadPostProcessing.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);
