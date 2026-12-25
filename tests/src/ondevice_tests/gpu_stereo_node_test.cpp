@@ -202,6 +202,6 @@ TEST_CASE("GPUStereo accepts frames with padded rows", "[GPUStereo][ondevice]") 
     // A wrong row stride would shear the images and destroy the matches.
     const auto* values = reinterpret_cast<const std::uint16_t*>(disparity->getData().data());
     const auto correct =
-        std::count_if(values, values + kWidth * kHeight, [](std::uint16_t value) { return std::abs(value - 16 * static_cast<int>(kDisparity)) <= 16; });
+        std::count_if(values, values + kWidth * kHeight, [&](std::uint16_t value) { return std::abs(value - 16 * static_cast<int>(kDisparity)) <= 16; });
     REQUIRE(correct > 0.9 * kWidth * kHeight);
 }
