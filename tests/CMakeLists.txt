@@ -1350,6 +1350,13 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_set_test_labels(rectification_distortion_refinement_test onhost ci)
 endif()
 
+# GPU undistortion mesh of the RVC4 ImageManip, built from the firmware sources
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rvc4_undistort_mesh_test src/onhost_tests/rvc4_undistort_mesh_test.cpp)
+    target_include_directories(rvc4_undistort_mesh_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_undistort_mesh_test onhost ci)
+endif()
+
 # Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
 dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_depth_distortion_refinement_test.cpp)
 dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
