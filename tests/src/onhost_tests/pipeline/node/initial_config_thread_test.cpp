@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 
 template <typename NodeType>
 class GetPropertiesProbe : public NodeType {
@@ -60,6 +61,23 @@ TEST_CASE("Host nodes read their initial config without getProperties() on the n
     checkPropertiesOnlyFromCallerThread<dai::node::ImageFilters>();
     checkPropertiesOnlyFromCallerThread<dai::node::ToFDepthConfidenceFilter>();
 #endif
+}
+
+struct WarpPropertiesProbe : dai::impl::WarpH {
+    static inline const dai::ImageManipProperties* received = nullptr;
+
+    void init(const dai::ImageManipProperties& props) override {
+        received = &props;
+    }
+};
+
+TEST_CASE("ImageManip operations make no copy of the node properties", "[onhost]") {
+    using namespace dai::impl;
+    const dai::ImageManipProperties properties;
+    const auto owners = properties.initialConfig.data.use_count();
+    const ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpPropertiesProbe> manip(properties);
+    CHECK(WarpPropertiesProbe::received == &properties);
+    CHECK(properties.initialConfig.data.use_count() == owners);
 }
 
 #ifdef DEPTHAI_HAVE_BETA

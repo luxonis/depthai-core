@@ -360,9 +360,7 @@ void NeuralNetwork::buildStage1() {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
         logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
-        auto decoded = xor_file_with_seed(selectedModelPath);
-
-        setModelData(decoded);
+        modelData = xor_file_with_seed(selectedModelPath);
     } else if(modelDataView == nullptr && !properties.modelUri.empty()) {
         modelData = moveResource(properties.modelUri);
     }
@@ -382,11 +380,7 @@ void NeuralNetwork::buildStage1() {
         UdoRuntime::get().registerArchivePackages(
             properties.udoPackages, properties.udoLibraryUris, [this](const std::string& uri) { return loadResource(uri); });
     }
-    if(modelDataView != nullptr) {
-        SNPEBackendBuild(modelDataView, modelDataViewSize);
-    } else {
-        SNPEBackendBuild(modelData.data(), modelData.size());
-    }
+    auto container = modelDataView != nullptr ? SNPEBackendBuild(modelDataView, modelDataViewSize) : SNPEBackendBuild(modelData.data(), modelData.size());
     // TODO: Expose all this, think a bit more on the defaults, etc
     int numInferenceThreads = getNumInferenceThreads();
     if(numInferenceThreads < 1) {
@@ -410,6 +404,7 @@ void NeuralNetwork::buildStage1() {
         models.push_back(std::move(model));
     }
 
+    container.reset();
     modelData.clear();
     modelData.shrink_to_fit();
     modelDataView = nullptr;
@@ -1347,7 +1342,7 @@ bool NeuralNetwork::getInputs(InputVariant& inputVariant) {
     return true;
 }
 
-void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
+std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
     logger->debug("Building SNPE backend");
     logger->info("SNPE version is {}", zdl::SNPE::SNPEFactory::getLibraryVersion().toString());
     try {
@@ -1355,7 +1350,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
 
         logger->info("Using the xml interface to get the model");
 
-        container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
+        auto container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
         if(!container) {
             logger->error("Could not load the container!");
             throw std::runtime_error("ERROR: Could not load the container!");
@@ -1392,6 +1387,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
                 logger->debug("Invalid execution priority hint setting. Defaulting to normal");
             }
         }
+        return container;
     } catch(const std::exception& ex) {
         logger->info("Crash exception: {}", ex.what());
         throw;

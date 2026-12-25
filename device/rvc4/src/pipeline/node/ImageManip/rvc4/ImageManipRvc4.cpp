@@ -441,7 +441,7 @@ class WarpQ : public Warp {
                              const std::vector<uint32_t>& backgroundColor);
 
    public:
-    void init(ImageManipProperties& props) override {
+    void init(const ImageManipProperties& props) override {
         fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
         if(fastCvEnabled && !fastCvInitialized) {
             fastCvInitialized = true;
