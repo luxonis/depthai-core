@@ -1,11 +1,12 @@
 #!/bin/bash
 
-hil_runner="$GITHUB_WORKSPACE/venv/bin/hil_runner"
+pid=$(pgrep -f "$GITHUB_WORKSPACE/venv/bin/hil_runner") || exit 0
+pgrep -P "$pid" -f "docker run" > /dev/null || exit 0
 
-pkill -INT -f "$hil_runner" || exit 0
+kill -INT "$pid"
 
 for _ in $(seq 240); do
-  pgrep -f "$hil_runner" > /dev/null || exit 0
+  kill -0 "$pid" 2> /dev/null || exit 0
   sleep 1
 done
 
