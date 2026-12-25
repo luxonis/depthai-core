@@ -19,8 +19,8 @@
 #include <jerror.h>
 #include <jpeglib.h>
 
-#include "DmaBufSyncGuard.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
+#include "utilities/DmaBufSyncGuard.hpp"
 
 namespace dai {
 namespace gate {
