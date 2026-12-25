@@ -1200,8 +1200,7 @@ dai_set_test_labels(neural_network_strided_input_test ondevice rvc4 ci)
 # NeuralNetwork node test
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(neural_network_node_test src/ondevice_tests/pipeline/node/neural_network_node_test.cpp)
-    target_compile_definitions(neural_network_node_test PRIVATE LENNA_PATH="${lenna_png}" BLOB_PATH="${mobilenet_blob}")
-    target_link_libraries(neural_network_node_test PRIVATE LibArchive::LibArchive liblzma::liblzma BZip2::BZip2)
+    target_compile_definitions(neural_network_node_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(neural_network_node_test ondevice rvc2_all rvc4 ci noreplayci)
 endif()
 
