@@ -3,10 +3,10 @@
 
 #include "utilities/LinearResize.hpp"
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR == 5 && CV_VERSION_REVISION == 5
 constexpr int kMinChannels = 1;
 #else
-constexpr int kMinChannels = 2;  // OpenCV resizes one channel in another way on ARM, and the firmware repeats that one
+constexpr int kMinChannels = 2;  // Only the OpenCV of the camera rounds one channel the way the firmware repeats
 #endif
 
 TEST_CASE("RVC4 linear resize gives the same bytes as OpenCV", "[LinearResize]") {
