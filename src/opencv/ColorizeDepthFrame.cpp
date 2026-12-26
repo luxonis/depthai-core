@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <numeric>
+#include <tuple>
 #include <vector>
 
 #include "utility/ImgFrameView.hpp"
@@ -39,12 +42,57 @@ static std::pair<float, float> computeAutoDepthRange(const cv::Mat& depth32f, co
     return {percentile(3.0), percentile(95.0)};
 }
 
+template <typename T>
+constexpr int NUM_VALUES = std::numeric_limits<T>::max() + 1;
+
+template <typename T>
+static std::pair<float, float> computeAutoDepthRange(const cv::Mat& frame) {
+    std::vector<size_t> counts(NUM_VALUES<T>);
+    for(int r = 0; r < frame.rows; ++r) {
+        const T* d = frame.ptr<T>(r);
+        for(int c = 0; c < frame.cols; ++c) ++counts[d[c]];
+    }
+    const size_t valid = frame.total() - counts[0];
+    if(valid == 0) return {0.0f, 0.0f};
+    auto percentile = [&](double p) {
+        const auto idx = static_cast<size_t>(std::round((p / 100.0) * (valid - 1)));
+        size_t depth = 1;
+        for(size_t seen = counts[1]; seen <= idx; seen += counts[depth]) ++depth;
+        return static_cast<float>(depth);
+    };
+    return {percentile(3.0), percentile(95.0)};
+}
+
+template <typename T>
+static cv::Mat colorizeByTable(const cv::Mat& frame, float minDepth, float maxDepth, cv::ColormapTypes colormap, bool useLog) {
+    if(maxDepth <= minDepth) {
+        std::tie(minDepth, maxDepth) = computeAutoDepthRange<T>(frame);
+        if(maxDepth <= minDepth) return cv::Mat::zeros(frame.size(), CV_8UC3);
+    }
+    cv::Mat depths(1, NUM_VALUES<T>, CV_32F);  // Every possible depth, colored once
+    std::iota(depths.begin<float>(), depths.end<float>(), 0.0f);
+    const cv::Mat table = colorizeDepthFrame(depths, minDepth, maxDepth, colormap, useLog);
+    const auto* colors = table.ptr<cv::Vec3b>();
+
+    cv::Mat colored(frame.size(), CV_8UC3);
+    for(int r = 0; r < frame.rows; ++r) {
+        const T* d = frame.ptr<T>(r);
+        auto* out = colored.ptr<cv::Vec3b>(r);
+        for(int c = 0; c < frame.cols; ++c) out[c] = colors[d[c]];
+    }
+    return colored;
+}
+
 cv::Mat colorizeDepthFrame(const cv::Mat& frame, float minDepth, float maxDepth, cv::ColormapTypes colormap, bool useLog) {
     if(frame.empty() || frame.channels() != 1) {
         return cv::Mat::zeros(frame.size(), CV_8UC3);
     }
 
     try {
+        if(frame.depth() == CV_16U && frame.total() >= NUM_VALUES<uint16_t>)  // The table costs more than it saves on smaller frames
+            return colorizeByTable<uint16_t>(frame, minDepth, maxDepth, colormap, useLog);
+        if(frame.depth() == CV_8U && frame.total() >= NUM_VALUES<uint8_t>) return colorizeByTable<uint8_t>(frame, minDepth, maxDepth, colormap, useLog);
+
         cv::Mat depth32f;
         frame.convertTo(depth32f, CV_32F);
 
