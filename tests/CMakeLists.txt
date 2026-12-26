@@ -1296,6 +1296,11 @@ dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4r
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)
 dai_set_test_labels(fsync_test ondevice fsync_limit rvc2 usb rvc4 ci noreplayci)
+foreach(i 2 3)
+    add_test(NAME fsync_test_${i} COMMAND fsync_test)
+    dai_set_test_labels(fsync_test_${i} fsync_limit rvc4)
+    set_property(TEST fsync_test_${i} APPEND PROPERTY ENVIRONMENT "DEPTHAI_SEARCH_TIMEOUT=30000;DEPTHAI_RECONNECT_TIMEOUT=0")
+endforeach()
 
 # Multi-device frame sync test (External and PTP)
 dai_add_test(multi_device_fsync_test src/onhost_tests/multi_device_fsync_test.cpp)
