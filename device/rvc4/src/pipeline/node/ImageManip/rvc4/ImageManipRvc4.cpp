@@ -27,6 +27,7 @@
 #include "utilities/BilinearRemap.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utilities/LinearResize.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 
 namespace dai::gate {
@@ -1805,7 +1806,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
 
                 bool fallbackToWarp = false;
                 try {
-                    cv::resize(cvSrc, cvDst2, cv::Size(dstContentWidth, dstContentHeight));
+                    if(!resizeLinear(cvSrc, cvDst2)) cv::resize(cvSrc, cvDst2, cv::Size(dstContentWidth, dstContentHeight));
                 } catch(const cv::Exception& e) {
                     fallbackToWarp = true;
                 }
