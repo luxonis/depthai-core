@@ -602,6 +602,7 @@ class SpatialFilterWrapper : public Filter {
     void setParams(const FilterParams& params) override {
         if(std::holds_alternative<SpatialFilterParams>(params)) {
             this->params = std::get<SpatialFilterParams>(params);
+            spatialFilter.Init(this->params.alpha, this->params.delta, this->params.numIterations, this->params.holeFillingRadius);
         } else {
             DAI_CHECK_V(false, "Invalid filter params. Expected SpatialFilterParams, got {}", params.index());
         }
