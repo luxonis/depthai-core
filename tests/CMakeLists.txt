@@ -630,6 +630,11 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
+dai_add_test(rvc4_clock_offset_history_test src/onhost_tests/rvc4_clock_offset_history_test.cpp)
+target_sources(rvc4_clock_offset_history_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/ClockOffsetHistory.cpp)
+target_include_directories(rvc4_clock_offset_history_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_clock_offset_history_test onhost ci)
+
 # Bilinear remap of the RVC4 firmware against OpenCV, built from its sources
 if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(rvc4_bilinear_remap_test src/onhost_tests/rvc4_bilinear_remap_test.cpp)
