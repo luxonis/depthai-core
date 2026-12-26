@@ -912,6 +912,10 @@ dai_add_test(stress_test src/ondevice_tests/stress_test.cpp)
 dai_set_test_labels(stress_test ondevice rvc2_all rvc4 rvc4rgb ci_nightly noreplayci)
 set_tests_properties(stress_test PROPERTIES TIMEOUT 600)
 
+# Undistorted camera outputs on RVC4 use the camera buffers on the GPU without a copy
+dai_add_test(rvc4_camera_undistortion_buffers_test src/ondevice_tests/rvc4_camera_undistortion_buffers_test.cpp)
+dai_set_test_labels(rvc4_camera_undistortion_buffers_test ondevice rvc4 rvc4rgb ci noreplayci)  # Replayed frames come from the host and are uploaded
+
 # Camera stream restart test
 dai_add_test(camera_stream_restart_test src/ondevice_tests/camera_stream_restart_test.cpp)
 dai_set_test_labels(camera_stream_restart_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci)  # Replay ignores camera stop/start controls
