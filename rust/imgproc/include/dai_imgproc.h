@@ -121,6 +121,7 @@ int32_t dai_lut_colormap(int32_t map, int32_t rgb, uint8_t* out);
 
 int32_t dai_points_remap(const DaiImage* src_pts, const DaiImage* dst_pts, const float* params, int32_t from_model, int32_t to_model, int32_t flags, uint64_t* first_bad);
 int32_t dai_points_cloud(const DaiImage* depth, const DaiImage* rays, const DaiImage* color, const float* transform, float scale, uint32_t min_depth, uint32_t max_depth, int32_t organized, float* points, uint64_t* count);
+int32_t dai_points_bounds(const uint8_t* points, uint64_t bytes, int32_t point_bytes, float* bounds);
 
 int32_t dai_region_components8(const DaiImage* src_img, const DaiImage* labels_img, int32_t* stats, int32_t capacity, int32_t* count);
 int32_t dai_region_distance_l1(const DaiImage* src_img, const DaiImage* dst_img);

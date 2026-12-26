@@ -1,10 +1,12 @@
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
-#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
 #include "depthai/common/Point3f.hpp"
+#ifndef RVC2_FW
+    #include "imgproc/Points.hpp"
+#endif
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include "depthai/schemas/PointCloudData.pb.h"
     #include "utility/ProtoSerialize.hpp"
@@ -184,52 +186,19 @@ PointCloudData PointCloudData::transformTo(const ImgTransformation& target) cons
     return TransformableCRTP<PointCloudData>::transformTo(target);
 }
 
+#ifndef RVC2_FW
 PointCloudData& PointCloudData::updateBoundingBox() {
-    const auto* rawData = data->getData().data();
-    const auto rawSize = data->getData().size();
-
-    bool foundValid = false;
-    float mnX = 0.f, mnY = 0.f, mnZ = 0.f;
-    float mxX = 0.f, mxY = 0.f, mxZ = 0.f;
-
-    auto update = [&](float x, float y, float z) {
-        if(!foundValid) {
-            mnX = mxX = x;
-            mnY = mxY = y;
-            mnZ = mxZ = z;
-            foundValid = true;
-        } else {
-            mnX = std::min(mnX, x);
-            mnY = std::min(mnY, y);
-            mnZ = std::min(mnZ, z);
-            mxX = std::max(mxX, x);
-            mxY = std::max(mxY, y);
-            mxZ = std::max(mxZ, z);
-        }
-    };
-
-    if(isColor()) {
-        const auto count = rawSize / sizeof(Point3fRGBA);
-        const auto* pts = reinterpret_cast<const Point3fRGBA*>(rawData);
-        for(std::size_t i = 0; i < count; ++i) {
-            update(pts[i].x, pts[i].y, pts[i].z);
-        }
-    } else {
-        const auto count = rawSize / sizeof(Point3f);
-        const auto* pts = reinterpret_cast<const Point3f*>(rawData);
-        for(std::size_t i = 0; i < count; ++i) {
-            update(pts[i].x, pts[i].y, pts[i].z);
-        }
-    }
-
-    minx = mnX;
-    miny = mnY;
-    minz = mnZ;
-    maxx = mxX;
-    maxy = mxY;
-    maxz = mxZ;
+    const auto bytes = data->getData();
+    const auto b = imgproc::pointBounds(bytes.data(), bytes.size(), isColor() ? sizeof(Point3fRGBA) : sizeof(Point3f));
+    minx = b[0];
+    miny = b[1];
+    minz = b[2];
+    maxx = b[3];
+    maxy = b[4];
+    maxz = b[5];
     return *this;
 }
+#endif
 
 PointCloudData& PointCloudData::setColor(bool val) {
     color = val;

@@ -37,5 +37,11 @@ std::size_t pointCloud(const ConstImageView& depthBytes,
     return static_cast<std::size_t>(count);
 }
 
+std::array<float, 6> pointBounds(const std::uint8_t* points, std::size_t bytes, std::size_t pointBytes) {
+    std::array<float, 6> bounds{};
+    check(dai_points_bounds(points, bytes, static_cast<std::int32_t>(pointBytes), bounds.data()), "pointBounds");
+    return bounds;
+}
+
 }  // namespace imgproc
 }  // namespace dai

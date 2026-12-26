@@ -102,7 +102,34 @@ golden::Result cloud(int width, int height, bool color, bool transform, bool org
     return r;
 }
 
+golden::Result bounds(std::size_t count, bool color, std::size_t rest, int firstNan, std::uint64_t seed) {
+    golden::Rng g(seed);
+    const std::size_t pointBytes = color ? 16 : 12;
+    std::vector<std::uint8_t> data(count * pointBytes + rest);
+    for(auto& b : data) b = static_cast<std::uint8_t>(g.next());
+    for(std::size_t i = 0; i < count; ++i)
+        for(int c = 0; c < 3; ++c) {
+            const int k = g.below(50);
+            float v = k == 0                  ? std::numeric_limits<float>::quiet_NaN()
+                      : k == 1 && count < 100 ? std::numeric_limits<float>::infinity() * (g.below(2) ? 1.0f : -1.0f)
+                                              : static_cast<float>(g.below(2000001) - 1000000) / 64.0f;
+            if(v == 0.0f) v = 0.5f;
+            if(i == 0 && c == firstNan) v = std::numeric_limits<float>::quiet_NaN();
+            std::memcpy(&data[i * pointBytes + 4 * c], &v, sizeof v);
+        }
+    const auto b = dai::imgproc::pointBounds(data.data(), data.size(), pointBytes);
+    golden::Result r;
+    r.add(b.data(), sizeof b, Elem::F32);
+    return r;
+}
+
 const std::vector<golden::Case> cases = {
+    {"points/bounds/empty", [] { return bounds(0, false, 11, -1, 1); }},
+    {"points/bounds/1", [] { return bounds(1, false, 0, -1, 2); }},
+    {"points/bounds/13-first-y-nan", [] { return bounds(13, false, 5, 1, 4); }},
+    {"points/bounds/color/7-rest", [] { return bounds(7, true, 15, -1, 5); }},
+    {"points/bounds/color/2-first-z-nan", [] { return bounds(2, true, 0, 2, 6); }},
+    {"points/bounds/color/4099", [] { return bounds(4099, true, 3, -1, 8); }},
     {"points/cloud/organized/37x5", [] { return cloud(37, 5, false, false, true, 0, 65535, 0.001f); }},
     {"points/cloud/sparse/transform/129x3", [] { return cloud(129, 3, false, true, false, 350, 6000, 0.1f); }},
     {"points/cloud/color/organized/transform/65x2", [] { return cloud(65, 2, true, true, true, 100, 65535, 1.0f); }},
