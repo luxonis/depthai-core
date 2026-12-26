@@ -3157,6 +3157,7 @@ void WarpH::buildUndistort(bool enable,
                 break;
             case UndistortOpenCvImpl::BuildStatus::NOT_USED:
             case UndistortOpenCvImpl::BuildStatus::ERROR:
+                undistortImpl = nullptr;
                 this->enableUndistort = false;
                 this->undistortOneShot = false;
                 break;

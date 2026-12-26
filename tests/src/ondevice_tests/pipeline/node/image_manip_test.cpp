@@ -537,6 +537,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
     auto outputQueue = manip->out.createOutputQueue();
     pipeline.start();
 
+    auto undistort = std::make_shared<dai::ImageManipConfig>();
+    undistort->setUndistort(true);
     auto crop = std::make_shared<dai::ImageManipConfig>();
     crop->addCrop(cropRect.x, cropRect.y, cropRect.width, cropRect.height);
     auto convert = std::make_shared<dai::ImageManipConfig>();
@@ -544,9 +546,11 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
     auto passthrough = std::make_shared<dai::ImageManipConfig>();
 
     int sequence = 0;
-    auto process = [&](const std::shared_ptr<dai::ImageManipConfig>& config) {
+    auto process = [&](const std::shared_ptr<dai::ImageManipConfig>& config, const std::vector<float>& distortion = {-0.2F, 0.05F, 0, 0}) {
         auto input = std::make_shared<dai::ImgFrame>();
         input->setCvFrame(image, dai::ImgFrame::Type::BGR888i);
+        input->transformation =
+            dai::ImgTransformation(inputWidth, inputHeight, {{{50, 0, 32}, {0, 50, 24}, {0, 0, 1}}}, dai::CameraModel::Perspective, distortion);
         input->setSequenceNum(sequence);
         configQueue->send(config);
         inputQueue->send(input);
@@ -557,6 +561,7 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
 
     for(int round = 0; round < 2; ++round) {
         CAPTURE(round);
+        const auto undistorted = process(undistort)->getCvFrame();
         auto cropped = process(crop);
         REQUIRE(cropped->getType() == dai::ImgFrame::Type::BGR888i);
         REQUIRE(cropped->getWidth() == cropRect.width);
@@ -576,6 +581,10 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
         REQUIRE(passed->getHeight() == inputHeight);
         CHECK(cv::norm(passed->getCvFrame(), image, cv::NORM_INF) == 0.0);
         CHECK(passed->transformation.getSrcCrops().empty());
+
+        process(undistort);
+        process(undistort, {});
+        CHECK(cv::norm(process(undistort)->getCvFrame(), undistorted, cv::NORM_INF) == 0.0);
     }
     pipeline.stop();
 }

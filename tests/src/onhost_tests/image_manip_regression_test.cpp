@@ -163,4 +163,11 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(manip.getOutputHeight() == 48);
         CHECK(manip.getOutputFrameType() == ImgFrame::Type::RGB888i);
     }
+
+    const std::array<float, 9> intrinsics{50, 0, 32, 0, 50, 24, 0, 0, 1};
+    const std::vector<float> distortion{-0.2F, 0.05F, 0, 0};
+    for(const bool distorted : {true, false, true}) {
+        manip.buildUndistort(true, intrinsics, intrinsics, distorted ? distortion : std::vector<float>{}, std::nullopt, input.type, 64, 48, 64, 48);
+        CHECK(manip.undistortEnabled() == distorted);
+    }
 }
