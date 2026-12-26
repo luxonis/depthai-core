@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-# Give Xvfb a moment to initialize
-sleep 2
+read -r display < <(Xvfb -displayfd 1 -noreset)
+export DISPLAY=":$display"
 
 # Activate Python environment
 source /workspace/venv/bin/activate
