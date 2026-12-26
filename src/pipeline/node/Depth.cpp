@@ -176,6 +176,10 @@ const char* deviceModelZooName(DeviceModelZoo model) {
             return "NEURAL_DEPTH_192X120";
         case DeviceModelZoo::TOF_NEURAL_FUSION_672X804:
             return "TOF_NEURAL_FUSION_672X804";
+        case DeviceModelZoo::TOF_NEURAL_FUSION_1280X800:
+            return "TOF_NEURAL_FUSION_1280X800";
+        case DeviceModelZoo::TOF_NEURAL_FUSION_1024X640:
+            return "TOF_NEURAL_FUSION_1024X640";
     }
     return "UNKNOWN";
 }
@@ -629,8 +633,7 @@ std::vector<Depth::Algorithm> Depth::getSupportedAlgorithms(const std::shared_pt
     const bool isRvc4 = device->getPlatform() == Platform::RVC4;
     auto supportedModels = isRvc4 && hasStereoPair ? device->getSupportedDeviceModels() : std::vector<DeviceModelZoo>{};
     const bool hasNasModel = isModelSupportedByDevice(DEFAULT_NAS_NEURAL_MODEL, supportedModels);
-    const bool hasFusionModels = isModelSupportedByDevice(DeviceModelZoo::NEURAL_DEPTH_MEDIUM, supportedModels)
-                                 && isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_672X804, supportedModels);
+    const bool hasFusionModel = isModelSupportedByDevice(DeviceModelZoo::TOF_NEURAL_FUSION_1280X800, supportedModels);
     supportedModels.erase(std::remove_if(supportedModels.begin(),  // Must run after the composite-backend checks above: keeps only NeuralDepth models
                                          supportedModels.end(),
                                          [](DeviceModelZoo model) {
@@ -658,7 +661,7 @@ std::vector<Depth::Algorithm> Depth::getSupportedAlgorithms(const std::shared_pt
     if(hasTof) {
         supported.push_back(Algorithm::TOF);
     }
-    if(isRvc4 && hasStereoPair && hasTof && hasFusionModels) {
+    if(isRvc4 && hasStereoPair && hasTof && hasFusionModel) {
         supported.push_back(Algorithm::TOF_STEREO_FUSION);
     }
 
@@ -1021,6 +1024,8 @@ void Depth::buildInternal() {
 #endif
             break;
         case Algorithm::TOF_STEREO_FUSION: {
+            const auto model = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800;
+            const float maxFps = beta::node::ToFStereoFusion::getMaxFps(model);
             const auto& pair = *stereoPair;
             auto [left, right] = findCamerasForPair(pipeline, pair, device);
             float fps = gatherWiringInputs(device, pair, left, right, stereoOutputFps_, sizeOverride_).targetFps;
@@ -1030,16 +1035,19 @@ void Depth::buildInternal() {
                         fps = std::min(fps, camera->properties.fps);
                     }
                 }
+                fps = std::min(fps, maxFps);
             }
+            DAI_CHECK_V(
+                fps <= maxFps, "Depth: TOF_STEREO_FUSION with model {} runs at most {} FPS (requested {} FPS).", deviceModelZooName(model), maxFps, fps);
             if(!left) left = pipeline.create<Camera>(device)->build(pair.left, std::nullopt, fps);
             if(!right) right = pipeline.create<Camera>(device)->build(pair.right, std::nullopt, fps);
             tofStereoFusionBackend_ = beta::node::ToFStereoFusion::create(device);
             add(tofStereoFusionBackend_);
-            tofStereoFusionBackend_->build(left, right, fps);
+            tofStereoFusionBackend_->build(left, right, fps, model);
             depthOut_ = &tofStereoFusionBackend_->depth;
             confidenceOut_ = &tofStereoFusionBackend_->confidence;
-            rectifiedLeftOut_ = &tofStereoFusionBackend_->neuralDepth->rectification->output1;
-            rectifiedRightOut_ = &tofStereoFusionBackend_->neuralDepth->rectification->output2;
+            rectifiedLeftOut_ = &tofStereoFusionBackend_->rectification->output1;
+            rectifiedRightOut_ = &tofStereoFusionBackend_->rectification->output2;
             wiredResolution = {left->getMaxRequestedWidth(), left->getMaxRequestedHeight()};
             wiredFps = fps;
             break;

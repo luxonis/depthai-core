@@ -92,6 +92,8 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
 struct LensUdoPackage {
     std::filesystem::path registration;
     std::filesystem::path implementation;
+    bool needsPreparedGraph = false;  // No AArch64 library to prepare the graph on the CPU: SNPE must use the graph stored in the DLC
+    std::vector<const char*> outputTensors = {};  // Outputs of that graph, if the network also uses one of them internally
 };
 
 const std::unordered_map<std::string, LensUdoPackage> lensUdoPackagesByDlc = {
@@ -119,6 +121,8 @@ const std::unordered_map<std::string, LensUdoPackage> lensUdoPackagesByDlc = {
     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc",
      {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageReg.so",
       "/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageImplDsp.so"}},
+    {"TOF_NEURAL_FUSION_1280x800.dlc", {"./libUdoR26PackageReg.so", "./libUdoR26PackageImplDsp.so", true, {"disp_low", "head9", "conf"}}},  // In the firmware package
+    {"TOF_NEURAL_FUSION_1024x640.dlc", {"./libUdoR26PackageReg.so", "./libUdoR26PackageImplDsp.so", true, {"disp_low", "head9", "conf"}}},  // In the firmware package
 };  // Models that are not in this map register no UDOs
 
 std::optional<LensUdoPackage> getLensUdoPackage(const std::string& modelPath) {
@@ -139,7 +143,7 @@ void registerModelUdoPackage(const std::string& modelPath) {
 
     for(const auto& path : {package->registration, package->implementation}) {
         if(!std::filesystem::is_regular_file(path)) {
-            throw std::runtime_error("Missing LENS UDO library for " + modelPath + ": " + path.string());
+            throw std::runtime_error("Missing UDO library for " + modelPath + ": " + path.string());
         }
     }
     dai::gate::UdoRuntime::get().registerSystemPackage(package->registration);  // SNPE packages are process-wide, shared with NNArchive packages
@@ -171,7 +175,8 @@ std::unique_ptr<zdl::SNPE::SNPE> setBuilderOptions(std::unique_ptr<zdl::DlContai
                                                    bool useUserSuppliedBuffers,
                                                    zdl::DlSystem::PlatformConfig platformConfig,
                                                    bool useCaching,
-                                                   bool cpuFixedPointMode) {
+                                                   bool cpuFixedPointMode,
+                                                   const std::vector<const char*>& outputTensors) {
     std::unique_ptr<zdl::SNPE::SNPE> snpe;
     zdl::SNPE::SNPEBuilder snpeBuilder(container.get());
 
@@ -179,7 +184,11 @@ std::unique_ptr<zdl::SNPE::SNPE> setBuilderOptions(std::unique_ptr<zdl::DlContai
         runtimeList.add(runtime);
     }
 
-    snpe = snpeBuilder.setUnconsumedTensorsAsOutputs(1)
+    zdl::DlSystem::StringList outputTensorNames;
+    for(const auto* name : outputTensors) outputTensorNames.append(name);
+    if(!outputTensors.empty()) snpeBuilder.setOutputTensors(outputTensorNames);
+
+    snpe = snpeBuilder.setUnconsumedTensorsAsOutputs(outputTensors.empty())
                .setSingleThreadedInit(1)
                .setOutputLayers({})
                .setDebugMode(0)
@@ -231,7 +240,8 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
      {"/etc/models/luxonis/LENS_XN_input_180x288_output_180x288_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
      {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
-    {dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804, {"TOF_NEURAL_FUSION_804x672_M.dlc"}},
+    {dai::DeviceModelZoo::TOF_NEURAL_FUSION_1280X800, {"TOF_NEURAL_FUSION_1280x800.dlc"}},
+    {dai::DeviceModelZoo::TOF_NEURAL_FUSION_1024X640, {"TOF_NEURAL_FUSION_1024x640.dlc"}},
 };
 
 std::string NeuralNetwork::resolveModelPath(dai::DeviceModelZoo modelType) {
@@ -241,7 +251,7 @@ std::string NeuralNetwork::resolveModelPath(dai::DeviceModelZoo modelType) {
     });
 
     if(pathIt == candidatePaths.end()) {
-        throw std::runtime_error("No model available for requested device model (DLC or required LENS UDO libraries missing).");
+        throw std::runtime_error("No model available for requested device model (DLC or required UDO libraries missing).");
     }
 
     return *pathIt;
@@ -387,8 +397,12 @@ void NeuralNetwork::buildStage1() {
         numInferenceThreads = 1;
     }
 
+    const auto udoPackage = getLensUdoPackage(selectedModelPath);
+    const bool useCaching = udoPackage && udoPackage->needsPreparedGraph;
+    const auto outputTensors = udoPackage ? udoPackage->outputTensors : std::vector<const char*>{};
     for(int i = 0; i < numInferenceThreads; i++) {
-        auto model = setBuilderOptions(container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, false, false);
+        auto model = setBuilderOptions(
+            container, runtime, runtimeList, performanceProfile, executionPriorityHint, true, platformConfig, useCaching, false, outputTensors);
         if(!model) {
             auto message = fmt::format(
                 "Couldn't build the model for the {} runtime: {}", zdl::DlSystem::RuntimeList::runtimeToString(runtime), zdl::DlSystem::getLastErrorString());
@@ -479,7 +493,7 @@ void NeuralNetwork::threadedRun(int threadId) {
         auto tBeforeExecute = std::chrono::steady_clock::now();
         auto execStatus = models[threadId]->execute(inputBufferMap, outputBufferMap);  // TODO(Morato) Using the C API should allow better error handling
         if(!execStatus) {
-            logger->error("Error while executing the NN model.");
+            logger->error("Error while executing the NN model: {}", zdl::DlSystem::getLastErrorString());
             skipInference = true;
         }
         auto tAfterExecute = std::chrono::steady_clock::now();

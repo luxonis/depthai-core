@@ -150,8 +150,8 @@ class Depth : public DeviceNodeGroup {
      *
      * These are the backend's rectified inputs, not aligned to setAlignTo().
      * Their size/format and timing follow the backend; depth postprocessing may
-     * change depth resolution. For TOF_STEREO_FUSION these belong to the neural
-     * stereo branch, while fused depth is in the ToF sensor's frame.
+     * change depth resolution. For TOF_STEREO_FUSION the fused depth is in the
+     * view of the rectified left image.
      */
     Node::Output& rectifiedLeft();
 

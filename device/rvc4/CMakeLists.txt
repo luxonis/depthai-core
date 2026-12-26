@@ -591,7 +591,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ImageAlign/ImageAlignGPU.cpp
     src/pipeline/node/ImageAlign/ImageAlign.cpp
     src/pipeline/node/ToF/ToF.cpp
-    src/pipeline/node/ToF/BleedingFilter.cpp
     ${DEPTHAI_DEVICE_TOF_SOURCES}
 
     # Camera
@@ -1023,15 +1022,20 @@ target_compile_definitions(depthai-device-core PRIVATE DEPTHAI_INTERNAL_DEVICE_B
 # )
 
 # Add device models
-DepthaiModelsKbDownload(
-    FOLDER      "${DEPTHAI_DEVICE_BINARY_DIR}" # Placed next to the executable in the fwp
-    OUTPUT_LIST DEPTHAI_MODELS_KB_RESOURCE_LIST # List of output resources
-    MATURITY    "${DEPTHAI_MODELS_KB_MATURITY}" # Maturity
-    VERSION     "${DEPTHAI_MODELS_KB_VERSION}" # Version directory, may be empty
-    PATH_PREFIX "${DEPTHAI_MODELS_KB_PATH_PREFIX}" # Path under the repository
-    NAME        "${DEPTHAI_MODELS_KB_TOF_FUSION_NAME}"
-    SHA256      "${DEPTHAI_MODELS_KB_TOF_FUSION_SHA256}"
-)
+foreach(_model IN LISTS DEPTHAI_MODELS_KB_TOF_FUSION_FILES)
+    string(REPLACE "=" ";" _model "${_model}")
+    list(GET _model 0 _model_name)
+    list(GET _model 1 _model_sha256)
+    DepthaiModelsKbDownload(
+        FOLDER      "${DEPTHAI_DEVICE_BINARY_DIR}" # Placed next to the executable in the fwp
+        OUTPUT_LIST DEPTHAI_MODELS_KB_RESOURCE_LIST # List of output resources
+        MATURITY    "${DEPTHAI_MODELS_KB_MATURITY}" # Maturity
+        VERSION     "${DEPTHAI_MODELS_KB_VERSION}" # Version directory, may be empty
+        PATH_PREFIX "${DEPTHAI_MODELS_KB_PATH_PREFIX}" # Path under the repository
+        NAME        "${_model_name}"
+        SHA256      "${_model_sha256}"
+    )
+endforeach()
 
 # ---------------------------------------------------------------------
 # Create final device executable from the core library

@@ -6,11 +6,10 @@ import depthai as dai
 
 
 with dai.Pipeline() as pipeline:
-    left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B, sensorFps=30)
-    right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C, sensorFps=30)
+    left = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+    right = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
     fusion = pipeline.create(dai.beta.node.ToFStereoFusion).build(left, right)
     fusion.initialConfig.confidenceThreshold = 0.3
-    fusion.initialConfig.setCropToOverlap(True)
 
     depth_queue = fusion.depth.createOutputQueue()
 
