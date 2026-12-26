@@ -238,13 +238,14 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     DeviceInfo deviceInfo;
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
+    std::vector<DeviceInfo> devices;
     do {
         int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
         if(first) {
             timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
             first = false;
         }
-        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
+        devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
@@ -287,7 +288,13 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         }
     }
 
-    if(!found) std::tie(found, deviceInfo) = XLinkConnection::getFirstDevice(X_LINK_BOOTED);
+    if(!found) {
+        auto booted = std::find_if(devices.begin(), devices.end(), [](const DeviceInfo& d) { return d.state == X_LINK_BOOTED && d.status == X_LINK_SUCCESS; });
+        if(booted != devices.end()) {
+            found = true;
+            deviceInfo = *booted;
+        }
+    }
 
     return {found, deviceInfo};
 }
