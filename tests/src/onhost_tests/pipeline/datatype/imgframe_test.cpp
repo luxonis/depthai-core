@@ -934,18 +934,24 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
 
 TEST_CASE("colorizeDepthFrame gives integer depth the colors of the same depth in float", "[ImgFrame][OpenCV]") {
     const auto type = GENERATE(CV_16UC1, CV_8UC1);
-    const auto range = GENERATE(std::pair{300.0f, 12000.0f}, std::pair{0.0f, 0.0f}, std::pair{20.0f, 200.0f});  // {0, 0}: from the depth itself
+    const auto range = GENERATE(std::pair{300.0f, 12000.0f},
+                                std::pair{0.0f, 0.0f},  // From the depth itself
+                                std::pair{20.0f, 200.5f},
+                                std::pair{-5.0f, 3000.0f},
+                                std::pair{-5.0f, -3.0f},
+                                std::pair{100.0f, 70000.0f});
+    const auto colormap = GENERATE(cv::COLORMAP_JET, cv::COLORMAP_TURBO);
     const bool useLog = GENERATE(true, false);
-    CAPTURE(type, range.first, range.second, useLog);
-    cv::Mat depth(400, 640, type);
+    CAPTURE(type, range.first, range.second, colormap, useLog);
+    cv::Mat depth(400, 641, type);
     cv::RNG rng(1);
     rng.fill(depth, cv::RNG::UNIFORM, 0, type == CV_16UC1 ? 14000 : 256);
     depth.colRange(0, 100).setTo(0);
     cv::Mat depthFloat;
     depth.convertTo(depthFloat, CV_32F);
 
-    const auto expected = dai::utility::colorizeDepthFrame(depthFloat, range.first, range.second, cv::COLORMAP_JET, useLog);
-    const auto colored = dai::utility::colorizeDepthFrame(depth, range.first, range.second, cv::COLORMAP_JET, useLog);
+    const auto expected = dai::utility::colorizeDepthFrame(depthFloat, range.first, range.second, colormap, useLog);
+    const auto colored = dai::utility::colorizeDepthFrame(depth, range.first, range.second, colormap, useLog);
     REQUIRE(cv::norm(colored, expected, cv::NORM_INF) == 0);
     REQUIRE(cv::countNonZero(colored.colRange(0, 100).clone().reshape(1)) == 0);
 }
