@@ -816,6 +816,7 @@ if(DEPTHAI_ENABLE_CURL)
     target_link_libraries(model_zoo_download_test PRIVATE httplib::httplib)
     dai_set_test_labels(model_zoo_download_test onhost ci)
     set_property(TEST model_zoo_download_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT=10000")
+    set_tests_properties(model_zoo_download_test PROPERTIES FAIL_REGULAR_EXPRESSION "\\[warning\\]")
 endif()
 
 # Model description tests
