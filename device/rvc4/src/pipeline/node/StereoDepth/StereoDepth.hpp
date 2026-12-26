@@ -1,11 +1,10 @@
 #pragma once
 #include <stdint.h>
 
-#include "depthai/pipeline/node/StereoDepth.hpp"
-
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/properties/Properties.hpp"
 #include "depthai/properties/StereoDepthProperties.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -136,26 +135,11 @@ class StereoDepth : public dai::node::StereoDepth {
     dai::LockingQueue<DescriptorOut> descriptorOut;
     dai::LockingQueue<StereoOut> stereoOut;
 
-    template <typename T>
-    void combineLevels(T* reference, T* downScaled, T* out, uint32_t referenceWidth, uint32_t numDisparities = 64);
-    void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame,
-                         std::shared_ptr<dai::ImgFrame>& disparityFrameDs,
-                         std::shared_ptr<dai::ImgFrame>& out,
-                         uint16_t maxDisp,
-                         int downscaled);
+    void combineDispMaps(dai::ImgFrame& disparityFrame, const dai::ImgFrame& disparityFrameDs, uint16_t maxDisp);
 
     void disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor);
 
-    void leftRightCheck(
-        uint16_t* disp_LR,
-        uint16_t* disp_RL,
-        uint8_t* _conf_LR,
-        uint8_t* _conf_RL,
-        uint16_t* out,
-        uint32_t width,
-        uint32_t height,
-        uint32_t threshold,
-        bool primarySearchR2L);
+    void leftRightCheck(dai::ImgFrame& disparityFrame, const dai::ImgFrame& otherDisparityFrame, uint32_t threshold, bool primarySearchR2L);
     void confidenceInvalidation(uint16_t* inDisp, uint8_t* inConf, uint16_t* outDisp, uint32_t width, uint32_t height, uint32_t threshold);
 
     cv::Mat map_x_l, map_y_l;
@@ -166,8 +150,7 @@ class StereoDepth : public dai::node::StereoDepth {
     cv::Mat cv_KRect_left, cv_KRect_right;  // rectified intrinsics
     float fixedNumerator = 0;
     bool extendedMode = false;
-    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment =
-        dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
 };
 
 }  // namespace gate
