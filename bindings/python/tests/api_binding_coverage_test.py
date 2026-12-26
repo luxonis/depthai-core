@@ -513,3 +513,14 @@ def test_host_node_link_args_links_and_checks_types():
             sink.link_args(manip.out, manip.out)
         with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
             pipeline.create(NNDataSink).build(manip.out)
+
+
+def test_auto_calibration_config_field_names_and_defaults():
+    cfg = dai.AutoCalibrationConfig()
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.ON_START
+    assert cfg.maxImagesPerRecalibration == 10
+    assert not hasattr(cfg, "maxImagesPerReacalibration")
+    cfg.mode = dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    cfg.maxImagesPerRecalibration = 7
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    assert cfg.maxImagesPerRecalibration == 7
