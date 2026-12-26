@@ -425,7 +425,10 @@ void checkDetections(const dai::ImgDetections& output, const Json& expected) {
 void checkClassificationCase(const std::string& caseName, const std::string& platform, std::optional<bool> softmaxOverride = std::nullopt) {
     const auto fixture = loadFixture("ClassificationParser", caseName);
     const auto output = runParser<dai::beta::node::ClassificationParser, dai::beta::Classifications>(fixture, platform, [&](auto& parser) {
-        if(softmaxOverride) parser.setSoftmax(*softmaxOverride);
+        if(softmaxOverride) {
+            parser.setSoftmax(*softmaxOverride);
+            parser.setOutputLayerName(fixture.json.at("tensors").at(0).at("name").template get<std::string>());
+        }
     });
     const auto& expected = fixture.json.at("expected");
     REQUIRE_FALSE(output->classes.empty());
@@ -439,7 +442,7 @@ void checkClassificationCase(const std::string& caseName, const std::string& pla
 TEST_CASE("ClassificationParser matches efficientnet-lite golden output", "[beta][parser][onhost]") {
     const std::string platform = GENERATE("RVC2", "RVC4");
     CAPTURE(platform);
-    // This recorded tensor is post-softmax; the RVC4 archive describes the logits emitted by its live DLC.
+    // This recorded tensor is post-softmax; the archives on the hub can describe the logits of the live model, under another tensor name.
     checkClassificationCase("efficientnet-lite", platform, true);
 }
 
