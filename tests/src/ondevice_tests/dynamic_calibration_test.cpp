@@ -913,7 +913,7 @@ TEST_CASE("DynamicCalibration: world constraints start with distortion refinemen
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: runs on the host by default, on the device only on RVC4") {
+TEST_CASE("DynamicCalibration: runs on the host by default, on the device on RVC2 and RVC4") {
     auto device = std::make_shared<dai::Device>();
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
@@ -921,11 +921,6 @@ TEST_CASE("DynamicCalibration: runs on the host by default, on the device only o
     REQUIRE(dynCalib->runOnHost());
     REQUIRE(dynCalib->sync->runOnHost());
 
-    if(device->getPlatform() != dai::Platform::RVC4) {
-        REQUIRE_THROWS(dynCalib->setRunOnHost(false));
-        REQUIRE(dynCalib->runOnHost());
-        return;
-    }
     dynCalib->setRunOnHost(false);
     REQUIRE_FALSE(dynCalib->runOnHost());
     REQUIRE_FALSE(dynCalib->sync->runOnHost());
@@ -934,13 +929,37 @@ TEST_CASE("DynamicCalibration: runs on the host by default, on the device only o
     REQUIRE(dynCalib->sync->runOnHost());
 }
 
-TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
+TEST_CASE("DynamicCalibration: an RVC2 device refuses what only the host can calibrate") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC2) {
+        SKIP("Only the calibration on RVC2 has these limits");
+    }
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, true);
+    dynCalib->setRunOnHost(false);
+
+    SECTION("three cameras") {
+        auto rgb = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+        rgb->requestOutput({1280, 800}, dai::ImgFrame::Type::NV12)->link(dynCalib->rgb);
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("calibrates two cameras"));
+    }
+    SECTION("world constraints") {
+        dai::WorldConstraints constraints;
+        constraints.markerSizes.emplace_back(0, 0.1f);
+        dynCalib->setWorldConstraints(constraints);
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("does not support world constraints"));
+    }
+    SECTION("distortion refinements") {
+        p.setCalibrationData(getRefinedHandler());
+        p.enableDistortionRefinement();
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("does not support distortion refinements"));
+    }
+}
+
+TEST_CASE("DynamicCalibration: calibrates on the device") {
     TestHelper helper;
 
     auto device = std::make_shared<dai::Device>();
-    if(device->getPlatform() != dai::Platform::RVC4) {
-        SKIP("Running DynamicCalibration on the device requires an RVC4 device");
-    }
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
     dynCalib->setRunOnHost(false);
@@ -963,7 +982,7 @@ TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
         commandInput->send(dai::DynamicCalibrationControl::loadImage());
         // Timed, so a frame group lost to a slow node start fails the test instead of blocking it.
         bool coverageTimedOut = true;
-        auto coverage = coverageOutput->get<dai::CoverageData>(10s, coverageTimedOut);
+        auto coverage = coverageOutput->get<dai::CoverageData>(60s, coverageTimedOut);
         REQUIRE_FALSE(coverageTimedOut);
         REQUIRE(coverage != nullptr);
         REQUIRE(coverage->coverageAcquired > 0.0f);
@@ -976,7 +995,7 @@ TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
     REQUIRE(metrics != nullptr);
 
     commandInput->send(dai::DynamicCalibrationControl::calibrate(true));
-    auto result = calibrationOutput->get<dai::DynamicCalibrationResult>(30s, timedOut);
+    auto result = calibrationOutput->get<dai::DynamicCalibrationResult>(60s, timedOut);
     REQUIRE_FALSE(timedOut);
     REQUIRE(result != nullptr);
     if(result->calibrationData.has_value()) {
@@ -996,11 +1015,8 @@ TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: on the RVC4 device, loads camera frames and applies a calibration") {
+TEST_CASE("DynamicCalibration: on the device, loads camera frames and applies a calibration") {
     auto device = std::make_shared<dai::Device>();
-    if(device->getPlatform() != dai::Platform::RVC4) {
-        SKIP("Running DynamicCalibration on the device requires an RVC4 device");
-    }
     // The cameras feed the Sync subnode on the device: no frame crosses the link, only commands and results.
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, true);

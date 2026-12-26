@@ -54,8 +54,11 @@
 
     #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
         #include "depthai/properties/AutoCalibrationProperties.hpp"
-        #include "depthai/properties/DynamicCalibrationProperties.hpp"
     #endif
+#endif
+
+#if defined(RVC2_FW) || defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
+    #include "depthai/properties/DynamicCalibrationProperties.hpp"
 #endif
 
 #ifdef DEPTHAI_HAVE_BETA
@@ -156,8 +159,11 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ToFDepthConfidenceFilterProperties)
 
     #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, AutoCalibrationProperties)
-DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, DynamicCalibrationProperties)
     #endif
+#endif
+
+#if defined(RVC2_FW) || defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, DynamicCalibrationProperties)
 #endif
 
 #ifdef DEPTHAI_HAVE_BETA

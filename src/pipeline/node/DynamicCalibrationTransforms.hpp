@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <depthai/common/StereoPair.hpp>
 #include <depthai/device/CalibrationHandler.hpp>
@@ -9,6 +11,8 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <variant>
 #include <vector>
 
 namespace dai {
@@ -16,6 +20,78 @@ namespace node {
 namespace detail {
 
 using StereoDepthAlign = StereoDepthConfig::AlgorithmControl::DepthAlign;
+
+inline bool isModularCameraBoard(const std::string& productName,
+                                 const std::string& boardName) {  // User-mounted cameras: DCL must not force a perpendicular baseline
+    const auto containsFfc = [](std::string name) {
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return name.find("FFC") != std::string::npos;
+    };
+    return containsFfc(productName) || containsFfc(boardName);
+}
+
+inline std::vector<CameraBoardSocket> buildSocketConnection(const EepromData& eepromData) {
+    std::vector<CameraBoardSocket> referencedSockets;
+    referencedSockets.reserve(eepromData.cameraData.size());
+    for(const auto& [socket, info] : eepromData.cameraData) {
+        (void)socket;
+        if(info.extrinsics.toCameraSocket != CameraBoardSocket::AUTO) {
+            referencedSockets.push_back(info.extrinsics.toCameraSocket);
+        }
+    }
+
+    std::vector<CameraBoardSocket> headCandidates;
+    headCandidates.reserve(eepromData.cameraData.size());
+    for(const auto& [socket, info] : eepromData.cameraData) {
+        (void)info;
+        if(std::find(referencedSockets.begin(), referencedSockets.end(), socket) == referencedSockets.end()) {
+            headCandidates.push_back(socket);
+        }
+    }
+
+    if(headCandidates.size() != 1) {
+        throw std::runtime_error("Calibration must contain a single socketConnection head.");
+    }
+
+    std::vector<CameraBoardSocket> connection;
+    connection.reserve(eepromData.cameraData.size());
+
+    auto currentSocket = headCandidates.front();
+    while(currentSocket != CameraBoardSocket::AUTO) {
+        if(std::find(connection.begin(), connection.end(), currentSocket) != connection.end()) {
+            throw std::runtime_error("Cyclic socketConnection detected in calibration.");
+        }
+
+        const auto currentIt = eepromData.cameraData.find(currentSocket);
+        if(currentIt == eepromData.cameraData.end()) {
+            throw std::runtime_error("socketConnection references a socket missing from calibration.");
+        }
+
+        connection.push_back(currentSocket);
+        currentSocket = currentIt->second.extrinsics.toCameraSocket;
+    }
+
+    if(connection.size() != eepromData.cameraData.size()) {
+        throw std::runtime_error("Calibration socketConnection does not cover all calibrated sockets.");
+    }
+
+    return connection;
+}
+
+inline std::vector<std::vector<float>> computeBaseToSocketTransform(const CalibrationHandler& currentCalibration,
+                                                                    const std::variant<CameraBoardSocket, HousingCoordinateSystem>& boardSocketBase,
+                                                                    CameraBoardSocket boardSocket) {
+    if(const auto* cameraBase = std::get_if<CameraBoardSocket>(&boardSocketBase)) {
+        if(*cameraBase == boardSocket) {
+            return {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+        }
+        return currentCalibration.getCameraExtrinsics(*cameraBase, boardSocket, false, LengthUnit::METER);
+    }
+
+    auto socketToHousingTransform = currentCalibration.getHousingCalibration(boardSocket, HousingCoordinateSystem::AUTO, false, LengthUnit::METER);
+    matrix::invertSe3Matrix4x4InPlace(socketToHousingTransform);
+    return socketToHousingTransform;
+}
 
 inline StereoDepthAlign defaultStereoDepthAlignment(const StereoPair& pair, const CalibrationHandler& calibration, Platform platform) {
     if(platform == Platform::RVC4) {  // Same CAM_A proximity rule as the RVC4 firmware: keep both in sync

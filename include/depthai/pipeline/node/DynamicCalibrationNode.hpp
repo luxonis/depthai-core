@@ -37,8 +37,9 @@ namespace node {
 /**
  * @brief Dynamic calibration node. Performs calibration check and dynamically calibrates the device
  *
- * The node runs on the host by default. On RVC4 it can run on the device with setRunOnHost(false), so no
+ * The node runs on the host by default. It can run on the device with setRunOnHost(false), so no
  * camera frames cross the link: only control and result messages are exchanged with the host.
+ * On RVC2 the device calibrates two cameras, without world constraints and distortion refinements.
  *
  * Calibrated cameras retain their DCL-produced poses relative to housing when available.
  * Other cameras preserve their measured factory transforms from the default stereo-depth reference camera
@@ -150,7 +151,9 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     /**
      * Specify whether to run on host or device.
-     * By default, the node runs on the host. Running on the device is supported only on RVC4.
+     * By default, the node runs on the host. Running on the device is supported on RVC2 and RVC4.
+     * An RVC2 device calibrates only on idle time: an image pair takes 6 to 20 seconds, and up to three minutes when
+     * the pipeline also sends full resolution images to the host over Ethernet.
      * The Sync subnode follows the placement of the node.
      */
     void setRunOnHost(bool runOnHost);
@@ -282,7 +285,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     bool slept = false;
     std::optional<DynamicCalibrationControl::Commands::StartCalibration> startCalibrationCommand;
 
-    bool runOnHostVar = true;  // Device placement only on RVC4
+    bool runOnHostVar = true;
 
     bool oldCalibrationWarningIssued = false;
 

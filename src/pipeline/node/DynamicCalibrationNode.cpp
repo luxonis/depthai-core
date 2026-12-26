@@ -16,7 +16,6 @@
 #include <ThreadControl.hpp>
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -170,12 +169,8 @@ void addDynamicCalibrationResultTelemetry(DynamicCalibrationTelemetryAggregateSt
     }
 }
 
-bool isModularCameraBoard(const std::string& productName, const std::string& boardName) {  // User-mounted cameras: DCL must not force a perpendicular baseline
-    const auto containsFfc = [](std::string name) {
-        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        return name.find("FFC") != std::string::npos;
-    };
-    return containsFfc(productName) || containsFfc(boardName);
+bool canRunOnDevice(Platform platform) {
+    return platform == Platform::RVC2 || platform == Platform::RVC4;
 }
 
 std::string joinIds(const std::vector<int32_t>& ids) {
@@ -235,69 +230,6 @@ std::vector<std::vector<float>> DclUtils::calibrationHandleToTransform(const std
     calibration->getTvec(tvec);
     return matrix::toVecMatrix4x4(matrix::createTransformationMatrix(
         matrix::rvecToRotationMatrix(rvecDouble), dai::Point3f{static_cast<float>(tvec[0]), static_cast<float>(tvec[1]), static_cast<float>(tvec[2])}));
-}
-
-std::vector<CameraBoardSocket> DclUtils::buildSocketConnection(const EepromData& eepromData) {
-    std::vector<CameraBoardSocket> referencedSockets;
-    referencedSockets.reserve(eepromData.cameraData.size());
-    for(const auto& [socket, info] : eepromData.cameraData) {
-        (void)socket;
-        if(info.extrinsics.toCameraSocket != CameraBoardSocket::AUTO) {
-            referencedSockets.push_back(info.extrinsics.toCameraSocket);
-        }
-    }
-
-    std::vector<CameraBoardSocket> headCandidates;
-    headCandidates.reserve(eepromData.cameraData.size());
-    for(const auto& [socket, info] : eepromData.cameraData) {
-        (void)info;
-        if(std::find(referencedSockets.begin(), referencedSockets.end(), socket) == referencedSockets.end()) {
-            headCandidates.push_back(socket);
-        }
-    }
-
-    if(headCandidates.size() != 1) {
-        throw std::runtime_error("Calibration must contain a single socketConnection head.");
-    }
-
-    std::vector<CameraBoardSocket> connection;
-    connection.reserve(eepromData.cameraData.size());
-
-    auto currentSocket = headCandidates.front();
-    while(currentSocket != CameraBoardSocket::AUTO) {
-        if(std::find(connection.begin(), connection.end(), currentSocket) != connection.end()) {
-            throw std::runtime_error("Cyclic socketConnection detected in calibration.");
-        }
-
-        const auto currentIt = eepromData.cameraData.find(currentSocket);
-        if(currentIt == eepromData.cameraData.end()) {
-            throw std::runtime_error("socketConnection references a socket missing from calibration.");
-        }
-
-        connection.push_back(currentSocket);
-        currentSocket = currentIt->second.extrinsics.toCameraSocket;
-    }
-
-    if(connection.size() != eepromData.cameraData.size()) {
-        throw std::runtime_error("Calibration socketConnection does not cover all calibrated sockets.");
-    }
-
-    return connection;
-}
-
-std::vector<std::vector<float>> DclUtils::computeBaseToSocketTransform(const CalibrationHandler& currentCalibration,
-                                                                       const std::variant<CameraBoardSocket, HousingCoordinateSystem>& boardSocketBase,
-                                                                       CameraBoardSocket boardSocket) {
-    if(const auto* cameraBase = std::get_if<CameraBoardSocket>(&boardSocketBase)) {
-        if(*cameraBase == boardSocket) {
-            return {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
-        }
-        return currentCalibration.getCameraExtrinsics(*cameraBase, boardSocket, false, LengthUnit::METER);
-    }
-
-    auto socketToHousingTransform = currentCalibration.getHousingCalibration(boardSocket, HousingCoordinateSystem::AUTO, false, LengthUnit::METER);
-    matrix::invertSe3Matrix4x4InPlace(socketToHousingTransform);
-    return socketToHousingTransform;
 }
 
 class DynamicCalibration::Impl {
@@ -415,7 +347,7 @@ const DynamicCalibration::ConnectedSensor* DynamicCalibration::findConnectedSens
 }
 
 void DynamicCalibration::setRunOnHost(bool runOnHost) {
-    DAI_CHECK_V(runOnHost || !device || device->getPlatform() == Platform::RVC4, "DynamicCalibration: running on device is supported only on RVC4");
+    DAI_CHECK_V(runOnHost || !device || canRunOnDevice(device->getPlatform()), "DynamicCalibration: running on device is supported only on RVC2 and RVC4");
     runOnHostVar = runOnHost;
     sync->setRunOnHost(runOnHost);  // Sync follows the node, otherwise every frame would still cross the link
 }
@@ -481,7 +413,7 @@ void DynamicCalibration::buildInternal() {
 
 void DynamicCalibration::postBuildStage() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // Checked again here: setRunOnHost() cannot check a node without a device
-    DAI_CHECK_V(runOnHostVar || (device && device->getPlatform() == Platform::RVC4), "DynamicCalibration: running on device requires an RVC4 device");
+    DAI_CHECK_V(runOnHostVar || (device && canRunOnDevice(device->getPlatform())), "DynamicCalibration: running on device requires an RVC2 or RVC4 device");
     auto eraseIfUnused = [&](const std::string& name) {
         auto it = inputs.find({inputs.name, name});
         if(it != inputs.end() && !it->second.isConnected() && inputs.size() > 1) {
@@ -493,6 +425,14 @@ void DynamicCalibration::postBuildStage() {
     eraseIfUnused(leftInputName);
     eraseIfUnused(rightInputName);
     eraseIfUnused(rgbInputName);
+
+    if(!runOnHostVar && device->getPlatform() == Platform::RVC2) {  // Its firmware has a smaller solver, for one pair of cameras
+        const auto cameras = std::count_if(inputs.begin(), inputs.end(), [](const auto& input) { return input.second.isConnected(); });
+        DAI_CHECK_V(cameras <= 2, "DynamicCalibration on an RVC2 device calibrates two cameras, {} are connected. Use setRunOnHost(true)", cameras);
+        DAI_CHECK_V(!properties.worldConstraints, "DynamicCalibration on an RVC2 device does not support world constraints. Use setRunOnHost(true)");
+        DAI_CHECK_V(!getParentPipeline().isDistortionRefinementEnabled() || device->getCalibration().getEepromData().distortionRefinements.empty(),
+                    "DynamicCalibration on an RVC2 device does not support distortion refinements. Use setRunOnHost(true)");
+    }
 #endif
 }
 
@@ -503,7 +443,7 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    const std::vector<float>& distortionOverride,
                                                                                    const CameraModel distortionModelOverride,
                                                                                    bool distortionRefinement) {
-    const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
+    const auto baseToSocketTransform = detail::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
     std::optional<DistortionRefinement> refinement;
     if(distortionRefinement) {
         const auto eeprom = currentCalibration.getEepromData();
@@ -1395,7 +1335,7 @@ void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): 
         } catch(const std::exception& ex) {
             logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
         }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        pimplDCL->perpendicularOpticalAxis = !detail::isModularCameraBoard(productName, boardName);
         logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
                       pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
                       productName,
@@ -1436,7 +1376,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     auto eepromData = calibrationHandler.getEepromData();
 
     try {
-        socketsInHandler = DclUtils::buildSocketConnection(eepromData);
+        socketsInHandler = detail::buildSocketConnection(eepromData);
     } catch(const std::exception& ex) {
         logger->error("Failed to build calibration socketConnection: {}", ex.what());
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
