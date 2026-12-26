@@ -137,7 +137,9 @@ def main() -> int:
                 status = normalize_name(result_match.group("status").lstrip("*"))
                 if status == "Passed":
                     results[config][num] = "passed"
-                elif status.startswith("Skipped") or status == "Not Run (Disabled)":
+                elif status == "Not Run (Disabled)":
+                    results[config][num] = "disabled"
+                elif status.startswith("Skipped"):
                     results[config][num] = "skipped"
                 else:
                     results[config][num] = "failed"
@@ -176,7 +178,8 @@ def main() -> int:
                 print(f"| {config} | n/a | n/a | n/a |")
             elif summary is None:
                 failed = len(failures[config])  # ctest counts skipped tests as passed
-                total = len(set(results[config]) | set(failures[config]))
+                counted = {num for num, status in results[config].items() if status != "disabled"}
+                total = len(counted | set(failures[config]))
                 print(f"| {config} (incomplete, no ctest summary) | {total - failed} | {failed} | {total} |")
             else:
                 passed, failed, total = summary
