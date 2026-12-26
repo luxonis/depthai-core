@@ -152,7 +152,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     /**
      * Specify whether to run on host or device.
      * By default, the node runs on the host. Running on the device is supported on RVC2 and RVC4.
-     * An RVC2 device calibrates only on idle time: an image pair takes 6 to 20 seconds, and more than a minute when
+     * An RVC2 device calibrates only on idle time: an image pair takes 6 to 20 seconds, and up to three minutes when
      * the pipeline also sends full resolution images to the host over Ethernet.
      * The Sync subnode follows the placement of the node.
      */
