@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "fp16/fp16.h"
 #include "golden.hpp"
 
 namespace {
@@ -98,6 +99,38 @@ Result halves(std::size_t count, std::uint64_t seed) {
     return r;
 }
 
+Result quantized(Elem srcElem, Elem dstElem, std::size_t count, int offset, float scale, float zeroPoint, std::uint64_t seed) {
+    golden::Rng g(seed);
+    const std::size_t srcSize = ip::elemSize(srcElem), dstSize = ip::elemSize(dstElem);
+    const float specials[] = {0.0f, -0.0f, HUGE_VALF, -HUGE_VALF, std::nanf(""), 1e-45f, 0.49999997f, 0.5f, 1.5f, -0.5f, 254.5f, 255.5f, 65535.5f, 3e38f};
+    std::vector<std::uint8_t> src(offset + count * srcSize);
+    for(std::size_t i = 0; i < count; ++i) {
+        std::uint8_t* at = src.data() + offset + i * srcSize;
+        const float tie = (static_cast<float>(g.below(70000)) - 100.0f + 0.5f - zeroPoint) * scale;
+        const float f = g.below(4) == 0   ? specials[g.below(14)]
+                        : g.below(2) == 0 ? tie
+                                          : static_cast<float>(g.below(2000001) - 1000000) * 1e-6f * 300.0f * scale;
+        if(srcElem == Elem::U8) {
+            at[0] = static_cast<std::uint8_t>(count % 256 == 0 ? i : g.next());
+        } else if(srcElem == Elem::F16) {
+            const auto h = static_cast<std::uint16_t>(count == 65536 ? i : g.below(2) == 0 ? fp16_ieee_from_fp32_value(f) : g.next());
+            std::memcpy(at, &h, 2);
+        } else {
+            std::memcpy(at, &f, 4);
+        }
+    }
+    std::vector<std::uint8_t> dst(count * dstSize + 2 * golden::Plane::margin);
+    golden::Rng guard(seed + 1);
+    for(auto& b : dst) b = static_cast<std::uint8_t>(guard.next());
+    const std::vector<std::uint8_t> before = dst;
+    ip::quantize(src.data() + offset, count * srcSize, srcElem, scale, zeroPoint, dst.data() + golden::Plane::margin, count * dstSize, dstElem);
+    Result r;
+    r.add(dst.data() + golden::Plane::margin, count * dstSize);
+    r.outsideChanged = !std::equal(dst.begin(), dst.begin() + golden::Plane::margin, before.begin())
+                       || !std::equal(dst.end() - golden::Plane::margin, dst.end(), before.end() - golden::Plane::margin);
+    return r;
+}
+
 std::vector<golden::Case> cases() {
     std::vector<golden::Case> out;
     const auto add = [&](const std::string& name, std::function<Result()> run) { out.push_back({"tensor.g/" + name, std::move(run)}); };
@@ -136,6 +169,29 @@ std::vector<golden::Case> cases() {
     for(const std::size_t count : {1, 7, 8, 9, 15, 16, 17, 31, 33, 1000, 65536, 300000}) {
         add("half/" + std::to_string(count), [=] { return halves(count, count + 5); });
     }
+    const struct {
+        const char* name;
+        Elem src, dst;
+        std::size_t count;
+        int offset;
+        float scale, zeroPoint;
+    } quants[] = {{"f32/u8/1", Elem::F32, Elem::U8, 1, 0, 0.0157f, 128.0f},
+                  {"f32/u8/257", Elem::F32, Elem::U8, 257, 1, 0.0157f, 128.0f},
+                  {"f32/u8/ties", Elem::F32, Elem::U8, 600, 2, 0.5f, 0.0f},
+                  {"f32/u16/1000", Elem::F32, Elem::U16, 1000, 3, 0.0001f, 32768.0f},
+                  {"f32/u8/big", Elem::F32, Elem::U8, 300000, 1, 0.0157f, 128.0f},
+                  {"f16/u8/all", Elem::F16, Elem::U8, 65536, 1, 0.01f, 100.0f},
+                  {"f16/u16/all", Elem::F16, Elem::U16, 65536, 0, 1.0f, 0.0f},
+                  {"f16/u8/255", Elem::F16, Elem::U8, 255, 1, 0.0157f, 128.0f},
+                  {"f16/u16/big", Elem::F16, Elem::U16, 300001, 1, 0.001f, 30000.0f},
+                  {"u8/u16/257", Elem::U8, Elem::U16, 768, 0, 255 / 65535.0f, 0.0f},
+                  {"u8/u16/affine", Elem::U8, Elem::U16, 300, 1, 0.5f, 3.0f},
+                  {"u8/u16/rounded", Elem::U8, Elem::U16, 1001, 1, 0.3f, 7.0f},
+                  {"u8/u16/clamped", Elem::U8, Elem::U16, 256, 0, 0.001f, 65000.0f}};
+    for(int qi = 0; qi < 13; ++qi) {
+        const auto q = quants[qi];
+        add(std::string("quantize/") + q.name, [=] { return quantized(q.src, q.dst, q.count, q.offset, q.scale, q.zeroPoint, 40 + qi); });
+    }
     return out;
 }
 
@@ -156,6 +212,13 @@ TEST_CASE("tensor argmax: first class wins a tie, a NaN never wins, 255 when no 
     CHECK(int(mask[0]) == 0);
     CHECK(int(mask[1]) == 2);
     CHECK(int(mask[2]) == 255);
+}
+
+TEST_CASE("tensor quantize rejects a destination of another element count") {
+    std::uint8_t src[8] = {}, dst[8] = {};
+    CHECK_THROWS(ip::quantize(src, 8, Elem::F32, 1.0f, 0.0f, dst, 3, Elem::U8));
+    CHECK_THROWS(ip::quantize(src, 8, Elem::F16, 1.0f, 0.0f, dst, 3, Elem::U16));
+    CHECK_NOTHROW(ip::quantize(src, 8, Elem::F16, 1.0f, 0.0f, dst, 8, Elem::U16));
 }
 
 TEST_CASE("tensor argmax rejects a tensor that is too small for its strides") {

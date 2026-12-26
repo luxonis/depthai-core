@@ -26,6 +26,12 @@ void tensorArgmax(const std::uint8_t* tensor,
           "tensorArgmax");
 }
 
+void quantize(
+    const std::uint8_t* src, std::size_t srcBytes, Elem srcElem, float scale, float zeroPoint, std::uint8_t* dst, std::size_t dstBytes, Elem dstElem) {
+    check(dai_tensor_quantize(src, srcBytes, static_cast<std::int32_t>(srcElem), scale, zeroPoint, dst, dstBytes, static_cast<std::int32_t>(dstElem)),
+          "quantize");
+}
+
 void halfToFloat(const std::uint16_t* src, float* dst, std::size_t count) {
     if(count < 32) {
         std::transform(src, src + count, dst, fp16_ieee_to_fp32_value);
