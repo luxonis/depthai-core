@@ -1987,3 +1987,15 @@ TEST_CASE("Sparse points match a per-pixel reference for every width, lens and d
     REQUIRE(points.size() == expected.size());
     REQUIRE(std::equal(points.begin(), points.end(), expected.begin(), [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }));
 }
+
+TEST_CASE("Sparse points keep their depth where the lens model has no ray", "[PointCloud][Impl]") {
+    dai::node::PointCloud::Impl impl;
+    impl.setIntrinsics(4.f, 4.f, 0.f, 0.f, 9, 2);
+    impl.setDistortion(dai::CameraModel::Perspective, {-1.f});
+    std::vector<dai::Point3f> points;
+    const auto depth = makeConstantDepth(9, 2, 100);
+    impl.computePoints(asBytes(depth), false, points);
+    REQUIRE(points.size() == 18);
+    REQUIRE_FALSE(std::isfinite(points[4].x));
+    for(const auto& point : points) REQUIRE(point.z == 100.f);
+}

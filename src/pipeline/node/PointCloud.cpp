@@ -267,7 +267,7 @@ template <typename PointT>
 size_t PointCloud::Impl::writeRows(
     const uint8_t* depthData, const uint8_t* colorData, unsigned int startRow, unsigned int endRow, bool organized, bool transform, PointT* out) const {
     const bool applyExtrinsics = transform && hasExtrinsics;
-    std::array<std::array<float, 4>, 3> e{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};  // Read in the loop: a flat copy, not the nested vectors
+    std::array<std::array<float, 4>, 3> e{};  // Read in the loop: a flat copy, not the nested vectors
     if(applyExtrinsics) {
         for(int r = 0; r < 3; ++r)
             for(int c = 0; c < 4; ++c) e[r][c] = extrinsics[r][c];
@@ -288,7 +288,7 @@ size_t PointCloud::Impl::writeRows(
                                                    hasDistortion ? rays + i : rays,  // Without distortion every row has the x of the first one
                                                    hasDistortion ? nullptr : &rays[i].y,
                                                    scaleFactor,
-                                                   e,
+                                                   applyExtrinsics ? &e : nullptr,
                                                    minDepth,
                                                    maxDepth,
                                                    next);
