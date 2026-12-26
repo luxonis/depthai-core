@@ -1033,7 +1033,116 @@ class CountingNameReads : public dai::node::DynamicCalibration {
         return names;
     }
 };
+
+class SimulatedCalibrationFlashFailure : public dai::node::DynamicCalibration {
+   public:
+    explicit SimulatedCalibrationFlashFailure(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+
+   protected:
+    void applyCalibration(const dai::CalibrationHandler&, bool flash) override {
+        if(flash) throw CalibrationFlashError("simulated EEPROM rejection");
+    }
+};
+
+std::shared_ptr<dai::MessageGroup> makeStereoGroup(const dai::CalibrationHandler& calibration) {
+    using Socket = dai::CameraBoardSocket;
+    auto group = std::make_shared<dai::MessageGroup>();
+    for(const auto& [socket, name] : {std::pair{Socket::CAM_B, "left"}, std::pair{Socket::CAM_C, "right"}}) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setCvFrame(cv::Mat(400, 640, CV_8UC1, cv::Scalar(127)), dai::ImgFrame::Type::GRAY8);
+        frame->setInstanceNum(static_cast<int>(socket));
+        setFrameTransformation(frame, calibration, socket);
+        group->add(name, frame);
+    }
+    return group;
+}
+
+dai::CalibrationHandler shiftPrincipalPoint(dai::CalibrationHandler calibration, dai::CameraBoardSocket socket) {
+    auto [intrinsics, width, height] = calibration.getDefaultIntrinsics(socket);
+    intrinsics[0][2] += 8.f;
+    calibration.setCameraIntrinsics(socket, intrinsics, width, height);
+    return calibration;
+}
 }  // namespace
+
+TEST_CASE("DynamicCalibration keeps its active stream calibration after a flash failure") {
+    using Socket = dai::CameraBoardSocket;
+    using Control = dai::DynamicCalibrationControl;
+    auto device = std::make_shared<dai::Device>();
+    const auto original = device->getCalibration();
+    const auto cameras = original.getEepromData().cameraData;
+    if(cameras.count(Socket::CAM_B) == 0 || cameras.count(Socket::CAM_C) == 0) SKIP("Requires calibrated CAM_B and CAM_C");
+
+    dai::Pipeline pipeline(device);
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
+    auto dcl = std::make_shared<SimulatedCalibrationFlashFailure>(device);
+    dcl->buildInternal();
+    pipeline.add(dcl);
+    dcl->setWorldConstraintsFromJson(R"({"markerSizes":[{"marker":0,"size":0.1}],"correctPrincipalPoints":true})");
+    auto input = dcl->syncInput.createInputQueue();
+    auto commands = dcl->inputControl.createInputQueue();
+    auto results = dcl->calibrationOutput.createOutputQueue();
+    auto coverage = dcl->coverageOutput.createOutputQueue();
+
+    auto candidate = shiftPrincipalPoint(original, Socket::CAM_C);
+    for(const auto& [socket, camera] : cameras) candidate.clearDistortionRefinement(socket);  // A refinement turns flashing off
+
+    pipeline.start();
+    input->send(makeStereoGroup(original));
+    commands->send(Control::applyCalibration(candidate, true));
+    bool timedOut = false;
+    const auto result = results->get<dai::DynamicCalibrationResult>(10s, timedOut);
+    REQUIRE(result != nullptr);
+    REQUIRE(result->info.find("applied at runtime, but flashing failed: simulated EEPROM rejection") != std::string::npos);
+
+    input->send(makeStereoGroup(candidate));
+    commands->send(Control::loadImage());
+    const auto observed = coverage->get<dai::CoverageData>(10s, timedOut);
+    REQUIRE(observed != nullptr);
+    REQUIRE(observed->markers.has_value());
+    CHECK_FALSE(observed->markers->accepted);
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("DynamicCalibration answers every image set while the stream geometry differs") {
+    using Socket = dai::CameraBoardSocket;
+    auto device = std::make_shared<dai::Device>();
+    auto original = device->getCalibration();
+    const auto cameras = original.getEepromData().cameraData;
+    if(cameras.count(Socket::CAM_B) == 0 || cameras.count(Socket::CAM_C) == 0) SKIP("Requires calibrated CAM_B and CAM_C");
+
+    dai::Pipeline pipeline(device);
+    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
+    auto dcl = std::make_shared<CountingNameReads>(device);
+    dcl->buildInternal();
+    pipeline.add(dcl);
+    auto input = dcl->syncInput.createInputQueue();
+    auto commands = dcl->inputControl.createInputQueue();
+    auto results = dcl->calibrationOutput.createOutputQueue();
+    auto coverage = dcl->coverageOutput.createOutputQueue();
+    auto metrics = dcl->metricsOutput.createOutputQueue();
+
+    pipeline.start();
+    input->send(makeStereoGroup(original));
+    commands->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(original));
+    bool timedOut = false;
+    REQUIRE(metrics->get<dai::CalibrationMetrics>(10s, timedOut) != nullptr);  // The node took its reference geometry from the first set
+    commands->send(dai::DynamicCalibrationControl::startCalibration());
+    // AutoCalibration waits for one result and one coverage message per image set
+    for(int i = 0; i < 2; ++i) {
+        CAPTURE(i);
+        input->send(makeStereoGroup(shiftPrincipalPoint(original, Socket::CAM_C)));
+        const auto result = results->get<dai::DynamicCalibrationResult>(10s, timedOut);
+        REQUIRE(result != nullptr);
+        CHECK(result->info.find("image geometry changed") != std::string::npos);
+        REQUIRE(coverage->get<dai::CoverageData>(10s, timedOut) != nullptr);
+    }
+
+    pipeline.stop();
+    pipeline.wait();
+}
 
 TEST_CASE("DynamicCalibration: the RVC4 firmware keeps the calibration library off the prime core by default") {
     // DCL_THREAD_AFFINITY=0-4 in device/rvc4/scripts/env_set.sh

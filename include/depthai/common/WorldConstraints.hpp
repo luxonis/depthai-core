@@ -137,6 +137,11 @@ struct WorldConstraints {
     std::vector<MarkerDistance> markerDistances;
     std::vector<MarkerSocketDistance> socketDistances;
     std::vector<MarkerSize> markerSizes;
+    /// Opt-in: corrects camera principal points along the stereo baselines instead of rotating cameras, and jointly
+    /// solves a shared printed marker-size scale across all markers. Requires at least two markers spanning >= 2x
+    /// depth (or one marker >= 2 m away) to separate marker size from principal-point shift cleanly.
+    /// The correction is converted to the resolution stored in the calibration for each camera.
+    bool correctPrincipalPoints = false;
 
     /// Parses the JSON form documented above. Throws std::invalid_argument on malformed input (also for JSON that
     /// does not parse or has a wrong type where a value is expected).
@@ -157,7 +162,7 @@ struct WorldConstraints {
     /// refers to a marker id above kLuxonisMarkerIdMax.
     void validate() const;
 
-    DEPTHAI_SERIALIZE_DECL(WorldConstraints, markerType, arucoDictionary, markerDistances, socketDistances, markerSizes);
+    DEPTHAI_SERIALIZE_DECL(WorldConstraints, markerType, arucoDictionary, markerDistances, socketDistances, markerSizes, correctPrincipalPoints);
 
    private:
     static WorldConstraints parseJson(const nlohmann::json& json);

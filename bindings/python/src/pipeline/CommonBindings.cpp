@@ -370,6 +370,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("markerDistances", &WorldConstraints::markerDistances, DOC(dai, WorldConstraints, markerDistances))
         .def_readwrite("socketDistances", &WorldConstraints::socketDistances, DOC(dai, WorldConstraints, socketDistances))
         .def_readwrite("markerSizes", &WorldConstraints::markerSizes, DOC(dai, WorldConstraints, markerSizes))
+        .def_readwrite("correctPrincipalPoints", &WorldConstraints::correctPrincipalPoints, DOC(dai, WorldConstraints, correctPrincipalPoints))
         .def_static("fromJson", &WorldConstraints::fromJsonString, py::arg("json"), DOC(dai, WorldConstraints, fromJsonString))
         .def_static("fromFile", &WorldConstraints::fromFile, py::arg("path"), DOC(dai, WorldConstraints, fromFile))
         .def(

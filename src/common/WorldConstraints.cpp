@@ -299,7 +299,9 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
     if(json.is_object() && json.contains("lengthUnit")) {  // Rejects typos but keeps the input forms of earlier SDK versions
         throw std::invalid_argument("WorldConstraints: \"lengthUnit\" is not supported, every distance and size is in meters");
     }
-    requireObjectWithKeys(json, "the constraints", {"markerType", "arucoDictionary", "dictionary", "markerDistances", "socketDistances", "markerSizes"});
+    requireObjectWithKeys(json,
+                          "the constraints",
+                          {"markerType", "arucoDictionary", "dictionary", "markerDistances", "socketDistances", "markerSizes", "correctPrincipalPoints"});
     WorldConstraints constraints;
     if(json.contains("markerType")) {
         const auto& type = json.at("markerType");
@@ -322,6 +324,13 @@ WorldConstraints WorldConstraints::parseJson(const nlohmann::json& json) {
     for(const auto& entry : listFromJson(json, "markerDistances")) constraints.markerDistances.push_back(markerDistanceFromJson(entry));
     for(const auto& entry : listFromJson(json, "socketDistances")) constraints.socketDistances.push_back(socketDistanceFromJson(entry));
     for(const auto& entry : listFromJson(json, "markerSizes")) constraints.markerSizes.push_back(markerSizeFromJson(entry));
+    if(json.contains("correctPrincipalPoints")) {
+        const auto& val = json.at("correctPrincipalPoints");
+        if(!val.is_boolean()) {
+            throw std::invalid_argument("WorldConstraints: \"correctPrincipalPoints\" must be a boolean, got " + val.dump());
+        }
+        constraints.correctPrincipalPoints = val.get<bool>();
+    }
     constraints.validate();
     return constraints;
 }
@@ -374,6 +383,9 @@ nlohmann::json WorldConstraints::toJson() const {
         markerSizesJson.push_back({{"marker", size.marker}, {"size", size.size}});
     }
     json["markerSizes"] = markerSizesJson;
+    if(correctPrincipalPoints) {
+        json["correctPrincipalPoints"] = true;
+    }
     return json;
 }
 

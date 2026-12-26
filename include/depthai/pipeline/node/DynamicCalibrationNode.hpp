@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,7 @@ namespace node {
  *
  * The node runs on the host by default. On RVC4 it can run on the device with setRunOnHost(false), so no
  * camera frames cross the link: only control and result messages are exchanged with the host.
+ * Use unrectified inputs with fixed dimensions, crop, and lens model. Start a new pipeline to change the pixel grid.
  *
  * Calibrated cameras retain their DCL-produced poses relative to housing when available.
  * Other cameras preserve their measured factory transforms from the default stereo-depth reference camera
@@ -205,7 +207,14 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     virtual std::vector<StereoPair> getStereoPairs();
     /// Product and board name as stored in the EEPROM, used to detect modular (FFC) boards.
     virtual std::pair<std::string, std::string> getProductAndBoardName();
+    class CalibrationFlashError : public std::runtime_error {
+       public:
+        explicit CalibrationFlashError(const std::string& reason) : std::runtime_error("Calibration was applied at runtime, but flashing failed: " + reason) {}
+        ~CalibrationFlashError() override;
+    };
+
     /// Install a calibration at runtime and optionally persist it to the EEPROM user area.
+    /// Throw CalibrationFlashError if runtime apply succeeded and persistence failed.
     virtual void applyCalibration(const CalibrationHandler& handler, bool flash);
 
    private:
@@ -216,6 +225,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         CameraModel distortionModel = CameraModel::Perspective;
         std::pair<int, int> resolution;
         std::shared_ptr<dcl::CameraSensorHandle> sensorDcl;
+        ImgTransformation streamGeometry{};
     };
 
     std::vector<ConnectedSensor> connectedSensors;
@@ -240,6 +250,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         STOP_LOADING_IMAGES_DURING_CALIBRATION = 8,
         INVALID_COMMAND = 9,
         MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
+        IMAGE_GEOMETRY_CHANGED = 11,
     };
 
     void onStart() override;
@@ -264,7 +275,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
-    void setCalibration(CalibrationHandler& handler, bool flash);
+    void setCalibration(const CalibrationHandler& handler, bool flash);
 
     Platform getPlatform() const;  // RVC4 inside the RVC4 firmware, which has no device handle
 

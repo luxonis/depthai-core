@@ -15,11 +15,12 @@ namespace dai {
 namespace node {
 namespace detail {
 
-bool ConstraintResidual::fits() const {
+bool ConstraintResidual::fits(double scale) const {
     constexpr double MAX_RELATIVE_ERROR = 0.15;
     constexpr double MAX_ERROR_METERS = 0.01;
-    return measured && std::isfinite(*measured) && std::isfinite(configured) && configured > 0.0
-           && std::abs(*measured - configured) <= std::max(MAX_RELATIVE_ERROR * configured, MAX_ERROR_METERS);
+    const double expected = configured * scale;
+    return measured && std::isfinite(*measured) && std::isfinite(expected) && expected > 0.0
+           && std::abs(*measured - expected) <= std::max(MAX_RELATIVE_ERROR * expected, MAX_ERROR_METERS);
 }
 
 bool epipolarErrorContradictsConstraints(double currentPx, double newPx) {
@@ -133,7 +134,8 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
                                                          const std::deque<MarkerObservationSet>& observationSets,
                                                          const CalibrationHandler& calibration,
                                                          CameraBoardSocket base,
-                                                         const std::map<CameraBoardSocket, ObservationCamera>& cameras) {
+                                                         const std::map<CameraBoardSocket, ObservationCamera>& cameras,
+                                                         PrincipalPointValidationSummary* ppSummary) {
     std::map<CameraBoardSocket, ReconstructionCamera> converted;
     for(const auto& [socket, observed] : cameras) {
         converted.emplace(socket, reconstructionCamera(calibration, base, socket, observed));
@@ -161,6 +163,7 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
     std::vector<std::vector<double>> markerDistances(constraints.markerDistances.size());
     std::vector<std::vector<double>> socketDistances(constraints.socketDistances.size());
     std::vector<std::vector<double>> markerSizes(constraints.markerSizes.size());
+    std::vector<std::vector<double>> markerDepths(constraints.markerSizes.size());
     for(const auto& set : observationSets) {
         std::map<int32_t, cv::Vec3d> points;
         for(const auto& [markerId, centers] : set.centers) {
@@ -195,6 +198,12 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
             const auto point = points.find(markerId);
             if(outlines == set.outlines.end() || point == points.end()) {
                 continue;
+            }
+            if(const auto baseCam = converted.find(base); baseCam != converted.end()) {
+                const double depth = cv::norm(baseCam->second.toCamera(point->second));
+                if(std::isfinite(depth) && depth > 0.0) {
+                    markerDepths[idx].push_back(depth);
+                }
             }
             if(constraints.markerType == MarkerType::ARUCO) {
                 std::vector<cv::Vec3d> corners;
@@ -256,7 +265,40 @@ std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints&
     }
     for(size_t idx = 0; idx < constraints.markerSizes.size(); ++idx) {
         residuals.push_back(
-            {fmt::format("the size of marker {}", constraints.markerSizes[idx].marker), constraints.markerSizes[idx].size, median(markerSizes[idx])});
+            {fmt::format("the size of marker {}", constraints.markerSizes[idx].marker), constraints.markerSizes[idx].size, median(markerSizes[idx]), true});
+    }
+    if(ppSummary) {
+        PrincipalPointValidationSummary summary;
+        std::vector<double> ratios;
+        for(const auto& residual : residuals) {
+            if(residual.isMarkerSize && residual.measured && std::isfinite(*residual.measured) && residual.configured > 0.0) {
+                ratios.push_back(*residual.measured / residual.configured);
+            }
+        }
+        summary.solvedMarkerScale = median(ratios);
+        std::vector<double> perMarkerDepth;
+        for(const auto& depths : markerDepths) {
+            if(const auto d = median(depths)) {
+                perMarkerDepth.push_back(*d);
+            }
+        }
+        if(!perMarkerDepth.empty()) {
+            const auto [minIt, maxIt] = std::minmax_element(perMarkerDepth.begin(), perMarkerDepth.end());
+            summary.minMarkerDepthMeters = *minIt;
+            summary.maxMarkerDepthMeters = *maxIt;
+            if(perMarkerDepth.size() == 1 && *minIt < 2.0) {
+                summary.placementWarning = fmt::format(
+                    "single marker at {:.2f} m: principal-point mode works best with >= 2 markers spanning >= 2x depth or one marker >= 2.0 m", *minIt);
+            } else if(perMarkerDepth.size() >= 2 && (*maxIt / std::max(*minIt, 1e-6)) < 2.0) {
+                summary.placementWarning = fmt::format(
+                    "markers span {:.2f} m to {:.2f} m (ratio {:.2f}x < 2.0x): place markers across at least a 2x depth range to decouple marker size from "
+                    "principal point",
+                    *minIt,
+                    *maxIt,
+                    *maxIt / std::max(*minIt, 1e-6));
+            }
+        }
+        *ppSummary = std::move(summary);
     }
     return residuals;
 }

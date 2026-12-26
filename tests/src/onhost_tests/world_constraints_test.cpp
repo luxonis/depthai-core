@@ -749,3 +749,92 @@ TEST_CASE("DynamicCalibration detects Luxonis Marker centers through DCL", "[Wor
     auto aruco = dai::WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [0, 4], "distance": 0.6}]})");
     REQUIRE(markerCenters(image, aruco).empty());
 }
+
+TEST_CASE("WorldConstraints principal-point mode JSON, write-back, and solved-size validation", "[WorldConstraints]") {
+    namespace validation = dai::node::detail;
+    const auto parsed = dai::WorldConstraints::fromJsonString(R"({
+        "markerSizes": [{"marker": 0, "size": 0.10}, {"marker": 1, "size": 0.10}],
+        "correctPrincipalPoints": true
+    })");
+    REQUIRE(parsed.correctPrincipalPoints);
+    const auto roundTrip = dai::WorldConstraints::fromJson(parsed.toJson());
+    REQUIRE(roundTrip.correctPrincipalPoints);
+    REQUIRE_THROWS_AS(dai::WorldConstraints::fromJsonString(R"({"markerSizes":[{"marker":0,"size":0.1}],"correctPrincipalPoints":"yes"})"),
+                      std::invalid_argument);
+
+    // DclUtils::buildWorldConstraints forwards principal-point settings.
+    dcl::resolution_t res = {1280, 800};
+    auto sensorB = std::make_shared<dcl::CameraSensorHandle>(dclCalibration(0.0), res);
+    auto sensorC = std::make_shared<dcl::CameraSensorHandle>(dclCalibration(0.075), res);
+    const auto sensorForSocket = [&](Socket s) -> std::shared_ptr<const dcl::CameraSensorHandle> {
+        if(s == Socket::CAM_B) return sensorB;
+        if(s == Socket::CAM_C) return sensorC;
+        return nullptr;
+    };
+    const auto dclWorld = dai::node::DclUtils::buildWorldConstraints(parsed, {}, sensorForSocket);
+    REQUIRE(dclWorld.correctPrincipalPoints);
+
+    // assembleDynamicCalibration scales observed-stream principal-point shifts back to EEPROM resolution.
+    const std::vector<std::vector<float>> eepromK = {{1000.f, 0.f, 1280.f}, {0.f, 1000.f, 800.f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> obsBeforeK = {{500.f, 0.f, 431.f}, {0.f, 500.f, 302.f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> obsAfterK = {{500.f, 0.f, 433.5f}, {0.f, 500.f, 301.0f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> identity = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+    dai::CalibrationHandler calibration;
+    for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+        calibration.setCameraIntrinsics(socket, eepromK, 2560, 1600);
+        calibration.setDistortionCoefficients(socket, std::vector<float>(14, 0.f));
+        calibration.setCameraType(socket, dai::CameraModel::Perspective);
+    }
+    calibration.setCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, identity, {-7.5f, 0.f, 0.f});
+    const std::map<Socket, std::vector<std::vector<float>>> poses = {
+        {Socket::CAM_B, calibration.getCameraExtrinsics(Socket::CAM_B, Socket::CAM_B, false, dai::LengthUnit::METER)},
+        {Socket::CAM_C, calibration.getCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, false, dai::LengthUnit::METER)}};
+    const std::map<Socket, validation::ObservedIntrinsicsUpdate> updates = {{Socket::CAM_C, {obsBeforeK, obsAfterK}}};
+    const auto assembled =
+        validation::assembleDynamicCalibration(calibration, calibration, {Socket::CAM_B, Socket::CAM_C}, poses, false, {}, dai::Platform::RVC4, updates);
+    const auto updatedEepromC = assembled.getCameraIntrinsics(Socket::CAM_C);
+    REQUIRE(updatedEepromC[0][2] == Catch::Approx(1285.0f).margin(1e-3f));
+    REQUIRE(updatedEepromC[1][2] == Catch::Approx(798.0f).margin(1e-3f));
+    CHECK(updatedEepromC[0][0] == eepromK[0][0]);
+    CHECK(updatedEepromC[1][1] == eepromK[1][1]);
+    auto observed = obsBeforeK;
+    validation::transferPrincipalPointDelta(observed, eepromK, updatedEepromC);
+    CHECK(observed == obsAfterK);
+
+#ifdef DEPTHAI_TEST_WORLD_CONSTRAINTS_RECONSTRUCTION
+    // A consistent +25% typed marker-size error (true 0.10 m, typed 0.125 m) passes against solved scale (~0.80)
+    // and produces no placement warning when markers span >= 2x depth (1.0 m and 3.0 m).
+    const std::map<Socket, float> positions = {{Socket::CAM_B, 0.f}, {Socket::CAM_C, 0.075f}};
+    const auto project = [&](Socket socket, const std::array<double, 3>& pt) {
+        const double x = pt[0] - positions.at(socket);
+        return std::array<float, 2>{static_cast<float>(500.0 * x / pt[2] + 431.0), static_cast<float>(500.0 * pt[1] / pt[2] + 302.0)};
+    };
+    const validation::ObservationCamera obsCam{obsBeforeK, std::vector<float>(14, 0.f), dai::CameraModel::Perspective};
+    const std::map<Socket, validation::ObservationCamera> obsCams = {{Socket::CAM_B, obsCam}, {Socket::CAM_C, obsCam}};
+    std::deque<dai::MarkerObservationSet> sets(2);
+    const std::array<std::pair<int32_t, std::array<double, 3>>, 2> markers = {{{0, {0.0, 0.0, 1.0}}, {1, {0.0, 0.0, 3.0}}}};
+    for(auto& set : sets) {
+        for(const auto& [id, pos] : markers) {
+            for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+                set.centers[id][socket] = project(socket, pos);
+                for(const auto& [dx, dy] : std::vector<std::pair<double, double>>{{-0.05, -0.05}, {0.05, -0.05}, {0.05, 0.05}, {-0.05, 0.05}}) {
+                    set.outlines[id][socket].corners.push_back(project(socket, {pos[0] + dx, pos[1] + dy, pos[2]}));
+                }
+            }
+        }
+    }
+    dai::WorldConstraints wrongTyped;
+    wrongTyped.correctPrincipalPoints = true;
+    wrongTyped.markerSizes = {{0, 0.125f}, {1, 0.125f}};  // +25% typed error vs true 0.10 m
+    validation::PrincipalPointValidationSummary ppSummary;
+    const auto residuals = validation::worldConstraintResiduals(wrongTyped, sets, calibration, Socket::CAM_B, obsCams, &ppSummary);
+    REQUIRE(residuals.size() == 2);
+    REQUIRE(ppSummary.solvedMarkerScale.has_value());
+    REQUIRE(*ppSummary.solvedMarkerScale == Catch::Approx(0.80).epsilon(0.01));
+    REQUIRE(ppSummary.placementWarning.empty());
+    for(const auto& r : residuals) {
+        REQUIRE_FALSE(r.fits(1.0));
+        REQUIRE(r.fits(*ppSummary.solvedMarkerScale));
+    }
+#endif
+}

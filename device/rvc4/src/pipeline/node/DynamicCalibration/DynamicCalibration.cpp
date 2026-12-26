@@ -46,9 +46,11 @@ void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, boo
         throw std::runtime_error("DynamicCalibration: failed to apply the calibration on the device: " + errorMessage);
     }
     if(flash) {  // User area only, like dai::Device::flashCalibration()
-        auto [flashed, flashError] = ::storeToEeprom(eepromData, false, false, CameraBoardSocket::AUTO);
-        if(!flashed) {
-            throw std::runtime_error("DynamicCalibration: failed to flash the calibration: " + flashError);
+        try {
+            auto [flashed, flashError] = ::storeToEeprom(eepromData, false, false, CameraBoardSocket::AUTO);
+            if(!flashed) throw std::runtime_error(flashError);
+        } catch(const std::exception& ex) {
+            throw CalibrationFlashError(ex.what());
         }
     }
 }

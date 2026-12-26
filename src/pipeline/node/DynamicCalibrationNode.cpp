@@ -17,6 +17,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -236,6 +237,14 @@ std::vector<std::vector<float>> DclUtils::calibrationHandleToTransform(const std
         matrix::rvecToRotationMatrix(rvecDouble), dai::Point3f{static_cast<float>(tvec[0]), static_cast<float>(tvec[1]), static_cast<float>(tvec[2])}));
 }
 
+std::vector<std::vector<float>> DclUtils::calibrationHandleToCameraMatrix(const std::shared_ptr<const dcl::CameraCalibrationHandle>& calibration) {
+    dcl::scalar_t matrix[9];
+    calibration->getCameraMatrix(matrix);
+    return {{static_cast<float>(matrix[0]), static_cast<float>(matrix[1]), static_cast<float>(matrix[2])},
+            {static_cast<float>(matrix[3]), static_cast<float>(matrix[4]), static_cast<float>(matrix[5])},
+            {static_cast<float>(matrix[6]), static_cast<float>(matrix[7]), static_cast<float>(matrix[8])}};
+}
+
 std::vector<CameraBoardSocket> DclUtils::buildSocketConnection(const EepromData& eepromData) {
     std::vector<CameraBoardSocket> referencedSockets;
     referencedSockets.reserve(eepromData.cameraData.size());
@@ -308,6 +317,8 @@ class DynamicCalibration::Impl {
     std::shared_ptr<DynamicCalibrationTelemetryAggregateState> telemetryAggregateState = std::make_shared<DynamicCalibrationTelemetryAggregateState>();
     utility::Telemetry::AggregateMetricsHandle telemetryAggregateMetricsHandle = 0;
 };
+
+DynamicCalibration::CalibrationFlashError::~CalibrationFlashError() = default;
 
 DynamicCalibration::~DynamicCalibration() {
     if(pimplDCL && pimplDCL->telemetryAggregateMetricsHandle != 0) {
@@ -441,7 +452,11 @@ Platform DynamicCalibration::getPlatform() const {
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
     device->setCalibration(handler);
     if(flash) {
-        device->flashCalibration(handler);
+        try {
+            device->flashCalibration(handler);
+        } catch(const std::exception& ex) {
+            throw CalibrationFlashError(ex.what());
+        }
     }
 }
 
@@ -677,6 +692,7 @@ dcl::WorldConstraints DclUtils::buildWorldConstraints(const WorldConstraints& co
                                                       const std::function<std::shared_ptr<const dcl::CameraSensorHandle>(CameraBoardSocket)>& sensorForSocket,
                                                       WorldConstraintsSummary* summary) {
     dcl::WorldConstraints world;
+    world.correctPrincipalPoints = constraints.correctPrincipalPoints;
     WorldConstraintsSummary counts;
     for(const auto& set : observationSets) {
         std::map<int32_t, size_t> pointIndexOfMarker;
@@ -874,16 +890,15 @@ dcl::ImageData DclUtils::cvMatToImageData(const cv::Mat& mat) {
 }
 #endif
 
-float sampsonErrorScalePx(const CalibrationHandler& calibrationHandler, CameraBoardSocket socket, const std::pair<int, int>& resolution) {
-    const auto intrinsics = calibrationHandler.getCameraIntrinsics(socket, resolution.first, resolution.second);
-    return 0.5f * (intrinsics.at(0).at(0) + intrinsics.at(1).at(1));
+float sampsonErrorScalePx(const std::vector<std::vector<float>>& intrinsics) {
+    return 0.5f * (std::abs(intrinsics.at(0).at(0)) + std::abs(intrinsics.at(1).at(1)));
 }
 
 float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScalePixels) {
     return sampsonErrorNormalized * sampsonErrorScalePixels;
 }
 
-void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
+void DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool flash) {
     logger->trace("Applying calibration to device");
     if(flash && getPlatform() != Platform::RVC4 && !handler.getEepromData().distortionRefinements.empty()) {
         logger->warn(
@@ -891,16 +906,47 @@ void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash)
             "CalibrationHandler::clearDistortionRefinement");
         flash = false;
     }
-    applyCalibration(handler, flash);
-    calibrationHandler = handler;
-
-    for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
-        for(const auto& sensor : *sensors) {
-            auto calibration =
-                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
-            pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, calibration);
+    std::vector<std::vector<std::vector<float>>> updatedIntrinsics;
+    if(properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints) {
+        detail::requireStoredCalibrationResolutions(calibrationHandler, handler);
+        updatedIntrinsics.reserve(connectedSensors.size());
+        for(const auto& sensor : connectedSensors) {
+            updatedIntrinsics.push_back(detail::updatedStreamIntrinsics(sensor.intrinsics, sensor.socket, calibrationHandler, handler));
         }
     }
+
+    std::vector<std::shared_ptr<dcl::CameraCalibrationHandle>> dclCalibrations;
+    dclCalibrations.reserve(connectedSensors.size() + auxiliarySensors.size());
+    for(size_t i = 0; i < connectedSensors.size(); ++i) {
+        const auto& sensor = connectedSensors[i];
+        const auto& intrinsics = updatedIntrinsics.empty() ? sensor.intrinsics : updatedIntrinsics[i];
+        dclCalibrations.push_back(
+            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, intrinsics, sensor.distortion, sensor.distortionModel));
+    }
+    for(const auto& sensor : auxiliarySensors) {
+        dclCalibrations.push_back(
+            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
+    }
+
+    std::exception_ptr flashError;
+    try {
+        applyCalibration(handler, flash);
+    } catch(const CalibrationFlashError&) {
+        flashError = std::current_exception();
+    }
+    for(size_t i = 0; i < updatedIntrinsics.size(); ++i) {
+        connectedSensors.at(i).intrinsics = std::move(updatedIntrinsics[i]);
+    }
+    calibrationHandler = handler;
+
+    size_t index = 0;
+    for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
+        for(const auto& sensor : *sensors) {
+            pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, dclCalibrations[index++]);
+        }
+    }
+
+    if(flashError) std::rethrow_exception(flashError);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
     std::lock_guard<std::mutex> lock(telemetryState.mutex);
@@ -917,9 +963,18 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
 
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
-    for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(
-            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
+    try {
+        for(const auto& sensor : connectedSensors) {
+            const auto intrinsics = (properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints)
+                                        ? detail::updatedStreamIntrinsics(sensor.intrinsics, sensor.socket, calibrationHandler, handler)
+                                        : sensor.intrinsics;
+            calibrations.push_back(
+                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, intrinsics, sensor.distortion, sensor.distortionModel));
+        }
+    } catch(const std::exception& ex) {
+        logger->warn("Could not compare calibration in the observed stream: {}", ex.what());
+        metricsOutput.send(metrics);
+        return;
     }
 
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
@@ -1027,8 +1082,14 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     std::map<CameraBoardSocket, std::vector<std::vector<float>>> calibratedPoses;
+    std::map<CameraBoardSocket, detail::ObservedIntrinsicsUpdate> intrinsicsUpdates;
     for(size_t idx = 0; idx < connectedSensors.size(); ++idx) {
         calibratedPoses.emplace(connectedSensors[idx].socket, DclUtils::calibrationHandleToTransform(dclResult.value.calibrations[idx]));
+        if(worldConstraints.correctPrincipalPoints) {
+            intrinsicsUpdates.emplace(connectedSensors[idx].socket,
+                                      detail::ObservedIntrinsicsUpdate{connectedSensors[idx].intrinsics,
+                                                                       DclUtils::calibrationHandleToCameraMatrix(dclResult.value.calibrations[idx])});
+        }
     }
     if(!worldConstraints.empty()) {
         const auto cameraCenter = [](std::vector<std::vector<float>> baseToCamera) {
@@ -1078,7 +1139,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
                                                                    calibratedPoses,
                                                                    std::holds_alternative<HousingCoordinateSystem>(daiSocketBase),
                                                                    stereoPairs,
-                                                                   getPlatform());
+                                                                   getPlatform(),
+                                                                   intrinsicsUpdates);
     } catch(const std::exception& ex) {
         return reportCalibrationFailure(std::string("Failed to assemble calibration: ") + ex.what());
     }
@@ -1086,7 +1148,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     CalibrationQuality::Data qualityData{};
     if(!connectedSensors.empty()) {
         const auto& referenceSensor = connectedSensors.front();
-        const auto sampsonErrorScalePixels = sampsonErrorScalePx(currentHandler, referenceSensor.socket, referenceSensor.resolution);
+        const auto sampsonErrorScalePixels = sampsonErrorScalePx(referenceSensor.intrinsics);
         qualityData.sampsonErrorCurrent = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorCurrent), sampsonErrorScalePixels);
         qualityData.sampsonErrorNew = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), sampsonErrorScalePixels);
     }
@@ -1097,15 +1159,38 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         try {
             std::map<CameraBoardSocket, detail::ObservationCamera> cameras;
             for(const auto& sensor : connectedSensors) {
-                cameras.emplace(sensor.socket, detail::ObservationCamera{sensor.intrinsics, sensor.distortion, sensor.distortionModel});
+                const auto updated = intrinsicsUpdates.find(sensor.socket);
+                const auto& obsIntrinsics = (updated != intrinsicsUpdates.end()) ? updated->second.after : sensor.intrinsics;
+                cameras.emplace(sensor.socket, detail::ObservationCamera{obsIntrinsics, sensor.distortion, sensor.distortionModel});
             }
-            for(const auto& residual : detail::worldConstraintResiduals(
-                    *properties.worldConstraints, markerObservations, newCalibrationHandler, connectedSensors.front().socket, cameras)) {
-                logger->debug("Marker constraints: {} configured {:.4f} m, reconstructed {}",
+            detail::PrincipalPointValidationSummary ppSummary;
+            const auto residuals = detail::worldConstraintResiduals(*properties.worldConstraints,
+                                                                    markerObservations,
+                                                                    newCalibrationHandler,
+                                                                    connectedSensors.front().socket,
+                                                                    cameras,
+                                                                    worldConstraints.correctPrincipalPoints ? &ppSummary : nullptr);
+            const double markerScale = (worldConstraints.correctPrincipalPoints && ppSummary.solvedMarkerScale && *ppSummary.solvedMarkerScale > 0.0)
+                                           ? *ppSummary.solvedMarkerScale
+                                           : 1.0;
+            if(worldConstraints.correctPrincipalPoints) {
+                if(ppSummary.solvedMarkerScale) {
+                    logger->info("Marker constraints (principal-point mode): solved printed marker size scale {:.4f} ({:+.2f}% vs typed)",
+                                 *ppSummary.solvedMarkerScale,
+                                 (*ppSummary.solvedMarkerScale - 1.0) * 100.0);
+                }
+                if(!ppSummary.placementWarning.empty()) {
+                    logger->warn("Marker constraints (principal-point mode): {}", ppSummary.placementWarning);
+                }
+            }
+            for(const auto& residual : residuals) {
+                const double scale = residual.isMarkerSize ? markerScale : 1.0;
+                logger->debug("Marker constraints: {} configured {:.4f} m (expected {:.4f} m), reconstructed {}",
                               residual.what,
                               residual.configured,
+                              residual.configured * scale,
                               residual.measured ? fmt::format("{:.4f} m", *residual.measured) : std::string("not available"));
-                if(residual.fits()) continue;
+                if(residual.fits(scale)) continue;
                 if(!mismatch.empty()) mismatch += "; ";
                 mismatch +=
                     residual.measured
@@ -1120,10 +1205,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         logger->debug("Marker constraints: built without OpenCV support, the measurements are not compared with the calibrated result");
 #endif
         if(mismatch.empty() && !connectedSensors.empty()) {
-            const auto& observed = connectedSensors.front().intrinsics;  // DCL errors are in observed-image pixels, which can differ after a crop or resize
-            const auto observedScalePx = 0.5f * (std::abs(observed.at(0).at(0)) + std::abs(observed.at(1).at(1)));
-            const auto currentPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorCurrent), observedScalePx);
-            const auto newPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), observedScalePx);
+            const auto currentPx = qualityData.sampsonErrorCurrent;
+            const auto newPx = qualityData.sampsonErrorNew;
             if(detail::epipolarErrorContradictsConstraints(currentPx, newPx)) {
                 mismatch = fmt::format("the epipolar error of the image features changes from {:.2f} px to {:.2f} px", currentPx, newPx);
             }
@@ -1203,6 +1286,25 @@ DynamicCalibration::ErrorCode DynamicCalibration::runLoadImage(const bool blocki
         if(!frame) {
             logger->trace("Missing image '{}' in MessageGroup", names[idx]);
             return DynamicCalibration::ErrorCode::MISSING_IMAGE;
+        }
+
+        const auto& transform = frame->getTransformation();
+        const auto intrinsics = transform.getIntrinsicMatrix();
+        constexpr float metadataTolerancePx = 0.001f;
+        const auto activeIntrinsics = matrix::vectorMatrixToMatrix3x3(sensor.intrinsics);
+        if(static_cast<CameraBoardSocket>(frame->getInstanceNum()) != sensor.socket
+           || std::make_pair(static_cast<int>(frame->getWidth()), static_cast<int>(frame->getHeight())) != sensor.resolution
+           || transform.getSourceSize() != sensor.streamGeometry.getSourceSize() || transform.getSize() != sensor.streamGeometry.getSize()
+           || !matrix::mateq(transform.getMatrix(), sensor.streamGeometry.getMatrix()) || !detail::hasFiniteStreamIntrinsics(intrinsics)
+           || (!matrix::mateq(intrinsics, sensor.streamGeometry.getIntrinsicMatrix(), metadataTolerancePx)
+               && !matrix::mateq(intrinsics, activeIntrinsics, metadataTolerancePx))
+           || transform.getDistortionModel() != sensor.distortionModel || transform.getDistortionCoefficients() != sensor.distortion) {
+            const auto message =
+                fmt::format("DynamicCalibration image geometry changed for {}. Restart the pipeline with a fixed unrectified stream.", toString(sensor.socket));
+            logger->warn("{}", message);
+            coverageOutput.send(std::make_shared<CoverageData>());
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+            return ErrorCode::IMAGE_GEOMETRY_CHANGED;
         }
 
         if(!timestampInitialized) {
@@ -1434,11 +1536,19 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
 
         auto resolution = std::make_pair(static_cast<int>(frame->getWidth()), static_cast<int>(frame->getHeight()));
 
-        const auto frameIntrinsics = matrix::matrix3x3ToVectorMatrix(frame->getTransformation().getIntrinsicMatrix());
-        const auto frameDistortion = frame->getTransformation().getDistortionCoefficients();
-        const auto frameDistortionModel = frame->getTransformation().getDistortionModel();
-
+        const auto& transform = frame->getTransformation();
+        const auto frameIntrinsics = transform.getIntrinsicMatrix();
         auto socket = static_cast<CameraBoardSocket>(frame->getInstanceNum());
+        const bool correctPrincipalPoints = properties.worldConstraints && properties.worldConstraints->correctPrincipalPoints;
+        if(correctPrincipalPoints
+           && (!transform.isValid() || transform.getSize() != std::make_pair(static_cast<size_t>(resolution.first), static_cast<size_t>(resolution.second))
+               || !detail::isSupportedDclStreamIntrinsics(frameIntrinsics))) {
+            const auto message =
+                fmt::format("Principal-point calibration for {} requires an unrectified camera stream with valid pixel geometry metadata.", toString(socket));
+            logger->error("{}", message);
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+            return ErrorCode::PIPELINE_INITIALIZATION_FAILED;
+        }
 
         if(eepromData.cameraData.count(socket) == 0) {
             logger->error("Missing calibration data for socket: {}", toString(socket));
@@ -1451,7 +1561,13 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
             return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
         }
 
-        connectedSensors.push_back({socket, frameIntrinsics, frameDistortion, frameDistortionModel, resolution, nullptr});
+        connectedSensors.push_back({socket,
+                                    matrix::matrix3x3ToVectorMatrix(frameIntrinsics),
+                                    transform.getDistortionCoefficients(),
+                                    transform.getDistortionModel(),
+                                    resolution,
+                                    nullptr,
+                                    transform});
 
         if(name == leftInputName) {
             leftQueueSocket = socket;
@@ -1585,7 +1701,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         auto error = runLoadImage(true);
         if(error == ErrorCode::MARKERS_NOT_VISIBLE) {
             reportMarkersNotVisible();
-        } else {
+        } else if(error != ErrorCode::IMAGE_GEOMETRY_CHANGED) {
             computeCoverage();
         }
         return error;
@@ -1600,8 +1716,12 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
-        calibrationHandler = c.calibration;
-        setCalibration(calibrationHandler, c.flash);
+        try {
+            setCalibration(c.calibration, c.flash);
+        } catch(const std::exception& ex) {
+            calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(ex.what()));
+            return ErrorCode::CALIBRATION_FAILED;
+        }
         return ErrorCode::OK;
     } else if(std::holds_alternative<DC::Commands::StopCalibration>(cmd)) {
         logger->trace("Received StopCalibrationCommand: stopping calibration");
@@ -1690,8 +1810,8 @@ DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clo
 #endif
     }
 
-    if(error == ErrorCode::MARKERS_NOT_VISIBLE) {
-        reportMarkersNotVisible();
+    if(error == ErrorCode::MARKERS_NOT_VISIBLE || error == ErrorCode::IMAGE_GEOMETRY_CHANGED) {
+        if(error == ErrorCode::MARKERS_NOT_VISIBLE) reportMarkersNotVisible();
         previousLoadingAndCalibrationTime = std::chrono::steady_clock::now();
         return error;
     }
