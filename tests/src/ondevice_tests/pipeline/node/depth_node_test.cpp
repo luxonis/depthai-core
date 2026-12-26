@@ -974,6 +974,33 @@ TEST_CASE("Depth: explicit NEURAL wires NeuralDepth when device supports it") {
     REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
+TEST_CASE("Depth: NEURAL takes unscaled gray camera frames when the sensor has the shape of the network input") {
+    Pipeline pipeline;
+    auto device = requireDefaultDevice(pipeline);
+    if(!device->isNeuralDepthSupported()) {
+        SKIP("Skipping Depth test: device does not support NeuralDepth.");
+    }
+    const auto pair = requireFirstStereoPairForTest(device);
+    auto left = pipeline.create<node::Camera>()->build(pair.left);
+    const uint32_t sensorWidth = left->getMaxWidth(), sensorHeight = left->getMaxHeight();
+    const auto [modelWidth, modelHeight] = node::NeuralDepth::getInputSize(DeviceModelZoo::NEURAL_DEPTH_480X300);
+    if(sensorWidth * modelHeight != sensorHeight * modelWidth) {
+        SKIP("Skipping Depth test: the stereo cameras do not have the shape of the network input.");
+    }
+
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_480X300});
+    auto depthQueue = depth->depth().createOutputQueue();
+    auto rectifiedQueue = depth->rectifiedLeft().createOutputQueue();
+    pipeline.start();
+
+    REQUIRE(left->getMaxRequestedWidth() == sensorWidth);
+    REQUIRE(left->getMaxRequestedHeight() == sensorHeight);
+    for(const auto& frame : {requireStreamFrame(depthQueue, kDepthFrameTimeout), requireStreamFrame(rectifiedQueue, kDepthFrameTimeout)}) {
+        REQUIRE(frame->getWidth() == static_cast<uint32_t>(modelWidth));
+        REQUIRE(frame->getHeight() == static_cast<uint32_t>(modelHeight));
+    }
+}
+
 TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejected off RVC4") {
     skipIfRvc4Device();
     Pipeline pipeline;
