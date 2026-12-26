@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 #ifdef __aarch64__
     #include <arm_neon.h>
@@ -32,6 +33,13 @@ inline void remapPixel(const RemapSource& source, int x, int y, int fraction, ui
 }
 
 #ifdef __aarch64__
+template <typename T>
+inline T loadUnaligned(const uint8_t* data) {
+    T value;
+    std::memcpy(&value, data, sizeof(T));
+    return value;
+}
+
 inline uint16x8_t blendRowsAndRound(uint16x8_t upper, uint16x8_t lower, uint16x8_t upperWeight, uint16x8_t lowerWeight) {
     const uint32x4_t low = vmlal_u16(vmull_u16(vget_low_u16(upper), vget_low_u16(upperWeight)), vget_low_u16(lower), vget_low_u16(lowerWeight));
     const uint32x4_t high = vmlal_high_u16(vmull_high_u16(upper, upperWeight), lower, lowerWeight);
@@ -41,10 +49,10 @@ inline uint16x8_t blendRowsAndRound(uint16x8_t upper, uint16x8_t lower, uint16x8
 inline void remapEightInside1(const RemapSource& source, const uint32_t* upperLeftOffsets, uint16x8_t right, uint16x8_t down, uint8_t* output) {
     const auto loadPairs = [&](const uint8_t* row) {  // The left and right neighbour of each pixel
         const auto four = [&](const uint32_t* offset) {
-            uint16x4_t pairs = vld1_dup_u16((const uint16_t*)(row + offset[0]));
-            pairs = vld1_lane_u16((const uint16_t*)(row + offset[1]), pairs, 1);
-            pairs = vld1_lane_u16((const uint16_t*)(row + offset[2]), pairs, 2);
-            return vld1_lane_u16((const uint16_t*)(row + offset[3]), pairs, 3);
+            uint16x4_t pairs = vdup_n_u16(loadUnaligned<uint16_t>(row + offset[0]));
+            pairs = vset_lane_u16(loadUnaligned<uint16_t>(row + offset[1]), pairs, 1);
+            pairs = vset_lane_u16(loadUnaligned<uint16_t>(row + offset[2]), pairs, 2);
+            return vset_lane_u16(loadUnaligned<uint16_t>(row + offset[3]), pairs, 3);
         };
         return vreinterpretq_u8_u16(vcombine_u16(four(upperLeftOffsets), four(upperLeftOffsets + 4)));
     };
@@ -57,10 +65,10 @@ inline void remapEightInside1(const RemapSource& source, const uint32_t* upperLe
 
 inline void remapEightInside2(const RemapSource& source, const uint32_t* upperLeftOffsets, uint16x8_t right, uint16x8_t down, uint8_t* output) {
     const auto loadFour = [](const uint8_t* row, const uint32_t* offset) {  // Alternating left and right neighbours, 2 channels each
-        uint32x4_t pairs = vld1q_dup_u32((const uint32_t*)(row + offset[0]));
-        pairs = vld1q_lane_u32((const uint32_t*)(row + offset[1]), pairs, 1);
-        pairs = vld1q_lane_u32((const uint32_t*)(row + offset[2]), pairs, 2);
-        return vreinterpretq_u16_u32(vld1q_lane_u32((const uint32_t*)(row + offset[3]), pairs, 3));
+        uint32x4_t pairs = vdupq_n_u32(loadUnaligned<uint32_t>(row + offset[0]));
+        pairs = vsetq_lane_u32(loadUnaligned<uint32_t>(row + offset[1]), pairs, 1);
+        pairs = vsetq_lane_u32(loadUnaligned<uint32_t>(row + offset[2]), pairs, 2);
+        return vreinterpretq_u16_u32(vsetq_lane_u32(loadUnaligned<uint32_t>(row + offset[3]), pairs, 3));
     };
     const uint8x16_t rightWeight = vreinterpretq_u8_u16(vmulq_n_u16(right, 257)), leftWeight = vsubq_u8(vdupq_n_u8(32), rightWeight);
     const auto blendColumns = [&](const uint8_t* row) {
