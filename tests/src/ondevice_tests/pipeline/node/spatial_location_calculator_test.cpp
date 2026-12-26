@@ -1152,14 +1152,14 @@ TEST_CASE("depthMedian and depthMode hold the depth of their algorithm") {
 
 TEST_CASE("Detections are paired with depth of the same time when one input starts late") {
     const auto [firstDepth, firstDetections] = GENERATE(table<int, int>({{0, 0}, {1, 0}, {2, 0}, {0, 1}}));
-    CAPTURE(firstDepth, firstDetections);
+    const bool runOnHost = GENERATE(false, true);
+    CAPTURE(firstDepth, firstDetections, runOnHost);
     constexpr int numFrames = 10;
     constexpr auto period = std::chrono::milliseconds(66);
 
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("Only the RVC2 firmware pairs by timestamp");
-
+    dai::Pipeline pipeline(!runOnHost);
     auto spatial = pipeline.create<dai::node::SpatialLocationCalculator>();
+    spatial->setRunOnHost(runOnHost);
     spatial->inputDepth.setBlocking(true);
     auto depthQueue = spatial->inputDepth.createInputQueue(numFrames);
     auto detectionsQueue = spatial->inputDetections.createInputQueue(numFrames);
@@ -1199,14 +1199,15 @@ TEST_CASE("Detections are paired with depth of the same time when one input star
 }
 
 TEST_CASE("Detections that come later than the depth queue can cover still give results") {
+    const bool runOnHost = GENERATE(false, true);
+    CAPTURE(runOnHost);
     constexpr int numFrames = 40;
     constexpr int framesLate = 8;
     constexpr auto period = std::chrono::milliseconds(66);
 
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("Only the RVC2 firmware pairs by timestamp");
-
+    dai::Pipeline pipeline(!runOnHost);
     auto spatial = pipeline.create<dai::node::SpatialLocationCalculator>();
+    spatial->setRunOnHost(runOnHost);
     auto depthQueue = spatial->inputDepth.createInputQueue();
     auto detectionsQueue = spatial->inputDetections.createInputQueue();
     auto outputQueue = spatial->outputDetections.createOutputQueue(numFrames);
