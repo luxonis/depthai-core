@@ -1376,7 +1376,7 @@ dai_set_test_labels(stereo_depth_node_test ondevice rvc2_all rvc4 ci)
 
 # Pixel geometry regression: synthetic inputs through on-device stereo and alignment.
 dai_add_test(stereo_depth_alignment_test src/ondevice_tests/stereo_depth_alignment_test.cpp)
-dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci noreplayci)  # A replayed camera starts no sensor to flip
 
 # Distortion refinement math and CalibrationHandler API
 dai_add_test(distortion_refinement_test src/onhost_tests/distortion_refinement_test.cpp)

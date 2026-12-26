@@ -394,8 +394,12 @@ void runFlipped(const FlippedCase& testCase) {
     const auto& expectedK = depthFlipped ? turned : k;
     CHECK(depthK[0][0] == Catch::Approx(expectedK[0][0]).margin(0.1));
     CHECK(depthK[0][2] == Catch::Approx(expectedK[0][2]).margin(0.1));
-    // Only the sign: aligned to a socket, the transformation of a 1280x800 sensor squeezes the height to 720 instead of cropping it
     CHECK(std::signbit(depthK[1][1]) == std::signbit(expectedK[1][1]));
+    // Aligned to a socket, the transformation of a 1280x800 sensor squeezes the height to 720 instead of cropping it
+    if(target != Target::SOCKET) {
+        CHECK(depthK[1][1] == Catch::Approx(expectedK[1][1]).margin(0.1));
+        CHECK(depthK[1][2] == Catch::Approx(expectedK[1][2]).margin(0.1));
+    }
     if(depthFlipped) flipPixels(cv::Mat(HEIGHT, WIDTH, CV_16UC1, depth->getData().data(), depth->getStride()));
     checkSquarePixels(*depth, rgbAtRight, 1, 0, 0);
 }
