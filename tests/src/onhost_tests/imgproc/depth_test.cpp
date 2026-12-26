@@ -135,6 +135,18 @@ golden::Case brightness(std::string name, int w, int h, int pad, int min, int ma
             }};
 }
 
+golden::Case leftRight(std::string name, int w, int h, int pad, int maxValue, std::uint32_t threshold, bool rightToLeft, std::uint64_t seed) {
+    return {"depth/left_right/" + name, [=] {
+                Plane img = depthPlane(w, h, pad, seed * 3 + 1, seed, maxValue);
+                const Plane other = depthPlane(w, h, pad + 2, seed * 3 + 2, seed + 101, maxValue);
+                const auto outside = img.outside();
+                dai::imgproc::leftRightCheck(img.view(), other.view(), threshold, rightToLeft);
+                Result r;
+                r.add(img, outside);
+                return r;
+            }};
+}
+
 golden::Case combine(std::string name, int w, int h, int numDisparities, std::uint64_t seed) {
     return {"depth/combine/" + name, [=] {
                 Plane img = depthPlane(w, h, 0, seed * 3 + 1, seed, 6080);
@@ -266,6 +278,17 @@ std::vector<golden::Case> cases() {
         inPlace("scale/3", 18, 7, 0, 42, 65535, [](const ImageView& v) { dai::imgproc::scaleDisparity(v, 3); }),
         inPlace("scale/0", 18, 7, 0, 43, 6080, [](const ImageView& v) { dai::imgproc::scaleDisparity(v, 0); }),
         inPlace("scale/32768", 640, 400, 0, 44, 6080, [](const ImageView& v) { dai::imgproc::scaleDisparity(v, 32768); }),
+        leftRight("1x1", 1, 1, 0, 1520, 10, false, 70),
+        leftRight("2x3-pad-r2l", 2, 3, 6, 1520, 10, true, 71),
+        leftRight("17x5-full-range", 17, 5, 0, 65535, 10, false, 72),
+        leftRight("33x9-full-range-r2l", 33, 9, 4, 65535, 100, true, 73),
+        leftRight("640x400", 640, 400, 0, 1520, 40, false, 74),
+        leftRight("640x400-r2l", 640, 400, 0, 1520, 40, true, 75),
+        leftRight("4500x3", 4500, 3, 0, 65535, 10, false, 76),
+        leftRight("threshold0", 64, 33, 0, 1520, 0, false, 77),
+        leftRight("threshold2048", 64, 33, 0, 65535, 2048, true, 78),
+        leftRight("threshold2049", 64, 33, 0, 65535, 2049, false, 79),
+        leftRight("threshold-ffff_ffff", 64, 33, 0, 65535, 0xFFFFFFFFu, true, 80),
         combine("18x7", 18, 7, 64, 45),
         combine("17x7", 17, 7, 64, 46),
         combine("3x7", 3, 7, 1, 47),

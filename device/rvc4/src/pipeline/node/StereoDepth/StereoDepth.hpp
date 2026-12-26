@@ -147,18 +147,6 @@ class StereoDepth : public dai::node::StereoDepth {
     std::vector<uint16_t> depthTable;
     std::pair<float, int> depthTableKey{0.f, 0};
 
-    void leftRightCheck(
-        uint16_t* disp_LR,
-        uint16_t* disp_RL,
-        uint8_t* _conf_LR,
-        uint8_t* _conf_RL,
-        uint16_t* out,
-        uint32_t width,
-        uint32_t height,
-        uint32_t threshold,
-        bool primarySearchR2L);
-    void confidenceInvalidation(uint16_t* inDisp, uint8_t* inConf, uint16_t* outDisp, uint32_t width, uint32_t height, uint32_t threshold);
-
     std::shared_ptr<detail::FrameMap> reverseMap;
     bool rectifiedTransformValid = false;
     std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;

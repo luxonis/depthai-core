@@ -41,6 +41,17 @@ depth/scale/8	881937e8696539da
 depth/scale/3	5d6b5a29ee92827f
 depth/scale/0	1659f46363b364d3
 depth/scale/32768	b7c9117912c24f03
+depth/left_right/1x1	9a691300c548b8fb
+depth/left_right/2x3-pad-r2l	e5614acd1529bc60
+depth/left_right/17x5-full-range	10fc9ca6f1153353
+depth/left_right/33x9-full-range-r2l	f313381282eda9c3
+depth/left_right/640x400	793a9c1a1581c92f
+depth/left_right/640x400-r2l	96d505760c52c6d5
+depth/left_right/4500x3	0832fad2e8c90f7b
+depth/left_right/threshold0	2f95edcb13844983
+depth/left_right/threshold2048	4f542e6e1b097ecb
+depth/left_right/threshold2049	c10df6ef8759470a
+depth/left_right/threshold-ffff_ffff	84497820a6e4da6e
 depth/combine/18x7	307b8d5adebbed80
 depth/combine/17x7	cbb9b941b5d188d1
 depth/combine/3x7	875f3e4a2f2ba75a

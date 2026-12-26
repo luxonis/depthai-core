@@ -1,3 +1,4 @@
+mod check;
 mod decimate;
 mod disparity;
 mod levels;

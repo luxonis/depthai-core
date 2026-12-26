@@ -78,6 +78,7 @@ int32_t dai_depth_scale(const DaiImage* img, int32_t factor);
 int32_t dai_depth_combine_levels(const DaiImage* img, const DaiImage* low, int32_t num_disparities);
 int32_t dai_depth_range_mask(const DaiImage* img, int32_t min, int32_t max);
 int32_t dai_depth_brightness_mask(const DaiImage* reference, const DaiImage* disparity, int32_t min, int32_t max);
+int32_t dai_depth_left_right_check(const DaiImage* disparity, const DaiImage* secondary, uint32_t threshold, int32_t right_to_left);
 int32_t dai_depth_spatial_filter(const DaiImage* img, float alpha, int32_t delta, int32_t iterations, int32_t hole_radius);
 int32_t dai_depth_temporal_filter(const DaiImage* frame, const DaiImage* acc, const DaiImage* history, float alpha, int32_t delta, int32_t mode, int32_t frame_index);
 int32_t dai_depth_transpose_half_table(const DaiImage* src_img, const DaiImage* dst_img, const uint8_t* table);

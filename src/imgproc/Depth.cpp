@@ -33,6 +33,10 @@ void brightnessMask(const ConstImageView& reference, const ImageView& disparity,
     check(dai_depth_brightness_mask(reference.abi(), disparity.abi(), min, max), "brightnessMask");
 }
 
+void leftRightCheck(const ImageView& disparity, const ConstImageView& secondary, std::uint32_t threshold, bool rightToLeft) {
+    check(dai_depth_left_right_check(disparity.abi(), secondary.abi(), threshold, rightToLeft ? 1 : 0), "leftRightCheck");
+}
+
 void scaleDisparity(const ImageView& img, int factor) {
     check(dai_depth_scale(img.abi(), factor), "scaleDisparity");
 }

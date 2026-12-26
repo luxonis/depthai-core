@@ -72,6 +72,12 @@ dai::imgproc::ImageView u16View(dai::ImgFrame& frame) {
     return u16View(frame, static_cast<int>(frame.getWidth()), static_cast<int>(frame.getHeight()));
 }
 
+dai::imgproc::ConstImageView u8View(dai::ImgFrame& frame) {
+    auto data = frame.data->getData();
+    const int width = static_cast<int>(frame.getWidth());
+    return dai::imgproc::ConstImageView::wrap(data.data(), data.size(), width, static_cast<int>(frame.getHeight()), width, dai::imgproc::Elem::U8, 1);
+}
+
 struct MeshPoint {
     float y = 0.f;
     float x = 0.f;
@@ -359,65 +365,6 @@ void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFram
     imgproc::disparityToDepth(u16View(*disparityFrame), u16View(*depthFrame), depthTable.data());
 }
 
-void StereoDepth::leftRightCheck(uint16_t* _disp_LR,
-                                 uint16_t* _disp_RL,
-                                 uint8_t* _conf_LR,
-                                 uint8_t* _conf_RL,
-                                 uint16_t* _out,
-                                 uint32_t width,
-                                 uint32_t height,
-                                 uint32_t threshold,
-                                 bool primarySearchR2L) {
-    for(int32_t row = 0; row < height; ++row) {
-        uint16_t* disp_LR = _disp_LR + row * width;
-        uint16_t* disp_RL = _disp_RL + row * width;
-        uint8_t* conf_LR = _conf_LR + row * width;
-        uint8_t* conf_RL = _conf_RL + row * width;
-        uint16_t tmp_buff[width];  // TODO
-
-        for(int32_t col = 0; col < width; ++col) {
-            int16_t disp_LR_val = disp_LR[col];
-
-            int16_t disp_RL_val_int = disp_LR_val / 16;
-
-            int32_t RL_offset = primarySearchR2L ? col + disp_RL_val_int : col - disp_RL_val_int;
-            bool valid_mask = RL_offset > 0 && RL_offset < static_cast<int32_t>(width);
-
-            int16_t disp_RL_val = 0;
-
-            if(valid_mask) disp_RL_val = disp_RL[RL_offset];
-
-            int16_t abs_diff = std::abs(disp_LR_val - disp_RL_val);
-
-            if(threshold * 16 > abs_diff) {
-                tmp_buff[col] = (disp_LR_val + disp_RL_val) / 2;
-            } else {
-                tmp_buff[col] = 0;
-            }
-        }
-
-        uint16_t* out = _out + row * width;
-        for(int32_t col = 0; col < width; ++col) {
-            out[col] = tmp_buff[col];
-        }
-    }
-}
-
-void StereoDepth::confidenceInvalidation(uint16_t* _inDisp, uint8_t* _inConf, uint16_t* _outDisp, uint32_t width, uint32_t height, uint32_t threshold) {
-    for(int32_t row = 0; row < height; ++row) {
-        uint16_t* inDisp = _inDisp + row * width;
-        uint8_t* inConf = _inConf + row * width;
-        uint16_t* outDisp = _outDisp + row * width;
-        for(uint32_t col = 0; col < width; ++col) {
-            if(threshold > inConf[col]) {
-                outDisp[col] = 0;
-            } else {
-                outDisp[col] = inDisp[col];
-            }
-        }
-    }
-}
-
 void StereoDepth::_ThreadStereo() {
     auto disparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
     std::shared_ptr<Pool<ImgFrame>> alignedDisparityFramePool = nullptr;
@@ -625,12 +572,7 @@ void StereoDepth::_ThreadStereo() {
             startTimer = high_resolution_clock::now();
 
             if(runPostProcessingOnCPU) {
-                uint16_t* disp_LR = (uint16_t*)disparityFrame->data->getData().data();
-                uint8_t* conf_LR = (uint8_t*)confidenceFrame->data->getData().data();
-
-                confidenceInvalidation(
-                    disp_LR, conf_LR, disp_LR, disparityFrame->getWidth(), disparityFrame->getHeight(), latestConfig->costMatching.confidenceThreshold);
-
+                imgproc::brightnessMask(u8View(*confidenceFrame), u16View(*disparityFrame), latestConfig->costMatching.confidenceThreshold, 255);
             } else {
                 auto inDisparityFrame = AcceleratorMemory::convert(disparityFrame->data);
                 auto inConfidenceFrame = AcceleratorMemory::convert(confidenceFrame->data);
@@ -704,15 +646,8 @@ void StereoDepth::_ThreadStereo() {
                 startTimer = high_resolution_clock::now();
 
                 if(runPostProcessingOnCPU) {
-                    uint16_t* disp_RL = (uint16_t*)disparityFrameSecondary->data->getData().data();
-                    uint8_t* conf_RL = (uint8_t*)confidenceFrameSecondary->data->getData().data();
-
-                    confidenceInvalidation(disp_RL,
-                                           conf_RL,
-                                           disp_RL,
-                                           disparityFrameSecondary->getWidth(),
-                                           disparityFrameSecondary->getHeight(),
-                                           latestConfig->costMatching.confidenceThreshold);
+                    imgproc::brightnessMask(
+                        u8View(*confidenceFrameSecondary), u16View(*disparityFrameSecondary), latestConfig->costMatching.confidenceThreshold, 255);
                 } else {
                     auto inDisparityFrame = AcceleratorMemory::convert(disparityFrameSecondary->data);
                     auto inConfidenceFrame = AcceleratorMemory::convert(confidenceFrameSecondary->data);
@@ -736,20 +671,10 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                uint16_t* disp_LR = (uint16_t*)disparityFrame->data->getData().data();
-                uint8_t* conf_LR = (uint8_t*)confidenceFrame->data->getData().data();
-                uint16_t* disp_RL = (uint16_t*)disparityFrameSecondary->data->getData().data();
-                uint8_t* conf_RL = (uint8_t*)confidenceFrameSecondary->data->getData().data();
-
-                leftRightCheck(disp_LR,
-                               disp_RL,
-                               conf_LR,
-                               conf_RL,
-                               disp_LR,
-                               disparityFrame->getWidth(),
-                               disparityFrame->getHeight(),
-                               latestConfig->algorithmControl.leftRightCheckThreshold,
-                               primarySearchR2L);
+                imgproc::leftRightCheck(u16View(*disparityFrame),
+                                        u16View(*disparityFrameSecondary),
+                                        static_cast<std::uint32_t>(latestConfig->algorithmControl.leftRightCheckThreshold),
+                                        primarySearchR2L);
             } else {
                 auto inDisparityLR = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityRL = AcceleratorMemory::convert(disparityFrameSecondary->data);
@@ -827,15 +752,7 @@ void StereoDepth::_ThreadStereo() {
             if(latestConfig->costMatching.enableSwConfidenceThresholding) {
                 startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
-                    uint16_t* disp_LR_ds = (uint16_t*)disparityFrameDs->data->getData().data();
-                    uint8_t* conf_LR_ds = (uint8_t*)confidenceFrameDs->data->getData().data();
-
-                    confidenceInvalidation(disp_LR_ds,
-                                           conf_LR_ds,
-                                           disp_LR_ds,
-                                           disparityFrameDs->getWidth(),
-                                           disparityFrameDs->getHeight(),
-                                           latestConfig->costMatching.confidenceThreshold);
+                    imgproc::brightnessMask(u8View(*confidenceFrameDs), u16View(*disparityFrameDs), latestConfig->costMatching.confidenceThreshold, 255);
                 } else {
                     auto inDisparityFrame = AcceleratorMemory::convert(disparityFrameDs->data);
                     auto inConfidenceFrame = AcceleratorMemory::convert(confidenceFrameDs->data);
@@ -892,16 +809,8 @@ void StereoDepth::_ThreadStereo() {
                 if(latestConfig->costMatching.enableSwConfidenceThresholding) {
                     startTimer = high_resolution_clock::now();
                     if(runPostProcessingOnCPU) {
-                        uint16_t* disp_RL_ds = (uint16_t*)disparityFrameDsSecondary->data->getData().data();
-                        uint8_t* conf_RL_ds = (uint8_t*)confidenceFrameDsSecondary->data->getData().data();
-
-                        confidenceInvalidation(disp_RL_ds,
-                                               conf_RL_ds,
-                                               disp_RL_ds,
-                                               disparityFrameDsSecondary->getWidth(),
-                                               disparityFrameDsSecondary->getHeight(),
-                                               latestConfig->costMatching.confidenceThreshold);
-
+                        imgproc::brightnessMask(
+                            u8View(*confidenceFrameDsSecondary), u16View(*disparityFrameDsSecondary), latestConfig->costMatching.confidenceThreshold, 255);
                     } else {
                         auto inDisparityFrame = AcceleratorMemory::convert(disparityFrameDsSecondary->data);
                         auto inConfidenceFrame = AcceleratorMemory::convert(confidenceFrameDsSecondary->data);
@@ -922,20 +831,10 @@ void StereoDepth::_ThreadStereo() {
 
                 startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
-                    uint16_t* disp_LR_ds = (uint16_t*)disparityFrameDs->data->getData().data();
-                    uint8_t* conf_LR_ds = (uint8_t*)confidenceFrameDs->data->getData().data();
-                    uint16_t* disp_RL_ds = (uint16_t*)disparityFrameDsSecondary->data->getData().data();
-                    uint8_t* conf_RL_ds = (uint8_t*)confidenceFrameDsSecondary->data->getData().data();
-
-                    leftRightCheck(disp_LR_ds,
-                                   disp_RL_ds,
-                                   conf_LR_ds,
-                                   conf_RL_ds,
-                                   disp_LR_ds,
-                                   disparityFrameDs->getWidth(),
-                                   disparityFrameDs->getHeight(),
-                                   latestConfig->algorithmControl.leftRightCheckThreshold,
-                                   primarySearchR2L);
+                    imgproc::leftRightCheck(u16View(*disparityFrameDs),
+                                            u16View(*disparityFrameDsSecondary),
+                                            static_cast<std::uint32_t>(latestConfig->algorithmControl.leftRightCheckThreshold),
+                                            primarySearchR2L);
                 } else {
                     auto inDisparityLR = AcceleratorMemory::convert(disparityFrameDs->data);
                     auto inDisparityRL = AcceleratorMemory::convert(disparityFrameDsSecondary->data);

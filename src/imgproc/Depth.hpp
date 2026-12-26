@@ -23,6 +23,7 @@ void decimate(const ConstImageView& src, const ImageView& dst, int factor, Decim
 
 void rangeMask(const ImageView& img, int min, int max);
 void brightnessMask(const ConstImageView& reference, const ImageView& disparity, int min, int max);
+void leftRightCheck(const ImageView& disparity, const ConstImageView& secondary, std::uint32_t threshold, bool rightToLeft);
 void scaleDisparity(const ImageView& img, int factor);
 void combineLevels(const ImageView& img, const ConstImageView& low, int numDisparities);
 
