@@ -596,7 +596,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  callWithoutGil([&p] { p.start(); });
              })
         .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
-        .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
+        .def(
+            "stop", [](Pipeline& p) { callWithoutGil([&p] { p.stop(); }); }, DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
                  trackStartedPipeline(p);
@@ -610,7 +611,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
-                 callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
+                 callWithoutGil([&p] { p.stop(); });  // stop() joins the host node threads, and a Python node or callback needs the GIL
              })
         .def("build",
              [](Pipeline& p) {

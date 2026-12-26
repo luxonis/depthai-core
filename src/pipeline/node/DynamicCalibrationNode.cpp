@@ -1350,7 +1350,7 @@ void DynamicCalibration::reportMarkersNotVisible() {
     calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(info));
 }
 
-void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): Pipeline::stop() closes the device without joining the node thread
+void DynamicCalibration::onStart() {
     ensureInitialized();
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     if(!device) {

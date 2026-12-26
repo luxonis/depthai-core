@@ -1,7 +1,9 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 
@@ -81,7 +83,206 @@ class LogicErrorNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, LogicEr
         throw std::logic_error("run() fails on purpose");
     }
 };
+// Finishes its work after the stop signal, like a DynamicCalibration solve that is still running
+class SlowFinishNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SlowFinishNode> {
+   public:
+    constexpr static const char* NAME = "SlowFinishNode";
+    std::shared_ptr<std::atomic<bool>> finished = std::make_shared<std::atomic<bool>>(false);
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        *finished = true;
+    }
+};
+// Loops on the pipeline state instead of mainLoop()
+class PipelineLoopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, PipelineLoopNode> {
+   public:
+    constexpr static const char* NAME = "PipelineLoopNode";
+    void run() override {
+        while(getParentPipeline().isRunning()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class SenderNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SenderNode> {
+   public:
+    constexpr static const char* NAME = "SenderNode";
+    Output out{*this, {"out", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, false}}}}};
+    void run() override {
+        while(mainLoop()) {
+            out.send(std::make_shared<dai::Buffer>());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class ReceiverNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, ReceiverNode> {
+   public:
+    constexpr static const char* NAME = "ReceiverNode";
+    Input in{*this, {"in", DEFAULT_GROUP, false, 4, {{{dai::DatatypeEnum::Buffer, false}}}}};
+    void run() override {
+        while(mainLoop()) {
+            in.tryGet();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+struct SharedMutexState {
+    std::mutex mtx;
+    std::atomic<bool> holding{false};
+    std::atomic<bool> waiterReady{false};
+};
+
+class MutexStopperNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, MutexStopperNode> {
+   public:
+    constexpr static const char* NAME = "MutexStopperNode";
+    std::shared_ptr<SharedMutexState> state = std::make_shared<SharedMutexState>();
+    void run() override {
+        {
+            std::lock_guard<std::mutex> lock(state->mtx);
+            state->holding = true;
+            while(!state->waiterReady && mainLoop()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));  // The other node now blocks on state->mtx
+            getParentPipeline().stop();
+        }
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class MutexLoopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, MutexLoopNode> {
+   public:
+    constexpr static const char* NAME = "MutexLoopNode";
+    std::shared_ptr<SharedMutexState> state;
+    void run() override {
+        while(!state->holding && mainLoop()) {  // Locking earlier could block the stopper node before it holds the mutex
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        state->waiterReady = true;
+        while(mainLoop()) {
+            std::lock_guard<std::mutex> lock(state->mtx);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
+class WorkerStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, WorkerStopNode> {
+   public:
+    constexpr static const char* NAME = "WorkerStopNode";
+    void run() override {
+        std::thread worker([this]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            stopPipeline();
+        });
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        worker.join();
+    }
+};
+
+struct CrossStopBarrier {
+    std::mutex mtx;
+    std::condition_variable cv;
+    int arrived = 0;
+};
+
+class CrossPipelineStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, CrossPipelineStopNode> {
+   public:
+    constexpr static const char* NAME = "CrossPipelineStopNode";
+    dai::Pipeline* other = nullptr;
+    std::shared_ptr<CrossStopBarrier> barrier;
+    void run() override {
+        {
+            std::unique_lock<std::mutex> lock(barrier->mtx);
+            ++barrier->arrived;
+            barrier->cv.notify_all();
+            barrier->cv.wait(lock, [this]() { return barrier->arrived == 2 || !isRunning(); });
+        }
+        other->stop();
+        while(mainLoop()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+};
+
 }  // namespace
+
+TEST_CASE("stop() from host nodes of two pipelines stopping each other returns") {
+    dai::Pipeline a(false);
+    dai::Pipeline b(false);
+    auto barrier = std::make_shared<CrossStopBarrier>();
+    auto nodeA = a.create<CrossPipelineStopNode>();
+    auto nodeB = b.create<CrossPipelineStopNode>();
+    nodeA->other = &b;
+    nodeA->barrier = barrier;
+    nodeB->other = &a;
+    nodeB->barrier = barrier;
+    a.start();
+    b.start();
+    a.wait();  // A hang fails through the ctest timeout
+    b.wait();
+    REQUIRE_FALSE(a.isRunning());
+    REQUIRE_FALSE(b.isRunning());
+}
+
+TEST_CASE("stop() from a host node thread holding a mutex returns when another node locks it") {
+    dai::Pipeline p(false);
+    auto stopper = p.create<MutexStopperNode>();
+    auto waiter = p.create<MutexLoopNode>();
+    waiter->state = stopper->state;
+    p.start();
+    p.wait();  // A hang fails through the ctest timeout
+    REQUIRE_FALSE(p.isRunning());
+}
+
+TEST_CASE("stopPipeline() from a worker thread joined by a host node returns") {
+    dai::Pipeline p(false);
+    p.create<WorkerStopNode>();
+    p.start();
+    p.wait();
+    REQUIRE_FALSE(p.isRunning());
+}
+
+TEST_CASE("stop() returns when a host node loops on Pipeline::isRunning()") {
+    dai::Pipeline p(false);
+    p.create<PipelineLoopNode>();
+    p.start();
+    p.stop();  // A hang fails through the ctest timeout
+    p.wait();
+}
+
+TEST_CASE("stop() from a queue callback returns when two host nodes send to that queue") {
+    dai::Pipeline p(false);
+    auto receiver = p.create<ReceiverNode>();
+    p.create<SenderNode>()->out.link(receiver->in);
+    p.create<SenderNode>()->out.link(receiver->in);
+    std::atomic<bool> stopped{false};
+    receiver->in.addCallback([&p, &stopped]() {
+        if(stopped.exchange(true)) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // The other sender now waits for this callback's mutex
+        p.stop();
+    });
+    p.start();
+    p.wait();  // A hang fails through the ctest timeout
+    REQUIRE(stopped);
+}
+
+TEST_CASE("stop() returns only after the host node threads have finished") {
+    dai::Pipeline p(false);
+    const auto finished = p.create<SlowFinishNode>()->finished;
+    p.start();
+    p.stop();
+    REQUIRE(*finished);
+    p.wait();
+}
 
 TEST_CASE("stopPipeline() from a node thread: run() returns once the stop has completed") {
     std::shared_ptr<std::atomic<bool>> destroyed;

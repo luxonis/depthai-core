@@ -1131,6 +1131,9 @@ dai_set_test_labels(gpu_availability_test ondevice rvc4 rvc4ffc)
 dai_add_test(subnode_test src/ondevice_tests/pipeline/subnode_test.cpp)
 dai_set_test_labels(subnode_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
+dai_add_test(pipeline_stop_device_test src/ondevice_tests/pipeline/pipeline_stop_device_test.cpp)
+dai_set_test_labels(pipeline_stop_device_test ondevice rvc2_all rvc4 ci)
+
 dai_add_test(depth_node_test src/ondevice_tests/pipeline/node/depth_node_test.cpp)
 dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 

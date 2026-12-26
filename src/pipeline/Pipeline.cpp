@@ -1309,7 +1309,7 @@ void PipelineImpl::add(const std::shared_ptr<Node>& node) {
 }
 
 bool PipelineImpl::isRunning() const {
-    return running;
+    return running && !(stopping && onHostNodeThread());  // stop() joins the host nodes, so their loops must see the stop
 }
 
 bool PipelineImpl::isBuilt() const {
@@ -2172,15 +2172,21 @@ void PipelineImpl::joinAsyncStop() {
     thread.join();
 }
 
-void PipelineImpl::waitForHostRecordNodes() {
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+void PipelineImpl::waitForHostNodes() {
     for(const auto& node : getAllNodes()) {
-        if(!node->runOnHost()) continue;
-        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
-        if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
-        record->wait();
-    }
+        if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
+        if(!buildingOnHost) {  // Device firmware: every node returns runOnHost(); only RecordVideo flushes in stop()
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT) || defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+            if(!std::dynamic_pointer_cast<node::RecordVideo>(node)) continue;
+#else
+            continue;
 #endif
+        } else if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)) {
+            continue;  // Blocked in an XLink read or write until the device close; wait() joins them
+        }
+        Logging::getInstance().logger.debug("Pipeline stop: waiting for node {} (id {})", node->getName(), node->id);
+        node->wait();
+    }
 }
 
 bool PipelineImpl::onHostNodeThread() const {
@@ -2242,16 +2248,13 @@ void PipelineImpl::releaseDeviceReplayNodes() {
 #endif
 }
 
-void PipelineImpl::waitForReplayNodes() {
+void PipelineImpl::releaseHostReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     for(const auto& node : getAllNodes()) {
-        if(!node->runOnHost()) continue;
+        if(!node->runOnHost() || node.get() == ThreadedNode::Impl::current()) continue;  // The calling node thread still runs
         auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node);
         auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
         if(!video && !metadata) continue;
-        auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
-        if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
-        node->wait();
         if(video) video->releaseAfterStop();
         if(metadata) metadata->releaseAfterStop();
     }
@@ -2484,14 +2487,12 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 }
 
 void PipelineImpl::stop() {
-    std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
-    if(!lock.try_lock()) {
-        if(onHostNodeThread()) {
-            stopAsync();
-            return;
-        }
-        lock.lock();
+    if(MessageQueueAccess::callbackDepth > 0
+       || ThreadedNode::Impl::current() != nullptr) {  // Caller may be joined by another stop() or hold a lock another node waits on
+        stopAsync();
+        return;
     }
+    std::lock_guard<std::mutex> lock(stateMtx);
     if(!running) {
         return;
     }
@@ -2541,9 +2542,9 @@ void PipelineImpl::stop() {
         queue->close();
     }
 
-    waitForHostRecordNodes();  // After the close: it wakes a record thread blocked on a full status queue
+    waitForHostNodes();  // After the queue close, which wakes a thread blocked on a full queue. Before the device close: a node may still call its device
 
-    waitForReplayNodes();
+    releaseHostReplayNodes();
 
     tasks.destruct();
 

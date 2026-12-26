@@ -83,8 +83,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool holisticRecordPacked = false;
     /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Joins the host RecordVideo threads: their files are closed and getStatus() holds the final status.
-    void waitForHostRecordNodes();
+    /// Joins host node threads before device close (only RecordVideo in device firmware; skips the calling thread and XLink bridges).
+    void waitForHostNodes();
     /// Messages already given to a host InputQueue reach the linked input before that node stops.
     void flushInputQueues();
     /// True on the thread of a host node of this pipeline. stop() joins those threads.
@@ -93,7 +93,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     /// outputs: the device joins its replay threads first, and a thread that waits on a full XLink path never ends.
     void releaseDeviceReplayNodes();
     /// Host replay nodes drop the cache holds from this start after their threads end. A later start prepares them again.
-    void waitForReplayNodes();
+    void releaseHostReplayNodes();
     /// Host stand-in for a replay node whose thread runs in the device process.
     /// The device object sets ThreadedNode::running itself. This updates the host object.
     void mirrorDeviceReplayRunning(bool active);
@@ -802,6 +802,19 @@ class Pipeline {
     void wait() {
         impl()->wait();
     }
+    /**
+     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except
+     * internal XLink bridge threads), and then closes the devices.
+     *
+     * A host node must leave run() once mainLoop() or its isRunning() returns false, or stop() does not return.
+     * Any worker thread that a host node starts and joins must check the node's isRunning() (Pipeline::isRunning()
+     * stays true on non-node threads until the devices close) and call Node::stopPipeline() rather than
+     * Pipeline::stop() to request a stop.
+     *
+     * Called from a host node thread or a queue callback, stop() runs on a separate thread and returns at once.
+     * Call wait() from an external thread to wait for all host node threads, including XLink bridges and any
+     * asynchronous stop, to finish.
+     */
     void stop() {
         impl()->stop();
     }
