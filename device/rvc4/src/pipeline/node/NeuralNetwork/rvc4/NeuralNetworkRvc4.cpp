@@ -690,16 +690,17 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
         throw std::runtime_error("Input image size doesn't match the model input size.");
     }
 
-    auto daiType = input->getType();
-    auto snpeType = bufferAtributes.getEncoding();
-
     using Type = ImgFrame::Type;
-    auto supportedTypes = {Type::BGR888i, Type::RGB888i, Type::GRAY8, Type::RAW8};
-    if(std::find(supportedTypes.begin(), supportedTypes.end(), daiType) == supportedTypes.end()) {
-        logger->error("Input image type is not supported.");
-        return std::nullopt;
+    const auto frameType = input->getType();
+    const bool namedRgb = frameType == Type::RGB888i && !this->input.isConnected();
+    const bool colorMatches = channels == 3 && (frameType == Type::BGR888i || namedRgb);
+    const bool grayMatches = channels == 1 && (frameType == Type::GRAY8 || frameType == Type::RAW8);
+    if(!colorMatches && !grayMatches) {
+        throw std::runtime_error(fmt::format(
+            "Cannot use {} for a {}-channel model input. Use GRAY8 or RAW8 for grayscale and BGR888i for color.", magic_enum::enum_name(frameType), channels));
     }
 
+    auto snpeType = bufferAtributes.getEncoding();
     auto elementType = snpeType->getElementType();
     using ElementType = DlSystem::UserBufferEncoding::ElementType_t;
 
@@ -836,17 +837,6 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
     if(!inputBuffer) {
         logger->error("Error while preparing the input buffer.");
         throw std::runtime_error("Error while preparing the input buffer.");
-    }
-    const auto inputDims = bufferAttributes->getDims();
-    const auto inputChannels = inputDims[inputDims.rank() - 1];
-    const auto frameType = input->getType();
-    const bool colorMatches = inputChannels == 3 && frameType == ImgFrame::Type::BGR888i;
-    const bool grayMatches = inputChannels == 1 && (frameType == ImgFrame::Type::GRAY8 || frameType == ImgFrame::Type::RAW8);
-    if(!colorMatches && !grayMatches) {
-        throw std::runtime_error(
-            fmt::format("ImgFrame of type {} can't feed a model input with {} channel(s): use BGR888i for 3 channels, GRAY8 or RAW8 for 1.",
-                        magic_enum::enum_name(frameType),
-                        inputChannels));
     }
     addUserBuffer(inputName, *inputBuffer, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
     return inputBufferMap;
@@ -1130,8 +1120,6 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(std::map<std::s
         const auto& bufferAttributes = *bufferAttributesOp;
         if(std::dynamic_pointer_cast<dai::ImgFrame>(input)) {
             auto imgFrame = std::dynamic_pointer_cast<dai::ImgFrame>(input);
-            // Error checking
-            // TODO - Validate the input
             auto inputBuffer = prepareImgFrameForNN(imgFrame, namedConversionBuffer(conversionBuffers, inputName), *bufferAttributes);
             if(!inputBuffer) {
                 throw std::runtime_error("Error while preparing the input buffer.");
