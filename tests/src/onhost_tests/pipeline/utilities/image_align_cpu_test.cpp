@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <limits>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 
@@ -68,5 +70,33 @@ TEST_CASE("Align gathers a depth group frame through the composed offset map and
         cv::Mat throughMaps(alignedSize, CV_8UC1);
         dai::detail::gatherPlaneThroughMaps(source.data(), throughMaps, maps);
         CHECK(cv::norm(throughMaps, expected, cv::NORM_INF) == 0);
+    }
+}
+
+TEST_CASE("Stored nearest positions give the same values as cv::remap", "[Align]") {
+    const cv::Size sourceSize(97, 61), outputSize(83, 70);
+    cv::Mat mapX(outputSize, CV_32F), mapY(outputSize, CV_32F);
+    cv::RNG random(3);
+    random.fill(mapX, cv::RNG::UNIFORM, -4.0, sourceSize.width + 4.0);
+    random.fill(mapY, cv::RNG::UNIFORM, -4.0, sourceSize.height + 4.0);
+    for(int x = 0; x < outputSize.width; ++x) {  // Halves, the last pixel and positions just outside
+        mapX.at<float>(0, x) = 0.5f * static_cast<float>(x) - 2.0f;
+        mapY.at<float>(0, x) = 2.5f;
+        mapX.at<float>(1, x) = static_cast<float>(sourceSize.width) - 0.25f * static_cast<float>(x);
+        mapY.at<float>(1, x) = static_cast<float>(sourceSize.height) - 0.5f - 0.5f * static_cast<float>(x % 3);
+    }
+    mapX.at<float>(2, 0) = std::numeric_limits<float>::quiet_NaN();
+    mapY.at<float>(2, 1) = std::numeric_limits<float>::infinity();
+    mapX.at<float>(2, 2) = 1e9f;
+    mapX.at<float>(2, 3) = -1e9f;
+
+    for(const int type : {CV_8UC1, CV_16UC1}) {
+        cv::Mat padded(sourceSize.height, sourceSize.width + 5, type);  // The offsets must follow the stride, not the width
+        random.fill(padded, cv::RNG::UNIFORM, 1, 250);
+        const cv::Mat source = padded(cv::Rect(0, 0, sourceSize.width, sourceSize.height));
+        cv::Mat expected, output(outputSize, type, cv::Scalar(77));
+        cv::remap(source, expected, mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+        dai::detail::gatherImage(source, output, dai::detail::nearestOffsets(mapX, mapY, sourceSize, source.step1()));
+        CHECK(cv::norm(expected, output, cv::NORM_INF) == 0);
     }
 }
