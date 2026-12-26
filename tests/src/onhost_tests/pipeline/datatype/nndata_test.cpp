@@ -249,3 +249,88 @@ TEST_CASE("addTensor overloads") {
     std::vector<std::string> thr = {"abc", "asdf", "jkl;"};
     REQUIRE_THROWS(nndata.addTensor("STR", thr));
 }
+
+TEST_CASE("TensorInfo axis getters and stride getters match the StorageOrder label bijection") {
+    using Order = dai::TensorInfo::StorageOrder;
+    const std::vector<Order> allOrders = {
+        Order::NHWC,
+        Order::NHCW,
+        Order::NCHW,
+        Order::HWC,
+        Order::CHW,
+        Order::WHC,
+        Order::HCW,
+        Order::WCH,
+        Order::CWH,
+        Order::NC,
+        Order::CN,
+        Order::C,
+        Order::H,
+        Order::W,
+    };
+
+    for(const auto order : allOrders) {
+        std::ostringstream oss;
+        oss << order;
+        const std::string label = oss.str();
+        CAPTURE(order, label);
+
+        dai::TensorInfo info;
+        info.order = order;
+        info.dataType = dai::TensorInfo::DataType::FP32;
+        info.numDimensions = static_cast<unsigned int>(label.size());
+        info.dims.resize(label.size());
+        info.strides.resize(label.size());
+
+        // Assign distinct prime values per axis position so any swapped index fails immediately.
+        constexpr std::array<unsigned int, 4> distinctDims = {2U, 3U, 5U, 7U};
+        constexpr std::array<unsigned int, 4> distinctStrides = {11U, 13U, 17U, 19U};
+        for(std::size_t i = 0; i < label.size(); ++i) {
+            info.dims[i] = distinctDims[i];
+            info.strides[i] = distinctStrides[i];
+        }
+
+        const auto expectedDim = [&](char axis) -> int {
+            const auto pos = label.find(axis);
+            return pos == std::string::npos ? 0 : static_cast<int>(info.dims[pos]);
+        };
+        const auto expectedStride = [&](char axis) -> std::size_t {
+            const auto pos = label.find(axis);
+            return pos == std::string::npos ? 0U : static_cast<std::size_t>(info.strides[pos]);
+        };
+
+        CHECK(info.getWidth() == expectedDim('W'));
+        CHECK(info.getHeight() == expectedDim('H'));
+        CHECK(info.getChannels() == expectedDim('C'));
+        CHECK(info.getWidthStride() == expectedStride('W'));
+        CHECK(info.getHeightStride() == expectedStride('H'));
+        CHECK(info.getChannelStride() == expectedStride('C'));
+
+        info.strides.pop_back();
+        CHECK_THROWS_AS(info.getWidthStride(), std::runtime_error);
+        CHECK_THROWS_AS(info.getHeightStride(), std::runtime_error);
+        CHECK_THROWS_AS(info.getChannelStride(), std::runtime_error);
+    }
+}
+
+TEST_CASE("TensorInfo::getTensorSize handles missing or zero strides safely") {
+    dai::TensorInfo info;
+    info.order = dai::TensorInfo::StorageOrder::CHW;
+    info.dataType = dai::TensorInfo::DataType::FP32;
+    info.numDimensions = 3;
+    info.dims = {3, 4, 5};
+
+    SECTION("Empty strides fall back to dense product times dtype size") {
+        info.strides.clear();
+        REQUIRE(info.getTensorSize() == std::size_t{3} * 4 * 5 * sizeof(float));
+    }
+    SECTION("All-zero strides fall back to dense product times dtype size") {
+        info.strides = {0, 0, 0};
+        REQUIRE(info.getTensorSize() == std::size_t{3} * 4 * 5 * sizeof(float));
+    }
+    SECTION("Large stride multiplication does not overflow 32-bit unsigned") {
+        info.dims = {1024, 1024, 1024};
+        info.strides = {1024U * 1024U * 8U, 1024U * 8U, 8U};
+        REQUIRE(info.getTensorSize() == std::size_t{1024} * 1024 * 1024 * 8);
+    }
+}
