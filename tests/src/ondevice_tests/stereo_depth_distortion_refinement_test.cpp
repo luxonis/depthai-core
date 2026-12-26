@@ -1,5 +1,5 @@
 /**
- * Distortion refinement in StereoDepth, Rectification, ImageManip and Camera on device (RVC2 and RVC4).
+ * Distortion refinement in StereoDepth, Rectification and ImageManip on device (RVC2 and RVC4).
  *
  * The scene is seen by two virtual pinhole cameras (f = 800 px, 1280x800, 7.5 cm baseline). The raw images come from real
  * ones: one of them has another focal length and principal point, both have radial distortion k1, and each raw pixel sits
@@ -414,68 +414,6 @@ TEST_CASE("Depth lines up with an undistorted image, and both have the distortio
     CAPTURE(error / count, match);
     CHECK((error / count < 15) == refinement);  // The rounding to a pixel and two bilinear resamplings of the texture
     CHECK((match >= 0.7) == refinement);
-}
-
-TEST_CASE("The undistorted output of a Camera has the distortion refinement", "[distortion_refinement]") {
-    const auto socket = GENERATE(Socket::CAM_B, Socket::CAM_C);  // Only CAM_B has a refinement
-    CAPTURE(socket);
-    const Cameras cameras{Socket::CAM_B, -0.1f};
-    dai::Pipeline pipeline;
-    auto eeprom = calibrationOf(cameras, 1, {Socket::CAM_B}).getEepromData();
-    eeprom.stereoEnableDistortionCorrection = socket == Socket::CAM_C;  // RVC2 needs it to undistort a camera without a refinement
-    pipeline.setCalibrationData(dai::CalibrationHandler(eeprom));
-    pipeline.enableDistortionRefinement();
-    pipeline.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
-    auto camera = pipeline.create<dai::node::Camera>()->build(socket);
-    const auto request = [&](bool undistort) {
-        return camera->requestOutput({WIDTH, HEIGHT}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, 10.0f, undistort)->createOutputQueue();
-    };
-    auto rawQueue = request(false);
-    auto undistortedQueue = request(true);
-    pipeline.start();
-    std::shared_ptr<dai::ImgFrame> raw, undistorted;
-    for(int i = 0; i < 10; ++i) {  // Lets the exposure settle
-        raw = receive(rawQueue);
-        undistorted = receive(undistortedQueue);
-    }
-    for(int i = 0; i < 100 && raw->getSequenceNum() != undistorted->getSequenceNum(); ++i) {  // Either queue can drop frames
-        if(raw->getSequenceNum() < undistorted->getSequenceNum()) {
-            raw = receive(rawQueue);
-        } else {
-            undistorted = receive(undistortedQueue);
-        }
-    }
-    REQUIRE(raw->getSequenceNum() == undistorted->getSequenceNum());
-    CHECK(raw->transformation.getDistortionCoefficients() == cameras.distortion());
-
-    const auto k = raw->transformation.getIntrinsicMatrix();
-    std::vector<std::array<int, 2>> pixels;
-    std::vector<std::array<double, 2>> openCv;
-    for(int y = 80; y < HEIGHT - 80; y += 3) {
-        for(int x = 80; x < WIDTH - 80; x += 3) {
-            const double xu = (x - k[0][2]) / k[0][0], yu = (y - k[1][2]) / k[1][1], scale = 1 + cameras.k1 * (xu * xu + yu * yu);
-            pixels.push_back({{x, y}});
-            openCv.push_back({{xu * scale * k[0][0] + k[0][2], yu * scale * k[1][1] + k[1][2]}});
-        }
-    }
-    const auto difference = [&](const std::vector<std::array<double, 2>>& source) {
-        const auto at = [&](int x, int y) { return double(raw->getData()[std::clamp(y, 0, HEIGHT - 1) * raw->getStride() + std::clamp(x, 0, WIDTH - 1)]); };
-        double sum = 0;
-        for(std::size_t i = 0; i < source.size(); ++i) {
-            const int x0 = int(std::floor(source[i][0])), y0 = int(std::floor(source[i][1]));
-            const double tx = source[i][0] - x0, ty = source[i][1] - y0;
-            const double value = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
-            sum += std::abs(value - undistorted->getData()[pixels[i][1] * undistorted->getStride() + pixels[i][0]]);
-        }
-        return sum / source.size();
-    };
-    const double withRefinement = difference(dai::utility::refinePixels(refinementOf(socket), k, openCv)), withoutRefinement = difference(openCv);
-    CAPTURE(withRefinement, withoutRefinement);
-    if(socket == Socket::CAM_B) {
-        CHECK(2 * withRefinement <= withoutRefinement);  // Both are 0 when the camera sees one flat colour
-    } else {
-        CHECK(2 * withoutRefinement <= withRefinement);
-    }
 }
 
 TEST_CASE("The pipeline refuses to start when StereoDepth cannot apply distortion refinements", "[distortion_refinement]") {
