@@ -2,6 +2,7 @@
 
 #include <XLink/XLink.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -201,7 +202,20 @@ std::vector<DeviceInfo> filterDevices(const std::vector<DeviceInfo>& deviceInfos
 }
 
 std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t state, bool skipInvalidDevices, int timeoutMs) {
+    return getAllConnectedDevicesUntil(state, skipInvalidDevices, timeoutMs, std::nullopt);
+}
+
+std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevicesUntil(XLinkDeviceState_t state,
+                                                                     bool skipInvalidDevices,
+                                                                     int timeoutMs,
+                                                                     std::optional<std::chrono::steady_clock::time_point> deadline) {
     initialize();
+    const auto searchTime = [timeoutMs, deadline] {
+        if(!deadline) return timeoutMs;
+        using namespace std::chrono;
+        return static_cast<int>(
+            std::clamp(duration_cast<milliseconds>(*deadline - steady_clock::now()), milliseconds::zero(), milliseconds(timeoutMs)).count());
+    };
 
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
@@ -212,12 +226,13 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
     suitableDevice.platform = getDefaultPlatform();
     suitableDevice.state = state;
 
-    auto status = XLinkFindAllSuitableDevices(suitableDevice, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, timeoutMs);
-    if(status == X_LINK_DEVICE_NOT_FOUND) {
-        return devices;
-    }
+    auto status = XLinkFindAllSuitableDevices(suitableDevice, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, searchTime());
     if(status != X_LINK_SUCCESS) {
-        throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices - status {}", static_cast<int>(status)));
+        if(status != X_LINK_DEVICE_NOT_FOUND && !(deadline && status == X_LINK_TIMEOUT)) {
+            throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices - status {}", static_cast<int>(status)));
+        }
+        if(!deadline) return devices;
+        numdev = 0;
     }
 
     for(unsigned i = 0; i < numdev; i++) {
@@ -248,10 +263,13 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
     }
 
     for(auto& name : splitList) {  // The search above does not find devices in other subnets
+        const auto nameSearchTime = searchTime();
+        if(deadline && nameSearchTime == 0) break;
         deviceDesc_t desc = suitableDevice;
         desc.name[sizeof(desc.name) - 1] = 0;
         strncpy(desc.name, name.c_str(), sizeof(desc.name) - 1);
-        auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, timeoutMs);
+        auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, nameSearchTime);
+        if(deadline && (status == X_LINK_DEVICE_NOT_FOUND || status == X_LINK_TIMEOUT)) continue;
         if(status != X_LINK_SUCCESS) throw std::runtime_error("Couldn't retrieve all connected devices while searching by name");
         for(unsigned i = 0; i < numdev; i++) {
             DeviceInfo info(deviceDescAll.at(i));
@@ -466,10 +484,8 @@ bool XLinkConnection::getRebootOnDestruction() const {
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, const std::filesystem::path& pathToMvcmd) {
-    std::ifstream fwStream(pathToMvcmd, std::ios::binary);
-    if(!fwStream.is_open()) throw std::runtime_error(fmt::format("Cannot boot firmware, binary at path: {} doesn't exist", pathToMvcmd));
-    std::vector<uint8_t> package = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(fwStream), {});
-    return bootAvailableDevice(deviceToBoot, package);
+    auto firmware = platform::readBinaryFile(pathToMvcmd);
+    return bootAvailableDevice(deviceToBoot, firmware);
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, std::vector<std::uint8_t>& mvcmd) {

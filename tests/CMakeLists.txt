@@ -659,6 +659,11 @@ dai_set_test_labels(log_callback_test onhost ci)
 dai_add_test(log_callback_exit_test src/onhost_tests/utility/log_callback_exit_test.cpp)
 dai_set_test_labels(log_callback_exit_test onhost ci)
 
+dai_add_test(device_discovery_timeout_test src/onhost_tests/device_discovery_timeout_test.cpp)
+dai_set_test_labels(device_discovery_timeout_test onhost ci)
+set_property(TEST device_discovery_timeout_test APPEND PROPERTY ENVIRONMENT
+    "DEPTHAI_PROTOCOL=tcpip" "DEPTHAI_DEVICE_ID_LIST=discovery-timeout-test-no-matching-device" "DEPTHAI_DEVICE_NAME_LIST=")
+
 # XLINK_LEVEL parsing test: it reads XLink's log level, which a shared libdepthai-core exports only when it keeps
 # the symbols of its static libraries (not on Windows, not with DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)
 if(NOT (BUILD_SHARED_LIBS AND (WIN32 OR DEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS)))
@@ -700,11 +705,13 @@ if(NOT WIN32 AND NOT APPLE)
     dai_add_test(fork_autocalibration_test src/ondevice_tests/fork_autocalibration_test.cpp)
     dai_set_test_labels(fork_autocalibration_test ondevice rvc2 poe rvc4 ci nousb)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)  # the tests read RssAnon from /proc/self/status
+if(DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)
     dai_add_test(firmware_memory_test src/onhost_tests/utility/firmware_memory_test.cpp)
     dai_set_test_labels(firmware_memory_test onhost ci)
-    dai_add_test(firmware_memory_device_test src/ondevice_tests/firmware_memory_test.cpp)
-    dai_set_test_labels(firmware_memory_device_test ondevice rvc2_all ci)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")  # The device test reads RssAnon from /proc/self/status
+        dai_add_test(firmware_memory_device_test src/ondevice_tests/firmware_memory_test.cpp)
+        dai_set_test_labels(firmware_memory_device_test ondevice rvc2_all ci)
+    endif()
 endif()
 
 if(DEPTHAI_ENABLE_CURL AND NOT WIN32)

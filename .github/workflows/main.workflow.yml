@@ -274,6 +274,9 @@ jobs:
     - name: Verify Catch2 skip handling
       run: ctest --test-dir build -C Release -R "^catch2_skip_test$" --output-on-failure --no-tests=error
 
+    - name: Test firmware caching and discovery timeouts
+      run: ctest --test-dir build -C Release -R "^(firmware_memory_test|device_discovery_timeout_test)$" --output-on-failure --no-tests=error
+
   integration:
     runs-on: ${{ matrix.os }}
     needs: [precheck, consistency, rvc4-fwp]

@@ -1086,6 +1086,20 @@ endif()
 
 message(STATUS "LIST OF RESOURCE COMPILED FILES: ${RESOURCE_COMPILED_FILES}")
 if(DEPTHAI_BINARIES_RESOURCE_COMPILE)
+    if(DEPTHAI_ENABLE_DEVICE_FW AND NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+        set(_firmware_archive "${DEPTHAI_RESOURCES_OUTPUT_DIR}/depthai-device-fwp-${DEPTHAI_DEVICE_SIDE_COMMIT}.tar.xz")
+        set(_firmware_entry "depthai-device-openvino-universal-${DEPTHAI_DEVICE_SIDE_COMMIT}.cmd")
+        set(_firmware_manifest_dir "${CMAKE_CURRENT_BINARY_DIR}/firmware-manifest")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_firmware_archive}")
+        file(ARCHIVE_EXTRACT INPUT "${_firmware_archive}" DESTINATION "${_firmware_manifest_dir}" PATTERNS "${_firmware_entry}")
+        file(SIZE "${_firmware_manifest_dir}/${_firmware_entry}" _firmware_size)
+        file(SHA256 "${_firmware_manifest_dir}/${_firmware_entry}" _firmware_sha256)
+        file(REMOVE "${_firmware_manifest_dir}/${_firmware_entry}")
+        target_compile_definitions(${TARGET_CORE_NAME} PRIVATE
+            DEPTHAI_RVC2_FIRMWARE_SIZE=${_firmware_size}
+            DEPTHAI_RVC2_FIRMWARE_SHA256="${_firmware_sha256}")
+    endif()
+
     # Add RC and resource compile the binares
     include(CMakeRC)
 
