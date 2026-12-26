@@ -14,6 +14,7 @@ vcpkg_from_github(
         lz4.patch
         ceres_typo.patch
         orb-octree-source.patch
+        save-without-close.patch
 )
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS

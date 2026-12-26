@@ -1,0 +1,1737 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 24221d1..f98f479 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -263,7 +263,7 @@ if(BASALT_INSTANTIATIONS_FLOAT)
+ endif()
+ 
+ # setup combined compiler flags
+-set(CMAKE_CXX_FLAGS "${BASALT_CXX_FLAGS}${BASALT_PASSED_CXX_FLAGS}")
++set(CMAKE_CXX_FLAGS "${BASALT_CXX_FLAGS} ${BASALT_PASSED_CXX_FLAGS}")  # space: passed flags would fuse with -DEIGEN_DONT_PARALLELIZE
+ 
+ 
+ # NOTE: not specifying version, since 2, 3 or 4 is fine
+diff --git a/include/basalt/linearization/imu_block.hpp b/include/basalt/linearization/imu_block.hpp
+index 9ff750c..e91970c 100644
+--- a/include/basalt/linearization/imu_block.hpp
++++ b/include/basalt/linearization/imu_block.hpp
+@@ -6,6 +6,28 @@
+ 
+ namespace basalt {
+ 
++// Zero-velocity update weights (rot, pos, vel): 1000x tighter than one interval of IMU noise. A still device has
++// exactly zero relative motion, so IMU errors (bias, gravity magnitude) must go into the biases instead of creeping the
++// pose (100x left 1 mm/min).
++template <class Scalar>
++Eigen::Matrix<Scalar, 3, 1> stillWeights(Scalar dt, const ImuLinData<Scalar>& ild) {
++  constexpr Scalar kStillWeight = 1000;
++  const Scalar w_rot = kStillWeight / (ild.still_gyro_noise * std::sqrt(dt));
++  const Scalar w_vel = kStillWeight / (ild.still_accel_noise * std::sqrt(dt));
++  return {w_rot, w_vel / dt, w_vel};
++}
++
++// Whitened zero-velocity residual: R_i^T R_j = I, p_j = p_i, v_j = 0
++template <class Scalar>
++Eigen::Matrix<Scalar, 9, 1> stillResidual(const PoseVelBiasState<Scalar>& si, const PoseVelBiasState<Scalar>& sj,
++                                          Scalar dt, const ImuLinData<Scalar>& ild) {
++  const Eigen::Matrix<Scalar, 3, 1> w = stillWeights(dt, ild);
++  Eigen::Matrix<Scalar, 9, 1> res;
++  res << w[0] * (si.T_w_i.so3().inverse() * sj.T_w_i.so3()).log(),
++      w[1] * (sj.T_w_i.translation() - si.T_w_i.translation()), w[2] * sj.vel_w_i;
++  return res;
++}
++
+ template <class Scalar_>
+ class ImuBlock {
+  public:
+@@ -18,10 +40,14 @@ class ImuBlock {
+ 
+   ImuBlock(const IntegratedImuMeasurement<Scalar>* meas, const ImuLinData<Scalar>* imu_lin_data, const AbsOrderMap& aom)
+       : imu_meas(meas), imu_lin_data(imu_lin_data), aom(aom) {
+-    Jp.resize(POSE_VEL_BIAS_SIZE, 2 * POSE_VEL_BIAS_SIZE);
+-    r.resize(POSE_VEL_BIAS_SIZE);
++    still = imu_lin_data->still_intervals && imu_lin_data->still_intervals->count(meas->get_start_t_ns());
++    const int rows = POSE_VEL_BIAS_SIZE + (still ? STILL_ROWS : 0);
++    Jp.resize(rows, 2 * POSE_VEL_BIAS_SIZE);
++    r.resize(rows);
+   }
+ 
++  size_t numRows() const { return Jp.rows(); }
++
+   Scalar linearizeImu(const Eigen::aligned_map<int64_t, PoseVelBiasStateWithLin<Scalar>>& frame_states) {
+     Jp.setZero();
+     r.setZero();
+@@ -82,7 +108,28 @@ class ImuBlock {
+ 
+     Scalar ba_error = Scalar(0.5) * (accel_bias_weight_dt.asDiagonal() * res_ba).squaredNorm();
+ 
+-    return imu_error + bg_error + ba_error;
++    Scalar still_error = 0;
++    if (still) {
++      // Jacobian at the linearization point (FEJ, as the IMU factor above); positions and velocities enter linearly
++      const auto& li = start_state.getStateLin();
++      const auto& lj = end_state.getStateLin();
++      const Vec3 w = stillWeights(dt, *imu_lin_data);
++      // left increments R' = exp(d) R: d log(R_i^T R_j) / d d_j = Jr^-1 R_j^T, and the negative for d_i
++      const Eigen::Matrix<Scalar, 3, 3> J_rot =
++          w[0] * Sophus::rightJacobianInvSO3((li.T_w_i.so3().inverse() * lj.T_w_i.so3()).log()) *
++          lj.T_w_i.so3().inverse().matrix();
++      const int row = POSE_VEL_BIAS_SIZE;
++      Jp.template block<3, 3>(row, start_idx + 3) = -J_rot;
++      Jp.template block<3, 3>(row, end_idx + 3) = J_rot;
++      Jp.template block<3, 3>(row + 3, start_idx).diagonal().setConstant(-w[1]);
++      Jp.template block<3, 3>(row + 3, end_idx).diagonal().setConstant(w[1]);
++      Jp.template block<3, 3>(row + 6, end_idx + 6).diagonal().setConstant(w[2]);
++      r.template segment<STILL_ROWS>(row) =
++          stillResidual(start_state.getState(), end_state.getState(), dt, *imu_lin_data);
++      still_error = Scalar(0.5) * r.template segment<STILL_ROWS>(row).squaredNorm();
++    }
++
++    return imu_error + bg_error + ba_error + still_error;
+   }
+ 
+   void add_dense_Q2Jp_Q2r(MatX& Q2Jp, VecX& Q2r, size_t row_start_idx) const {
+@@ -92,13 +139,9 @@ class ImuBlock {
+     const size_t start_idx = aom.abs_order_map.at(start_t).first;
+     const size_t end_idx = aom.abs_order_map.at(end_t).first;
+ 
+-    Q2Jp.template block<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>(row_start_idx, start_idx) +=
+-        Jp.template topLeftCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>();
+-
+-    Q2Jp.template block<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>(row_start_idx, end_idx) +=
+-        Jp.template topRightCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>();
+-
+-    Q2r.template segment<POSE_VEL_BIAS_SIZE>(row_start_idx) += r;
++    Q2Jp.block(row_start_idx, start_idx, Jp.rows(), POSE_VEL_BIAS_SIZE) += Jp.leftCols(POSE_VEL_BIAS_SIZE);
++    Q2Jp.block(row_start_idx, end_idx, Jp.rows(), POSE_VEL_BIAS_SIZE) += Jp.rightCols(POSE_VEL_BIAS_SIZE);
++    Q2r.segment(row_start_idx, Jp.rows()) += r;
+   }
+ 
+   void add_dense_H_b(DenseAccumulator<Scalar>& accum) const {
+@@ -135,11 +178,8 @@ class ImuBlock {
+     const size_t start_idx = aom.abs_order_map.at(start_t).first;
+     const size_t end_idx = aom.abs_order_map.at(end_t).first;
+ 
+-    Jp.template topLeftCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>() *=
+-        jacobian_scaling.template segment<POSE_VEL_BIAS_SIZE>(start_idx).asDiagonal();
+-
+-    Jp.template topRightCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>() *=
+-        jacobian_scaling.template segment<POSE_VEL_BIAS_SIZE>(end_idx).asDiagonal();
++    Jp.leftCols(POSE_VEL_BIAS_SIZE) *= jacobian_scaling.template segment<POSE_VEL_BIAS_SIZE>(start_idx).asDiagonal();
++    Jp.rightCols(POSE_VEL_BIAS_SIZE) *= jacobian_scaling.template segment<POSE_VEL_BIAS_SIZE>(end_idx).asDiagonal();
+   }
+ 
+   void addJp_diag2(VecX& res) const {
+@@ -149,11 +189,8 @@ class ImuBlock {
+     const size_t start_idx = aom.abs_order_map.at(start_t).first;
+     const size_t end_idx = aom.abs_order_map.at(end_t).first;
+ 
+-    res.template segment<POSE_VEL_BIAS_SIZE>(start_idx) +=
+-        Jp.template topLeftCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>().colwise().squaredNorm();
+-
+-    res.template segment<POSE_VEL_BIAS_SIZE>(end_idx) +=
+-        Jp.template topRightCorner<POSE_VEL_BIAS_SIZE, POSE_VEL_BIAS_SIZE>().colwise().squaredNorm();
++    res.template segment<POSE_VEL_BIAS_SIZE>(start_idx) += Jp.leftCols(POSE_VEL_BIAS_SIZE).colwise().squaredNorm();
++    res.template segment<POSE_VEL_BIAS_SIZE>(end_idx) += Jp.rightCols(POSE_VEL_BIAS_SIZE).colwise().squaredNorm();
+   }
+ 
+   void backSubstitute(const VecX& pose_inc, Scalar& l_diff) {
+@@ -183,6 +220,8 @@ class ImuBlock {
+   }
+ 
+  protected:
++  static constexpr int STILL_ROWS = 9;
++  bool still = false;
+   std::array<FrameId, 2> frame_ids;
+   MatX Jp;
+   VecX r;
+diff --git a/include/basalt/linearization/landmark_block.hpp b/include/basalt/linearization/landmark_block.hpp
+index 015776c..89d0e87 100644
+--- a/include/basalt/linearization/landmark_block.hpp
++++ b/include/basalt/linearization/landmark_block.hpp
+@@ -45,6 +45,9 @@ class LandmarkBlock {
+     // ceres uses 1.0 / (1.0 + sqrt(SquaredColumnNorm))
+     // we use 1.0 / (eps + sqrt(SquaredColumnNorm))
+     Scalar jacobi_scaling_eps = 1e-6;
++
++    // online time offset (ms): column 0 of the pose Jacobians, observations shifted by -td * velocity; null = off
++    const Scalar* td_ms = nullptr;
+   };
+ 
+   enum State { Uninitialized = 0, Allocated, NumericalFailure, Linearized, Marginalized };
+@@ -108,6 +111,7 @@ class LandmarkBlock {
+ 
+   virtual void add_dense_H_b(DenseAccumulator<Scalar>& accum) const = 0;
+ 
++  // Adds only the upper triangle of H; the caller mirrors it once.
+   virtual void add_dense_H_b(MatX& H, VecX& b) const = 0;
+ 
+   virtual void add_dense_H_b_rel(MatX& H_rel, VecX& b_rel, const std::map<TimeCamId, size_t>& rel_order) const = 0;
+diff --git a/include/basalt/linearization/landmark_block_abs_dynamic.hpp b/include/basalt/linearization/landmark_block_abs_dynamic.hpp
+index abbfb6d..e9a4f9f 100644
+--- a/include/basalt/linearization/landmark_block_abs_dynamic.hpp
++++ b/include/basalt/linearization/landmark_block_abs_dynamic.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <algorithm>
+ #include <fstream>
+ #include <memory>
+ #include <mutex>
+@@ -78,6 +79,15 @@ class LandmarkBlockAbsDynamic : public LandmarkBlock<Scalar> {
+       res_idx_by_abs_pose_[it->first.second.frame_id].insert(i);  // target
+     }
+ 
++    // Column blocks of the poses this landmark touches, ascending. The QR in performQR mixes rows, never columns,
++    // so all other pose columns stay zero.
++    pose_cols.clear();
++    for (const auto& [frame_id, unused] : res_idx_by_abs_pose_) {
++      auto it = aom.abs_order_map.find(frame_id);
++      if (it != aom.abs_order_map.end()) pose_cols.push_back(it->second.first);
++    }
++    std::sort(pose_cols.begin(), pose_cols.end());
++
+     // number of pose-jacobian columns is determined by oam
+     padding_idx = aom_->total_size;
+ 
+@@ -122,9 +132,11 @@ class LandmarkBlockAbsDynamic : public LandmarkBlock<Scalar> {
+     Scalar error_sum = 0;
+ 
+     size_t i = 0;
+-    for (const auto& [tcid_t, obs] : lm_ptr->obs) {
++    const Scalar td_ms = options_->td_ms ? *options_->td_ms : Scalar(0);
++    for (const auto& [tcid_t, _] : lm_ptr->obs) {
++      const Vec2 obs = lm_ptr->obsAt(tcid_t, td_ms);
+       std::visit(
+-          [&, obs = obs](const auto& cam) {
++          [&](const auto& cam) {
+             // TODO: The pose_lin_vec[i] == nullptr is intended to deal with
+             // dropped measurements during marginalization. However, dropped
+             // measurements should only occur for the remaining frames, not for
+@@ -168,6 +180,11 @@ class LandmarkBlockAbsDynamic : public LandmarkBlock<Scalar> {
+                 d_res_d_xi *= sqrt_weight;
+                 storage.template block<2, 6>(obs_idx, abs_h_idx) += d_res_d_xi * pose_lin_vec[i]->d_rel_d_h;
+                 storage.template block<2, 6>(obs_idx, abs_t_idx) += d_res_d_xi * pose_lin_vec[i]->d_rel_d_t;
++                // r = pi(...) - (obs - td * v): d r / d td = v (td is variable 0)
++                if (options_->td_ms) {
++                  const auto v = lm_ptr->obs_vel.find(tcid_t);
++                  if (v != lm_ptr->obs_vel.end()) storage.template block<2, 1>(obs_idx, 0) = sqrt_weight * v->second;
++                }
+               }
+             }
+ 
+@@ -477,12 +494,27 @@ class LandmarkBlockAbsDynamic : public LandmarkBlock<Scalar> {
+     BASALT_LOG_FATAL("not implemented");
+   }
+ 
++  // Block-sparse: only the pose blocks of pose_cols.
+   void add_dense_H_b(MatX& H, VecX& b) const override {
+     const auto r = storage.col(res_idx).tail(num_rows - 3);
+     const auto J = storage.block(3, 0, num_rows - 3, padding_idx);
+ 
+-    H.noalias() += J.transpose() * J;
+-    b.noalias() += J.transpose() * r;
++    if (options_->td_ms) {  // td column 0 (width 1) ahead of every pose block: row 0 of the upper triangle
++      const auto Jtd = J.col(0);
++      b(0) += Jtd.dot(r);
++      H(0, 0) += Jtd.squaredNorm();
++      for (const size_t c : pose_cols)
++        H.template block<1, POSE_SIZE>(0, c).noalias() += Jtd.transpose() * J.template middleCols<POSE_SIZE>(c);
++    }
++
++    for (size_t i = 0; i < pose_cols.size(); i++) {
++      const auto Ji = J.template middleCols<POSE_SIZE>(pose_cols[i]);
++      b.template segment<POSE_SIZE>(pose_cols[i]).noalias() += Ji.transpose() * r;
++      for (size_t j = i; j < pose_cols.size(); j++) {
++        H.template block<POSE_SIZE, POSE_SIZE>(pose_cols[i], pose_cols[j]).noalias() +=
++            Ji.transpose() * J.template middleCols<POSE_SIZE>(pose_cols[j]);
++      }
++    }
+   }
+ 
+   void add_dense_H_b_rel(MatX& H_rel, VecX& b_rel, const std::map<TimeCamId, size_t>& rel_order) const override {
+@@ -518,6 +550,8 @@ class LandmarkBlockAbsDynamic : public LandmarkBlock<Scalar> {
+   Vec3 Jl_col_scale = Vec3::Ones();
+   std::vector<Eigen::JacobiRotation<Scalar>> damping_rotations;
+ 
++  std::vector<size_t> pose_cols;  // first column of each pose block with non-zero Jacobians, ascending
++
+   std::vector<const RelPoseLin<Scalar>*> pose_lin_vec;
+   std::vector<const std::pair<TimeCamId, TimeCamId>*> pose_tcid_vec;
+   size_t padding_idx = 0;
+diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
+index 0f1e57e..bf8e6b3 100644
+--- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
++++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
+@@ -66,6 +66,7 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+   using Vector3d = Eigen::Matrix<double, 3, 1>;
+ 
+   using typename OpticalFlowTyped<Scalar, Pattern>::PatchT;
++  using PatchCache = tbb::concurrent_unordered_map<KeypointId, Eigen::aligned_vector<PatchT>, std::hash<KeypointId>>;
+   using typename OpticalFlowTyped<Scalar, Pattern>::Vector2;
+   using typename OpticalFlowTyped<Scalar, Pattern>::Matrix2;
+   using typename OpticalFlowTyped<Scalar, Pattern>::Vector3;
+@@ -116,7 +117,13 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+     if (config.optical_flow_recall_enable) patches.reserve(3000);
+     cells.resize(getNumCams());
+     recalls.resize(getNumCams());
+-    for (size_t i = 0; i < getNumCams(); i++) cells.at(i).setZero(h / c + 1, w / c + 1);
++    retry_at.resize(getNumCams());
++    seeds.resize(getNumCams());
++    for (size_t i = 0; i < getNumCams(); i++) {
++      cells.at(i).setZero(h / c + 1, w / c + 1);
++      retry_at.at(i).setZero(h / c + 1, w / c + 1);
++      seeds.at(i).setConstant(h / c + 1, w / c + 1, -1);
++    }
+   }
+ 
+   // Delete copy constructor and copy assignment operator
+@@ -148,10 +155,18 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+       }
+       img->addTime("frames_received");
+ 
+-      while (input_depth_queue->try_pop(depth_guess)) continue;
++      takeDepthGuess(img->t_ns);
+       if (show_gui) img->depth_guess = depth_guess;
+-
+       while (input_lm_bundle_queue->try_pop(latest_lm_bundle)) continue;
++      // Keep patches only for landmarks the estimator still has (recall targets) or that are still tracked.
++      if (latest_lm_bundle && transforms && !patches.empty()) {
++        std::unordered_set<KeypointId> keep(latest_lm_bundle->lmids.begin(), latest_lm_bundle->lmids.end());
++        for (auto it = patches.begin(); it != patches.end();) {
++          bool tracked = false;
++          for (const auto& kps : transforms->keypoints) tracked |= kps.count(it->first) > 0;
++          it = keep.count(it->first) || tracked ? std::next(it) : patches.erase(it);
++        }
++      }
+ 
+       if (!input_state_queue->empty()) {
+         while (input_state_queue->try_pop(latest_state)) continue;  // Flush
+@@ -235,6 +250,7 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+ 
+       pyramid.reset(new std::vector<ManagedImagePyr<uint16_t>>);
+       pyramid->resize(num_cams);
++      patch_cache.resize(num_cams);
+ 
+       tbb::parallel_for(tbb::blocked_range<size_t>(0, num_cams), [&](const tbb::blocked_range<size_t>& r) {
+         for (size_t i = r.begin(); i != r.end(); ++i) {
+@@ -274,10 +290,13 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+         SE3 T_c1 = T_i1 * calib.T_i_c[i];
+         SE3 T_c2 = T_i2 * calib.T_i_c[i];
+         SE3 T_c1_c2 = T_c1.inverse() * T_c2;
++        PatchCache new_patches;
+         trackPoints(old_pyramid->at(i), pyramid->at(i),  //
+                     transforms->keypoints[i], new_transforms->keypoints[i],
+                     new_transforms->tracking_guesses[i],  //
+-                    new_img_vec->masks.at(i), new_img_vec->masks.at(i), T_c1_c2, i, i);
++                    new_img_vec->masks.at(i), new_img_vec->masks.at(i), T_c1_c2, i, i, depth_guess, &patch_cache.at(i),
++                    &new_patches);
++        patch_cache.at(i).swap(new_patches);
+       }
+ 
+       transforms = new_transforms;
+@@ -298,9 +317,37 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+     frame_counter++;
+   }
+ 
++  //! Use the estimator's depth guess from exactly two frames back, so the result does not depend on thread timing.
++  //! Waits for it (bounded: the estimator may have dropped that frame, e.g. on reset).
++  void takeDepthGuess(int64_t frame_t_ns) {
++    // Only when the estimator sees every frame (it answers each one); otherwise fall back to the latest guess.
++    if (config.optical_flow_matching_guess_type != MatchingGuessType::REPROJ_AVG_DEPTH ||
++        config.optical_flow_skip_frames != 1 || config.vio_enforce_realtime)
++      return this->popLatestDepthGuess();
++    recent_frames.push_back(frame_t_ns);
++    if (recent_frames.size() < 3) return;
++    const int64_t target = recent_frames.front();
++    recent_frames.pop_front();
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
++    while (pending_guesses.empty() || pending_guesses.back().first < target) {
++      std::pair<int64_t, double> g;
++      if (input_depth_queue->try_pop(g))
++        pending_guesses.push_back(g);
++      else if (std::chrono::steady_clock::now() > deadline)
++        break;
++      else
++        std::this_thread::sleep_for(std::chrono::microseconds(100));
++    }
++    while (!pending_guesses.empty() && pending_guesses.front().first <= target) {
++      depth_guess = pending_guesses.front().second;
++      pending_guesses.pop_front();
++    }
++  }
++
+   void trackPoints(const ManagedImagePyr<uint16_t>& pyr_1, const ManagedImagePyr<uint16_t>& pyr_2,  //
+                    const Keypoints& keypoint_map_1, Keypoints& keypoint_map_2, Keypoints& guesses,  //
+-                   const Masks& masks1, const Masks& masks2, const SE3& T_c1_c2, size_t cam1, size_t cam2) const {
++                   const Masks& masks1, const Masks& masks2, const SE3& T_c1_c2, size_t cam1, size_t cam2,
++                   double depth, const PatchCache* old_patches = nullptr, PatchCache* new_patches = nullptr) const {
+     size_t num_points = keypoint_map_1.size();
+ 
+     std::vector<KeypointId> ids;
+@@ -321,7 +368,6 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+     MatchingGuessType guess_type = config.optical_flow_matching_guess_type;
+     bool match_guess_uses_depth = guess_type != MatchingGuessType::SAME_PIXEL;
+     const bool use_depth = tracking || (matching && match_guess_uses_depth);
+-    const double depth = depth_guess;
+ 
+     auto compute_func = [&](const tbb::blocked_range<size_t>& range) {
+       for (size_t r = range.begin(); r != range.end(); ++r) {
+@@ -355,7 +401,15 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+         valid = t2(0) >= 0 && t2(1) >= 0 && t2(0) < w && t2(1) < h;
+         if (!valid) continue;
+ 
+-        valid = trackPoint(pyr_1, pyr_2, transform_1, transform_2);
++        // Reused only when built at exactly this position (same image), so the result is bit-identical.
++        const Eigen::aligned_vector<PatchT>* patches_1 = nullptr;
++        if (old_patches) {
++          auto it = old_patches->find(id);
++          if (it != old_patches->end() && it->second[0].pos == t1) patches_1 = &it->second;
++        }
++        Eigen::aligned_vector<PatchT> fresh;
++        if (!patches_1) patches_1 = &(fresh = buildPatches(pyr_1, t1));
++        valid = trackPoint(*patches_1, pyr_2, transform_1, transform_2);
+         if (!valid) continue;
+ 
+         if (masks2.inBounds(t2.x(), t2.y())) continue;
+@@ -365,13 +419,15 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+ 
+         t1_recovered += off;
+ 
+-        valid = trackPoint(pyr_2, pyr_1, transform_2, transform_1_recovered);
++        Eigen::aligned_vector<PatchT> patches_2 = buildPatches(pyr_2, transform_2.translation());
++        valid = trackPoint(patches_2, pyr_1, transform_2, transform_1_recovered);
+         if (!valid) continue;
+ 
+         Scalar dist2 = (t1 - t1_recovered).squaredNorm();
+ 
+         if (dist2 < config.optical_flow_max_recovered_dist2) {
+           result[id] = transform_2;
++          if (new_patches) new_patches->emplace(id, std::move(patches_2));
+         }
+       }
+     };
+@@ -385,7 +441,16 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+     guesses.insert(guesses_tbb.begin(), guesses_tbb.end());
+   }
+ 
+-  inline bool trackPoint(const ManagedImagePyr<uint16_t>& old_pyr, const ManagedImagePyr<uint16_t>& pyr,
++  //! Patches of one point at every pyramid level, index = level.
++  Eigen::aligned_vector<PatchT> buildPatches(const ManagedImagePyr<uint16_t>& pyr, const Vector2& pos) const {
++    Eigen::aligned_vector<PatchT> patches;
++    patches.reserve(config.optical_flow_levels + 1);
++    for (int level = 0; level <= config.optical_flow_levels; level++)
++      patches.emplace_back(pyr.lvl(level), pos / Scalar(1 << level));
++    return patches;
++  }
++
++  inline bool trackPoint(const Eigen::aligned_vector<PatchT>& old_patches, const ManagedImagePyr<uint16_t>& pyr,
+                          const Eigen::AffineCompact2f& old_transform, Eigen::AffineCompact2f& transform) const {
+     bool patch_valid = true;
+ 
+@@ -396,7 +461,7 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+ 
+       transform.translation() /= scale;
+ 
+-      PatchT p(old_pyr.lvl(level), old_transform.translation() / scale);
++      const PatchT& p = old_patches[level];
+ 
+       patch_valid &= p.valid;
+       if (patch_valid) {
+@@ -551,7 +616,9 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+       if (config.optical_flow_recall_num_points_cell)
+         if (getCellCount(proj_pos, cam_id) >= config.optical_flow_detection_num_points_cell) continue;
+ 
+-      Eigen::aligned_vector<PatchT>& lm_patch = patches.at(lm_id);
++      auto patch_it = patches.find(lm_id);
++      if (patch_it == patches.end()) continue;  // landmark not detected by this tracker (no stored patch)
++      Eigen::aligned_vector<PatchT>& lm_patch = patch_it->second;
+       Eigen::AffineCompact2f curr_pose = proj_pose;
+       bool valid = trackPointFromPyrPatch(pyramid->at(cam_id), lm_patch, curr_pose);
+       if (!valid) continue;
+@@ -587,11 +654,28 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+ 
+   Keypoints addPointsForCamera(size_t cam_id) {
+     KeypointsData kd;  // Detected new points
+-    detectKeypointsWithCells(pyramid->at(cam_id).lvl(0), kd, cells.at(cam_id), config.optical_flow_detection_grid_size,
++    // A searched cell waits out its cooldown (retry_at), unless the point it gave is still tracked
++    // (it moved away): in flat cells FAST finds noise corners that die within a frame or two.
++    Eigen::MatrixXi& retry = retry_at.at(cam_id);
++    Eigen::Matrix<int64_t, Eigen::Dynamic, Eigen::Dynamic>& seed = seeds.at(cam_id);
++    Eigen::MatrixXi busy = cells.at(cam_id);
++    for (Eigen::Index i = 0; i < busy.size(); i++)
++      if (retry(i) > int(frame_counter) && !(seed(i) >= 0 && transforms->keypoints.at(cam_id).count(seed(i)))) busy(i)++;
++    detectKeypointsWithCells(pyramid->at(cam_id).lvl(0), kd, busy, config.optical_flow_detection_grid_size,
+                              config.optical_flow_detection_num_points_cell, config.optical_flow_detection_min_threshold,
+                              config.optical_flow_detection_max_threshold, config.optical_flow_image_safe_radius,
+                              transforms->input_images->masks.at(cam_id));
+ 
++    // Cooldowns are staggered over [(R+1)/2, (R+1)/2 + R) by cell index, so cells searched on the same frame don't
++    // all come due on one later frame (that frame's detection burst was the latency p99).
++    const int R = config.optical_flow_detection_retry_frames;
++    for (Eigen::Index i = 0; i < busy.size(); i++) {
++      if (busy(i) > 0) continue;
++      // 7919 is prime, so the phases spread for any R below it.
++      retry(i) = frame_counter + (R > 0 ? (R + 1) / 2 + (i * 7919 + frame_counter) % R : 0);
++      seed(i) = -1;
++    }
++
+     Keypoints new_kpts;
+     for (size_t i = 0; i < kd.corners.size(); i++) {  // Set new points as keypoints
+       const Eigen::Vector2d& corner = kd.corners[i];
+@@ -612,6 +696,7 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+       transform.translation() = corner.cast<Scalar>();
+ 
+       addKeypoint(cam_id, last_keypoint_id, transform, response);
++      seed(int((corner.y() - y_start) / c), int((corner.x() - x_start) / c)) = last_keypoint_id;
+       new_kpts[last_keypoint_id] = transform;
+ 
+       last_keypoint_id++;
+@@ -659,7 +744,26 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+       auto& pyri = pyramid->at(i);
+       Keypoints kpts;
+       SE3 T_c0_ci = calib.T_i_c[0].inverse() * calib.T_i_c[i];
+-      trackPoints(pyr0, pyri, kpts0, kpts, mgs, ms0, ms, T_c0_ci, 0, i);
++      trackPoints(pyr0, pyri, kpts0, kpts, mgs, ms0, ms, T_c0_ci, 0, i, depth_guess);
++      // Close range: a point the depth guess did not match may be much nearer (disparity beyond the pyramid's reach),
++      // so retry only the unmatched points at closer depths, one per ~30 px of disparity, down to 0.1 m.
++      const bool uses_depth = config.optical_flow_matching_guess_type != MatchingGuessType::SAME_PIXEL;
++      Vector2 center(w / 2, h / 2), center_i;
++      Scalar unused_z;
++      calib.projectBetweenCams(center, Scalar(1), center_i, unused_z, T_c0_ci, 0, i);
++      const double disparity_per_inv = std::max<double>((center_i - center).norm(), 1.0);  // px per 1/m
++      const double inv_depth_step = 30.0 / disparity_per_inv, max_inv = std::min(10.0, w / disparity_per_inv);
++      // Only worth it when most points failed to match (scene nearer than the guess); costs ~30% front-end time otherwise.
++      const bool close_scene = uses_depth && 2 * kpts.size() < kpts0.size();
++      for (double inv = 1 / depth_guess + inv_depth_step; close_scene && inv <= max_inv; inv += inv_depth_step) {
++        const double d = 1 / inv;
++        Keypoints rest, more, unused_guesses;
++        for (const auto& [id, kp] : kpts0)
++          if (!kpts.count(id)) rest.emplace(id, kp);
++        if (rest.empty()) break;
++        trackPoints(pyr0, pyri, rest, more, unused_guesses, ms0, ms, T_c0_ci, 0, i, d);
++        kpts.insert(more.begin(), more.end());
++      }
+       addKeypoints(i, kpts);
+ 
+       // Update masks and detect features on area not overlapping with cam0
+@@ -754,18 +858,20 @@ class FrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+     int y = (pos.y() - y_start) / c;
+     cells.at(cam_id)(y, x)--;
+     transforms->keypoints.at(cam_id).erase(kpid);
+-    // Also remove patches associated with the removed keypoint
+-    auto it = patches.find(kpid);
+-    if (it != patches.end()) {
+-        patches.erase(it);
+-    }
+   }
+ 
+   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  private:
+   Eigen::aligned_unordered_map<KeypointId, Eigen::aligned_vector<PatchT>> patches;
+   Eigen::aligned_vector<Eigen::MatrixXi> cells;  // Number of features in each gridcell
++  Eigen::aligned_vector<Eigen::MatrixXi> retry_at;  // Frame from which a searched gridcell is searched again
++  Eigen::aligned_vector<Eigen::Matrix<int64_t, Eigen::Dynamic, Eigen::Dynamic>> seeds;  // Last point detected per cell, -1 if none
+   std::vector<Keypoints> recalls;
++  // Per camera: the patches of each tracked point in the current frame, built by the backward check of trackPoints.
++  // The next frame's forward tracking starts from the same image and position, so it reuses them.
++  std::vector<PatchCache> patch_cache;
++  std::deque<int64_t> recent_frames;                       // stamps of the last frames, for takeDepthGuess
++  std::deque<std::pair<int64_t, double>> pending_guesses;  // depth guesses newer than the one in use
+   const Vector3d accel_cov;
+   const Vector3d gyro_cov;
+   const size_t c, w, h, x_start, x_stop, y_start, y_stop;  // Grid properties
+diff --git a/include/basalt/optical_flow/multiscale_frame_to_frame_optical_flow.h b/include/basalt/optical_flow/multiscale_frame_to_frame_optical_flow.h
+index 1730804..1c59ca6 100644
+--- a/include/basalt/optical_flow/multiscale_frame_to_frame_optical_flow.h
++++ b/include/basalt/optical_flow/multiscale_frame_to_frame_optical_flow.h
+@@ -127,7 +127,7 @@ class MultiscaleFrameToFrameOpticalFlow : public OpticalFlowTyped<Scalar, Patter
+       }
+       img->addTime("frames_received");
+ 
+-      while (input_depth_queue->try_pop(depth_guess)) continue;
++      this->popLatestDepthGuess();
+       if (show_gui) img->depth_guess = depth_guess;
+ 
+       if (!input_state_queue->empty()) {
+diff --git a/include/basalt/optical_flow/optical_flow.h b/include/basalt/optical_flow/optical_flow.h
+index 450ad63..c9f8b7f 100644
+--- a/include/basalt/optical_flow/optical_flow.h
++++ b/include/basalt/optical_flow/optical_flow.h
+@@ -40,6 +40,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #include <utility>
+ 
+ #include <Eigen/Geometry>
++#include <tbb/task_arena.h>
+ 
+ #include <basalt/utils/vio_config.h>
+ 
+@@ -128,7 +129,7 @@ class OpticalFlowBase {
+   OpticalFlowBase(const VioConfig& conf) : config(conf) {
+     input_img_queue = std::make_shared<tbb::concurrent_bounded_queue<OpticalFlowInput::Ptr>>();
+     input_imu_queue = std::make_shared<tbb::concurrent_bounded_queue<ImuData<double>::Ptr>>();
+-    input_depth_queue = std::make_shared<tbb::concurrent_queue<double>>();
++    input_depth_queue = std::make_shared<tbb::concurrent_queue<std::pair<int64_t, double>>>();
+     input_state_queue = std::make_shared<tbb::concurrent_queue<PoseVelBiasState<double>::Ptr>>();
+     input_lm_bundle_queue = std::make_shared<tbb::concurrent_queue<LandmarkBundle::Ptr>>();
+     output_queue = std::make_shared<tbb::concurrent_bounded_queue<OpticalFlowResult::Ptr>>();
+@@ -151,9 +152,19 @@ class OpticalFlowBase {
+ 
+   virtual void processingLoop() = 0;
+ 
+-  void start() { 
+-    processing_thread = std::make_unique<std::thread>(&OpticalFlowBase::processingLoop, this);
+-    }
++  void start() {
++    processing_thread = std::make_unique<std::thread>([this] {
++      if (config.num_threads <= 0) return processingLoop();
++      tbb::task_arena arena(config.num_threads);
++      arena.execute([this] { processingLoop(); });
++    });
++  }
++
++  //! Pop depth guesses and keep the last one; the stamp is the frame the estimator computed it on.
++  void popLatestDepthGuess() {
++    std::pair<int64_t, double> g;
++    while (input_depth_queue->try_pop(g)) depth_guess = g.second;
++  }
+ 
+   virtual inline void drain_input_queues() {
+     while (!input_img_queue->empty()) {
+@@ -165,7 +176,7 @@ class OpticalFlowBase {
+       input_imu_queue->pop(_);
+     }
+     while (!input_depth_queue->empty()) {
+-      double _;
++      std::pair<int64_t, double> _;
+       input_depth_queue->try_pop(_);
+     }
+     while (!input_state_queue->empty()) {
+@@ -176,7 +187,7 @@ class OpticalFlowBase {
+ 
+   std::shared_ptr<tbb::concurrent_bounded_queue<OpticalFlowInput::Ptr>> input_img_queue;
+   std::shared_ptr<tbb::concurrent_bounded_queue<ImuData<double>::Ptr>> input_imu_queue;
+-  std::shared_ptr<tbb::concurrent_queue<double>> input_depth_queue;
++  std::shared_ptr<tbb::concurrent_queue<std::pair<int64_t, double>>> input_depth_queue;
+   std::shared_ptr<tbb::concurrent_queue<PoseVelBiasState<double>::Ptr>> input_state_queue;
+   std::shared_ptr<tbb::concurrent_queue<LandmarkBundle::Ptr>> input_lm_bundle_queue;
+   std::shared_ptr<tbb::concurrent_bounded_queue<OpticalFlowResult::Ptr>> output_queue;
+diff --git a/include/basalt/optical_flow/patch_optical_flow.h b/include/basalt/optical_flow/patch_optical_flow.h
+index eefda75..b54eb91 100644
+--- a/include/basalt/optical_flow/patch_optical_flow.h
++++ b/include/basalt/optical_flow/patch_optical_flow.h
+@@ -123,7 +123,7 @@ class PatchOpticalFlow : public OpticalFlowTyped<Scalar, Pattern> {
+       }
+       img->addTime("frames_received");
+ 
+-      while (input_depth_queue->try_pop(depth_guess)) continue;
++      this->popLatestDepthGuess();
+       if (show_gui) img->depth_guess = depth_guess;
+ 
+       if (!input_state_queue->empty()) {
+diff --git a/include/basalt/utils/imu_types.h b/include/basalt/utils/imu_types.h
+index a4f060f..3735989 100644
+--- a/include/basalt/utils/imu_types.h
++++ b/include/basalt/utils/imu_types.h
+@@ -307,6 +307,11 @@ struct ImuLinData {
+   const Eigen::Matrix<Scalar, 3, 1>& accel_bias_weight_sqrt;
+ 
+   std::map<int64_t, const IntegratedImuMeasurement<Scalar>*> imu_meas;
++
++  // Zero-velocity update: start times of IMU intervals with no motion, and the continuous-time noise densities that
++  // weight the zero-motion residuals (gyro rad/s/sqrt(Hz), accel m/s^2/sqrt(Hz)).
++  const std::set<int64_t>* still_intervals = nullptr;
++  Scalar still_gyro_noise = 0, still_accel_noise = 0;
+ };
+ 
+ template <class Scalar_>
+diff --git a/include/basalt/utils/vio_config.h b/include/basalt/utils/vio_config.h
+index ee96efa..a7edd8f 100644
+--- a/include/basalt/utils/vio_config.h
++++ b/include/basalt/utils/vio_config.h
+@@ -34,6 +34,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+ #pragma once
+ 
++#include <iosfwd>
+ #include <string>
+ #include <vector>
+ #include "basalt/exports/basalt_sdkExport.h"
+@@ -47,11 +48,14 @@ struct VioConfig {
+   BASALT_SDK_EXPORT VioConfig();
+   BASALT_SDK_EXPORT void load(const std::string& filename);
+   void save(const std::string& filename);
++  BASALT_SDK_EXPORT void load(std::istream& is);  // cereal JSON, as the file versions
++  BASALT_SDK_EXPORT void save(std::ostream& os);
+ 
+   std::string optical_flow_type;
+   int optical_flow_detection_grid_size;
+   int optical_flow_detection_num_points_cell;
+   int optical_flow_detection_min_threshold;
++  int optical_flow_detection_retry_frames;  // R: a searched grid cell waits (R+1)/2 .. (R+1)/2+R-1 frames (staggered)
+   int optical_flow_detection_max_threshold;
+   bool optical_flow_detection_nonoverlap;
+   float optical_flow_max_recovered_dist2;
+@@ -103,10 +107,24 @@ struct VioConfig {
+   double vio_init_bg_weight;
+ 
+   bool vio_marg_lost_landmarks;
++  bool vio_online_cam_pitch;         // estimate online a rotation of all cameras about the IMU origin, axis cam0 x
++  double vio_online_cam_pitch_gain;  // fraction of the Newton step taken per update
++  double vio_online_cam_pitch_prior; // pull toward the calibrated pitch, relative to the vision curvature; tune on data
++  bool vio_online_td;           // estimate the camera-IMU time offset td (frame true time = stamp + td) in the window
++  double vio_td_prior_std_ms;   // prior on td around 0
+   bool vio_fix_long_term_keyframes;
+   double vio_kf_marg_feature_ratio;
+   KeyframeMargCriteria vio_kf_marg_criteria;  // Keyframe removal criteria
+ 
++  // Zero-velocity update: while the IMU and the optical flow say the device is still, constrain consecutive states
++  // to zero relative motion and zero velocity.
++  bool vio_zupt_enable;
++  double vio_zupt_window_s;     // IMU window the stillness test looks at
++  double vio_zupt_noise_mult;   // still if gyro and accel scatter < mult * discrete-time noise std (calib)
++  double vio_zupt_max_flow_px;  // and median feature motion between frames below this
++
++  int num_threads;  // TBB threads for the optical flow and the estimator each (0 = process default)
++
+   double mapper_obs_std_dev;
+   double mapper_obs_huber_thresh;
+   int mapper_detection_num_points;
+diff --git a/include/basalt/vi_estimator/ba_base.h b/include/basalt/vi_estimator/ba_base.h
+index 02f3c5d..96afbe7 100644
+--- a/include/basalt/vi_estimator/ba_base.h
++++ b/include/basalt/vi_estimator/ba_base.h
+@@ -119,12 +119,14 @@ class BundleAdjustmentBase {
+     for (auto& kv : frame_states) kv.second.backup();
+     for (auto& kv : frame_poses) kv.second.backup();
+     lmdb.backup();
++    td_ms_backup = td_ms;
+   }
+ 
+   inline void restore() {
+     for (auto& kv : frame_states) kv.second.restore();
+     for (auto& kv : frame_poses) kv.second.restore();
+     lmdb.restore();
++    td_ms = td_ms_backup;
+   }
+ 
+   // protected:
+@@ -150,6 +152,11 @@ class BundleAdjustmentBase {
+   Scalar obs_std_dev;
+   Scalar huber_thresh;
+ 
++  // Online camera-IMU time offset (frame true time = stamp + td_ms). With td_size == 1 it is variable 0 of every
++  // order map, ahead of the frames, and stays in the marginalization prior (linear in td: lin point 0, delta = td_ms).
++  size_t td_size = 0;
++  Scalar td_ms = 0, td_ms_backup = 0;
++
+   basalt::Calibration<Scalar> calib;
+ };
+ }  // namespace basalt
+diff --git a/include/basalt/vi_estimator/landmark_database.h b/include/basalt/vi_estimator/landmark_database.h
+index b887b5c..61e2be8 100644
+--- a/include/basalt/vi_estimator/landmark_database.h
++++ b/include/basalt/vi_estimator/landmark_database.h
+@@ -66,6 +66,14 @@ struct Landmark {
+   // Observations
+   TimeCamId host_kf_id;
+   ObsMap obs;
++  ObsMap obs_vel;  // image velocity per observation (px/ms), set by vio_online_td before each optimization
++
++  // observation moved to the state's time when the frame was taken at stamp + td_ms
++  Vec2 obsAt(const TimeCamId& tcid, Scalar td_ms) const {
++    if (td_ms == 0) return obs.at(tcid);
++    auto it = obs_vel.find(tcid);
++    return it == obs_vel.end() ? obs.at(tcid) : Vec2(obs.at(tcid) - td_ms * it->second);
++  }
+ 
+   LandmarkId id;
+ 
+diff --git a/include/basalt/vi_estimator/sqrt_keypoint_vio.h b/include/basalt/vi_estimator/sqrt_keypoint_vio.h
+index 5fec323..5f1bf4a 100644
+--- a/include/basalt/vi_estimator/sqrt_keypoint_vio.h
++++ b/include/basalt/vi_estimator/sqrt_keypoint_vio.h
+@@ -34,6 +34,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+ #pragma once
+ 
++#include <optional>
++
++#include <deque>
++
+ #include <thread>
+ 
+ #include <basalt/imu/preintegration.h>
+@@ -71,6 +75,8 @@ class SqrtKeypointVioEstimator : public VioEstimatorBase, public SqrtBundleAdjus
+   using BundleAdjustmentBase<Scalar>::computeError;
+   using BundleAdjustmentBase<Scalar>::get_current_points;
+   using BundleAdjustmentBase<Scalar>::computeDelta;
++  using BundleAdjustmentBase<Scalar>::td_size;
++  using BundleAdjustmentBase<Scalar>::td_ms;
+   using BundleAdjustmentBase<Scalar>::computeProjections;
+   using BundleAdjustmentBase<Scalar>::triangulate;
+   using BundleAdjustmentBase<Scalar>::backup;
+@@ -95,7 +101,7 @@ class SqrtKeypointVioEstimator : public VioEstimatorBase, public SqrtBundleAdjus
+   void initialize(int64_t t_ns, const Sophus::SE3d& T_w_i, const Eigen::Vector3d& vel_w_i, const Eigen::Vector3d& bg,
+                   const Eigen::Vector3d& ba) override;
+ 
+-  void scheduleResetState() override;
++  void scheduleResetState(bool keep_motion = false) override;
+   bool resetState(typename IntegratedImuMeasurement<Scalar>::Ptr& meas, OpticalFlowResult::Ptr& curr_frame,
+                   OpticalFlowResult::Ptr& prev_frame);
+ 
+@@ -126,6 +132,9 @@ class SqrtKeypointVioEstimator : public VioEstimatorBase, public SqrtBundleAdjus
+   bool marginalize(const std::map<int64_t, int>& num_points_connected,
+                    const std::unordered_set<KeypointId>& lost_landmaks);
+   bool optimize();
++  void updateCamPitch();
++  void addTdToMargPrior();
++  void updateTdVelocities();
+ 
+   bool show_uimat(UIMAT m) const;
+ 
+@@ -210,14 +219,29 @@ class SqrtKeypointVioEstimator : public VioEstimatorBase, public SqrtBundleAdjus
+   bool take_kf;
+   int frames_after_kf;
+   size_t frame_count = 0;
++  Vec3 last_gyro = Vec3::Zero();                                       // newest calibrated gyro sample (vio_online_td)
++  Eigen::aligned_map<int64_t, Eigen::Matrix<Scalar, 6, 1>> td_twist;  // body [v; w] at each frame (vio_online_td)
+   std::set<int64_t> kf_ids;
+   std::set<int64_t> ltkfs;  // Long term keyframes
+-  bool take_ltkf;           // Whether the next keyframe should be made into ltkfs
++  bool take_ltkf = false;         // Whether the next keyframe should be made into ltkfs
+   Eigen::aligned_map<int64_t, size_t> frame_idx;
+ 
+   int64_t last_state_t_ns;
++
++  Scalar cam_pitch = 0;                    // vio_online_cam_pitch estimate (rad), applied to calib.T_i_c
++  Eigen::aligned_vector<SE3> T_i_c_calib;  // extrinsics as calibrated (cam_pitch = 0)
+   Eigen::aligned_map<int64_t, IntegratedImuMeasurement<Scalar>> imu_meas;
+ 
++  // Zero-velocity update (config.vio_zupt_enable)
++  struct ImuSample {
++    int64_t t_ns;
++    Vec3 gyro, accel;
++  };
++  std::deque<ImuSample> zupt_window;  // calibrated samples of the last vio_zupt_window_s
++  std::set<int64_t> still_intervals;  // start times of imu_meas intervals detected as still
++  bool isStill(const OpticalFlowResult& prev, const OpticalFlowResult& curr) const;
++  ImuLinData<Scalar> imuLinData() const;
++
+   const Vec3 g;
+ 
+   // Input
+@@ -241,7 +265,9 @@ class SqrtKeypointVioEstimator : public VioEstimatorBase, public SqrtBundleAdjus
+ 
+   bool initialized;
+   bool opt_started;
+-  bool schedule_reset;
++  std::atomic<bool> schedule_reset;  // set by the caller thread, after reset_keep_motion
++  std::atomic<bool> reset_keep_motion{false};
++  std::optional<PoseVelBiasState<Scalar>> warm_start;  // set by a keep_motion reset, used by the next initialization
+ 
+   VioConfig config;
+ 
+diff --git a/include/basalt/vi_estimator/vio_estimator.h b/include/basalt/vi_estimator/vio_estimator.h
+index b0144c0..1f6bb23 100644
+--- a/include/basalt/vi_estimator/vio_estimator.h
++++ b/include/basalt/vi_estimator/vio_estimator.h
+@@ -92,7 +92,7 @@ class VioEstimatorBase {
+     vision_data_queue = std::make_shared<tbb::concurrent_bounded_queue<OpticalFlowResult::Ptr>>();
+     imu_data_queue = std::make_shared<tbb::concurrent_bounded_queue<ImuData<double>::Ptr>>();
+     out_state_queue = std::make_shared<tbb::concurrent_bounded_queue<PoseVelBiasState<double>::Ptr>>();
+-    opt_flow_depth_guess_queue = std::make_shared<tbb::concurrent_queue<double>>();
++    opt_flow_depth_guess_queue = std::make_shared<tbb::concurrent_queue<std::pair<int64_t, double>>>();
+     opt_flow_state_queue = std::make_shared<tbb::concurrent_queue<PoseVelBiasState<double>::Ptr>>();
+     opt_flow_lm_bundle_queue = std::make_shared<tbb::concurrent_queue<LandmarkBundle::Ptr>>();
+     vision_data_queue->set_capacity(10);
+@@ -103,6 +103,7 @@ class VioEstimatorBase {
+ 
+   std::atomic<int64_t> last_processed_t_ns;
+   std::atomic<bool> finished;
++  std::atomic<double> time_offset_ms{0};  // vio_online_td estimate: frame true time = stamp + this (IMU clock)
+ 
+   VioVisualizationData::Ptr visual_data;
+ 
+@@ -113,7 +114,7 @@ class VioEstimatorBase {
+   std::shared_ptr<tbb::concurrent_bounded_queue<MargData::Ptr>> out_marg_queue;
+   std::shared_ptr<tbb::concurrent_bounded_queue<VioVisualizationData::Ptr>> out_vis_queue;
+ 
+-  std::shared_ptr<tbb::concurrent_queue<double>> opt_flow_depth_guess_queue;
++  std::shared_ptr<tbb::concurrent_queue<std::pair<int64_t, double>>> opt_flow_depth_guess_queue;
+   std::shared_ptr<tbb::concurrent_queue<PoseVelBiasState<double>::Ptr>> opt_flow_state_queue ;
+   std::shared_ptr<tbb::concurrent_queue<LandmarkBundle::Ptr>> opt_flow_lm_bundle_queue;
+   std::shared_ptr<tbb::concurrent_queue<Masks>> opt_flow_masks_queue;
+@@ -139,7 +140,8 @@ class VioEstimatorBase {
+     }
+   }
+ 
+-  virtual void scheduleResetState(){};
++  // keep_motion: restart from the current pose, velocity and gyro bias (accel bias, landmarks and prior are dropped)
++  virtual void scheduleResetState(bool /*keep_motion*/ = false){};
+   virtual void takeLongTermKeyframe(){};
+ 
+   virtual inline void debug_finalize() {}
+diff --git a/src/linearization/linearization_abs_qr.cpp b/src/linearization/linearization_abs_qr.cpp
+index 6eb609c..e4e632a 100644
+--- a/src/linearization/linearization_abs_qr.cpp
++++ b/src/linearization/linearization_abs_qr.cpp
+@@ -66,6 +66,7 @@ LinearizationAbsQR<Scalar, POSE_SIZE>::LinearizationAbsQR(
+       pose_damping_diagonal_sqrt(0) {
+   UNUSED(last_state_to_marg);
+ 
++  BASALT_ASSERT((options.lb_options.td_ms != nullptr) == (estimator->td_size == 1));  // td is variable 0 of aom
+   BASALT_ASSERT_STREAM(options.lb_options.huber_parameter == estimator->huber_thresh,
+                        "Huber threshold should be set to the same value");
+ 
+@@ -488,7 +489,7 @@ void LinearizationAbsQR<Scalar, POSE_SIZE>::get_dense_Q2Jp_Q2r(MatX& Q2Jp, VecX&
+   // Space for IMU data if present
+   size_t imu_start_idx = total_size;
+   if (imu_lin_data) {
+-    total_size += imu_lin_data->imu_meas.size() * POSE_VEL_BIAS_SIZE;
++    for (const auto& imu_block : imu_blocks) total_size += imu_block->numRows();
+   }
+ 
+   // Space for damping if present
+@@ -520,7 +521,7 @@ void LinearizationAbsQR<Scalar, POSE_SIZE>::get_dense_Q2Jp_Q2r(MatX& Q2Jp, VecX&
+     size_t start_idx = imu_start_idx;
+     for (const auto& imu_block : imu_blocks) {
+       imu_block->add_dense_Q2Jp_Q2r(Q2Jp, Q2r, start_idx);
+-      start_idx += POSE_VEL_BIAS_SIZE;
++      start_idx += imu_block->numRows();
+     }
+   }
+ 
+@@ -571,6 +572,8 @@ void LinearizationAbsQR<Scalar, POSE_SIZE>::get_dense_H_b(MatX& H, VecX& b) cons
+   // go over all host frames
+   tbb::blocked_range<size_t> range(0, landmark_block_idx.size());
+   tbb::parallel_reduce(range, r);
++  // Landmark blocks fill only the upper triangle.
++  r.H_.template triangularView<Eigen::StrictlyLower>() = r.H_.transpose();
+ 
+   // Add imu
+   add_dense_H_b_imu(r.H_, r.b_);
+diff --git a/src/utils/keypoints.cpp b/src/utils/keypoints.cpp
+index 6b50687..f32cd4b 100644
+--- a/src/utils/keypoints.cpp
++++ b/src/utils/keypoints.cpp
+@@ -167,9 +167,16 @@ void detectKeypointsWithCells(const basalt::Image<const uint16_t>& img_raw, Keyp
+       int points_added = 0;
+       int threshold = max_threshold;
+ 
++      // FAST once at the lowest threshold this loop can reach; each pass keeps the points scoring above its threshold.
++      int lowest = threshold;
++      while (lowest / 2 >= min_threshold) lowest /= 2;
++      std::vector<cv::KeyPoint> low;
++      cv::FAST(subImg, low, lowest);
++
+       while (points_added < num_points_cell && threshold >= min_threshold) {
+         std::vector<cv::KeyPoint> points;
+-        cv::FAST(subImg, points, threshold);
++        for (const auto& kp : low)
++          if (kp.response >= threshold) points.push_back(kp);
+ 
+         std::sort(points.begin(), points.end(),
+                   [](const cv::KeyPoint& a, const cv::KeyPoint& b) -> bool { return a.response > b.response; });
+diff --git a/src/utils/vio_config.cpp b/src/utils/vio_config.cpp
+index 59c69a5..337aacc 100644
+--- a/src/utils/vio_config.cpp
++++ b/src/utils/vio_config.cpp
+@@ -51,6 +51,7 @@ VioConfig::VioConfig() {
+   optical_flow_detection_grid_size = 50;
+   optical_flow_detection_num_points_cell = 1;
+   optical_flow_detection_min_threshold = 5;
++  optical_flow_detection_retry_frames = 1;
+   optical_flow_detection_max_threshold = 40;
+   optical_flow_detection_nonoverlap = true;
+   optical_flow_max_recovered_dist2 = 0.04f;
+@@ -103,11 +104,23 @@ VioConfig::VioConfig() {
+   vio_init_bg_weight = 1e2;
+ 
+   vio_marg_lost_landmarks = false;
++  vio_online_cam_pitch = false;
++  vio_online_cam_pitch_gain = 0.5;
++  vio_online_cam_pitch_prior = 0.01;
++  vio_online_td = false;
++  vio_td_prior_std_ms = 5;
+   vio_fix_long_term_keyframes = false;
+ 
+   vio_kf_marg_feature_ratio = 0.1;
+   vio_kf_marg_criteria = KeyframeMargCriteria::KF_MARG_DEFAULT;
+ 
++  vio_zupt_enable = false;
++  vio_zupt_window_s = 0.5;
++  vio_zupt_noise_mult = 3.0;
++  vio_zupt_max_flow_px = 0.5;  // still scenes measure 0.05-0.15 px, more under lighting changes
++
++  num_threads = 0;
++
+   mapper_obs_std_dev = 0.25;
+   mapper_obs_huber_thresh = 1.5;
+   mapper_detection_num_points = 800;
+@@ -130,22 +143,22 @@ VioConfig::VioConfig() {
+ 
+ void VioConfig::save(const std::string& filename) {
+   std::ofstream os(filename);
++  save(os);
++}
+ 
+-  {
+-    cereal::JSONOutputArchive archive(os);
+-    archive(*this);
+-  }
+-  os.close();
++void VioConfig::save(std::ostream& os) {
++  cereal::JSONOutputArchive archive(os);
++  archive(*this);
+ }
+ 
+ void VioConfig::load(const std::string& filename) {
+   std::ifstream is(filename);
++  load(is);
++}
+ 
+-  {
+-    cereal::JSONInputArchive archive(is);
+-    archive(*this);
+-  }
+-  is.close();
++void VioConfig::load(std::istream& is) {
++  cereal::JSONInputArchive archive(is);
++  archive(*this);
+ }
+ }  // namespace basalt
+ 
+@@ -273,6 +286,25 @@ void serialize(Archive& ar, basalt::VioConfig& config) {
+   ar(CEREAL_NVP(config.vio_kf_marg_feature_ratio));
+   ar(CEREAL_NVP(config.vio_kf_marg_criteria));
+ 
++  // Newer keys are optional so existing config files keep loading.
++  auto optional = [&](auto&& nvp) {
++    try {
++      ar(nvp);
++    } catch (const cereal::Exception&) {
++    }
++  };
++  optional(CEREAL_NVP(config.vio_zupt_enable));
++  optional(CEREAL_NVP(config.vio_zupt_window_s));
++  optional(CEREAL_NVP(config.vio_zupt_noise_mult));
++  optional(CEREAL_NVP(config.vio_zupt_max_flow_px));
++  optional(CEREAL_NVP(config.optical_flow_detection_retry_frames));
++  optional(CEREAL_NVP(config.num_threads));
++  optional(CEREAL_NVP(config.vio_online_cam_pitch));
++  optional(CEREAL_NVP(config.vio_online_cam_pitch_gain));
++  optional(CEREAL_NVP(config.vio_online_cam_pitch_prior));
++  optional(CEREAL_NVP(config.vio_online_td));
++  optional(CEREAL_NVP(config.vio_td_prior_std_ms));
++
+   ar(CEREAL_NVP(config.mapper_obs_std_dev));
+   ar(CEREAL_NVP(config.mapper_obs_huber_thresh));
+   ar(CEREAL_NVP(config.mapper_detection_num_points));
+diff --git a/src/vi_estimator/ba_base.cpp b/src/vi_estimator/ba_base.cpp
+index 4306bb6..86d5f4a 100644
+--- a/src/vi_estimator/ba_base.cpp
++++ b/src/vi_estimator/ba_base.cpp
+@@ -92,7 +92,7 @@ void BundleAdjustmentBase<Scalar>::optimize_single_frame_pose(
+               TimeCamId tcid_t(state_t.getT_ns(), cam_id);
+ 
+               const Landmark<Scalar>& kpt_pos = lmdb.getLandmark(lm_id);
+-              const Vec2& kpt_obs = kpt_pos.obs.at(tcid_t);
++              const Vec2 kpt_obs = kpt_pos.obsAt(tcid_t, td_ms);
+               const AbsLinData& ald = abs_lin_data.at(std::make_pair(kpt_pos.host_kf_id, tcid_t));
+ 
+               Vec2 res;
+@@ -165,7 +165,7 @@ void BundleAdjustmentBase<Scalar_>::computeError(Scalar& error,
+             [&](const auto& cam) {
+               for (LandmarkId kpt_id : obs_kv.second) {
+                 const Landmark<Scalar>& kpt_pos = lmdb.getLandmark(kpt_id);
+-                const Vec2& kpt_obs = kpt_pos.obs.at(tcid_t);
++                const Vec2 kpt_obs = kpt_pos.obsAt(tcid_t, td_ms);
+ 
+                 Vec2 res;
+ 
+@@ -295,6 +295,7 @@ template <class Scalar_>
+ void BundleAdjustmentBase<Scalar_>::computeDelta(const AbsOrderMap& marg_order, VecX& delta) const {
+   size_t marg_size = marg_order.total_size;
+   delta.setZero(marg_size);
++  if (td_size) delta(0) = td_ms;
+   for (const auto& kv : marg_order.abs_order_map) {
+     if (kv.second.second == POSE_SIZE) {
+       BASALT_ASSERT(frame_poses.at(kv.first).isLinearized());
+diff --git a/src/vi_estimator/sqrt_keypoint_vio.cpp b/src/vi_estimator/sqrt_keypoint_vio.cpp
+index 41b57dd..2aae622 100644
+--- a/src/vi_estimator/sqrt_keypoint_vio.cpp
++++ b/src/vi_estimator/sqrt_keypoint_vio.cpp
+@@ -39,12 +39,14 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #include <basalt/optical_flow/optical_flow.h>
+ #include <basalt/optimization/accumulator.h>
+ #include <basalt/utils/assert.h>
++#include <basalt/utils/ba_utils.h>
+ #include <basalt/utils/system_utils.h>
+ #include <basalt/vi_estimator/sc_ba_base.h>
+ #include <basalt/utils/cast_utils.hpp>
+ #include <basalt/utils/format.hpp>
+ #include <basalt/utils/time_utils.hpp>
+ 
++#include <basalt/linearization/imu_block.hpp>
+ #include <basalt/linearization/linearization_base.hpp>
+ 
+ #include <fmt/format.h>
+@@ -52,11 +54,14 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #include <tbb/blocked_range.h>
+ #include <tbb/parallel_for.h>
+ #include <tbb/parallel_reduce.h>
++#include <tbb/task_arena.h>
+ 
+ #include <chrono>
+ 
+ namespace basalt {
+ 
++constexpr double max_td_ms = 30;  // vio_online_td: |td| clamp
++
+ template <class Scalar_>
+ SqrtKeypointVioEstimator<Scalar_>::SqrtKeypointVioEstimator(const Eigen::Vector3d& g_,
+                                                             const basalt::Calibration<double>& calib_,
+@@ -74,6 +79,11 @@ SqrtKeypointVioEstimator<Scalar_>::SqrtKeypointVioEstimator(const Eigen::Vector3
+   obs_std_dev = Scalar(config.vio_obs_std_dev);
+   huber_thresh = Scalar(config.vio_obs_huber_thresh);
+   calib = calib_.cast<Scalar>();
++  T_i_c_calib = calib.T_i_c;
++  td_size = config.vio_online_td ? 1 : 0;
++  BASALT_ASSERT_MSG(!td_size || config.vio_linearization_type == LinearizationType::ABS_QR,
++                    "vio_online_td needs vio_linearization_type ABS_QR");
++  BASALT_ASSERT_MSG(!td_size || config.vio_td_prior_std_ms > 0, "vio_td_prior_std_ms must be > 0");
+ 
+   // Setup marginalization
+   marg_data.is_sqrt = config.vio_sqrt_marg;
+@@ -104,6 +114,7 @@ SqrtKeypointVioEstimator<Scalar_>::SqrtKeypointVioEstimator(const Eigen::Vector3
+     marg_data.H.diagonal().template segment<3>(9).array() = Scalar(config.vio_init_ba_weight);
+     marg_data.H.diagonal().template segment<3>(12).array() = Scalar(config.vio_init_bg_weight);
+   }
++  addTdToMargPrior();
+ 
+   gyro_bias_sqrt_weight = calib.gyro_bias_std.array().inverse();
+   accel_bias_sqrt_weight = calib.accel_bias_std.array().inverse();
+@@ -117,8 +128,61 @@ SqrtKeypointVioEstimator<Scalar_>::SqrtKeypointVioEstimator(const Eigen::Vector3
+   imu_data_queue->set_capacity(300);
+ }
+ 
++// vio_online_td: image velocity (px/ms) of every observation, predicted from the frame's IMU state (body velocity and
++// gyro rate) and the current landmark estimate, as in OpenVINS. Image differences would lag at the newest frame or share
++// the observation's own noise, and both bias td.
++template <class Scalar>
++void SqrtKeypointVioEstimator<Scalar>::updateTdVelocities() {
++  for (const auto& [t, s] : frame_states)
++    td_twist.at(t).template head<3>() = s.getState().T_w_i.so3().inverse() * s.getState().vel_w_i;
++  int64_t oldest = frame_states.begin()->first;
++  if (!frame_poses.empty()) oldest = std::min(oldest, frame_poses.begin()->first);
++  td_twist.erase(td_twist.begin(), td_twist.lower_bound(oldest));
++
++  for (const auto& [lm_id, _] : lmdb.getLandmarks()) {
++    Landmark<Scalar>& lm = lmdb.getLandmark(lm_id);
++    lm.obs_vel.clear();
++    const SE3 T_w_i_h = getPoseStateWithLin(lm.host_kf_id.frame_id).getPose();
++    for (const auto& [tcid, obs] : lm.obs) {
++      const SE3 T_w_i_t = getPoseStateWithLin(tcid.frame_id).getPose();
++      const SE3& T_i_c = calib.T_i_c[tcid.cam_id];
++      const auto& tw = td_twist.at(tcid.frame_id);
++      Eigen::Matrix<Scalar, 6, 1> xi_c;  // camera twist in the camera frame
++      xi_c << T_i_c.so3().inverse() * (tw.template head<3>() + tw.template tail<3>().cross(T_i_c.translation())),
++          T_i_c.so3().inverse() * tw.template tail<3>();
++      const SE3 T_t_h = computeRelPose(T_w_i_h, calib.T_i_c[lm.host_kf_id.cam_id], T_w_i_t, T_i_c);
++      std::visit(
++          [&](const auto& cam) {
++            Vec2 res;
++            Eigen::Matrix<Scalar, 2, POSE_SIZE> d_res_d_xi;  // w.r.t. a left increment of T_t_h, which is -xi_c * dt
++            if (linearizePoint(obs, lm, T_t_h.matrix(), cam, res, &d_res_d_xi))
++              lm.obs_vel[tcid] = Scalar(-1e-3) * d_res_d_xi * xi_c;
++          },
++          calib.intrinsics[tcid.cam_id].variant);
++    }
++  }
++}
++
++// Prepends td (variable 0) to the initial marginalization prior: N(0, vio_td_prior_std_ms).
++template <class Scalar>
++void SqrtKeypointVioEstimator<Scalar>::addTdToMargPrior() {
++  if (!td_size) return;
++  for (MargLinData<Scalar>* m : {&marg_data, &nullspace_marg_data}) {
++    const Eigen::Index n = m->H.cols();
++    MatX H = MatX::Zero(n + 1, n + 1);
++    H.bottomRightCorner(n, n) = m->H;
++    VecX b = VecX::Zero(n + 1);
++    b.tail(n) = m->b;
++    m->H = H;
++    m->b = b;
++  }
++  const Scalar w = Scalar(1) / Scalar(config.vio_td_prior_std_ms);
++  marg_data.H(0, 0) = marg_data.is_sqrt ? w : w * w;
++}
++
+ template <class Scalar>
+-void SqrtKeypointVioEstimator<Scalar>::scheduleResetState() {
++void SqrtKeypointVioEstimator<Scalar>::scheduleResetState(bool keep_motion) {
++  reset_keep_motion = keep_motion;
+   schedule_reset = true;
+ }
+ 
+@@ -140,6 +204,9 @@ bool SqrtKeypointVioEstimator<Scalar>::resetState(typename IntegratedImuMeasurem
+   data->accel = calib.calib_accel_bias.getCalibrated(data->accel);
+   data->gyro = calib.calib_gyro_bias.getCalibrated(data->gyro);
+ 
++  warm_start.reset();
++  if (reset_keep_motion.exchange(false) && initialized && frame_states.count(last_state_t_ns))
++    warm_start = frame_states.at(last_state_t_ns).getState();
+   initialized = false;
+   last_processed_t_ns = 0;
+   // drain_input_queues();
+@@ -154,6 +221,8 @@ bool SqrtKeypointVioEstimator<Scalar>::resetState(typename IntegratedImuMeasurem
+   kf_ids.clear();
+   ltkfs.clear();
+   imu_meas.clear();
++  zupt_window.clear();
++  still_intervals.clear();
+   prev_opt_flow_res.clear();
+   num_points_kf.clear();
+ 
+@@ -192,6 +261,7 @@ bool SqrtKeypointVioEstimator<Scalar>::resetState(typename IntegratedImuMeasurem
+     marg_data.H.diagonal().template segment<3>(9).array() = Scalar(config.vio_init_ba_weight);
+     marg_data.H.diagonal().template segment<3>(12).array() = Scalar(config.vio_init_bg_weight);
+   }
++  addTdToMargPrior();
+ 
+   opt_started = false;
+   schedule_reset = false;
+@@ -211,8 +281,8 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(int64_t t_ns, const Sophus::S
+                                                        ba.cast<Scalar>(), true);
+   frame_idx[t_ns] = frame_count++;
+ 
+-  marg_data.order.abs_order_map[t_ns] = std::make_pair(0, POSE_VEL_BIAS_SIZE);
+-  marg_data.order.total_size = POSE_VEL_BIAS_SIZE;
++  marg_data.order.abs_order_map[t_ns] = std::make_pair(int(td_size), POSE_VEL_BIAS_SIZE);
++  marg_data.order.total_size = td_size + POSE_VEL_BIAS_SIZE;
+   marg_data.order.items = 1;
+ 
+   nullspace_marg_data.order = marg_data.order;
+@@ -276,21 +346,30 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
+           data->gyro = calib.calib_gyro_bias.getCalibrated(data->gyro);
+           // std::cout << "Skipping IMU data.." << std::endl;
+         }
++        if (data) last_gyro = data->gyro.template cast<Scalar>();
+ 
+         Vec3 vel_w_i_init;
+         vel_w_i_init.setZero();
++        Vec3 bg_init = bg;
+ 
+         T_w_i_init.translation().setZero();
+         T_w_i_init.setQuaternion(Eigen::Quaternion<Scalar>::FromTwoVectors(data->accel, Vec3::UnitZ()));
++        if (warm_start) {  // continue from the last state, moved at its velocity to this frame
++          T_w_i_init = warm_start->T_w_i;
++          T_w_i_init.translation() += warm_start->vel_w_i * Scalar((curr_frame->t_ns - warm_start->t_ns) * 1e-9);
++          vel_w_i_init = warm_start->vel_w_i;
++          bg_init = warm_start->bias_gyro;
++          warm_start.reset();
++        }
+ 
+         last_state_t_ns = curr_frame->t_ns;
+-        imu_meas[last_state_t_ns] = IntegratedImuMeasurement<Scalar>(last_state_t_ns, bg, ba);
++        imu_meas[last_state_t_ns] = IntegratedImuMeasurement<Scalar>(last_state_t_ns, bg_init, ba);
+         frame_states[last_state_t_ns] =
+-            PoseVelBiasStateWithLin<Scalar>(last_state_t_ns, T_w_i_init, vel_w_i_init, bg, ba, true);
++            PoseVelBiasStateWithLin<Scalar>(last_state_t_ns, T_w_i_init, vel_w_i_init, bg_init, ba, true);
+         frame_idx[last_state_t_ns] = frame_count++;
+ 
+-        marg_data.order.abs_order_map[last_state_t_ns] = std::make_pair(0, POSE_VEL_BIAS_SIZE);
+-        marg_data.order.total_size = POSE_VEL_BIAS_SIZE;
++        marg_data.order.abs_order_map[last_state_t_ns] = std::make_pair(int(td_size), POSE_VEL_BIAS_SIZE);
++        marg_data.order.total_size = td_size + POSE_VEL_BIAS_SIZE;
+         marg_data.order.items = 1;
+ 
+         if (config.vio_debug || config.vio_extended_logging) {
+@@ -324,6 +403,12 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
+ 
+         while (data->t_ns <= curr_frame->t_ns) {
+           meas->integrate(*data, accel_cov, gyro_cov);
++          last_gyro = data->gyro.template cast<Scalar>();
++          if (config.vio_zupt_enable) {
++            zupt_window.push_back({data->t_ns, data->gyro, data->accel});
++            while (data->t_ns - zupt_window.front().t_ns > int64_t(config.vio_zupt_window_s * 1e9))
++              zupt_window.pop_front();
++          }
+           data = popFromImuDataQueue();
+           if (!data) break;
+           data->accel = calib.calib_accel_bias.getCalibrated(data->accel);
+@@ -340,6 +425,11 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
+       }
+       curr_frame->input_images->addTime("imu_preintegrated");
+ 
++      if (config.vio_zupt_enable && prev_frame && meas) {
++        if (isStill(*prev_frame, *curr_frame)) still_intervals.insert(meas->get_start_t_ns());
++        still_intervals.erase(still_intervals.begin(), still_intervals.lower_bound(frame_states.begin()->first));
++      }
++
+       bool success = measure(curr_frame, meas);
+       if (!success) {
+         schedule_reset = true;
+@@ -356,7 +446,57 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
+     finished = true;
+   };
+ 
+-  processing_thread = std::make_unique<std::thread>(proc_func);
++  processing_thread = std::make_unique<std::thread>([this, proc_func] {
++    if (config.num_threads <= 0) return proc_func();
++    tbb::task_arena arena(config.num_threads);
++    arena.execute(proc_func);
++  });
++}
++
++template <class Scalar_>
++ImuLinData<Scalar_> SqrtKeypointVioEstimator<Scalar_>::imuLinData() const {
++  ImuLinData<Scalar> ild = {g, gyro_bias_sqrt_weight, accel_bias_sqrt_weight, {}};
++  if (config.vio_zupt_enable) {
++    ild.still_intervals = &still_intervals;
++    ild.still_gyro_noise = calib.gyro_noise_std.norm() / std::sqrt(Scalar(3));
++    ild.still_accel_noise = calib.accel_noise_std.norm() / std::sqrt(Scalar(3));
++  }
++  return ild;
++}
++
++template <class Scalar_>
++bool SqrtKeypointVioEstimator<Scalar_>::isStill(const OpticalFlowResult& prev, const OpticalFlowResult& curr) const {
++  if (zupt_window.size() < 2 ||
++      zupt_window.back().t_ns - zupt_window.front().t_ns < int64_t(0.9 * config.vio_zupt_window_s * 1e9))
++    return false;
++
++  // IMU: bias-corrected rotation rate and accel scatter within a few discrete-time noise sigmas
++  const Vec3 bg = frame_states.at(last_state_t_ns).getState().bias_gyro;
++  Vec3 sum_a = Vec3::Zero(), sum_a2 = Vec3::Zero();
++  Scalar sum_w = 0;
++  for (const auto& s : zupt_window) {
++    sum_w += (s.gyro - bg).norm();
++    sum_a += s.accel;
++    sum_a2 += s.accel.cwiseAbs2();
++  }
++  const Scalar n = zupt_window.size();
++  const Vec3 accel_var = (sum_a2 / n - (sum_a / n).cwiseAbs2()).cwiseMax(Scalar(0));
++  const Scalar mult = config.vio_zupt_noise_mult;
++  if (sum_w / n > mult * calib.dicrete_time_gyro_noise_std().norm()) return false;
++  if (std::sqrt(accel_var.sum()) > mult * calib.dicrete_time_accel_noise_std().norm()) return false;
++
++  // Vision: median feature motion between the frames (no tracked features = no visual evidence of motion)
++  std::vector<Scalar> flow;
++  const auto& kp_prev = prev.keypoints.at(0);
++  for (const auto& [id, kp] : curr.keypoints.at(0)) {
++    auto it = kp_prev.find(id);
++    if (it != kp_prev.end()) flow.push_back((kp.translation() - it->second.translation()).norm());
++  }
++  // No visual evidence (dark, blank wall): constant-velocity motion also looks still to the IMU, so trust only a
++  // device that is already slow
++  if (flow.size() < 10) return frame_states.at(last_state_t_ns).getState().vel_w_i.norm() < Scalar(0.1);
++  std::nth_element(flow.begin(), flow.begin() + flow.size() / 2, flow.end());
++  return flow[flow.size() / 2] < config.vio_zupt_max_flow_px;
+ }
+ 
+ template <class Scalar_>
+@@ -412,6 +552,10 @@ bool SqrtKeypointVioEstimator<Scalar_>::measure(const OpticalFlowResult::Ptr& op
+ 
+   // save results
+   prev_opt_flow_res[opt_flow_meas->t_ns] = opt_flow_meas;
++  if (td_size) {  // the gyro rate is kept, the velocity is refreshed while the frame has a full state
++    const auto& s = frame_states.at(last_state_t_ns).getState();
++    td_twist[last_state_t_ns] << s.T_w_i.so3().inverse() * s.vel_w_i, last_gyro - s.bias_gyro;
++  }
+ 
+   // Make new residual for existing keypoints
+   int NUM_CAMS = opt_flow_meas->keypoints.size();
+@@ -566,6 +710,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::measure(const OpticalFlowResult::Ptr& op
+   }
+   opt_flow_meas->input_images->addTime("landmarks_updated");
+ 
++  if (td_size) updateTdVelocities();
+   bool success = optimize_and_marg(opt_flow_meas->input_images, num_points_connected, lost_landmaks);
+   if (!success) return false;
+ 
+@@ -585,6 +730,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::measure(const OpticalFlowResult::Ptr& op
+     computeProjections(*projections, last_state_t_ns);
+   }
+ 
++  time_offset_ms = double(td_ms);
+   if (out_state_queue) {
+     PoseVelBiasStateWithLin p = frame_states.at(last_state_t_ns);
+ 
+@@ -605,7 +751,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::measure(const OpticalFlowResult::Ptr& op
+       float default_depth = config.optical_flow_matching_default_depth;
+       double avg_depth = valid ? num_features / avg_invdepth : default_depth;
+ 
+-      if (opt_flow_depth_guess_queue) opt_flow_depth_guess_queue->push(avg_depth);
++      if (opt_flow_depth_guess_queue) opt_flow_depth_guess_queue->push({last_state_t_ns, avg_depth});
+     }
+ #ifdef VIT_INTERFACE_IMPLEMENTATION
+     if (features_cap) {
+@@ -711,7 +857,7 @@ bool SqrtKeypointVioEstimator<Scalar>::show_uimat(UIMAT m) const {
+ 
+ template <class Scalar_>
+ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>& num_points_connected,
+-                                                    const std::unordered_set<KeypointId>& lost_landmaks) {
++                                                    const std::unordered_set<KeypointId>& all_lost_landmarks) {
+   if (!opt_started) return true;
+ 
+   Timer t_total;
+@@ -726,6 +872,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+     int64_t last_state_to_marg = it->first;
+ 
+     AbsOrderMap aom;
++    aom.total_size = td_size;  // td is variable 0
+ 
+     // remove all frame_poses that are not kfs
+     std::set<int64_t> poses_to_marg;
+@@ -764,6 +911,12 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+       aom.items++;
+     }
+ 
++    // A lost landmark can only be marginalized once its host is in the marginalization order; one hosted in a newer
++    // state (possible with vio_max_states > 3) stays in the window until then.
++    std::unordered_set<KeypointId> lost_landmaks;
++    for (const auto& lm_id : all_lost_landmarks)
++      if (aom.abs_order_map.count(lmdb.getLandmark(lm_id).host_kf_id.frame_id)) lost_landmaks.emplace(lm_id);
++
+     auto kf_ids_all = kf_ids;
+     std::set<int64_t> kfs_to_marg;
+     while (kf_ids.size() > max_kfs && !states_to_marg_vel_bias.empty()) {
+@@ -911,8 +1064,9 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+       lqr_options.lb_options.huber_parameter = huber_thresh;
+       lqr_options.lb_options.obs_std_dev = obs_std_dev;
+       lqr_options.linearization_type = config.vio_linearization_type;
++      if (td_size) lqr_options.lb_options.td_ms = &td_ms;
+ 
+-      ImuLinData<Scalar> ild = {g, gyro_bias_sqrt_weight, accel_bias_sqrt_weight, {}};
++      ImuLinData<Scalar> ild = imuLinData();
+ 
+       for (const auto& kv : imu_meas) {
+         int64_t start_t = kv.second.get_start_t_ns();
+@@ -967,6 +1121,14 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+           m->abs_b = Q2r_or_b.template cast<double>();
+         }
+ 
++        if (td_size) {  // saved marg data has no td variable: drop it (condition on the current td), poses move up by one
++          const Eigen::Index n = m->abs_H.cols() - 1;
++          m->abs_H = m->abs_H.bottomRightCorner(n, n).eval();
++          m->abs_b = m->abs_b.tail(n).eval();
++          for (auto& [_, idx] : m->aom.abs_order_map) idx.first -= td_size;
++          m->aom.total_size -= td_size;
++        }
++
+         assign_cast_map_values(m->frame_poses, frame_poses);
+         assign_cast_map_values(m->frame_states, frame_states);
+         m->kfs_all = kf_ids_all;
+@@ -982,6 +1144,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+     }
+ 
+     std::set<int> idx_to_keep, idx_to_marg;
++    if (td_size) idx_to_keep.emplace(0);  // td stays in the prior
+     for (const auto& kv : aom.abs_order_map) {
+       if (kv.second.second == POSE_SIZE) {
+         int start_idx = kv.second.first;
+@@ -1021,10 +1184,11 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+       lqr_options.lb_options.huber_parameter = huber_thresh;
+       lqr_options.lb_options.obs_std_dev = obs_std_dev;
+       lqr_options.linearization_type = config.vio_linearization_type;
++      if (td_size) lqr_options.lb_options.td_ms = &td_ms;
+ 
+       nullspace_marg_data.order = marg_data.order;
+ 
+-      ImuLinData<Scalar> ild = {g, gyro_bias_sqrt_weight, accel_bias_sqrt_weight, {}};
++      ImuLinData<Scalar> ild = imuLinData();
+ 
+       for (const auto& kv : imu_meas) {
+         int64_t start_t = kv.second.get_start_t_ns();
+@@ -1122,6 +1286,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::marginalize(const std::map<int64_t, int>
+     }
+ 
+     AbsOrderMap marg_order_new;
++    marg_order_new.total_size = td_size;
+ 
+     for (const auto& kv : frame_poses) {
+       marg_order_new.abs_order_map[kv.first] = std::make_pair(marg_order_new.total_size, POSE_SIZE);
+@@ -1223,6 +1388,7 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+     // construct order of states in linear system --> sort by ascending
+     // timestamp
+     AbsOrderMap aom;
++    aom.total_size = td_size;  // td is variable 0
+ 
+     for (const auto& kv : frame_poses) {
+       aom.abs_order_map[kv.first] = std::make_pair(aom.total_size, POSE_SIZE);
+@@ -1262,10 +1428,11 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+     lqr_options.lb_options.huber_parameter = huber_thresh;
+     lqr_options.lb_options.obs_std_dev = obs_std_dev;
+     lqr_options.linearization_type = config.vio_linearization_type;
++    if (td_size) lqr_options.lb_options.td_ms = &td_ms;
+ 
+     std::unique_ptr<LinearizationBase<Scalar, POSE_SIZE>> lqr;
+ 
+-    ImuLinData<Scalar> ild = {g, gyro_bias_sqrt_weight, accel_bias_sqrt_weight, {}};
++    ImuLinData<Scalar> ild = imuLinData();
+     for (const auto& kv : imu_meas) {
+       ild.imu_meas[kv.first] = &kv.second;
+     }
+@@ -1454,6 +1621,8 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+         {
+           // negate pose increment before point update
+           inc = -inc;
++          // clamp td here, so the landmark update and the predicted cost drop use the step that is applied
++          if (td_size) inc(0) = std::clamp(td_ms + inc(0), Scalar(-max_td_ms), Scalar(max_td_ms)) - td_ms;
+ 
+           Timer t;
+           l_diff = lqr->backSubstitute(inc);
+@@ -1476,6 +1645,8 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+           state.applyInc(inc.template segment<POSE_VEL_BIAS_SIZE>(idx));
+         }
+ 
++        if (td_size) td_ms += inc(0);
++
+         // compute stepsize
+         Scalar step_norminf = inc.array().abs().maxCoeff();
+ 
+@@ -1494,6 +1665,18 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+               gyro_bias_sqrt_weight.array().square(), accel_bias_sqrt_weight.array().square(), g);
+ 
+           after_update_vision_and_inertial_error += after_update_imu_error + after_bg_error + after_ba_error;
++          // same cost as the ImuBlock still rows, so the step test compares like with like
++          const ImuLinData<Scalar> ild = imuLinData();
++          for (int64_t t : still_intervals) {
++            const auto it = imu_meas.find(t);
++            if (it == imu_meas.end()) continue;
++            const int64_t end_t = t + it->second.get_dt_ns();
++            if (!aom.abs_order_map.count(t) || !aom.abs_order_map.count(end_t)) continue;
++            after_update_vision_and_inertial_error +=
++                Scalar(0.5) * stillResidual(frame_states.at(t).getState(), frame_states.at(end_t).getState(),
++                                            it->second.get_dt_ns() * Scalar(1e-9), ild)
++                                  .squaredNorm();
++          }
+ 
+           stats.add("computerError2", t.reset()).format("ms");
+         }
+@@ -1628,6 +1811,40 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+   return true;
+ }
+ 
++// One damped Newton step on the camera-rig pitch with the window states held at their optimum. By the envelope theorem
++// this is the gradient of the optimized window cost; at fixed states only the vision cost depends on the extrinsics.
++// curv is the fixed-state curvature, an upper bound on the information about the pitch: steps are conservative and the
++// prior (scaled by curv so it does not depend on the number of tracks) pulls harder than 1 / (1 + prior).
++// The estimate is kept across resets: it describes the rig, not the trajectory.
++template <class Scalar_>
++void SqrtKeypointVioEstimator<Scalar_>::updateCamPitch() {
++  constexpr size_t every_n_frames = 5;
++  constexpr Scalar eps = std::is_same_v<Scalar, float> ? Scalar(1e-3) : Scalar(1e-4);  // rad; float cost sums cancel
++  constexpr Scalar max_step = Scalar(0.01 * M_PI / 180);  // per update
++  constexpr Scalar max_pitch = Scalar(0.5 * M_PI / 180);
++  constexpr Scalar min_info = Scalar(1 / ((0.1 * M_PI / 180) * (0.1 * M_PI / 180)));  // 0.1 deg (1 sigma), fixed states
++  if (frame_count % every_n_frames != 0) return;
++
++  const Vec3 axis = T_i_c_calib[0].so3() * Vec3::UnitX();
++  auto set_pitch = [&](Scalar pitch) {
++    const SE3 R(Sophus::SO3<Scalar>::exp(pitch * axis), Vec3::Zero());
++    for (size_t i = 0; i < calib.T_i_c.size(); i++) calib.T_i_c[i] = R * T_i_c_calib[i];
++  };
++  auto cost_at = [&](Scalar pitch) {
++    set_pitch(pitch);
++    Scalar e = 0;
++    computeError(e);
++    return e;
++  };
++  const Scalar c0 = cost_at(cam_pitch), cp = cost_at(cam_pitch + eps), cm = cost_at(cam_pitch - eps);
++  const Scalar grad = (cp - cm) / (2 * eps), curv = (cp - 2 * c0 + cm) / (eps * eps);
++  const Scalar k = Scalar(config.vio_online_cam_pitch_prior);
++  const Scalar step = -Scalar(config.vio_online_cam_pitch_gain) * (grad + k * curv * cam_pitch) / ((1 + k) * curv);
++  if (curv > min_info && std::isfinite(step))  // too little information (e.g. standstill) or bad config: keep it
++    cam_pitch = std::clamp(cam_pitch + std::clamp(step, -max_step, max_step), -max_pitch, max_pitch);
++  set_pitch(cam_pitch);
++}
++
+ template <class Scalar_>
+ bool SqrtKeypointVioEstimator<Scalar_>::optimize_and_marg(const OpticalFlowInput::Ptr& input_images,
+                                                           const std::map<int64_t, int>& num_points_connected,
+@@ -1638,6 +1855,8 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize_and_marg(const OpticalFlowInput
+   if (!success) return false;
+   input_images->addTime("optimized");
+ 
++  if (config.vio_online_cam_pitch && opt_started) updateCamPitch();
++
+   success &= marginalize(num_points_connected, lost_landmaks);
+   if (!success) return false;
+   input_images->addTime("marginalized");
+diff --git a/src/vi_estimator/sqrt_keypoint_vo.cpp b/src/vi_estimator/sqrt_keypoint_vo.cpp
+index f5393b8..25afe7d 100644
+--- a/src/vi_estimator/sqrt_keypoint_vo.cpp
++++ b/src/vi_estimator/sqrt_keypoint_vo.cpp
+@@ -432,7 +432,7 @@ bool SqrtKeypointVoEstimator<Scalar_>::measure(const OpticalFlowResult::Ptr& opt
+       float default_depth = config.optical_flow_matching_default_depth;
+       double avg_depth = valid ? num_features / avg_invdepth : default_depth;
+ 
+-      opt_flow_depth_guess_queue->push(avg_depth);
++      opt_flow_depth_guess_queue->push({last_state_t_ns, avg_depth});
+     }
+     #ifdef VIT_INTERFACE_IMPLEMENTATION
+     if (features_cap) {
+diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
+index 12d4c13..7103266 100644
+--- a/test/CMakeLists.txt
++++ b/test/CMakeLists.txt
+@@ -17,6 +17,9 @@ target_link_libraries(test_nfr gtest gtest_main basalt_internal)
+ add_executable(test_qr src/test_qr.cpp)
+ target_link_libraries(test_qr gtest gtest_main basalt_internal)
+ 
++add_executable(test_td src/test_td.cpp)
++target_link_libraries(test_td basalt_internal)
++
+ add_executable(test_linearization src/test_linearization.cpp)
+ target_link_libraries(test_linearization gtest gtest_main basalt_internal)
+ 
+diff --git a/test/src/test_td.cpp b/test/src/test_td.cpp
+new file mode 100644
+index 0000000..dd4045a
+--- /dev/null
++++ b/test/src/test_td.cpp
+@@ -0,0 +1,141 @@
++// vio_online_td property checks on the ABS_QR linearization (td = variable 0 of the order map), assert-based:
++//  1. td Jacobian vs central finite differences of the QR-reduced residual (exact: the residual is linear in td);
++//  2. get_dense_H_b (block-sparse td row and pose blocks) equals Q2Jp^T [Q2Jp Q2r] built from the dense rows;
++//  3. bookkeeping: at td = 0 the pose part of H, b equals the problem without td (all indices shifted by one), and
++//     observations without a velocity leave the td column zero.
++// Setup follows get_vo_estimator in test_linearization.cpp. Plain main (no gtest): exits 1 on the first failed check.
++#include <basalt/linearization/linearization_base.hpp>
++
++#include <cstdio>
++#include <cstdlib>
++
++using Scalar = double;
++using MatX = Eigen::MatrixXd;
++using VecX = Eigen::VectorXd;
++static constexpr int POSE_SIZE = 6;
++
++#define CHECK(c)                                                    \
++  do {                                                              \
++    if (!(c)) {                                                     \
++      std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); \
++      std::exit(1);                                                 \
++    }                                                               \
++  } while (0)
++
++static void make_problem(int num_frames, basalt::BundleAdjustmentBase<Scalar>& est, Scalar vel_scale) {
++  est.huber_thresh = 0.5;
++  est.obs_std_dev = 2.0;
++  for (int c = 0; c < 2; c++) est.calib.T_i_c.emplace_back(Sophus::se3_expd(Sophus::Vector6d::Random() / 100));
++  basalt::GenericCamera<Scalar> cam;
++  cam.variant = basalt::KannalaBrandtCamera4<Scalar>::getTestProjections()[0];
++  est.calib.intrinsics.emplace_back(cam);
++  est.calib.intrinsics.emplace_back(cam);
++
++  Eigen::MatrixXd points_3d = Eigen::MatrixXd::Random(3, num_frames * 10);
++  points_3d.row(2).array() += 5.0;
++  for (int i = 0; i < num_frames; i++) {
++    Sophus::SE3d T_w_i(Sophus::SO3d::exp(Eigen::Vector3d::Random() / 100), Eigen::Vector3d(i * 0.1, 0, 0));
++    est.frame_poses[i] = basalt::PoseStateWithLin(i, T_w_i, false);
++    for (int j = 0; j < 10; j++) {
++      const int kp_idx = 10 * i + j;
++      const Eigen::Vector3d p3d = points_3d.col(kp_idx);
++      const Eigen::Vector3d p3d_cam = est.calib.T_i_c[0].inverse() * T_w_i.inverse() * p3d;
++      basalt::Landmark<Scalar> kpt;
++      kpt.direction = basalt::StereographicParam<Scalar>::project(p3d_cam.homogeneous());
++      kpt.inv_dist = 1.0 / p3d_cam.norm();
++      kpt.host_kf_id = basalt::TimeCamId(i, 0);
++      est.lmdb.addLandmark(kp_idx, kpt);
++      for (const auto& [frame_id, frame_pose] : est.frame_poses)
++        for (int c = 0; c < 2; c++) {
++          basalt::TimeCamId tcid(frame_id, c);
++          Eigen::Vector2d p2d;
++          cam.project(est.calib.T_i_c[c].inverse() * frame_pose.getPose().inverse() * p3d, p2d);
++          basalt::KeypointObservation<Scalar> ko;
++          ko.kpt_id = kp_idx;
++          ko.pos = p2d + Eigen::Vector2d::Random() / 100;
++          est.lmdb.addObservation(tcid, ko);
++          est.lmdb.getLandmark(kp_idx).obs_vel[tcid] = vel_scale * Eigen::Vector2d::Random();  // px/ms
++        }
++    }
++  }
++}
++
++static basalt::AbsOrderMap order(int num_frames, size_t td_size) {
++  basalt::AbsOrderMap aom;
++  aom.total_size = td_size;
++  for (int i = 0; i < num_frames; i++) {
++    aom.abs_order_map[i] = std::make_pair(aom.total_size, POSE_SIZE);
++    aom.total_size += POSE_SIZE;
++  }
++  return aom;
++}
++
++struct Lin {
++  MatX Q2Jp, H;
++  VecX Q2r, b;
++};
++
++static Lin linearize(basalt::BundleAdjustmentBase<Scalar>& est, const basalt::AbsOrderMap& aom, const Scalar* td) {
++  typename basalt::LinearizationBase<Scalar, POSE_SIZE>::Options options;
++  options.lb_options.huber_parameter = est.huber_thresh;
++  options.lb_options.obs_std_dev = est.obs_std_dev;
++  options.lb_options.td_ms = td;
++  est.td_size = td ? 1 : 0;
++  options.linearization_type = basalt::LinearizationType::ABS_QR;
++  auto l = basalt::LinearizationBase<Scalar, POSE_SIZE>::create(&est, aom, options);
++  l->linearizeProblem();
++  l->performQR();
++  Lin r;
++  l->get_dense_Q2Jp_Q2r(r.Q2Jp, r.Q2r);
++  l->get_dense_H_b(r.H, r.b);
++  return r;
++}
++
++int main() {
++  constexpr int N = 6;
++  std::srand(7);
++  basalt::BundleAdjustmentBase<Scalar> est;
++  make_problem(N, est, 0.05);
++  const auto aom = order(N, 1);
++
++  for (const Scalar td0 : {0.0, 0.3, -2.0}) {
++    Scalar td = td0;
++    const Lin L = linearize(est, aom, &td);
++    // 1. Jacobian vs central differences
++    const Scalar h = 1e-3;
++    td = td0 + h;
++    const Lin Lp = linearize(est, aom, &td);
++    td = td0 - h;
++    const Lin Lm = linearize(est, aom, &td);
++    const VecX fd = (Lp.Q2r - Lm.Q2r) / (2 * h);
++    std::printf("td %.1f: |J_td| %.3e  |fd - J_td| %.3e  pose cols vs td change %.3e\n", td0, L.Q2Jp.col(0).norm(),
++                (fd - L.Q2Jp.col(0)).norm(), (Lp.Q2Jp - Lm.Q2Jp).norm());
++    CHECK(L.Q2Jp.col(0).norm() > 1e-3);
++    CHECK((fd - L.Q2Jp.col(0)).norm() < 1e-6 * L.Q2Jp.col(0).norm());
++    CHECK((Lp.Q2Jp - Lm.Q2Jp).norm() < 1e-9);
++    // 2. block-sparse dense H, b vs the dense rows
++    const MatX H_ref = L.Q2Jp.transpose() * L.Q2Jp;
++    const VecX b_ref = L.Q2Jp.transpose() * L.Q2r;
++    std::printf("        |H - Q2Jp'Q2Jp| %.3e  |b - Q2Jp'Q2r| %.3e\n", (L.H - H_ref).norm(), (L.b - b_ref).norm());
++    CHECK((L.H - H_ref).norm() < 1e-9 * H_ref.norm());
++    CHECK((L.b - b_ref).norm() < 1e-9 * (1 + b_ref.norm()));
++  }
++
++  // 3. bookkeeping: td = 0 leaves the pose problem unchanged, indices shifted by one
++  Scalar td = 0;
++  const Lin on = linearize(est, aom, &td);
++  const Lin off = linearize(est, order(N, 0), nullptr);
++  std::printf("shift: |H_on[1:,1:] - H_off| %.3e  |b_on[1:] - b_off| %.3e\n",
++              (on.H.bottomRightCorner(6 * N, 6 * N) - off.H).norm(), (on.b.tail(6 * N) - off.b).norm());
++  CHECK((on.H.bottomRightCorner(6 * N, 6 * N) - off.H).norm() < 1e-9 * off.H.norm());
++  CHECK((on.b.tail(6 * N) - off.b).norm() < 1e-9 * (1 + off.b.norm()));
++
++  for (const auto& [id, lm] : est.lmdb.getLandmarks()) est.lmdb.getLandmark(id).obs_vel.clear();  // velocities unknown
++  td = 1.5;
++  const Lin novel = linearize(est, aom, &td);
++  std::printf("no velocity: |J_td| %.3e  |b_pose - off| %.3e\n", novel.Q2Jp.col(0).norm(),
++              (novel.b.tail(6 * N) - off.b).norm());
++  CHECK(novel.Q2Jp.col(0).norm() == 0);
++  CHECK((novel.b.tail(6 * N) - off.b).norm() < 1e-9 * (1 + off.b.norm()));
++  std::printf("td linearization checks: PASS\n");
++}

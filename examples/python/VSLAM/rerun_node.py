@@ -22,6 +22,7 @@ class RerunNode(dai.node.ThreadedHostNode):
         self.fx = 400.0
         self.fy = 400.0
         self.intrinsicsSet = False
+        self.lastStatus = None
 
     def getFocalLengthFromImage(self, imgFrame):
         p = self.getParentPipeline()
@@ -45,6 +46,12 @@ class RerunNode(dai.node.ThreadedHostNode):
             pclGrndData = self.inputGroundPCL.tryGet()
             mapData = self.inputGrid.tryGet()
             if poseData is not None:
+                if isinstance(poseData, dai.Odometry):  # BasaltVIO and RTABMapSLAM send Odometry with a status
+                    status = f"tracking {poseData.status.name}, map {poseData.mapStatus.name}"
+                    if status != self.lastStatus:
+                        print(status)
+                        rr.log("status", rr.TextLog(status))
+                        self.lastStatus = status
                 trans = poseData.getTranslation()
                 quat = poseData.getQuaternion()
                 position = [trans.x, trans.y, trans.z]

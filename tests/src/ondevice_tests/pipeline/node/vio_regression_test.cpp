@@ -66,11 +66,14 @@ TEST_CASE("BasaltVIO: stop() before the pipeline starts does not crash", "[vio][
 }
 
 TEST_CASE("BasaltVIO: odometry is stamped with the time of its frame", "[vio][basalt][device]") {
+    const bool onDevice = GENERATE(false, true);  // automatic (host) and, on RVC4, setRunOnHost(false)
     dai::Pipeline pipeline;
+    if(onDevice && pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("the device path needs RVC4");
     auto left = buildMono(pipeline, dai::CameraBoardSocket::CAM_B);
     auto right = buildMono(pipeline, dai::CameraBoardSocket::CAM_C);
     auto imu = pipeline.create<dai::node::IMU>();
     auto vio = pipeline.create<dai::node::BasaltVIO>();
+    if(onDevice) vio->setRunOnHost(false);
     configureImu(*imu);
     left->requestOutput(std::make_pair(kMonoWidth, kMonoHeight))->link(vio->left);
     right->requestOutput(std::make_pair(kMonoWidth, kMonoHeight))->link(vio->right);
@@ -79,6 +82,7 @@ TEST_CASE("BasaltVIO: odometry is stamped with the time of its frame", "[vio][ba
 
     const auto startedAt = Clock::now();
     pipeline.start();
+    REQUIRE(vio->runOnHost() == !onDevice);
     auto odometry = collectOdometry(*odometryQueue);
     REQUIRE(odometry.size() >= kMinOdometryMessages);
 
@@ -102,6 +106,7 @@ TEST_CASE("BasaltVIO: IMU samples that go back in time do not abort", "[vio][bas
     auto odometryQueue = vio->transform.createOutputQueue();
 
     pipeline.start();
+    REQUIRE(vio->runOnHost());  // automatic mode: the IMU comes from the host, so the node runs there
     std::vector<std::shared_ptr<dai::Odometry>> odometry;
     auto stamp = Clock::now();
     const auto deadline = stamp + kOdometryTimeout;

@@ -24,6 +24,10 @@
         "xtl",
         "xlink",
         {
+            "name": "basalt",
+            "default-features": false
+        },
+        {
             "name": "libarchive",
             "default-features": false
         }

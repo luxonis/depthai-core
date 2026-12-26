@@ -1,6 +1,7 @@
 #include "depthai/beta/properties/ToFStereoFusionProperties.hpp"
 #include "depthai/properties/AlignProperties.hpp"
 #include "depthai/properties/AprilTagProperties.hpp"
+#include "depthai/properties/BasaltVIOProperties.hpp"
 #include "depthai/properties/BenchmarkInProperties.hpp"
 #include "depthai/properties/BenchmarkOutProperties.hpp"
 #include "depthai/properties/CameraProperties.hpp"
@@ -102,6 +103,7 @@ DEPTHAI_SERIALIZE_EXT_DEFINE(ToFStereoFusionConfig)
 
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, AlignProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, AprilTagProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, BasaltVIOProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, BenchmarkInProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, BenchmarkOutProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, CameraProperties)
