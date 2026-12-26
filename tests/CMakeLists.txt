@@ -1367,6 +1367,8 @@ endif()
 # Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
 dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_depth_distortion_refinement_test.cpp)
 dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
+dai_add_test(camera_distortion_refinement_test src/ondevice_tests/camera_distortion_refinement_test.cpp)
+dai_set_test_labels(camera_distortion_refinement_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # RVC4 firmware distortion refinement store (POSIX), on a temporary directory.
 if(NOT WIN32)
