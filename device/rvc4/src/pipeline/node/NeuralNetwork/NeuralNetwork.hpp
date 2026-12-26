@@ -72,6 +72,7 @@ class NeuralNetwork : public node::NeuralNetwork {
     void threadedRun(int threadId);
     std::unique_ptr<zdl::DlContainer::IDlContainer> SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize);
     void SNPEBackendRun();
+    void stopInferenceThreads();
     void setModelData(const std::vector<uint8_t>& modelData);
     void setModelDataView(const uint8_t* data, std::size_t size, std::shared_ptr<std::vector<uint8_t>> owner);
 

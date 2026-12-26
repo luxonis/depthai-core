@@ -465,11 +465,34 @@ void NeuralNetwork::threadedRun(int threadId) {
         auto tGotInput = std::chrono::steady_clock::now();
         auto nnData = std::make_shared<dai::NNData>();
 
+        auto retireTask = [&]() {
+            std::unique_lock<std::mutex> uLock(queueMtx);
+            taskDoneCondVar.wait(uLock, [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); });
+            if(!taskQueue.empty() && taskQueue.front() == taskId) {
+                taskQueue.pop();
+            }
+            taskDoneCondVar.notify_all();
+        };
+
         auto tBeforePrepareInputs = std::chrono::steady_clock::now();
         std::vector<std::unique_ptr<zdl::DlSystem::IUserBuffer>> snpeUserBackedBuffers;
-        auto inputBufferMap = createInputBufferMap(inputs, conversionBuffers, models[threadId], snpeUserBackedBuffers);
+        auto inputBufferMap = [&]() {
+            try {
+                return createInputBufferMap(inputs, conversionBuffers, models[threadId], snpeUserBackedBuffers);
+            } catch(...) {
+                retireTask();
+                throw;
+            }
+        }();
         auto tAfterPrepareInputs = std::chrono::steady_clock::now();
-        auto outputBufferMap = createOutputBufferMap(nnData, models[threadId], snpeUserBackedBuffers);
+        auto outputBufferMap = [&]() {
+            try {
+                return createOutputBufferMap(nnData, models[threadId], snpeUserBackedBuffers);
+            } catch(...) {
+                retireTask();
+                throw;
+            }
+        }();
         auto tAfterPrepareOutputs = std::chrono::steady_clock::now();
         logger->debug("Preparing inputs took: {} ms",
                       std::chrono::duration_cast<std::chrono::microseconds>(tAfterPrepareInputs - tBeforePrepareInputs).count() / 1000.0);
@@ -490,9 +513,20 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            auto condition = [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; };
+            auto condition = [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); };
 
             taskDoneCondVar.wait(uLock, condition);  // Outputs leave in input order: wait until this task is first in the queue
+            if(taskQueue.empty() || taskQueue.front() != taskId) {
+                break;
+            }
+            struct PopOnExit {
+                std::queue<uint32_t>& queue;
+                std::condition_variable& done;
+                ~PopOnExit() {
+                    queue.pop();
+                    done.notify_all();
+                }
+            } popOnExit{taskQueue, taskDoneCondVar};
 
             if(!skipInference) {
                 auto tBeforeSendOutputs = std::chrono::steady_clock::now();
@@ -504,9 +538,6 @@ void NeuralNetwork::threadedRun(int threadId) {
                 logger->debug("Sending outputs took: {} ms",
                               std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
             }
-
-            taskQueue.pop();
-            taskDoneCondVar.notify_all();
         }
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
@@ -806,8 +837,16 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         logger->error("Error while preparing the input buffer.");
         throw std::runtime_error("Error while preparing the input buffer.");
     }
-    if(input->getType() != ImgFrame::Type::BGR888i) {
-        throw std::runtime_error("Only BGR888i input is supported when using ImgFrame as main input.");
+    const auto inputDims = bufferAttributes->getDims();
+    const auto inputChannels = inputDims[inputDims.rank() - 1];
+    const auto frameType = input->getType();
+    const bool colorMatches = inputChannels == 3 && frameType == ImgFrame::Type::BGR888i;
+    const bool grayMatches = inputChannels == 1 && (frameType == ImgFrame::Type::GRAY8 || frameType == ImgFrame::Type::RAW8);
+    if(!colorMatches && !grayMatches) {
+        throw std::runtime_error(
+            fmt::format("ImgFrame of type {} can't feed a model input with {} channel(s): use BGR888i for 3 channels, GRAY8 or RAW8 for 1.",
+                        magic_enum::enum_name(frameType),
+                        inputChannels));
     }
     addUserBuffer(inputName, *inputBuffer, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
     return inputBufferMap;
@@ -1394,6 +1433,14 @@ std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(
     }
 }
 
+void NeuralNetwork::stopInferenceThreads() {
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = false;
+    }
+    taskDoneCondVar.notify_all();
+}
+
 void NeuralNetwork::SNPEBackendRun() {
     logger->debug("Running SNPE backend");
     try {
@@ -1408,10 +1455,10 @@ void NeuralNetwork::SNPEBackendRun() {
                 this->threadedRun(threadId);
             } catch(const dai::MessageQueue::QueueException& e) {
                 logger->info("Queue closed - {}", e.what());
-                this->threadsRunning = false;
+                this->stopInferenceThreads();
             } catch(const std::exception& e) {
                 logger->error("Node threw exception {}", e.what());
-                this->threadsRunning = false;
+                this->stopInferenceThreads();
             }
         };
 

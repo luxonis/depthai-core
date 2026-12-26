@@ -152,7 +152,11 @@ ImgFrameCapability NeuralNetwork::getFrameCapability(const NNArchive& nnArchive,
         if(platform == Platform::RVC2 || platform == Platform::RVC3) {
             type = ImgFrame::Type::BGR888p;
         } else if(platform == Platform::RVC4) {
-            type = ImgFrame::Type::BGR888i;
+            const auto& input = configV1.model.inputs[0];
+            const bool hwc = input.layout == "NHWC";
+            const bool chw = input.layout == "NCHW";
+            const bool oneChannel = input.shape.size() == 4 && ((hwc && input.shape[3] == 1) || (chw && input.shape[1] == 1));
+            type = oneChannel ? ImgFrame::Type::GRAY8 : ImgFrame::Type::BGR888i;
         } else {
             DAI_CHECK_V(false, "Unsupported platform");
         }

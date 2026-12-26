@@ -52,7 +52,7 @@ void addArchiveEntry(struct archive* archive, const std::string& name, const std
     }
 }
 
-nlohmann::json quasiConfig(const std::string& modelFile, const std::optional<std::string>& resizeMode) {
+nlohmann::json quasiConfig(const std::string& modelFile, const std::optional<std::string>& resizeMode, int channels = 3) {
     nlohmann::json preprocessing = {
         {"mean", {0.0, 0.0, 0.0}}, {"scale", {1.0, 1.0, 1.0}}, {"reverse_channels", false}, {"interleaved_to_planar", true}, {"dai_type", nullptr}};
     if(resizeMode.has_value()) preprocessing["resize_mode"] = *resizeMode;
@@ -60,7 +60,7 @@ nlohmann::json quasiConfig(const std::string& modelFile, const std::optional<std
     nlohmann::json input = {{"name", "images"},
                             {"dtype", "uint8"},
                             {"input_type", "image"},
-                            {"shape", {1, INPUT_HEIGHT, INPUT_WIDTH, 3}},
+                            {"shape", {1, INPUT_HEIGHT, INPUT_WIDTH, channels}},
                             {"layout", "NHWC"},
                             {"preprocessing", preprocessing}};
     nlohmann::json output = {{"name", "output"}, {"dtype", "uint8"}, {"shape", {1, 85, 3024}}};
@@ -79,16 +79,16 @@ nlohmann::json quasiConfig(const std::string& modelFile, const std::optional<std
     return {{"config_version", "1.0"}, {"model", model}};
 }
 
-void writeQuasiArchive(const std::filesystem::path& path, const std::string& modelFile, const std::optional<std::string>& resizeMode) {
+void writeQuasiArchive(const std::filesystem::path& path, const std::string& modelFile, const std::optional<std::string>& resizeMode, int channels = 3) {
     std::unique_ptr<struct archive, decltype(&archive_write_free)> archive(archive_write_new(), &archive_write_free);
     REQUIRE(archive_write_set_format_ustar(archive.get()) == ARCHIVE_OK);
     REQUIRE(archive_write_open_filename(archive.get(), path.string().c_str()) == ARCHIVE_OK);
-    addArchiveEntry(archive.get(), "config.json", quasiConfig(modelFile, resizeMode).dump());
+    addArchiveEntry(archive.get(), "config.json", quasiConfig(modelFile, resizeMode, channels).dump());
     addArchiveEntry(archive.get(), modelFile, "");
     REQUIRE(archive_write_close(archive.get()) == ARCHIVE_OK);
 }
 
-dai::NNArchive loadQuasiArchive(const std::string& modelFile, const std::optional<std::string>& resizeMode) {
+dai::NNArchive loadQuasiArchive(const std::string& modelFile, const std::optional<std::string>& resizeMode, int channels = 3) {
     const std::filesystem::path path = QUASI_ARCHIVE_PATH;
     struct RemoveFile {
         const std::filesystem::path& path;
@@ -97,7 +97,7 @@ dai::NNArchive loadQuasiArchive(const std::string& modelFile, const std::optiona
             std::filesystem::remove(path, ec);
         }
     } removeFile{path};
-    writeQuasiArchive(path, modelFile, resizeMode);
+    writeQuasiArchive(path, modelFile, resizeMode, channels);
     return dai::NNArchive(path);
 }
 
@@ -160,7 +160,8 @@ void skipIfNotRvc4(dai::Pipeline& pipeline) {
 // | Field | Value                                                                                  |
 // |-------|----------------------------------------------------------------------------------------|
 // | size  | The archive input width x height. If the archive does not give them, the build stops.  |
-// | type  | The archive dai_type if it is set. Else BGR888p on RVC2/RVC3, BGR888i on RVC4.         |
+// | type  | The archive dai_type if it is set. Else BGR888p on RVC2/RVC3. Else on RVC4, GRAY8 for  |
+// |       | a 1-channel input and BGR888i for any other.                                           |
 void requireArchiveSizeAndType(const dai::ImgFrameCapability& request) {
     REQUIRE(request.size.value.has_value());
     REQUIRE(std::get<std::pair<uint32_t, uint32_t>>(*request.size.value) == std::make_pair(INPUT_WIDTH, INPUT_HEIGHT));
@@ -356,4 +357,14 @@ TEST_CASE("Camera builds reject an archive that does not support the device plat
         REQUIRE_THROWS_WITH(buildWithCapability(pipeline, camera, node, archive, dai::ImgFrameCapability()),
                             ContainsSubstring("Platform not supported by the neural network model"));
     }
+}
+
+TEST_CASE("Camera builds request GRAY8 on RVC4 for a 1-channel archive input without dai_type") {
+    dai::Pipeline pipeline;
+    skipIfNotRvc4(pipeline);
+    const auto archive = loadQuasiArchive("quasi.dlc", std::nullopt, 1);
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+
+    CHECK(buildWithFps(pipeline, camera, NodeType::NEURAL_NETWORK, archive, std::nullopt, std::nullopt).type == dai::ImgFrame::Type::GRAY8);
+    CHECK(buildWithCapability(pipeline, camera, NodeType::NEURAL_NETWORK, archive, dai::ImgFrameCapability{}).type == dai::ImgFrame::Type::GRAY8);
 }
