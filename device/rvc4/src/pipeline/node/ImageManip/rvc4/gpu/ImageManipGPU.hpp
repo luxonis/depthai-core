@@ -87,13 +87,13 @@ using ImportedBuffers = std::vector<std::unique_ptr<CachedBuffer>>;
 
 inline CachedBuffer& findImport(
     ImportedBuffers& imports, std::size_t bytes, cl_mem_flags flags, const void* hostPtr, int fd, const std::shared_ptr<void>& owner) {
+    imports.erase(std::remove_if(imports.begin(), imports.end(), [](const auto& cached) { return cached->externalMemory.expired(); }), imports.end());
     const auto found =
         std::find_if(imports.begin(), imports.end(), [&](const auto& cached) { return cached->matches(bytes, flags, true, hostPtr, fd, owner); });
     if(found != imports.end()) {
         std::rotate(found, std::next(found), imports.end());  // Keep the last used at the end: a buffer bound for the current frame is never evicted
         return *imports.back();
     }
-    imports.erase(std::remove_if(imports.begin(), imports.end(), [](const auto& cached) { return cached->externalMemory.expired(); }), imports.end());
     if(imports.size() >= 64) imports.erase(imports.begin());  // More than the 48 buffers of the largest camera pool
     return *imports.emplace_back(std::make_unique<CachedBuffer>());
 }

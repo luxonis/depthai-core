@@ -262,7 +262,11 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
 
     ~OpenClPointCloudBackend() override {
         if(queue != nullptr) clFinish(queue);
-        unmapOutput();
+        try {
+            unmapOutput();
+        } catch(const std::exception& ex) {
+            if(logger) logger->warn("PointCloud GPU backend: could not end the CPU access to the output ({})", ex.what());
+        }
         zeroCopyInputs.clear();
         stagedDepth.release();
         stagedColor.release();

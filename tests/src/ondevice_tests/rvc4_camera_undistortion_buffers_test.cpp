@@ -10,12 +10,12 @@
 #include "depthai/depthai.hpp"
 
 TEST_CASE("Undistorted camera output on RVC4 does not copy frames to the GPU") {
+    std::mutex mutex;  // Used by the log callback: must outlive the pipeline and its device
+    std::vector<std::string> gpuBufferLogs;
     dai::Pipeline pipeline;
     auto device = pipeline.getDefaultDevice();
     if(device->getPlatform() != dai::Platform::RVC4 || !device->hasGPU()) SKIP("Needs an RVC4 device with a GPU");
 
-    std::mutex mutex;
-    std::vector<std::string> gpuBufferLogs;
     device->setLogLevel(dai::LogLevel::TRACE);
     device->addLogCallback([&](dai::LogMessage message) {
         if(message.payload.find("ImageManip GPU created") == std::string::npos) return;
