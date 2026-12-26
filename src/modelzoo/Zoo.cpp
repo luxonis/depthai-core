@@ -288,10 +288,10 @@ nlohmann::json ZooManager::fetchModelDownloadLinks() {
 
     // clang-format off
     std::vector<std::pair<std::string, std::string>> optionalParams = {
-        {"optimizationLevel", modelDescription.optimizationLevel},
-        {"compressionLevel", modelDescription.compressionLevel},
-        {"snpeVersion", modelDescription.snpeVersion},
-        {"modelPrecisionType", modelDescription.modelPrecisionType}
+        {"optimization_level", modelDescription.optimizationLevel},
+        {"compression_level", modelDescription.compressionLevel},
+        {"snpe_version", modelDescription.snpeVersion},
+        {"model_precision_type", modelDescription.modelPrecisionType}
     };
     // clang-format on
     for(const auto& param : optionalParams) {

@@ -25,9 +25,14 @@ struct ModelServer {
     httplib::Server server;
     std::future<bool> listener;
 
-    ModelServer(const std::string& modelRoute, bool interruptFirstDownload) {
+    ModelServer(const std::string& modelRoute, bool interruptFirstDownload, const httplib::Params& expectedParams = {}) {
         server.Get("/health", [](const httplib::Request&, httplib::Response& response) { response.set_content("ok", "text/plain"); });
-        server.Get("/download", [this, modelRoute](const httplib::Request&, httplib::Response& response) {
+        server.Get("/download", [this, modelRoute, expectedParams](const httplib::Request& request, httplib::Response& response) {
+            if(!expectedParams.empty() && request.params != expectedParams) {
+                response.status = 400;
+                response.set_content("Unexpected query parameters in " + request.target, "text/plain");
+                return;
+            }
             response.set_content(nlohmann::json{{"hash", "hash"}, {"download_links", {baseUrl + modelRoute}}}.dump(), "application/json");
         });
         server.Get(modelRoute, [this, interruptFirstDownload](const httplib::Request&, httplib::Response& response) {
@@ -75,4 +80,32 @@ TEST_CASE("Model zoo does not cache a model that it cannot write", "[modelzoo]")
     REQUIRE_THROWS_WITH(server.getModel(), ContainsSubstring("Failed to write the downloaded model"));
     REQUIRE_THROWS_WITH(server.getModel(), ContainsSubstring("Failed to write the downloaded model"));
     REQUIRE(server.modelRequests == 2);
+}
+
+TEST_CASE("Model zoo sends only the requested HubAI download filters", "[modelzoo]") {
+    dai::NNModelDescription description;
+    description.model = "luxonis/test-model:variant:1.0.0";
+    httplib::Params expected{{"slug", description.model}};
+
+    SECTION("RVC4 precision and SNPE version") {
+        description.platform = "RVC4";
+        description.modelPrecisionType = "FP16";
+        description.snpeVersion = "2.41.0";
+        expected.emplace("model_precision_type", "FP16");
+        expected.emplace("snpe_version", "2.41.0");
+    }
+    SECTION("Hailo optimization and compression levels") {
+        description.platform = "HAILO";
+        description.optimizationLevel = "2";
+        description.compressionLevel = "1";
+        expected.emplace("optimization_level", "2");
+        expected.emplace("compression_level", "1");
+    }
+    SECTION("No optional filters") {
+        description.platform = "RVC4";
+    }
+
+    expected.emplace("platform", description.platform);
+    ModelServer server("/model.tar.xz", false, expected);
+    REQUIRE(std::filesystem::file_size(dai::getModelFromZoo(description, false, server.cache)) == server.model.size());
 }
