@@ -5,10 +5,12 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "depthai/common/DeviceModelZoo.hpp"
+#include "depthai/device/Version.hpp"
 #include "depthai/pipeline/node/Depth.hpp"
 #include "depthai/pipeline/node/NeuralDepth.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
@@ -40,9 +42,10 @@ struct DepthTestAccess {
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
                                                                     bool allowAnyNeuralSize = false,
-                                                                    float cameraFps = 0.f) {
+                                                                    float cameraFps = 0.f,
+                                                                    const std::optional<Version>& osVersion = Version(1, 47, 0)) {
         const auto selection =
-            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, cameraFps);
+            Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, cameraFps, osVersion);
         return {selection.algorithm, selection.config};
     }
 
@@ -50,8 +53,11 @@ struct DepthTestAccess {
         return Depth::nasCameraSize(requested, model);
     }
 
-    static std::optional<float> fpsLimit(Depth::Algorithm algorithm, const Depth::Config& config, std::pair<uint32_t, uint32_t> resolution) {
-        return Depth::profileFpsLimit(algorithm, config, resolution);
+    static std::optional<float> fpsLimit(Depth::Algorithm algorithm,
+                                         const Depth::Config& config,
+                                         std::pair<uint32_t, uint32_t> resolution,
+                                         const std::optional<Version>& osVersion = Version(1, 47, 0)) {
+        return Depth::profileFpsLimit(algorithm, config, resolution, osVersion);
     }
 
     static std::pair<Depth::Algorithm, Depth::Config> selectNonRvc4Backend(const std::vector<Depth::Algorithm>& supportedAlgorithms) {
@@ -296,6 +302,41 @@ TEST_CASE("Depth::selectBackend rejects NeuralAssistedStereo above its 1280x800 
 TEST_CASE("Depth::selectBackend without resolution picks largest NeuralDepth meeting FPS", "[Depth]") {
     REQUIRE(std::get<DeviceModelZoo>(select(std::nullopt, 5.f).config) == DeviceModelZoo::NEURAL_DEPTH_1248X780);
     REQUIRE(std::get<DeviceModelZoo>(select(std::nullopt, 30.f).config) == DeviceModelZoo::NEURAL_DEPTH_1056X660);
+}
+
+TEST_CASE("Depth::selectBackend uses the older NeuralDepth FPS limits below OS 1.47 or for an unknown OS", "[Depth][FpsProfile]") {
+    const std::vector<Depth::Algorithm> neuralOnly = {Depth::Algorithm::NEURAL};
+    const auto selectOn = [](const std::optional<dai::Version>& osVersion,
+                             std::optional<std::pair<uint32_t, uint32_t>> resolution,
+                             float fps,
+                             const std::vector<Depth::Algorithm>& algorithms,
+                             bool pinned,
+                             bool anyNeuralSize) {
+        return dai::node::DepthTestAccess::selectBackend(resolution, fps, algorithms, {}, pinned, anyNeuralSize, 0.f, osVersion);
+    };
+    const auto modelOf = [](const std::pair<Depth::Algorithm, Depth::Config>& selection) {
+        REQUIRE(selection.first == Depth::Algorithm::NEURAL);
+        return std::get<DeviceModelZoo>(selection.second);
+    };
+    const auto largestModelLimit = [](const std::optional<dai::Version>& osVersion) {
+        return dai::node::DepthTestAccess::fpsLimit(Depth::Algorithm::NEURAL, DeviceModelZoo::NEURAL_DEPTH_1248X780, std::make_pair(1248u, 780u), osVersion);
+    };
+
+    for(const auto& osVersion :
+        {std::optional<dai::Version>{}, std::optional<dai::Version>{dai::Version(1, 35, 0)}, std::optional<dai::Version>{dai::Version(1, 46, 9)}}) {
+        CAPTURE(osVersion ? osVersion->toStringSemver() : std::string("unknown"));
+        REQUIRE(modelOf(selectOn(osVersion, std::make_pair(640u, 400u), 30.f, neuralOnly, true, true)) == DeviceModelZoo::NEURAL_DEPTH_576X360);
+        REQUIRE(modelOf(selectOn(osVersion, std::nullopt, 30.f, neuralOnly, false, false)) == DeviceModelZoo::NEURAL_DEPTH_576X360);
+        REQUIRE(selectOn(osVersion, std::make_pair(1280u, 800u), 30.f, kAllRvc4Backends, false, false).first == Depth::Algorithm::NEURAL_ASSISTED_STEREO);
+        REQUIRE(modelOf(selectOn(osVersion, std::make_pair(1248u, 780u), 20.f, neuralOnly, true, true)) == DeviceModelZoo::NEURAL_DEPTH_768X480);
+        REQUIRE(largestModelLimit(osVersion) == 8.5f);
+    }
+    const dai::Version measuredOs(1, 47, 0);
+    REQUIRE(modelOf(selectOn(measuredOs, std::make_pair(640u, 400u), 30.f, neuralOnly, true, true)) == DeviceModelZoo::NEURAL_DEPTH_864X540);
+    REQUIRE(modelOf(selectOn(measuredOs, std::nullopt, 30.f, neuralOnly, false, false)) == DeviceModelZoo::NEURAL_DEPTH_1056X660);
+    REQUIRE(modelOf(selectOn(measuredOs, std::make_pair(1280u, 800u), 30.f, kAllRvc4Backends, false, false)) == DeviceModelZoo::NEURAL_DEPTH_1056X660);
+    REQUIRE(modelOf(selectOn(measuredOs, std::make_pair(1248u, 780u), 20.f, neuralOnly, true, true)) == DeviceModelZoo::NEURAL_DEPTH_1248X780);
+    REQUIRE(largestModelLimit(measuredOs) == 20.f);
 }
 
 TEST_CASE("Depth::selectBackend without NeuralDepth falls through to StereoDepth presets by quality and FPS", "[Depth]") {
