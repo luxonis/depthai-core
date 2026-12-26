@@ -10,6 +10,8 @@
 #include "depthai/depthai.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/ImageFiltersConfig.hpp"
+#include "pipeline/utilities/Image/Median5x5.hpp"
+#include "pipeline/utilities/Image/SpeckleRuns.hpp"
 
 namespace dai {
 namespace node {
@@ -33,6 +35,9 @@ class MedianFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize);
+
+   private:
+    cv::Mat padded;  // Work memory of the 5x5 median, kept between frames
 };
 
 struct SpatialFilterParamsImpl {
@@ -63,6 +68,9 @@ class SpeckleFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRange, int maxDiff);
+
+   private:
+    SpeckleRuns speckle;  // Keeps its work memory between frames
 };
 
 constexpr const size_t PERSISTENCY_LUT_SIZE = 256;
@@ -127,6 +135,9 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize
     DAI_CHECK_V(medianSize <= 5, "Median filter size must be <= 5, got %d", medianSize);
 
     cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
+#ifdef __aarch64__  // On x86 cv::medianBlur is as fast
+    if(medianSize == 5 && detail::median5x5(cvFrame, padded)) return;
+#endif
 
     cv::Mat cvFrameFiltered = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType);
     cv::medianBlur(cvFrame, cvFrameFiltered, medianSize);
@@ -320,6 +331,16 @@ void SpeckleFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRa
         opencvType = CV_16SC1;
     } else {
         DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW16 and RAW8.");
+    }
+    if(frameType == ImgFrame::Type::RAW16) {
+        const int width = static_cast<int>(frame->getWidth());
+        speckle.run(reinterpret_cast<int16_t*>(frame->data->getData().data()),
+                    width * sizeof(int16_t),
+                    width,
+                    static_cast<int>(frame->getHeight()),
+                    speckleRange,
+                    maxDiff);
+        return;
     }
     cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
     cv::filterSpeckles(cvFrame, 0, speckleRange, maxDiff);
