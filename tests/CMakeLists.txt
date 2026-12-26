@@ -867,6 +867,9 @@ dai_set_test_labels(rectification_host_test onhost ci)
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
     dai_set_test_labels(image_manip_colormap_test onhost ci)
+
+    dai_add_test(image_filters_test src/onhost_tests/pipeline/node/image_filters_test.cpp)
+    dai_set_test_labels(image_filters_test onhost ci)
 endif()
 
 # Stitching device-node configuration tests (must not require host OpenCV support)
