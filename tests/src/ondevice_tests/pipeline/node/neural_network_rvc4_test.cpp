@@ -332,3 +332,43 @@ TEST_CASE("RVC4 NeuralNetwork quantizes a float input with the scale and zero po
         CHECK(outputDigest(outputQueue) == quantizedOnHost);
     }
 }
+
+TEST_CASE("RVC4 NeuralNetwork runs multiple networks and inference threads after releasing model buffers", "[rvc4]") {
+    dai::Pipeline pipeline;
+    if(!isRvc4(pipeline)) {
+        SKIP("RVC4-only test");
+    }
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", "RVC4"})};
+    const auto inputSize = archive.getInputSize();
+    REQUIRE(inputSize.has_value());
+
+    auto nnSingle = pipeline.create<dai::node::NeuralNetwork>();
+    nnSingle->setNNArchive(archive);
+    nnSingle->setNumInferenceThreads(1);
+
+    auto nnMulti = pipeline.create<dai::node::NeuralNetwork>();
+    nnMulti->setNNArchive(archive);
+    nnMulti->setNumInferenceThreads(2);
+
+    auto singleIn = nnSingle->input.createInputQueue();
+    auto singleOut = nnSingle->out.createOutputQueue();
+    auto multiIn = nnMulti->input.createInputQueue();
+    auto multiOut = nnMulti->out.createOutputQueue();
+
+    pipeline.start();
+
+    std::mt19937 rng(11);
+    const std::vector<size_t> shape{1, static_cast<size_t>(inputSize->second), static_cast<size_t>(inputSize->first), 3};
+    const auto bytes = randomBytes(shape, rng);
+    const auto frame = bgrFrame(bytes);
+
+    singleIn->send(frame);
+    const auto reference = outputDigest(singleOut);
+
+    for(int i = 0; i < 4; ++i) {
+        singleIn->send(frame);
+        multiIn->send(frame);
+        CHECK(outputDigest(singleOut) == reference);
+        CHECK(outputDigest(multiOut) == reference);
+    }
+}

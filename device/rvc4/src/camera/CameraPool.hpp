@@ -49,6 +49,7 @@ class CameraPool {
     };
 
     CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<int> maxSizePoolOutputs);
+    ~CameraPool();
 
     static bool isRawHalFormat(int format) {
         return format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10 || format == HAL_PIXEL_FORMAT_RAW_OPAQUE;
@@ -61,6 +62,7 @@ class CameraPool {
     camera3_stream_buffer_t getFreeBuffer(camera3_stream_t* stream);
     void returnBuffer(const camera3_stream_buffer_t* buffer);
     struct gbm_bo* getBo(const camera3_stream_buffer_t* buffer);
+    void* getMappedAddress(const camera3_stream_buffer_t* buffer, std::size_t size);
     size_t getCurrentReservedBuffers();
     void printBufferStats();
 
@@ -68,6 +70,8 @@ class CameraPool {
     struct BufferWrap {
         camera3_stream_buffer_t buffer;
         struct gbm_bo* bo;
+        void* cachedMapping{nullptr};
+        std::size_t cachedMappingSize{0};
         std::chrono::time_point<std::chrono::steady_clock> lastUsed;
         bool inHal{false};  // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
     };

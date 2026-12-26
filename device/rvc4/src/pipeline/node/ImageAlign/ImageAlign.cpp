@@ -228,6 +228,8 @@ void ImageAlign::extractCalibrationData(int depthWidth, int depthHeight) {
     cv_meshSize = cv::Size(alignWidth, alignHeight);
 
     cv::initUndistortRectifyMap(cv_targetCamMatrix, cv_dNone, cv_R_back, cv_M2, cv_meshSize, CV_32FC1, map_x_2, map_y_2);
+    rectifyMaps = FrameMaps(map_x_1, map_y_1);
+    alignMaps = FrameMaps(map_x_2, map_y_2);
 
     if(inputFrameType == ImgFrame::Type::RAW16) {
         auto tables = detail::depthAlignTables(cv_R1, cv_targetCamMatrix, rectifiedSize, cv_R, cv_M2, cv_T, {alignWidth, alignHeight});
@@ -505,6 +507,7 @@ void ImageAlign::run() {
             gpuConfigurationDirty = true;
             cpuConfigurationDirty = true;
             shiftMesh(map_x_1, -currentShiftFactor);
+            rectifyMaps = FrameMaps(map_x_1, map_y_1);
             if(warpInited && hwSupportedFrameType) {
                 warp1.SetWarpMesh(map_x_1, map_y_1);
             }
@@ -579,7 +582,7 @@ void ImageAlign::run() {
             if(hwSupportedFrameType) {
                 warp1.Run(inputImg, depthImgRectified);
             } else {
-                remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1);
+                remapFrame(*inputImg, *depthImgRectified, rectifyMaps);
             }
 
             if(PRINT_DEBUG) {
@@ -655,7 +658,7 @@ void ImageAlign::run() {
         } else if(hwSupportedFrameType) {
             warp2.Run(warp2Input, alignedImg);
         } else {
-            remapFrame(*warp2Input, *alignedImg, map_x_2, map_y_2);
+            remapFrame(*warp2Input, *alignedImg, alignMaps);
         }
 
         if(PRINT_DEBUG) {

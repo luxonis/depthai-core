@@ -111,8 +111,7 @@ cv::Mat frameForRemap(ImgFrame& frame) {
 
 void remapPlanarRgb(const std::shared_ptr<ImgFrame>& input,
                     const std::shared_ptr<ImgFrame>& output,
-                    const cv::Mat& mapX,
-                    const cv::Mat& mapY,
+                    PlaneMaps& maps,
                     const cv::InterpolationFlags interpolation,
                     const cv::Scalar& borderColor) {
     const size_t inputPlaneSize = input->getStride() * input->getHeight();
@@ -127,7 +126,7 @@ void remapPlanarRgb(const std::shared_ptr<ImgFrame>& input,
     for(size_t plane = 0; plane < 3; ++plane) {
         const auto inputPlane = planeView(*input, inputOffsets[plane], input->getHeight(), input->getWidth(), CV_8UC1, input->getStride());
         auto outputPlane = planeView(*output, outputOffsets[plane], output->getHeight(), output->getWidth(), CV_8UC1, output->getStride());
-        cv::remap(inputPlane, outputPlane, mapX, mapY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(borderColor[plane]));
+        maps.remap(inputPlane, outputPlane, interpolation, cv::Scalar(borderColor[plane]));
     }
 }
 
@@ -175,20 +174,19 @@ void setTightFrameLayout(ImgFrame& frame, int width, int height, ImgFrame::Type 
 
 void remapImage(const std::shared_ptr<ImgFrame>& input,
                 const std::shared_ptr<ImgFrame>& output,
-                const cv::Mat& mapX,
-                const cv::Mat& mapY,
+                FrameMaps& maps,
                 const cv::InterpolationFlags interpolation,
                 const cv::Scalar& borderColor) {
     if(isChromaSubsampled(input->getType())) {
-        remapFrame(*input, *output, mapX, mapY, interpolation);
+        remapFrame(*input, *output, maps, interpolation);
     } else if(isPlanarRgb(input->getType())) {
-        remapPlanarRgb(input, output, mapX, mapY, interpolation, borderColor);
+        remapPlanarRgb(input, output, maps.full, interpolation, borderColor);
     } else if(input->getType() == ImgFrame::Type::GRAYF16) {
         auto outputFrame = output->getFrame();
-        detail::remapGrayF16(frameForRemap(*input), outputFrame, mapX, mapY, interpolation);
+        detail::remapGrayF16(frameForRemap(*input), outputFrame, maps.full.x, maps.full.y, interpolation);
     } else {
         auto outputFrame = output->getFrame();
-        cv::remap(frameForRemap(*input), outputFrame, mapX, mapY, interpolation, cv::BORDER_CONSTANT, borderColor);
+        maps.full.remap(frameForRemap(*input), outputFrame, interpolation, borderColor);
     }
 }
 
@@ -484,6 +482,8 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     logger->debug("combinedExtrinsics = {}", matToString(cv_combinedExtrinsics));
     logger->debug("R_back = {}", matToString(cv_R_back));
 
+    rectifyMaps = FrameMaps(map_x_1, map_y_1);
+    alignMaps = FrameMaps(map_x_2, map_y_2);
     depthCachesDirty = true;
     calibrationSet = true;
 }
@@ -542,7 +542,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         setTightFrameLayout(*depthImgRectified, map_x_1.cols, map_x_1.rows, frameType);
         depthImgRectified->setBufferMetadataFrom(inputImg);
         depthImgRectified->setInstanceNum(inputImg->getInstanceNum());
-        remapImage(inputImg, depthImgRectified, map_x_1, map_y_1, interpolation, borderColor);
+        remapImage(inputImg, depthImgRectified, rectifyMaps, interpolation, borderColor);
 
         if(PRINT_DEBUG) {
             t2 = steady_clock::now();
@@ -554,8 +554,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         if(followsGroupDepth && groupDepthShifted) {
             auto shifted = intermediatePool->get();
             setTightFrameLayout(*shifted, map_x_1.cols, map_x_1.rows, frameType);
-            const auto& shiftMaps = groupShiftRemapMaps();
-            remapImage(depthImgRectified, shifted, shiftMaps.first, shiftMaps.second, cv::INTER_NEAREST, borderColor);
+            remapImage(depthImgRectified, shifted, groupShiftRemapMaps(), cv::INTER_NEAREST, borderColor);
             warp2Input = shifted;
         }
     }
@@ -602,7 +601,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     } else if(gathered) {
         gatherShiftedFrame(*inputImg, *alignedImg);
     } else {
-        remapImage(warp2Input, alignedImg, map_x_2, map_y_2, interpolation, borderColor);
+        remapImage(warp2Input, alignedImg, alignMaps, interpolation, borderColor);
     }
 
     if(PRINT_DEBUG) {
@@ -688,22 +687,24 @@ Align::FramePools& Align::groupEntryPools(const std::string& name, ImgFrame::Typ
     return pools;
 }
 
-const std::pair<cv::Mat, cv::Mat>& Align::groupShiftRemapMaps() {
+FrameMaps& Align::groupShiftRemapMaps() {
     if(!groupShiftMapsValid) {
         constexpr float kOutsideAlsoAtHalfResolution = -2.0f;
         const int width = groupDepthShiftSources.cols;
-        groupShiftMaps.first.create(groupDepthShiftSources.size(), CV_32FC1);
-        groupShiftMaps.second.create(groupDepthShiftSources.size(), CV_32FC1);
+        cv::Mat shiftX = groupShiftMaps.full.x, shiftY = groupShiftMaps.full.y;
+        shiftX.create(groupDepthShiftSources.size(), CV_32FC1);
+        shiftY.create(groupDepthShiftSources.size(), CV_32FC1);
         for(int y = 0; y < groupDepthShiftSources.rows; ++y) {
             const auto* sources = groupDepthShiftSources.ptr<int>(y);
-            auto* mapX = groupShiftMaps.first.ptr<float>(y);
-            auto* mapY = groupShiftMaps.second.ptr<float>(y);
+            auto* mapX = shiftX.ptr<float>(y);
+            auto* mapY = shiftY.ptr<float>(y);
             for(int x = 0; x < width; ++x) {
                 const bool shifted = sources[x] != detail::kNoShiftSource;
                 mapX[x] = shifted ? static_cast<float>(sources[x] - y * width) : kOutsideAlsoAtHalfResolution;
                 mapY[x] = shifted ? static_cast<float>(y) : kOutsideAlsoAtHalfResolution;
             }
         }
+        groupShiftMaps = FrameMaps(shiftX, shiftY);
         groupShiftMapsValid = true;
     }
     return groupShiftMaps;

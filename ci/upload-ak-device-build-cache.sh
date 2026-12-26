@@ -28,8 +28,10 @@ cd "$folder"
 # The description of a commit goes last: a build of a user reads it first, and then the files that it names.
 mapfile -t files < <(find vcpkg commits -type f ! -name build-cache.json | LC_ALL=C sort; find commits -type f -name build-cache.json | LC_ALL=C sort)
 for file in "${files[@]}"; do
-    if [[ "$file" == vcpkg/* ]] && curl -fsI -o /dev/null "$PUBLIC_URL/$file"; then
+    if [[ "$file" == vcpkg/* ]] && curl -fsSL --retry 5 -o server.tar "$PUBLIC_URL/$file"; then
         echo "On the server already: $file"
+        sed -i "s/$(sha256sum "$file" | cut -d' ' -f1)/$(sha256sum server.tar | cut -d' ' -f1)/" commits/*/build-cache.json
+        rm server.tar
         continue
     fi
     echo "Upload: $AK_REPO:$PATH_PREFIX/$file ($(du -sh "$file" | cut -f1))"
