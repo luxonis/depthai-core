@@ -601,6 +601,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/camera/IspRouteAllocator.cpp
     src/camera/LuxonisSidechannel.cpp
     src/camera/CameraSingleton.cpp
+    src/camera/CameraDriverLog.cpp
     src/camera/CameraPool.cpp
     src/camera/HalUtil.cpp
 
@@ -1077,7 +1078,10 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
 
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
 
-target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
+target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE
+    -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select
+    -Wl,--export-dynamic-symbol=__android_log_buf_write
+)
 
 # ---------------------------------------------------------------------
 # Post-build packaging and debug info stripping

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -151,4 +152,39 @@ node.warn('THREADS CLOSED')
     p.build();
     REQUIRE(device->startPipeline(p));
     REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+}
+
+TEST_CASE("Camera: the camera driver logs every frame only at debug level") {
+    const auto level = GENERATE(dai::LogLevel::WARN, dai::LogLevel::DEBUG, dai::LogLevel::INFO);
+    std::promise<int> linesPromise;
+    std::atomic<int> frames{0};
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    device->setLogLevel(level);
+    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, std::nullopt, 30.0f);
+    auto queue = camera->requestOutput({640, 400})->createOutputQueue(1, false);
+    queue->addCallback([&]() { frames++; });
+    auto script = p.create<dai::node::Script>();
+    script->setScript(R"(
+import os, subprocess, time
+time.sleep(3)
+since = time.strftime('%m-%d %H:%M:%S.000')
+time.sleep(2)
+log = subprocess.run(['logcat', '-d', '-v', 'threadtime'], capture_output=True, text=True, errors='replace', check=True).stdout
+lines = [line for line in log.splitlines() if line >= since and line.split()[2:3] == [str(os.getpid())] and ('[CORE_CFG]' in line or '[REQMAP' in line)]
+node.critical(f'DRIVER LINES {len(lines)}')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        const std::string prefix = "DRIVER LINES ";
+        if(message.payload.rfind(prefix, 0) == 0) linesPromise.set_value(std::stoi(message.payload.substr(prefix.size())));
+    });
+    p.start();
+    auto lines = linesPromise.get_future();
+    REQUIRE(lines.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    REQUIRE(frames > 60);
+    if(level == dai::LogLevel::DEBUG) {
+        REQUIRE(lines.get() > 30);
+    } else {
+        REQUIRE(lines.get() == 0);
+    }
 }
