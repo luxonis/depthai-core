@@ -1,8 +1,5 @@
 #include "depthai/pipeline/node/SpatialLocationCalculator.hpp"
 
-#include <chrono>
-#include <utility>
-
 #include "depthai/depthai.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/utilities/SpatialLocationCalculator/SpatialUtils.hpp"
@@ -19,8 +16,9 @@ struct InputTiming {
     std::chrono::steady_clock::duration period{0};
 
     void update(const Buffer& message) {
-        const auto previous = std::exchange(timestamp, message.getTimestampDevice());
-        period = previous == std::chrono::steady_clock::time_point{} ? std::chrono::steady_clock::duration{0} : timestamp - previous;
+        const auto previous = timestamp;
+        timestamp = message.getTimestampDevice();
+        if(previous.time_since_epoch().count() != 0) period = timestamp - previous;
     }
 
     bool isBehind(const InputTiming& other) const {
@@ -107,9 +105,8 @@ void SpatialLocationCalculator::run() {
                     depthTiming.update(*imgFrame);
                     detectionsTiming.update(*imgDetections);
                     while(imgDetections != nullptr) {
-                        if(detectionsTiming.isBehind(depthTiming)) {
-                            const bool depthOfDetectionsWasDropped = !inputDepth.getBlocking() && inputDepth.getSize() + 1 >= inputDepth.getMaxSize();
-                            if(depthOfDetectionsWasDropped) break;
+                        const bool matchingDepthWasDropped = !inputDepth.getBlocking() && inputDepth.getSize() + 1 >= inputDepth.getMaxSize();
+                        if(detectionsTiming.isBehind(depthTiming) && !matchingDepthWasDropped) {
                             imgDetections = inputDetections.get<dai::ImgDetections>();
                             if(imgDetections != nullptr) detectionsTiming.update(*imgDetections);
                         } else if(depthTiming.isBehind(detectionsTiming)) {
