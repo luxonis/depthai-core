@@ -114,6 +114,17 @@ where
         Op::Cast if fast_pair::<S, D>() => scale32_fast(i, o, 1.0, 0.0),
         Op::Scale(a, b) if fast_pair::<S, D>() => scale32_fast(i, o, a, b),
         Op::Cast if half_pair::<S, D>() => cast_half(i, o),
+        Op::Cast if S::ELEM == Elem::U8 && D::ELEM == Elem::F16 => per_frame_level::<S, D, _>(
+            #[inline(always)]
+            || {
+                let mut f = [0f32; 256];
+                for (i, o) in i.chunks(256).zip(o.chunks_mut(256)) {
+                    let f = &mut f[..i.len()];
+                    f.iter_mut().zip(i).for_each(|(f, &v)| *f = v.sat());
+                    cast_half(f, o);
+                }
+            },
+        ),
         Op::Cast => per_frame_level::<S, D, _>(
             #[inline(always)]
             || cast_row(i, o),
