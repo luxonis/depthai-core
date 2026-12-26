@@ -5,6 +5,7 @@
 #include <vector>
 #include <array>
 #include <cmath>
+#include "SpeckleRuns.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai
@@ -19,6 +20,8 @@ namespace dai
 
         void process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int speckleRange, int maxDiff);
 
+    private:
+        SpeckleRuns speckle;  // keeps its work memory between frames
     };
 
 }
