@@ -3,7 +3,6 @@
 #include <depthai/common/ProcessorType.hpp>
 #include <depthai/common/optional.hpp>
 #include <depthai/common/variant.hpp>
-#include <depthai/pipeline/DeviceNode.hpp>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <unordered_map>

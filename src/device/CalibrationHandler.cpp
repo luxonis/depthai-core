@@ -18,15 +18,21 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/HousingCoordinateSystem.hpp"
 #include "depthai/common/Point3f.hpp"
+#include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/utility/matrixOps.hpp"
-#include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
 #include "utility/DistortionRefinementUtils.hpp"
-#include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
+#ifndef RVC2_FW
+    #include "utility/Logging.hpp"
+#endif
 
 namespace dai {
+
+#ifdef RVC2_FW
+namespace logger = ::spdlog;  // The firmware has its own logging
+#endif
 
 using namespace matrix;
 
@@ -173,6 +179,7 @@ void CalibrationHandler::validateCalibrationHandler(bool throwOnError) const {
     }
 }
 
+#ifndef RVC2_FW
 CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std::optional<bool> validateCalibration) {
     std::ifstream jsonStream(eepromDataPath);
     // TODO(sachin): Check if the file exists first.
@@ -197,6 +204,7 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std
         validateCalibrationHandler();
     }
 }
+#endif
 
 CalibrationHandler CalibrationHandler::fromJson(const nlohmann::json& eepromDataJson, std::optional<bool> validateCalibration) {
     CalibrationHandler calib;
@@ -207,6 +215,7 @@ CalibrationHandler CalibrationHandler::fromJson(const nlohmann::json& eepromData
     return calib;
 }
 
+#ifndef RVC2_FW
 CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath,
                                        std::filesystem::path boardConfigPath,
                                        std::optional<bool> validateCalibration) {
@@ -335,6 +344,7 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath
         validateCalibrationHandler();
     }
 }
+#endif
 
 CalibrationHandler::CalibrationHandler(const EepromData& newEepromData, std::optional<bool> validateCalibration) {
     eepromData = newEepromData;
@@ -844,11 +854,13 @@ void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
     eepromData.distortionRefinements.erase(cameraId);
 }
 
+#ifndef RVC2_FW
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
     std::ofstream ob(destPath);
     ob << std::setw(4) << eepromToJson() << std::endl;
     return true;
 }
+#endif
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
     nlohmann::json data = eepromData;

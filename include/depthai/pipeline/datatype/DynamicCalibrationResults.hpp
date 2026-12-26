@@ -75,6 +75,8 @@ struct CoverageData : public Buffer {
      * least two of the calibrated cameras, at or above the minimum marker size. Rejected sets are not loaded.
      */
     struct MarkerCoverage {
+        MarkerCoverage() {}  // Not defaulted: GCC 9 of the RVC2 firmware could not use it in std::optional
+
         /** Marker ids any distance or size of the constraints refers to, sorted. */
         std::vector<int32_t> requiredMarkers;
         /** Cameras that saw each marker in this frame set, large enough to be used. */
@@ -113,8 +115,10 @@ struct CalibrationQuality : public Buffer {
      * @ingroup dcl_results
      */
     struct Data {
+        Data() {}  // Not defaulted: GCC 9 of the RVC2 firmware could not use it in std::optional
+
         /** @deprecated Rotation difference between old and new extrinsics (degrees). */
-        std::array<float, 3> rotationChange;
+        std::array<float, 3> rotationChange{};
 
         /**
          * @deprecated
@@ -217,6 +221,8 @@ struct DynamicCalibrationResult : public Buffer {
      * @ingroup dcl_results
      */
     struct Data {
+        Data() {}  // Not defaulted: GCC 9 of the RVC2 firmware could not use it in std::optional
+
         /** Calibration produced by dynamic calibration. */
         dai::CalibrationHandler newCalibration;
 
