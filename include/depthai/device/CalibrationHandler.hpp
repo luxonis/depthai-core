@@ -28,7 +28,7 @@ namespace dai {
  */
 
 namespace node {
-class DclUtils;
+struct DclUtils;
 }  // namespace node
 namespace detail {
 class StereoPairCalculator;

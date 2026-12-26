@@ -82,8 +82,6 @@ class ToFBase : public DeviceNodeCRTP<DeviceNode, ToFBase, ToFProperties> {
     friend class ToF;
 
     bool isBuilt = false;
-    uint32_t maxWidth = 0;
-    uint32_t maxHeight = 0;
 };
 
 class ToF : public DeviceNodeGroup {

@@ -128,6 +128,7 @@ option(DEPTHAI_BINARIES_RESOURCE_COMPILE "Compile Depthai device side binaries i
 # ---------- Development Aids -------------------
 option(DEPTHAI_CLANG_FORMAT "Enable clang-format target" ON)
 option(DEPTHAI_CLANG_TIDY "Enable clang-tidy checks during compilation" OFF)
+option(DEPTHAI_WERROR "Treat compiler warnings as errors in the depthai targets (GCC and Clang)" OFF)
 # clang-tidy must check the real sources, not the generated unity batches. Projects that add
 # depthai-core with add_subdirectory (for example the RVC4 firmware) keep their normal build.
 if(DEPTHAI_CLANG_TIDY OR NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
