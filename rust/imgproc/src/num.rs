@@ -46,6 +46,11 @@ pub fn cv_round_f32(v: f32) -> i32 {
 }
 
 #[inline(always)]
+pub fn order_toggle(v: i32) -> i32 {
+    v ^ ((v >> 31) as u32 >> 1) as i32
+}
+
+#[inline(always)]
 pub fn cv_floor(v: f64) -> i32 {
     to_i32(v.floor())
 }

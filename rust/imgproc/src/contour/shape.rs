@@ -2,7 +2,7 @@
 
 use super::points::{ints, read, Pt};
 use crate::abi::{export, values_mut, DaiImage};
-use crate::num::cv_floor_f32;
+use crate::num::{cv_floor_f32, order_toggle};
 
 export! {
     fn dai_contour_area(contour: *const DaiImage, area: *mut f64) {
@@ -32,10 +32,6 @@ fn contour_area(p: &[[i32; 2]]) -> f64 {
     (a * 0.5).abs()
 }
 
-fn toggle(v: i32) -> i32 {
-    v ^ if v < 0 { 0x7fff_ffff } else { 0 }
-}
-
 fn min_max(mut p: impl Iterator<Item = [i32; 2]>) -> [i32; 4] {
     let Some(first) = p.next() else { return [0, 0, -1, -1] };
     let (mut lo, mut hi) = (first, first);
@@ -47,7 +43,7 @@ fn min_max(mut p: impl Iterator<Item = [i32; 2]>) -> [i32; 4] {
 }
 
 fn float_rect(p: &[[f32; 2]]) -> [i32; 4] {
-    to_rect(min_max(p.iter().map(|q| q.map(|c| toggle(c.to_bits() as i32)))).map(|v| cv_floor_f32(f32::from_bits(toggle(v) as u32))))
+    to_rect(min_max(p.iter().map(|q| q.map(|c| order_toggle(c.to_bits() as i32)))).map(|v| cv_floor_f32(f32::from_bits(order_toggle(v) as u32))))
 }
 
 fn to_rect([x0, y0, x1, y1]: [i32; 4]) -> [i32; 4] {
