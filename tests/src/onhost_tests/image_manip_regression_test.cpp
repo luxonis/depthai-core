@@ -73,6 +73,57 @@ size_t countMismatches(const Image& out, uint32_t width, uint32_t height, uint32
 
 }  // namespace
 
+TEST_CASE("ImageManip undistorts a rotated crop after a full-size undistort", "[ImageManip]") {
+    const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
+    const std::vector<float> distortion{-0.2F, 0.05F, 0, 0};
+    const std::array<std::array<float, 3>, 3> intrinsics{{{50, 0, 32}, {0, 50, 24}, {0, 0, 1}}};
+    const auto flatten = [](const std::array<std::array<float, 3>, 3>& m) {
+        return std::array<float, 9>{m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]};
+    };
+    const auto undistort = [&](Manip& manip, const ImageManipConfig& cfg, const std::vector<float>& coefficients) {
+        manip.build(cfg.base, cfg.outputFrameType, input.specs, input.type);
+        manip.buildUndistort(true,
+                             flatten(intrinsics),
+                             flatten(matmul(manip.getMatrix(), intrinsics)),
+                             coefficients,
+                             std::nullopt,
+                             input.type,
+                             input.specs.width,
+                             input.specs.height,
+                             manip.getOutputWidth(),
+                             manip.getOutputHeight());
+        CHECK(manip.undistortEnabled() == !coefficients.empty());
+        auto out = std::make_shared<_ImageManipMemory>(manip.getOutputSize());
+        if(!coefficients.empty()) REQUIRE(manip.apply(input.data, out));
+        return Image{input.type, manip.getOutputFrameSpecs(input.type), out};
+    };
+    const auto checkSame = [](const Image& actual, const Image& expected) {
+        REQUIRE(actual.specs.width == expected.specs.width);
+        REQUIRE(actual.specs.height == expected.specs.height);
+        CHECK(countMismatches(actual, expected.specs.width, expected.specs.height, 3, [&](uint32_t x, uint32_t y, uint32_t c) { return expected.at(x, y, c); })
+              == 0);
+    };
+
+    ImageManipConfig fullSize;
+    fullSize.setUndistort(true);
+    ImageManipConfig rotatedCrop;
+    rotatedCrop.addRotateDeg(7).addCrop(8, 4, 32, 24).setUndistort(true);
+
+    Manip freshFullSize({}), freshRotatedCrop({}), reused({});
+    const auto expectedFullSize = undistort(freshFullSize, fullSize, distortion);
+    const auto expectedRotatedCrop = undistort(freshRotatedCrop, rotatedCrop, distortion);
+    CHECK(countMismatches(expectedFullSize, 64, 48, 3, pattern) > 0);
+
+    for(int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        checkSame(undistort(reused, fullSize, distortion), expectedFullSize);
+        checkSame(undistort(reused, rotatedCrop, distortion), expectedRotatedCrop);
+        checkSame(undistort(reused, rotatedCrop, distortion), expectedRotatedCrop);
+    }
+    undistort(reused, fullSize, {});
+    checkSame(undistort(reused, rotatedCrop, distortion), expectedRotatedCrop);
+}
+
 TEST_CASE("ImageManip resets the operations of the previous configuration", "[ImageManip]") {
     const auto input = makePacked(ImgFrame::Type::RGB888i, 64, 48);
     Manip manip({});
@@ -81,6 +132,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
     convert.setFrameType(ImgFrame::Type::BGR888i);
     ImageManipConfig crop;
     crop.addCrop(8, 4, 32, 24);
+    ImageManipConfig cancelled;
+    cancelled.addFlipHorizontal().addFlipHorizontal();
     ImageManipConfig passthrough;
 
     for(int round = 0; round < 2; ++round) {
@@ -99,6 +152,10 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(countMismatches(*converted, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x, y, 2 - c); }) == 0);
         CHECK(manip.getSrcCrops().empty());
         CHECK(manip.getMatrix() == std::array<std::array<float, 3>, 3>{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+
+        const auto copied = run(manip, cancelled, input);
+        REQUIRE(copied);
+        CHECK(countMismatches(*copied, 64, 48, 3, pattern) == 0);
 
         run(manip, passthrough, input);
         CHECK(manip.getOutputSize() == 0);

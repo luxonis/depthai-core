@@ -7,6 +7,28 @@
 namespace dai {
 namespace node {
 
+namespace {
+
+constexpr auto MAX_AGE_WITH_SHARED_CLOCK = std::chrono::seconds(1);
+
+struct InputTiming {
+    std::chrono::steady_clock::time_point timestamp{};
+    std::chrono::steady_clock::duration period{0};
+
+    void update(const Buffer& message) {
+        const auto previous = timestamp;
+        timestamp = message.getTimestampDevice();
+        if(previous.time_since_epoch().count() != 0) period = timestamp - previous;
+    }
+
+    bool isBehind(const InputTiming& other) const {
+        const auto age = other.timestamp - timestamp;
+        return period.count() > 0 && age > period * 3 / 4 && age < MAX_AGE_WITH_SHARED_CLOCK;
+    }
+};
+
+}  // namespace
+
 SpatialLocationCalculator::Properties& SpatialLocationCalculator::getProperties() {
     properties.roiConfig = *initialConfig;
     return properties;
@@ -33,6 +55,20 @@ void SpatialLocationCalculator::run() {
     using std::chrono::high_resolution_clock;
     using std::chrono::microseconds;
     using std::chrono::steady_clock;
+
+    const auto isValidDepth = [&logger](const std::shared_ptr<ImgFrame>& depth) {
+        if(depth == nullptr) {
+            logger->warn("Invalid input depth. Skipping frame.");
+            return false;
+        }
+        if(depth->getType() != dai::ImgFrame::Type::RAW16) {
+            logger->warn("Invalid frame type for depth image. Depth image must be RAW16 type, got {}", static_cast<int>(depth->getType()));
+            return false;
+        }
+        return true;
+    };
+    InputTiming depthTiming, detectionsTiming;
+
     while(mainLoop()) {
         std::shared_ptr<ImgFrame> imgFrame;
         auto outputSpatialImgDetections = std::make_shared<dai::SpatialImgDetections>();
@@ -62,16 +98,27 @@ void SpatialLocationCalculator::run() {
             }
 
             imgFrame = inputDepth.get<dai::ImgFrame>();
-            if(imgFrame == nullptr) {
-                logger->warn("Invalid input depth. Skipping frame.");
-                continue;
-            }
-            if(imgFrame->getType() != dai::ImgFrame::Type::RAW16) {
-                logger->warn("Invalid frame type for depth image. Depth image must be RAW16 type, got {}", static_cast<int>(imgFrame->getType()));
-                continue;
-            }
+            if(!isValidDepth(imgFrame)) continue;
             if(inputDetections.isConnected()) {  // detections are connected and need to be processed
                 imgDetections = inputDetections.get<dai::ImgDetections>();
+                if(imgDetections != nullptr && calculationConfig->getConfigData().empty()) {
+                    depthTiming.update(*imgFrame);
+                    detectionsTiming.update(*imgDetections);
+                    while(imgDetections != nullptr) {
+                        const bool matchingDepthWasDropped = !inputDepth.getBlocking() && inputDepth.getSize() + 1 >= inputDepth.getMaxSize();
+                        if(detectionsTiming.isBehind(depthTiming) && !matchingDepthWasDropped) {
+                            imgDetections = inputDetections.get<dai::ImgDetections>();
+                            if(imgDetections != nullptr) detectionsTiming.update(*imgDetections);
+                        } else if(depthTiming.isBehind(detectionsTiming)) {
+                            do {
+                                imgFrame = inputDepth.get<dai::ImgFrame>();
+                            } while(!isValidDepth(imgFrame));
+                            depthTiming.update(*imgFrame);
+                        } else {
+                            break;
+                        }
+                    }
+                }
             }
         }
 

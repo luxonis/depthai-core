@@ -507,6 +507,11 @@ TelemetrySharedState::TelemetrySharedState() {
         logger::debug("Telemetry disabled via DEPTHAI_TELEMETRY");
         return;
     }
+    if(utility::isMacOSForkChild()) {
+        enabled = false;
+        logger::debug("Telemetry disabled in a fork child on macOS");
+        return;
+    }
 
     const auto curlInitResult = curl_global_init(CURL_GLOBAL_DEFAULT);
     if(curlInitResult != CURLE_OK) {

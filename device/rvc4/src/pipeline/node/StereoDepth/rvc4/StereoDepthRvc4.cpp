@@ -3,34 +3,35 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
-
-#include "../StereoDepth.hpp"
-#include "depthai/common/Extrinsics.hpp"
-#include "depthai/common/ImgTransformations.hpp"
-#include "depthai/pipeline/Assets.hpp"
-#include "depthai/utility/matrixOps.hpp"
-#include "pipeline/PipelineBuilder.hpp"
-
-#include <chrono>
 #include <memory>
+#include <opencv2/calib3d.hpp>
+#include <optional>
 #include <vector>
 
 #include "../BrightnessFilter/BrightnessFilter.hpp"
 #include "../DecimationFilter/DecimationFilter.hpp"
+#include "../DisparityRows.hpp"
 #include "../MedianFilter/MedianFilter.hpp"
 #include "../SpatialFilter/SpatialFilter.hpp"
 #include "../SpeckleFilter/SpeckleFilter.hpp"
+#include "../StereoDepth.hpp"
 #include "../TemporalFilter/TemporalFilter.hpp"
 #include "../ThresholdFilter/ThresholdFilter.hpp"
+#include "depthai/common/Extrinsics.hpp"
+#include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/LockingQueue.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "hexagon/StereoDepthDsp/shared/StereoDepthDspConfig.h"
 #include "hexagon/utilities/utilities.hpp"
+#include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
 
@@ -102,7 +103,7 @@ std::array<std::array<float, 3>, 3> cvMatToArray3x3(const cv::Mat& mat) {
 struct MeshPoint {
     float y = 0.f;
     float x = 0.f;
-    MeshPoint() {};
+    MeshPoint(){};
     MeshPoint(float y, float x) {
         this->y = y;
         this->x = x;
@@ -149,15 +150,8 @@ struct RectificationMatrices {
     cv::Mat KRect2;
 };
 
-RectificationMatrices computeRectificationMatrices(cv::Mat M1,
-                                                   cv::Mat d1,
-                                                   cv::Mat M2,
-                                                   cv::Mat d2,
-                                                   cv::Size imageSize,
-                                                   cv::Mat R,
-                                                   cv::Mat T,
-                                                   cv::Size outSize,
-                                                   const std::optional<float>& alphaScaling) {
+RectificationMatrices computeRectificationMatrices(
+    cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T, cv::Size outSize, const std::optional<float>& alphaScaling) {
     cv::Mat R1, R2, P1, P2, Q;
     cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
     M1.convertTo(_cv_M1, CV_64FC1);
@@ -168,21 +162,8 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     T.convertTo(_cv_T, CV_64FC1);
     _cv_T = _cv_T.t();
 
-    cv::stereoRectify(_cv_M1,
-                      _cv_d1,
-                      _cv_M2,
-                      _cv_d2,
-                      imageSize,
-                      _cv_R,
-                      _cv_T,
-                      R1,
-                      R2,
-                      P1,
-                      P2,
-                      Q,
-                      cv::CALIB_ZERO_DISPARITY,
-                      alphaScaling.value_or(-1.0),
-                      outSize);
+    cv::stereoRectify(
+        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q, cv::CALIB_ZERO_DISPARITY, alphaScaling.value_or(-1.0), outSize);
 
     RectificationMatrices rectification;
     R1.convertTo(rectification.R1, CV_32FC1);
@@ -190,6 +171,15 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     P1(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect1, CV_32FC1);
     P2(cv::Rect(0, 0, 3, 3)).convertTo(rectification.KRect2, CV_32FC1);
     return rectification;
+}
+
+static void refineMesh(const dai::DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, std::vector<MeshPoint>& mesh) {
+    const dai::utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
+    for(auto& p : mesh) {
+        const auto raw = evaluator.refine({{p.x, p.y}});
+        p.x = static_cast<float>(raw[0]);
+        p.y = static_cast<float>(raw[1]);
+    }
 }
 
 template <typename T>
@@ -407,34 +397,11 @@ void StereoDepth::_ThreadWarp() {
     }
 }
 
-template <typename T>
-void StereoDepth::combineLevels(T* reference, T* downScaled, T* out, uint32_t referenceWidth, uint32_t numDisparities) {
-    const int downscaleFactor = 2;
-    numDisparities -= 1;
-    uint32_t half_disp = numDisparities * 16;
-    for(uint32_t hl_col = 0; hl_col < referenceWidth; ++hl_col) {
-        uint32_t ll_col = hl_col / 2;
-        uint16_t expanded = downscaleFactor * downScaled[ll_col];
-        out[hl_col] = expanded > half_disp ? expanded : reference[hl_col];
-    }
-}
-
-void StereoDepth::combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame,
-                                  std::shared_ptr<dai::ImgFrame>& disparityFrameDs,
-                                  std::shared_ptr<dai::ImgFrame>& result,
-                                  uint16_t maxDisp,
-                                  int downscaled) {
-    uint16_t* ref = (std::uint16_t*)disparityFrame->data->getData().data();
-    uint16_t* dscaled = (std::uint16_t*)disparityFrameDs->data->getData().data();
-    uint16_t* out = (std::uint16_t*)result->data->getData().data();
-
-    for(int n = 0; n < outFrameHeight; n++) {
-        combineLevels(ref, dscaled, out, outFrameWidth, maxDisp);
-
-        ref += outFrameWidth;
-        out += outFrameWidth;
-
-        if(n % 2) dscaled += outFrameWidth / downscaled;
+void StereoDepth::combineDispMaps(dai::ImgFrame& disparityFrame, const dai::ImgFrame& disparityFrameDs, uint16_t maxDisp) {
+    auto* full = reinterpret_cast<uint16_t*>(disparityFrame.data->getData().data());
+    const auto* half = reinterpret_cast<const uint16_t*>(disparityFrameDs.data->getData().data());
+    for(uint32_t row = 0; row < outFrameHeight; ++row) {
+        combineRow(full + row * outFrameWidth, half + row / 2 * (outFrameWidth / 2), outFrameWidth, (maxDisp - 1) * DISPARITY_PER_PIXEL);
     }
 }
 
@@ -459,47 +426,12 @@ void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFram
     }
 }
 
-void StereoDepth::leftRightCheck(uint16_t* _disp_LR,
-                                 uint16_t* _disp_RL,
-                                 uint8_t* _conf_LR,
-                                 uint8_t* _conf_RL,
-                                 uint16_t* _out,
-                                 uint32_t width,
-                                 uint32_t height,
-                                 uint32_t threshold,
-                                 bool primarySearchR2L) {
-    for(int32_t row = 0; row < height; ++row) {
-        uint16_t* disp_LR = _disp_LR + row * width;
-        uint16_t* disp_RL = _disp_RL + row * width;
-        uint8_t* conf_LR = _conf_LR + row * width;
-        uint8_t* conf_RL = _conf_RL + row * width;
-        uint16_t tmp_buff[width];  // TODO
-
-        for(int32_t col = 0; col < width; ++col) {
-            int16_t disp_LR_val = disp_LR[col];
-
-            int16_t disp_RL_val_int = disp_LR_val / 16;
-
-            int32_t RL_offset = primarySearchR2L ? col + disp_RL_val_int : col - disp_RL_val_int;
-            bool valid_mask = RL_offset > 0 && RL_offset < static_cast<int32_t>(width);
-
-            int16_t disp_RL_val = 0;
-
-            if(valid_mask) disp_RL_val = disp_RL[RL_offset];
-
-            int16_t abs_diff = std::abs(disp_LR_val - disp_RL_val);
-
-            if(threshold * 16 > abs_diff) {
-                tmp_buff[col] = (disp_LR_val + disp_RL_val) / 2;
-            } else {
-                tmp_buff[col] = 0;
-            }
-        }
-
-        uint16_t* out = _out + row * width;
-        for(int32_t col = 0; col < width; ++col) {
-            out[col] = tmp_buff[col];
-        }
+void StereoDepth::leftRightCheck(dai::ImgFrame& disparityFrame, const dai::ImgFrame& otherDisparityFrame, uint32_t threshold, bool primarySearchR2L) {
+    const int width = disparityFrame.getWidth(), height = disparityFrame.getHeight();
+    auto* disparity = reinterpret_cast<uint16_t*>(disparityFrame.data->getData().data());
+    const auto* other = reinterpret_cast<const uint16_t*>(otherDisparityFrame.data->getData().data());
+    for(int row = 0; row < height; ++row) {
+        leftRightCheckRow(disparity + row * width, other + row * width, width, threshold, primarySearchR2L);
     }
 }
 
@@ -526,8 +458,8 @@ void StereoDepth::_ThreadStereo() {
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize) : nullptr;
     auto confidenceFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
 
-    auto disparityFramePool_RL = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
-    auto confidenceFramePool_RL = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
+    std::shared_ptr<Pool<ImgFrame>> disparityFramePool_RL = nullptr;
+    std::shared_ptr<Pool<ImgFrame>> confidenceFramePool_RL = nullptr;
 
     std::shared_ptr<Pool<ImgFrame>> disparityDsFramePool_RL =
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize) : nullptr;
@@ -541,11 +473,16 @@ void StereoDepth::_ThreadStereo() {
 
     StereoConfig stereoConfig(properties.initialConfig);
     auto err = stereoDepth.Config(stereoConfig);
+    std::optional<StereoSearchDir> appliedSearchDir;
     if(err) {
         logger->error("StereoDepth config failed with error: {}", err);
+    } else {
+        appliedSearchDir = stereoConfig.eSearchDir;
     }
 
     StereoConfig stereoConfigDs = stereoConfig;
+    std::optional<StereoSearchDir> appliedSearchDirDs;
+    bool pyrImgConfigured = false;
     if(extendedMode) {
         err = stereoDepthDs.Config(stereoConfigDs);
         if(err) {
@@ -615,26 +552,26 @@ void StereoDepth::_ThreadStereo() {
             pConfig = inputConfig.tryGet<StereoDepthConfig>();
         }
 
+        if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
+            logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
+            pConfig = nullptr;
+        }
+
         if(pConfig) {
             logger->debug("Got new stereoConfig..");
             auto rawCfg = *pConfig;
 
             logger->debug("Applying new stereoConfig..");
             stereoConfig = StereoConfig(rawCfg);
-            stereoDepth.Config(stereoConfig);
-
-            bool oldExtendedMode = extendedMode;
-
-            if(!oldExtendedMode && rawCfg.algorithmControl.enableExtended) {
-                logger->error("Extended mode runtime config is not yet supported!");
-                continue;
-            }
+            err = stereoDepth.Config(stereoConfig);
+            appliedSearchDir = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfig.eSearchDir);
 
             extendedMode = rawCfg.algorithmControl.enableExtended;
 
             if(extendedMode) {
                 stereoConfigDs = StereoConfig(rawCfg);
-                stereoDepthDs.Config(stereoConfigDs);
+                err = stereoDepthDs.Config(stereoConfigDs);
+                appliedSearchDirDs = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfigDs.eSearchDir);
             }
 
             latestConfig = pConfig;
@@ -650,10 +587,16 @@ void StereoDepth::_ThreadStereo() {
         auto tStereoAllocationEnd = steady_clock::now();
         auto tStartStereo = tStereoAllocationEnd;
 
-        stereoConfig.eSearchDir = primarySearchR2L ? StereoSearchDir::R2L : StereoSearchDir::L2R;
-        err = stereoDepth.Config(stereoConfig);
-        if(err) {
-            logger->error("StereoDepth config failed with error: {}", err);
+        const StereoSearchDir desiredPrimaryDir = primarySearchR2L ? StereoSearchDir::R2L : StereoSearchDir::L2R;
+        if(desiredPrimaryDir != appliedSearchDir) {
+            stereoConfig.eSearchDir = desiredPrimaryDir;
+            err = stereoDepth.Config(stereoConfig);
+            if(err) {
+                logger->error("StereoDepth config failed with error: {}", err);
+                appliedSearchDir = std::nullopt;
+            } else {
+                appliedSearchDir = desiredPrimaryDir;
+            }
         }
         stereoDepth.RunAsync(primarySearchR2L ? rectifiedRightFrame : rectifiedLeftFrame,
                              primarySearchR2L ? rectifiedLeftFrame : rectifiedRightFrame,
@@ -669,8 +612,11 @@ void StereoDepth::_ThreadStereo() {
         if(extendedMode) {
             auto t1 = steady_clock::now();
 
-            PyrImgConfig pyrImgCfg = {.eDsInterpolation = ScaledownInterpolation::BILINEAR};
-            pyrImg.Config(pyrImgCfg);
+            if(!pyrImgConfigured) {
+                PyrImgConfig pyrImgCfg = {.eDsInterpolation = ScaledownInterpolation::BILINEAR};
+                pyrImg.Config(pyrImgCfg);
+                pyrImgConfigured = true;
+            }
 
             rectifiedLeftFrameDs = pyrFrameLeftPool->get();
             rectifiedLeftFrameDs->setMetadata(*rectifiedLeftFrame);
@@ -739,12 +685,21 @@ void StereoDepth::_ThreadStereo() {
         std::shared_ptr<dai::ImgFrame> confidenceFrameSecondary = nullptr;
 
         if(latestConfig->algorithmControl.enableSwLeftRightCheck) {
-            stereoConfig.eSearchDir = primarySearchR2L ? StereoSearchDir::L2R : StereoSearchDir::R2L;
-            err = stereoDepth.Config(stereoConfig);
-            if(err) {
-                logger->error("StereoDepth config failed with error: {}", err);
+            const StereoSearchDir desiredSecondaryDir = primarySearchR2L ? StereoSearchDir::L2R : StereoSearchDir::R2L;
+            if(desiredSecondaryDir != appliedSearchDir) {
+                stereoConfig.eSearchDir = desiredSecondaryDir;
+                err = stereoDepth.Config(stereoConfig);
+                if(err) {
+                    logger->error("StereoDepth config failed with error: {}", err);
+                    appliedSearchDir = std::nullopt;
+                } else {
+                    appliedSearchDir = desiredSecondaryDir;
+                }
             }
 
+            if(!disparityFramePool_RL) {
+                disparityFramePool_RL = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
+            }
             disparityFrameSecondary = disparityFramePool_RL->get();
             disparityFrameSecondary->setMetadata(*referenceFrame);
             disparityFrameSecondary->setWidth(outFrameWidth);
@@ -756,6 +711,9 @@ void StereoDepth::_ThreadStereo() {
                 continue;
             }
 
+            if(!confidenceFramePool_RL) {
+                confidenceFramePool_RL = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
+            }
             confidenceFrameSecondary = confidenceFramePool_RL->get();
             confidenceFrameSecondary->setMetadata(*referenceFrame);
             confidenceFrameSecondary->setWidth(outFrameWidth);
@@ -809,20 +767,7 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                uint16_t* disp_LR = (uint16_t*)disparityFrame->data->getData().data();
-                uint8_t* conf_LR = (uint8_t*)confidenceFrame->data->getData().data();
-                uint16_t* disp_RL = (uint16_t*)disparityFrameSecondary->data->getData().data();
-                uint8_t* conf_RL = (uint8_t*)confidenceFrameSecondary->data->getData().data();
-
-                leftRightCheck(disp_LR,
-                               disp_RL,
-                               conf_LR,
-                               conf_RL,
-                               disp_LR,
-                               disparityFrame->getWidth(),
-                               disparityFrame->getHeight(),
-                               latestConfig->algorithmControl.leftRightCheckThreshold,
-                               primarySearchR2L);
+                leftRightCheck(*disparityFrame, *disparityFrameSecondary, latestConfig->algorithmControl.leftRightCheckThreshold, primarySearchR2L);
             } else {
                 auto inDisparityLR = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityRL = AcceleratorMemory::convert(disparityFrameSecondary->data);
@@ -882,10 +827,14 @@ void StereoDepth::_ThreadStereo() {
 
             logger->debug("Starting stereo for DS..");
 
-            stereoConfigDs.eSearchDir = primarySearchR2L ? StereoSearchDir::R2L : StereoSearchDir::L2R;
-            err = stereoDepthDs.Config(stereoConfigDs);
-            if(err) {
-                logger->error("StereoDepth config failed with error: {}, {}", err, __LINE__);
+            const StereoSearchDir desiredDsDir = primarySearchR2L ? StereoSearchDir::R2L : StereoSearchDir::L2R;
+            if(desiredDsDir != appliedSearchDirDs) {
+                stereoConfigDs.eSearchDir = desiredDsDir;
+                err = stereoDepthDs.Config(stereoConfigDs);
+                appliedSearchDirDs = err ? std::nullopt : std::optional<StereoSearchDir>(desiredDsDir);
+                if(err) {
+                    logger->error("StereoDepth config failed with error: {}, {}", err, __LINE__);
+                }
             }
             stereoDepthDs.Run(primarySearchR2L ? rectifiedRightFrameDs : rectifiedLeftFrameDs,
                               primarySearchR2L ? rectifiedLeftFrameDs : rectifiedRightFrameDs,
@@ -948,6 +897,7 @@ void StereoDepth::_ThreadStereo() {
             if(latestConfig->algorithmControl.enableSwLeftRightCheck) {
                 stereoConfigDs.eSearchDir = primarySearchR2L ? StereoSearchDir::L2R : StereoSearchDir::R2L;
                 err = stereoDepthDs.Config(stereoConfigDs);
+                appliedSearchDirDs = err ? std::nullopt : std::optional<StereoSearchDir>(stereoConfigDs.eSearchDir);
                 if(err) {
                     logger->error("StereoDepth config failed with error: {}, {}", err, __LINE__);
                 }
@@ -990,20 +940,7 @@ void StereoDepth::_ThreadStereo() {
 
                 startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
-                    uint16_t* disp_LR_ds = (uint16_t*)disparityFrameDs->data->getData().data();
-                    uint8_t* conf_LR_ds = (uint8_t*)confidenceFrameDs->data->getData().data();
-                    uint16_t* disp_RL_ds = (uint16_t*)disparityFrameDsSecondary->data->getData().data();
-                    uint8_t* conf_RL_ds = (uint8_t*)confidenceFrameDsSecondary->data->getData().data();
-
-                    leftRightCheck(disp_LR_ds,
-                                   disp_RL_ds,
-                                   conf_LR_ds,
-                                   conf_RL_ds,
-                                   disp_LR_ds,
-                                   disparityFrameDs->getWidth(),
-                                   disparityFrameDs->getHeight(),
-                                   latestConfig->algorithmControl.leftRightCheckThreshold,
-                                   primarySearchR2L);
+                    leftRightCheck(*disparityFrameDs, *disparityFrameDsSecondary, latestConfig->algorithmControl.leftRightCheckThreshold, primarySearchR2L);
                 } else {
                     auto inDisparityLR = AcceleratorMemory::convert(disparityFrameDs->data);
                     auto inDisparityRL = AcceleratorMemory::convert(disparityFrameDsSecondary->data);
@@ -1028,7 +965,7 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                combineDispMaps(disparityFrame, disparityFrameDs, disparityFrame, 64, 2);
+                combineDispMaps(*disparityFrame, *disparityFrameDs, 64);
             } else {
                 auto inDisparityFrame = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityFrameDs = AcceleratorMemory::convert(disparityFrameDs->data);
@@ -1151,7 +1088,7 @@ std::array<std::array<float, 3>, 3> getIntrinsicsWithCalibrationFallback(
 
 void StereoDepth::_ThreadPostProcessing() {
     auto depthFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
-    auto decimatedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
+    std::shared_ptr<Pool<ImgFrame>> decimatedDisparityFramePool = nullptr;
 
     DecimationFilter decimationFilter;
     bool decimationFilterInit = false;
@@ -1275,8 +1212,17 @@ void StereoDepth::_ThreadPostProcessing() {
             logger->debug("Scaling disparity by factor: {}", scaleFactor);
 
             uint16_t* data = (uint16_t*)disparityFrame->data->getData().data();
-            for(int i = 0; i < disparityFrame->getWidth() * disparityFrame->getHeight(); i++) {
-                data[i] = data[i] * scaleFactor;
+            const int nPixels = disparityFrame->getWidth() * disparityFrame->getHeight();
+            if(scaleFactor > 1 && (scaleFactor & (scaleFactor - 1)) == 0) {
+                int shift = 0;
+                for(int tmp = scaleFactor; tmp > 1; tmp >>= 1) ++shift;
+                for(int i = 0; i < nPixels; i++) {
+                    data[i] = static_cast<uint16_t>(data[i] << shift);
+                }
+            } else if(scaleFactor != 1) {
+                for(int i = 0; i < nPixels; i++) {
+                    data[i] = static_cast<uint16_t>(data[i] * scaleFactor);
+                }
             }
 
             for(auto filter : filtersToExecute) {
@@ -1344,6 +1290,9 @@ void StereoDepth::_ThreadPostProcessing() {
 
                         auto decimatedDisparitySize = postDecimationWidth * postDecimationHeight * sizeof(uint16_t);
 
+                        if(!decimatedDisparityFramePool) {
+                            decimatedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
+                        }
                         auto decimatedDisparity = decimatedDisparityFramePool->get();
                         decimatedDisparity->setMetadata(*referenceFrame);
                         decimatedDisparity->setWidth(postDecimationWidth);
@@ -1354,6 +1303,7 @@ void StereoDepth::_ThreadPostProcessing() {
                             logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
                             continue;
                         }
+                        decimatedDisparity->data->setSize(decimatedDisparitySize);
 
                         logger->debug("Executing decimation filter..");
                         decimationFilter.process(disparityFrame, decimatedDisparity);
@@ -1417,6 +1367,7 @@ void StereoDepth::_ThreadPostProcessing() {
             }
             if(decimationApplied) {
                 alignTransformation.addScale(1.0f / decimationFactor, 1.0f / decimationFactor);
+                alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());  // With the padding of the decimated frame
             }
 
             if(disparityConnected) {
@@ -1431,6 +1382,7 @@ void StereoDepth::_ThreadPostProcessing() {
                     logger->error("Stereo post-processing allocation error: {}, skipping frame!", __LINE__);
                     continue;
                 }
+                depthFrame->data->setSize(static_cast<size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * sizeof(uint16_t));
 
                 auto startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
@@ -1523,12 +1475,20 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         outFrameHeight = tmp;
     }
 
+    std::optional<DistortionRefinement> leftRefinement, rightRefinement;
+    if(pipeline.isDistortionRefinementEnabled() && enableRectification) {
+        leftRefinement = utility::findDistortionRefinement(calib.getEepromData(), leftSocket);
+        rightRefinement = utility::findDistortionRefinement(calib.getEepromData(), rightSocket);
+        if((leftRefinement || rightRefinement) && (isVertical || properties.mesh.meshSize)) {
+            throw std::runtime_error("Distortion refinement in StereoDepth needs horizontal stereo and no custom mesh");
+        }
+    }
     stepWidth = properties.mesh.stepWidth;
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
     meshHeight = outFrameHeight / stepHeight + 1;
     meshElemSize = sizeof(MeshPoint);
-    meshSize = meshWidth * meshHeight * sizeof(MeshPoint);
+    meshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
     meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
     meshStrideElems = meshStride / meshElemSize;
 
@@ -1630,8 +1590,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 throw std::runtime_error("LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4");
             }
             meshSize = *properties.mesh.meshSize;
-            int expectedMeshSize = meshWidth * meshHeight * meshElemSize;
-            if(meshSize != expectedMeshSize) {
+            const auto expectedMeshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
+            if(*properties.mesh.meshSize != expectedMeshSize) {
                 throw std::runtime_error(fmt::format("Mesh size {} not matching resolution {}x{} with step {}x{}, expected {}.",
                                                      meshSize,
                                                      inWarpWidth,
@@ -1643,11 +1603,12 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY);
+            WarpDispatcher::ParseMeshResourceData(
+                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);  // packed rows, as loadMeshData documents
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
-            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY);
+            WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
 
         } else if(isCalib) {
             if(!leftIn || !rightIn) {  // should never trigger
@@ -1720,6 +1681,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv::initUndistortRectifyMap(cv_M2, cv_d2, cv_R2, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_r, map_y_r);
 
             auto rightMesh = downSampleMesh(outFrameWidth, outFrameHeight, meshWidth, meshHeight, stepWidth, stepHeight, map_x_r, map_y_r);
+
+            if(leftRefinement) refineMesh(*leftRefinement, M1, leftMesh);
+            if(rightRefinement) refineMesh(*rightRefinement, M2, rightMesh);
 
             for(auto& p : leftMesh) {
                 leftRawGridX.push_back(p.x);
@@ -2006,14 +1970,13 @@ void StereoDepth::run() {
             (this->*func)();
         } catch(const dai::MessageQueue::QueueException& e) {
             logger->debug("Queue closed - {}", e.what());
-            this->threadsRunning = false;
-            this->warpOut.destruct();
-            this->descriptorOut.destruct();
-            this->stereoOut.destruct();
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
-            this->threadsRunning = false;
         }
+        this->threadsRunning = false;
+        this->warpOut.destruct();
+        this->descriptorOut.destruct();
+        this->stereoOut.destruct();
     };
 
     std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
@@ -2022,6 +1985,7 @@ void StereoDepth::run() {
 
     if(threadWarp.joinable()) threadWarp.join();
     if(threadStereo.joinable()) threadStereo.join();
+    if(threadPostProcessing.joinable()) threadPostProcessing.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);

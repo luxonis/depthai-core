@@ -67,11 +67,11 @@ unsigned int MessageQueue::isFull() const {
 }
 
 int MessageQueue::addCallback(std::function<void(std::string, std::shared_ptr<ADatatype>)> callback) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     int uniqueId = uniqueCallbackId++;
 
-    callbacks[uniqueId] = std::move(callback);
+    callbacks[uniqueId] = std::make_shared<const Callback>(std::move(callback));
 
     return uniqueId;
 }
@@ -95,7 +95,7 @@ int MessageQueue::addNotifier(std::shared_ptr<utility::WaitAnyNotifier> notifier
 }
 
 bool MessageQueue::removeCallback(int callbackId) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     if(callbacks.count(callbackId) == 0) return false;
 
@@ -139,7 +139,14 @@ void MessageQueue::send(const std::shared_ptr<ADatatype>& msg) {
 
 bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
+    if(queue.isDestroyed()) {
+        throw QueueException(CLOSED_QUEUE_MESSAGE);
+    }
     callCallbacks(msg);
+    return sendWithoutCallbacks(msg, timeout);
+}
+
+bool MessageQueue::sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(queue.isDestroyed()) {
         throw QueueException(CLOSED_QUEUE_MESSAGE);
     }
@@ -163,18 +170,16 @@ bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::mill
 }
 
 bool MessageQueue::trySend(const std::shared_ptr<ADatatype>& msg) {
-    if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
-    if(queue.isDestroyed()) {
-        throw QueueException(CLOSED_QUEUE_MESSAGE);
-    }
     return send(msg, std::chrono::milliseconds(0));
 }
 
 void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
-    std::lock_guard<std::mutex> lock(callbacksMtx);
+    std::lock_guard<std::recursive_mutex> lock(callbacksMtx);
+    if(callbacks.empty()) return;
 
-    for(auto& keyValue : callbacks) {
-        keyValue.second(name, message);
+    const auto registered = callbacks;
+    for(const auto& [id, callback] : registered) {
+        if(callbacks.count(id) != 0) (*callback)(name, message);
     }
 }
 

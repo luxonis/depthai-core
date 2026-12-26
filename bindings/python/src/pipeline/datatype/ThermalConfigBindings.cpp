@@ -1,7 +1,6 @@
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -15,8 +14,7 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ThermalConfig::ThermalFSCParams> thermalFSCParams(m, "ThermalFSCParams", DOC(dai, ThermalConfig, ThermalFSCParams));
 
     py::enum_<ThermalConfig::ThermalGainMode> thermalGainMode(m, "ThermalGainMode", DOC(dai, ThermalConfig, ThermalGainMode));
-    py::enum_<ThermalConfig::ThermalImageOrientation> thermalImageOrientation(
-        m, "ThermalImageOrientation", DOC(dai, ThermalConfig, ThermalImageOrientation));
+    py::enum_<ThermalConfig::ThermalImageOrientation> thermalImageOrientation(m, "ThermalImageOrientation", DOC(dai, ThermalConfig, ThermalImageOrientation));
     py::enum_<ThermalConfig::ThermalColorPalette> thermalColorPalette(m, "ThermalColorPalette", DOC(dai, ThermalConfig, ThermalColorPalette));
     py::enum_<ThermalConfig::ThermalPipelineMode> thermalPipelineMode(m, "ThermalPipelineMode", DOC(dai, ThermalConfig, ThermalPipelineMode));
     py::enum_<ThermalConfig::ThermalAGCMode> thermalAgcMode(m, "ThermalAGCMode", DOC(dai, ThermalConfig, ThermalAGCMode));

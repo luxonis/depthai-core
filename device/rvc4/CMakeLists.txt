@@ -79,7 +79,6 @@ message(STATUS "RVC4 sysroot: ${DEPTHAI_DEVICE_RVC4_SYSROOT}; QAIRT: ${SNPE_ROOT
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/SysrootOpenCV.cmake")
 depthai_device_fix_sysroot_opencv("${DEPTHAI_DEVICE_RVC4_SYSROOT}" "${CMAKE_CURRENT_BINARY_DIR}/sysroot-fixes")
 
-
 option(DEPTHAI_ASAN_UBSAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(DEPTHAI_TSAN "Enable ThreadSanitizer" OFF)
 
@@ -157,7 +156,23 @@ set(DEPTHAI_DEVICE_KB_CORE_PATH "${_depthai_core_default_path}" CACHE PATH "Path
 set(DEPTHAI_PYTHON_EMBEDDED_MODULE ON CACHE BOOL "Set depthai python as embedded module" FORCE)
 set(DEPTHAI_BUILD_PYTHON ON CACHE BOOL "Build depthai python module" FORCE)
 set(DEPTHAI_ENABLE_CURL OFF CACHE BOOL "Enable curl" FORCE)
-set(DEPTHAI_ENABLE_PROTOBUF OFF CACHE BOOL "Enable protobuf" FORCE)
+set(DEPTHAI_ENABLE_PROTOBUF ON CACHE BOOL "Enable protobuf")
+set(DEPTHAI_ENABLE_MP4V2 ON CACHE BOOL "Enable encoded recording" FORCE)
+if(DEPTHAI_ENABLE_PROTOBUF)
+    set(_DEPTHAI_RVC4_PROTOC "/usr/local/oe-sdk-hardcoded-buildpath/sysroots/x86_64-qtisdk-linux/usr/bin/protoc")
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(_DEPTHAI_RVC4_PROTOC "/usr/local/bin/protoc")
+    endif()
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}" AND DEFINED ENV{DEPTHAI_PROTOC})
+        set(_DEPTHAI_RVC4_PROTOC "$ENV{DEPTHAI_PROTOC}")
+    endif()
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(_DEPTHAI_RVC4_PROTOC "${CMAKE_CURRENT_LIST_DIR}/.protoc/bin/protoc")
+    endif()
+    if(EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(Protobuf_PROTOC_EXECUTABLE "${_DEPTHAI_RVC4_PROTOC}" CACHE FILEPATH "Host protoc for the RVC4 sysroot protobuf" FORCE)
+    endif()
+endif()
 set(DEPTHAI_ENABLE_REMOTE_CONNECTION OFF CACHE BOOL "Enable remote connection" FORCE)
 set(DEPTHAI_ENABLE_EVENTS_MANAGER OFF CACHE BOOL "Enable events manager" FORCE)
 set(DEPTHAI_BOOTSTRAP_VCPKG OFF CACHE BOOL "Enable vcpkg" FORCE)
@@ -450,6 +465,7 @@ set(DEPTHAI_COMMON_SOURCES
     src/eeprom.cpp
     src/ImuExtrinsicsData.cpp
     src/ImuModelData.cpp
+    src/DistortionRefinementStore.cpp
     src/Timesync.cpp
     src/utilities/GpuAvailability.cpp
     src/utilities/RectangleRemapUtils.cpp
@@ -536,9 +552,12 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
     src/pipeline/node/GstPipelineInterface.cpp
-    src/pipeline/node/rvc4/GstVaapiEncRvc4.cpp
+    src/pipeline/node/rvc4/V4l2EncRvc4.cpp
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
+    src/pipeline/node/Replay/Replay.cpp
+    src/pipeline/node/Record/Record.cpp
+    src/utilities/RecordingStoreDevice.cpp
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
@@ -823,7 +842,7 @@ find_package(spdlog CONFIG REQUIRED)
 message(STATUS "Found spdlog at ${spdlog_DIR}")
 
 find_package(PkgConfig REQUIRED)
-pkg_search_module(GST REQUIRED gstreamer-1.0>=1.4 gstreamer-app-1.0>=1.4 gstallocators-1.0>=1.4)
+pkg_search_module(GST REQUIRED gstreamer-1.0>=1.4 gstreamer-app-1.0>=1.4 gstreamer-video-1.0>=1.4 gstallocators-1.0>=1.4)
 message(STATUS "GST Libraries: ${GST_LIBRARIES}")
 
 # Include directories (for non-CMake targets)
@@ -890,9 +909,7 @@ target_link_libraries(depthai-device-core
     hardware
     cutils
 
-    # qualcomm qmmf-sdk
     camera_metadata
-    qmmf_camera_metadata
 
     # string formatting (the fmt port of vcpkg; a plain "fmt" would link the libfmt of the OS sysroot)
     fmt::fmt
@@ -905,6 +922,10 @@ target_link_libraries(depthai-device-core
     cutils
 
 )
+
+if(DEPTHAI_ENABLE_PROTOBUF)
+    target_link_libraries(depthai-device-core PRIVATE messages)
+endif()
 
 if(DEPTHAI_ASAN_UBSAN)
     target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
@@ -1053,7 +1074,6 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
         ${GST_LIBRARIES}
 )
-
 
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
 

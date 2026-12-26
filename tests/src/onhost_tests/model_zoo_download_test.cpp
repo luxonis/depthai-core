@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <depthai/modelzoo/Zoo.hpp>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -66,6 +67,19 @@ TEST_CASE("Model zoo does not cache an interrupted model download", "[modelzoo]"
     REQUIRE_THROWS_WITH(server.getModel(),
                         ContainsSubstring("There was an error while downloading the model") && !ContainsSubstring(server.model.substr(0, 16)));
     REQUIRE(std::filesystem::file_size(server.getModel()) == server.model.size());
+    REQUIRE(server.modelRequests == 2);
+}
+
+TEST_CASE("Model zoo updates a cached model when the Hub has a new version", "[modelzoo]") {
+    ModelServer server("/model.rvc4.tar.xz", false);
+
+    const auto modelPath = server.getModel();
+    server.getModel();
+    REQUIRE(server.modelRequests == 1);
+
+    std::ofstream(modelPath.parent_path() / "metadata.yaml") << "hash: old";
+    server.getModel();
+    server.getModel();
     REQUIRE(server.modelRequests == 2);
 }
 

@@ -3,6 +3,7 @@
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
+#include "RemapMaps.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai {
@@ -27,43 +28,29 @@ inline cv::Mat yuvPlaneView(ImgFrame& frame, int plane) {
     if(!interleaved && stride % 2) throw std::runtime_error("Align requires an even YUV420p stride");
     const size_t second = frame.fb.p2Offset ? frame.fb.p2Offset : frame.fb.p1Offset + stride * frame.getHeight();
     const size_t third = frame.fb.p3Offset ? frame.fb.p3Offset : second + stride / 2 * (frame.getHeight() / 2);
-    return planeView(frame,
-                     plane == 1 ? second : third,
-                     frame.getHeight() / 2,
-                     frame.getWidth() / 2,
-                     interleaved ? CV_8UC2 : CV_8UC1,
-                     interleaved ? stride : stride / 2);
+    return planeView(
+        frame, plane == 1 ? second : third, frame.getHeight() / 2, frame.getWidth() / 2, interleaved ? CV_8UC2 : CV_8UC1, interleaved ? stride : stride / 2);
 }
 
-inline void remapFrame(ImgFrame& input,
-                       ImgFrame& output,
-                       const cv::Mat& mapX,
-                       const cv::Mat& mapY,
-                       cv::InterpolationFlags interpolation = cv::INTER_LINEAR) {
+inline void remapFrame(ImgFrame& input, ImgFrame& output, FrameMaps& maps, cv::InterpolationFlags interpolation = cv::INTER_LINEAR) {
     if(input.getType() != ImgFrame::Type::NV12 && input.getType() != ImgFrame::Type::YUV420p) {
-        cv::remap(input.getFrame(), output.getFrame(), mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+        auto outputFrame = output.getFrame();
+        maps.full.remap(input.getFrame(), outputFrame, cv::INTER_NEAREST, cv::Scalar(0));
         return;
     }
 
     CV_Assert(input.getWidth() % 2 == 0 && input.getHeight() % 2 == 0 && output.getWidth() % 2 == 0 && output.getHeight() % 2 == 0);
     auto inputY = yuvPlaneView(input, 0);
     auto outputY = yuvPlaneView(output, 0);
-    cv::remap(inputY, outputY, mapX, mapY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(0));
+    maps.full.remap(inputY, outputY, interpolation, cv::Scalar(0));
 
-    cv::Mat chromaX, chromaY;
-    const cv::Size chromaSize(output.getWidth() / 2, output.getHeight() / 2);
-    cv::resize(mapX, chromaX, chromaSize, 0, 0, cv::INTER_NEAREST);
-    cv::resize(mapY, chromaY, chromaSize, 0, 0, cv::INTER_NEAREST);
-    chromaX *= 0.5f;
-    chromaY *= 0.5f;
     const bool interleaved = input.getType() == ImgFrame::Type::NV12;
     for(int plane = 1; plane <= (interleaved ? 1 : 2); ++plane) {
         auto inputChroma = yuvPlaneView(input, plane);
         auto outputChroma = yuvPlaneView(output, plane);
-        cv::remap(inputChroma, outputChroma, chromaX, chromaY, interpolation, cv::BORDER_CONSTANT, cv::Scalar(128, 128));
+        maps.chroma().remap(inputChroma, outputChroma, interpolation, cv::Scalar(128, 128));
     }
 }
 
 }  // namespace gate
 }  // namespace dai
-

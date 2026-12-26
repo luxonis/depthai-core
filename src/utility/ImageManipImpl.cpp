@@ -6,6 +6,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/utility/OCVPorts.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/calib3d.hpp>
@@ -891,6 +892,67 @@ bool dai::impl::UndistortOpenCvImpl::validMatrix(const std::array<float, 9>& mat
     return !floatEq(matrix[0], 0) && floatEq(matrix[1], 0) && floatEq(matrix[3], 0) && !floatEq(matrix[4], 0) && floatEq(matrix[6], 0) && floatEq(matrix[7], 0)
            && floatEq(matrix[8], 1);
 }
+void dai::impl::refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
+    const utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
+    for(int y = 0; y < mapX.rows; ++y) {
+        for(int x = 0; x < mapX.cols; ++x) {
+            const auto raw = evaluator.refine({{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
+            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
+            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
+        }
+    }
+}
+void dai::impl::UndistortOpenCvImpl::initMap(const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size size, cv::Mat& map1, cv::Mat& map2) const {
+    if(!refinement) {
+        cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, size, CV_16SC2, map1, map2);
+        return;
+    }
+    cv::Mat mapX, mapY;
+    cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, size, CV_32FC1, mapX, mapY);
+    refineMaps(*refinement, matrix::cvMatToMatrix3x3(cameraMatrix), mapX, mapY);
+    cv::convertMaps(mapX, mapY, map1, map2, CV_16SC2);
+}
+void dai::impl::UndistortOpenCvImpl::initCropMap(
+    const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size srcSize, cv::Size dstSize, FrameMap& frame, cv::Mat& map1, cv::Mat& map2) const {
+    constexpr int TILE_SIZE = 128;
+    const double offsetX = static_cast<double>(cameraMatrix.at<float>(0, 2)) - newCameraMatrix.at<float>(0, 2);
+    const double offsetY = static_cast<double>(cameraMatrix.at<float>(1, 2)) - newCameraMatrix.at<float>(1, 2);
+    cv::Mat shiftedCameraMatrix = cameraMatrix.clone();
+    shiftedCameraMatrix.at<float>(0, 2) = newCameraMatrix.at<float>(0, 2);
+    shiftedCameraMatrix.at<float>(1, 2) = newCameraMatrix.at<float>(1, 2);
+    const bool windowOfFrame = cv::countNonZero(shiftedCameraMatrix != newCameraMatrix) == 0 && offsetX == std::floor(offsetX) && offsetY == std::floor(offsetY)
+                               && offsetX >= 0 && offsetY >= 0 && offsetX + dstSize.width <= srcSize.width && offsetY + dstSize.height <= srcSize.height;
+    if(!windowOfFrame || dstSize.empty()) {
+        initMap(cameraMatrix, newCameraMatrix, dstSize, map1, map2);
+        return;
+    }
+
+    const int tileColumns = (srcSize.width + TILE_SIZE - 1) / TILE_SIZE;
+    const int tileRows = (srcSize.height + TILE_SIZE - 1) / TILE_SIZE;
+    if(frame.filledTiles.empty()) {
+        frame.map1.create(srcSize, CV_16SC2);
+        frame.map2.create(srcSize, CV_16UC1);
+        frame.filledTiles.assign(static_cast<size_t>(tileColumns) * tileRows, false);
+    }
+    const cv::Rect window(cv::Point(static_cast<int>(offsetX), static_cast<int>(offsetY)), dstSize);
+    cv::Mat tileCameraMatrix;
+    for(int row = window.y / TILE_SIZE; row * TILE_SIZE < window.br().y; ++row) {
+        for(int column = window.x / TILE_SIZE; column * TILE_SIZE < window.br().x; ++column) {
+            const size_t index = static_cast<size_t>(row) * tileColumns + column;
+            if(frame.filledTiles[index]) continue;
+            const cv::Rect tile = cv::Rect(column * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE) & cv::Rect(cv::Point(), srcSize);
+            cameraMatrix.convertTo(tileCameraMatrix, CV_64F);
+            tileCameraMatrix.at<double>(0, 2) -= tile.x;
+            tileCameraMatrix.at<double>(1, 2) -= tile.y;
+            cv::Mat tileMap1 = frame.map1(tile);
+            cv::Mat tileMap2 = frame.map2(tile);
+            initMap(cameraMatrix, tileCameraMatrix, tile.size(), tileMap1, tileMap2);
+            frame.filledTiles[index] = true;
+        }
+    }
+    map1 = frame.map1(window);
+    map2 = frame.map2(window);
+}
 void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               std::array<float, 9> newCameraMatrix,
                                               std::vector<float> distCoeffs,
@@ -899,6 +961,10 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               uint32_t srcHeight,
                                               uint32_t dstWidth,
                                               uint32_t dstHeight) {
+    if(cameraMatrix != this->cameraMatrix || distCoeffs != this->distCoeffs || srcWidth != this->srcWidth || srcHeight != this->srcHeight) {
+        frameMap = {};
+        frameMapHalf = {};
+    }
     this->cameraMatrix = std::move(cameraMatrix);
     this->newCameraMatrix = std::move(newCameraMatrix);
     this->distCoeffs = std::move(distCoeffs);
@@ -914,8 +980,7 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
 
     cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
     cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-    cv::initUndistortRectifyMap(
-        cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_16SC2, undistortMap1, undistortMap2);
+    initCropMap(cvCameraMatrix, cvNewCameraMatrix, cv::Size(srcWidth, srcHeight), cv::Size(dstWidth, dstHeight), frameMap, undistortMap1, undistortMap2);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
         cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
         cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
@@ -927,14 +992,13 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
         cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
         cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
         cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-        cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                    this->distCoeffs,
-                                    cv::Mat(),
-                                    cvNewCameraMatrixHalf,
-                                    cv::Size(dstWidth / 2, dstHeight / 2),
-                                    CV_16SC2,
-                                    undistortMap1Half,
-                                    undistortMap2Half);
+        initCropMap(cvCameraMatrixHalf,
+                    cvNewCameraMatrixHalf,
+                    cv::Size(srcWidth / 2, srcHeight / 2),
+                    cv::Size(dstWidth / 2, dstHeight / 2),
+                    frameMapHalf,
+                    undistortMap1Half,
+                    undistortMap2Half);
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,
@@ -965,7 +1029,7 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
                 initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
                 return BuildStatus::TWO_SHOT;
             }
-            return BuildStatus::NOT_BUILT;
+            return BuildStatus::TWO_SHOT_REUSED;
         }
 
         if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
@@ -973,7 +1037,7 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
             initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
             return BuildStatus::ONE_SHOT;
         }
-        return BuildStatus::NOT_BUILT;
+        return BuildStatus::ONE_SHOT_REUSED;
     }
     return BuildStatus::NOT_USED;
 }
@@ -2969,8 +3033,9 @@ void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
 }
 
 bool Warp::isIdentityWarp() const {
-    return (matrix[0][0] == 1.0f && matrix[0][1] == 0.0f && matrix[0][2] == 0.0f && matrix[1][0] == 0.0f && matrix[1][1] == 1.0f && matrix[1][2] == 0.0f
-            && matrix[2][0] == 0.0f && matrix[2][1] == 0.0f && matrix[2][2] == 1.0f)
+    return enableUndistort
+           && (matrix[0][0] == 1.0f && matrix[0][1] == 0.0f && matrix[0][2] == 0.0f && matrix[1][0] == 0.0f && matrix[1][1] == 1.0f && matrix[1][2] == 0.0f
+               && matrix[2][0] == 0.0f && matrix[2][1] == 0.0f && matrix[2][2] == 1.0f)
            && (srcSpecs.width == dstSpecs.width && srcSpecs.height == dstSpecs.height);
 }
 
@@ -3077,18 +3142,18 @@ void WarpH::buildUndistort(bool enable,
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(enable) {
         this->alphaScaling = alpha;  // unused
-        if(!undistortImpl) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
+        if(!undistortImpl || undistortImpl->refinement != refinement) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
         auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         switch(undistortStatus) {
             case UndistortOpenCvImpl::BuildStatus::ONE_SHOT:
+            case UndistortOpenCvImpl::BuildStatus::ONE_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = true;
                 break;
             case UndistortOpenCvImpl::BuildStatus::TWO_SHOT:
+            case UndistortOpenCvImpl::BuildStatus::TWO_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = false;
-                break;
-            case UndistortOpenCvImpl::BuildStatus::NOT_BUILT:
                 break;
             case UndistortOpenCvImpl::BuildStatus::NOT_USED:
             case UndistortOpenCvImpl::BuildStatus::ERROR:

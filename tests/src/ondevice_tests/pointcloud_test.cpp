@@ -1,6 +1,7 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstring>
 #include <depthai/depthai.hpp>
 
@@ -10,11 +11,12 @@
 
 constexpr auto WIDTH = 640;
 constexpr auto HEIGHT = 400;
-std::shared_ptr<dai::MessageQueue> configurePipeline(bool organized, dai::Pipeline& pipeline) {
+std::shared_ptr<dai::MessageQueue> configurePipeline(bool organized, bool runOnHost, dai::Pipeline& pipeline) {
     auto monoLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto monoRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     auto pointcloud = pipeline.create<dai::node::PointCloud>();
+    pointcloud->setRunOnHost(runOnHost);
 
     if(organized) {
         pointcloud->initialConfig->setOrganized(true);
@@ -27,12 +29,14 @@ std::shared_ptr<dai::MessageQueue> configurePipeline(bool organized, dai::Pipeli
 }
 
 TEST_CASE("organized pointcloud") {
+    const bool runOnHost = GENERATE(true, false);
+    CAPTURE(runOnHost);
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping organized pointcloud test: PointCloud node is not supported on RVC2.");
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
-    auto outQ = configurePipeline(true, pipeline);
+    auto outQ = configurePipeline(true, runOnHost, pipeline);
     pipeline.start();
     for(int i = 0; i < 10; ++i) {
         auto pcl = outQ->get<dai::PointCloudData>();
@@ -47,12 +51,14 @@ TEST_CASE("organized pointcloud") {
 }
 
 TEST_CASE("sparse pointcloud") {
+    const bool runOnHost = GENERATE(true, false);
+    CAPTURE(runOnHost);
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping sparse pointcloud test: PointCloud node is not supported on RVC2.");
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
-    auto outQ = configurePipeline(false, pipeline);
+    auto outQ = configurePipeline(false, runOnHost, pipeline);
     pipeline.start();
     for(int i = 0; i < 10; ++i) {
         auto pcl = outQ->get<dai::PointCloudData>();
@@ -67,13 +73,18 @@ TEST_CASE("sparse pointcloud") {
 }
 
 TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
-    dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping distorted pointcloud test: PointCloud node is not supported on RVC2.");
+    const auto [useDevice, runOnHost] = GENERATE(table<bool, bool>({{false, true}, {true, true}, {true, false}}));
+    CAPTURE(useDevice, runOnHost);
+    dai::Pipeline pipeline(useDevice);
+    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
+        WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
 
     auto pointcloud = pipeline.create<dai::node::PointCloud>();
+    if(useDevice) {
+        pointcloud->setRunOnHost(runOnHost);
+    }
     pointcloud->initialConfig->setOrganized(true);
     pointcloud->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
 
@@ -102,9 +113,13 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     depthFrame->setTransformation(transformation);
 
     pipeline.start();
+    REQUIRE(pointcloud->runOnHost() == runOnHost);
+    REQUIRE(pointcloud->sync->runOnHost() == runOnHost);
     depthInQ->send(depthFrame);
 
-    auto pointCloudData = outQ->get<dai::PointCloudData>();
+    bool timedOut = false;
+    auto pointCloudData = outQ->get<dai::PointCloudData>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
     REQUIRE(pointCloudData != nullptr);
     REQUIRE(pointCloudData->isOrganized());
 
@@ -143,10 +158,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame extrinsics") {
     // depth-only output.
 
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping mismatched extrinsics test: PointCloud node is not supported on RVC2.");
-        return;
-    }
 
     auto pc = pipeline.create<dai::node::PointCloud>();
     pc->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
@@ -226,10 +237,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
     // point cloud (with a warning log) rather than falling back to depth-only.
 
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping mismatched intrinsics test: PointCloud node is not supported on RVC2.");
-        return;
-    }
 
     auto pc = pipeline.create<dai::node::PointCloud>();
     pc->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
@@ -306,10 +313,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame distortion") {
     // to depth-only.
 
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping mismatched distortion test: PointCloud node is not supported on RVC2.");
-        return;
-    }
 
     auto pc = pipeline.create<dai::node::PointCloud>();
     pc->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);
@@ -383,10 +386,6 @@ TEST_CASE("Colorization proceeds despite mismatched distortion coefficients") {
     // model on both frames but different coefficient values.
 
     dai::Pipeline pipeline;
-    if(pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping mismatched distortion coefficients test: PointCloud node is not supported on RVC2.");
-        return;
-    }
 
     auto pc = pipeline.create<dai::node::PointCloud>();
     pc->initialConfig->setLengthUnit(dai::LengthUnit::MILLIMETER);

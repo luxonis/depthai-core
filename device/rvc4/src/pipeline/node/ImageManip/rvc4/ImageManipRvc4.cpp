@@ -8,6 +8,8 @@
 
 #include "../DsImgDispatcher.hpp"
 #include "../ImageManip.hpp"
+#include "UndistortMesh.hpp"
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
@@ -21,8 +23,11 @@
 #include "pipeline/DmaFramePool.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/AffineRows.hpp"
+#include "utilities/BilinearRemap.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace dai::gate {
 
@@ -36,7 +41,10 @@ inline std::array<float, 9> flatten(std::array<std::array<float, 3>, 3> mat) {
     return {mat[0][0], mat[0][1], mat[0][2], mat[1][0], mat[1][1], mat[1][2], mat[2][0], mat[2][1], mat[2][2]};
 }
 
-std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation, size_t width, size_t height, std::optional<float> alpha) {
+std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation,
+                                                               size_t width,
+                                                               size_t height,
+                                                               std::optional<float> alpha) {
     const auto intrinsics = transformation.getIntrinsicMatrix();
     const auto distortionCoefficients = transformation.getDistortionCoefficients();
     if(!alpha.has_value() || distortionCoefficients.empty() || transformation.getDistortionModel() != CameraModel::Perspective) {
@@ -92,70 +100,10 @@ uint32_t getNumPlanes(ImgFrame::Type imgType) {
 
 namespace {
 
-constexpr std::size_t UNDISTORT_MESH_STEP = 8;
-
 bool validUndistortMatrix(const std::array<float, 9>& matrix, float epsilon = 1e-6) {
     auto floatEq = [epsilon](float a, float b) { return std::fabs(a - b) <= epsilon; };
     return !floatEq(matrix[0], 0.f) && floatEq(matrix[1], 0.f) && floatEq(matrix[3], 0.f) && !floatEq(matrix[4], 0.f) && floatEq(matrix[6], 0.f)
            && floatEq(matrix[7], 0.f) && floatEq(matrix[8], 1.f);
-}
-
-std::size_t getUndistortMeshDimension(std::size_t dstSize) {
-    if(dstSize < 2) {
-        throw std::runtime_error("WarpGPUMesh undistortion requires output dimensions of at least 2 pixels");
-    }
-
-    const auto meshCells = (dstSize - 1 + UNDISTORT_MESH_STEP - 1) / UNDISTORT_MESH_STEP;
-    return std::min(dstSize, meshCells + 1);
-}
-
-float sampleFloatMap(const cv::Mat& map, float x, float y) {
-    const int width = map.cols;
-    const int height = map.rows;
-    const int x0 = static_cast<int>(std::floor(x));
-    const int y0 = static_cast<int>(std::floor(y));
-    const int x1 = std::min(x0 + 1, width - 1);
-    const int y1 = std::min(y0 + 1, height - 1);
-    const float tx = x - static_cast<float>(x0);
-    const float ty = y - static_cast<float>(y0);
-    const float v00 = map.at<float>(y0, x0);
-    const float v10 = map.at<float>(y0, x1);
-    const float v01 = map.at<float>(y1, x0);
-    const float v11 = map.at<float>(y1, x1);
-    return v00 * (1.0f - tx) * (1.0f - ty) + v10 * tx * (1.0f - ty) + v01 * (1.0f - tx) * ty + v11 * tx * ty;
-}
-
-std::pair<std::shared_ptr<const std::vector<float>>, std::shared_ptr<const std::vector<float>>> getMeshFromUndistortMaps(const cv::Mat& mapX,
-                                                                                                                         const cv::Mat& mapY,
-                                                                                                                         std::size_t meshWidth,
-                                                                                                                         std::size_t meshHeight) {
-    if(mapX.empty() || mapY.empty()) {
-        throw std::runtime_error("Empty undistortion maps for WarpGPUMesh");
-    }
-    if(mapX.size() != mapY.size()) {
-        throw std::runtime_error("Different sizes of undistortion maps for WarpGPUMesh");
-    }
-    if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1) {
-        throw std::runtime_error("Invalid undistortion map types for WarpGPUMesh");
-    }
-
-    auto meshX = std::make_shared<std::vector<float>>();
-    auto meshY = std::make_shared<std::vector<float>>();
-    meshX->reserve(meshWidth * meshHeight);
-    meshY->reserve(meshWidth * meshHeight);
-    const auto dstWidth = static_cast<std::size_t>(mapX.cols);
-    const auto dstHeight = static_cast<std::size_t>(mapX.rows);
-
-    for(std::size_t y = 0; y < meshHeight; ++y) {
-        const float dstY = meshHeight > 1 ? static_cast<float>(y) * static_cast<float>(dstHeight - 1) / static_cast<float>(meshHeight - 1) : 0.0f;
-        for(std::size_t x = 0; x < meshWidth; ++x) {
-            const float dstX = meshWidth > 1 ? static_cast<float>(x) * static_cast<float>(dstWidth - 1) / static_cast<float>(meshWidth - 1) : 0.0f;
-            meshX->push_back(sampleFloatMap(mapX, dstX, dstY));
-            meshY->push_back(sampleFloatMap(mapY, dstX, dstY));
-        }
-    }
-
-    return {meshX, meshY};
 }
 
 class UndistortWarpMeshImpl : public Undistort {
@@ -183,12 +131,8 @@ class UndistortWarpMeshImpl : public Undistort {
         cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
         cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
 
-        cv::Mat mapX;
-        cv::Mat mapY;
-        cv::initUndistortRectifyMap(cvCameraMatrix, this->distCoeffs, cv::Mat(), cvNewCameraMatrix, cv::Size(dstWidth, dstHeight), CV_32FC1, mapX, mapY);
-
-        auto addPlaneConfig = [&](const cv::Mat& planeMapX,
-                                  const cv::Mat& planeMapY,
+        auto addPlaneConfig = [&](const cv::Mat& planeCameraMatrix,
+                                  const cv::Mat& planeNewCameraMatrix,
                                   std::size_t planeSrcWidth,
                                   std::size_t planeSrcHeight,
                                   std::size_t planeDstWidth,
@@ -197,11 +141,11 @@ class UndistortWarpMeshImpl : public Undistort {
                                   std::uint32_t bytesPerChannel,
                                   std::array<std::uint16_t, 4> borderValue) {
             MeshConfig config;
-            config.meshWidth = getUndistortMeshDimension(planeDstWidth);
-            config.meshHeight = getUndistortMeshDimension(planeDstHeight);
-            auto [meshX, meshY] = getMeshFromUndistortMaps(planeMapX, planeMapY, config.meshWidth, config.meshHeight);
-            config.meshX = std::move(meshX);
-            config.meshY = std::move(meshY);
+            auto mesh = buildUndistortMesh(planeCameraMatrix, planeNewCameraMatrix, this->distCoeffs, planeDstWidth, planeDstHeight, refinement.get());
+            config.meshWidth = mesh.width;
+            config.meshHeight = mesh.height;
+            config.meshX = std::move(mesh.x);
+            config.meshY = std::move(mesh.y);
             config.srcWidth = planeSrcWidth;
             config.srcHeight = planeSrcHeight;
             config.dstWidth = planeDstWidth;
@@ -216,18 +160,18 @@ class UndistortWarpMeshImpl : public Undistort {
         switch(type) {
             case ImgFrame::Type::RGB888i:
             case ImgFrame::Type::BGR888i:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 3, 1, {0, 0, 0, 0});
+                addPlaneConfig(cvCameraMatrix, cvNewCameraMatrix, srcWidth, srcHeight, dstWidth, dstHeight, 3, 1, {0, 0, 0, 0});
                 break;
             case ImgFrame::Type::BGR888p:
             case ImgFrame::Type::RGB888p: {
-                auto config = addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
+                auto config = addPlaneConfig(cvCameraMatrix, cvNewCameraMatrix, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
                 planeConfigs.push_back(config);
                 planeConfigs.push_back(config);
                 break;
             }
             case ImgFrame::Type::YUV420p:
             case ImgFrame::Type::NV12: {
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
+                addPlaneConfig(cvCameraMatrix, cvNewCameraMatrix, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
 
                 cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
                 cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
@@ -240,30 +184,21 @@ class UndistortWarpMeshImpl : public Undistort {
                 cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
                 cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
 
-                cv::Mat mapXHalf;
-                cv::Mat mapYHalf;
-                cv::initUndistortRectifyMap(cvCameraMatrixHalf,
-                                            this->distCoeffs,
-                                            cv::Mat(),
-                                            cvNewCameraMatrixHalf,
-                                            cv::Size(dstWidth / 2, dstHeight / 2),
-                                            CV_32FC1,
-                                            mapXHalf,
-                                            mapYHalf);
                 if(type == ImgFrame::Type::NV12) {
-                    addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
+                    addPlaneConfig(cvCameraMatrixHalf, cvNewCameraMatrixHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 2, 1, {127, 127, 0, 0});
                 } else {
-                    auto config = addPlaneConfig(mapXHalf, mapYHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 1, 1, {127, 0, 0, 0});
+                    auto config = addPlaneConfig(
+                        cvCameraMatrixHalf, cvNewCameraMatrixHalf, srcWidth / 2, srcHeight / 2, dstWidth / 2, dstHeight / 2, 1, 1, {127, 0, 0, 0});
                     planeConfigs.push_back(config);
                 }
                 break;
             }
             case ImgFrame::Type::RAW8:
             case ImgFrame::Type::GRAY8:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
+                addPlaneConfig(cvCameraMatrix, cvNewCameraMatrix, srcWidth, srcHeight, dstWidth, dstHeight, 1, 1, {0, 0, 0, 0});
                 break;
             case ImgFrame::Type::RAW16:
-                addPlaneConfig(mapX, mapY, srcWidth, srcHeight, dstWidth, dstHeight, 1, 2, {0, 0, 0, 0});
+                addPlaneConfig(cvCameraMatrix, cvNewCameraMatrix, srcWidth, srcHeight, dstWidth, dstHeight, 1, 2, {0, 0, 0, 0});
                 break;
             default:
                 throw std::runtime_error("Unsupported image format for GPU undistortion backend");
@@ -308,21 +243,22 @@ class UndistortWarpMeshImpl : public Undistort {
 
         try {
             if(!validUndistortMatrix(newCameraMatrix)) {
-                if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
+                if(planeConfigs.empty() || type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
                    || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
                    || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
                     initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
                     return BuildStatus::TWO_SHOT;
                 }
-                return BuildStatus::NOT_BUILT;
+                return BuildStatus::TWO_SHOT_REUSED;
             }
 
-            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-               || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
+            if(planeConfigs.empty() || type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth
+               || dstHeight != this->dstHeight || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix
+               || newCameraMatrix != this->newCameraMatrix) {
                 initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
                 return BuildStatus::ONE_SHOT;
             }
-            return BuildStatus::NOT_BUILT;
+            return BuildStatus::ONE_SHOT_REUSED;
         } catch(const std::exception& ex) {
             logger->warn("ImageManip | Undistort WarpGPUMesh | {}", ex.what());
             planeConfigs.clear();
@@ -430,7 +366,7 @@ class WarpQ : public Warp {
                              const std::vector<uint32_t>& backgroundColor);
 
    public:
-    void init(ImageManipProperties& props) override {
+    void init(const ImageManipProperties& props) override {
         fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
         if(fastCvEnabled && !fastCvInitialized) {
             fastCvInitialized = true;
@@ -529,6 +465,8 @@ void ImageManip::run() {
     logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
     impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
     std::shared_ptr<DmaFramePool> pool = nullptr;
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled();
+    dai::utility::ImageRefinementLookup refinements([this] { return getParentPipeline().getEepromData(); });
 
     impl::loop<ImageManip>(
         *this,
@@ -543,6 +481,10 @@ void ImageManip::run() {
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
             auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
             auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+            if(refine && config.base.undistort) {
+                manip.setDistortionRefinement(
+                    refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+            }
             manip.buildUndistort(config.base.undistort,
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),
@@ -553,8 +495,7 @@ void ImageManip::run() {
                                  frame.getHeight(),
                                  manip.getOutputWidth(),
                                  manip.getOutputHeight());
-            logger->trace("ImageManip took '{}' ms",
-                          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+            logger->trace("ImageManip took '{}' ms", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return manip.getOutputSize();
         },
         [&](size_t outputSize) {
@@ -566,7 +507,8 @@ void ImageManip::run() {
                 auto newPoolSize = std::min(properties.maxPoolSize / (unsigned int)outputSize, 30u);  // 30: more frames is overkill even for HFR
                 if(newPoolSize > pool->getCapacity()) {
                     pool = DmaFramePool::create(newPoolSize, outputSize);
-                    logger->info("ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
+                    logger->info(
+                        "ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
                 }
                 frame = pool->get();  // Memory use can exceed maxPoolSize here: the frames of the old pool are still live
             }
@@ -622,9 +564,12 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics =
-                        getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
                     auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+                    if(refinements) {
+                        manip.setDistortionRefinement(
+                            refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
+                    }
                     manip.buildUndistort(cfg.base.undistort,
                                          flatten(msg->transformation.getIntrinsicMatrix()),
                                          flatten(newCameraMatrix),
@@ -662,6 +607,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
 
 void ManipResizer::stop() {
     isRunning = false;
+    inQ.close();
 }
 void ManipResizer::join() {
     if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();
@@ -781,16 +727,16 @@ void WarpQ::buildUndistort(bool enable,
         this->alphaScaling = alpha;
 
         auto buildWithOpenCv = [&]() {
-            if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr) {
-                undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
+            if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr || undistortImpl->refinement != refinement) {
+                undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
             }
             return undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         };
 
         Undistort::BuildStatus undistortStatus = Undistort::BuildStatus::NOT_USED;
         if(gpuEnabled && shouldUseGpuForFrame(dstWidth, dstHeight)) {
-            if(dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) == nullptr) {
-                undistortImpl = std::make_unique<UndistortWarpMeshImpl>(this->logger);
+            if(dynamic_cast<UndistortWarpMeshImpl*>(undistortImpl.get()) == nullptr || undistortImpl->refinement != refinement) {
+                undistortImpl = std::make_unique<UndistortWarpMeshImpl>(this->logger, refinement);
             }
             undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
             if(undistortStatus == Undistort::BuildStatus::ERROR) {
@@ -807,15 +753,15 @@ void WarpQ::buildUndistort(bool enable,
 
         switch(undistortStatus) {
             case Undistort::BuildStatus::ONE_SHOT:
+            case Undistort::BuildStatus::ONE_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = true;
                 break;
             case Undistort::BuildStatus::TWO_SHOT:
+            case Undistort::BuildStatus::TWO_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = false;
                 this->alphaScaling = std::nullopt;  // Alpha scaling is not supported for two-shot undistortion
-                break;
-            case Undistort::BuildStatus::NOT_BUILT:
                 break;
             case Undistort::BuildStatus::NOT_USED:
             case Undistort::BuildStatus::ERROR:
@@ -849,8 +795,8 @@ void simpleSetBackground(uint8_t* dst,
                          const std::vector<uint32_t>& _background,
                          spdlog::logger& logger) {
     const size_t elWidth = numChannels * bpp;
-    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop
-       || elWidth == 0 || dstWidth > dstStride / elWidth) {
+    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop || elWidth == 0
+       || dstWidth > dstStride / elWidth) {
         logger.error("Invalid background geometry: output {}x{} (stride {}), offsets l{} r{} t{} b{}",
                      dstWidth,
                      dstHeight,
@@ -1882,6 +1828,29 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         case OptOp::AFFINE: {
             if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                 throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
+            if(bpp == 1 && numChannels <= 2) {
+                const double affineMatrix[6] = {appliedMatrix[0], appliedMatrix[1], appliedMatrix[2], appliedMatrix[3], appliedMatrix[4], appliedMatrix[5]};
+                const uint8_t border[2] = {cv::saturate_cast<uint8_t>(bg[0]), cv::saturate_cast<uint8_t>(bg[1])};
+                const RemapSource source{
+                    src + srcOffset, static_cast<int64_t>(srcStride), static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight), border};
+                const int width = static_cast<int>(dstWidth);
+                const AffinePositions affine(affineMatrix, width);
+                const double outputBytes = static_cast<double>(dstWidth * dstHeight * numChannels);
+                constexpr double kOneThreadBytes = 2e6;  // Smaller planes: more threads add load on the small cores and gain no latency
+                constexpr double kPartBytes = 250000;    // Many small parts: the fast cores take more of them than the slow ones
+                cv::parallel_for_(
+                    cv::Range(0, static_cast<int>(dstHeight)),
+                    [&](const cv::Range& rows) {
+                        std::vector<int16_t> positions(2 * dstWidth);
+                        std::vector<uint16_t> fractions(dstWidth);
+                        for(int y = rows.start; y < rows.end; ++y) {
+                            affine.row(y, width, positions.data(), fractions.data());
+                            remapRow(numChannels, source, positions.data(), fractions.data(), dst + y * dstStride, width);
+                        }
+                    },
+                    outputBytes < kOneThreadBytes ? 1. : outputBytes / kPartBytes);
+                break;
+            }
             const cv::Mat cvSrc(appliedSrcHeight, appliedSrcWidth, type, const_cast<uint8_t*>(src + srcOffset), srcStride);
             cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
             cv::Mat cvAffine(2, 3, CV_32F, appliedMatrix);

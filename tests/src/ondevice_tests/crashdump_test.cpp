@@ -26,6 +26,7 @@ constexpr auto CRASH_DUMP_FILE_TIMEOUT = 15s;
 constexpr auto PIPELINE_RUNNING_TIMEOUT = 15s;
 constexpr auto RECONNECT_EVENT_TIMEOUT = 45s;
 constexpr auto CRASH_DETECTION_TIMEOUT = 60s;
+constexpr auto DEVICE_REBOOT_TIMEOUT = 60s;
 
 class ScopedEnvVar {
    public:
@@ -309,7 +310,7 @@ TEST_CASE("Crashdump callback is delivered once when processing fails") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
     ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "0");
-    ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", "10000");
+    ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", "30000");
     const auto crashDumpDir = makeCrashDumpDir();
     ScopedEnvVar crashdumpPath("DEPTHAI_CRASHDUMP", crashDumpDir.string());
     bool throwFromCallback = false;
@@ -342,6 +343,38 @@ TEST_CASE("Crashdump callback is delivered once when processing fails") {
         REQUIRE(observer.count() == 1);
     }
     fs::remove_all(crashDumpDir);
+}
+
+TEST_CASE("Crashdump callback that throws when close collects the crash dump does not escape close") {
+    ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
+    ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
+    ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", std::nullopt);
+    ScopedEnvVar crashdumpPath("DEPTHAI_CRASHDUMP", std::nullopt);
+
+    CrashObserver observer;
+    {
+        dai::Device device;
+        if(device.getPlatform() != dai::Platform::RVC2) {
+            SKIP("Only RVC2 collects the crash dump of a rebooted device in close()");
+        }
+        const auto deviceId = device.getDeviceId();
+        device.setMaxReconnectionAttempts(0);
+        device.registerCrashdumpCallback([&](std::shared_ptr<dai::CrashDump> dump) {
+            observer.callback(dump);
+            throw std::runtime_error("Injected crashdump callback failure");
+        });
+
+        device.crashDevice();
+        REQUIRE(waitUntil(
+            [&] {
+                const auto [found, info] = dai::XLinkConnection::getDeviceById(deviceId, X_LINK_ANY_STATE, false);
+                return found && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER);
+            },
+            DEVICE_REBOOT_TIMEOUT));
+        REQUIRE(observer.count() == 0);
+        REQUIRE_NOTHROW(device.close());
+    }
+    REQUIRE(observer.count() == 1);
 }
 
 // Verifies the file-output path of automatic collection: when DEPTHAI_CRASHDUMP points

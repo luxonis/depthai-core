@@ -1,7 +1,34 @@
 #include <catch2/catch_all.hpp>
+#include <chrono>
+#include <future>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+
+namespace {
+std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
+    std::vector<float> points;
+    for(int y = 0; y <= height; y += step) {
+        for(int x = 0; x <= width; x += step) {
+            points.push_back(static_cast<float>(y));
+            points.push_back(static_cast<float>(x));
+        }
+    }
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(points.data());
+    return {bytes, bytes + points.size() * sizeof(float)};
+}
+
+std::shared_ptr<dai::node::StereoDepth> stereoWithMesh(dai::Pipeline& p, int meshStep, int stereoMeshStep) {
+    auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto stereo = p.create<dai::node::StereoDepth>()->build(*left->requestOutput(std::make_pair(640, 400)), *right->requestOutput(std::make_pair(640, 400)));
+    const auto mesh = identityMesh(640, 400, meshStep);
+    stereo->loadMeshData(mesh, mesh);
+    stereo->setMeshStep(stereoMeshStep, stereoMeshStep);
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT);
+    return stereo;
+}
+}  // namespace
 
 void testStereoDepthPreset(dai::node::StereoDepth::PresetMode preset, dai::ProcessorType backend = dai::ProcessorType::CPU) {
     dai::Pipeline p;
@@ -105,4 +132,76 @@ TEST_CASE("StereoDepth running while repeatedly setting calibration does not cra
     }
 
     REQUIRE(receivedFrames == kNumFrames);
+}
+TEST_CASE("StereoDepth mesh that does not match the input size and step fails the pipeline build") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 32);
+    REQUIRE_THROWS_WITH(stereo->setMeshStep(0, 16), Catch::Matchers::ContainsSubstring("got width 0, height 16"));
+    REQUIRE_THROWS(stereo->setMeshStep(16, 65536));
+    REQUIRE_THROWS(stereo->setMeshStep(65536, 16));
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 8528 does not match the 640x400 input with mesh step 32x32: expected 2184 bytes."));
+}
+
+TEST_CASE("StereoDepth mesh made for the transposed size fails the build of a horizontal pair") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 16);
+    const std::vector<std::uint8_t> transposed((400 / 32 + 1) * (640 / 16 + 1) * 2 * sizeof(float));
+    stereo->loadMeshData(transposed, transposed);
+    stereo->setMeshStep(32, 16);
+    REQUIRE_THROWS_WITH(p.build(),
+                        Catch::Matchers::ContainsSubstring("Mesh size 4264 does not match the 640x400 input with mesh step 32x16: expected 4368 bytes."));
+}
+
+TEST_CASE("StereoDepth mesh that does not match the input runs when the device ignores the mesh") {
+    dai::Pipeline p;
+    auto stereo = stereoWithMesh(p, 16, 32);
+    if(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+        stereo->setRectification(false);
+    } else {
+        stereo->useHomographyRectification(true);
+    }
+    auto depthQueue = stereo->depth.createOutputQueue();
+    p.start();
+    for(int i = 0; i < 10; ++i) {
+        REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
+    }
+}
+
+TEST_CASE("StereoDepth mesh that matches the input size and step runs") {
+    dai::Pipeline p;
+    auto depthQueue = stereoWithMesh(p, 16, 16)->depth.createOutputQueue();
+    p.start();
+    for(int i = 0; i < 10; ++i) {
+        REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
+    }
+}
+
+TEST_CASE("StereoDepth closes its threads when the pipeline stops on the device") {
+    std::promise<void> threadsClosed;
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Reads the threads of the RVC4 firmware");
+    auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto stereo = p.create<dai::node::StereoDepth>()->build(*left->requestOutput(std::make_pair(640, 400)), *right->requestOutput(std::make_pair(640, 400)));
+    auto script = p.create<dai::node::Script>();
+    script->inputs["in"].setBlocking(true);
+    script->inputs["in"].setMaxSize(1);
+    stereo->disparity.link(script->inputs["in"]);
+    script->setScript(R"(
+import os, time
+node.inputs['in'].get()
+time.sleep(1)
+nodeThread = min(int(t) for t in os.listdir('/proc/self/task') if open(f'/proc/self/task/{t}/comm').read().startswith('StereoDepth('))
+node.stopPipeline()
+while os.path.exists(f'/proc/self/task/{nodeThread}'): time.sleep(0.1)
+node.warn('THREADS CLOSED')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        if(message.payload == "THREADS CLOSED") threadsClosed.set_value();
+    });
+    p.build();
+    REQUIRE(device->startPipeline(p));
+    REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
 }

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <sstream>
 
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -268,10 +269,14 @@ struct UndistortInput {
 
 class Undistort {
    public:
-    enum class BuildStatus { ONE_SHOT, TWO_SHOT, NOT_USED, NOT_BUILT, ERROR };
+    enum class BuildStatus { ONE_SHOT, TWO_SHOT, ONE_SHOT_REUSED, TWO_SHOT_REUSED, NOT_USED, ERROR };
 
-    Undistort(std::shared_ptr<spdlog::async_logger> logger) : logger(std::move(logger)) {}
+    Undistort(std::shared_ptr<spdlog::async_logger> logger, std::shared_ptr<const DistortionRefinement> refinement = nullptr)
+        : refinement(std::move(refinement)), logger(std::move(logger)) {}
     virtual ~Undistort() = default;
+
+    /// Applied on top of the OpenCV distortion, if set
+    const std::shared_ptr<const DistortionRefinement> refinement;
 
     virtual BuildStatus build(std::array<float, 9> cameraMatrix,
                               std::array<float, 9> newCameraMatrix,
@@ -299,15 +304,29 @@ class Undistort {
 };
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+/// Moves each source pixel of the CV_32FC1 maps by the refinement; intrinsicMatrix is that of the source image
+void refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY);
+
 class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1;
     cv::Mat undistortMap2;
     cv::Mat undistortMap1Half;
     cv::Mat undistortMap2Half;
 
+    struct FrameMap {
+        cv::Mat map1;
+        cv::Mat map2;
+        std::vector<bool> filledTiles;
+    };
+    FrameMap frameMap;
+    FrameMap frameMapHalf;
+
     using Undistort::Undistort;
 
     bool validMatrix(const std::array<float, 9>& matrix) const;
+    void initMap(const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size size, cv::Mat& map1, cv::Mat& map2) const;
+    void initCropMap(
+        const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size srcSize, cv::Size dstSize, FrameMap& frame, cv::Mat& map1, cv::Mat& map2) const;
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
                   std::vector<float> distCoeffs,
@@ -345,6 +364,7 @@ class Warp {
     bool enableUndistort = false;
     bool undistortOneShot = false;
     std::optional<float> alphaScaling;
+    std::shared_ptr<const DistortionRefinement> refinement;
 
     ImgFrame::Type type;
     FrameSpecs srcSpecs;
@@ -359,7 +379,7 @@ class Warp {
     Warp(std::shared_ptr<spdlog::async_logger> logger) : logger(logger) {}
     virtual ~Warp() = default;
 
-    virtual void init(ImageManipProperties&) {}
+    virtual void init(const ImageManipProperties&) {}
     virtual void build(const FrameSpecs srcFrameSpecs,
                        const FrameSpecs dstFrameSpecs,
                        const ImgFrame::Type type,
@@ -472,8 +492,6 @@ class ImageManipOperations {
     static constexpr uint8_t MODE_COLORMAP = 1 << 1;
     static constexpr uint8_t MODE_WARP = 1 << 2;
 
-    ImageManipProperties properties;
-
     uint8_t mode = 0;
     std::string prevConfig;
 
@@ -503,7 +521,7 @@ class ImageManipOperations {
     ColorChangeBackend clrChange;
 
    public:
-    ImageManipOperations(ImageManipProperties props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : properties(props), logger(logger) {
+    ImageManipOperations(const ImageManipProperties& props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : logger(logger) {
         preprocCc.setLogger(logger);
         warpEngine.setLogger(logger);
         clrChange.setLogger(logger);
@@ -542,6 +560,10 @@ class ImageManipOperations {
     }
     std::optional<float> getUndistortAlpha() const {
         return warpEngine.alphaScaling;
+    }
+    /// Used by the next buildUndistort()
+    void setDistortionRefinement(std::shared_ptr<const DistortionRefinement> refinement) {
+        warpEngine.refinement = std::move(refinement);
     }
 
     std::string toString() const;

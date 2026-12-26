@@ -5,9 +5,11 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -19,6 +21,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "depthai/utility/JoiningThread.hpp"
 #include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/ClockOffset.hpp"
@@ -560,7 +563,8 @@ void IMU::run() {
 
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
-    std::vector<std::thread> activeProducerThreads;
+    std::vector<JoiningThread> activeProducerThreads;
+    const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;
@@ -685,6 +689,7 @@ void IMU::run() {
     dai::IMUPacket lastEmittedPacket;
     bool packetEmitted = false;
     unsigned int sampleCnt = 0;
+    std::int64_t messageSequence = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         if(mockInEnabled) {
@@ -730,6 +735,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 {
                     auto blockEvent = this->outputBlockEvent();
@@ -745,6 +751,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 bool sent = false;
                 {

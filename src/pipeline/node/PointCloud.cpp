@@ -6,16 +6,20 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <future>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
     #include "kompute/Kompute.hpp"
@@ -33,6 +37,7 @@
 #include "device/CalibrationHandler.hpp"
 #include "pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/VoxelGrid.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
@@ -48,9 +53,10 @@ bool isValidDepth(float z) {
     return z > 0.0f;
 }
 
-Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays) {
+Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays, uint32_t minDepth, uint32_t maxDepth) {
     uint16_t depthValue = 0;
     std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
+    if(depthValue < minDepth || depthValue > maxDepth) depthValue = 0;
     const float z = static_cast<float>(depthValue) * scale;
     return isValidDepth(z) ? Point3f{rays[i].x * z, rays[i].y * z, z} : Point3f{0.0f, 0.0f, z};
 }
@@ -65,6 +71,31 @@ void transformPoint(const Matrix& e, PointT& p) {
     p.z = z;
 }
 }  // namespace
+
+bool PointCloud::Impl::computeVoxelsOnGpu(const ImgFrame& depth, const ImgFrame* color, float edge, std::vector<uint8_t>& data) {
+    if(!gpuBackend) return false;
+    try {
+        return gpuBackend->computeVoxels(gpuGeometry(), depth, color, edge, data);
+    } catch(const std::exception& ex) {
+        dropGpuBackend(ex.what());
+        return false;
+    }
+}
+
+void PointCloud::Impl::setDepthRange(float minimum, float maximum, bool preserve) {
+    preserveTransformed = preserve;
+    minDistance = minimum;
+    maxDistance = maximum;
+}
+
+std::pair<uint32_t, uint32_t> PointCloud::Impl::rawDepthRange() const {
+    constexpr double ROUNDING = 4.0 * static_cast<double>(std::numeric_limits<float>::epsilon());  // Lets 0.35 m include the depth value 350
+    constexpr double LIMIT = std::numeric_limits<uint16_t>::max();
+    const double scale = static_cast<double>(scaleFactor);
+    const double low = std::ceil(static_cast<double>(minDistance) / scale * (1.0 - ROUNDING));
+    const double high = maxDistance > 0 ? std::floor(static_cast<double>(maxDistance) / scale * (1.0 + ROUNDING)) : LIMIT;
+    return {static_cast<uint32_t>(std::min(low, LIMIT + 1)), static_cast<uint32_t>(std::min(high, LIMIT))};
+}
 
 void PointCloud::Impl::setLogger(const std::shared_ptr<::spdlog::logger>& log) {
     logger = log;
@@ -162,7 +193,7 @@ void PointCloud::Impl::gatherPoints(const PointT* dense, size_t count, bool orga
     }
     size_t kept = 0;
     for(size_t i = 0; i < count; ++i) {
-        if(isValidDepth(dense[i].z)) points[kept++] = dense[i];
+        if(preserveTransformed ? std::isfinite(dense[i].z) : isValidDepth(dense[i].z)) points[kept++] = dense[i];
     }
     points.resize(kept);
 }
@@ -240,9 +271,10 @@ size_t PointCloud::Impl::writeRows(
         for(int r = 0; r < 3; ++r)
             for(int c = 0; c < 4; ++c) e[r][c] = extrinsics[r][c];
     }
+    const auto [minDepth, maxDepth] = rawDepthRange();
     PointT* next = out;
     for(size_t i = static_cast<size_t>(startRow) * width; i < static_cast<size_t>(endRow) * width; ++i) {
-        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays);
+        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays, minDepth, maxDepth);
         if(isValidDepth(p.z)) {
             if(applyExtrinsics) transformPoint(e, p);
         } else if(!organized) {
@@ -335,6 +367,8 @@ internal::PointCloudGpuBackend::Geometry PointCloud::Impl::gpuGeometry() const {
     geometry.width = width;
     geometry.height = height;
     geometry.depthScale = scaleFactor;
+    std::tie(geometry.minDepth, geometry.maxDepth) = rawDepthRange();
+    geometry.markInvalid = preserveTransformed;
     geometry.rays = undistortedRays.data();
     geometry.raysVersion = raysVersion;
     geometry.hasTransform = hasExtrinsics;
@@ -371,12 +405,13 @@ void PointCloud::Impl::computePointCloudDenseGPU(const uint8_t* depthData, std::
     xyzOut.resize(size * 3);
 
     const float scale = scaleFactor;
+    const auto [minDepth, maxDepth] = rawDepthRange();
 
     std::vector<float> depthDataFloat(size);
     for(size_t i = 0; i < size; i++) {
         uint16_t depthValue;
         std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
-        depthDataFloat[i] = static_cast<float>(depthValue);
+        depthDataFloat[i] = depthValue < minDepth || depthValue > maxDepth ? 0 : depthValue;
     }
 
     std::vector<float> intrinsics = {fx, fy, cx, cy, scale, static_cast<float>(width), static_cast<float>(height)};
@@ -602,6 +637,11 @@ std::vector<std::string> PointCloud::getDepthInputNames() const {
 void PointCloud::buildStage1() {
     DeviceNodeCRTP::buildStage1();
 
+    if(runOnHost() && !sync->runOnHost()) {
+        pimpl->logger->debug("PointCloud: running the Sync subnode on the host with PointCloud");
+        sync->setRunOnHost(true);
+    }
+
     std::set<const Device*> sourceDevices;  // Several devices need comparable clocks: with DEFAULT timestamps Sync runs on host
     for(const auto& entry : syncInputs.getSourceDevices()) {
         if(entry.second != nullptr) sourceDevices.insert(entry.second.get());
@@ -795,8 +835,10 @@ std::vector<PointCloud::StreamFrames> PointCloud::collectStreamFrames(MessageGro
 }
 
 bool PointCloud::hasTransformationChanged(DepthStream& stream, const ImgFrame& frame) {
-    if(stream.lastTransformation && stream.lastTransformation->isEqualTransformation(frame.transformation)) return false;
-    pimpl->logger->debug("Frame transformation changed, reinitializing...");
+    const std::pair<unsigned int, unsigned int> size(frame.getWidth(), frame.getHeight());
+    if(stream.lastSize == size && stream.lastTransformation && stream.lastTransformation->isEqualTransformation(frame.transformation)) return false;
+    pimpl->logger->debug("Frame size or transformation changed, reinitializing...");
+    stream.lastSize = size;
     stream.lastTransformation = frame.transformation;
     return true;
 }
@@ -1054,8 +1096,26 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
     auto& impl = getImpl(stream);
     impl.setLogger(pimpl->logger);
 
+    impl.setDepthRange(config.getMinDistance(),
+                       config.getMaxDistance(),
+                       !config.getOrganized() && (config.getVoxelSize() > 0 || config.getMinDistance() > 0 || config.getMaxDistance() > 0));
     impl.setLengthUnit(config.getLengthUnit());  // Before intrinsics/extrinsics: they depend on the length unit
 
+    const auto [transformationWidth, transformationHeight] = depthFrame.transformation.getSize();
+    const auto fits = [](std::size_t size, std::size_t transformationSize, std::size_t padding) {
+        return size == transformationSize || size == (transformationSize + padding - 1) / padding * padding;
+    };
+    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);  // Decimation padding
+    if(!sizesFit && !frameSizeMismatchWarned) {
+        pimpl->logger->warn(
+            "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "
+            "when you resize or crop a frame",
+            depthFrame.getWidth(),
+            depthFrame.getHeight(),
+            transformationWidth,
+            transformationHeight);
+        frameSizeMismatchWarned = true;
+    }
     setIntrinsicsFromFrame(impl, depthFrame);
     impl.setDistortion(depthFrame.transformation.getDistortionModel(), depthFrame.transformation.getDistortionCoefficients());
 
@@ -1067,7 +1127,7 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
 
 void PointCloud::computeDepthOnly(Impl& impl, const ImgFrame& depthFrame, bool organized, std::vector<Point3f>& points) {
     if(const auto* dense = impl.computeDenseOnGpu(depthFrame.getData().data(), depthFrame.data)) {  // GPU backend already applied the extrinsics
-        Impl::gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
+        impl.gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
         return;
     }
     impl.computePoints(depthFrame.getData().data(), organized, points);
@@ -1089,10 +1149,6 @@ bool PointCloud::canColorize(const ImgFrame& depthFrame, const ImgFrame& colorFr
         pimpl->logger->warn("PointCloud: color frame type ({}) is not RGB888i -- skipping colorization", static_cast<int>(colorFrame.getType()));
         return false;
     }
-    return true;
-}
-
-void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const ImgFrame& colorFrame, bool organized, std::vector<Point3fRGBA>& points) {
     if(!depthFrame.transformation.getExtrinsics().isEqualExtrinsics(colorFrame.transformation.getExtrinsics())) {
         pimpl->logger->warn("PointCloud: depth and color extrinsics differ -- colorization may be misaligned");
     }
@@ -1101,20 +1157,33 @@ void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const 
         pimpl->logger->warn("PointCloud: depth and color transformations are not aligned (intrinsics/distortion differ) -- colorization may be misaligned");
     }
 
+    return true;
+}
+
+void PointCloud::computeColorized(Impl& impl, const ImgFrame& depthFrame, const ImgFrame& colorFrame, bool organized, std::vector<Point3fRGBA>& points) {
     if(const auto* dense = impl.computeDenseColoredOnGpu(depthFrame.getData().data(), depthFrame.data, colorFrame.getData().data(), colorFrame.data)) {
-        Impl::gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
+        impl.gatherPoints(dense, static_cast<size_t>(depthFrame.getWidth()) * depthFrame.getHeight(), organized, points);
         return;
     }
     impl.computePoints(depthFrame.getData().data(), colorFrame.getData().data(), organized, points);
 }
 
 template <typename PointT>
-size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output) {
+size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool organized, VoxelGrid* grid, PointCloudData& output) {
     constexpr bool colored = std::is_same_v<PointT, Point3fRGBA>;
     const size_t count = frames.size();
     std::vector<DepthStream*> streams;
     streams.reserve(count);
     for(const auto& stream : frames) streams.push_back(&getDepthStream(stream.name));
+    if(grid && count == 1) {
+        std::vector<uint8_t> data;
+        if(getImpl(*streams.front()).computeVoxelsOnGpu(*frames.front().depth, colored ? frames.front().color.get() : nullptr, grid->voxelSize(), data)) {
+            const size_t total = data.size() / sizeof(PointT);
+            output.setData(std::move(data));
+            output.setColor(colored);
+            return total;
+        }
+    }
     auto bufferOf = [](DepthStream& stream) -> std::vector<PointT>& {
         if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
             return stream.coloredPoints;
@@ -1162,6 +1231,11 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
         for(size_t i = 0; i < count; ++i) computeOne(i);
     }
 
+    if(grid) {
+        for(auto* stream : streams) grid->add(bufferOf(*stream));
+        streams.resize(1);
+        grid->centroids(bufferOf(*streams.front()));
+    }
     size_t total = 0;
     for(auto* stream : streams) total += bufferOf(*stream).size();
     std::vector<uint8_t> data(total * sizeof(PointT));
@@ -1201,6 +1275,8 @@ void PointCloud::run() {
     if(!initialEepromId) return;
     uint32_t currentEepromId = *initialEepromId;
     auto latestConfig = initialConfig;
+    VoxelGrid grid;
+    bool warnedOrganized = false;
 
     while(mainLoop()) {
         if(outputPointCloud.getQueueConnections().empty() && outputPointCloud.getConnections().empty()) {
@@ -1231,6 +1307,17 @@ void PointCloud::run() {
         auto tGotInput = std::chrono::steady_clock::now();
 
         const bool organized = latestConfig->getOrganized();
+        const float voxelSize = latestConfig->getVoxelSize();
+        if(organized && voxelSize > 0 && !warnedOrganized) {
+            logger->warn("PointCloud: ignoring voxel size for organized output. Set organized to false to downsample.");
+            warnedOrganized = true;
+        }
+        auto* activeGrid = !organized && voxelSize > 0 ? &grid : nullptr;
+        if(activeGrid) {
+            grid.reset(voxelSize);
+        } else {
+            grid = {};
+        }
 
         const auto latestEepromId = readEepromIdWhileRunning();
         if(!latestEepromId) return;
@@ -1242,6 +1329,10 @@ void PointCloud::run() {
 
         bool skipGroup = false;
         for(const auto& stream : frames) {
+            if(!isValidDepthFrame(*stream.depth)) {
+                skipGroup = true;
+                break;
+            }
             auto& state = getDepthStream(stream.name);
             if(hasTransformationChanged(state, *stream.depth)) state.initialized = false;
             if(!state.initialized) {
@@ -1261,10 +1352,6 @@ void PointCloud::run() {
                     pimpl->logger->info("PointCloud: depth stream '{}' initialized", stream.name);
                     initializationFailedWarned = false;
                 }
-            }
-            if(!isValidDepthFrame(*stream.depth)) {
-                skipGroup = true;
-                break;
             }
         }
         if(skipGroup) continue;
@@ -1289,7 +1376,8 @@ void PointCloud::run() {
         const auto& primaryState = getDepthStream(primary.name);
 
         const auto computeStart = std::chrono::steady_clock::now();
-        const size_t totalPoints = colorize ? computeStreams<Point3fRGBA>(frames, organized, *pc) : computeStreams<Point3f>(frames, organized, *pc);
+        const size_t totalPoints =
+            colorize ? computeStreams<Point3fRGBA>(frames, organized, activeGrid, *pc) : computeStreams<Point3f>(frames, organized, activeGrid, *pc);
         computeTimeSum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - computeStart).count();
         if(++computeTimeCount >= COMPUTE_TIME_LOG_INTERVAL) {
             pimpl->logger->debug("PointCloud: compute {:.2f} ms per group on average over {} groups ({} streams, {} points, {})",
