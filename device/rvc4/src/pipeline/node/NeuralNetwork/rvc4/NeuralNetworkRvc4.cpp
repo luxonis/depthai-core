@@ -467,8 +467,10 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         auto retireTask = [&]() {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            taskDoneCondVar.wait(uLock, [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; });
-            taskQueue.pop();
+            taskDoneCondVar.wait(uLock, [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); });
+            if(!taskQueue.empty() && taskQueue.front() == taskId) {
+                taskQueue.pop();
+            }
             taskDoneCondVar.notify_all();
         };
 
@@ -511,9 +513,20 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            auto condition = [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; };
+            auto condition = [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); };
 
             taskDoneCondVar.wait(uLock, condition);  // Outputs leave in input order: wait until this task is first in the queue
+            if(taskQueue.empty() || taskQueue.front() != taskId) {
+                break;
+            }
+            struct PopOnExit {
+                std::queue<uint32_t>& queue;
+                std::condition_variable& done;
+                ~PopOnExit() {
+                    queue.pop();
+                    done.notify_all();
+                }
+            } popOnExit{taskQueue, taskDoneCondVar};
 
             if(!skipInference) {
                 auto tBeforeSendOutputs = std::chrono::steady_clock::now();
@@ -525,9 +538,6 @@ void NeuralNetwork::threadedRun(int threadId) {
                 logger->debug("Sending outputs took: {} ms",
                               std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
             }
-
-            taskQueue.pop();
-            taskDoneCondVar.notify_all();
         }
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
@@ -1423,6 +1433,14 @@ std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(
     }
 }
 
+void NeuralNetwork::stopInferenceThreads() {
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = false;
+    }
+    taskDoneCondVar.notify_all();
+}
+
 void NeuralNetwork::SNPEBackendRun() {
     logger->debug("Running SNPE backend");
     try {
@@ -1437,10 +1455,10 @@ void NeuralNetwork::SNPEBackendRun() {
                 this->threadedRun(threadId);
             } catch(const dai::MessageQueue::QueueException& e) {
                 logger->info("Queue closed - {}", e.what());
-                this->threadsRunning = false;
+                this->stopInferenceThreads();
             } catch(const std::exception& e) {
                 logger->error("Node threw exception {}", e.what());
-                this->threadsRunning = false;
+                this->stopInferenceThreads();
             }
         };
 

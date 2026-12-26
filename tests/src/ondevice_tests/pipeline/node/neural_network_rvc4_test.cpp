@@ -1,14 +1,16 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <limits>
 #include <magic_enum/magic_enum.hpp>
 #include <memory>
+#include <mutex>
 #include <opencv2/core.hpp>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -267,13 +269,17 @@ TEST_CASE("RVC4 NeuralNetwork rejects a BGR888i ImgFrame for a 1-channel model a
     if(!isRvc4(pipeline)) {
         SKIP("RVC4-only test");
     }
-    std::promise<std::string> rejection;
-    bool rejectionSet = false;
-    pipeline.getDefaultDevice()->addLogCallback([&](const dai::LogMessage& message) {
-        if(!rejectionSet && message.payload.find("Node threw exception") != std::string::npos) {
-            rejectionSet = true;
-            rejection.set_value(message.payload);
-        }
+    struct Rejection {
+        std::mutex mutex;
+        std::optional<std::string> message;
+        std::condition_variable logged;
+    };
+    auto rejection = std::make_shared<Rejection>();
+    pipeline.getDefaultDevice()->addLogCallback([rejection](const dai::LogMessage& message) {
+        if(message.payload.find("Node threw exception") == std::string::npos) return;
+        std::lock_guard<std::mutex> lock(rejection->mutex);
+        if(!rejection->message) rejection->message = message.payload;
+        rejection->logged.notify_all();
     });
     auto network = startDncnn3(pipeline, 2);
     std::mt19937 rng(1);
@@ -284,12 +290,15 @@ TEST_CASE("RVC4 NeuralNetwork rejects a BGR888i ImgFrame for a 1-channel model a
     network.input->send(bgrFrame(colorBytes));
     network.input->send(grayFrame(grayBytes));
 
-    auto rejectionFuture = rejection.get_future();
-    REQUIRE(rejectionFuture.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
-    CHECK_THAT(rejectionFuture.get(), Catch::Matchers::ContainsSubstring("ImgFrame of type BGR888i can't feed a model input with 1 channel(s)"));
+    std::string rejectionMessage;
+    {
+        std::unique_lock<std::mutex> lock(rejection->mutex);
+        REQUIRE(rejection->logged.wait_for(lock, std::chrono::seconds(10), [&] { return rejection->message.has_value(); }));
+        rejectionMessage = *rejection->message;
+    }
+    CHECK_THAT(rejectionMessage, Catch::Matchers::ContainsSubstring("ImgFrame of type BGR888i can't feed a model input with 1 channel(s)"));
 
-    auto stopped = std::async(std::launch::async, [&pipeline]() { pipeline.stop(); });
-    REQUIRE(stopped.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    pipeline.stop();
 }
 
 TEST_CASE("RVC4 NeuralNetwork rounds a float input half away from zero, clamps it to the input range and maps NaN to 0", "[rvc4]") {
