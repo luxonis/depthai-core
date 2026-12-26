@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <sstream>
+#include <tuple>
 
 #include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/RotatedRect.hpp"
@@ -256,6 +257,10 @@ struct FrameSpecs {
     uint32_t p1Stride;
     uint32_t p2Stride;
     uint32_t p3Stride;
+    bool operator==(const FrameSpecs& other) const {
+        return std::tie(width, height, p1Offset, p2Offset, p3Offset, p1Stride, p2Stride, p3Stride)
+               == std::tie(other.width, other.height, other.p1Offset, other.p2Offset, other.p3Offset, other.p1Stride, other.p2Stride, other.p3Stride);
+    }
 };
 
 struct UndistortInput {
@@ -514,6 +519,7 @@ class ImageManipOperations {
 
     std::shared_ptr<spdlog::async_logger> logger;
 
+    FrameSpecs inSpecs{};
     FrameSpecs srcSpecs;
 
     ColorChangeBackend preprocCc;
@@ -770,14 +776,13 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         else
             outType = inFrameType;
     }
-    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs.width == srcSpecs.width && srcFrameSpecs.height == srcSpecs.height
-       && inFrameType == inType)
-        return *this;
-    prevConfig = newCfgStr;
+    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs == inSpecs && inFrameType == inType) return *this;
 
     if(srcFrameSpecs.width <= 1 || srcFrameSpecs.height <= 1) {
         throw std::runtime_error("Input image is one dimensional");
     }
+    prevConfig = newCfgStr;
+    inSpecs = srcFrameSpecs;
 
     mode = 0;
     outputOps.clear();
@@ -908,7 +913,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
             size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
-                                                    : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
+                                                    : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data() + srcSpecs.p1Offset);
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
             cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
             cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
