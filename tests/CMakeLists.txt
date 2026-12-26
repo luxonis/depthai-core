@@ -643,6 +643,14 @@ target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/devic
 target_include_directories(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_isp_route_allocator_test onhost ci)
 
+# Median filter of the RVC4 firmware against OpenCV, built from the firmware sources
+if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rvc4_median_filter_test src/onhost_tests/rvc4_median_filter_test.cpp)
+    target_sources(rvc4_median_filter_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/StereoDepth/MedianFilter/MedianFilter.cpp)
+    target_include_directories(rvc4_median_filter_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_median_filter_test onhost ci)
+endif()
+
 # Left-right check and merge of the full and half size disparity of the RVC4 StereoDepth, built from the firmware sources
 dai_add_test(rvc4_disparity_rows_test src/onhost_tests/rvc4_disparity_rows_test.cpp)
 target_include_directories(rvc4_disparity_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
