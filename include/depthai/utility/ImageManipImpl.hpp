@@ -307,6 +307,9 @@ class Undistort {
 /// Moves each source pixel of the CV_32FC1 maps by the refinement; intrinsicMatrix is that of the source image
 void refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY);
 
+/// The 256 colors of an OpenCV colormap, each as B | G << 8 | R << 16
+const std::array<uint32_t, 256>& packedColormap(cv::ColormapTypes colormap);
+
 class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1;
     cv::Mat undistortMap2;
@@ -910,8 +913,6 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
-            cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
-            cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
             cv::ColormapTypes cvColormap = cv::COLORMAP_JET;
             switch(base.colormap) {  // TODO(asahtik): set correct stereo colormaps
                 case Colormap::TURBO:
@@ -923,8 +924,16 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                 case Colormap::NONE:
                     break;
             }
-            cv::applyColorMap(gray, color, cvColormap);
-            cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
+            std::array<uint32_t, 256> colors;  // Bytes R, G, B, 0 in memory: VALID_TYPE_COLOR is RGB888i
+            const auto& bgrColors = packedColormap(cvColormap);
+            for(size_t i = 0; i < colors.size(); ++i) colors[i] = (bgrColors[i] >> 16 & 0xFF) | (bgrColors[i] & 0xFF00) | (bgrColors[i] & 0xFF) << 16;
+            const size_t width = base.outputWidth, height = base.outputHeight;
+            for(size_t y = 0; y < height; ++y) {
+                const uint8_t* levels = colormapSrc + y * colormapSrcStride;
+                uint8_t* rgb = colormapDst + y * colormapDstStride;
+                for(size_t x = 0; x + 1 < width; ++x) std::memcpy(rgb + 3 * x, &colors[levels[x]], 4);  // The next pixel overwrites the fourth byte
+                std::memcpy(rgb + 3 * (width - 1), &colors[levels[width - 1]], 3);
+            }
         }
         if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
             clrChange.apply(warpedFrame, dst);
