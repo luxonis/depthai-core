@@ -1,6 +1,9 @@
 #include "depthai/utility/ImageManipImpl.hpp"
 
 #include <algorithm>
+#include <map>
+#include <mutex>
+#include <numeric>
 #include <stdexcept>
 
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
@@ -892,6 +895,24 @@ bool dai::impl::UndistortOpenCvImpl::validMatrix(const std::array<float, 9>& mat
     return !floatEq(matrix[0], 0) && floatEq(matrix[1], 0) && floatEq(matrix[3], 0) && !floatEq(matrix[4], 0) && floatEq(matrix[6], 0) && floatEq(matrix[7], 0)
            && floatEq(matrix[8], 1);
 }
+const std::array<uint32_t, 256>& dai::impl::packedColormap(cv::ColormapTypes colormap) {
+    static std::mutex mutex;
+    static std::map<int, std::array<uint32_t, 256>> colormaps;  // Kept, because OpenCV builds a colormap again on every call
+    std::lock_guard<std::mutex> lock(mutex);
+    auto found = colormaps.find(colormap);
+    if(found == colormaps.end()) {
+        cv::Mat levels(1, 256, CV_8U), colors;
+        std::iota(levels.begin<uint8_t>(), levels.end<uint8_t>(), uint8_t(0));
+        cv::applyColorMap(levels, colors, colormap);
+        found = colormaps.emplace(colormap, std::array<uint32_t, 256>{}).first;
+        for(int i = 0; i < 256; ++i) {
+            const auto& color = colors.at<cv::Vec3b>(0, i);
+            found->second[i] = color[0] | color[1] << 8 | color[2] << 16;
+        }
+    }
+    return found->second;
+}
+
 void dai::impl::refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
     const utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
     for(int y = 0; y < mapX.rows; ++y) {

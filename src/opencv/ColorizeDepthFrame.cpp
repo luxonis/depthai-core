@@ -6,13 +6,12 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <memory>
-#include <mutex>
 #include <numeric>
 #include <tuple>
 #include <vector>
 
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "utility/ImgFrameView.hpp"
 
 namespace dai {
@@ -76,24 +75,6 @@ static std::pair<float, float> computeAutoDepthRange(const cv::Mat& frame) {
     return {percentile(3.0), percentile(95.0)};
 }
 
-static const std::array<uint32_t, 256>& packedColormap(cv::ColormapTypes colormap) {
-    static std::mutex mutex;
-    static std::map<int, std::array<uint32_t, 256>> colormaps;  // B | G << 8 | R << 16. Kept, because OpenCV builds a colormap again on every call
-    std::lock_guard<std::mutex> lock(mutex);
-    auto found = colormaps.find(colormap);
-    if(found == colormaps.end()) {
-        cv::Mat levels(1, 256, CV_8U), colors;
-        std::iota(levels.begin<uint8_t>(), levels.end<uint8_t>(), uint8_t(0));
-        cv::applyColorMap(levels, colors, colormap);
-        found = colormaps.emplace(colormap, std::array<uint32_t, 256>{}).first;
-        for(int i = 0; i < 256; ++i) {
-            const auto& color = colors.at<cv::Vec3b>(0, i);
-            found->second[i] = color[0] | color[1] << 8 | color[2] << 16;
-        }
-    }
-    return found->second;
-}
-
 static const cv::Mat& logDepths() {
     static const cv::Mat logs = [] {
         cv::Mat depths(1, NUM_VALUES<uint16_t>, CV_32F);
@@ -125,7 +106,7 @@ static cv::Mat colorizeByTable(const cv::Mat& frame, float minDepth, float maxDe
     }
     cv::Mat levels;
     scaled.convertTo(levels, CV_8U);
-    const auto& colormapColors = packedColormap(colormap);
+    const auto& colormapColors = impl::packedColormap(colormap);
     const std::unique_ptr<uint32_t[]> colors(new uint32_t[NUM_VALUES<T>]);
     colors[0] = 0;  // No depth is black
     for(int i = 1; i < used; ++i) colors[i] = colormapColors[levels.at<uint8_t>(0, i)];
