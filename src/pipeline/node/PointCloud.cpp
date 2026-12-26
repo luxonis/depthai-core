@@ -39,6 +39,7 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/VoxelGrid.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
+#include "pipeline/utilities/PointCloudNeon.hpp"
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
     #include "depthai/shaders/depth2pointcloud.hpp"
@@ -273,17 +274,39 @@ size_t PointCloud::Impl::writeRows(
     }
     const auto [minDepth, maxDepth] = rawDepthRange();
     PointT* next = out;
-    for(size_t i = static_cast<size_t>(startRow) * width; i < static_cast<size_t>(endRow) * width; ++i) {
-        Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays, minDepth, maxDepth);
-        if(isValidDepth(p.z)) {
-            if(applyExtrinsics) transformPoint(e, p);
-        } else if(!organized) {
-            continue;
+    for(unsigned int row = startRow; row < endRow; ++row) {
+        size_t i = static_cast<size_t>(row) * width;
+        const size_t rowEnd = i + width;
+#ifdef DEPTHAI_HAVE_POINT_CLOUD_NEON
+        if constexpr(std::is_same_v<PointT, Point3f>) {
+            if(!organized) {
+                const unsigned int columnsLeftOver = row + 1 == endRow ? 1 : 0;  // The last store must stay inside the rows of this thread
+                const Point2f* rays = undistortedRays.data();
+                i += utility::writeValidPointsNeon(depthData + i * sizeof(uint16_t),
+                                                   width,
+                                                   columnsLeftOver,
+                                                   hasDistortion ? rays + i : rays,  // Without distortion every row has the x of the first one
+                                                   hasDistortion ? nullptr : &rays[i].y,
+                                                   scaleFactor,
+                                                   applyExtrinsics ? &e : nullptr,
+                                                   minDepth,
+                                                   maxDepth,
+                                                   next);
+            }
         }
-        if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
-            *next++ = Point3fRGBA{p.x, p.y, p.z, colorData[i * 3 + 0], colorData[i * 3 + 1], colorData[i * 3 + 2]};
-        } else {
-            *next++ = p;
+#endif
+        for(; i < rowEnd; ++i) {
+            Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays, minDepth, maxDepth);
+            if(isValidDepth(p.z)) {
+                if(applyExtrinsics) transformPoint(e, p);
+            } else if(!organized) {
+                continue;
+            }
+            if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
+                *next++ = Point3fRGBA{p.x, p.y, p.z, colorData[i * 3 + 0], colorData[i * 3 + 1], colorData[i * 3 + 2]};
+            } else {
+                *next++ = p;
+            }
         }
     }
     return static_cast<size_t>(next - out);
@@ -1238,13 +1261,12 @@ size_t PointCloud::computeStreams(const std::vector<StreamFrames>& frames, bool 
     }
     size_t total = 0;
     for(auto* stream : streams) total += bufferOf(*stream).size();
-    std::vector<uint8_t> data(total * sizeof(PointT));
-    size_t offset = 0;
+    std::vector<uint8_t> data;
+    data.reserve(total * sizeof(PointT));
     for(auto* stream : streams) {
         const auto& points = bufferOf(*stream);
-        const size_t bytes = points.size() * sizeof(PointT);
-        if(bytes > 0) std::memcpy(data.data() + offset, points.data(), bytes);
-        offset += bytes;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(points.data());
+        data.insert(data.end(), bytes, bytes + points.size() * sizeof(PointT));
     }
     output.setData(std::move(data));
     output.setColor(colored);
