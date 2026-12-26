@@ -3,32 +3,31 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
-#include <opencv2/calib3d.hpp>
-
-#include "../StereoDepth.hpp"
-#include "depthai/common/Extrinsics.hpp"
-#include "depthai/common/ImgTransformations.hpp"
-#include "depthai/pipeline/Assets.hpp"
-#include "depthai/utility/matrixOps.hpp"
-#include "pipeline/PipelineBuilder.hpp"
-
-#include <chrono>
 #include <memory>
+#include <opencv2/calib3d.hpp>
 #include <optional>
 #include <vector>
 
 #include "../BrightnessFilter/BrightnessFilter.hpp"
 #include "../DecimationFilter/DecimationFilter.hpp"
+#include "../DisparityRows.hpp"
 #include "../MedianFilter/MedianFilter.hpp"
 #include "../SpatialFilter/SpatialFilter.hpp"
 #include "../SpeckleFilter/SpeckleFilter.hpp"
+#include "../StereoDepth.hpp"
 #include "../TemporalFilter/TemporalFilter.hpp"
 #include "../ThresholdFilter/ThresholdFilter.hpp"
+#include "depthai/common/Extrinsics.hpp"
+#include "depthai/common/ImgTransformations.hpp"
+#include "depthai/pipeline/Assets.hpp"
 #include "depthai/utility/LockingQueue.hpp"
+#include "depthai/utility/matrixOps.hpp"
 #include "hexagon/StereoDepthDsp/shared/StereoDepthDspConfig.h"
 #include "hexagon/utilities/utilities.hpp"
+#include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
@@ -104,7 +103,7 @@ std::array<std::array<float, 3>, 3> cvMatToArray3x3(const cv::Mat& mat) {
 struct MeshPoint {
     float y = 0.f;
     float x = 0.f;
-    MeshPoint() {};
+    MeshPoint(){};
     MeshPoint(float y, float x) {
         this->y = y;
         this->x = x;
@@ -151,15 +150,8 @@ struct RectificationMatrices {
     cv::Mat KRect2;
 };
 
-RectificationMatrices computeRectificationMatrices(cv::Mat M1,
-                                                   cv::Mat d1,
-                                                   cv::Mat M2,
-                                                   cv::Mat d2,
-                                                   cv::Size imageSize,
-                                                   cv::Mat R,
-                                                   cv::Mat T,
-                                                   cv::Size outSize,
-                                                   const std::optional<float>& alphaScaling) {
+RectificationMatrices computeRectificationMatrices(
+    cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T, cv::Size outSize, const std::optional<float>& alphaScaling) {
     cv::Mat R1, R2, P1, P2, Q;
     cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
     M1.convertTo(_cv_M1, CV_64FC1);
@@ -170,21 +162,8 @@ RectificationMatrices computeRectificationMatrices(cv::Mat M1,
     T.convertTo(_cv_T, CV_64FC1);
     _cv_T = _cv_T.t();
 
-    cv::stereoRectify(_cv_M1,
-                      _cv_d1,
-                      _cv_M2,
-                      _cv_d2,
-                      imageSize,
-                      _cv_R,
-                      _cv_T,
-                      R1,
-                      R2,
-                      P1,
-                      P2,
-                      Q,
-                      cv::CALIB_ZERO_DISPARITY,
-                      alphaScaling.value_or(-1.0),
-                      outSize);
+    cv::stereoRectify(
+        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q, cv::CALIB_ZERO_DISPARITY, alphaScaling.value_or(-1.0), outSize);
 
     RectificationMatrices rectification;
     R1.convertTo(rectification.R1, CV_32FC1);
@@ -418,34 +397,11 @@ void StereoDepth::_ThreadWarp() {
     }
 }
 
-template <typename T>
-void StereoDepth::combineLevels(T* reference, T* downScaled, T* out, uint32_t referenceWidth, uint32_t numDisparities) {
-    const int downscaleFactor = 2;
-    numDisparities -= 1;
-    uint32_t half_disp = numDisparities * 16;
-    for(uint32_t hl_col = 0; hl_col < referenceWidth; ++hl_col) {
-        uint32_t ll_col = hl_col / 2;
-        uint16_t expanded = downscaleFactor * downScaled[ll_col];
-        out[hl_col] = expanded > half_disp ? expanded : reference[hl_col];
-    }
-}
-
-void StereoDepth::combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame,
-                                  std::shared_ptr<dai::ImgFrame>& disparityFrameDs,
-                                  std::shared_ptr<dai::ImgFrame>& result,
-                                  uint16_t maxDisp,
-                                  int downscaled) {
-    uint16_t* ref = (std::uint16_t*)disparityFrame->data->getData().data();
-    uint16_t* dscaled = (std::uint16_t*)disparityFrameDs->data->getData().data();
-    uint16_t* out = (std::uint16_t*)result->data->getData().data();
-
-    for(int n = 0; n < outFrameHeight; n++) {
-        combineLevels(ref, dscaled, out, outFrameWidth, maxDisp);
-
-        ref += outFrameWidth;
-        out += outFrameWidth;
-
-        if(n % 2) dscaled += outFrameWidth / downscaled;
+void StereoDepth::combineDispMaps(dai::ImgFrame& disparityFrame, const dai::ImgFrame& disparityFrameDs, uint16_t maxDisp) {
+    auto* full = reinterpret_cast<uint16_t*>(disparityFrame.data->getData().data());
+    const auto* half = reinterpret_cast<const uint16_t*>(disparityFrameDs.data->getData().data());
+    for(uint32_t row = 0; row < outFrameHeight; ++row) {
+        combineRow(full + row * outFrameWidth, half + row / 2 * (outFrameWidth / 2), outFrameWidth, (maxDisp - 1) * DISPARITY_PER_PIXEL);
     }
 }
 
@@ -470,47 +426,12 @@ void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFram
     }
 }
 
-void StereoDepth::leftRightCheck(uint16_t* _disp_LR,
-                                 uint16_t* _disp_RL,
-                                 uint8_t* _conf_LR,
-                                 uint8_t* _conf_RL,
-                                 uint16_t* _out,
-                                 uint32_t width,
-                                 uint32_t height,
-                                 uint32_t threshold,
-                                 bool primarySearchR2L) {
-    for(int32_t row = 0; row < height; ++row) {
-        uint16_t* disp_LR = _disp_LR + row * width;
-        uint16_t* disp_RL = _disp_RL + row * width;
-        uint8_t* conf_LR = _conf_LR + row * width;
-        uint8_t* conf_RL = _conf_RL + row * width;
-        uint16_t tmp_buff[width];  // TODO
-
-        for(int32_t col = 0; col < width; ++col) {
-            int16_t disp_LR_val = disp_LR[col];
-
-            int16_t disp_RL_val_int = disp_LR_val / 16;
-
-            int32_t RL_offset = primarySearchR2L ? col + disp_RL_val_int : col - disp_RL_val_int;
-            bool valid_mask = RL_offset > 0 && RL_offset < static_cast<int32_t>(width);
-
-            int16_t disp_RL_val = 0;
-
-            if(valid_mask) disp_RL_val = disp_RL[RL_offset];
-
-            int16_t abs_diff = std::abs(disp_LR_val - disp_RL_val);
-
-            if(threshold * 16 > abs_diff) {
-                tmp_buff[col] = (disp_LR_val + disp_RL_val) / 2;
-            } else {
-                tmp_buff[col] = 0;
-            }
-        }
-
-        uint16_t* out = _out + row * width;
-        for(int32_t col = 0; col < width; ++col) {
-            out[col] = tmp_buff[col];
-        }
+void StereoDepth::leftRightCheck(dai::ImgFrame& disparityFrame, const dai::ImgFrame& otherDisparityFrame, uint32_t threshold, bool primarySearchR2L) {
+    const int width = disparityFrame.getWidth(), height = disparityFrame.getHeight();
+    auto* disparity = reinterpret_cast<uint16_t*>(disparityFrame.data->getData().data());
+    const auto* other = reinterpret_cast<const uint16_t*>(otherDisparityFrame.data->getData().data());
+    for(int row = 0; row < height; ++row) {
+        leftRightCheckRow(disparity + row * width, other + row * width, width, threshold, primarySearchR2L);
     }
 }
 
@@ -846,20 +767,7 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                uint16_t* disp_LR = (uint16_t*)disparityFrame->data->getData().data();
-                uint8_t* conf_LR = (uint8_t*)confidenceFrame->data->getData().data();
-                uint16_t* disp_RL = (uint16_t*)disparityFrameSecondary->data->getData().data();
-                uint8_t* conf_RL = (uint8_t*)confidenceFrameSecondary->data->getData().data();
-
-                leftRightCheck(disp_LR,
-                               disp_RL,
-                               conf_LR,
-                               conf_RL,
-                               disp_LR,
-                               disparityFrame->getWidth(),
-                               disparityFrame->getHeight(),
-                               latestConfig->algorithmControl.leftRightCheckThreshold,
-                               primarySearchR2L);
+                leftRightCheck(*disparityFrame, *disparityFrameSecondary, latestConfig->algorithmControl.leftRightCheckThreshold, primarySearchR2L);
             } else {
                 auto inDisparityLR = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityRL = AcceleratorMemory::convert(disparityFrameSecondary->data);
@@ -1032,20 +940,7 @@ void StereoDepth::_ThreadStereo() {
 
                 startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
-                    uint16_t* disp_LR_ds = (uint16_t*)disparityFrameDs->data->getData().data();
-                    uint8_t* conf_LR_ds = (uint8_t*)confidenceFrameDs->data->getData().data();
-                    uint16_t* disp_RL_ds = (uint16_t*)disparityFrameDsSecondary->data->getData().data();
-                    uint8_t* conf_RL_ds = (uint8_t*)confidenceFrameDsSecondary->data->getData().data();
-
-                    leftRightCheck(disp_LR_ds,
-                                   disp_RL_ds,
-                                   conf_LR_ds,
-                                   conf_RL_ds,
-                                   disp_LR_ds,
-                                   disparityFrameDs->getWidth(),
-                                   disparityFrameDs->getHeight(),
-                                   latestConfig->algorithmControl.leftRightCheckThreshold,
-                                   primarySearchR2L);
+                    leftRightCheck(*disparityFrameDs, *disparityFrameDsSecondary, latestConfig->algorithmControl.leftRightCheckThreshold, primarySearchR2L);
                 } else {
                     auto inDisparityLR = AcceleratorMemory::convert(disparityFrameDs->data);
                     auto inDisparityRL = AcceleratorMemory::convert(disparityFrameDsSecondary->data);
@@ -1070,7 +965,7 @@ void StereoDepth::_ThreadStereo() {
 
             startTimer = high_resolution_clock::now();
             if(runPostProcessingOnCPU) {
-                combineDispMaps(disparityFrame, disparityFrameDs, disparityFrame, 64, 2);
+                combineDispMaps(*disparityFrame, *disparityFrameDs, 64);
             } else {
                 auto inDisparityFrame = AcceleratorMemory::convert(disparityFrame->data);
                 auto inDisparityFrameDs = AcceleratorMemory::convert(disparityFrameDs->data);
