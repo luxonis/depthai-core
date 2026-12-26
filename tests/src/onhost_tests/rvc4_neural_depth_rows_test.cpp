@@ -22,6 +22,19 @@ std::vector<float> randomRow(std::mt19937& random, int width, float max) {
 
 }  // namespace
 
+TEST_CASE("RVC4 NeuralDepth reads the 8-bit network outputs with their zero point and scale", "[NeuralDepthRows]") {
+    for(int width = 1; width <= 256; ++width) {
+        std::vector<uint8_t> quantized(width);
+        for(int col = 0; col < width; ++col) quantized[col] = 255 - col;
+        std::vector<float> values(width);
+        dai::gate::dequantizeRow(quantized.data(), values.data(), width, 3.f, 0.25f);
+        for(int col = 0; col < width; ++col) {
+            INFO("width " << width << ", column " << col);
+            REQUIRE(values[col] == (252 - col) * 0.25f);
+        }
+    }
+}
+
 TEST_CASE("RVC4 NeuralDepth keeps the disparities with enough confidence and a low edge value", "[NeuralDepthRows]") {
     std::mt19937 random(1);
     for(int round = 0; round < 20000; ++round) {

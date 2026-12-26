@@ -18,7 +18,23 @@
 
 namespace {
 
-void tensorToMat32F(dai::NNData& nnData, const std::string& name, cv::Mat& mat) {
+struct OutputTensor {
+    cv::Mat values;
+    float zeroPoint = 0.f;
+    float scale = 1.f;
+
+    void readRow(int row, cv::Mat rowValues) const {
+        if(values.depth() == CV_16S) {
+            cv::convertFp16(values.row(row), rowValues);
+        } else if(values.depth() == CV_8U) {
+            dai::gate::dequantizeRow(values.ptr<uint8_t>(row), rowValues.ptr<float>(), values.cols, zeroPoint, scale);
+        } else {
+            values.row(row).copyTo(rowValues);
+        }
+    }
+};
+
+OutputTensor getOutputTensor(dai::NNData& nnData, const std::string& name) {
     const auto info = nnData.getTensorInfo(name);
     if(!info) {
         throw std::runtime_error("NeuralDepth: the network has no output tensor '" + name + "'");
@@ -29,12 +45,15 @@ void tensorToMat32F(dai::NNData& nnData, const std::string& name, cv::Mat& mat) 
         throw std::runtime_error("NeuralDepth: expected a 2-D tensor '" + name + "' after squeezing, got " + std::to_string(size.size()) + " dimensions");
     }
 
-    if(info->dataType == dai::TensorInfo::DataType::FP16) {
-        cv::convertFp16(cv::Mat(size, CV_16S, nnData.data->getData().data() + info->offset), mat);
-    } else {
-        auto tensor = nnData.getTensor<float>(name, true);
-        cv::Mat(size, CV_32F, tensor.data()).copyTo(mat);
+    uint8_t* data = nnData.data->getData().data() + info->offset;
+    if(info->dataType == dai::TensorInfo::DataType::FP16 && !info->quantization) {
+        return {cv::Mat(size, CV_16S, data)};
     }
+    if(info->dataType == dai::TensorInfo::DataType::U8F) {
+        return info->quantization ? OutputTensor{cv::Mat(size, CV_8U, data), info->qpZp, info->qpScale} : OutputTensor{cv::Mat(size, CV_8U, data)};
+    }
+    auto tensor = nnData.getTensor<float>(name, true);
+    return {cv::Mat(size, CV_32F, tensor.data()).clone()};
 }
 
 std::shared_ptr<dai::ImgFrame> createFrame(const dai::ImgFrame& aligned,
@@ -83,7 +102,7 @@ void NeuralDepth::run() {
     dai::ImgTransformation leftCalibrationTransformation;
     dai::ImgTransformation rightCalibrationTransformation;
     dai::NeuralDepthConfig config = *initialConfig;
-    cv::Mat cvDisparity, cvConfidence, cvEdge;
+    cv::Mat cvDisparity, confidenceRow, edgeRow;
     const bool depthConnected = !depth.getConnections().empty();
     const bool disparityConnected = !disparity.getConnections().empty();
     const bool confidenceConnected = !confidence.getConnections().empty();
@@ -152,15 +171,37 @@ void NeuralDepth::run() {
             rightCalibrationTransformation = rightTransformation;
         }
 
-        tensorToMat32F(*nnResult, "disparity", cvDisparity);
-        tensorToMat32F(*nnResult, "confidence", cvConfidence);
-        tensorToMat32F(*nnResult, "edge", cvEdge);
+        const auto disparityTensor = getOutputTensor(*nnResult, "disparity");
+        const auto confidenceTensor = getOutputTensor(*nnResult, "confidence");
+        const auto edgeTensor = getOutputTensor(*nnResult, "edge");
+        const auto size = disparityTensor.values.size();
+        if(confidenceTensor.values.size() != size || edgeTensor.values.size() != size) {
+            throw std::runtime_error("NeuralDepth: the disparity, confidence and edge tensors have different sizes");
+        }
+        cvDisparity.create(size, CV_32F);
+        confidenceRow.create(1, size.width, CV_32F);
+        edgeRow.create(1, size.width, CV_32F);
+
+        std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
+        cv::Mat confidenceU8, edgeU8;
+        if(confidenceConnected) {
+            confidenceFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW8);
+            confidenceU8 = confidenceFrame->getFrame();
+        }
+        if(edgeConnected) {
+            edgeFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW8);
+            edgeU8 = edgeFrame->getFrame();
+        }
 
         const float confidenceThreshold = config.postProcessing.confidenceThreshold / 255.0f;
         const float edgeThreshold = static_cast<float>(config.postProcessing.edgeThreshold);
-        for(int row = 0; row < cvDisparity.rows; ++row) {
-            invalidateRow(
-                cvDisparity.ptr<float>(row), cvConfidence.ptr<float>(row), cvEdge.ptr<float>(row), cvDisparity.cols, confidenceThreshold, edgeThreshold);
+        for(int row = 0; row < size.height; ++row) {
+            disparityTensor.readRow(row, cvDisparity.row(row));
+            confidenceTensor.readRow(row, confidenceRow);
+            edgeTensor.readRow(row, edgeRow);
+            invalidateRow(cvDisparity.ptr<float>(row), confidenceRow.ptr<float>(), edgeRow.ptr<float>(), size.width, confidenceThreshold, edgeThreshold);
+            if(confidenceConnected) confidenceRow.convertTo(confidenceU8.row(row), CV_8U, 255.0);
+            if(edgeConnected) edgeRow.convertTo(edgeU8.row(row), CV_8U);
         }
 
         if(config.postProcessing.temporalFilter.enable) {
@@ -178,9 +219,8 @@ void NeuralDepth::run() {
             temporalFilter.process(disparityData, frameHeight, frameWidth);
         }
 
-        std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
         if(depthConnected) {
-            depthFrame = createFrame(*alignedFrame, nnResult, cvDisparity.size(), dai::ImgFrame::Type::RAW16);
+            depthFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW16);
             auto cvDepth = depthFrame->getFrame();
             for(int row = 0; row < cvDepth.rows; ++row) {
                 disparityToDepthRow(cvDisparity.ptr<float>(row), cvDepth.ptr<uint16_t>(row), cvDepth.cols, disparityToDepthMultiplier);
@@ -191,16 +231,8 @@ void NeuralDepth::run() {
             }
         }
         if(disparityConnected) {
-            disparityFrame = createFrame(*alignedFrame, nnResult, cvDisparity.size(), dai::ImgFrame::Type::RAW16);
+            disparityFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW16);
             cvDisparity.convertTo(disparityFrame->getFrame(), CV_16U, 16.0);
-        }
-        if(confidenceConnected) {
-            confidenceFrame = createFrame(*alignedFrame, nnResult, cvConfidence.size(), dai::ImgFrame::Type::RAW8);
-            cvConfidence.convertTo(confidenceFrame->getFrame(), CV_8U, 255.0);
-        }
-        if(edgeConnected) {
-            edgeFrame = createFrame(*alignedFrame, nnResult, cvEdge.size(), dai::ImgFrame::Type::RAW8);
-            cvEdge.convertTo(edgeFrame->getFrame(), CV_8U);
         }
         auto tProcessed = std::chrono::steady_clock::now();
         {

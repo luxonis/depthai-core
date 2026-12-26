@@ -5,6 +5,12 @@
 namespace dai {
 namespace gate {
 
+inline void dequantizeRow(const uint8_t* quantized, float* values, int width, float zeroPoint, float scale) {
+    for(int col = 0; col < width; ++col) {
+        values[col] = (quantized[col] - zeroPoint) * scale;
+    }
+}
+
 inline void invalidateRow(float* disparity, const float* confidence, const float* edge, int width, float minConfidence, float maxEdge) {
     for(int col = 0; col < width; ++col) {
         const bool invalid = (confidence[col] < minConfidence) | (edge[col] > maxEdge);
