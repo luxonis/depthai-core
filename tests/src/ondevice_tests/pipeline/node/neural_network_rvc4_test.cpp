@@ -271,7 +271,7 @@ TEST_CASE("RVC4 NeuralNetwork quantizes a float input with the scale and zero po
     }
     constexpr float textsScale = 0.0039256965f;
     constexpr int textsZeroPoint = 90;
-    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"luxonis/yolo-world-l:640x640-host-decoding", "RVC4"})};
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"luxonis/yolo-world-l:640x640-host-decoding:a6752b0", "RVC4"})};
 
     auto nn = pipeline.create<dai::node::NeuralNetwork>();
     nn->setNNArchive(archive);
