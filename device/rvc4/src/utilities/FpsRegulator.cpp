@@ -19,17 +19,17 @@ FpsRegulator::FpsRegulator(float inputFps, float outputFps, Node::Output* output
 FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger)
     : inputFps(inputFps), outputFps(outputFps), outputQueue(output), logger(logger) {}
 
-void FpsRegulator::run() {
-    mainThread = std::thread([this]() {
+void FpsRegulator::run(bool replayed) {
+    mainThread = std::thread([this, replayed]() {
         try {
-            mainLoop();
+            mainLoop(replayed);
         } catch(const MessageQueue::QueueException&) {
             inQueue.close();
         }
     });
 }
 
-void FpsRegulator::mainLoop() {
+void FpsRegulator::mainLoop(bool replayed) {
     FrameRateSlots slots(inputFps, outputFps);
     while(isAlive) {
         auto msg = inQueue.get<dai::ImgFrame>();
@@ -37,7 +37,9 @@ void FpsRegulator::mainLoop() {
             logger->error("Got null for FpsRegulator input message. Skipping this one.");
             continue;
         }
-        if(slots.keep(msg->getTimestampDevice().time_since_epoch())) {
+        const auto time =
+            replayed ? std::chrono::nanoseconds(0) : msg->getTimestampDevice().time_since_epoch();  // A replay can play at another FPS than recorded
+        if(slots.keep(time)) {
             if(output != nullptr) {
                 output->send(convert(msg));
             } else if(outputQueue != nullptr) {

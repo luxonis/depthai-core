@@ -560,6 +560,15 @@ TEST_CASE("Camera: stereo outputs with a lower FPS keep the frames of the same m
     }
 }
 
+TEST_CASE("Camera: an unsupported output format is an error at the start") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Checks the RVC4 camera.");
+    dai::Pipeline p(device);
+    auto camera = p.create<dai::node::Camera>()->build(device->getConnectedCameraFeatures().front().socket);
+    camera->requestOutput({640, 400}, dai::ImgFrame::Type::NV21)->createOutputQueue(1, false);
+    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("Only supported Camera node output formats"));
+}
+
 TEST_CASE("Camera: Test two isp outputs") {
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline p(device);

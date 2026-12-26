@@ -22,8 +22,8 @@ class FpsRegulator {
     FpsRegulator(float inputFps, float outputFps, Node::Output* output, Convert convert, std::shared_ptr<spdlog::async_logger> logger);
     FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger);
 
-    void run();
-    void mainLoop();
+    void run(bool replayed);
+    void mainLoop(bool replayed);
     void stop();
 
    private:
