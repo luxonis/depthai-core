@@ -455,6 +455,10 @@ namespace {
 
 enum class HolisticLayout { VIDEO, FRAMES, MCAP, MISSING };
 
+std::string missingStreamMessage(const std::string& stream) {
+    return "Recording does not match the pipeline configuration: it has no " + stream + " stream.";
+}
+
 HolisticLayout layoutOf(const replay::NamedArchiveEntry& selected) {
     if(selected.kind == replay::NamedArchiveEntry::Kind::VIDEO) return HolisticLayout::VIDEO;
     if(selected.kind == replay::NamedArchiveEntry::Kind::FRAMES) return HolisticLayout::FRAMES;
@@ -644,12 +648,12 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         const auto selected = replay::selectNamedArchiveEntry(index.names, name, !camera);
         const auto layout = layoutOf(selected);
         if(!camera) {
-            if(layout != HolisticLayout::MCAP) throw std::runtime_error("Recording does not match the pipeline configuration.");
+            if(layout != HolisticLayout::MCAP) throw std::runtime_error(missingStreamMessage(name));
             layouts[name] = HolisticLayout::MCAP;
             selectedByName[name] = selected;
             continue;
         }
-        if(layout == HolisticLayout::MISSING) throw std::runtime_error("Recording does not match the pipeline configuration.");
+        if(layout == HolisticLayout::MISSING) throw std::runtime_error(missingStreamMessage(name));
         layouts[name] = layout;
         selectedByName[name] = selected;
         MediaProbe probe;
@@ -791,8 +795,8 @@ bool setupHolisticReplay(Pipeline pipeline,
             DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
             item.selected = replay::selectNamedArchiveEntry(index.names, item.name, !item.camera);
             item.layout = layoutOf(item.selected);
-            if(item.layout == HolisticLayout::MISSING) throw std::runtime_error("Recording does not match the pipeline configuration.");
-            if(!item.camera && item.layout != HolisticLayout::MCAP) throw std::runtime_error("Recording does not match the pipeline configuration.");
+            if(item.layout == HolisticLayout::MISSING) throw std::runtime_error(missingStreamMessage(item.name));
+            if(!item.camera && item.layout != HolisticLayout::MCAP) throw std::runtime_error(missingStreamMessage(item.name));
             if(item.layout == HolisticLayout::FRAMES && item.selected.frames.empty()) {
                 throw std::runtime_error("Recording does not match the pipeline configuration.");
             }
@@ -866,9 +870,8 @@ bool setupHolisticReplay(Pipeline pipeline,
         recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
         return true;
     } catch(const std::exception& e) {
-        logger::warn("Replay disabled: {}", e.what());
+        throw std::runtime_error(std::string("Replay disabled: ") + e.what());
     }
-    return false;
 }
 
 }  // namespace utility

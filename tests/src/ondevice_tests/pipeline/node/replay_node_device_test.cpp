@@ -403,8 +403,8 @@ TEST_CASE("VA34 an interrupt stops a device upload and leaves no entry", "[repla
 }
 
 using record_test::loadImg;
-using replay_test::frameBytes;
 using replay_test::closeTo;
+using replay_test::frameBytes;
 using replay_test::pixelsWithin;
 using replay_test::writeMeta;
 
@@ -949,4 +949,33 @@ TEST_CASE("VC12 camera outputs keep the plain color", "[replay][device]") {
         CHECK(planeBytesAre(*color, 128, true));
         CHECK(planeBytesAre(*mono, 100, false));
     }
+}
+
+TEST_CASE("VC21 enableHolisticReplay of a recording without the IMU stream fails at start and names it", "[replay][device]") {
+    DeviceReplay fx;
+    const auto dir = makeHolistic(fx, kHolisticConfig);
+    std::filesystem::remove(dir / "IMU.mcap");
+    auto& pipeline = fx.begin();
+    addCamera(pipeline, dai::CameraBoardSocket::CAM_A, holisticOutputSize(*fx.device), dai::ImgFrame::Type::NV12);
+    auto imu = pipeline.create<dai::node::IMU>();
+    imu->enableIMUSensor(dai::IMUSensor::ACCELEROMETER_RAW, 100);
+    imu->out.createOutputQueue();
+    pipeline.enableHolisticReplay(dir.string());
+    REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("no IMU stream"));
+    CHECK_FALSE(pipeline.isRunning());
+}
+
+TEST_CASE("VC22 DEPTHAI_REPLAY of a recording without the IMU stream still warns and runs live", "[replay][device]") {
+    DeviceReplay fx;
+    const auto dir = makeHolistic(fx, kHolisticConfig);
+    std::filesystem::remove(dir / "IMU.mcap");
+    record_test::EnvGuard replay("DEPTHAI_REPLAY", dir.string());
+    auto& pipeline = fx.begin();
+    addCamera(pipeline, dai::CameraBoardSocket::CAM_A, holisticOutputSize(*fx.device), dai::ImgFrame::Type::NV12);
+    auto imu = pipeline.create<dai::node::IMU>();
+    imu->enableIMUSensor(dai::IMUSensor::ACCELEROMETER_RAW, 100);
+    imu->out.createOutputQueue();
+    REQUIRE_NOTHROW(pipeline.start());
+    CHECK(fx.hostLog.count(LineLevel::WARN, "no IMU stream") >= 1);
+    fx.stop();
 }
