@@ -663,11 +663,13 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         std::shared_ptr<dai::ImgFrame> NV12frame =
             makeFrame(args, timestamps, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
+        bool sharedWithIspOutput = false;
         if(outIndex == maxResolutionIndex) {
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
                 if(!currentOutputs[i].ispOutput) {
                     continue;
                 }
+                sharedWithIspOutput = true;
                 if(currentOutputs[i].fpsRegulator != nullptr) {
                     currentOutputs[i].fpsRegulator->inQueue.trySend(NV12frame);
                 } else {
@@ -724,12 +726,14 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.width,
                           args.height);
             static int frameCounter{0};
+            const bool convertsInPlace = req.type == ImgFrame::Type::GRAY8 || req.type == ImgFrame::Type::RAW8;
+            const auto outputFrame = toCorrectFormat(req, sharedWithIspOutput && convertsInPlace ? cloneFrame(NV12frame) : NV12frame);
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
-                dynamicOutputs[outKey].send(toCorrectFormat(req, NV12frame));
+                dynamicOutputs[outKey].send(outputFrame);
 #else
-                const auto res = trySendSyncedOutput(dynamicOutputs[outKey], toCorrectFormat(req, NV12frame));
+                const auto res = trySendSyncedOutput(dynamicOutputs[outKey], outputFrame);
                 if(!res) {
                     logger->info("Dropping frame in output {}: {}x{} on cam {}, because queue full", outKey, args.width, args.height, toString(socket));
                 }
