@@ -511,8 +511,8 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
                     const std::size_t totalBytes = offsetMemory->getData().size();
                     const std::size_t offset = offsetMemory->getOffset();
                     if(offset + requiredBytes <= totalBytes && offset <= static_cast<std::size_t>(std::numeric_limits<cl_int>::max()) && offset % 4 == 0) {
-                        if(auto* imported = importZeroCopy(*info, totalBytes)) {
-                            return {imported->buffer, static_cast<cl_int>(offset)};
+                        if(cl_mem imported = importZeroCopy(*info, totalBytes)) {
+                            return {imported, static_cast<cl_int>(offset)};
                         }
                     }
                 }
@@ -567,12 +567,10 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         return buffer;
     }
 
-    ReusableBuffer* importZeroCopy(utility::ExternalMemoryInfo info, std::size_t totalBytes) {
+    cl_mem importZeroCopy(utility::ExternalMemoryInfo info, std::size_t totalBytes) {
         const cl_mem_flags flags = CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR | CL_MEM_EXT_HOST_PTR_QCOM;
-        for(auto& cached : zeroCopyInputs) {
-            if(cached->matches(totalBytes, flags, info.hostPtr) && cached->dmaBufFd == info.dmaBufFd) return cached.get();
-        }
-        if(zeroCopyInputs.size() >= 16) zeroCopyInputs.clear();  // Frame pools rotate over a handful of buffers
+        auto& cached = utility::findImport(zeroCopyInputs, totalBytes, flags, info.hostPtr, info.dmaBufFd, info.allocationOwner);
+        if(cached.buffer != nullptr) return cached.buffer;
     #if defined(CL_MEM_HOST_IOCOHERENT_QCOM)
         if(shared->ioCoherentHostPtr) info.hostCachePolicy = CL_MEM_HOST_IOCOHERENT_QCOM;
     #endif
@@ -585,14 +583,14 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
             }
             return nullptr;
         }
-        auto cached = std::make_unique<ReusableBuffer>();
-        cached->buffer = buffer;
-        cached->sizeBytes = totalBytes;
-        cached->flags = flags;
-        cached->hostPtr = info.hostPtr;
-        cached->dmaBufFd = info.dmaBufFd;
-        zeroCopyInputs.push_back(std::move(cached));
-        return zeroCopyInputs.back().get();
+        cached.buffer = buffer;
+        cached.sizeBytes = totalBytes;
+        cached.flags = flags;
+        cached.hostPtr = info.hostPtr;
+        cached.dmaBufFd = info.dmaBufFd;
+        cached.usesExternalImport = true;
+        cached.externalMemory = info.allocationOwner;
+        return buffer;
     }
 #endif
 
@@ -715,7 +713,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     ReusableBuffer dense, centroids, owners, heads, links, numCells;
     bool voxelsReported = false;
     ReusableBuffer rays, transform, output, stagedDepth, stagedColor;
-    std::vector<std::unique_ptr<ReusableBuffer>> zeroCopyInputs;
+    utility::ImportedBuffers zeroCopyInputs;
     void* mappedOutput = nullptr;
     std::shared_ptr<DmaHeapMemory> outputMemory;  // set when the output is a zero-copy dma-buf
     bool cpuAccessActive = false;
