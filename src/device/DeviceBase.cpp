@@ -63,6 +63,7 @@
 #include "utility/PimplImpl.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordingStoreInternal.hpp"
+#include "utility/ReplayArchive.hpp"
 #include "utility/Resources.hpp"
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
@@ -2751,15 +2752,6 @@ void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& byt
     }
 }
 
-bool rejectedStorePath(const std::string& relative) {
-    const std::filesystem::path path(relative);
-    if(path.is_absolute()) return true;
-    for(const auto& part : path) {
-        if(part == "..") return true;
-    }
-    return false;
-}
-
 }  // namespace
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
@@ -2828,7 +2820,7 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
         for(const auto& file : files) {
             const auto& relative = std::get<0>(file);
             const auto size = std::get<1>(file);
-            if(rejectedStorePath(relative)) {
+            if(replay::escapesArchive(relative)) {
                 throw std::runtime_error("Record download rejected path: " + relative);
             }
             const auto outputPath = destination / relative;
