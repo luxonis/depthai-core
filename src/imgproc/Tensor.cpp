@@ -32,6 +32,10 @@ void quantize(
           "quantize");
 }
 
+void tensorToImage(const float* src, std::size_t srcCount, std::uint8_t* dst, std::size_t dstBytes, int channels, bool hwc, bool planar, bool swapRb) {
+    check(dai_tensor_to_image(src, srcCount, dst, dstBytes, channels, hwc ? 1 : 0, planar ? 1 : 0, swapRb ? 1 : 0), "tensorToImage");
+}
+
 void halfToFloat(const std::uint16_t* src, float* dst, std::size_t count) {
     if(count < 32) {
         std::transform(src, src + count, dst, fp16_ieee_to_fp32_value);

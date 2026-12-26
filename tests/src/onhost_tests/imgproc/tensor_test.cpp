@@ -131,6 +131,34 @@ Result quantized(Elem srcElem, Elem dstElem, std::size_t count, int offset, floa
     return r;
 }
 
+enum class Shape { Gray, HwcInterleaved, HwcPlanar, ChwInterleaved, ChwPlanar };
+
+Result toImage(Shape shape, bool bgr, int w, int h, int kind, std::uint64_t seed) {
+    golden::Rng g(seed);
+    const bool hwc = shape == Shape::HwcInterleaved || shape == Shape::HwcPlanar;
+    const bool planar = shape == Shape::HwcPlanar || shape == Shape::ChwPlanar;
+    const int channels = shape == Shape::Gray ? 1 : 3;
+    const float specials[] = {0.0f, -0.0f, 1e-45f, -3e38f, 3e38f, 1.0f, std::nanf(""), HUGE_VALF, -HUGE_VALF};
+    std::vector<float> src(static_cast<std::size_t>(w) * h * channels);
+    for(auto& v : src) {
+        v = kind == 0   ? static_cast<float>(g.below(2000001) - 1000000) * 1e-4f
+            : kind == 1 ? 7.25f
+            : kind == 2 ? specials[g.below(6)]
+            : kind == 3 ? specials[g.below(9)]
+                        : std::nanf("");
+    }
+    std::vector<std::uint8_t> dst(src.size() + 2 * golden::Plane::margin);
+    golden::Rng guard(seed + 10);
+    for(auto& b : dst) b = static_cast<std::uint8_t>(guard.next());
+    const std::vector<std::uint8_t> before = dst;
+    ip::tensorToImage(src.data(), src.size(), dst.data() + golden::Plane::margin, src.size(), channels, hwc, planar, !bgr);
+    Result r;
+    r.add(dst.data() + golden::Plane::margin, src.size());
+    r.outsideChanged = !std::equal(dst.begin(), dst.begin() + golden::Plane::margin, before.begin())
+                       || !std::equal(dst.end() - golden::Plane::margin, dst.end(), before.end() - golden::Plane::margin);
+    return r;
+}
+
 std::vector<golden::Case> cases() {
     std::vector<golden::Case> out;
     const auto add = [&](const std::string& name, std::function<Result()> run) { out.push_back({"tensor.g/" + name, std::move(run)}); };
@@ -188,6 +216,28 @@ std::vector<golden::Case> cases() {
                   {"u8/u16/affine", Elem::U8, Elem::U16, 300, 1, 0.5f, 3.0f},
                   {"u8/u16/rounded", Elem::U8, Elem::U16, 1001, 1, 0.3f, 7.0f},
                   {"u8/u16/clamped", Elem::U8, Elem::U16, 256, 0, 0.001f, 65000.0f}};
+    const struct {
+        const char* name;
+        Shape shape;
+        bool bgr;
+        int w, h, kind;
+    } images[] = {{"gray/1x1", Shape::Gray, true, 1, 1, 0},
+                  {"gray/63x5", Shape::Gray, true, 63, 5, 0},
+                  {"gray/equal", Shape::Gray, true, 9, 9, 1},
+                  {"gray/specials", Shape::Gray, true, 33, 3, 2},
+                  {"gray/nan", Shape::Gray, true, 5, 5, 4},
+                  {"hwc/bgr/17x3", Shape::HwcInterleaved, true, 17, 3, 0},
+                  {"hwc/rgb/65x7", Shape::HwcInterleaved, false, 65, 7, 0},
+                  {"hwc/planar/rgb/33x4", Shape::HwcPlanar, false, 33, 4, 0},
+                  {"chw/rgb/31x9", Shape::ChwInterleaved, false, 31, 9, 0},
+                  {"chw/planar/rgb/16x16", Shape::ChwPlanar, false, 16, 16, 0},
+                  {"chw/rgb/nan_inf", Shape::ChwInterleaved, false, 40, 6, 3},
+                  {"chw/bgr/big", Shape::ChwInterleaved, true, 640, 360, 0},
+                  {"hwc/planar/bgr/big", Shape::HwcPlanar, true, 640, 360, 0}};
+    for(int ii = 0; ii < 13; ++ii) {
+        const auto im = images[ii];
+        add(std::string("image/") + im.name, [=] { return toImage(im.shape, im.bgr, im.w, im.h, im.kind, 60 + ii); });
+    }
     for(int qi = 0; qi < 13; ++qi) {
         const auto q = quants[qi];
         add(std::string("quantize/") + q.name, [=] { return quantized(q.src, q.dst, q.count, q.offset, q.scale, q.zeroPoint, 40 + qi); });

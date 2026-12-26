@@ -24,6 +24,8 @@ void tensorArgmax(const std::uint8_t* tensor,
 
 void quantize(const std::uint8_t* src, std::size_t srcBytes, Elem srcElem, float scale, float zeroPoint, std::uint8_t* dst, std::size_t dstBytes, Elem dstElem);
 
+void tensorToImage(const float* src, std::size_t srcCount, std::uint8_t* dst, std::size_t dstBytes, int channels, bool hwc, bool planar, bool swapRb);
+
 void halfToFloat(const std::uint16_t* src, float* dst, std::size_t count);
 }  // namespace imgproc
 }  // namespace dai

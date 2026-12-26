@@ -162,6 +162,7 @@ int32_t dai_stitch_warp_maps(int32_t kind, float scale, const float* k, const fl
 
 int32_t dai_tensor_argmax(const uint8_t* tensor, uint64_t tensor_bytes, int32_t elem, int32_t channels, const uint64_t* strides, double threshold, int32_t background, const DaiImage* dst_img);
 int32_t dai_tensor_quantize(const uint8_t* src, uint64_t src_bytes, int32_t src_elem, float scale, float zero_point, uint8_t* dst, uint64_t dst_bytes, int32_t dst_elem);
+int32_t dai_tensor_to_image(const float* src, uint64_t src_len, uint8_t* dst, uint64_t dst_len, int32_t channels, int32_t hwc, int32_t planar, int32_t swap_rb);
 
 int32_t dai_warp_affine(const DaiImage* srcs, const DaiImage* dsts, int32_t count, const double* m, const double* values);
 int32_t dai_warp_affine_map(const double* m, const DaiImage* xy, const DaiImage* frac);

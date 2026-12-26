@@ -1,6 +1,5 @@
 #include "depthai/beta/node/ImageOutputParser.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,6 +14,8 @@
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Tensor.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -25,109 +26,50 @@ namespace node {
 
 namespace {
 
-using TensorData = utilities::ClassificationUtils::ShapedTensorData;
-
-TensorData getTensorData(dai::NNData& nnData, const std::string& tensorName) {
-    return utilities::ClassificationUtils::getShapedTensorData(nnData, tensorName);
-}
-
-struct Uint8Image {
-    std::vector<std::uint8_t> values;
-    std::vector<std::size_t> dims;  // 3D, in CHW or HWC orientation
-};
-
-Uint8Image computeImageOutput(TensorData tensor) {
-    if(tensor.dims.size() == 4 && tensor.dims[0] == 1) {
-        tensor.dims.erase(tensor.dims.begin());
+std::shared_ptr<dai::ImgFrame> createImageMessage(const dai::NNData& nnData,
+                                                  const std::string& tensorName,
+                                                  bool isBGR,
+                                                  dai::ImgFrame::Type requestedFrameType) {
+    const auto info = nnData.getTensorInfo(tensorName);
+    const auto data = nnData.getData();
+    std::size_t count = info && !info->dims.empty() ? 1 : 0;
+    for(const auto dim : info ? info->dims : std::vector<unsigned>{}) count *= dim;
+    utilities::ClassificationUtils::ShapedTensorData tensor;
+    dai::span<const float> values;
+    if(info && info->dataType == TensorInfo::DataType::FP32 && !info->quantization && info->offset % sizeof(float) == 0
+       && reinterpret_cast<std::uintptr_t>(data.data()) % alignof(float) == 0 && info->offset + count * sizeof(float) <= data.size()) {
+        values = {reinterpret_cast<const float*>(data.data() + info->offset), count};
+        tensor.dims.assign(info->dims.begin(), info->dims.end());
+    } else {
+        tensor = utilities::ClassificationUtils::getShapedTensorData(nnData, tensorName);
+        values = tensor.values;
     }
-    DAI_CHECK_V(tensor.dims.size() == 3, "Expected 3D output tensor, got {}D.", tensor.dims.size());
-    DAI_CHECK(!tensor.values.empty(), "Expected a non-empty output tensor.");
-
-    const auto [minIt, maxIt] = std::minmax_element(tensor.values.begin(), tensor.values.end());
-    const float minValue = *minIt;
-    const float maxValue = *maxIt;
-    const bool scaleByRange = maxValue != minValue;
-    const float range = maxValue - minValue;
-
-    Uint8Image image;
-    image.dims = std::move(tensor.dims);
-    image.values.resize(tensor.values.size());
-    for(std::size_t i = 0; i < tensor.values.size(); i++) {
-        float value = tensor.values[i] - minValue;
-        if(scaleByRange) {
-            value /= range;
-        }
-        value *= 255.0f;
-        value = std::clamp(value, 0.0f, 255.0f);
-        image.values[i] = static_cast<std::uint8_t>(value);
+    auto& dims = tensor.dims;
+    if(dims.size() == 4 && dims[0] == 1) {
+        dims.erase(dims.begin());
     }
-    return image;
-}
+    DAI_CHECK_V(dims.size() == 3, "Expected 3D output tensor, got {}D.", dims.size());
+    DAI_CHECK(!values.empty(), "Expected a non-empty output tensor.");
 
-std::shared_ptr<dai::ImgFrame> createImageMessage(const Uint8Image& image, bool isBGR, dai::ImgFrame::Type requestedFrameType) {
     bool hwc = false;
-    if(image.dims[0] == 1 || image.dims[0] == 3) {
+    if(dims[0] == 1 || dims[0] == 3) {
         hwc = false;
-    } else if(image.dims[2] == 1 || image.dims[2] == 3) {
+    } else if(dims[2] == 1 || dims[2] == 3) {
         hwc = true;
     } else {
-        DAI_CHECK_V(false, "Unexpected image shape. Expected CHW or HWC, got ({}, {}, {}).", image.dims[0], image.dims[1], image.dims[2]);
+        DAI_CHECK_V(false, "Unexpected image shape. Expected CHW or HWC, got ({}, {}, {}).", dims[0], dims[1], dims[2]);
     }
 
-    const std::size_t height = hwc ? image.dims[0] : image.dims[1];
-    const std::size_t width = hwc ? image.dims[1] : image.dims[2];
-    const std::size_t channels = hwc ? image.dims[2] : image.dims[0];
-    const std::size_t planeSize = height * width;
-
-    const auto valueAt = [&](std::size_t y, std::size_t x, std::size_t channel) {
-        return hwc ? image.values[(y * width + x) * channels + channel] : image.values[(channel * height + y) * width + x];
-    };
-
+    const std::size_t height = hwc ? dims[0] : dims[1];
+    const std::size_t width = hwc ? dims[1] : dims[2];
+    const std::size_t channels = hwc ? dims[2] : dims[0];
+    const auto type = channels == 1                                        ? dai::ImgFrame::Type::GRAY8
+                      : requestedFrameType == dai::ImgFrame::Type::BGR888p ? dai::ImgFrame::Type::BGR888p
+                                                                           : dai::ImgFrame::Type::BGR888i;
     auto frame = std::make_shared<dai::ImgFrame>();
-    std::vector<std::uint8_t> data;
-
-    if(channels == 1) {
-        data.resize(planeSize);  // Always GRAY8: the source forces it unless RAW* or GRAY* is requested, and this parser never requests those
-        for(std::size_t y = 0; y < height; y++) {
-            for(std::size_t x = 0; x < width; x++) {
-                data[y * width + x] = valueAt(y, x, 0);
-            }
-        }
-        frame->setType(dai::ImgFrame::Type::GRAY8);
-        frame->setStride(static_cast<unsigned int>(width));
-    } else {
-        const std::size_t blueChannel = isBGR ? 0 : 2;
-        const std::size_t greenChannel = 1;
-        const std::size_t redChannel = isBGR ? 2 : 0;
-        data.resize(planeSize * 3);
-        if(requestedFrameType == dai::ImgFrame::Type::BGR888p) {
-            for(std::size_t y = 0; y < height; y++) {
-                for(std::size_t x = 0; x < width; x++) {
-                    data[y * width + x] = valueAt(y, x, blueChannel);
-                    data[planeSize + y * width + x] = valueAt(y, x, greenChannel);
-                    data[2 * planeSize + y * width + x] = valueAt(y, x, redChannel);
-                }
-            }
-            frame->setType(dai::ImgFrame::Type::BGR888p);
-            frame->setStride(static_cast<unsigned int>(width));
-            frame->fb.p1Offset = 0;
-            frame->fb.p2Offset = static_cast<unsigned int>(planeSize);
-            frame->fb.p3Offset = static_cast<unsigned int>(2 * planeSize);
-        } else {
-            for(std::size_t y = 0; y < height; y++) {
-                for(std::size_t x = 0; x < width; x++) {
-                    data[(y * width + x) * 3] = valueAt(y, x, blueChannel);
-                    data[(y * width + x) * 3 + 1] = valueAt(y, x, greenChannel);
-                    data[(y * width + x) * 3 + 2] = valueAt(y, x, redChannel);
-                }
-            }
-            frame->setType(dai::ImgFrame::Type::BGR888i);
-            frame->setStride(static_cast<unsigned int>(width * 3));
-        }
-    }
-
-    frame->setSize(static_cast<unsigned int>(width), static_cast<unsigned int>(height));
-    frame->setData(std::move(data));
+    imgproc::prepareOutput(*frame, type, static_cast<int>(width), static_cast<int>(height));
+    const auto out = frame->getData();
+    imgproc::tensorToImage(values.data(), values.size(), out.data(), out.size(), static_cast<int>(channels), hwc, type == dai::ImgFrame::Type::BGR888p, !isBGR);
     return frame;
 }
 
@@ -276,11 +218,7 @@ void ImageOutputParser::run() {
             resolvedOutputLayerName = layerNames.front();
         }
 
-        auto tensor = getTensorData(*nnData, resolvedOutputLayerName);
-
-        auto image = computeImageOutput(std::move(tensor));
-
-        auto message = createImageMessage(image, properties.outputIsBGR, requestedFrameType);
+        auto message = createImageMessage(*nnData, resolvedOutputLayerName, properties.outputIsBGR, requestedFrameType);
         if(nnData->transformation.has_value()) {
             message->setTransformation(*nnData->transformation);
         }

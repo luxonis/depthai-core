@@ -1,4 +1,4 @@
-mod chmove;
+pub(crate) mod chmove;
 mod gray;
 #[cfg(target_arch = "aarch64")]
 mod neon;

@@ -2,7 +2,7 @@ use crate::abi::{dst, export, no_overlap, require, src, values, DaiImage, Elem, 
 use crate::plane::{Plane, PlaneMut};
 use crate::{par, simd};
 
-mod fast {
+pub(crate) mod fast {
     #[cfg(target_arch = "aarch64")]
     pub use super::super::neon::{drop4, split3, swap3};
     #[cfg(target_arch = "x86_64")]
