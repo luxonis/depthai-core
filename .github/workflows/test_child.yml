@@ -129,6 +129,10 @@ jobs:
         set -o pipefail
         hil_runner --capabilities depthai-core-hil --platforms 'rvc2 and rvc2' --reservation-name $RESERVATION_NAME --wait --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG --rvc2-protocol '${{ inputs.rvc2_protocol }}' --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc2_test_output.log
 
+    - name: Stop hil_runner
+      if: always()
+      run: scripts/hil/stop_hil_runner.sh
+
     - name: Upload test log
       if: always()
       uses: actions/upload-artifact@v7
@@ -159,6 +163,10 @@ jobs:
           export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.job_prefix || inputs.flavor }}"
           set -o pipefail
           hil_runner --models "oak4_pro or oak4_d" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh $TEST_ARG --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_test_output.log
+
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
 
       - name: Upload test log
         if: always()
@@ -191,6 +199,10 @@ jobs:
           set -o pipefail
           hil_runner --models "oak4_pro or oak4_d" $SANITY_ARGS --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4usb --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_usb_test_output.log
 
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
+
       - name: Upload test log
         if: always()
         uses: actions/upload-artifact@v7
@@ -217,6 +229,10 @@ jobs:
           set -o pipefail
           hil_runner --models "oak4_s" --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4rgb --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_rgb_test_output.log
 
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
+
       - name: Upload test log
         if: always()
         uses: actions/upload-artifact@v7
@@ -242,6 +258,10 @@ jobs:
           export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-${{ matrix.rvc4os }}-${{ inputs.job_prefix || inputs.flavor }}-ffc"
           set -o pipefail
           hil_runner --models "oak4_ffc" --scope 4ffc --sanity no-usb-link-speed --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4ffc --test-label \"${{ inputs.test_label }}\"" 2>&1 | tee rvc4_ffc_test_output.log
+
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
 
       - name: Upload test log
         if: always()
