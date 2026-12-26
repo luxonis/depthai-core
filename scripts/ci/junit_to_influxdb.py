@@ -201,7 +201,7 @@ def parseTestSummary():
                     testname=testname, status="passed", logs=None
                 )
                 continue
-            if testcase.find("skip") is not None:
+            if testcase.find("skipped") is not None or testcase.find("skip") is not None:
                 writeSingleTest(
                     labels=labels, platform=platform, protocol=protocol, context=context, config=config, testbed=testbedId,
                     testname=testname, status="skipped", logs=None
