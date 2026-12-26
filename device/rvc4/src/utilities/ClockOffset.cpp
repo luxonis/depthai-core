@@ -1,12 +1,9 @@
 #include "ClockOffset.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <ctime>
-#include <utility>
-#include <vector>
 
-#include "ErrorMacros.hpp"
+#include "ClockOffsetHistory.hpp"
 #include "Timesync.hpp"
 #include "utilities/OSUtils.hpp"
 
@@ -15,25 +12,40 @@ namespace {
 constexpr uint64_t CAM_IFE_CSID_QTIMER_MUL_FACTOR = 10000;
 constexpr uint64_t CAM_IFE_CSID_QTIMER_DIV_FACTOR = 192;
 
-std::chrono::steady_clock::time_point timespecToSteady(const timespec& ts) {
-    using namespace std::chrono;
-    const auto rawDuration = seconds(ts.tv_sec) + nanoseconds(ts.tv_nsec);
-    const auto steadyDuration = duration_cast<std::chrono::steady_clock::duration>(rawDuration);
-    return std::chrono::steady_clock::time_point(steadyDuration);
-}
+constexpr int MEASURE_ATTEMPTS = 5;
 
-std::chrono::steady_clock::time_point readMonotonicRawClock() {
+std::chrono::nanoseconds readMonotonicRaw() {
     timespec tsRaw{};
     clock_gettime(CLOCK_MONOTONIC_RAW, &tsRaw);
-    return timespecToSteady(tsRaw);
+    return std::chrono::seconds(tsRaw.tv_sec) + std::chrono::nanoseconds(tsRaw.tv_nsec);
 }
 
-template <typename Clock = std::chrono::steady_clock>
-typename Clock::time_point readQTimerClock() {
+std::chrono::nanoseconds readQTimer() {
+    return std::chrono::nanoseconds(qtimerTicksToNs(qtimerGetTicks()));
+}
+
+template <typename Clock, std::chrono::nanoseconds (*readReference)()>
+ClockOffsetSample measureOffset() {
     using namespace std::chrono;
-    const uint64_t nsSinceStart = qtimerTicksToNs(qtimerGetTicks());
-    const auto duration = duration_cast<typename Clock::duration>(nanoseconds(nsSinceStart));
-    return typename Clock::time_point(duration);
+    ClockOffsetSample sample{};
+    nanoseconds shortestRead = nanoseconds::max();
+    for(int i = 0; i < MEASURE_ATTEMPTS; ++i) {
+        const auto before = readReference();
+        const auto clockNow = Clock::now().time_since_epoch();
+        const auto after = readReference();
+        if(after - before < shortestRead) {
+            shortestRead = after - before;
+            sample.reference = before + (after - before) / 2;
+            sample.offset = duration_cast<nanoseconds>(clockNow) - sample.reference;
+        }
+    }
+    return sample;
+}
+
+template <typename Clock, std::chrono::nanoseconds (*readReference)()>
+typename Clock::time_point toClock(std::chrono::nanoseconds reference) {
+    static ClockOffsetHistory offsets(measureOffset<Clock, readReference>);
+    return typename Clock::time_point(std::chrono::duration_cast<typename Clock::duration>(reference + offsets.offsetAt(reference)));
 }
 
 }  // namespace
@@ -49,13 +61,11 @@ uint64_t qtimerGetTicks() {
 }
 
 std::chrono::steady_clock::time_point qtimerToSteady(std::chrono::nanoseconds qtimer) {
-    using namespace std::chrono;
-    return steady_clock::time_point(duration_cast<steady_clock::duration>(qtimer + SteadyToQTimerOffset::instance().offset()));
+    return toClock<std::chrono::steady_clock, readQTimer>(qtimer);
 }
 
 std::chrono::system_clock::time_point qtimerToSystem(std::chrono::nanoseconds qtimer) {
-    using namespace std::chrono;
-    return system_clock::time_point(duration_cast<system_clock::duration>(qtimer + SystemToQTimerOffset::instance().offset()));
+    return toClock<std::chrono::system_clock, readQTimer>(qtimer);
 }
 
 std::chrono::steady_clock::time_point steadyToHost(std::chrono::steady_clock::time_point device) {
@@ -72,93 +82,8 @@ FrameTimestamps frameTimestamps(std::chrono::nanoseconds sensorTime) {
         t.device = qtimerToSteady(sensorTime);
         t.system = qtimerToSystem(sensorTime);
     } else {
-        t.device = steady_clock::time_point(duration_cast<steady_clock::duration>(sensorTime + SteadyToRawOffset::instance().offset()));
+        t.device = toClock<steady_clock, readMonotonicRaw>(sensorTime);
     }
     t.host = steadyToHost(t.device);
     return t;
 }
-
-template <typename Clock>
-ClockOffsetSynchronizer<Clock>::ClockOffsetSynchronizer(ReferenceClockReader reader) : referenceClockReader(std::move(reader)), running(true) {
-    for(size_t i = 0; i < SAMPLING_WINDOW_SIZE; ++i) {
-        offsets.push_back(measureOffset());
-    }
-    median = computeMedian(offsets);
-
-    worker = std::thread([this] {
-        while(running.load()) {
-            auto off = measureOffset();
-
-            {
-                std::lock_guard<std::mutex> lock(mtx);
-                offsets.push_back(off);
-                if(offsets.size() > SAMPLING_WINDOW_SIZE) offsets.pop_front();
-                median = computeMedian(offsets);
-            }
-
-            std::unique_lock<std::mutex> lock(cvmtx);
-            cv.wait_for(lock, std::chrono::milliseconds(20), [this] { return !running.load(); });
-        }
-    });
-}
-
-template <typename Clock>
-ClockOffsetSynchronizer<Clock>::~ClockOffsetSynchronizer() {
-    shutdown();
-}
-
-template <typename Clock>
-void ClockOffsetSynchronizer<Clock>::shutdown() {
-    running.store(false);
-    cv.notify_all();
-    if(worker.joinable()) worker.join();
-}
-
-template <typename Clock>
-std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::offset() {
-    std::lock_guard<std::mutex> lock(mtx);
-    return median;
-}
-
-template <typename Clock>
-std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::measureOffset() {
-    using namespace std::chrono;
-    auto clockNow = Clock::now();
-    auto referenceNow = referenceClockReader();
-    return clockNow - referenceNow;
-}
-
-template <typename Clock>
-std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::computeMedian(const std::deque<std::chrono::nanoseconds>& samples) {
-    DAI_CHECK_IN(!samples.empty());  // Ensure there are samples to compute median, should never be triggered
-    std::vector<std::chrono::nanoseconds> copy(samples.begin(), samples.end());
-    size_t mid = copy.size() / 2;
-    std::nth_element(copy.begin(), copy.begin() + mid, copy.end());
-    if(copy.size() % 2 == 1) {
-        return copy[mid];
-    } else {
-        auto lower = *std::max_element(copy.begin(), copy.begin() + mid);
-        return (lower + copy[mid]) / 2;
-    }
-}
-
-SteadyToRawOffset& SteadyToRawOffset::instance() {
-    static SteadyToRawOffset inst;
-    return inst;
-}
-
-SteadyToRawOffset::SteadyToRawOffset() : ClockOffsetSynchronizer(readMonotonicRawClock) {}
-
-SteadyToQTimerOffset& SteadyToQTimerOffset::instance() {
-    static SteadyToQTimerOffset inst;
-    return inst;
-}
-
-SteadyToQTimerOffset::SteadyToQTimerOffset() : ClockOffsetSynchronizer(readQTimerClock<std::chrono::steady_clock>) {}
-
-SystemToQTimerOffset& SystemToQTimerOffset::instance() {
-    static SystemToQTimerOffset inst;
-    return inst;
-}
-
-SystemToQTimerOffset::SystemToQTimerOffset() : ClockOffsetSynchronizer(readQTimerClock<std::chrono::system_clock>) {}
